@@ -5,22 +5,23 @@
 # can encrypt but never decrypt. Each run generates a throwaway key pair; the
 # real identity never leaves the owner's password manager.
 #
-# Scenarios (pass names as arguments; default: postgres sqlite):
+# Scenarios (pass names as arguments; default: postgres sqlite consistency):
 #
 #   postgres     gatus/outline/immich/dawarich pattern: numeric non-root UID,
 #                bigint edge values and a foreign key, restored with psql.
-#                Also runs once with a wrong password: the failure must show
-#                as status=failed in the log (5.0.12 exits 0 even then).
+#                Also runs once with a wrong password: the container must exit
+#                non-zero and log status=failed (fixed in 5.1.0,
+#                nfrastack/db-backup#607).
 #   sqlite       memos/bitwarden/home-assistant pattern: root, read-only source
 #                mount with a live WAL, network none, BLOB byte-for-byte.
-#   consistency  v5 dumps PostgreSQL table by table without a snapshot
-#                transaction. Writes parent/child rows during the backup and
-#                checks that the foreign key still restores.
+#   consistency  Writes parent/child rows during a PostgreSQL backup and checks
+#                that the foreign key still restores. Needs the snapshot
+#                transaction (options.single_transaction, 5.1.0,
+#                nfrastack/db-backup#608).
 #
 # Every backup scenario checks: exit code 0, exactly one job start and one
-# completion in the log (no second run: with MODE=MANUAL the container's own
-# service already runs every job once, so `backup-now` must not be passed),
-# exactly one *.age artifact, no plaintext dump left behind, the AGE header,
+# completion in the log (no second run: `backup-now` must not be passed), exactly
+# one *.age artifact, no plaintext dump left behind, the AGE header,
 # mode 600, the expected owner, the SHA1 in the JSON sidecar, decryption with
 # the identity, and a restore into a fresh database with sentinel checks.
 #
@@ -36,7 +37,7 @@ set -euo pipefail
 # renovate: datasource=docker depName=docker.io/library/postgres
 POSTGRES_IMAGE="docker.io/library/postgres:18.3-alpine@sha256:4da1a4828be12604092fa55311276f08f9224a74a62dcb4708bd7439e2a03911"
 # renovate: datasource=docker depName=docker.io/nfrastack/db-backup
-DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.0.12@sha256:773a7f77e97e48164057ad2637801df7747b790f2b75677a66008259154c10c0"
+DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.1.0@sha256:ba22f39d350e84a0f68cb7395b4ac813c0d1c1fbbb92dd5937050e45b84d7942"
 
 NETWORK="backup-v5-test-net"
 DB_NAME="restore_test"
@@ -104,7 +105,9 @@ start_postgres() {
 
 # write_config <file> <connection lines> [database profile lines]
 # The production db-backup.yml shape: one connection, one job, the AGE
-# recipient from the environment, SHA1, zstd and 48-hour retention.
+# recipient from the environment, SHA1, zstd, 48-hour retention, and an
+# explicit snapshot transaction (the 5.1.0 default, pinned so a default change
+# can't silently bring back inconsistent dumps).
 write_config() {
     cat >"${1}" <<YAML
 ---
@@ -128,6 +131,8 @@ ${2}
     db:
       connection: db
 ${3:-}
+      options:
+        single_transaction: true
   encryption:
     age:
       type: age
@@ -277,15 +282,12 @@ run_postgres_scenario() {
     restore_postgres
     [ "${RESTORE_RESULT}" = ok ] || die "PostgreSQL restore result: ${RESTORE_RESULT}"
 
-    log_info "Wrong password: the failure must be visible to dccd.sh..."
+    log_info "Wrong password: the container must exit non-zero and log status=failed..."
     run_backup postgres-failure "${WORK_DIR}/pgsql-fail" "${config}" "wrong-password" \
         --network "${NETWORK}" "${identity[@]}"
     grep -q 'job=db01 type=backup status=failed' "${LOG_DIR}/postgres-failure.log" ||
         die "a failed backup logged no 'status=failed' line"
-    if [ "${BACKUP_RC}" -eq 0 ]; then
-        # 5.0.12: dbb exits 1, but the s6 halt does not pass it to the container.
-        echo "::warning title=db-backup v5 exit code::A failed backup exited 0; dccd.sh must detect failures from the log, not the exit code."
-    fi
+    [ "${BACKUP_RC}" -ne 0 ] || die "a failed backup exited 0; Compose and dccd.sh would treat it as a success"
     log_info "failed backup exited ${BACKUP_RC} and logged status=failed"
 
     docker rm -f "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null
@@ -318,8 +320,7 @@ run_consistency_scenario() {
     check_artifact "${dir}" "0:0"
     restore_postgres
     if [ "${RESTORE_RESULT}" != ok ]; then
-        echo "::warning title=db-backup v5 consistency::A backup taken during writes restored with result '${RESTORE_RESULT}'. v5 dumps PostgreSQL tables without a snapshot transaction."
-        die "consistency scenario FAILED (${RESTORE_RESULT})"
+        die "consistency scenario FAILED (${RESTORE_RESULT}): a backup taken during writes did not restore with intact foreign keys"
     fi
     docker rm -f "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null
     log_info "v5 consistency scenario PASSED"
@@ -377,7 +378,7 @@ AGE_RECIPIENT="$(age-keygen -y "${WORK_DIR}/identity.txt")"
 docker network create "${NETWORK}" >/dev/null
 
 scenarios=("$@")
-[ "${#scenarios[@]}" -gt 0 ] || scenarios=(postgres sqlite)
+[ "${#scenarios[@]}" -gt 0 ] || scenarios=(postgres sqlite consistency)
 for scenario in "${scenarios[@]}"; do
     case "${scenario}" in
     postgres) run_postgres_scenario ;;
