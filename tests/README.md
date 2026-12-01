@@ -202,11 +202,14 @@ Isolation, for every run:
   `run.sh check` rejects published ports, Traefik or `dccd.*` labels, host networking,
   `privileged`, the Docker socket, `/mnt/` paths and SOPS in scenario files.
 - The scenario runs under `env -i`: it gets `PATH`, `HOME` and `HOSTTEST_*` only, never SOPS keys.
-  Encryption uses a throwaway AGE key pair generated per run.
-- Cleanup runs on every exit, failure and Ctrl-C included, and the summary reports leftovers.
-  The whole scenario is limited to `HOSTTEST_TIMEOUT` (default `20m`).
-- `--zfs <parent>` only works on a parent you marked once by hand with
-  `zfs set org.devsecninja:hosttest-parent=on <parent>`. The runner creates
+  Encryption uses a throwaway AGE key pair generated per run. Only the local default Docker
+  daemon is used: the runner refuses `DOCKER_HOST`, `DOCKER_CONTEXT` or another selected context.
+- Cleanup runs on every exit, failure and Ctrl-C included (the scenario is stopped first so its
+  own cleanup runs), and the summary reports leftovers. `clean` only removes scratch directories
+  holding the runner's run-id marker. The whole scenario is limited to `HOSTTEST_TIMEOUT`
+  (default `20m`).
+- `--zfs <parent>` only works on a parent with an absolute mountpoint that you marked once by
+  hand with `zfs set org.devsecninja:hosttest-parent=on <parent>`. The runner creates
   `<parent>/hosttest-<run id>` and only destroys datasets whose name and
   `org.devsecninja:hosttest` property both match a run id.
 

@@ -29,6 +29,7 @@ echo "docker $*" >>"${MOCK_CALLS}"
 case "$1 ${2:-}" in
 "ps "* | "network ls") [ -z "${MOCK_DOCKER_IDS:-}" ] || echo "${MOCK_DOCKER_IDS}" ;;
 "version "*) echo 27.0.0 ;;
+"context show") echo default ;;
 *) ;;
 esac
 MOCK
@@ -68,6 +69,27 @@ YAML
     assert_output --partial "ports:"
     assert_output --partial "traefik.enable=true"
     assert_output --partial "docker.sock"
+}
+
+@test "run.sh check: rejects mapping-form Traefik and dccd labels" {
+    mkdir -p "${FAKE}/tests/host/bad"
+    cat >"${FAKE}/tests/host/bad/compose.yaml" <<'YAML'
+services:
+  web:
+    labels:
+      traefik.enable: true
+      "dccd.backup-jobs": "01"
+YAML
+    run bash "${RUN}" check
+    assert_failure 1
+    assert_output --partial "traefik.enable: true"
+    assert_output --partial "dccd.backup-jobs"
+}
+
+@test "run.sh run: refuses a non-default Docker endpoint" {
+    DOCKER_HOST=tcp://192.0.2.1:2375 run bash "${RUN}" run ok --yes
+    assert_failure 2
+    assert_output --partial "local default Docker daemon"
 }
 
 @test "run.sh run: without --yes is a dry run that creates nothing" {
@@ -155,6 +177,15 @@ SH
     assert_output --partial "last 30 log lines:"
     assert_output --partial "boom"
     assert_output --partial "cleanup:  ok, 0 leftovers"
+}
+
+@test "run.sh clean: never removes directories the runner did not create" {
+    mkdir -p "${HOSTTEST_TMP}/hosttest-1TrashTZ-not-a-run" "${HOSTTEST_TMP}/hosttest-20261201T120000Z-abcd"
+    run bash "${RUN}" clean --yes
+    assert_success
+    assert_output "hosttest: no leftovers"
+    [ -d "${HOSTTEST_TMP}/hosttest-1TrashTZ-not-a-run" ]
+    [ -d "${HOSTTEST_TMP}/hosttest-20261201T120000Z-abcd" ]
 }
 
 @test "run.sh clean: without --yes only lists leftovers" {

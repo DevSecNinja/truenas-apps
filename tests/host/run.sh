@@ -28,6 +28,7 @@ ZFS_PROP="org.devsecninja:hosttest"
 RUN_ID_RE='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4}$'
 TIMEOUT="${HOSTTEST_TIMEOUT:-20m}"
 TMP_BASE="${HOSTTEST_TMP:-/tmp}"
+SCRATCH_MARKER=".hosttest-run"
 
 SCENARIO=""
 RUN_ID=""
@@ -55,7 +56,7 @@ usage() {
 # check — reject anything in a scenario that could reach production.
 check() {
     local -a patterns=(
-        '(traefik|dccd)\.[a-z0-9.-]+='
+        '(traefik|dccd)\.[a-z0-9.-]+"?[[:space:]]*[=:]'
         '^[[:space:]]*ports:|--publish|(^|[[:space:]])-p[[:space:]]+[0-9]'
         '(--net(work)?[= ]+|network_mode:[[:space:]]*)"?host'
         '--privileged|privileged:[[:space:]]*true'
@@ -81,14 +82,25 @@ check() {
 
 # leftovers [run id] — one "kind<TAB>id" line per object from any (or one) run.
 leftovers() {
-    local filter="label=${LABEL_KEY}${1:+=$1}" glob="hosttest-${1:-[0-9]*T*Z-*}"
+    local filter="label=${LABEL_KEY}${1:+=$1}" dir id
     docker ps -aq --filter "${filter}" | sed 's/^/container\t/'
     docker network ls -q --filter "${filter}" | sed 's/^/network\t/'
     if command -v zfs >/dev/null; then
         zfs list -H -t filesystem -o name,"${ZFS_PROP}" |
             awk -F'\t' -v id="${1:-}" '$2 != "-" && (id == "" || $2 == id) { print "dataset\t" $1 }'
     fi
-    find "${TMP_BASE}" -maxdepth 1 -type d -name "${glob}" | sed 's/^/scratch\t/'
+    # Scratch only when the runner provably made it: a full run id in the name,
+    # owned by us, not a symlink, and holding a marker with that same run id.
+    for dir in "${TMP_BASE}"/hosttest-*; do
+        id="${dir##*/hosttest-}"
+        [[ "${id}" =~ ${RUN_ID_RE} ]] || continue
+        [ -z "${1:-}" ] || [ "${id}" = "$1" ] || continue
+        if [ -L "${dir}" ] || [ ! -d "${dir}" ] || [ ! -O "${dir}" ] ||
+            [ "$(cat "${dir}/${SCRATCH_MARKER}" 2>/dev/null)" != "${id}" ]; then
+            continue
+        fi
+        printf 'scratch\t%s\n' "${dir}"
+    done
 }
 
 # zfs_destroy <dataset> — only a hosttest-<run id> child whose property matches.
@@ -133,6 +145,18 @@ guard_leftovers() {
     [ -z "$(leftovers)" ] || refuse "leftovers from an earlier run exist; see: run.sh clean"
 }
 
+# guard_docker — every phase (guards, scenario, cleanup) must reach the same
+# daemon. The scenario gets a fresh HOME and no DOCKER_* variables, so only the
+# local default daemon is consistent.
+guard_docker() {
+    local ctx
+    [ -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}" ] ||
+        refuse "DOCKER_HOST or DOCKER_CONTEXT is set; host tests use the local default Docker daemon only"
+    ctx="$(docker context show 2>/dev/null || echo default)"
+    [ "${ctx:-default}" = default ] ||
+        refuse "Docker context '${ctx}' is selected; host tests use the local default Docker daemon only"
+}
+
 # preflight — print what is missing on the host; return 1 when anything is.
 preflight() {
     local -a tools missing=()
@@ -142,8 +166,11 @@ preflight() {
         command -v "${tool}" >/dev/null || missing+=("${tool}")
     done
     docker info >/dev/null 2>&1 || missing+=("docker-daemon-access")
-    if [ -n "${ZFS_PARENT}" ] && [ "$(zfs get -H -o value "${ZFS_MARK}" "${ZFS_PARENT}" 2>/dev/null)" != on ]; then
-        missing+=("zfs-parent-mark (zfs set ${ZFS_MARK}=on ${ZFS_PARENT})")
+    if [ -n "${ZFS_PARENT}" ]; then
+        [ "$(zfs get -H -o value "${ZFS_MARK}" "${ZFS_PARENT}" 2>/dev/null)" = on ] ||
+            missing+=("zfs-parent-mark (zfs set ${ZFS_MARK}=on ${ZFS_PARENT})")
+        [[ "$(zfs get -H -o value mountpoint "${ZFS_PARENT}" 2>/dev/null)" == /* ]] ||
+            missing+=("zfs-parent-mountpoint (${ZFS_PARENT} needs an absolute mountpoint)")
     fi
     if [ "${#missing[@]}" -gt 0 ]; then
         echo "missing:  ${missing[*]}"
@@ -164,10 +191,16 @@ make_scratch() {
         DATASET="${ZFS_PARENT}/hosttest-${RUN_ID}"
         zfs create -o "${ZFS_PROP}=${RUN_ID}" "${DATASET}"
         SCRATCH="$(zfs get -H -o value mountpoint "${DATASET}")"
+        if [[ "${SCRATCH}" != /* ]] || [ "$(zfs get -H -o value mounted "${DATASET}")" != yes ]; then
+            echo "hosttest: refused: ${DATASET} is not mounted at an absolute path (mountpoint ${SCRATCH})" >&2
+            SCRATCH=""
+            exit 2
+        fi
     else
         SCRATCH="${TMP_BASE}/hosttest-${RUN_ID}"
         mkdir -m 700 "${SCRATCH}"
     fi
+    echo "${RUN_ID}" >"${SCRATCH}/${SCRATCH_MARKER}"
     LOG="${SCRATCH}/run.log"
 }
 
@@ -322,4 +355,5 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+[ "${command}" = check ] || guard_docker
 "cmd_${command}"
