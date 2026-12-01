@@ -63,8 +63,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # No age package: the script downloads the pinned release, the same path
+      # the by-hand host tests (tests/host/) take on the server.
       - name: Install dependencies
-        run: sudo apt-get install -y --no-install-recommends age zstd sqlite3
+        run: sudo apt-get install -y --no-install-recommends zstd sqlite3
 
       - name: Run v5 backup/restore test
         run: bash scripts/gha-backup-restore-test-v5.sh postgres sqlite

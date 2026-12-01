@@ -28,8 +28,18 @@
 # Container logs are written to ${V5_LOG_DIR:-/tmp/db-backup-v5-logs} so the
 # workflow can upload them as evidence for the dccd.sh v5 log patterns.
 #
-# Required host tools: docker, age, age-keygen, zstd, sqlite3, openssl, jq,
-# sha1sum.
+# Isolation: every container and the network carry V5_LABEL and the V5_PREFIX
+# name prefix, the network is --internal (no egress), and containers run with
+# memory, CPU and PID limits. The by-hand host tests (tests/host/) run this
+# same script on the server with these overrides, all optional:
+#
+#   V5_PREFIX      name prefix for containers and the network (backup-v5)
+#   V5_LABEL       key=value label on every container and the network
+#   V5_WORK_BASE   parent directory of the scratch directory (/tmp)
+#   V5_BACKUP_UID  UID:GID the non-root PostgreSQL backup runs as (the caller's)
+#
+# Required host tools: docker, zstd, sqlite3, openssl, jq, sha1sum, and age
+# plus age-keygen (downloaded at the pinned version when not on PATH).
 
 set -euo pipefail
 
@@ -39,17 +49,29 @@ POSTGRES_IMAGE="docker.io/library/postgres:18.3-alpine@sha256:4da1a4828be1260409
 # renovate: datasource=docker depName=docker.io/nfrastack/db-backup
 DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.1.0@sha256:ba22f39d350e84a0f68cb7395b4ac813c0d1c1fbbb92dd5937050e45b84d7942"
 
-NETWORK="backup-v5-test-net"
+# Used only when age is not on PATH (the TrueNAS host). Renovate bumps the
+# version; update AGE_SHA256 from the release's linux-amd64 asset digest.
+# renovate: datasource=github-releases depName=FiloSottile/age
+AGE_VERSION="v1.3.2"
+AGE_SHA256="cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
+
+PREFIX="${V5_PREFIX:-backup-v5}"
+LABEL="${V5_LABEL:-io.github.devsecninja.test=backup-v5}"
+LIMITS=(--memory 1g --cpus 2 --pids-limit 256)
+NETWORK="${PREFIX}-test-net"
 DB_NAME="restore_test"
 DB_USER="testuser"
 DB_PASS="testpassrestore" # gitleaks:allow — CI-only test credential, not a real secret
-PG_SOURCE="backup-v5-pg-source"
-PG_RESTORE="backup-v5-pg-restore"
+PG_SOURCE="${PREFIX}-pg-source"
+PG_RESTORE="${PREFIX}-pg-restore"
 SENTINEL="sentinel_$(date +%s)_$$"
-WORK_DIR="$(mktemp -d /tmp/backup-restore-test-v5.XXXXXX)"
+WORK_DIR="$(mktemp -d "${V5_WORK_BASE:-/tmp}/backup-restore-test-v5.XXXXXX")"
 LOG_DIR="${V5_LOG_DIR:-/tmp/db-backup-v5-logs}"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
+BACKUP_IDS="${V5_BACKUP_UID:-${HOST_UID}:${HOST_GID}}"
+BACKUP_UID="${BACKUP_IDS%%:*}"
+BACKUP_GID="${BACKUP_IDS##*:}"
 BIGINTS="9223372036854775807,-9223372036854775808,9007199254740993"
 WRITER_PID=""
 SQLITE_HOLDER_PID=""
@@ -91,8 +113,24 @@ pg() {
         --set ON_ERROR_STOP=on -q -t -A "${@:2}"
 }
 
+# ensure_age — put age and age-keygen on PATH, downloading the pinned release
+# into the scratch directory (removed on exit) when they are missing.
+ensure_age() {
+    if command -v age >/dev/null && command -v age-keygen >/dev/null; then
+        return 0
+    fi
+    local tarball="${WORK_DIR}/age.tar.gz"
+    [ "$(uname -m)" = x86_64 ] || die "age is not on PATH and the pinned download is linux-amd64 only"
+    log_info "age not found; downloading ${AGE_VERSION} (linux-amd64)"
+    curl -fsSL -o "${tarball}" \
+        "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
+    echo "${AGE_SHA256}  ${tarball}" | sha256sum -c --quiet - || die "age ${AGE_VERSION} checksum mismatch"
+    tar -xzf "${tarball}" -C "${WORK_DIR}"
+    PATH="${WORK_DIR}/age:${PATH}"
+}
+
 start_postgres() {
-    docker run -d --name "${1}" --network "${NETWORK}" \
+    docker run -d --name "${1}" --network "${NETWORK}" --label "${LABEL}" "${LIMITS[@]}" \
         -e POSTGRES_DB="${DB_NAME}" -e POSTGRES_USER="${DB_USER}" -e POSTGRES_PASSWORD="${DB_PASS}" \
         "${POSTGRES_IMAGE}" >/dev/null
     local attempts=0
@@ -163,7 +201,7 @@ run_backup() {
     local name="$1" backup_dir="$2" config="$3" pass="$4"
     shift 4
     BACKUP_RC=0
-    docker run --rm --name "backup-v5-${name}" \
+    docker run --rm --name "${PREFIX}-${name}" --label "${LABEL}" \
         -e MODE=MANUAL -e MANUAL_RUN_FOREVER=FALSE -e SETUP_TYPE=MANUAL \
         -e DB_BACKUP_AGE_RECIPIENT="${AGE_RECIPIENT}" -e DB_PASS="${pass}" \
         -v "${config}:/config/db-backup.yml:ro" -v "${backup_dir}:/backup" \
@@ -193,7 +231,8 @@ check_artifact() {
     local dir="$1" owner="$2" meta files count artifact header sum want
     # Mode and owner first, as root: the artifact is 600 and the backup
     # directory may belong to root. Then hand everything to the runner user.
-    meta="$(docker run --rm --network none -v "${dir}:/backup" --entrypoint /bin/sh "${POSTGRES_IMAGE}" \
+    meta="$(docker run --rm --network none --label "${LABEL}" "${LIMITS[@]}" -v "${dir}:/backup" \
+        --entrypoint /bin/sh "${POSTGRES_IMAGE}" \
         -c "stat -c '%a %u:%g' /backup/*.age; chown -R ${HOST_UID}:${HOST_GID} /backup")"
     files="$(find "${dir}" -path "${dir}/.dbb" -prune -o -type f -print)"
     log_info "artifacts:"$'\n'"${files}"
@@ -272,19 +311,20 @@ run_postgres_scenario() {
     seed_postgres
     pg_config "${config}"
     # Same identity pattern as pocket-id-db-backup: a named user with a fixed UID.
+    [ "${BACKUP_UID}" != 0 ] || die "the PostgreSQL scenario needs a non-root UID; set V5_BACKUP_UID=<uid>:<gid>"
     identity=(
         -e DBBACKUP_USER=cibackup -e DBBACKUP_GROUP=cibackup
-        -e CONTAINER_INIT_PRE_COMMAND="addgroup -g ${HOST_GID} cibackup && adduser -D -H -u ${HOST_UID} -G cibackup cibackup"
+        -e CONTAINER_INIT_PRE_COMMAND="addgroup -g ${BACKUP_GID} cibackup && adduser -D -H -u ${BACKUP_UID} -G cibackup cibackup"
     )
-    run_backup postgres "${dir}" "${config}" "${DB_PASS}" --network "${NETWORK}" "${identity[@]}"
+    run_backup postgres "${dir}" "${config}" "${DB_PASS}" --network "${NETWORK}" "${LIMITS[@]}" "${identity[@]}"
     expect_one_successful_run postgres
-    check_artifact "${dir}" "${HOST_UID}:${HOST_GID}"
+    check_artifact "${dir}" "${BACKUP_UID}:${BACKUP_GID}"
     restore_postgres
     [ "${RESTORE_RESULT}" = ok ] || die "PostgreSQL restore result: ${RESTORE_RESULT}"
 
     log_info "Wrong password: the container must exit non-zero and log status=failed..."
     run_backup postgres-failure "${WORK_DIR}/pgsql-fail" "${config}" "wrong-password" \
-        --network "${NETWORK}" "${identity[@]}"
+        --network "${NETWORK}" "${LIMITS[@]}" "${identity[@]}"
     grep -q 'job=db01 type=backup status=failed' "${LOG_DIR}/postgres-failure.log" ||
         die "a failed backup logged no 'status=failed' line"
     [ "${BACKUP_RC}" -ne 0 ] || die "a failed backup exited 0; Compose and dccd.sh would treat it as a success"
@@ -312,7 +352,7 @@ run_consistency_scenario() {
         done
     ) &
     WRITER_PID=$!
-    run_backup consistency "${dir}" "${config}" "${DB_PASS}" --network "${NETWORK}" \
+    run_backup consistency "${dir}" "${config}" "${DB_PASS}" --network "${NETWORK}" "${LIMITS[@]}" \
         -e DBBACKUP_USER=root -e DBBACKUP_GROUP=root
     stop_pid "${WRITER_PID}"
     WRITER_PID=""
@@ -353,7 +393,7 @@ SQL
     done
     write_config "${config}" "      type: sqlite
       host: /db/${DB_NAME}.db"
-    run_backup sqlite "${dir}" "${config}" "" --network none --memory 1024m --pids-limit 100 \
+    run_backup sqlite "${dir}" "${config}" "" --network none --memory 1024m --cpus 2 --pids-limit 100 \
         --security-opt no-new-privileges:true -e DBBACKUP_USER=root -e DBBACKUP_GROUP=root \
         -v "${src}:/db:ro"
     kill -0 "${SQLITE_HOLDER_PID}" 2>/dev/null ||
@@ -373,9 +413,11 @@ SQL
 }
 
 mkdir -p "${LOG_DIR}"
+ensure_age
 age-keygen -o "${WORK_DIR}/identity.txt" 2>/dev/null
 AGE_RECIPIENT="$(age-keygen -y "${WORK_DIR}/identity.txt")"
-docker network create "${NETWORK}" >/dev/null
+# --internal: containers reach each other but nothing outside the host.
+docker network create --internal --label "${LABEL}" "${NETWORK}" >/dev/null
 
 scenarios=("$@")
 [ "${#scenarios[@]}" -gt 0 ] || scenarios=(postgres sqlite consistency)
