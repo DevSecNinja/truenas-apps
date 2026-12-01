@@ -1312,6 +1312,15 @@ compose_up_wait_tolerant() {
     return 1
 }
 
+# Default-mode discovery: print every Compose file under the current directory,
+# sorted. Skips runtime data/ and backups/ directories, and ./tests, which holds
+# test fixtures and by-hand host tests that must never be deployed.
+discover_compose_files() {
+    find . \( -path ./tests -o -name data -o -name backups \) -prune -o -type f \
+        \( -name 'docker-compose.yml' -o -name 'docker-compose.yaml' -o -name 'compose.yaml' -o -name 'compose.yml' \) \
+        -print | sort
+}
+
 # Deploy a single compose file (with optional overrides)
 redeploy_compose_file() {
     local file=$1
@@ -1654,7 +1663,7 @@ update_compose_files() {
                     else
                         other_files+=("${file}")
                     fi
-                done < <(find . \( -name data -o -name backups \) -prune -o -type f \( -name 'docker-compose.yml' -o -name 'docker-compose.yaml' -o -name 'compose.yaml' -o -name 'compose.yml' \) -print | sort)
+                done < <(discover_compose_files)
             fi
 
             for file in "${other_files[@]}" "${traefik_files[@]}"; do
