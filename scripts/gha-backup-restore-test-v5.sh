@@ -104,13 +104,17 @@ cleanup() {
     stop_pid "${WRITER_PID}"
     stop_pid "${SQLITE_HOLDER_PID}"
     # Only once this run owns the names: never remove another run's objects.
+    # -v also drops the anonymous data volume each postgres container gets.
     if [ "${DOCKER_OWNED}" = 1 ]; then
-        docker rm -f "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null 2>&1 || true
+        docker ps -aq --filter "label=${LABEL}" --filter "name=^${PREFIX}-" |
+            xargs -r docker rm -fv >/dev/null 2>&1 || true
         docker network rm "${NETWORK}" >/dev/null 2>&1 || true
     fi
     rm -rf "${WORK_DIR}"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 pg() {
     docker exec -i -e PGPASSWORD="${DB_PASS}" "${1}" psql -U "${DB_USER}" -d "${DB_NAME}" \
@@ -235,8 +239,8 @@ check_artifact() {
     local dir="$1" owner="$2" meta files count artifact header sum want
     # Mode and owner first, as root: the artifact is 600 and the backup
     # directory may belong to root. Then hand everything to the runner user.
-    meta="$(docker run --rm --network none --label "${LABEL}" "${LIMITS[@]}" -v "${dir}:/backup" \
-        --entrypoint /bin/sh "${POSTGRES_IMAGE}" \
+    meta="$(docker run --rm --name "${PREFIX}-stat" --network none --label "${LABEL}" "${LIMITS[@]}" \
+        -v "${dir}:/backup" --entrypoint /bin/sh "${POSTGRES_IMAGE}" \
         -c "stat -c '%a %u:%g' /backup/*.age; chown -R ${HOST_UID}:${HOST_GID} /backup")"
     files="$(find "${dir}" -path "${dir}/.dbb" -prune -o -type f -print)"
     log_info "artifacts:"$'\n'"${files}"
@@ -315,7 +319,7 @@ run_postgres_scenario() {
     seed_postgres
     pg_config "${config}"
     # Same identity pattern as pocket-id-db-backup: a named user with a fixed UID.
-    [ "${BACKUP_UID}" != 0 ] || die "the PostgreSQL scenario needs a non-root UID; set V5_BACKUP_UID=<uid>:<gid>"
+    [ "$((10#${BACKUP_UID}))" -ne 0 ] || die "the PostgreSQL scenario needs a non-root UID; set V5_BACKUP_UID=<uid>:<gid>"
     identity=(
         -e DBBACKUP_USER=cibackup -e DBBACKUP_GROUP=cibackup
         -e CONTAINER_INIT_PRE_COMMAND="addgroup -g ${BACKUP_GID} cibackup && adduser -D -H -u ${BACKUP_UID} -G cibackup cibackup"
@@ -334,7 +338,7 @@ run_postgres_scenario() {
     [ "${BACKUP_RC}" -ne 0 ] || die "a failed backup exited 0; Compose and dccd.sh would treat it as a success"
     log_info "failed backup exited ${BACKUP_RC} and logged status=failed"
 
-    docker rm -f "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null
+    docker rm -fv "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null
     log_info "v5 PostgreSQL scenario PASSED"
 }
 
@@ -366,7 +370,7 @@ run_consistency_scenario() {
     if [ "${RESTORE_RESULT}" != ok ]; then
         die "consistency scenario FAILED (${RESTORE_RESULT}): a backup taken during writes did not restore with intact foreign keys"
     fi
-    docker rm -f "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null
+    docker rm -fv "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null
     log_info "v5 consistency scenario PASSED"
 }
 
@@ -417,6 +421,7 @@ SQL
 }
 
 mkdir -p "${LOG_DIR}"
+[[ "${BACKUP_IDS}" =~ ^[0-9]+:[0-9]+$ ]] || die "V5_BACKUP_UID must be <uid>:<gid> with numeric values, got '${BACKUP_IDS}'"
 ensure_age
 age-keygen -o "${WORK_DIR}/identity.txt" 2>/dev/null
 AGE_RECIPIENT="$(age-keygen -y "${WORK_DIR}/identity.txt")"
