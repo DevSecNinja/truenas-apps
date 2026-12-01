@@ -69,10 +69,9 @@ jobs:
       - name: Run v5 backup/restore test
         run: bash scripts/gha-backup-restore-test-v5.sh postgres sqlite
 
-      # v5 dumps PostgreSQL without a snapshot transaction. Report the result
-      # without blocking until upstream answers; the step shows as failed.
-      - name: Run v5 consistency probe (concurrent writes)
-        continue-on-error: true
+      # Blocking since 5.1.0 dumps inside a snapshot transaction
+      # (options.single_transaction, nfrastack/db-backup#608).
+      - name: Run v5 consistency test (concurrent writes)
         run: bash scripts/gha-backup-restore-test-v5.sh consistency
 
       - name: Upload v5 container logs
