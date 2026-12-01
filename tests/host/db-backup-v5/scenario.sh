@@ -20,6 +20,9 @@ export V5_BACKUP_UID="3999:3999"
 sed -nE 's/^[A-Z0-9_]+_IMAGE="([^"]+)"$/hosttest-image \1/p' "${script}"
 
 rc=0
+# timeout signals this shell and the running step together. With a trap set,
+# bash waits for the step to finish its own Docker cleanup before exiting.
+trap 'echo "hosttest-step interrupted FAIL"; exit 143' TERM INT
 for step in postgres sqlite consistency; do
     if bash "${script}" "${step}"; then
         echo "hosttest-step ${step} PASS"

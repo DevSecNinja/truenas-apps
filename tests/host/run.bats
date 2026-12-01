@@ -27,7 +27,11 @@ SH
 #!/bin/bash
 echo "docker $*" >>"${MOCK_CALLS}"
 case "$1 ${2:-}" in
-"ps "* | "network ls") [ -z "${MOCK_DOCKER_IDS:-}" ] || echo "${MOCK_DOCKER_IDS}" ;;
+"ps "*)
+    [ ! -e "${MOCK_DOCKER_FAIL_FLAG:-/nonexistent}" ] || exit 1
+    [ -z "${MOCK_DOCKER_IDS:-}" ] || echo "${MOCK_DOCKER_IDS}"
+    ;;
+"network ls") [ -z "${MOCK_DOCKER_IDS:-}" ] || echo "${MOCK_DOCKER_IDS}" ;;
 "version "*) echo 27.0.0 ;;
 "context show") echo default ;;
 *) ;;
@@ -186,6 +190,16 @@ SH
     assert_output "hosttest: no leftovers"
     [ -d "${HOSTTEST_TMP}/hosttest-1TrashTZ-not-a-run" ]
     [ -d "${HOSTTEST_TMP}/hosttest-20261201T120000Z-abcd" ]
+}
+
+@test "run.sh run: a failed leftover query is reported as FAILED, never as clean" {
+    export MOCK_DOCKER_FAIL_FLAG="${BATS_TEST_TMPDIR}/docker-down"
+    printf '#!/bin/bash\necho "hosttest-step only PASS"\ntouch "%s"\n' "${MOCK_DOCKER_FAIL_FLAG}" \
+        >"${FAKE}/tests/host/ok/scenario.sh"
+    run bash "${RUN}" run ok --yes
+    assert_failure 1
+    assert_output --regexp "result:   PASS \([0-9]+s\)"
+    assert_output --partial "cleanup:  FAILED, unknown leftovers"
 }
 
 @test "run.sh clean: without --yes only lists leftovers" {

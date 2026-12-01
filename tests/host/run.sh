@@ -81,13 +81,17 @@ check() {
 }
 
 # leftovers [run id] — one "kind<TAB>id" line per object from any (or one) run.
+# Fails when Docker or ZFS can't be queried: an unknown inventory is not empty.
 leftovers() {
-    local filter="label=${LABEL_KEY}${1:+=$1}" dir id
-    docker ps -aq --filter "${filter}" | sed 's/^/container\t/'
-    docker network ls -q --filter "${filter}" | sed 's/^/network\t/'
+    local filter="label=${LABEL_KEY}${1:+=$1}" dir id out
+    out="$(docker ps -aq --filter "${filter}")" || return 1
+    [ -z "${out}" ] || awk '{ print "container\t" $0 }' <<<"${out}"
+    out="$(docker network ls -q --filter "${filter}")" || return 1
+    [ -z "${out}" ] || awk '{ print "network\t" $0 }' <<<"${out}"
     if command -v zfs >/dev/null; then
-        zfs list -H -t filesystem -o name,"${ZFS_PROP}" |
-            awk -F'\t' -v id="${1:-}" '$2 != "-" && (id == "" || $2 == id) { print "dataset\t" $1 }'
+        out="$(zfs list -H -t filesystem -o name,"${ZFS_PROP}")" || return 1
+        [ -z "${out}" ] || awk -F'\t' -v id="${1:-}" \
+            '$2 != "-" && (id == "" || $2 == id) { print "dataset\t" $1 }' <<<"${out}"
     fi
     # Scratch only when the runner provably made it: a full run id in the name,
     # owned by us, not a symlink, and holding a marker with that same run id.
@@ -114,9 +118,10 @@ zfs_destroy() {
     zfs destroy -r "${name}"
 }
 
-# remove_leftovers [run id] [keep scratch]
+# remove_leftovers [run id] [keep scratch] — fails when the inventory can't be read.
 remove_leftovers() {
-    local kind id
+    local kind id list
+    list="$(leftovers "${1:-}")" || return 1
     while IFS=$'\t' read -r kind id; do
         case "${kind}" in
         container) docker rm -fv "${id}" >/dev/null || true ;;
@@ -125,7 +130,7 @@ remove_leftovers() {
         scratch) [ "${2:-0}" = 1 ] || rm -rf -- "${id}" ;;
         *) ;;
         esac
-    done < <(leftovers "${1:-}")
+    done <<<"${list}"
 }
 
 # guard_checkout — never run from a checkout holding decrypted secrets (dccd's).
@@ -142,7 +147,9 @@ guard_scenario() {
 }
 
 guard_leftovers() {
-    [ -z "$(leftovers)" ] || refuse "leftovers from an earlier run exist; see: run.sh clean"
+    local found
+    found="$(leftovers)" || refuse "could not list Docker or ZFS objects; is the Docker daemon reachable?"
+    [ -z "${found}" ] || refuse "leftovers from an earlier run exist; see: run.sh clean"
 }
 
 # guard_docker — every phase (guards, scenario, cleanup) must reach the same
@@ -206,7 +213,7 @@ make_scratch() {
 
 # finish — on every exit of `run`: remove this run's objects, then summarise.
 finish() {
-    local result=PASS tail_lines="" steps="" images="" left where
+    local result=PASS tail_lines="" steps="" images="" left where cleanup=ok
     trap - EXIT INT TERM
     [ "${SCENARIO_RC}" -eq 0 ] || result=FAIL
     [ "${SCENARIO_RC}" -ne 124 ] || result="FAIL (timeout after ${TIMEOUT})"
@@ -218,10 +225,15 @@ finish() {
     fi
     where="${SCRATCH:-not created}"
     [ -z "${DATASET}" ] || where="zfs ${DATASET} (acltype=$(zfs get -H -o value acltype "${DATASET}" 2>/dev/null))"
-    remove_leftovers "${RUN_ID}" "${KEEP}"
-    left="$(leftovers "${RUN_ID}")"
-    [ "${KEEP}" = 0 ] || left="$(grep -v -e '^scratch' -e '^dataset' <<<"${left}" || true)"
-    left="$(grep -c . <<<"${left}" || true)"
+    remove_leftovers "${RUN_ID}" "${KEEP}" || cleanup=FAILED
+    if left="$(leftovers "${RUN_ID}")"; then
+        [ "${KEEP}" = 0 ] || left="$(grep -v -e '^scratch' -e '^dataset' <<<"${left}" || true)"
+        left="$(grep -c . <<<"${left}" || true)"
+        [ "${left}" = 0 ] || cleanup=FAILED
+    else
+        left=unknown
+        cleanup=FAILED
+    fi
     echo
     echo "=== hosttest ${SCENARIO} ==="
     echo "run:      ${RUN_ID}   ref: $(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
@@ -230,23 +242,27 @@ finish() {
     echo "images:   ${images:-none reported}"
     echo "steps:    ${steps:-none reported}"
     echo "result:   ${result} ($(($(date +%s) - START))s)"
-    echo "cleanup:  $([ "${left}" = 0 ] && echo ok || echo FAILED), ${left} leftovers"
+    echo "cleanup:  ${cleanup}, ${left} leftovers"
     [ -z "${tail_lines}" ] || printf 'last 30 log lines:\n%s\n' "${tail_lines}"
     echo "=== end ==="
-    if [ "${result}" != PASS ] || [ "${left}" != 0 ]; then
+    if [ "${result}" != PASS ] || [ "${cleanup}" != ok ]; then
         exit 1
     fi
     exit 0
 }
 
 cmd_list() {
-    local dir
+    local dir found
     echo "scenarios:"
     for dir in "${HOST_DIR}"/*/; do
         [ ! -f "${dir}scenario.sh" ] || basename "${dir}" | sed 's/^/  /'
     done
     echo "leftovers:"
-    leftovers | sed 's/^/  /'
+    found="$(leftovers)" || {
+        echo "hosttest: could not list Docker or ZFS objects" >&2
+        return 1
+    }
+    [ -z "${found}" ] || awk '{ print "  " $0 }' <<<"${found}"
 }
 
 cmd_check() {
@@ -311,7 +327,10 @@ interrupt() {
 
 cmd_clean() {
     local found
-    found="$(leftovers)"
+    found="$(leftovers)" || {
+        echo "hosttest: could not list Docker or ZFS objects; nothing removed" >&2
+        return 1
+    }
     if [ -z "${found}" ]; then
         echo "hosttest: no leftovers"
         return 0
@@ -321,10 +340,12 @@ cmd_clean() {
         echo "(dry run; add --yes to remove these)"
         return 0
     fi
-    remove_leftovers
-    found="$(leftovers)"
-    if [ -n "${found}" ]; then
-        printf 'hosttest: could not remove:\n%s\n' "${found}" >&2
+    remove_leftovers || {
+        echo "hosttest: could not list Docker or ZFS objects during removal" >&2
+        return 1
+    }
+    if ! found="$(leftovers)" || [ -n "${found}" ]; then
+        printf 'hosttest: could not confirm removal; remaining:\n%s\n' "${found:-unknown}" >&2
         return 1
     fi
     echo "hosttest: leftovers removed"
