@@ -75,6 +75,7 @@ BACKUP_GID="${BACKUP_IDS##*:}"
 BIGINTS="9223372036854775807,-9223372036854775808,9007199254740993"
 WRITER_PID=""
 SQLITE_HOLDER_PID=""
+DOCKER_OWNED=0
 # Set by run_backup, check_artifact and restore_postgres; functions report
 # through these instead of exit codes so `set -e` is never suspended.
 BACKUP_RC=0
@@ -102,8 +103,11 @@ stop_pid() {
 cleanup() {
     stop_pid "${WRITER_PID}"
     stop_pid "${SQLITE_HOLDER_PID}"
-    docker rm -f "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null 2>&1 || true
-    docker network rm "${NETWORK}" >/dev/null 2>&1 || true
+    # Only once this run owns the names: never remove another run's objects.
+    if [ "${DOCKER_OWNED}" = 1 ]; then
+        docker rm -f "${PG_SOURCE}" "${PG_RESTORE}" >/dev/null 2>&1 || true
+        docker network rm "${NETWORK}" >/dev/null 2>&1 || true
+    fi
     rm -rf "${WORK_DIR}"
 }
 trap cleanup EXIT
@@ -416,8 +420,17 @@ mkdir -p "${LOG_DIR}"
 ensure_age
 age-keygen -o "${WORK_DIR}/identity.txt" 2>/dev/null
 AGE_RECIPIENT="$(age-keygen -y "${WORK_DIR}/identity.txt")"
+for name in "${PG_SOURCE}" "${PG_RESTORE}"; do
+    if docker container inspect "${name}" >/dev/null 2>&1; then
+        die "container ${name} already exists (another run?); set V5_PREFIX to a unique value"
+    fi
+done
+if docker network inspect "${NETWORK}" >/dev/null 2>&1; then
+    die "network ${NETWORK} already exists (another run?); set V5_PREFIX to a unique value"
+fi
 # --internal: containers reach each other but nothing outside the host.
 docker network create --internal --label "${LABEL}" "${NETWORK}" >/dev/null
+DOCKER_OWNED=1
 
 scenarios=("$@")
 [ "${#scenarios[@]}" -gt 0 ] || scenarios=(postgres sqlite consistency)
