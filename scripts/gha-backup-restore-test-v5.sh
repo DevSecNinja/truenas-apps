@@ -66,6 +66,10 @@ PG_SOURCE="${PREFIX}-pg-source"
 PG_RESTORE="${PREFIX}-pg-restore"
 SENTINEL="sentinel_$(date +%s)_$$"
 WORK_DIR="$(mktemp -d "${V5_WORK_BASE:-/tmp}/backup-restore-test-v5.XXXXXX")"
+# Unique to this invocation (the scratch dir name): cleanup removes only
+# containers carrying it, never another run's, whatever its prefix or label.
+RUN_LABEL="io.github.devsecninja.test.run=${WORK_DIR##*/}"
+LABELS=(--label "${LABEL}" --label "${RUN_LABEL}")
 LOG_DIR="${V5_LOG_DIR:-/tmp/db-backup-v5-logs}"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
@@ -106,8 +110,7 @@ cleanup() {
     # Only once this run owns the names: never remove another run's objects.
     # -v also drops the anonymous data volume each postgres container gets.
     if [ "${DOCKER_OWNED}" = 1 ]; then
-        docker ps -aq --filter "label=${LABEL}" --filter "name=^${PREFIX}-" |
-            xargs -r docker rm -fv >/dev/null 2>&1 || true
+        docker ps -aq --filter "label=${RUN_LABEL}" | xargs -r docker rm -fv >/dev/null 2>&1 || true
         docker network rm "${NETWORK}" >/dev/null 2>&1 || true
     fi
     rm -rf "${WORK_DIR}"
@@ -138,7 +141,7 @@ ensure_age() {
 }
 
 start_postgres() {
-    docker run -d --name "${1}" --network "${NETWORK}" --label "${LABEL}" "${LIMITS[@]}" \
+    docker run -d --name "${1}" --network "${NETWORK}" "${LABELS[@]}" "${LIMITS[@]}" \
         -e POSTGRES_DB="${DB_NAME}" -e POSTGRES_USER="${DB_USER}" -e POSTGRES_PASSWORD="${DB_PASS}" \
         "${POSTGRES_IMAGE}" >/dev/null
     local attempts=0
@@ -209,7 +212,7 @@ run_backup() {
     local name="$1" backup_dir="$2" config="$3" pass="$4"
     shift 4
     BACKUP_RC=0
-    docker run --rm --name "${PREFIX}-${name}" --label "${LABEL}" \
+    docker run --rm --name "${PREFIX}-${name}" "${LABELS[@]}" \
         -e MODE=MANUAL -e MANUAL_RUN_FOREVER=FALSE -e SETUP_TYPE=MANUAL \
         -e DB_BACKUP_AGE_RECIPIENT="${AGE_RECIPIENT}" -e DB_PASS="${pass}" \
         -v "${config}:/config/db-backup.yml:ro" -v "${backup_dir}:/backup" \
@@ -239,7 +242,7 @@ check_artifact() {
     local dir="$1" owner="$2" meta files count artifact header sum want
     # Mode and owner first, as root: the artifact is 600 and the backup
     # directory may belong to root. Then hand everything to the runner user.
-    meta="$(docker run --rm --name "${PREFIX}-stat" --network none --label "${LABEL}" "${LIMITS[@]}" \
+    meta="$(docker run --rm --name "${PREFIX}-stat" --network none "${LABELS[@]}" "${LIMITS[@]}" \
         -v "${dir}:/backup" --entrypoint /bin/sh "${POSTGRES_IMAGE}" \
         -c "stat -c '%a %u:%g' /backup/*.age; chown -R ${HOST_UID}:${HOST_GID} /backup")"
     files="$(find "${dir}" -path "${dir}/.dbb" -prune -o -type f -print)"
@@ -434,7 +437,7 @@ if docker network inspect "${NETWORK}" >/dev/null 2>&1; then
     die "network ${NETWORK} already exists (another run?); set V5_PREFIX to a unique value"
 fi
 # --internal: containers reach each other but nothing outside the host.
-docker network create --internal --label "${LABEL}" "${NETWORK}" >/dev/null
+docker network create --internal "${LABELS[@]}" "${NETWORK}" >/dev/null
 DOCKER_OWNED=1
 
 scenarios=("$@")
