@@ -317,16 +317,16 @@ See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for testing details, commit con
 
 ## 🙏 Thank You
 
-| Project                                                       | Role                                                                                                                  |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [Age](https://github.com/FiloSottile/age)                     | Encryption key provider for SOPS                                                                                      |
-| [DevSecNinja/home](https://github.com/DevSecNinja/home)       | My (former) personal home repo — source of many compose configurations built up over the years                        |
-| [GitHub Copilot](https://github.com/features/copilot)         | AI coding assistant (Claude Sonnet & Opus models) — code may be AI-authored but is always reviewed and verified by me |
-| [Home Operations](https://discord.gg/home-operations)         | Discord community                                                                                                     |
-| [Let's Encrypt](https://letsencrypt.org/)                     | Free, automated SSL certificates                                                                                      |
-| [LinuxServer.io](https://www.linuxserver.io/)                 | Docker socket proxy keeping Traefik secure                                                                            |
-| [loganmarchione/dccd](https://github.com/loganmarchione/dccd) | The CD script this setup is based on                                                                                  |
-| [onedr0p/home-ops](https://github.com/onedr0p/home-ops)       | README inspiration & foundation for configs                                                                           |
-| [SOPS](https://github.com/getsops/sops)                       | Secret encryption                                                                                                     |
-| [Techno Tim](https://technotim.com/posts/truenas-docker-pro/) | The guide this setup is built on                                                                                      |
-| [TrueNAS](https://www.truenas.com/)                           | The platform powering this home lab                                                                                   |
+| Project                                                                                            | Role                                                                                                                  |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [Age](https://github.com/FiloSottile/age)                                                          | Encryption key provider for SOPS                                                                                      |
+| [DevSecNinja/home](https://web.archive.org/web/20250705181508/https://github.com/DevSecNinja/home) | My (former) personal home repo — source of many compose configurations built up over the years                        |
+| [GitHub Copilot](https://github.com/features/copilot)                                              | AI coding assistant (Claude Sonnet & Opus models) — code may be AI-authored but is always reviewed and verified by me |
+| [Home Operations](https://discord.gg/home-operations)                                              | Discord community                                                                                                     |
+| [Let's Encrypt](https://letsencrypt.org/)                                                          | Free, automated SSL certificates                                                                                      |
+| [LinuxServer.io](https://www.linuxserver.io/)                                                      | Docker socket proxy keeping Traefik secure                                                                            |
+| [loganmarchione/dccd](https://github.com/loganmarchione/dccd)                                      | The CD script this setup is based on                                                                                  |
+| [onedr0p/home-ops](https://github.com/onedr0p/home-ops)                                            | README inspiration & foundation for configs                                                                           |
+| [SOPS](https://github.com/getsops/sops)                                                            | Secret encryption                                                                                                     |
+| [Techno Tim](https://technotim.com/posts/truenas-docker-pro/)                                      | The guide this setup is built on                                                                                      |
+| [TrueNAS](https://www.truenas.com/)                                                                | The platform powering this home lab                                                                                   |
