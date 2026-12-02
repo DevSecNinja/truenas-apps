@@ -26,7 +26,7 @@ The result: the VM boots, configures itself, and is reachable over SSH — all w
 
 <!-- dprint-ignore -->
 !!! info "Credit"
-    The cloud-init approach used here is based on [Automating VM Setup with cloud-init on TrueNAS Scale](https://barelybuggy.blog/2023/12/19/truenas-automatic-vm-cloud-init/) and the linked [Roberto Rosario guide](https://blog.robertorosario.com/setting-up-a-vm-on-truenas-scale-using-cloud-init/).
+    The cloud-init approach used here is based on [Automating VM Setup with cloud-init on TrueNAS Scale](https://web.archive.org/web/20250517190942/http://barelybuggy.blog/2023/12/19/truenas-automatic-vm-cloud-init/) and the linked [Roberto Rosario guide](https://blog.robertorosario.com/setting-up-a-vm-on-truenas-scale-using-cloud-init/).
 
 ---
 

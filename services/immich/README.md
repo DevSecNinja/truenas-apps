@@ -71,7 +71,7 @@ The GID `3202` is hardcoded in the `command:` block because `env_file` values ar
 
 ### Database
 
-The `immich-db` image is a custom Postgres build from the Immich project that bundles the `pgvecto.rs` and `vectorchord` extensions required for ML-powered search. Standard `pgautoupgrade` images do not include these extensions, so **automated Postgres major version upgrades are not used here**. See [Database Upgrades](../DATABASE-UPGRADES.md) and the [Immich Postgres upgrade docs](https://immich.app/docs/administration/postgres-upgrade) before performing any major version upgrade.
+The `immich-db` image is a custom Postgres build from the Immich project that bundles the `pgvecto.rs` and `vectorchord` extensions required for ML-powered search. Standard `pgautoupgrade` images do not include these extensions, so **automated Postgres major version upgrades are not used here**. See [Database Upgrades](../DATABASE-UPGRADES.md) and the [Immich database backup and restore docs](https://docs.immich.app/administration/backup-and-restore/) before performing any major version upgrade.
 
 ### Database Backup
 
@@ -109,7 +109,7 @@ Perform these steps once on the TrueNAS host before first deploy:
 
 ## Upgrade Notes
 
-The `immich-db` image is a custom Postgres build that bundles `pgvecto.rs` and `vectorchord` extensions. Standard `pgautoupgrade` images do not include these extensions, so **automated Postgres major version upgrades are not supported**. Follow the [Immich Postgres upgrade docs](https://immich.app/docs/administration/postgres-upgrade) and [Database Upgrades](../DATABASE-UPGRADES.md) before performing any major version upgrade.
+The `immich-db` image is a custom Postgres build that bundles `pgvecto.rs` and `vectorchord` extensions. Standard `pgautoupgrade` images do not include these extensions, so **automated Postgres major version upgrades are not supported**. Follow the [Immich database backup and restore docs](https://docs.immich.app/administration/backup-and-restore/) and [Database Upgrades](../DATABASE-UPGRADES.md) before performing any major version upgrade.
 
 Immich application updates may include database migrations that run automatically on startup. Check the [Immich release notes](https://github.com/immich-app/immich/releases) before deploying major version bumps.
 
