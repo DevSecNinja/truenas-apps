@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0](https://github.com/DevSecNinja/truenas-apps/compare/v1.2.0...v1.3.0) (2026-12-04)
+
+
+### Features
+
+* **tests:** add by-hand host tests with a db-backup v5 scenario ([#1095](https://github.com/DevSecNinja/truenas-apps/issues/1095)) ([70d72d3](https://github.com/DevSecNinja/truenas-apps/commit/70d72d3b225a40592771b6d4449a363c6536925b))
+
+
+### Bug Fixes
+
+* **ci:** keep image-scan alerts open on a failed scan, scan dhi.io images and name the image ([#1048](https://github.com/DevSecNinja/truenas-apps/issues/1048)) ([380903c](https://github.com/DevSecNinja/truenas-apps/commit/380903c13b075818d683cc4eb5e1824c6514d61f))
+* **dccd:** never discover compose files under tests/ ([#1085](https://github.com/DevSecNinja/truenas-apps/issues/1085)) ([6ccc0d4](https://github.com/DevSecNinja/truenas-apps/commit/6ccc0d4107b6e94f54c23809cd72f21f220db523))
+
 ## [1.2.0](https://github.com/DevSecNinja/truenas-apps/compare/v1.1.0...v1.2.0) (2026-11-24)
 
 
