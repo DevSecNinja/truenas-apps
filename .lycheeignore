@@ -1,0 +1,3 @@
+# These pages block bots or GitHub runner IPs (403), though they load in a browser.
+^https://www\.plex\.tv/claim/
+^https://one\.dash\.cloudflare\.com/
