@@ -85,9 +85,12 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-      # Legacy auth-profile secret key dir that upstream mounts persistently;
-      # kept ephemeral because the Copilot token lives in the ./data store.
-      - /home/node/.config:uid=3127,gid=3127,mode=0700
+      # The image's /home/node is node:node 0700 (Debian useradd default), so
+      # UID 3127 cannot traverse it to reach the ./data bind below. An owned
+      # tmpfs makes the path reachable and also covers ~/.config (legacy
+      # auth-profile key dir, kept ephemeral because the Copilot token lives
+      # in the ./data store). The bind mount below overlays it.
+      - /home/node:uid=3127,gid=3127,mode=0700
     volumes:
       - ./data:/home/node/.openclaw
     extra_hosts:
