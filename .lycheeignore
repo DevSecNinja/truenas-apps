@@ -1,0 +1,2 @@
+# plex.tv/claim blocks bots (403).
+^https://www\.plex\.tv/claim/
