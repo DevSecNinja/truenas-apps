@@ -135,8 +135,15 @@ sudo docker exec -it openclaw node dist/index.js models auth login --provider gi
 
     ```sh
     sudo docker restart openclaw
-    sudo docker exec openclaw node dist/index.js models list
+    sudo docker exec openclaw node dist/index.js models status
+    sudo docker exec openclaw node dist/index.js infer model run --prompt "Reply with OK" --json
     ```
+
+    `models status` shows the auth overview and confirms that a profile is
+    present. `models list` only shows the model inventory, so it cannot prove
+    that the saved credentials work. The last command sends a real request and
+    may consume Copilot tokens or premium requests. Only a successful response
+    proves that the credentials survived the restart.
 
 Model availability depends on the Copilot plan and organisation policy. The
 commands in this section are upstream-derived and untested on this host.
@@ -193,6 +200,8 @@ provider schema for the remaining fields.
 
 - `sudo docker ps` shows `openclaw` as `healthy`
 - The Gatus and Homepage entries for OpenClaw appear
+- The Copilot login survives a restart: the `infer model run` request from
+    step 2.4 returns a successful response
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
 
@@ -266,6 +275,64 @@ Output such as `drwx------ ... 1000 1000 ... /home/node` confirms the cause.
     The `chown: /data: Permission denied` failure and the `DAC_OVERRIDE`
     requirement from cause 1 were genuine problems. They are unrelated to the
     `/home/node` permissions, so fixing one does not fix the other.
+
+## Database Backup
+
+**Classification**: the SQLite stores under `./data` (global and per-agent
+state, including the protected secret store) are a database. This is a
+**reviewed snapshot-only exception**. It is provisional and not an open gap.
+
+There is no `openclaw-db-backup` sidecar. The repository's tiredofit/nfrastack
+sidecars need exact, verified SQLite file paths, and OpenClaw's file layout is
+not yet verified on this host.
+
+### Why snapshots are acceptable for now
+
+- OpenClaw runs as a single-user gateway.
+- The Copilot token is recreated with the device login.
+- Conversation history and workspace data are low to moderate value.
+- ZFS snapshots of `vm-pool/apps/services/openclaw` give crash-consistent
+    recovery, not application-consistent recovery. SQLite recovers from its WAL
+    after a crash.
+
+<!-- dprint-ignore -->
+!!! warning "Snapshots and replicas contain the Copilot token"
+    The protected SQLite secret store is unencrypted at rest, so every
+    snapshot, replica, and off-site copy of this dataset holds the Copilot
+    token. Treat them as sensitive. See [Backup](../BACKUP.md).
+
+### Revisit trigger
+
+After the first run, list the stores:
+
+```sh
+sudo find /mnt/vm-pool/apps/services/openclaw/data -name '*.sqlite*'
+```
+
+If conversation history or memory becomes valuable, add a db-backup sidecar for
+those paths, or evaluate the upstream `openclaw backup sqlite create` command
+with a verified restore. Update [Backup](../BACKUP.md) when the status changes.
+
+### Application-consistent manual capture
+
+Both options are optional. The upstream command is upstream-derived and
+untested on this host.
+
+- Stop the container before copying `./data`:
+
+    ```sh
+    sudo docker stop openclaw
+    ```
+
+- Use upstream `openclaw backup sqlite create` (upstream-derived, untested).
+
+### Restore from a ZFS snapshot
+
+1. Stop the app.
+2. Roll back or clone the `vm-pool/apps/services/openclaw` snapshot.
+3. Restart the app.
+4. If a Copilot request fails afterwards, run the
+    [device login](#2-github-copilot-login-default-provider) again.
 
 ## Upgrade Notes
 
