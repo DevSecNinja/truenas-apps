@@ -40,10 +40,10 @@ The Control UI uses the gateway token plus manual browser device pairing
 
 ### Services
 
-| Container       | Role                                                                        |
-| --------------- | --------------------------------------------------------------------------- |
-| `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup                |
-| `openclaw`      | OpenClaw gateway process with persistent state under `/home/node/.openclaw` |
+| Container       | Role                                                                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
+| `openclaw`      | OpenClaw gateway process with persistent state under `/home/node/.openclaw`                                                             |
 
 ### Volumes
 
@@ -195,6 +195,38 @@ provider schema for the remaining fields.
 - The Gatus and Homepage entries for OpenClaw appear
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
+
+## Troubleshooting
+
+### `EACCES` on `openclaw.json` or `chown: /data: Permission denied`
+
+Symptoms:
+
+- The gateway crash-loops with `EACCES: permission denied, open '/home/node/.openclaw/openclaw.json'`
+- The `openclaw-init` log shows `chown: /data: Permission denied`
+
+Cause: OpenClaw creates `./data` as `3127:3127` with mode `0700` and its files
+with mode `0600`. A file in `./data` owned by another UID (for example `root`,
+created by a command run as root) is unreadable for the gateway. The init
+container needs `DAC_OVERRIDE` in addition to `CHOWN` to open `./data` on repeat
+deployments, and it now fails the deploy instead of tolerating chown errors.
+
+<!-- dprint-ignore -->
+!!! warning "Never run OpenClaw CLI commands as root"
+    Use `sudo docker exec openclaw ...` without `-u root`. Files created as
+    root in `./data` break the gateway until the ownership is repaired.
+
+One-off recovery on `svlnas`:
+
+```sh
+cd /mnt/vm-pool/apps/services/openclaw
+sudo ls -lan data
+sudo chown -R 3127:3127 data
+dccd-app openclaw
+```
+
+The `ls` shows which entries have a different owner. After the `chown`,
+`dccd-app` redeploys the stack and `openclaw-init` completes cleanly.
 
 ## Upgrade Notes
 
