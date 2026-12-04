@@ -48,6 +48,17 @@
       allowedVersions: "/^4\\./",
     },
     {
+      // Upstream moved to docker.io/nfrastack/db-backup and removed every
+      // versioned tag from this name (only `latest` is left), so Renovate
+      // can't resolve a digest and the dashboard reports a lookup failure,
+      // which fails the scheduled image-security run. No update can come from
+      // this name any more: the remaining 4.1.100 pins move to nfrastack in #80.
+      description: "Stop looking up the retired tiredofit/db-backup image",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/tiredofit/db-backup"],
+      enabled: false,
+    },
+    {
       // Startup upgrades are non-atomic. Review release compatibility and
       // take a snapshot before merging a database-format-changing update.
       description: "Require operator review for Meilisearch version upgrades",
