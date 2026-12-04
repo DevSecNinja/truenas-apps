@@ -19,19 +19,24 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 ## Access
 
-| URL                              | Description                                             |
-| -------------------------------- | ------------------------------------------------------- |
-| `https://openclaw.${DOMAINNAME}` | Web UI / gateway (Traefik forward-auth + gateway token) |
+| URL                              | Description                                                                        |
+| -------------------------------- | ---------------------------------------------------------------------------------- |
+| `https://openclaw.${DOMAINNAME}` | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID + gateway token) |
 
-The Control UI uses the gateway token plus manual browser device pairing
-(`openclaw devices approve`). Trusted-proxy auth is not used.
+Traefik forward-auth is the access gate. Its provider chooser lets you sign in
+with Entra ID or Pocket ID (see [Traefik Forward Auth](traefik-forward-auth.md)).
+Pocket ID is a pilot, so Entra ID remains the established option. Signing in
+there does not change OpenClaw itself: the Control UI still uses the gateway
+token plus manual browser device pairing (`openclaw devices approve`).
+Trusted-proxy auth is deliberately not used, so OpenClaw does not trust the
+identity from forward-auth.
 
 ## Architecture
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware (forward-auth provider chooser: Entra ID or Pocket ID)
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
@@ -178,7 +183,8 @@ origins and the proxy IP.
 
 ### 4. Open the Control UI and pair the browser
 
-1. Open `https://openclaw.${DOMAINNAME}` and paste the gateway token
+1. Open `https://openclaw.${DOMAINNAME}`, choose Entra ID or Pocket ID on the
+    forward-auth page, and paste the gateway token
     (`OPENCLAW_GATEWAY_TOKEN`) in **Settings**.
 2. Approve the pending browser device:
 

@@ -1,15 +1,15 @@
 # Traefik Forward Auth
 
-Traefik Forward Auth provides single sign-on (SSO) authentication for Traefik-proxied services using Microsoft Entra ID (Azure AD) as the identity provider.
+Traefik Forward Auth provides single sign-on (SSO) authentication for Traefik-proxied services. On svlnas it offers two identity providers, Microsoft Entra ID (Azure AD) and [Pocket ID](pocket-id.md). On svlazext it offers Entra ID only.
 
 ## Why
 
-Traefik Forward Auth adds a centralized authentication layer for self-hosted services at the reverse proxy level — services using the `chain-auth@file` middleware get SSO via your Microsoft Entra ID tenant. This remains in use after the [arr stack retirement](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/RETIRED-SERVICES.md#arr-stack-retirement); retiring those apps does not retire the shared authentication service.
+Traefik Forward Auth adds a centralized authentication layer for self-hosted services at the reverse proxy level. Services using the `chain-auth@file` middleware (or a `chain-auth-*` variant) get SSO through the `main` portal. This remains in use after the [arr stack retirement](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/RETIRED-SERVICES.md#arr-stack-retirement); retiring those apps does not retire the shared authentication service.
 
 ## Compose File
 
 - [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/compose.yaml)
-- [compose.svlazext.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/compose.svlazext.yaml) — Azure external VM override
+- [compose.svlazext.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/compose.svlazext.yaml): Azure external VM override (auth subdomain, cookie prefix, Entra-only config template)
 
 ## Access
 
@@ -24,30 +24,65 @@ Traefik Forward Auth adds a centralized authentication layer for self-hosted ser
 - **Networks**: `traefik-forward-auth-frontend` (Traefik-facing)
 - **Reverse proxy**: Traefik with `chain-no-auth@file` middleware (the auth service itself must not require auth)
 
+### Identity Providers
+
+The `main` portal lists its providers in the config template. A portal with more than one provider shows a provider chooser page before login, so every app behind `chain-auth@file` or a `chain-auth-*` variant offers a choice between Entra ID and Pocket ID on svlnas.
+
+| Template                      | Used on  | Providers                                                                     |
+| ----------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `config/config.yaml`          | svlnas   | `microsoftEntraID`, `pocketID` (endpoint `https://id.${DOMAINNAME}`, PKCE on) |
+| `config/config.svlazext.yaml` | svlazext | `microsoftEntraID` only, so no chooser is shown                               |
+
+```mermaid
+flowchart LR
+    User["Browser"] --> Traefik["Traefik: chain-auth"]
+    Traefik --> TFA["Traefik Forward Auth"]
+    TFA --> Chooser["Provider chooser"]
+    Chooser --> Entra["Entra ID"]
+    Chooser --> Pocket["Pocket ID"]
+```
+
+Access restriction for Pocket ID users is done only in Pocket ID. The OIDC client is limited to one allowed user group, so other Pocket ID users cannot sign in. No Traefik Forward Auth `?if=` condition is used. Entra ID access is unchanged.
+
+<!-- dprint-ignore -->
+!!! warning "Pocket ID is a pilot"
+    Pocket ID is not approved for production reliance (see the
+    [Pocket ID](pocket-id.md) page). It is now a login option for every
+    `chain-auth` app, not a hard dependency for Entra users. Passkeys and
+    recovery for Pocket ID stay independent of Traefik Forward Auth because
+    `id.${DOMAINNAME}` uses `chain-no-auth@file`.
+
 ### Config Template Substitution
 
-The config file (`config/config.yaml`) contains `${VAR}` placeholders for secrets. The `traefik-forward-auth-init` container runs `config/envsubst.sh` at deploy time to substitute values from `secret.sops.env` and writes the processed output to `data/config.yaml`. The main container mounts the processed file read-only.
+The config templates (`config/config.yaml` and `config/config.svlazext.yaml`) contain `${VAR}` placeholders for secrets. The `traefik-forward-auth-init` container runs `config/envsubst.sh` at deploy time to substitute values from the per-server SOPS file and writes the processed output to `data/config.yaml`. The main container mounts the processed file read-only.
+
+The init service selects the template with the `TFA_CONFIG_TEMPLATE` environment variable. It defaults to `config.yaml`; `compose.svlazext.yaml` sets it to `config.svlazext.yaml`. An unknown template name fails the init container. Any placeholder left unresolved after substitution also fails the init container, so a missing secret stops the deploy before the main container starts with a broken config.
 
 Per-server overrides set different `AUTH_SUBDOMAIN` and `COOKIE_NAME_PREFIX` values so each deployment has its own cookie scope.
 
 ### Services
 
-| Container                   | Role                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------- |
-| `traefik-forward-auth-init` | One-shot init: chowns `./data` to `3105:3105`, runs envsubst on config template |
-| `traefik-forward-auth`      | SSO authentication service — validates tokens and redirects to Entra ID login   |
+| Container                   | Role                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `traefik-forward-auth-init` | One-shot init: chowns `./data` to `3105:3105`, runs envsubst on the selected config template           |
+| `traefik-forward-auth`      | SSO authentication service: validates tokens and redirects to the Entra ID or Pocket ID login (svlnas) |
 
 ### Multi-Server Deployment
 
-Runs on all servers where Traefik is deployed. Each server uses a compose override to set a unique auth subdomain and cookie name prefix, preventing cookie collisions between instances.
+Runs on all servers where Traefik is deployed. Each server uses a compose override to set a unique auth subdomain and cookie name prefix, preventing cookie collisions between instances. svlazext also selects the Entra-only template, because Pocket ID is only offered on svlnas.
 
 ## Secrets
 
-Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
+Managed via `secret.sops.env` (svlnas) and `secret.svlazext.sops.env` (svlazext). Both are SOPS-encrypted and decrypted to `.env` at deploy time:
 
-- `DOMAINNAME` — base domain for cookie scoping and redirect URLs
-- Microsoft Entra ID credentials (client ID, client secret, tenant ID)
-- Cookie and encryption secrets
+| Variable                                                    | svlnas | svlazext | Purpose                                                                  |
+| ----------------------------------------------------------- | ------ | -------- | ------------------------------------------------------------------------ |
+| `DOMAINNAME`                                                | Yes    | Yes      | Base domain for cookie scoping, redirect URLs and the Pocket ID endpoint |
+| `TRAEFIK_FORWARD_AUTH_SECRET`                               | Yes    | Yes      | Session token signing key                                                |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | Yes    | Yes      | Microsoft Entra ID app registration (one per server)                     |
+| `POCKET_ID_CLIENT_ID`, `POCKET_ID_CLIENT_SECRET`            | Yes    | No       | Pocket ID OIDC client "Traefik Forward Auth"                             |
+
+The Pocket ID variables belong only in `secret.sops.env`. Do not add them to `secret.svlazext.sops.env`. If they are missing on svlnas, `traefik-forward-auth-init` fails with an unresolved placeholder error, so add them before the change is deployed.
 
 ## First-Run Setup
 
@@ -55,7 +90,58 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 2. Create a `svc-app-tfa` group (GID 3105) and user (UID 3105) on the TrueNAS host
 3. Register an Azure AD application and configure redirect URIs
 4. Populate the Entra ID credentials in `secret.sops.env`
-5. Deploy — test by visiting any service that uses `chain-auth@file` middleware
+5. On svlnas, complete the [Pocket ID setup](#pocket-id-manual-setup) and populate the Pocket ID credentials in `secret.sops.env`
+6. Deploy and test by visiting any service that uses the `chain-auth@file` middleware
+
+## Pocket ID Manual Setup
+
+These steps are manual and have not been run on a host. Complete them before the change is merged and deployed. Replace `<DOMAINNAME>` with the real base domain. Pocket ID itself must already be running and bootstrapped as described in the [Pocket ID runbook](pocket-id.md#controlled-post-merge-operator-handoff).
+
+1. In Pocket ID, create a user group for allowed users, for example `forward-auth-users`, and add only the users who may sign in through Forward Auth.
+2. In Pocket ID, create an OIDC client named `Traefik Forward Auth` with these settings:
+
+    | Setting             | Value                                                    |
+    | ------------------- | -------------------------------------------------------- |
+    | Callback URL        | `https://auth.<DOMAINNAME>/portals/main/oauth2/callback` |
+    | Client type         | Confidential (not public)                                |
+    | PKCE                | Enabled                                                  |
+    | Allowed User Groups | Only the group from step 1                               |
+
+    Use the exact callback URL. Leaving Allowed User Groups empty lets every Pocket ID user sign in.
+3. Copy the client ID and client secret from the new client.
+4. Add both values to the svlnas secret file before merging. Do not use `secret.svlazext.sops.env`:
+
+    ```sh
+    sops edit services/traefik-forward-auth/secret.sops.env
+    ```
+
+    | Variable                  | Value                     |
+    | ------------------------- | ------------------------- |
+    | `POCKET_ID_CLIENT_ID`     | Client ID from step 3     |
+    | `POCKET_ID_CLIENT_SECRET` | Client secret from step 3 |
+
+5. Merge the change. On svlnas, redeploy the app (the aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`):
+
+    ```sh
+    dccd-app traefik-forward-auth
+    ```
+
+    Use `dccd-all` to redeploy everything instead.
+
+### Verify
+
+- Open an app URL that uses `chain-auth@file` in a private browser window. The provider chooser appears with Entra ID and Pocket ID.
+- Sign in with Entra ID. Access works as before.
+- Sign in with Pocket ID as a user in the allowed group. Access works.
+- Sign in with Pocket ID as a user outside the allowed group. Access is denied.
+- Open `https://auth.<DOMAINNAME>/portal/main/profile` after signing in to see the active session.
+- Existing Entra sessions still work without a new login.
+- The Gatus entry for Traefik Forward Auth stays green.
+- The `traefik-forward-auth` container can reach `https://id.${DOMAINNAME}`. This is unverified: check the container logs after the first deploy. Also confirm the container still starts when Pocket ID is unavailable, which has not been tested either.
+
+### Rollback
+
+Remove the `pocketID` provider from `config/config.yaml`, or revert the change, and redeploy with `dccd-app traefik-forward-auth`. The portal then has one provider again and the chooser disappears.
 
 ## Upgrade Notes
 

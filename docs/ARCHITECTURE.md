@@ -430,12 +430,16 @@ Some services need secrets or environment-specific values (domain names, API key
 
 This keeps secrets out of Git (the template only contains placeholder names) while the processed config with real values lives in `data/` which is gitignored.
 
+`envsubst.sh` fails the init container when the template is missing or when a `${VAR}` placeholder is still unresolved after substitution, so a missing secret stops the deploy before the main container starts.
+
+**Per-server template selection:** the init script reads the template named by the `TFA_CONFIG_TEMPLATE` environment variable (default `config.yaml`) and always writes `data/config.yaml`. A server compose override can set the variable to use a different template. `traefik-forward-auth` uses this on svlazext, where `compose.svlazext.yaml` sets `TFA_CONFIG_TEMPLATE=config.svlazext.yaml` (Entra ID only) while svlnas uses the default template (Entra ID and Pocket ID). Each server's secrets file must supply every placeholder of its template.
+
 **Services using this pattern:**
 
-| Service              | Init container              | Template → Output                               |
-| -------------------- | --------------------------- | ----------------------------------------------- |
-| adguard (unbound)    | `adguard-unbound-init`      | `config/unbound/*.conf` → `data/unbound/*.conf` |
-| traefik-forward-auth | `traefik-forward-auth-init` | `config/config.yaml` → `data/config.yaml`       |
+| Service              | Init container              | Template → Output                                                                                      |
+| -------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| adguard (unbound)    | `adguard-unbound-init`      | `config/unbound/*.conf` → `data/unbound/*.conf`                                                        |
+| traefik-forward-auth | `traefik-forward-auth-init` | `config/config.yaml` (or `config/config.svlazext.yaml` via `TFA_CONFIG_TEMPLATE`) → `data/config.yaml` |
 
 ### AdGuard Unbound Startup Wrapper
 
@@ -1093,7 +1097,34 @@ The [current adoption review](services/pocket-id.md#current-adoption-review-2026
 owns exact artifact identities, scoped app/init clearance, the backup-only
 exception and dated evidence limits. First-run routing/passkey/client acceptance
 and a verified post-enrollment recovery point are not yet established.
-Entra and existing integrations remain unchanged.
+Entra and existing integrations remain unchanged, except that
+[Traefik Forward Auth](services/traefik-forward-auth.md#identity-providers)
+now offers Pocket ID as a second login provider on svlnas (see
+[Forward Auth login flow](#forward-auth-login-providers)).
+
+### Forward Auth Login Providers
+
+Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
+portal with more than one provider shows a provider chooser before login, so
+every app on `chain-auth@file` or a `chain-auth-*` variant offers both. svlazext
+keeps a single provider (Entra ID) and shows no chooser.
+
+```mermaid
+flowchart LR
+    User["Browser"] --> Gate["Traefik: chain-auth"]
+    Gate --> TFA["Traefik Forward Auth"]
+    TFA --> Chooser["Provider chooser"]
+    Chooser --> Entra["Entra ID"]
+    Chooser --> Pocket["Pocket ID: id.${DOMAINNAME}"]
+```
+
+- **Pocket ID access:** restricted only in Pocket ID, by limiting the OIDC client
+    to one allowed user group. No Forward Auth `?if=` condition is used.
+- **Pilot risk:** Pocket ID is not approved for production reliance. It is a
+    login option for these apps, not a hard dependency for Entra users.
+- **Secrets:** `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` live in the
+    svlnas `secret.sops.env` only. Missing values fail the init container.
+- **Setup:** see the [manual setup steps](services/traefik-forward-auth.md#pocket-id-manual-setup).
 
 ### Dawarich Split Authentication Routers
 
