@@ -18,12 +18,13 @@ services:
       - ALL
     cap_add:
       - CHOWN # Required to chown ./data to 3127:3127 (svc-app-openclaw)
+      - DAC_OVERRIDE # OpenClaw creates ./data as 3127:3127 mode 0700; UID 0 needs this to traverse it on repeat deployments
     read_only: true
     command:
       - "sh"
       - "-c"
       - |-
-        chown -Rv 3127:3127 /data || true
+        chown -Rv 3127:3127 /data
     volumes:
       - ./data:/data
 
