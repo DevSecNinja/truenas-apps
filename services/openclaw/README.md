@@ -35,7 +35,7 @@ The Control UI uses the gateway token plus manual browser device pairing
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
-    - `/home/node/.config` (owner `3127:3127`, mode `0700`), the legacy auth-profile secret key directory. It is intentionally ephemeral because the Copilot token lives in the `./data` store.
+    - `/home/node` (owner `3127:3127`, mode `0700`). It is the traversable parent for the `./data` bind mount at `/home/node/.openclaw`, because the image's own `/home/node` is not reachable for UID `3127`. It also holds the ephemeral `~/.config` (legacy auth-profile secret key directory), which is intentionally not persisted because the Copilot token lives in the `./data` store.
 - **Init image**: `docker.io/library/busybox:1.38.0`
 
 ### Services
@@ -205,7 +205,11 @@ Symptoms:
 - The gateway crash-loops with `EACCES: permission denied, open '/home/node/.openclaw/openclaw.json'`
 - The `openclaw-init` log shows `chown: /data: Permission denied`
 
-Cause: OpenClaw creates `./data` as `3127:3127` with mode `0700` and its files
+This error has two separate causes. Check both.
+
+#### Cause 1: wrong ownership in `./data`
+
+The `chown: /data: Permission denied` symptom comes from this cause. OpenClaw creates `./data` as `3127:3127` with mode `0700` and its files
 with mode `0600`. A file in `./data` owned by another UID (for example `root`,
 created by a command run as root) is unreadable for the gateway. The init
 container needs `DAC_OVERRIDE` in addition to `CHOWN` to open `./data` on repeat
@@ -227,6 +231,41 @@ dccd-app openclaw
 
 The `ls` shows which entries have a different owner. After the `chown`,
 `dccd-app` redeploys the stack and `openclaw-init` completes cleanly.
+
+#### Cause 2: unreachable parent directory `/home/node`
+
+Symptoms: the same `EACCES` on `openclaw.json` (the error hint suggests
+`chown 3127 ...`), even though all of these are true:
+
+- `./data` and `openclaw.json` are owned by `3127:3127` with modes `0700` and `0600`
+- No ACLs are set on `./data`
+- `openclaw-init` completes successfully
+- Even `ls /home/node/.openclaw` fails inside the container as UID `3127`
+
+Cause: in the image, `/home/node` is owned by the image's `node` user (UID/GID
+`1000`) with mode `0700`, the Debian `useradd` default. The container runs as
+`3127:3127`, so it cannot traverse `/home/node` to reach the `./data` bind mount
+at `/home/node/.openclaw`. The ownership of `./data` is irrelevant while the
+parent is unreachable. This was seen with `ghcr.io/openclaw/openclaw:2026.11.6`.
+Upstream only adds `chmod 0755 /home/node` in later Dockerfiles.
+
+Fix: `compose.yaml` mounts a tmpfs on `/home/node` with `uid=3127,gid=3127,mode=0700`.
+This ships with the stack, so redeploy with `dccd-app openclaw` if you still see
+the error. The `./data` bind mount overlays the tmpfs at `/home/node/.openclaw`.
+
+To confirm the image still has the restrictive parent directory:
+
+```sh
+sudo docker run --rm --user 3127:3127 --entrypoint sh ghcr.io/openclaw/openclaw:<tag> -c 'ls -ldn /home/node'
+```
+
+Output such as `drwx------ ... 1000 1000 ... /home/node` confirms the cause.
+
+<!-- dprint-ignore -->
+!!! note "The earlier chown symptom was real but separate"
+    The `chown: /data: Permission denied` failure and the `DAC_OVERRIDE`
+    requirement from cause 1 were genuine problems. They are unrelated to the
+    `/home/node` permissions, so fixing one does not fix the other.
 
 ## Upgrade Notes
 
