@@ -29,7 +29,7 @@ services:
       - ./data:/data
 
   openclaw:
-    image: ghcr.io/openclaw/openclaw:2026.11.6@sha256:65e229536a2698f0ab211c8a3d1c5c8e2685d19379d153e95f93ff76f22779cf
+    image: ghcr.io/openclaw/openclaw:2026.12.2@sha256:f9b7242693175e4f78ebc2e2a8d531ab774b8e1ec8acdd0859c4c9b166ff90f4
     container_name: openclaw
     depends_on:
       openclaw-init:
