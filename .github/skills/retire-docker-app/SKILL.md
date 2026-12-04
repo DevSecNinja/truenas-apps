@@ -95,11 +95,14 @@ If the app is listed in `servers.yaml`:
 
 ### Step 11 — Post-merge manual steps (on the TrueNAS host)
 
-These steps are destructive and require manual confirmation:
+These steps are destructive. The `destroy-app` helper (alias for `scripts/truenas-destroy-app.sh`, TrueNAS only, run as the deployment user, not root) covers the dataset, Custom App, and service account, and asks for confirmation per item:
 
-- **Destroy the TrueNAS dataset**: `vm-pool/apps/services/<app>` (ensure backups are current first)
-- **Remove the TrueNAS service account** (user + group) if one was created for this app
-- **Remove stale Docker networks**: `docker network prune` if the app's frontend network persists
+1. **Make sure backups are current first.** A purge also destroys local `./backups`, so rely on replicated or off-site copies. The helper refuses a purge when a `*-db-backup` service has no dump newer than 48 hours.
+2. **Review the plan** (read-only): `destroy-app --dry-run <app>`
+3. **Purge the app**: `destroy-app --purge --accept-data-loss <app>`. This deletes the TrueNAS Custom App registration, destroys the `vm-pool/apps/services/<app>` dataset, removes the admin aux-group membership, and deletes the `svc-app-<app>` user and group. The IDs stay reserved in `truenas-apps.json`. Add `--recursive` only after reviewing the child datasets and snapshots it lists.
+4. **Remove stale Docker networks** (not covered by the helper): `docker network prune` if the app's frontend network persists.
+
+The helper does not change repo-side config; Steps 2 to 9 cover that. See the [App Destroy Helper](../../../docs/INFRASTRUCTURE.md#app-destroy-helper) for guardrails and options. It is validated with mocks only, so confirm with `--dry-run` first on real use.
 
 ## Checklist
 
@@ -116,3 +119,4 @@ Use this as a final review before committing:
 - [ ] servers.yaml and SOPS rules are updated (if applicable)
 - [ ] `docker compose config --quiet` passes for Traefik
 - [ ] Grep for app name shows only historical references
+- [ ] After merge: `destroy-app --dry-run <app>` reviewed, then `destroy-app --purge --accept-data-loss <app>` run on the TrueNAS host

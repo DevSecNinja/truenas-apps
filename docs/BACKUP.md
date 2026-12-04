@@ -350,7 +350,33 @@ destruction. It does not delete older/manual snapshots automatically. Retain
 earlier known-good recovery points and monitor snapshot space separately from
 the database sidecars' 48-hour artifact retention.
 
----
+### Pre-Destroy Safety Snapshots
+
+The [App Destroy Helper](INFRASTRUCTURE.md#app-destroy-helper) (`destroy-app`)
+handles snapshots differently from the recovery helper above.
+
+- **Default wipe:** before wiping `./data`, it takes a ZFS snapshot named
+    `<dataset>@pre-destroy-<UTC timestamp>-<pid>` with the user properties
+    `org.truenas-apps:destroy-app` and `org.truenas-apps:destroy-mode`. The
+    helper never removes it. Local `./backups` are wiped only with
+    `--include-backups`.
+- **`--purge`:** no snapshot is taken, because it would be destroyed together
+    with the dataset. Local `./backups` (including `db-backup` dumps) are lost
+    with the dataset. Confirm that the periodic snapshots are replicated and
+    that fresh application-level backups exist **before** purging. The helper
+    refuses a purge when a `*-db-backup` service has no dump newer than 48 hours
+    (override: `--skip-backup-check`), and refuses datasets that still have
+    snapshots unless `--recursive` is given, because those snapshots are the
+    3-2-1 backups.
+
+List and remove leftover pre-destroy snapshots after you have verified the app:
+
+```sh
+zfs list -t snapshot -o name,org.truenas-apps:destroy-app,org.truenas-apps:destroy-mode -r vm-pool/apps/services/<app>
+sudo zfs destroy <dataset>@pre-destroy-<timestamp>-<pid>
+```
+
+## Use the exact snapshot name printed by the helper. A snapshot also holds the old decrypted `.env` files, so remove it once it is no longer needed.
 
 ## Layer 2: Local Cross-Pool Replication
 

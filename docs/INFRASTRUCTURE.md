@@ -621,6 +621,152 @@ protective snapshot **before updating code**. The updated DCCD's `-D` mode
 skips both deployment and orphan cleanup; follow the linked bootstrap procedure
 before using an older installation's `dccd-decrypt` alias to obtain it.
 
+#### App Destroy Helper
+
+`scripts/truenas-destroy-app.sh` resets or removes **one** registered app
+(an app listed in `truenas-apps.json`) on `svlnas`. The `destroy-app` alias
+in `scripts/aliases.sh` wraps `bash /mnt/vm-pool/apps/scripts/truenas-destroy-app.sh`
+and refuses to run elsewhere. Run it as the deployment user, **not root**: host
+commands use `sudo` internally, and `dccd.sh` refuses root.
+
+<!-- dprint-ignore -->
+!!! note "Validated with mocks only"
+    The helper is covered by mock-based tests. It has not yet been exercised on
+    a real TrueNAS host, and the exact `midclt` `app.delete`, `user.delete`,
+    and `group.delete` payloads are unverified there. Confirm on first real use
+    and always start with `--dry-run`.
+
+```sh
+destroy-app --dry-run <app>
+destroy-app <app>
+destroy-app --purge --accept-data-loss <app>
+```
+
+Full syntax:
+
+```text
+destroy-app [--dry-run] [--purge --accept-data-loss] [--recursive]
+            [--include-backups] [--remove-images] [--skip-backup-check]
+            [--allow-protected] <app>
+```
+
+| Option                | Applies to | Effect                                                                           |
+| --------------------- | ---------- | -------------------------------------------------------------------------------- |
+| `--dry-run`           | Both       | Read-only: lists every item with its command; needs no TTY and takes no lock     |
+| `--purge`             | Purge      | Also deletes the Custom App, dataset, and account; requires `--accept-data-loss` |
+| `--accept-data-loss`  | Purge      | Acknowledges that the dataset is destroyed permanently                           |
+| `--recursive`         | Purge      | Also destroys child datasets and snapshots of the app dataset                    |
+| `--include-backups`   | Wipe       | Also wipes `./backups`                                                           |
+| `--remove-images`     | Both       | Removes images used only by this app's containers                                |
+| `--skip-backup-check` | Purge      | Skips the 48-hour `*-db-backup` freshness check                                  |
+| `--allow-protected`   | Both       | Allows infrastructure apps (see Guardrails)                                      |
+
+Two modes exist. The default **wipe** keeps everything needed for
+`dccd-app <app>` to redeploy a fresh instance. **Purge** removes the app from
+the host entirely.
+
+| Item                                | Wipe (default)                | Purge                       |
+| ----------------------------------- | ----------------------------- | --------------------------- |
+| Stop and remove the compose project | Yes (`dccd.sh -R`)            | Yes (`dccd.sh -R`)          |
+| Kept ZFS safety snapshot            | Yes                           | No                          |
+| Contents of `./data`                | Wiped                         | Destroyed with dataset      |
+| Contents of `./backups`             | Only with `--include-backups` | Destroyed with dataset      |
+| `./config`                          | Kept                          | Destroyed with dataset      |
+| TrueNAS Custom App registration     | Kept                          | Deleted                     |
+| App dataset                         | Kept                          | Destroyed                   |
+| Admin auxiliary group membership    | Kept                          | Removed                     |
+| `svc-app-<app>` user and group      | Kept                          | Deleted                     |
+| Images                              | Only with `--remove-images`   | Only with `--remove-images` |
+
+```mermaid
+flowchart LR
+    subgraph Wipe
+        direction LR
+        W1[Remove containers] --> W2[Safety snapshot] --> W3[Wipe ./data]
+    end
+    subgraph Purge
+        direction LR
+        P1[Remove containers] --> P2[Custom App] --> P3[Dataset] --> P4[Admin membership] --> P5[User] --> P6[Group]
+    end
+```
+
+Purge takes no snapshot because it would be destroyed with the dataset. Each
+step runs only if the steps it depends on were confirmed and completed.
+
+**Wipe details:** the safety snapshot is named `<dataset>@pre-destroy-<UTC timestamp>-<pid>`
+and carries the user properties `org.truenas-apps:destroy-app` and
+`org.truenas-apps:destroy-mode`. It is never removed by the helper; see
+[pre-destroy snapshots](BACKUP.md#pre-destroy-safety-snapshots) for cleanup.
+The `./data` directory and the dataset stay in place.
+
+**Purge details:**
+
+- The Custom App deletion removes the registration only; images and ix volumes
+    are not selected.
+- The app dataset also holds the tracked service files and the decrypted `.env`.
+    After destroying it, the helper restores tracked files with
+    `git checkout -- services/<app>`.
+- The `svc-app-<app>` user and group are deleted, but their IDs stay reserved
+    in `truenas-apps.json`; never reallocate them.
+- Local `./backups` are lost with the dataset. Rely on replicated or off-site
+    copies and confirm they are current first.
+
+**Guardrails** (each refusal happens before any change):
+
+- Unknown app: not listed in `truenas-apps.json`.
+- Protected app (`traefik`, `adguard`, `alloy`, `gatus`, `_bootstrap`, `shared`),
+    unless `--allow-protected` is given.
+- An app directory that is not its own mounted dataset, or a symlinked service
+    directory, `./data`, or `./backups`.
+- A user or group whose UID/GID differs from `truenas-apps.json`.
+- Wipe while the dataset has child datasets. Handle them manually or use
+    `--purge --recursive`.
+- Purge while the dataset has child datasets or snapshots, unless
+    `--recursive` is given. Auto-snapshots are the 3-2-1 backups, so review the
+    printed list first.
+- Purge when the compose file has a `*-db-backup` service and no db-backup file
+    newer than 48 hours exists, unless `--skip-backup-check` is given.
+- Running as root.
+
+A running `*-db-backup` container is not a refusal: the helper waits for it for
+up to `DESTROY_WAIT_TIMEOUT` seconds before removing the containers.
+
+**Confirmation model:** there is intentionally **no** `--yes` or bypass flag.
+
+1. `--dry-run` prints every item and its command, then exits without changes.
+2. A live run needs a terminal and first asks for the typed app name.
+3. Immediately before each item, a `y/N` prompt appears. The dataset and
+    account prompts require typing the dataset name or account name.
+4. Declining an item skips the items that depend on it. Declining the container
+    removal aborts the run. Closed input (EOF) fails closed.
+
+| Exit code | Meaning                                 |
+| --------- | --------------------------------------- |
+| `0`       | Done                                    |
+| `1`       | Refused or failed                       |
+| `2`       | Partially applied (declined items kept) |
+
+**Deployment coordination:** a live run holds the deployment lock from
+`scripts/lib/deployment-lock.sh` for its whole duration, so cron deployments
+from this checkout are blocked until it finishes. `--dry-run` takes no lock.
+
+**Not changed automatically:** the helper only prints a hint for repo-side
+configuration: `services/<app>/` in Git, the Traefik frontend network, AdGuard
+DNS records, Gatus checks, SOPS secrets, `truenas-apps.json`, and docs. For a
+retirement, follow `.github/skills/retire-docker-app/SKILL.md` and
+[Retiring an App](#retiring-an-app). To onboard the app again after a
+purge, use the [Brand-New Custom App Rollout](#brand-new-custom-app-rollout).
+
+Environment overrides:
+
+| Variable               | Default         | Purpose                               |
+| ---------------------- | --------------- | ------------------------------------- |
+| `TRUENAS_ADMIN_USER`   | `truenas_admin` | Administrative user in the app groups |
+| `DESTROY_WAIT_TIMEOUT` | `900`           | Seconds to wait for a running backup  |
+
+For a broken app that only needs a clean state, see
+[Reset a broken app to a clean state](TROUBLESHOOTING.md#reset-a-broken-app-to-a-clean-state).
+
 #### Brand-New Custom App Rollout
 
 Use this sequence after merging a new registry-supported app. On `svlnas`, the
@@ -1537,4 +1683,5 @@ Key mechanisms:
 
 - **`dccd-down <app>`** (or `dccd.sh -R <app>`): Server-aware teardown that applies compose overrides and uses the correct project name for each deployment mode.
 - **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup.
+- **`destroy-app`**: After the retirement merge, the [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`).
 - **Retired services log**: Add an entry to `docs/RETIRED-SERVICES.md` with the retirement date, reason, and the last active commit hash so the old configuration is easy to find.

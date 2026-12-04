@@ -4,6 +4,17 @@ Services removed from this repository. The "Last Active Commit" column identifie
 the old configuration for inspection or selective restoration, not a reason to
 roll back the whole repository.
 
+<!-- dprint-ignore -->
+!!! tip "Post-merge host cleanup"
+    After the retirement merge, the leftover dataset, TrueNAS Custom App, and
+    `svc-app-<app>` account can be removed with the
+    [App Destroy Helper](INFRASTRUCTURE.md#app-destroy-helper): run
+    `destroy-app --dry-run <app>` first, then
+    `destroy-app --purge --accept-data-loss <app>`. Verify current backups
+    first, because a purge also destroys local `./backups`. The Arr stack
+    below deliberately retains its datasets and identities, so do not purge
+    those apps.
+
 | Service       | Retired Date | Reason                                                   | Last Active Commit                                                                                       | Issue/PR                                                       |
 | ------------- | ------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | bazarr        | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |

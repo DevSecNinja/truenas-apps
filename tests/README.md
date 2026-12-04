@@ -24,10 +24,13 @@ tests/
 │   ├── run.sh                 # Runner: list, plan, run, clean, check
 │   ├── run.bats               # Runner guards, mocked (runs in CI)
 │   └── db-backup-v5/          # One directory per scenario
-└── sops-secrets/
+├── sops-secrets/
+│   ├── helpers/               # Shared fixtures and command mocks
+│   ├── unit/                  # Mocked secret-generation tests (21 tests)
+│   └── integration/           # Real Age/SOPS integration tests (3 tests)
+└── truenas-destroy-app/
     ├── helpers/               # Shared fixtures and command mocks
-    ├── unit/                  # Mocked secret-generation tests (21 tests)
-    └── integration/           # Real Age/SOPS integration tests (3 tests)
+    └── integration/           # Mocked destroy-app guardrail, dry-run, wipe and purge tests (31 tests)
 ```
 
 ## Setup
@@ -75,6 +78,7 @@ mise exec -- bats tests/dccd/unit/
 mise exec -- bats tests/dccd/integration/
 mise exec -- bats tests/sops-secrets/unit/
 mise exec -- bats tests/sops-secrets/integration/
+mise exec -- bats tests/truenas-destroy-app/integration
 DCCD_E2E=1 mise exec -- bats tests/dccd/e2e/
 ```
 
@@ -140,6 +144,30 @@ happy path supplies that disposable identity through an offline fake `op`, gener
 values, decrypts and verifies them, and reruns the helper to prove no-op idempotency. Failure paths
 prove the encrypted target SHA-256 is unchanged and no generated temporary files remain. CI uses no
 production key.
+
+### Destroy-app tests (`tests/truenas-destroy-app/`)
+
+The `scripts/truenas-destroy-app.sh` suite contains 31 mock-based integration tests. It needs no
+TrueNAS host, ZFS, or Docker: `docker`, `zfs`, `midclt`, `sudo`, and the related commands are
+replaced by PATH mocks. Run it with:
+
+```sh
+mise exec -- bats tests/truenas-destroy-app/integration
+```
+
+- **Guardrails:** unknown and protected apps, invalid names, option errors, missing terminal,
+  dataset checks, `--accept-data-loss`, `--recursive`, snapshot and child refusal, db-backup
+  freshness.
+- **Dry run:** lists every wipe and purge item, works without a terminal, takes no lock, changes
+  nothing.
+- **Wipe:** typed app name, item order, declined and failed items, EOF fail-closed,
+  `--include-backups`, `--remove-images`.
+- **Purge:** item order, dataset-name prompt, `--recursive`, failed dataset destroy, missing Custom
+  App.
+
+The mocks validate the command sequence only. The `midclt` `app.delete`, `user.delete`, and
+`group.delete` payloads have not been confirmed on a real TrueNAS host, so use `--dry-run` first on
+the first real run.
 
 ### E2E tests (`tests/dccd/e2e/`)
 
