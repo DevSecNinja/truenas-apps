@@ -56,8 +56,13 @@ services:
       - TERM=xterm-256color
       - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
       - OPENCLAW_DISABLE_BONJOUR=${OPENCLAW_DISABLE_BONJOUR:-1}
-      # Azure OpenAI / Foundry — consumed by ${VAR} substitution in
-      # ./data/openclaw.json under models.providers.azure-openai
+      # Read-only root: stage SQLite snapshots on tmpfs instead of ~/.cache
+      - XDG_CACHE_HOME=/tmp/.cache
+      # GitHub Copilot needs no variable here: the device login stores its
+      # token in the protected store under ./data. Optional headless fallback:
+      # COPILOT_GITHUB_TOKEN in secret.sops.env (not a default).
+      # Azure OpenAI / Foundry (optional extra provider) — consumed by ${VAR}
+      # substitution in ./data/openclaw.json under models.providers.azure-openai
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
       - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT:-}
     deploy:
@@ -79,6 +84,9 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Legacy auth-profile secret key dir that upstream mounts persistently;
+      # kept ephemeral because the Copilot token lives in the ./data store.
+      - /home/node/.config:uid=3127,gid=3127,mode=0700
     volumes:
       - ./data:/home/node/.openclaw
     extra_hosts:
