@@ -4,7 +4,13 @@ OpenClaw is a self-hosted personal AI assistant and gateway for local and cloud 
 
 ## Why
 
-OpenClaw provides a private gateway for AI assistant workflows while keeping state in a TrueNAS-hosted dataset. The intended cloud provider for this deployment is **Azure OpenAI / Azure AI Foundry**, configured as a custom provider in `openclaw.json` (`models.providers.azure-openai`) with `${AZURE_OPENAI_API_KEY}` / `${AZURE_OPENAI_ENDPOINT}` substitution. Local model providers such as Ollama or LM Studio remain reachable via `host.docker.internal`. No GPU passthrough is configured for this stack.
+OpenClaw provides a private gateway for AI assistant workflows while keeping state in a TrueNAS-hosted dataset. The default model provider for this deployment is **GitHub Copilot**, authenticated with the interactive device login (no SOPS secret). **Azure OpenAI / Azure AI Foundry** is kept as an optional extra provider, configured as a custom provider in `openclaw.json` (`models.providers.azure-openai`) with `${AZURE_OPENAI_API_KEY}` / `${AZURE_OPENAI_ENDPOINT}` substitution. Local model providers such as Ollama or LM Studio remain reachable via `host.docker.internal`. No GPU passthrough is configured for this stack.
+
+<!-- dprint-ignore -->
+!!! warning "Not yet deployed"
+    This stack has not been deployed or tested on the host yet. Commands marked
+    as upstream-derived below come from the OpenClaw documentation and must be
+    verified on first run.
 
 ## Compose Files
 
@@ -17,6 +23,9 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 | -------------------------------- | ------------------------------------------------------- |
 | `https://openclaw.${DOMAINNAME}` | Web UI / gateway (Traefik forward-auth + gateway token) |
 
+The Control UI uses the gateway token plus manual browser device pairing
+(`openclaw devices approve`). Trusted-proxy auth is not used.
+
 ## Architecture
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
@@ -24,7 +33,10 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 - **Networks**: `openclaw-frontend` (Traefik-facing)
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware
 - **State**: `./data` is mounted at `/home/node/.openclaw`
-- **Init image**: `docker.io/library/busybox:1.37.0`
+- **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
+    - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
+    - `/home/node/.config` (owner `3127:3127`, mode `0700`), the legacy auth-profile secret key directory. It is intentionally ephemeral because the Copilot token lives in the `./data` store.
+- **Init image**: `docker.io/library/busybox:1.38.0`
 
 ### Services
 
@@ -43,21 +55,150 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                 | Purpose                                                              |
-| ------------------------ | -------------------------------------------------------------------- |
-| `DOMAINNAME`             | Base domain for Traefik routing                                      |
-| `OPENCLAW_GATEWAY_TOKEN` | OpenClaw gateway shared secret (`openssl rand -base64 32`)           |
-| `AZURE_OPENAI_API_KEY`   | Azure OpenAI / Foundry API key, referenced from `openclaw.json`      |
-| `AZURE_OPENAI_ENDPOINT`  | Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json` |
+| Variable                 | Purpose                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------ |
+| `DOMAINNAME`             | Base domain for Traefik routing                                                |
+| `OPENCLAW_GATEWAY_TOKEN` | OpenClaw gateway shared secret (`openssl rand -base64 32`)                     |
+| `AZURE_OPENAI_API_KEY`   | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`      |
+| `AZURE_OPENAI_ENDPOINT`  | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json` |
+| `COPILOT_GITHUB_TOKEN`   | Optional headless Copilot fallback; not set by default                         |
+
+GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
+token in the protected SQLite store under `./data`. OpenClaw ignores the generic
+`GH_TOKEN` and `GITHUB_TOKEN` variables, so only `COPILOT_GITHUB_TOKEN` works as
+an environment fallback.
+
+<!-- dprint-ignore -->
+!!! warning "Copilot token is not encrypted at rest"
+    The token in `./data` is protected only by dataset permissions. Treat
+    snapshots and backups of the dataset as sensitive. See
+    [Backup](../BACKUP.md).
 
 ## First-Run Setup
 
-1. Create the dataset `vm-pool/apps/services/openclaw` in TrueNAS
-2. Create the `svc-app-openclaw` group and user with UID/GID `3127`
-3. Generate `OPENCLAW_GATEWAY_TOKEN` (`openssl rand -base64 32`) and populate the Azure OpenAI / Foundry credentials in `secret.sops.env`
-4. Deploy the stack and confirm the `openclaw-init` container completes successfully
-5. Open `https://openclaw.${DOMAINNAME}` and complete OpenClaw onboarding; for Azure OpenAI / Foundry, add a `models.providers.azure-openai` entry referencing `${AZURE_OPENAI_API_KEY}` and `${AZURE_OPENAI_ENDPOINT}` in `./data/openclaw.json`
+The aliases must already be sourced from
+`/mnt/vm-pool/apps/scripts/aliases.sh` on `svlnas`. Run all commands on `svlnas`.
+The container name is `openclaw`.
+
+### 1. Provisioning
+
+1. Pull the changes and decrypt the SOPS files with the app-scoped alias:
+
+    ```sh
+    dccd-app openclaw
+    ```
+
+    Because the `openclaw` TrueNAS Custom App does not exist yet, dccd reports
+    that its app config directory is missing and skips deployment. This is
+    expected for the first pass.
+2. Run the host preparation helper:
+
+    ```sh
+    cd /mnt/vm-pool/apps
+    sudo bash scripts/truenas-prep-app.sh openclaw
+    ```
+
+3. In the TrueNAS UI, create a Custom App named `openclaw` with:
+
+    ```yaml
+    include:
+      - /mnt/vm-pool/apps/services/openclaw/compose.yaml
+    services: {}
+    ```
+
+4. Run the canonical final deployment:
+
+    ```sh
+    dccd-all
+    ```
+
+    Confirm that `openclaw-init` completes and that `openclaw` starts.
+
+### 2. GitHub Copilot login (default provider)
+
+The login needs a TTY, hence `-it`:
+
+```sh
+sudo docker exec -it openclaw node dist/index.js models auth login --provider github-copilot --method device --set-default
+```
+
+1. Open the URL printed by the command.
+2. Enter the one-time code with the GitHub account that has Copilot.
+3. Optionally pick a specific model. List the options first:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js models list
+    sudo docker exec openclaw node dist/index.js models set github-copilot/<model>
+    ```
+
+4. Verify that the login survives a restart:
+
+    ```sh
+    sudo docker restart openclaw
+    sudo docker exec openclaw node dist/index.js models list
+    ```
+
+Model availability depends on the Copilot plan and organisation policy. The
+commands in this section are upstream-derived and untested on this host.
+
+### 3. Control UI configuration
+
+The gateway runs with `--bind lan` behind Traefik, so it needs explicit allowed
+origins and the proxy IP.
+
+1. Find the Traefik IP on `openclaw-frontend`:
+
+    ```sh
+    sudo docker network inspect openclaw-frontend
+    ```
+
+    Use the IPv4 address (without the prefix length) of the `traefik` container
+    in the `Containers` section.
+2. Apply the settings. Substitute `<DOMAINNAME>` with the real base domain and
+    `<Traefik IP on openclaw-frontend>` with the address from the previous step:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"gateway.mode","value":"local"},{"path":"gateway.controlUi.allowedOrigins","value":["https://openclaw.<DOMAINNAME>"]},{"path":"gateway.trustedProxies","value":["<Traefik IP on openclaw-frontend>"]}]'
+    sudo docker restart openclaw
+    ```
+
+<!-- dprint-ignore -->
+!!! warning "Confirm the config paths on first run"
+    The `gateway.*` config paths come from the upstream documentation and have
+    not been verified against this image version. Confirm them with
+    `sudo docker exec openclaw node dist/index.js config get gateway` before
+    relying on them.
+
+### 4. Open the Control UI and pair the browser
+
+1. Open `https://openclaw.${DOMAINNAME}` and paste the gateway token
+    (`OPENCLAW_GATEWAY_TOKEN`) in **Settings**.
+2. Approve the pending browser device:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js devices list
+    sudo docker exec openclaw node dist/index.js devices approve <id>
+    ```
+
+3. Complete the onboarding in the Control UI.
+
+### 5. Optional: Azure OpenAI / Foundry
+
+Add a `models.providers.azure-openai` entry to `./data/openclaw.json` that
+references `${AZURE_OPENAI_API_KEY}` and `${AZURE_OPENAI_ENDPOINT}`, populate
+both variables in `secret.sops.env`, then redeploy. Follow the upstream custom
+provider schema for the remaining fields.
+
+### 6. Verify
+
+- `sudo docker ps` shows `openclaw` as `healthy`
+- The Gatus and Homepage entries for OpenClaw appear
+- Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
+    complete
 
 ## Upgrade Notes
 
-OpenClaw application state is stored under `./data`. Image updates are managed by Renovate; review upstream release notes before deploying major changes and keep a dataset snapshot before upgrades.
+- Image updates are managed by Renovate. Review the upstream release notes before deploying major changes.
+- Upstream expects one gateway per state volume. Stop the old container before starting the new one, so two gateways never share `./data`.
+- The official image does not update itself. `openclaw update` tells you to pull a new image instead.
+- Take a dataset snapshot of `./data` before every upgrade.
