@@ -346,7 +346,9 @@ key is needed, and `COPILOT_GITHUB_TOKEN` is not required here.
         tmpfs is required, see the
         [`EACCES` troubleshooting entry](#eacces-on-openclawjson-or-chown-data-permission-denied).
     - Success is exit code `0` and verbose output that names provider
-        `github-copilot`.
+        `github-copilot`. The `Model:` line shows the provider-level label
+        `github-copilot`, not the `text-embedding-3-small` name, so confirm the
+        result with `memory search` in the next step.
     - A full rebuild builds a replacement database and publishes it
         atomically. A failed rebuild keeps the old index, and searches keep
         reading the old index until then.
@@ -414,8 +416,10 @@ sudo docker restart openclaw
     while the gateway owns the state directory. Never delete
     `openclaw-agent.sqlite` to reset the index.
 
-The commands in this section are upstream-derived. `config set` and
-`memory search` were run on `svlnas`. The one-off rebuild is untested.
+The commands in this section are upstream-derived. `config set`, `memory search`
+and the one-off rebuild were run on `svlnas` and worked. For example, the
+rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
+`Memory index updated (main): 6 files indexed`.
 
 ### 8. Verify
 
