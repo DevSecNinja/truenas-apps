@@ -49,6 +49,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Gatus](https://gatus.io/)                                                                    | Uptime monitoring with alerting and a status page                                                                   |
 | [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                |
 | [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                        |
+| [Host Status](services/host-status/README.md)                                                 | Read-only health endpoint for the svlazext VM, polled by Gatus (svlazext only, no TrueNAS dataset)                  |
 | [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                              |
 | [Karakeep](https://karakeep.app/)                                                             | Bookmark manager for links, notes, images, and full-text search                                                     |
 | [Matter Server](https://github.com/home-assistant-libs/python-matter-server)                  | Matter/Thread smart home device bridge                                                                              |
@@ -257,10 +258,10 @@ bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -k /
 
 Beyond TrueNAS, apps can be deployed to additional servers. Server-app mappings are defined in `servers.yaml`:
 
-| Server   | Platform        | Apps                                                                                      | Purpose                                                         |
-| -------- | --------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| svlnas   | TrueNAS         | TrueNAS Custom Apps (automatic discovery)                                                 | Primary home lab (TrueNAS mode)                                 |
-| svlazext | Azure VM Debian | AdGuard, Alloy, Traefik, Traefik Forward Auth (Cloudflared paused — no tunneled services) | DNS filtering + Unbound, edge routing, and telemetry collection |
+| Server   | Platform        | Apps                                                                                                   | Purpose                                                                                 |
+| -------- | --------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| svlnas   | TrueNAS         | TrueNAS Custom Apps (automatic discovery)                                                              | Primary home lab (TrueNAS mode)                                                         |
+| svlazext | Azure VM Debian | AdGuard, Alloy, Host Status, Traefik, Traefik Forward Auth (Cloudflared paused — no tunneled services) | DNS filtering + Unbound, edge routing, telemetry collection, and pull-model host status |
 
 Each server runs its own `dccd.sh` cron job with the `-S <server>` flag:
 

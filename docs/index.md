@@ -48,6 +48,7 @@ The setup follows
 | [Gatus](https://gatus.io/)                                                                    | Uptime monitoring with alerting and a status page                                                                   |
 | [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                |
 | [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                        |
+| [Host Status](services/host-status.md)                                                        | Read-only health endpoint for the svlazext VM, polled by Gatus (svlazext only, no TrueNAS dataset)                  |
 | [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                              |
 | [Karakeep](https://karakeep.app/)                                                             | Bookmark manager for links, notes, images, and full-text search                                                     |
 | [Matter Server](https://github.com/home-assistant-libs/python-matter-server)                  | Matter/Thread smart home device bridge                                                                              |
