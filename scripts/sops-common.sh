@@ -19,9 +19,9 @@
 #       consumer script.
 #
 #   sops_key_setup_help
-#       Print the standard SOPS_AGE_KEY_CMD / 1Password setup guidance to
-#       stderr. Shared so every consumer gives identical guidance on a key
-#       or decryption failure.
+#       Print the 1Password setup guidance (SOPS_AGE_KEY_CMD on POSIX, `op run`
+#       on Windows) to stderr. Shared so every consumer gives identical
+#       guidance on a key or decryption failure.
 #
 #   sops_bin_resolve
 #       Validate an explicit SOPS_BIN override, if set. A path-like value
@@ -65,13 +65,18 @@ sops_common_error() {
 
 sops_key_setup_help() {
     cat >&2 <<'EOF'
-Recommended 1Password setup:
+Recommended 1Password setup on Linux/macOS (POSIX):
   export SOPS_AGE_KEY_CMD='op read "op://<vault>/<item>/<field>"'
 
-Alternatively, use `op run --env-file <gitignored-file>` to inject
-SOPS_AGE_KEY from an op:// reference. Never run op read directly or print its
-output. SOPS_AGE_KEY_FILE and SOPS standard key-file locations remain optional
-fallbacks.
+On Windows, SOPS_AGE_KEY_CMD does not work with sops.exe. Use `op run` with a
+temporary env file instead, run through Git Bash (plain `bash` may be WSL):
+  SOPS_AGE_KEY=op://<vault>/<item>/<field>
+  op run --env-file=<temp-env-file> -- <git-bash> <script> ...
+See the "Windows PowerShell (Git Bash / mise) Invocation" section of
+.github/skills/sops-secrets/SKILL.md. Delete the env file afterwards.
+
+Never run op read directly or print its output. SOPS_AGE_KEY_FILE and SOPS
+standard key-file locations remain optional fallbacks.
 EOF
 }
 

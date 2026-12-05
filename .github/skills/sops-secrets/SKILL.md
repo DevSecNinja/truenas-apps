@@ -12,7 +12,7 @@ argument-hint: 'Describe the encrypted secret file and variables to create or re
 ## Hard Safety Rules
 
 - Never print an Age private key or decrypted secret value.
-- Never print the configured `op://` reference or the value of `SOPS_AGE_KEY_CMD`; use a redacted command in notices.
+- Never print the configured `op://` reference, the value of `SOPS_AGE_KEY_CMD`, or the contents of an `op run` env file; use a redacted command in notices.
 - Before every operation that may access 1Password, provide the [advance disclosure](#before-every-1password-operation), including indirect access through SOPS or helpers.
 - Never redirect decrypted SOPS output to a plaintext file.
 - Never commit plaintext `.env`, key, editor backup, or temporary generated files.
@@ -203,6 +203,17 @@ SOPS_EDITOR='code --wait' mise exec -- sops edit "${target}"
 
 Replace remaining `GENERATE` sentinels and any required user-supplied or shared values, then save and close the editor so SOPS re-encrypts the file.
 
+**VS Code Local History warning.** VS Code can keep a plaintext copy of the
+SOPS temporary editor file under its Local History. The workspace setting
+`workbench.localHistory.exclude` in `.vscode/settings.json` excludes
+`secret*.sops.env` files, including ones under `Temp` and `tmp` directories,
+but it only applies when the temporary file opens in a window that uses this
+workspace's settings. If it opens in a different window, the exclude does not
+apply. After every edit, check `%APPDATA%\Code\User\History` and delete any
+entry folder whose `entries.json` `resource` points at the SOPS temporary file
+(for example `%TEMP%\<digits>\secret.sops.env`). Do not print the contents of
+those files.
+
 For automation, use `sops set --value-stdin` with a correctly JSON-encoded value so the secret does not appear in command arguments or shell history. The generate-once helper uses this pattern. Prefer `sops edit` for human changes rather than constructing a `sops set` command manually.
 
 After editing, prefer the [canonical validator](#validate-canonical) over a
@@ -267,33 +278,48 @@ unset pipeline_status
 ## Windows PowerShell (Git Bash / mise) Invocation
 
 `mise exec -- sops` invoked from within Git Bash on Windows has a known
-interaction issue. The documented workaround runs from the **repository
-root**: resolve the `sops` executable path once in PowerShell, export it as
-`SOPS_BIN` so `scripts/sops-common.sh` invokes it directly instead of going
-through `mise exec`, then run the bash scripts through Git Bash as usual and
-clean up the environment afterwards. Every placeholder below (`<app>`,
-`VARIABLE`, `BYTE_COUNT`, `REQUIRED_VAR`, `<vault>`, `<item>`, `<field>`) is a
-placeholder, not a literal production reference:
+interaction issue, and `SOPS_AGE_KEY_CMD` did not work reliably on Windows:
+SOPS did not pick the key up, and plain `bash` can resolve to WSL
+(`C:\Windows\System32\bash.exe`), where `mise` and `SOPS_BIN` are invisible.
+The verified workaround runs from the **repository root** and uses
+`op run` to inject `SOPS_AGE_KEY` instead. It resolves the `sops` executable
+path once in PowerShell, exports it as `SOPS_BIN` so
+`scripts/sops-common.sh` invokes it directly instead of going through
+`mise exec`, runs the validator through Git Bash explicitly, and cleans up
+afterwards. Every placeholder below (`<app>`, `REQUIRED_VAR`, `<vault>`,
+`<item>`, `<field>`) is a placeholder, not a literal production reference:
 
 ```powershell
-$env:SOPS_BIN = mise which sops
-$env:SOPS_AGE_KEY_CMD = 'op read "op://<vault>/<item>/<field>"'
+$envFile = Join-Path $env:TEMP 'sops-age.env'
+Set-Content -Path $envFile -Value 'SOPS_AGE_KEY=op://<vault>/<item>/<field>'
+$gitBash = 'C:\Program Files\Git\bin\bash.exe'
 try {
-    bash scripts/generate-sops-secrets.sh services/<app>/secret.sops.env VARIABLE=BYTE_COUNT
-    bash scripts/validate-sops-secrets.sh services/<app>/secret.sops.env REQUIRED_VAR
+    $env:SOPS_BIN = (mise which sops) -replace '\\','/'
+    $env:SOPS_EDITOR = 'code --wait'
+    op run --env-file=$envFile -- (mise which sops) edit --input-type dotenv --output-type dotenv services/<app>/secret.sops.env
+    op run --env-file=$envFile -- $gitBash scripts/validate-sops-secrets.sh services/<app>/secret.sops.env REQUIRED_VAR ...
 } finally {
-    Remove-Item Env:SOPS_BIN,Env:SOPS_AGE_KEY_CMD -ErrorAction SilentlyContinue
+    Remove-Item $envFile -ErrorAction SilentlyContinue
+    Remove-Item Env:SOPS_BIN,Env:SOPS_EDITOR -ErrorAction SilentlyContinue
 }
 ```
 
-Assumptions and rules for this invocation:
+The same `op run --env-file=$envFile -- $gitBash scripts/generate-sops-secrets.sh ...`
+wrapper applies to the generator. The `sops edit` step still uses a SOPS-owned
+temporary plaintext editor file; keep the
+[VS Code Local History warning](#safely-review-and-edit) and cleanup in mind.
 
+Why this works, and rules for this invocation:
+
+- `op run` injects `SOPS_AGE_KEY` only into the child process environment and masks it in output. The env file holds only the `op://` pointer, never the key, and is deleted in `finally`.
+- Use Git Bash explicitly (`$gitBash`) because plain `bash` can resolve to WSL (`C:\Windows\System32\bash.exe`).
 - Run it from the repository root — the `services/<app>/...` relative paths depend on it.
 - 1Password Desktop must already be unlocked, with CLI integration enabled and the account authenticated, exactly as in [Preferred 1Password Setup](#preferred-1password-setup).
-- Never print or execute `$env:SOPS_AGE_KEY_CMD`'s value yourself — it is only ever read by SOPS itself, same as the Hard Safety Rules above.
+- The advance disclosure rules still apply: `op run` can read 1Password for each wrapped command, the access is read-only, and the prompt grants CLI access broadly.
+- Never print the real `op://` reference or the contents of the env file, and never leave the env file behind or commit it. Use the placeholder reference in notices.
 - `SOPS_BIN` is a non-secret executable path — `mise which sops` only resolves a filesystem location, so setting/printing this specific variable does not expose a secret. Do not repurpose `SOPS_BIN` to carry anything else.
-- Raw Windows paths (including ones containing spaces, e.g. under `C:\Users\<name>\...`) are safely quoted by `scripts/sops-common.sh`'s `run_sops` helper when it invokes `${SOPS_BIN}` directly — do not manually quote or re-escape the path yourself.
-- Always remove both environment variables in a `finally` block (or equivalent) once the scripts finish, so a later shell in the same session does not silently keep using an overridden `SOPS_BIN`/`SOPS_AGE_KEY_CMD`.
+- Raw Windows paths (including ones containing spaces, e.g. under `C:\Users\<name>\...`) are safely quoted by `scripts/sops-common.sh`'s `run_sops` helper when it invokes `${SOPS_BIN}` directly. The forward-slash conversion above is only for Git Bash compatibility.
+- Always remove the env file and the `SOPS_BIN`/`SOPS_EDITOR` environment variables in a `finally` block (or equivalent) once the commands finish, so a later shell in the same session does not silently keep using them.
 
 ## Troubleshooting
 
@@ -304,6 +330,7 @@ Assumptions and rules for this invocation:
 - **SOPS cannot decrypt:** Confirm the selected identity matches a recipient on the target before editing or generating.
 - **Generation is a no-op:** The requested values are already populated; this is expected and must not rewrite the encrypted file.
 - **`mise exec -- sops` misbehaves under Git Bash on Windows:** Use the [Windows PowerShell invocation](#windows-powershell-git-bash-mise-invocation) above to set `SOPS_BIN` and bypass `mise exec` for that session.
+- **`bash` runs under WSL or `mise`/`SOPS_BIN` is not found on Windows:** Plain `bash` can resolve to `C:\Windows\System32\bash.exe`. Invoke Git Bash explicitly (`C:\Program Files\Git\bin\bash.exe`) as in the Windows invocation above.
 - **"SOPS_BIN does not exist" / "is not executable" / "command not found on PATH":** The configured `SOPS_BIN` value is invalid — re-resolve it (e.g. `mise which sops` in PowerShell) and re-export it; a path-like value must point at an existing, executable regular file, and a bare command name must resolve via `command -v`.
 - **Validator reports a missing required variable:** The variable name was not found in the decrypted dotenv output — check for a typo in the `REQUIRED_VAR` argument or confirm the variable actually exists in the target file (e.g. via `sops edit`).
 - **Validator reports an unresolved sentinel:** Some variable in the file is still exactly `GENERATE` or `CHANGE_ME` — run `scripts/generate-sops-secrets.sh` for `GENERATE` sentinels, or `sops edit` to fill in a `CHANGE_ME` value manually.
