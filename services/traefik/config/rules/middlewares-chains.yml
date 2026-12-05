@@ -6,6 +6,14 @@ http:
         middlewares:
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
+    # For mobile app endpoints that skip forward-auth. Allowed source ranges
+    # live in mobile-ipallowlist (middlewares.yml).
+    chain-no-auth-mobile:
+      chain:
+        middlewares:
+          - "mobile-ipallowlist"
+          - "middlewares-rate-limit"
+          - "middlewares-secure-headers"
     chain-no-auth-plex:
       chain:
         middlewares:
