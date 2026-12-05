@@ -39,11 +39,12 @@ SERVER_APPS=()   # Apps assigned to the server (populated by parse_server_apps)
 WAIT_TIMEOUT=120 # Timeout in seconds for --wait (0 = no timeout)
 CHECK_BACKUPS=0  # Check one-shot database backup containers after deployment
 BACKUP_MAX_AGE_HOURS=48
-# Seconds allowed per services/<app>/backup-check.sh hook
-BACKUP_CHECK_TIMEOUT=120
-GATUS_URL=""        # Gatus instance URL for CD status reporting (e.g., https://status.example.com)
-QUIET=0             # Quiet mode: suppress output unless deploying or error
-GATUS_DNS_SERVER="" # DNS server for Gatus curl calls (e.g., 192.168.1.1 — overrides system resolver just for Gatus)
+# Seconds allowed per services/<app>/backup-check.sh hook (env override honored)
+BACKUP_CHECK_TIMEOUT="${BACKUP_CHECK_TIMEOUT:-120}"
+BACKUP_CHECK_KILL_AFTER=10 # Grace seconds before SIGKILL once the timeout expires
+GATUS_URL=""               # Gatus instance URL for CD status reporting (e.g., https://status.example.com)
+QUIET=0                    # Quiet mode: suppress output unless deploying or error
+GATUS_DNS_SERVER=""        # DNS server for Gatus curl calls (e.g., 192.168.1.1 — overrides system resolver just for Gatus)
 # GATUS_URL, GATUS_CD_TOKEN, and GATUS_DNS_SERVER can also be sourced from services/gatus/.env (already decrypted on disk)
 # GATUS_DNS_SERVER falls back to IP_DNS_SERVER_1 from the same .env file if -r is not supplied
 _DEPLOY_ERRORS=0       # Count of deployment failures (non-fatal errors logged during deploy)
@@ -1001,7 +1002,7 @@ run_app_backup_checks() {
     local only_app="${1:-}"
     local services_dir="${BASE_DIR}/services"
     local checked=0 failed=0
-    local app_dir app_name project running output rc line
+    local app_dir abs_dir app_name project running output rc line
 
     for app_dir in "${services_dir}"/*/; do
         [ -f "${app_dir}backup-check.sh" ] || continue
@@ -1043,19 +1044,25 @@ run_app_backup_checks() {
             continue
         fi
 
+        if ! abs_dir=$(cd "${app_dir}" && pwd); then
+            log_error "${app_name}: unable to resolve the app directory for the backup check"
+            failed=$((failed + 1))
+            continue
+        fi
+
         checked=$((checked + 1))
         [ "${checked}" -eq 1 ] && log_banner "App Backup Check" RESULT
 
         rc=0
         output=$(
-            cd "${app_dir}" &&
+            cd "${abs_dir}" &&
                 DCCD_APP="${app_name}" \
-                    DCCD_APP_DIR="${app_dir%/}" \
+                    DCCD_APP_DIR="${abs_dir}" \
                     DCCD_BASE_DIR="${BASE_DIR}" \
                     DCCD_PROJECT="${project}" \
                     DCCD_SUDO="${SUDO}" \
                     DCCD_BACKUP_MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS}" \
-                    timeout "${BACKUP_CHECK_TIMEOUT}" bash "${app_dir}backup-check.sh" 2>&1
+                    timeout --kill-after="${BACKUP_CHECK_KILL_AFTER}" "${BACKUP_CHECK_TIMEOUT}" bash ./backup-check.sh 2>&1
         ) || rc=$?
 
         if [ "${rc}" -eq 0 ]; then
@@ -1064,7 +1071,7 @@ run_app_backup_checks() {
             done <<<"${output}"
             log_result "${app_name}: app backup check passed"
         else
-            if [ "${rc}" -eq 124 ]; then
+            if [ "${rc}" -eq 124 ] || [ "${rc}" -eq 137 ]; then
                 log_error "${app_name}: app backup check timed out after ${BACKUP_CHECK_TIMEOUT}s"
             else
                 log_error "${app_name}: app backup check failed (exit ${rc})"

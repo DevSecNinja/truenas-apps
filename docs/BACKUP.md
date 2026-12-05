@@ -1282,7 +1282,9 @@ runs every hook (or only the `-a` app's hook; `-x` exclusions and `-S` server
 assignments apply):
 
 - It runs with `bash` as the dccd host user, from the app directory, with a
-    120-second timeout (`BACKUP_CHECK_TIMEOUT`).
+    120-second timeout (override with the `BACKUP_CHECK_TIMEOUT` environment
+    variable). A hook that ignores `SIGTERM` is killed with `SIGKILL` 10 seconds
+    after the timeout.
 - Exit code `0` passes; any other code or a timeout fails the whole `dccd.sh`
     run, like a failed sidecar check.
 - Output lines are logged. A hook must never print secrets or decrypted data.

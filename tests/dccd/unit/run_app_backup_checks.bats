@@ -18,7 +18,9 @@ case "$1" in
 ps)
     case "$*" in
     *"project=ix-widget"* | *"project=widget"* | *"project=other"*)
-        [ -n "${MOCK_RUNNING:-1}" ] && [ "${MOCK_RUNNING:-1}" != 0 ] && echo container-1
+        if [ "${MOCK_RUNNING:-1}" != 0 ]; then
+            echo container-1
+        fi
         ;;
     esac
     ;;
@@ -74,6 +76,28 @@ add_hook() {
 
   assert_failure
   assert_output --partial "timed out after 1s"
+}
+
+@test "run_app_backup_checks: hook ignoring SIGTERM is killed after the grace period" {
+  BACKUP_CHECK_TIMEOUT=1
+  BACKUP_CHECK_KILL_AFTER=1
+  add_hook widget 'trap "" TERM; while :; do sleep 1; done'
+
+  run run_app_backup_checks
+
+  assert_failure
+  assert_output --partial "timed out after 1s"
+}
+
+@test "run_app_backup_checks: relative base dir still runs the hook" {
+  add_hook widget 'echo "ran from $PWD"'
+  cd "${BASE_DIR}"
+  BASE_DIR="."
+
+  run run_app_backup_checks
+
+  assert_success
+  assert_output --partial "widget: app backup check passed"
 }
 
 @test "run_app_backup_checks: app without running containers is skipped" {
