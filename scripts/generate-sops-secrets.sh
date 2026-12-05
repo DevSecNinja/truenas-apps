@@ -36,7 +36,9 @@ values are preserved; rotate them manually with 'sops edit'.
 SOPS is invoked via 'mise exec -- sops' by default. Set SOPS_BIN to an
 explicit sops executable path (or a bare command resolvable on PATH) to
 override that — e.g. SOPS_BIN=/usr/local/bin/sops. SOPS_AGE_KEY_CMD
-continues to work unchanged with either invocation method.
+continues to work unchanged with either invocation method on POSIX. On
+Windows, use 'op run --env-file' with Git Bash instead; see the sops-secrets
+skill (.github/skills/sops-secrets/SKILL.md).
 EOF
 }
 

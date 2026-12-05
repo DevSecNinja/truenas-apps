@@ -100,15 +100,17 @@ The Pocket ID variables belong only in `secret.sops.env`. Do not add them to `se
 
 These steps are manual and have not been run on a host. Complete them before the change is merged and deployed. Replace `<DOMAINNAME>` with the real base domain. Pocket ID itself must already be running and bootstrapped as described in the [Pocket ID runbook](https://github.com/DevSecNinja/truenas-apps/blob/main/services/pocket-id/README.md#controlled-post-merge-operator-handoff).
 
+**Prerequisite:** the UniFi **DNS Records** UI must have an `id.<DOMAINNAME>` record pointing to `${IP_SVLNAS}` before the first deploy. Containers on Docker's default DNS resolve through the gateway, not Unbound. See [Manual Infrastructure Records](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/INFRASTRUCTURE.md#manual-infrastructure-records).
+
 1. In Pocket ID, create a user group for allowed users, for example `forward-auth-users`, and add only the users who may sign in through Forward Auth.
 2. In Pocket ID, create an OIDC client named `Traefik Forward Auth` with these settings:
 
-    | Setting             | Value                                                    |
-    | ------------------- | -------------------------------------------------------- |
-    | Callback URL        | `https://auth.<DOMAINNAME>/portals/main/oauth2/callback` |
-    | Client type         | Confidential (not public)                                |
-    | PKCE                | Enabled                                                  |
-    | Allowed User Groups | Only the group from step 1                               |
+    | Setting             | Value                                       |
+    | ------------------- | ------------------------------------------- |
+    | Callback URL        | `https://auth.<DOMAINNAME>/oauth2/callback` |
+    | Client type         | Confidential (not public)                   |
+    | PKCE                | Enabled                                     |
+    | Allowed User Groups | Only the group from step 1                  |
 
     Use the exact callback URL. Leaving Allowed User Groups empty lets every Pocket ID user sign in.
 3. Copy the client ID and client secret from the new client.
@@ -140,7 +142,27 @@ These steps are manual and have not been run on a host. Complete them before the
 - Open `https://auth.<DOMAINNAME>/portals/main/profile` after signing in to see the active session.
 - Existing Entra sessions still work without a new login.
 - The Gatus entry for Traefik Forward Auth stays green.
-- The `traefik-forward-auth` container can reach `https://id.${DOMAINNAME}`. This is unverified: check the container logs after the first deploy. Also confirm the container still starts when Pocket ID is unavailable, which has not been tested either.
+- The `traefik-forward-auth` container can reach `https://id.${DOMAINNAME}`. This needs the `id.${DOMAINNAME}` record in the UniFi gateway, because the container uses Docker's default DNS and does not query Unbound. If the Pocket ID callback fails, see [Troubleshooting](#troubleshooting). Also confirm the container still starts when Pocket ID is unavailable, which has not been tested.
+
+### Troubleshooting
+
+#### Callback shows "An internal error occurred"
+
+**Symptom:** after signing in at Pocket ID, the browser lands on `https://auth.<DOMAINNAME>/oauth2/callback?code=...` and shows "Error: An internal error occurred".
+
+**Confirm:**
+
+- The `traefik-forward-auth` container log has a `failed to ...` line that mentions `id.<DOMAINNAME>` and a lookup failure such as `no such host`. Examples are `failed to exchange code for access token` and `failed to retrieve user profile: failed to fetch JWKS`.
+- `ping id.<DOMAINNAME>` on the TrueNAS host fails with "Name or service not known".
+
+**Cause:** Traefik Forward Auth calls Pocket ID server-side (OIDC token, JWKS and userinfo) at `https://id.<DOMAINNAME>`. The container has no `dns:` setting, so it resolves through the host resolver, which is the UniFi gateway. The gateway has no record for `id.<DOMAINNAME>` and forwards the query to the public resolver, which returns an empty answer. Unbound already has the record, but Docker's default DNS does not query Unbound.
+
+**Fix:** add `id.<DOMAINNAME>` pointing to `${IP_SVLNAS}` in the UniFi **DNS Records** UI, as described in [Manual Infrastructure Records](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/INFRASTRUCTURE.md#manual-infrastructure-records). Then retry the sign-in. No redeploy is needed unless the old answer is still cached.
+
+**Other causes:**
+
+- Token exchange rejected (`invalid response status code`): check the client secret in `secret.sops.env` and the callback URL registered in the Pocket ID client.
+- ID token issuer mismatch: the issuer must be exactly `https://id.<DOMAINNAME>`.
 
 ### Rollback
 

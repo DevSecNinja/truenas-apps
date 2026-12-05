@@ -457,7 +457,7 @@ svlazext stays Entra-only.
 | Setting             | Value                                                                                                                       |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Client name         | `Traefik Forward Auth`                                                                                                      |
-| Callback URL        | `https://auth.<DOMAINNAME>/portals/main/oauth2/callback` (exact)                                                            |
+| Callback URL        | `https://auth.<DOMAINNAME>/oauth2/callback` (exact, same form as the Entra ID app)                                          |
 | Client type         | Confidential, PKCE enabled                                                                                                  |
 | Allowed User Groups | One dedicated group, for example `forward-auth-users`                                                                       |
 | Credentials         | `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` in the Traefik Forward Auth `secret.sops.env`, not in this app's `.env` |
@@ -472,6 +472,14 @@ depend on Forward Auth. The Traefik Forward Auth container must be able to reach
 `https://id.${DOMAINNAME}`; this is unverified and needs a post-deploy check.
 Follow the [manual setup and verification steps](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#pocket-id-manual-setup)
 in the Traefik Forward Auth page.
+
+Pocket ID is reached server-side by Traefik Forward Auth through Docker's
+default DNS, which uses the UniFi gateway and not Unbound. The gateway needs an
+`id.<DOMAINNAME>` record pointing to `${IP_SVLNAS}` (see
+[Manual Infrastructure Records](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/INFRASTRUCTURE.md#manual-infrastructure-records)).
+Without it, the callback at `https://auth.<DOMAINNAME>/oauth2/callback` shows
+"Error: An internal error occurred" after a successful Pocket ID login. See the
+[Traefik Forward Auth troubleshooting](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#troubleshooting).
 
 ## Optional Per-App Cutover and Rollback
 
