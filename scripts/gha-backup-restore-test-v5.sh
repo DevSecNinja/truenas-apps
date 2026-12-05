@@ -45,7 +45,7 @@ set -euo pipefail
 
 # --- Image references (kept in sync with services/*/compose.yaml) ------------
 # renovate: datasource=docker depName=docker.io/library/postgres
-POSTGRES_IMAGE="docker.io/library/postgres:18.3-alpine@sha256:4da1a4828be12604092fa55311276f08f9224a74a62dcb4708bd7439e2a03911"
+POSTGRES_IMAGE="docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b"
 # renovate: datasource=docker depName=docker.io/nfrastack/db-backup
 DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.1.0@sha256:ba22f39d350e84a0f68cb7395b4ac813c0d1c1fbbb92dd5937050e45b84d7942"
 

@@ -30,7 +30,7 @@ jobs:
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.10.13"
+      mise-version: "2026.11.12"
       # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
       upload-gitleaks-history: false
       lint-config-drift: false
@@ -104,7 +104,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.11.12
 
       - name: Run dotenv-linter
         # renovate: datasource=github-releases depName=dotenv-linter/dotenv-linter
@@ -130,7 +130,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.11.12
 
       - name: Validate servers.yaml schema
         run: mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml
