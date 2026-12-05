@@ -127,7 +127,7 @@ services:
       ## it authenticates with the setup-code bootstrap token and device pairing). Internal DNS only.
       - "traefik.http.routers.openclaw-mobile-rtr.rule=Host(`openclaw-mobile.${DOMAINNAME}`)"
       - "traefik.http.routers.openclaw-mobile-rtr.entrypoints=https"
-      - "traefik.http.routers.openclaw-mobile-rtr.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.openclaw-mobile-rtr.middlewares=chain-no-auth-mobile@file"
       - "traefik.http.routers.openclaw-mobile-rtr.service=openclaw-svc"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.openclaw-monitor.rule=Host(`openclaw.${DOMAINNAME}`)"

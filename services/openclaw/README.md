@@ -19,10 +19,10 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 ## Access
 
-| URL                                     | Description                                                                                |
-| --------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth + gateway token)                                    |
-| `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (LAN/VPN only, no forward-auth; gateway bootstrap token + device pairing) |
+| URL                                     | Description                                                                                                       |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth + gateway token)                                                           |
+| `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
 
 The Control UI uses the gateway token plus manual browser device pairing
 (`openclaw devices approve`). Trusted-proxy auth is not used. The iOS app uses a
@@ -31,20 +31,26 @@ approval instead of the shared gateway token.
 
 <!-- dprint-ignore -->
 !!! warning "The mobile hostname skips Entra"
-    `openclaw-mobile.${DOMAINNAME}` uses `chain-no-auth@file`, so the gateway
-    authentication surface on that hostname is reachable by anything on the LAN
-    or the WireGuard VPN without Entra sign-in. Traefik rate limiting from
-    `chain-no-auth` still applies. The host resolves only through the internal
-    Unbound record, and there is no public DNS record. A possible follow-up
-    hardening is an IP allowlist for the WireGuard subnet and LAN, after
-    confirming that Traefik sees real client IPs.
+    `openclaw-mobile.${DOMAINNAME}` uses `chain-no-auth-mobile@file`. The
+    hostname is restricted by the shared `mobile-ipallowlist` (private ranges
+    and the WireGuard subnet) and by Traefik rate limiting, but it does not
+    require Entra sign-in. Any client on the LAN or the VPN, or any other peer
+    that the allowlist permits, can reach the gateway authentication surface
+    without Entra. The host resolves only through the internal Unbound record,
+    and there is no public DNS record.
+
+    The allowlist only restricts traffic when Traefik sees the real client IP.
+    If Docker or WireGuard NAT makes requests appear to come from a private
+    Docker gateway address (`172.x`), they still pass the allowlist. Verify the
+    client IP that Traefik sees, for example in the Traefik access log for a
+    request from the phone.
 
 ## Architecture
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router, and `chain-no-auth@file` on the `openclaw-mobile-rtr` router for the iOS app
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router, and `chain-no-auth-mobile@file` (`mobile-ipallowlist`, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
@@ -251,6 +257,18 @@ if it expires. Because the connection uses `wss`, the app gets Full access
 rather than Limited access.
 
 <!-- dprint-ignore -->
+!!! note "Allowlist ranges and reuse"
+    The allowed source ranges live in one place, `mobile-ipallowlist` in
+    `services/traefik/config/rules/middlewares.yml`. Other mobile endpoints
+    that cannot complete Entra forward-auth can reuse them by setting their
+    router middleware to `chain-no-auth-mobile@file`. The WireGuard subnet in
+    that file is still to be confirmed, so check it against the actual VPN
+    subnet. It is already inside `192.168.0.0/16`. Traefik hot-reloads the
+    rules through the file provider, so editing them needs no Traefik redeploy.
+    The `openclaw` container is recreated by `dccd-app openclaw` to pick up the
+    new router label.
+
+<!-- dprint-ignore -->
 !!! warning "Confirm the config paths on first run"
     The `gateway.publicOrigin` and `plugins.entries.device-pair.config.publicUrl`
     paths were derived from the upstream source and documentation. They have
@@ -297,6 +315,9 @@ Check these causes in order:
 - The app is configured with the Entra-protected `openclaw.${DOMAINNAME}`
     hostname instead of `openclaw-mobile.${DOMAINNAME}`. Generate a fresh setup
     code after fixing the config in [step 5](#5-optional-ios-app).
+- The client source IP is outside `mobile-ipallowlist` (403 from Traefik).
+    Check the client IP in the Traefik access log and adjust the ranges in
+    `services/traefik/config/rules/middlewares.yml`.
 - The setup code expired or was already used. Run `qr` again.
 - The device is still pending approval. Run `devices list` and
     `devices approve <requestId>`.
