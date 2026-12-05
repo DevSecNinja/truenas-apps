@@ -573,11 +573,13 @@ until you run the [one-time setup](#one-time-setup).
       against the container limit, so the default `MEM_LIMIT` is raised from
       2048m to 4096m. Measure the peak during the first manual archive and trim
       it if it is far lower.
-    - **Flags**: use `--exclude-migration-backups`, which omits Doctor's
-      `*.pre-startup-migration-*.bak` originals. They only roll the databases
-      back one migration, and ZFS snapshots keep them anyway. The workspace stays
-      included, and `--exclude-worktree-templates` stays off unless
-      `sudo du -sh` of the template directories shows it matters.
+    - **Flags**: `--exclude-migration-backups` omits Doctor's
+      `*.pre-startup-migration-*.bak` originals, but in the pinned v2026.12.2
+      CLI only `backup create` registers it. `backup enable` rejects it, so
+      scheduled archives include those originals. Use the flag on the manual
+      archive only. The workspace stays included, and
+      `--exclude-worktree-templates` stays off unless `sudo du -sh` of the
+      template directories shows it matters.
     - **Not excludable**: `state/openclaw-quarantine.sqlite` is a managed
       store and no flag omits it.
 
@@ -664,10 +666,12 @@ sudo docker exec openclaw node dist/index.js backup create --dry-run --json
 5. Enable the schedule:
 
     ```sh
-    sudo docker exec openclaw node dist/index.js backup enable --to local-backups --namespace openclaw --every 24h --keep-daily 3 --exclude-migration-backups
+    sudo docker exec openclaw node dist/index.js backup enable --to local-backups --namespace openclaw --every 24h --keep-daily 3
     ```
 
-    Step 4 and the schedule use the same flag.
+    `backup enable` has no `--exclude-migration-backups` option in v2026.12.2,
+    so scheduled archives include the migration originals. Only the manual
+    archive in step 4 omits them.
 
 To turn the schedule off:
 
