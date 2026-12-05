@@ -34,6 +34,9 @@ GitHub README and its MkDocs copy; updates become available after publication.
 
 Do not put Pocket ID behind Entra `chain-auth@file` or a Pocket ID-backed
 Forward Auth chain: authentication and recovery must not depend on either.
+Forward Auth may offer Pocket ID as a login provider (see
+[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client)); that
+direction is allowed, the reverse is not.
 The bridge is not an air gap or an outbound-egress restriction.
 
 Before deployment, have the sourced TrueNAS deployment aliases, SOPS decryption
@@ -223,8 +226,10 @@ scope are unchanged. Only app/init load per-app `.env`; all three load
 `tz.env`. Backup receives explicit variables, including
 `DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE:-}`, **not** the per-app `.env`,
 `ENCRYPTION_KEY`, `DOMAINNAME` or raw `DB_ENC_PASSPHRASE`.
-Future OIDC clients need separate encrypted credentials and exact redirect
-allowlists; do not reuse or modify active Entra/client credentials.
+Each OIDC client needs its own encrypted credentials and an exact redirect
+allowlist, stored with the consuming app. Do not reuse or modify active
+Entra/client credentials. The Traefik Forward Auth client is described in
+[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client).
 
 ### Database Backup
 
@@ -440,6 +445,33 @@ Implementation history: [original guard](https://github.com/DevSecNinja/truenas-
 [v2.19.3 refresh](https://github.com/DevSecNinja/truenas-apps/commit/343bd75773aae8e8cb626727da32b90621a75343),
 [pilot wiring](https://github.com/DevSecNinja/truenas-apps/commit/5646268cd9fc06b6ba8b62472f89d3cd882e0233),
 [CI fixtures](https://github.com/DevSecNinja/truenas-apps/commit/275905da70ad578d256c0b2d7610e81261c32737).
+
+## Traefik Forward Auth OIDC Client
+
+[Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md) offers Pocket ID as a second
+provider next to Entra ID on svlnas. This adds an OIDC client to the pilot. Every app behind `chain-auth@file` or a `chain-auth-*` variant now shows
+a provider chooser, so Pocket ID becomes a login option for all of them. It is
+the Pocket ID client credentials are required to deploy Traefik Forward Auth on svlnas, even for Entra-only users, because its init container fails without them. Entra sign-in does not need Pocket ID to be reachable at login time, and the pilot status above is unchanged.
+svlazext stays Entra-only.
+
+| Setting             | Value                                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Client name         | `Traefik Forward Auth`                                                                                                      |
+| Callback URL        | `https://auth.<DOMAINNAME>/portals/main/oauth2/callback` (exact)                                                            |
+| Client type         | Confidential, PKCE enabled                                                                                                  |
+| Allowed User Groups | One dedicated group, for example `forward-auth-users`                                                                       |
+| Credentials         | `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` in the Traefik Forward Auth `secret.sops.env`, not in this app's `.env` |
+
+Access is restricted only on the Pocket ID side. With Allowed User Groups
+limited to one group, other Pocket ID users cannot sign in through Forward Auth.
+An empty list allows every Pocket ID user, so set the group before the first
+login. No Traefik Forward Auth `?if=` condition is used.
+
+Pocket ID keeps `chain-no-auth@file`, so its own login and recovery do not
+depend on Forward Auth. The Traefik Forward Auth container must be able to reach
+`https://id.${DOMAINNAME}`; this is unverified and needs a post-deploy check.
+Follow the [manual setup and verification steps](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#pocket-id-manual-setup)
+in the Traefik Forward Auth page.
 
 ## Optional Per-App Cutover and Rollback
 

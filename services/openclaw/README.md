@@ -21,13 +21,18 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 | URL                                     | Description                                                                                                                                       |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth + gateway token)                                                                                           |
+| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID + gateway token)                                                                |
 | `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` WireGuard and corporate subnets and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
 
-The Control UI uses the gateway token plus manual browser device pairing
-(`openclaw devices approve`). Trusted-proxy auth is not used. The iOS app uses a
-single-use setup-code bootstrap token (10 minute expiry) plus device pairing
-approval instead of the shared gateway token.
+Traefik forward-auth is the access gate on the main hostname. Its provider
+chooser lets you sign in with Entra ID or Pocket ID (see
+[Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md)). Pocket ID is a pilot, so Entra
+ID remains the established option. Signing in there does not change OpenClaw
+itself: the Control UI still uses the gateway token plus manual browser device
+pairing (`openclaw devices approve`). Trusted-proxy auth is deliberately not
+used, so OpenClaw does not trust the identity from forward-auth. The iOS app
+uses a single-use setup-code bootstrap token (10 minute expiry) plus device
+pairing approval instead of the shared gateway token.
 
 <!-- dprint-ignore -->
 !!! warning "The mobile hostname skips Entra"
@@ -48,7 +53,7 @@ approval instead of the shared gateway token.
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router, and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
@@ -195,7 +200,8 @@ origins and the proxy IP.
 
 ### 4. Open the Control UI and pair the browser
 
-1. Open `https://openclaw.${DOMAINNAME}` and paste the gateway token
+1. Open `https://openclaw.${DOMAINNAME}`, choose Entra ID or Pocket ID on the
+    forward-auth page, and paste the gateway token
     (`OPENCLAW_GATEWAY_TOKEN`) in **Settings**.
 2. Approve the pending browser device:
 

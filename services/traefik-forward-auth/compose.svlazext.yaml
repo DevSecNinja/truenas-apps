@@ -3,13 +3,15 @@
 # Applied automatically by dccd.sh -S svlazext on top of compose.yaml.
 #
 # Overrides:
-# - AUTH_SUBDOMAIN for the init container (auth-ext instead of auth)
+# - AUTH_SUBDOMAIN and COOKIE_NAME_PREFIX for the init container (auth-ext instead of auth)
+# - TFA_CONFIG_TEMPLATE: Entra-only config template (no Pocket ID on this server)
 # - Labels: adjusts dashboard hostname and Traefik router rule
 services:
   traefik-forward-auth-init:
     environment:
       AUTH_SUBDOMAIN: auth-ext
       COOKIE_NAME_PREFIX: _forward_auth_ext
+      TFA_CONFIG_TEMPLATE: config.svlazext.yaml # Entra only; Pocket ID is offered on svlnas only
 
   traefik-forward-auth:
     labels: !override
