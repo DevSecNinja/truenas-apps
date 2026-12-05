@@ -302,27 +302,90 @@ key is needed, and `COPILOT_GITHUB_TOKEN` is not required here.
     sudo docker restart openclaw
     ```
 
-2. Confirm the setting:
+2. Wait for the gateway to be ready. After `docker restart openclaw` the
+    gateway runs startup SQLite maintenance. CLI commands can fail for a short
+    while with `StateDatabaseAccessError` ("OpenClaw state ... is undergoing
+    offline maintenance by sqlite-maintenance process"). This is transient, so
+    wait and retry. This loop returns when the CLI works again:
+
+    ```sh
+    until sudo docker exec openclaw node dist/index.js config get memory.search.provider >/dev/null 2>&1; do sleep 10; done; echo ready
+    ```
+
+    To inspect the gateway, run `sudo docker logs --tail 20 openclaw`.
+3. Confirm the setting:
 
     ```sh
     sudo docker exec openclaw node dist/index.js config get memory.search
     ```
 
-3. Verify that a search works. `memory search` routes through the running
+4. Rebuild the memory index. Switching `memory.search.provider` or
+    `memory.search.model` (for example from keyword-only `fts-only`) makes the
+    existing index incompatible. Until it is rebuilt, `memory search --json`
+    returns `"results": []` with `"stale": true` and a warning like "Memory
+    index is stale: index was built for model fts-only, expected
+    text-embedding-3-small". Treat an empty result as authoritative only when
+    `stale` is absent.
+
+    Upstream, `memory index` and `memory status --index` refuse to run while
+    the gateway owns the state directory. Only `memory search` routes through
+    the running gateway. The Control UI offers only a readiness test (**Memory >
+    Overview > Test**) and no reindex. The rebuild therefore runs in a one-off
+    container with the same image and hardening as the compose service, while
+    the gateway is stopped:
+
+    ```sh
+    sudo docker stop openclaw
+    sudo docker run --rm --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js memory index --force --agent main --verbose
+    sudo docker start openclaw
+    ```
+
+    - The image reference is read from the stopped container, so it always
+        matches the deployed digest.
+    - The bind mount and tmpfs mounts mirror `compose.yaml`. The `/home/node`
+        tmpfs is required, see the
+        [`EACCES` troubleshooting entry](#eacces-on-openclawjson-or-chown-data-permission-denied).
+    - Success is exit code `0` and verbose output that names provider
+        `github-copilot`.
+    - A full rebuild builds a replacement database and publishes it
+        atomically. A failed rebuild keeps the old index, and searches keep
+        reading the old index until then.
+    - Never delete `openclaw-agent.sqlite` to reset the index.
+
+    Do not run the rebuild while a dccd deployment may be pending. A deploy can
+    restart the gateway, and the one-off container refuses to run if a gateway
+    owns the state directory.
+
+5. Verify that a search works. `memory search` routes through the running
     gateway, so it works while the gateway is up:
 
     ```sh
     sudo docker exec openclaw node dist/index.js memory search "OpenClaw" --json
     ```
 
-    A result without a provider error confirms that embeddings work. In the
-    Control UI, **Memory > Overview > Test** also checks embedding readiness.
-4. Optional: override the auto-discovered embedding model:
+    A result without a provider error and without a `stale` field confirms
+    that embeddings work. In the Control UI, **Memory > Overview > Test** also
+    checks embedding readiness.
+6. Optional: override the auto-discovered embedding model. Changing the model
+    makes the index stale again, so repeat the rebuild in step 4 afterwards:
 
     ```sh
     sudo docker exec openclaw node dist/index.js config set memory.search.model text-embedding-3-small
     sudo docker restart openclaw
     ```
+
+<!-- dprint-ignore -->
+!!! note "Cost and usage"
+    The rebuild sends every indexed chunk (memory files and indexed sessions,
+    400-token chunks) to the Copilot `/embeddings` endpoint once. Upstream docs
+    state no price or quota for Copilot embeddings, and the CLI itself warns
+    "Rebuilding may call the configured embedding provider and can incur
+    provider cost". Treat it as usage against the Copilot subscription. Later
+    syncs embed only changed chunks, and the embedding cache reuses vectors for
+    unchanged chunks with the same provider, model and chunk hash, so the full
+    cost is mostly one time. Provider rate limits are retried up to five
+    attempts per embedding operation. Permanent quota errors stop the rebuild
+    without replacing the index.
 
 How it works: OpenClaw resolves the GitHub token, validates Copilot access, and
 queries the Copilot `/models` endpoint (10 second deadline) to discover
@@ -345,12 +408,14 @@ sudo docker restart openclaw
 !!! note "Backup and rebuild"
     The embeddings index and cache are derived data stored in the existing
     SQLite stores under `./data`, so they fall under the snapshot-only backup
-    exception in [Database Backup](#database-backup). The index can be rebuilt
-    with `memory index --force` while the gateway is stopped. `memory status --deep`,
-    `memory index` and `memory reset` refuse to run while the gateway owns the
-    state directory. Never delete `openclaw-agent.sqlite` to reset the index.
+    exception in [Database Backup](#database-backup). Rebuild the index with
+    the one-off container in step 4 above, while the gateway is stopped.
+    `memory status --deep`, `memory index` and `memory reset` refuse to run
+    while the gateway owns the state directory. Never delete
+    `openclaw-agent.sqlite` to reset the index.
 
-The commands in this section are upstream-derived and untested on this host.
+The commands in this section are upstream-derived. `config set` and
+`memory search` were run on `svlnas`. The one-off rebuild is untested.
 
 ### 8. Verify
 
@@ -362,7 +427,8 @@ The commands in this section are upstream-derived and untested on this host.
     `wss://openclaw-mobile.<DOMAINNAME>` (step 5.2) and the app shows the
     gateway as connected
 - If memory search embeddings are enabled, `memory search` returns results
-    without a provider error (step 7)
+    without a provider error and without a `stale` field after the rebuild
+    (step 7)
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
 
@@ -477,6 +543,11 @@ login, or a discovery timeout on the Copilot `/models` endpoint. Check in order:
 - As a temporary keyword-only fallback, set `memory.search.provider` to `none`
     and restart, as described in
     [step 7](#7-optional-github-copilot-memory-search-embeddings).
+- `"stale": true` with "index was built for model fts-only" means the index
+    must be rebuilt. Follow the rebuild in
+    [step 7](#7-optional-github-copilot-memory-search-embeddings).
+- `StateDatabaseAccessError ... offline maintenance` right after a restart is
+    transient. Wait with the readiness one-liner from step 7.2.
 
 ## Database Backup
 
