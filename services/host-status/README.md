@@ -145,6 +145,19 @@ The endpoint follows the approach of [kashalls/kromgo](https://github.com/kashal
 | Badge rendering                  | Skipped | Gatus consumes JSON directly                                      |
 | Config-driven metric definitions | Skipped | Too complex for a handful of fixed fields                         |
 
+## Current Adoption Review (2026-11-28)
+
+Review of `docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d` (same image and digest already used as the init image by other services), platform `linux/arm64` (svlazext).
+
+| Item                | Finding                                                                                                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Role                | Static `httpd` and a `sh` CGI only. No network egress and no writable paths. Static busybox binary with no package manager.                                                               |
+| Exact artifact scan | `trivy image --platform linux/arm64 --scanners vuln` (Trivy 0.76.0, 2026-11-28) on this digest: no OS or language packages detected, 0 findings. Scanner has no package inventory for it. |
+| Dependency tracking | Renovate bumps the tag and digest in this repo. Upstream is the Docker Official Image `busybox`, rebuilt by the Docker Library maintainers.                                               |
+| Published policy    | Not independently verified: busybox release cadence and security policy were not reviewed in this pass (gap).                                                                             |
+| Flag and confidence | **partial**, confidence **medium**. A zero-package scan cannot show whether busybox's own CVEs are covered, so this is not a claim of full upstream maintenance evidence.                 |
+| Decision            | Adopt for this read-only, allowlisted, GET/HEAD-only endpoint. No known fixable HIGH/CRITICAL findings were evidenced. Revisit if the exposure widens.                                    |
+
 ## Upgrade Notes
 
 No special upgrade procedures. Image updates are managed by Renovate. When changing the JSON fields, update `scripts/host-status-producer.sh`, the CGI, and the Gatus conditions together.

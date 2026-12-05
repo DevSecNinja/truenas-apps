@@ -31,11 +31,19 @@ file_mtime() {
     fi
 }
 
+is_oneshot() {
+    case "${1}" in
+    *-init | adguard-unbound-flush) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
 collect_containers() {
     local ids
     containers_json=""
     containers_total=0
     containers_unhealthy=0
+    inspect_failures=0
 
     if ! ids="$(docker ps -aq 2>/dev/null)"; then
         docker_ok="false"
@@ -45,15 +53,18 @@ collect_containers() {
 
     local id line name state health exit_code problem
     for id in ${ids}; do
-        line="$(docker inspect -f '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.State.ExitCode}}' "${id}" 2>/dev/null)" || continue
+        line="$(docker inspect -f '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.State.ExitCode}}' "${id}" 2>/dev/null)" || {
+            inspect_failures=$((inspect_failures + 1))
+            continue
+        }
         IFS='|' read -r name state health exit_code <<<"${line}"
         name="${name#/}"
         containers_total=$((containers_total + 1))
 
-        # One-shot init containers legitimately exit 0; everything else that is
+        # Only known one-shot containers may exit 0; everything else that is
         # not running, or any failing healthcheck, counts as a problem.
         problem=0
-        if [ "${state}" = "exited" ] && [ "${exit_code}" = "0" ]; then
+        if [ "${state}" = "exited" ] && [ "${exit_code}" = "0" ] && is_oneshot "${name}"; then
             problem=0
         elif [ "${state}" != "running" ]; then
             problem=1
@@ -82,18 +93,22 @@ collect_updates() {
     local simulation
     pending_upgrades=0
     pending_security_upgrades=0
-    if simulation="$(apt-get -s upgrade 2>/dev/null)"; then
-        pending_upgrades="$(grep -c '^Inst ' <<<"${simulation}" || true)"
-        pending_security_upgrades="$(grep '^Inst ' <<<"${simulation}" | grep -c -- '-security' || true)"
+    # On failure exit without writing so the previous snapshot goes stale and
+    # the monitor alerts, instead of publishing false zero counts.
+    if ! simulation="$(apt-get -s upgrade 2>/dev/null)"; then
+        echo "apt-get -s upgrade failed; not publishing a snapshot" >&2
+        exit 1
     fi
+    pending_upgrades="$(grep -c '^Inst ' <<<"${simulation}" || true)"
+    pending_security_upgrades="$(grep '^Inst ' <<<"${simulation}" | grep -c -- '-security' || true)"
 
     reboot_required="false"
     if [ -f "${REBOOT_REQUIRED_FILE}" ]; then
         reboot_required="true"
     fi
 
-    apt_update_epoch="$(file_mtime "${APT_STAMP_DIR}/update-success-stamp")"
-    last_unattended_upgrade_epoch="$(file_mtime "${APT_STAMP_DIR}/unattended-upgrades-stamp")"
+    apt_update_epoch="$(file_mtime "${APT_STAMP_DIR}/update-stamp")"
+    last_unattended_upgrade_epoch="$(file_mtime "${APT_STAMP_DIR}/upgrade-stamp")"
 }
 
 collect_containers
@@ -102,7 +117,7 @@ collect_updates
 # Only container problems flip health; pending updates are judged by the
 # monitor's own thresholds so a normal upgrade window does not alert here.
 health="ok"
-if [ "${docker_ok}" != "true" ] || [ "${containers_unhealthy}" -gt 0 ]; then
+if [ "${docker_ok}" != "true" ] || [ "${containers_unhealthy}" -gt 0 ] || [ "${inspect_failures}" -gt 0 ]; then
     health="degraded"
 fi
 
