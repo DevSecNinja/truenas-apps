@@ -36,9 +36,13 @@ Work through each item; skip any that don't apply to this app:
 2. Run `mise exec -- lefthook run pre-commit` for the full lint suite.
 3. Grep for the app name across the repo — only historical references in `CHANGELOG.md` should remain.
 
-## Post-Merge Manual Steps (on the TrueNAS host)
+## Host Cleanup (on the TrueNAS host)
 
-These steps are destructive and require manual confirmation:
+These steps are destructive and require manual confirmation.
+
+**Preferred: run the helper before the retirement PR is merged and deployed**, while the app is still in `truenas-apps.json` and `compose.yaml` exists. Ensure backups are current, then run `destroy-app --dry-run --purge <app>` and, after reviewing it, `destroy-app --purge --accept-data-loss <app>`. It asks for confirmation per item. The retirement PR must also record the app's UID/GID in a retained-reservations table in `docs/INFRASTRUCTURE.md` and never reuse them.
+
+**Fallback: manual cleanup after the merge**, when the helper can no longer run:
 
 - **Destroy the TrueNAS dataset**: `vm-pool/apps/services/<app>` (ensure backups are current first).
 - **Remove the TrueNAS service account** (user + group) if one was created for this app.

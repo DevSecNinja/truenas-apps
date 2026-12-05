@@ -369,6 +369,20 @@ dccd_decrypt() {
 }
 alias dccd-decrypt='dccd_decrypt'
 
+# Destroy an app and its data (TrueNAS only). Lists every item and asks per item.
+# Examples:
+#   destroy-app --dry-run openclaw
+#   destroy-app openclaw
+#   destroy-app --purge --accept-data-loss openclaw
+destroy_app() {
+    if [ -z "${APPS_DIR:-}" ] || [ "${APPS_DIR}" != "/mnt/vm-pool/apps" ]; then
+        echo "ERROR: destroy-app is only supported on TrueNAS (APPS_DIR=/mnt/vm-pool/apps)." >&2
+        return 1
+    fi
+    bash "${APPS_DIR}/scripts/truenas-destroy-app.sh" "$@"
+}
+alias destroy-app='destroy_app'
+
 # View recent dccd cron job logs from the system journal (syslog tag set by logger -t dccd)
 alias dccd-logs='sudo journalctl -t dccd -n 200 --no-pager'
 
@@ -420,6 +434,9 @@ DCCD:
   dccd-app <apps>   Force-deploy one or more apps (space or comma separated)
   dccd-decrypt      Decrypt all SOPS env files (no deploy)
   dccd-logs         View recent dccd cron job logs
+
+Destroy (TrueNAS, per-item confirmation):
+  destroy-app [--dry-run] [--purge] <app>   Wipe an app's data; --purge also removes dataset/account
 
 SOPS:
   sops-rekey [dir]  Regenerate .sops.yaml and re-encrypt all secrets
