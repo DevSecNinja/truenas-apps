@@ -4,7 +4,13 @@ OpenClaw is a self-hosted personal AI assistant and gateway for local and cloud 
 
 ## Why
 
-OpenClaw provides a private gateway for AI assistant workflows while keeping state in a TrueNAS-hosted dataset. The intended cloud provider for this deployment is **Azure OpenAI / Azure AI Foundry**, configured as a custom provider in `openclaw.json` (`models.providers.azure-openai`) with `${AZURE_OPENAI_API_KEY}` / `${AZURE_OPENAI_ENDPOINT}` substitution. Local model providers such as Ollama or LM Studio remain reachable via `host.docker.internal`. No GPU passthrough is configured for this stack.
+OpenClaw provides a private gateway for AI assistant workflows while keeping state in a TrueNAS-hosted dataset. The default model provider for this deployment is **GitHub Copilot**, authenticated with the interactive device login (no SOPS secret). **Azure OpenAI / Azure AI Foundry** is kept as an optional extra provider, configured as a custom provider in `openclaw.json` (`models.providers.azure-openai`) with `${AZURE_OPENAI_API_KEY}` / `${AZURE_OPENAI_ENDPOINT}` substitution. Local model providers such as Ollama or LM Studio remain reachable via `host.docker.internal`. No GPU passthrough is configured for this stack.
+
+<!-- dprint-ignore -->
+!!! warning "Not yet deployed"
+    This stack has not been deployed or tested on the host yet. Commands marked
+    as upstream-derived below come from the OpenClaw documentation and must be
+    verified on first run.
 
 ## Compose Files
 
@@ -13,25 +19,53 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 ## Access
 
-| URL                              | Description                                             |
-| -------------------------------- | ------------------------------------------------------- |
-| `https://openclaw.${DOMAINNAME}` | Web UI / gateway (Traefik forward-auth + gateway token) |
+| URL                                     | Description                                                                                                                                       |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID + gateway token)                                                                |
+| `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` WireGuard and corporate subnets and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
+
+Traefik forward-auth is the access gate on the main hostname. Its provider
+chooser lets you sign in with Entra ID or Pocket ID (see
+[Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md)). Pocket ID is a pilot, so Entra
+ID remains the established option. Signing in there does not change OpenClaw
+itself: the Control UI still uses the gateway token plus manual browser device
+pairing (`openclaw devices approve`). Trusted-proxy auth is deliberately not
+used, so OpenClaw does not trust the identity from forward-auth. The iOS app
+uses a single-use setup-code bootstrap token (10 minute expiry) plus device
+pairing approval instead of the shared gateway token.
+
+<!-- dprint-ignore -->
+!!! warning "The mobile hostname skips Entra"
+    `openclaw-mobile.${DOMAINNAME}` uses `chain-no-auth-mobile@file`. The
+    hostname is restricted by the shared `mobile-ipallowlist` (the WireGuard
+    subnet `192.168.2.0/24` and the corporate network `192.168.10.0/24`) and by
+    Traefik rate limiting, but it does not require Entra sign-in. Any client in
+    those subnets can reach the gateway authentication surface without Entra.
+    The host resolves only through the internal Unbound record, and there is no
+    public DNS record.
+
+    Traefik preserves real client IPs on `svlnas`. This was verified: a request
+    from the phone appeared as `192.168.2.4` in the Traefik access log. Recheck
+    this if the network path or proxy setup changes.
 
 ## Architecture
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
-- **Init image**: `docker.io/library/busybox:1.37.0`
+- **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
+    - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
+    - `/home/node` (owner `3127:3127`, mode `0700`). It is the traversable parent for the `./data` bind mount at `/home/node/.openclaw`, because the image's own `/home/node` is not reachable for UID `3127`. It also holds the ephemeral `~/.config` (legacy auth-profile secret key directory), which is intentionally not persisted because the Copilot token lives in the `./data` store.
+- **Init image**: `docker.io/library/busybox:1.38.0`
 
 ### Services
 
-| Container       | Role                                                                        |
-| --------------- | --------------------------------------------------------------------------- |
-| `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup                |
-| `openclaw`      | OpenClaw gateway process with persistent state under `/home/node/.openclaw` |
+| Container       | Role                                                                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
+| `openclaw`      | OpenClaw gateway process with persistent state under `/home/node/.openclaw`                                                             |
 
 ### Volumes
 
@@ -43,21 +77,700 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                 | Purpose                                                              |
-| ------------------------ | -------------------------------------------------------------------- |
-| `DOMAINNAME`             | Base domain for Traefik routing                                      |
-| `OPENCLAW_GATEWAY_TOKEN` | OpenClaw gateway shared secret (`openssl rand -base64 32`)           |
-| `AZURE_OPENAI_API_KEY`   | Azure OpenAI / Foundry API key, referenced from `openclaw.json`      |
-| `AZURE_OPENAI_ENDPOINT`  | Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json` |
+| Variable                      | Purpose                                                                                                                                                                                                                                                     |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                             |
+| `OPENCLAW_GATEWAY_TOKEN`      | OpenClaw gateway shared secret (`openssl rand -base64 32`)                                                                                                                                                                                                  |
+| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                   |
+| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                              |
+| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                      |
+| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup) |
+
+GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
+token in the protected SQLite store under `./data`. OpenClaw ignores the generic
+`GH_TOKEN` and `GITHUB_TOKEN` variables, so only `COPILOT_GITHUB_TOKEN` works as
+an environment fallback.
+
+<!-- dprint-ignore -->
+!!! warning "Copilot token is not encrypted at rest"
+    The token in `./data` is protected only by dataset permissions. Treat
+    snapshots and backups of the dataset as sensitive. See
+    [Backup](../BACKUP.md).
 
 ## First-Run Setup
 
-1. Create the dataset `vm-pool/apps/services/openclaw` in TrueNAS
-2. Create the `svc-app-openclaw` group and user with UID/GID `3127`
-3. Generate `OPENCLAW_GATEWAY_TOKEN` (`openssl rand -base64 32`) and populate the Azure OpenAI / Foundry credentials in `secret.sops.env`
-4. Deploy the stack and confirm the `openclaw-init` container completes successfully
-5. Open `https://openclaw.${DOMAINNAME}` and complete OpenClaw onboarding; for Azure OpenAI / Foundry, add a `models.providers.azure-openai` entry referencing `${AZURE_OPENAI_API_KEY}` and `${AZURE_OPENAI_ENDPOINT}` in `./data/openclaw.json`
+The aliases must already be sourced from
+`/mnt/vm-pool/apps/scripts/aliases.sh` on `svlnas`. Run all commands on `svlnas`.
+The container name is `openclaw`.
+
+### 1. Provisioning
+
+1. Pull the changes and decrypt the SOPS files with the app-scoped alias:
+
+    ```sh
+    dccd-app openclaw
+    ```
+
+    Because the `openclaw` TrueNAS Custom App does not exist yet, dccd reports
+    that its app config directory is missing and skips deployment. This is
+    expected for the first pass.
+2. Run the host preparation helper:
+
+    ```sh
+    cd /mnt/vm-pool/apps
+    sudo bash scripts/truenas-prep-app.sh openclaw
+    ```
+
+3. In the TrueNAS UI, create a Custom App named `openclaw` with:
+
+    ```yaml
+    include:
+      - /mnt/vm-pool/apps/services/openclaw/compose.yaml
+    services: {}
+    ```
+
+4. Run the canonical final deployment:
+
+    ```sh
+    dccd-all
+    ```
+
+    Confirm that `openclaw-init` completes and that `openclaw` starts.
+
+### 2. GitHub Copilot login (default provider)
+
+The login needs a TTY, hence `-it`:
+
+```sh
+sudo docker exec -it openclaw node dist/index.js models auth login --provider github-copilot --method device --set-default
+```
+
+1. Open the URL printed by the command.
+2. Enter the one-time code with the GitHub account that has Copilot.
+3. Optionally pick a specific model. List the options first:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js models list
+    sudo docker exec openclaw node dist/index.js models set github-copilot/<model>
+    ```
+
+4. Verify that the login survives a restart:
+
+    ```sh
+    sudo docker restart openclaw
+    sudo docker exec openclaw node dist/index.js models status
+    sudo docker exec openclaw node dist/index.js infer model run --prompt "Reply with OK" --json
+    ```
+
+    `models status` shows the auth overview and confirms that a profile is
+    present. `models list` only shows the model inventory, so it cannot prove
+    that the saved credentials work. The last command sends a real request and
+    may consume Copilot tokens or premium requests. Only a successful response
+    proves that the credentials survived the restart.
+
+Model availability depends on the Copilot plan and organisation policy. The
+commands in this section are upstream-derived and untested on this host.
+
+### 3. Control UI configuration
+
+The gateway runs with `--bind lan` behind Traefik, so it needs explicit allowed
+origins and the proxy IP.
+
+1. Find the Traefik IP on `openclaw-frontend`:
+
+    ```sh
+    sudo docker network inspect openclaw-frontend
+    ```
+
+    Use the IPv4 address (without the prefix length) of the `traefik` container
+    in the `Containers` section.
+2. Apply the settings. Substitute `<DOMAINNAME>` with the real base domain and
+    `<Traefik IP on openclaw-frontend>` with the address from the previous step:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"gateway.mode","value":"local"},{"path":"gateway.controlUi.allowedOrigins","value":["https://openclaw.<DOMAINNAME>"]},{"path":"gateway.trustedProxies","value":["<Traefik IP on openclaw-frontend>"]}]'
+    sudo docker restart openclaw
+    ```
+
+<!-- dprint-ignore -->
+!!! warning "Confirm the config paths on first run"
+    The `gateway.*` config paths come from the upstream documentation and have
+    not been verified against this image version. Confirm them with
+    `sudo docker exec openclaw node dist/index.js config get gateway` before
+    relying on them.
+
+### 4. Open the Control UI and pair the browser
+
+1. Open `https://openclaw.${DOMAINNAME}`, choose Entra ID or Pocket ID on the
+    forward-auth page, and paste the gateway token
+    (`OPENCLAW_GATEWAY_TOKEN`) in **Settings**.
+2. Approve the pending browser device:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js devices list
+    sudo docker exec openclaw node dist/index.js devices approve <id>
+    ```
+
+3. Complete the onboarding in the Control UI.
+
+### 5. Optional: iOS app
+
+The OpenClaw iOS app connects directly to the gateway over WebSocket (`wss`).
+It cannot complete the Entra forward-auth browser redirect, so it uses the
+separate `openclaw-mobile.${DOMAINNAME}` hostname. See [Access](#access) for the
+tradeoff.
+
+Prerequisites:
+
+- The phone is connected through WireGuard (subnet `192.168.2.0/24`) or is on
+    the corporate network (`192.168.10.0/24`), with AdGuard as its DNS server so `openclaw-mobile.${DOMAINNAME}` resolves. The
+    record is internal only.
+- The OpenClaw iOS app is installed from the App Store.
+
+1. Set the public origin and the device-pair URL. Substitute `<DOMAINNAME>` with
+    the real base domain, then restart and generate the setup code:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"gateway.publicOrigin","value":"https://openclaw-mobile.<DOMAINNAME>"},{"path":"plugins.entries.device-pair.config.publicUrl","value":"wss://openclaw-mobile.<DOMAINNAME>"}]'
+    sudo docker restart openclaw
+    sudo docker exec openclaw node dist/index.js qr --json
+    ```
+
+    Without these settings, `openclaw qr` fails with
+    "Gateway is only bound to loopback". The bind in the config is loopback. The
+    `--bind lan` flag is only on the command line, so the config does not
+    reflect it.
+2. In the `qr --json` output, check that:
+    - `urlSource` is `plugins.entries.device-pair.config.publicUrl`
+    - `gatewayUrl` is `wss://openclaw-mobile.<DOMAINNAME>`
+3. In the iOS app, open **Settings > Gateway** and either scan the QR code or
+    paste the setup code. For the ASCII QR code, run:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js qr
+    ```
+
+4. If the device is still pending, approve it:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js devices list
+    sudo docker exec openclaw node dist/index.js devices approve <requestId>
+    ```
+
+The setup code is single-use and expires after 10 minutes. Generate a new one
+if it expires. Because the connection uses `wss`, the app gets Full access
+rather than Limited access.
+
+<!-- dprint-ignore -->
+!!! note "Allowlist ranges and reuse"
+    `mobile-ipallowlist` in `services/traefik/config/rules/middlewares.yml` is
+    the single place to add more LAN or VPN subnets. It currently allows the
+    WireGuard subnet `192.168.2.0/24` and the corporate network
+    `192.168.10.0/24`. Other mobile endpoints that cannot
+    complete Entra forward-auth reuse it by setting their router middleware to
+    `chain-no-auth-mobile@file`. Traefik hot-reloads the rules through the file
+    provider, so editing them needs no Traefik redeploy. `dccd-app openclaw`
+    recreates the `openclaw` container to pick up the router label.
+
+<!-- dprint-ignore -->
+!!! warning "Confirm the config paths on first run"
+    The `gateway.publicOrigin` and `plugins.entries.device-pair.config.publicUrl`
+    paths were derived from the upstream source and documentation. They have
+    not been verified on `svlnas`. Confirm them with
+    `sudo docker exec openclaw node dist/index.js config get gateway` and
+    `sudo docker exec openclaw node dist/index.js config get plugins.entries.device-pair`.
+
+### 6. Optional: Azure OpenAI / Foundry
+
+Add a `models.providers.azure-openai` entry to `./data/openclaw.json` that
+references `${AZURE_OPENAI_API_KEY}` and `${AZURE_OPENAI_ENDPOINT}`, populate
+both variables in `secret.sops.env`, then redeploy. Follow the upstream custom
+provider schema for the remaining fields.
+
+### 7. Optional: GitHub Copilot memory search embeddings
+
+Memory search needs an embedding provider. Without `memory.search.provider`
+(or with `auto`), embeddings default to OpenAI, and this deployment has no
+OpenAI key. Set the provider to `github-copilot` to reuse the GitHub token from
+the device login in [step 2](#2-github-copilot-login-default-provider). No extra
+key is needed, and `COPILOT_GITHUB_TOKEN` is not required here.
+
+<!-- dprint-ignore -->
+!!! warning "Data handling"
+    Embeddings send the text of memory files and indexed sessions to the GitHub
+    Copilot embeddings endpoint. This is a data-handling choice. Only enable it
+    if sending that content to GitHub Copilot is acceptable.
+
+1. Set the provider and restart. `config set` routes through the running
+    gateway, but restart anyway to be safe:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set memory.search.provider github-copilot
+    sudo docker restart openclaw
+    ```
+
+2. Wait for the gateway to be ready. After `docker restart openclaw` the
+    gateway runs startup SQLite maintenance. CLI commands can fail for a short
+    while with `StateDatabaseAccessError` ("OpenClaw state ... is undergoing
+    offline maintenance by sqlite-maintenance process"). This is transient, so
+    wait and retry. This loop returns when the CLI works again:
+
+    ```sh
+    until sudo docker exec openclaw node dist/index.js config get memory.search.provider >/dev/null 2>&1; do sleep 10; done; echo ready
+    ```
+
+    To inspect the gateway, run `sudo docker logs --tail 20 openclaw`.
+3. Confirm the setting:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config get memory.search
+    ```
+
+4. Rebuild the memory index. Switching `memory.search.provider` or
+    `memory.search.model` (for example from keyword-only `fts-only`) makes the
+    existing index incompatible. Until it is rebuilt, `memory search --json`
+    returns `"results": []` with `"stale": true` and a warning like "Memory
+    index is stale: index was built for model fts-only, expected
+    text-embedding-3-small". Treat an empty result as authoritative only when
+    `stale` is absent.
+
+    Upstream, `memory index` and `memory status --index` refuse to run while
+    the gateway owns the state directory. Only `memory search` routes through
+    the running gateway. The Control UI offers only a readiness test (**Memory >
+    Overview > Test**) and no reindex. The rebuild therefore runs in a one-off
+    container with the same image and hardening as the compose service, while
+    the gateway is stopped:
+
+    ```sh
+    sudo docker stop openclaw
+    sudo docker run --rm --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js memory index --force --agent main --verbose
+    sudo docker start openclaw
+    ```
+
+    - The image reference is read from the stopped container, so it always
+        matches the deployed digest.
+    - The bind mount and tmpfs mounts mirror `compose.yaml`. The `/home/node`
+        tmpfs is required, see the
+        [`EACCES` troubleshooting entry](#eacces-on-openclawjson-or-chown-data-permission-denied).
+    - Success is exit code `0` and verbose output that names provider
+        `github-copilot`. The `Model:` line shows the provider-level label
+        `github-copilot`, not the `text-embedding-3-small` name, so confirm the
+        result with `memory search` in the next step.
+    - A full rebuild builds a replacement database and publishes it
+        atomically. A failed rebuild keeps the old index, and searches keep
+        reading the old index until then.
+    - Never delete `openclaw-agent.sqlite` to reset the index.
+
+    Do not run the rebuild while a dccd deployment may be pending. A deploy can
+    restart the gateway, and the one-off container refuses to run if a gateway
+    owns the state directory.
+
+5. Verify that a search works. `memory search` routes through the running
+    gateway, so it works while the gateway is up:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js memory search "OpenClaw" --json
+    ```
+
+    A result without a provider error and without a `stale` field confirms
+    that embeddings work. In the Control UI, **Memory > Overview > Test** also
+    checks embedding readiness.
+6. Optional: override the auto-discovered embedding model. Changing the model
+    makes the index stale again, so repeat the rebuild in step 4 afterwards:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set memory.search.model text-embedding-3-small
+    sudo docker restart openclaw
+    ```
+
+<!-- dprint-ignore -->
+!!! note "Cost and usage"
+    The rebuild sends every indexed chunk (memory files and indexed sessions,
+    400-token chunks) to the Copilot `/embeddings` endpoint once. Upstream docs
+    state no price or quota for Copilot embeddings, and the CLI itself warns
+    "Rebuilding may call the configured embedding provider and can incur
+    provider cost". Treat it as usage against the Copilot subscription. Later
+    syncs embed only changed chunks, and the embedding cache reuses vectors for
+    unchanged chunks with the same provider, model and chunk hash, so the full
+    cost is mostly one time. Provider rate limits are retried up to five
+    attempts per embedding operation. Permanent quota errors stop the rebuild
+    without replacing the index.
+
+How it works: OpenClaw resolves the GitHub token, validates Copilot access, and
+queries the Copilot `/models` endpoint (10 second deadline) to discover
+embedding models. It prefers `text-embedding-3-small`, then
+`text-embedding-3-large`, then `text-embedding-ada-002`, and sends requests to
+the Copilot `/embeddings` endpoint. Model availability depends on the GitHub
+plan. If discovery fails or no embedding model is available, OpenClaw reports an
+error instead of silently choosing another provider. It uses
+`memory.search.fallback` only when that is explicitly configured, and this
+repository does not set it.
+
+To roll back to keyword-only search, set the provider to `none` and restart:
+
+```sh
+sudo docker exec openclaw node dist/index.js config set memory.search.provider none
+sudo docker restart openclaw
+```
+
+<!-- dprint-ignore -->
+!!! note "Backup and rebuild"
+    The embeddings index and cache are derived data stored in the existing
+    SQLite stores under `./data`, so they fall under the snapshot-only backup
+    exception in [Database Backup](#database-backup). Rebuild the index with
+    the one-off container in step 4 above, while the gateway is stopped.
+    `memory status --deep`, `memory index` and `memory reset` refuse to run
+    while the gateway owns the state directory. Never delete
+    `openclaw-agent.sqlite` to reset the index.
+
+The commands in this section are upstream-derived. `config set`, `memory search`
+and the one-off rebuild were run on `svlnas` and worked. For example, the
+rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
+`Memory index updated (main): 6 files indexed`.
+
+### 8. Verify
+
+- `sudo docker ps` shows `openclaw` as `healthy`
+- The Gatus and Homepage entries for OpenClaw appear
+- The Copilot login survives a restart: the `infer model run` request from
+    step 2.4 returns a successful response
+- If the iOS app is set up, `qr --json` reports `gatewayUrl` as
+    `wss://openclaw-mobile.<DOMAINNAME>` (step 5.2) and the app shows the
+    gateway as connected
+- If memory search embeddings are enabled, `memory search` returns results
+    without a provider error and without a `stale` field after the rebuild
+    (step 7)
+- Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
+    complete
+
+## Troubleshooting
+
+### `openclaw qr` fails with `Gateway is only bound to loopback`
+
+The gateway config bind is loopback, so `qr` has no public URL to embed. Set
+`gateway.publicOrigin` and `plugins.entries.device-pair.config.publicUrl` as
+described in [step 5](#5-optional-ios-app), restart the container, and run `qr`
+again.
+
+### The iOS app cannot connect to the gateway
+
+Check these causes in order:
+
+- The phone is not connected to WireGuard or on the corporate network. `svlnas`
+    is not reachable from the internet, and there is no public DNS record for the mobile hostname.
+- The phone does not use AdGuard as DNS, so `openclaw-mobile.${DOMAINNAME}`
+    does not resolve. Test it from the phone's network.
+- The app is configured with the Entra-protected `openclaw.${DOMAINNAME}`
+    hostname instead of `openclaw-mobile.${DOMAINNAME}`. Generate a fresh setup
+    code after fixing the config in [step 5](#5-optional-ios-app).
+- The client source IP is outside `mobile-ipallowlist` (403 from Traefik).
+    The client must be in `192.168.2.0/24` (WireGuard) or `192.168.10.0/24`
+    (corporate network). It is not if, for example, it is on mobile data or a
+    different LAN. Check the client IP
+    in the Traefik access log and add subnets in
+    `services/traefik/config/rules/middlewares.yml` if needed.
+- The setup code expired or was already used. Run `qr` again.
+- The device is still pending approval. Run `devices list` and
+    `devices approve <requestId>`.
+
+### `EACCES` on `openclaw.json` or `chown: /data: Permission denied`
+
+Symptoms:
+
+- The gateway crash-loops with `EACCES: permission denied, open '/home/node/.openclaw/openclaw.json'`
+- The `openclaw-init` log shows `chown: /data: Permission denied`
+
+This error has two separate causes. Check both.
+
+#### Cause 1: wrong ownership in `./data`
+
+The `chown: /data: Permission denied` symptom comes from this cause. OpenClaw creates `./data` as `3127:3127` with mode `0700` and its files
+with mode `0600`. A file in `./data` owned by another UID (for example `root`,
+created by a command run as root) is unreadable for the gateway. The init
+container needs `DAC_OVERRIDE` in addition to `CHOWN` to open `./data` on repeat
+deployments, and it now fails the deploy instead of tolerating chown errors.
+
+<!-- dprint-ignore -->
+!!! warning "Never run OpenClaw CLI commands as root"
+    Use `sudo docker exec openclaw ...` without `-u root`. Files created as
+    root in `./data` break the gateway until the ownership is repaired.
+
+One-off recovery on `svlnas`:
+
+```sh
+cd /mnt/vm-pool/apps/services/openclaw
+sudo ls -lan data
+sudo chown -R 3127:3127 data
+dccd-app openclaw
+```
+
+The `ls` shows which entries have a different owner. After the `chown`,
+`dccd-app` redeploys the stack and `openclaw-init` completes cleanly.
+
+#### Cause 2: unreachable parent directory `/home/node`
+
+Symptoms: the same `EACCES` on `openclaw.json` (the error hint suggests
+`chown 3127 ...`), even though all of these are true:
+
+- `./data` and `openclaw.json` are owned by `3127:3127` with modes `0700` and `0600`
+- No ACLs are set on `./data`
+- `openclaw-init` completes successfully
+- Even `ls /home/node/.openclaw` fails inside the container as UID `3127`
+
+Cause: in the image, `/home/node` is owned by the image's `node` user (UID/GID
+`1000`) with mode `0700`, the Debian `useradd` default. The container runs as
+`3127:3127`, so it cannot traverse `/home/node` to reach the `./data` bind mount
+at `/home/node/.openclaw`. The ownership of `./data` is irrelevant while the
+parent is unreachable. This was seen with `ghcr.io/openclaw/openclaw:2026.11.6`.
+Upstream only adds `chmod 0755 /home/node` in later Dockerfiles.
+
+Fix: `compose.yaml` mounts a tmpfs on `/home/node` with `uid=3127,gid=3127,mode=0700`.
+This ships with the stack, so redeploy with `dccd-app openclaw` if you still see
+the error. The `./data` bind mount overlays the tmpfs at `/home/node/.openclaw`.
+
+To confirm the image still has the restrictive parent directory:
+
+```sh
+sudo docker run --rm --user 3127:3127 --entrypoint sh ghcr.io/openclaw/openclaw:<tag> -c 'ls -ldn /home/node'
+```
+
+Output such as `drwx------ ... 1000 1000 ... /home/node` confirms the cause.
+
+<!-- dprint-ignore -->
+!!! note "The earlier chown symptom was real but separate"
+    The `chown: /data: Permission denied` failure and the `DAC_OVERRIDE`
+    requirement from cause 1 were genuine problems. They are unrelated to the
+    `/home/node` permissions, so fixing one does not fix the other.
+
+### Memory search reports an embedding provider error
+
+Typical causes are no embedding models for the GitHub plan, an expired Copilot
+login, or a discovery timeout on the Copilot `/models` endpoint. Check in order:
+
+- Run `sudo docker exec openclaw node dist/index.js models status` to confirm
+    that the Copilot profile is present.
+- Re-run the [device login](#2-github-copilot-login-default-provider) from
+    step 2.
+- As a temporary keyword-only fallback, set `memory.search.provider` to `none`
+    and restart, as described in
+    [step 7](#7-optional-github-copilot-memory-search-embeddings).
+- `"stale": true` with "index was built for model fts-only" means the index
+    must be rebuilt. Follow the rebuild in
+    [step 7](#7-optional-github-copilot-memory-search-embeddings).
+- `StateDatabaseAccessError ... offline maintenance` right after a restart is
+    transient. Wait with the readiness one-liner from step 7.2.
+
+## Database Backup
+
+**Classification**: the SQLite stores under `./data` (global and per-agent
+state, including the protected secret store) are a database.
+
+**Status**: native encrypted archive, Gateway-scheduled. This is a reviewed
+exception to the `*-db-backup` sidecar convention. It is implemented but pending
+operator rollout: nothing has run on `svlnas` yet, and the backup stays off
+until you run the [one-time setup](#one-time-setup).
+
+<!-- dprint-ignore -->
+!!! note "Sizing and flags (svlnas dry-run, still being confirmed)"
+    The state directory is about 1.6 GiB and the dry-run plans one `state`
+    asset covering the whole directory, workspace included. Decisions:
+
+    - **Memory**: archive staging lands on the `/tmp` tmpfs, which counts
+      against the container limit, so the default `MEM_LIMIT` is raised from
+      2048m to 4096m. Measure the peak during the first manual archive and trim
+      it if it is far lower.
+    - **Flags**: `--exclude-migration-backups` omits Doctor's
+      `*.pre-startup-migration-*.bak` originals, but in the pinned v2026.12.2
+      CLI only `backup create` registers it. `backup enable` rejects it, so
+      scheduled archives include those originals. Use the flag on the manual
+      archive only. The workspace stays included, and
+      `--exclude-worktree-templates` stays off unless `sudo du -sh` of the
+      template directories shows it matters.
+    - **Not excludable**: `state/openclaw-quarantine.sqlite` is a managed
+      store and no flag omits it.
+
+All commands below are upstream-derived and untested on this host. Always pass
+`--to local-backups`: the default archive path of a bare `backup create` is under
+`/app`, which is read-only in this container, so it fails.
+
+### Overview
+
+OpenClaw backs itself up. A Gateway-owned scheduled job creates a verified,
+encrypted full archive (`backup create --to`) of the config, credentials, agent
+SQLite databases, and workspaces. Upstream documents the databases as managed
+snapshots (SQLite online-backup API), not raw file copies. That is verified at
+first run: `backup verify` checks the manifest `sqliteSnapshots` inventory, and
+the dry-run output does not list it.
+
+| Aspect     | Value                                                                                                                                                      |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Location   | Filesystem storage location `local-backups` at `/backups` (host `/mnt/vm-pool/apps/services/openclaw/backups`, gitignored)                                 |
+| Coverage   | Same ZFS dataset as `./data`, so snapshots, archive-pool replication, and Azure off-site pick it up                                                        |
+| Encryption | OpenClaw OCSTOR1 (scrypt + AES-256-GCM per object), passphrase from `OPENCLAW_STORAGE_PASSPHRASE`                                                          |
+| Namespace  | Always pass `--namespace openclaw`. The default is the container hostname, which changes whenever the container is recreated                               |
+| Schedule   | Every 24h, set with `--every 24h`                                                                                                                          |
+| Retention  | `--keep-daily 3` keeps the newest archive of each of the newest 3 UTC days (about 3 days). This deviates from the 48h convention of the db-backup sidecars |
+| Not used   | Git mode (history keeps credentials unless `--exclude-secrets`) and offsite (R2) mode (upload is off-box)                                                  |
+
+Why there is no `openclaw-db-backup` sidecar: `backup sqlite create` only
+covers the global and per-agent databases, has no scheduling, retention, or
+encryption, and cannot be discovered by `dccd.sh -B`.
+
+<!-- dprint-ignore -->
+!!! warning "dccd.sh -B does not check this backup"
+    `dccd.sh -B` only discovers `*-db-backup` containers. Check freshness
+    manually, see [Retention and freshness checks](#retention-and-freshness-checks).
+
+<!-- dprint-ignore -->
+!!! warning "Keep the passphrase and the marker file"
+    Losing `OPENCLAW_STORAGE_PASSPHRASE` or the location marker file
+    `openclaw-storage.json` makes every archive unreadable. Keep a recoverable
+    copy of both outside the NAS. Deploy order: the passphrase must already be
+    in `secret.sops.env`, then merge, then `dccd-app openclaw` creates
+    `./backups` and chowns it.
+
+### Pre-flight sizing
+
+Measured on `svlnas`: `data` is 1.6G, and the dry-run plans one `state` asset
+(`/home/node/.openclaw`) and skips regenerable paths (`codex-home/.tmp`,
+`plugin-runtime-deps`, `plugin-skills`, `tmp`). To repeat the check:
+
+```sh
+sudo du -sh /mnt/vm-pool/apps/services/openclaw/data
+```
+
+```sh
+sudo docker exec openclaw node dist/index.js backup create --dry-run --json
+```
+
+### One-time setup
+
+1. Define the storage location:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set storage.locations.local-backups '{"provider":"filesystem","settings":{"path":"/backups"},"encryption":{"passphrase":{"source":"env","provider":"default","id":"OPENCLAW_STORAGE_PASSPHRASE"}}}' --strict-json
+    ```
+
+2. Initialise the location:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js storage init local-backups
+    ```
+
+3. Test it:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js storage test local-backups
+    ```
+
+4. Create the first archive (verified automatically):
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js backup create --to local-backups --namespace openclaw --exclude-migration-backups
+    ```
+
+5. Enable the schedule:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js backup enable --to local-backups --namespace openclaw --every 24h --keep-daily 3
+    ```
+
+    `backup enable` has no `--exclude-migration-backups` option in v2026.12.2,
+    so scheduled archives include the migration originals. Only the manual
+    archive in step 4 omits them.
+
+To turn the schedule off:
+
+```sh
+sudo docker exec openclaw node dist/index.js backup disable --offsite
+```
+
+### Verify
+
+```sh
+sudo docker exec openclaw node dist/index.js backup list --from local-backups --namespace openclaw
+```
+
+```sh
+sudo docker exec openclaw node dist/index.js backup verify --from local-backups --namespace openclaw latest
+```
+
+```sh
+sudo docker exec openclaw node dist/index.js status
+```
+
+### Restore a verified archive to staging
+
+Restore never happens in place. The target must not exist or be empty, and it
+cannot be inside the live state dir. Restore into the bind-mounted staging
+path first:
+
+```sh
+sudo docker exec openclaw node dist/index.js backup restore --from local-backups --namespace openclaw latest --target /backups/restore-test
+```
+
+Inspect the result, then clean up:
+
+```sh
+sudo ls /mnt/vm-pool/apps/services/openclaw/backups/restore-test
+```
+
+```sh
+sudo rm -rf /mnt/vm-pool/apps/services/openclaw/backups/restore-test
+```
+
+To recover for real, restore into a fresh empty target, then do an offline
+operator step: stop the gateway, move the restored state into place (or point
+`OPENCLAW_STATE_DIR` at it), run `openclaw doctor`, and start the gateway.
+
+<!-- dprint-ignore -->
+!!! warning "A restore is time travel"
+    Messaging channel ratchet state may desync, and pending approvals and
+    delivery state roll back. Plugin `node_modules` are not archived, so run
+    `openclaw plugins update` or reinstall the plugins. `openclaw skills list`
+    rebuilds the plugin-skills index.
+
+<!-- dprint-ignore -->
+!!! note
+    `backup sqlite verify` and `backup sqlite restore` apply to standalone
+    SQLite snapshots only. They are not used here.
+
+### Retention and freshness checks
+
+| Check             | Where                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| Newest archive    | `backup list --from local-backups --namespace openclaw`                                |
+| Status            | `openclaw status` and the Control UI Backups section                                   |
+| Staleness warning | `openclaw doctor` warns when the newest success is older than three times the interval |
+
+`--keep-daily 3` keeps about 3 days of archives. Longer recovery points come
+from the ZFS snapshot, replication, and off-site layers described in
+[Backup](../BACKUP.md).
+
+### Sensitivity
+
+<!-- dprint-ignore -->
+!!! warning "Archives and snapshots contain credentials"
+    The archives are not plaintext SQLite, but they contain credentials,
+    including the Copilot token. The storage passphrase encrypts the archives.
+    The protected secret store inside `./data` is unencrypted at rest, so
+    `./data` and its ZFS snapshots, replicas, and off-site copies stay
+    sensitive. See [Backup](../BACKUP.md).
+
+### Restore from a ZFS snapshot
+
+ZFS snapshots of `vm-pool/apps/services/openclaw` remain crash-consistent only,
+not application-consistent. SQLite recovers from its WAL after a crash.
+
+1. Stop the app.
+2. Roll back or clone the `vm-pool/apps/services/openclaw` snapshot.
+3. Restart the app.
+4. If a Copilot request fails afterwards, run the
+    [device login](#2-github-copilot-login-default-provider) again.
 
 ## Upgrade Notes
 
-OpenClaw application state is stored under `./data`. Image updates are managed by Renovate; review upstream release notes before deploying major changes and keep a dataset snapshot before upgrades.
+- Image updates are managed by Renovate. Review the upstream release notes before deploying major changes.
+- Upstream expects one gateway per state volume. Stop the old container before starting the new one, so two gateways never share `./data`.
+- The official image does not update itself. `openclaw update` tells you to pull a new image instead.
+- Take a dataset snapshot of `./data` before every upgrade.

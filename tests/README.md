@@ -20,10 +20,17 @@ tests/
 │   ├── unit/                  # Fast, isolated function tests (121 tests)
 │   ├── integration/           # Multi-function workflow tests (69 tests)
 │   └── e2e/                   # Real Docker container tests (4 tests)
-└── sops-secrets/
+├── host/                      # By-hand host tests on the real server (see "Host tests")
+│   ├── run.sh                 # Runner: list, plan, run, clean, check
+│   ├── run.bats               # Runner guards, mocked (runs in CI)
+│   └── db-backup-v5/          # One directory per scenario
+├── sops-secrets/
+│   ├── helpers/               # Shared fixtures and command mocks
+│   ├── unit/                  # Mocked secret-generation tests (21 tests)
+│   └── integration/           # Real Age/SOPS integration tests (3 tests)
+└── truenas-destroy-app/
     ├── helpers/               # Shared fixtures and command mocks
-    ├── unit/                  # Mocked secret-generation tests (21 tests)
-    └── integration/           # Real Age/SOPS integration tests (3 tests)
+    └── integration/           # Mocked destroy-app guardrail, dry-run, wipe and purge tests (49 tests)
 ```
 
 ## Setup
@@ -71,6 +78,7 @@ mise exec -- bats tests/dccd/unit/
 mise exec -- bats tests/dccd/integration/
 mise exec -- bats tests/sops-secrets/unit/
 mise exec -- bats tests/sops-secrets/integration/
+mise exec -- bats tests/truenas-destroy-app/integration
 DCCD_E2E=1 mise exec -- bats tests/dccd/e2e/
 ```
 
@@ -137,6 +145,32 @@ values, decrypts and verifies them, and reruns the helper to prove no-op idempot
 prove the encrypted target SHA-256 is unchanged and no generated temporary files remain. CI uses no
 production key.
 
+### Destroy-app tests (`tests/truenas-destroy-app/`)
+
+The `scripts/truenas-destroy-app.sh` suite contains 49 mock-based integration tests. It needs no
+TrueNAS host, ZFS, or Docker: `docker`, `zfs`, `midclt`, `sudo`, and the related commands are
+replaced by PATH mocks. Run it with:
+
+```sh
+mise exec -- bats tests/truenas-destroy-app/integration
+```
+
+- **Guardrails:** unknown and protected apps, invalid names, option errors, missing terminal,
+  dataset checks, nested foreign mounts, ZFS inventory failures, symlinked state directories,
+  pending recovery marker, `--accept-data-loss`, `--recursive`, snapshot and child refusal,
+  db-backup freshness (including empty or checksum-less dumps and a missing `compose.yaml`),
+  `--skip-backup-check`.
+- **Dry run:** lists every wipe and purge item, works without a terminal, takes no lock, changes
+  nothing.
+- **Wipe:** typed app name, item order, declined and failed items, failed container checks, EOF
+  fail-closed, `--include-backups`, `--remove-images`.
+- **Purge:** item order, dataset-name prompt, `--recursive`, failed dataset destroy, group
+  deletion prerequisites, admin membership update, missing Custom App.
+
+The mocks validate the command sequence only. The `midclt` `app.delete`, `user.delete`, and
+`group.delete` payloads have not been confirmed on a real TrueNAS host, so use `--dry-run` first on
+the first real run.
+
 ### E2E tests (`tests/dccd/e2e/`)
 
 End-to-end tests use **real Docker containers** — no mocks. They create temporary compose stacks,
@@ -161,6 +195,62 @@ DCCD_E2E=1 mise exec -- bats tests/dccd/e2e/
 ```
 
 In CI, E2E tests run in a separate workflow job with Docker available.
+
+### Host tests (`tests/host/`)
+
+Host tests run one scenario **by hand on the real server**, for what CI runners can't show: the
+host kernel, ZFS and its ACLs, TrueNAS tooling and service UIDs. They are never part of CD:
+`scripts/dccd.sh` skips everything under `tests/`, and nothing runs them on a schedule. The
+output ends with a short summary block to paste back into the PR or chat.
+
+Run them from a fresh clone, never from the deployed checkout (the runner refuses a checkout with
+decrypted `.env` files, `age.key` or `.dccd.lock`):
+
+```sh
+git clone --depth 1 --branch <ref> https://github.com/DevSecNinja/truenas-apps /tmp/truenas-apps-hosttest
+cd /tmp/truenas-apps-hosttest
+sudo bash tests/host/run.sh plan db-backup-v5       # dry run: preflight, nothing created
+sudo bash tests/host/run.sh run db-backup-v5 --yes  # run it; paste the === hosttest === block
+cd / && rm -rf /tmp/truenas-apps-hosttest
+```
+
+| Command                                      | What it does                                                   |
+| -------------------------------------------- | -------------------------------------------------------------- |
+| `run.sh list`                                | Scenarios and leftovers from earlier runs                      |
+| `run.sh plan <scenario>`                     | Dry run: guards, isolation check and missing host tools        |
+| `run.sh run <scenario> --yes`                | Run it; without `--yes` this is `plan`                         |
+| `run.sh run <scenario> --yes --zfs <parent>` | Scratch on a throwaway child dataset instead of `/tmp`         |
+| `run.sh run <scenario> --yes --keep`         | Keep the scratch directory for debugging (remove with `clean`) |
+| `run.sh clean [--yes]`                       | Remove leftovers; without `--yes` it only lists them           |
+| `run.sh check`                               | Static isolation check of every scenario (also runs in CI)     |
+
+Isolation, for every run:
+
+- Docker objects are named `hosttest-<run id>-*` and labelled `io.github.devsecninja.hosttest=<run id>`;
+  the runner refuses to start while labelled objects from an earlier run exist.
+- Networks are `--internal` (no egress), containers have memory, CPU and PID limits, and
+  `run.sh check` rejects published ports, Traefik or `dccd.*` labels, host networking,
+  `privileged`, the Docker socket, `/mnt/` paths and SOPS in scenario files.
+- The scenario runs under `env -i`: it gets `PATH`, `HOME` and `HOSTTEST_*` only, never SOPS keys.
+  Encryption uses a throwaway AGE key pair generated per run. Only the local default Docker
+  daemon is used: the runner refuses `DOCKER_HOST`, `DOCKER_CONTEXT` or another selected context.
+- Cleanup runs on every exit, failure and Ctrl-C included (the scenario is stopped first so its
+  own cleanup runs), and the summary reports leftovers. `clean` only removes scratch directories
+  holding the runner's run-id marker. The whole scenario is limited to `HOSTTEST_TIMEOUT`
+  (default `20m`).
+- `--zfs <parent>` only works on a parent with an absolute mountpoint that you marked once by
+  hand with `zfs set org.devsecninja:hosttest-parent=on <parent>`. The runner creates
+  `<parent>/hosttest-<run id>` and only destroys datasets whose name and
+  `org.devsecninja:hosttest` property both match a run id.
+
+| Scenario       | What it proves on the host                                                                                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `db-backup-v5` | nfrastack/db-backup v5 PostgreSQL and SQLite backups, AGE decrypt, restore and a consistent dump under writes, by running `scripts/gha-backup-restore-test-v5.sh` (the CI test) with a non-root backup UID |
+
+A new scenario is `tests/host/<name>/scenario.sh`: exit 0 on pass, list host tools on a
+`# requires:` line, print `hosttest-step <name> PASS|FAIL` and `hosttest-image <ref>` lines, and
+put the `HOSTTEST_PREFIX` name and `HOSTTEST_LABEL` label on every Docker object. Prefer calling a
+script CI already runs, so both exercise the same logic.
 
 ## Writing New DCCD Tests
 

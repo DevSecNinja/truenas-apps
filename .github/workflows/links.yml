@@ -1,0 +1,46 @@
+---
+# Link check caller that repo-steward adds to the repos of an approved rollout
+# wave (rule baseline/required-file#links, policy/baseline.toml [[files]],
+# `repos`). It runs DevSecNinja/.github's reusable links.yml: pull requests fail
+# on a broken link in the Markdown and HTML files they change; the weekly run
+# checks every file and keeps one rolling `broken-links` issue instead of
+# failing. A lychee.toml in the repo replaces the shared default config. The
+# job must grant everything the reusable workflow requests, or every run ends
+# in startup_failure. Renovate keeps the pin and the lychee version current.
+name: Links
+
+on:
+  pull_request:
+    # Keep in step with the `paths` input (plus the config and this workflow).
+    paths:
+      - "**.md"
+      - "**.html"
+      - "lychee.toml"
+      - ".lycheeignore"
+      - ".github/workflows/links.yml"
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+# A newer push to a PR cancels its running check; scheduled runs never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  links:
+    uses: DevSecNinja/.github/.github/workflows/links.yml@7f47ce5a0a00e8c36357e547fd66e5dac102f072 # v5.3.0
+    permissions:
+      contents: read
+      # Only the scheduled job uses it, for the broken-links issue.
+      issues: write
+    with:
+      # renovate: datasource=crate depName=lychee
+      lychee-version: "0.24.2"
+      # docs/services/*.md are symlinks to services/<app>/README.md, whose
+      # relative links are written for docs/services/ (the MkDocs site): check
+      # them there only.
+      exclude-paths: |-
+        ^services/[^/]+/README\.md$

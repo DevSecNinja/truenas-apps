@@ -74,4 +74,4 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 ## Upgrade Notes
 
-No special upgrade procedures. Traefik handles configuration changes gracefully on restart. Check the [Traefik migration guides](https://doc.traefik.io/traefik/migration/) when upgrading across major versions (e.g. v2 → v3). Image updates are managed by Renovate.
+No special upgrade procedures. Traefik handles configuration changes gracefully on restart. Check the [Traefik migration guides](https://doc.traefik.io/traefik/migrate/v2-to-v3/) when upgrading across major versions (e.g. v2 → v3). Image updates are managed by Renovate.

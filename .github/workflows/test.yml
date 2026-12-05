@@ -46,13 +46,13 @@ jobs:
     uses: ./.github/workflows/bats.yml # zizmor: ignore[self-repository] -- Pinned actionlint does not yet support $/ workflow calls.
     permissions:
       contents: read
-      checks: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
       mise-version: "2026.10.13"
       test-dirs: >-
         tests/dccd/unit tests/dccd/integration tests/sops-secrets/unit tests/sops-secrets/integration
-        tests/truenas-prep-app/integration tests/pocket-id tests/trek/integration
+        tests/truenas-prep-app/integration tests/truenas-destroy-app/integration
+        tests/pocket-id tests/traefik-forward-auth tests/host tests/trek/integration
       check-name: "Unit & Integration Tests"
 
   e2e:
@@ -60,7 +60,6 @@ jobs:
     uses: ./.github/workflows/bats-e2e.yml # zizmor: ignore[self-repository] -- Pinned actionlint does not yet support $/ workflow calls.
     permissions:
       contents: read
-      checks: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
       mise-version: "2026.10.13"

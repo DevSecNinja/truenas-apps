@@ -15,19 +15,19 @@ The setup follows
 ## Benefits
 
 - **GitOps without Kubernetes** — Git-driven, automated deployments without the operational
-  overhead of running a Kubernetes cluster. Compose definitions stay in git, not buried in the
-  TrueNAS UI.
+    overhead of running a Kubernetes cluster. Compose definitions stay in git, not buried in the
+    TrueNAS UI.
 - **Secrets & automated updates** — SOPS + Age encrypts secrets at rest; Renovate automatically
-  opens PRs for new image digests, keeping maintenance low.
+    opens PRs for new image digests, keeping maintenance low.
 - **TrueNAS-native storage** — Containers bind-mount ZFS datasets directly — no NFS in the data
-  path, avoiding latency and corruption risks for stateful apps like databases. Each app gets its
-  own dataset for independent snapshots and rollback.
+    path, avoiding latency and corruption risks for stateful apps like databases. Each app gets its
+    own dataset for independent snapshots and rollback.
 - **3-2-1 backups** — ZFS snapshots, cross-pool replication, and encrypted off-site sync to
-  Azure Blob Storage. See [Backup Strategy](BACKUP.md).
+    Azure Blob Storage. See [Backup Strategy](BACKUP.md).
 - **Managed platform** — TrueNAS maintains the host OS and provides built-in container views,
-  removing the need to manage the underlying system or add extra monitoring tooling.
+    removing the need to manage the underlying system or add extra monitoring tooling.
 - **Flexibility** — Standard Docker Compose means the setup works with tools like Portainer or
-  Dockge without significant rework.
+    Dockge without significant rework.
 
 ## Apps
 
@@ -61,7 +61,7 @@ The setup follows
 | [Pocket ID](services/pocket-id.md)                                                            | Passkey OIDC provider alongside Entra — **controlled post-merge pilot; not deployed as of 2026-11-22**              |
 | [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                          |
 | [Traefik](https://traefik.io/)                                                                | Reverse proxy with automatic SSL via Cloudflare DNS                                                                 |
-| [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID                                                                           |
+| [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID (pilot)                                                      |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                        |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                    |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                  |
@@ -92,7 +92,9 @@ The [local-pilot choice](services/pocket-id.md#local-pilot-bootstrap-decision-20
 accepts first-admin claim risk without a technical restriction: immediately
 claim and verify the intended admin; isolate an unexpectedly claimed instance.
 Independent key recovery and real routing/passkey/client acceptance are still
-required. Entra and existing integrations remain unchanged.
+required. Entra and existing integrations remain unchanged, except that
+[Traefik Forward Auth](services/pocket-id.md#traefik-forward-auth-oidc-client)
+now offers Pocket ID as a second login option on svlnas.
 
 The unused arr stack (Bazarr, Lidarr, Prowlarr, qBittorrent, Radarr, SABnzbd,
 Sonarr, and Spottarr) was retired from the repository on **2026-10-25**.

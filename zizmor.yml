@@ -4,14 +4,18 @@ rules:
     # Renovate tracks these SHA-pinned main references. Keep the inline branch
     # comments parseable; zizmor's version-comment span cannot hold an ignore.
     ignore:
+      - backup-restore-test.yml:26
+      - backup-restore-test.yml:59
+      - bats-e2e.yml:45
+      - bats.yml:40
       - image-security.yml:36
-      - image-security.yml:70
-      - image-security.yml:110
-      - image-security.yml:113
-      - lint.yml:21
-      - lint.yml:66
-      - lint.yml:87
-      - lint.yml:113
+      - image-security.yml:77
+      - image-security.yml:130
+      - image-security.yml:133
+      - labeler.yml:15
+      - lint.yml:74
+      - lint.yml:95
+      - lint.yml:121
       - release-please.yml:61
       - release-please.yml:64
       - test.yml:26

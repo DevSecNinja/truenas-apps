@@ -63,6 +63,7 @@ To auto-fix formatting, replace `--diff` / `check` / `-lint` with the write vari
 .gitleaks.toml          # Gitleaks secret-scan allowlist
 dprint.json             # dprint config (Markdown plugin only)
 trivy.yaml              # Trivy config (skips age.key)
+.trivyignore.yaml       # Reviewed, expiring Trivy image-scan ignores (path-scoped)
 renovate.json           # Renovate config (digest-pinning, grouped Postgres updates)
 cog.toml                # cocogitto config (bump hooks, tag prefix)
 cliff.toml              # git-cliff config (changelog template and commit groups)
@@ -97,7 +98,6 @@ docs/
     lint.yml             # PR/push CI: dprint, yamlfmt, compose config, checkov,
                          #   actionlint, gitleaks, shellcheck, shfmt, trivy, zizmor
     image-security.yml   # Weekly: stale image detection + Trivy image scans
-    todo-to-issue.yml    # Converts TODO comments to GitHub issues on push to main
     labeler.yml          # Auto-labels PRs based on changed paths
     label-sync.yml       # Syncs repo labels from .github/labels.yaml
     release.yml          # Triggered on v* tag push: generates changelog and creates GitHub Release
@@ -260,7 +260,7 @@ Use the skill at `.github/skills/retire-docker-app/SKILL.md` as a checklist. Key
 - `dccd.sh -R <app>` tears down a single app (server-aware, applies compose overrides)
 - Auto-cleanup in `dccd.sh` detects removed service directories after `git pull` and tears down orphaned projects automatically
 - Add an entry to `docs/RETIRED-SERVICES.md` with reason and last active commit
-- Post-merge: destroy the TrueNAS dataset and remove the service account manually
+- Before the retirement PR is merged, run `destroy-app --dry-run --purge <app>` then `destroy-app --purge --accept-data-loss <app>` on the TrueNAS host (per-item confirmations). Manual dataset and service-account cleanup is the fallback only when the PR is already merged. Record the app's UID/GID in a retained-reservations table in `docs/INFRASTRUCTURE.md` and never reuse them
 
 ## Multi-Server Deployment
 

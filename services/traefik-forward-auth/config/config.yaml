@@ -27,11 +27,19 @@ logs:
 
 portals:
   - name: "main"
+    # With more than one provider, users see a provider chooser before signing in.
+    # Access for Pocket ID users is restricted in Pocket ID itself: the OIDC client
+    # must be limited to an allowed user group (see services/pocket-id/README.md).
     providers:
       - microsoftEntraID:
           tenantID: "${AZURE_TENANT_ID}"
           clientID: "${AZURE_CLIENT_ID}"
           clientSecret: "${AZURE_CLIENT_SECRET}"
+      - pocketID:
+          endpoint: "https://id.${DOMAINNAME}"
+          clientID: "${POCKET_ID_CLIENT_ID}"
+          clientSecret: "${POCKET_ID_CLIENT_SECRET}"
+          enablePKCE: true
 
 # Since we only use one portal, we can set it as the default
 defaultPortal: "main"

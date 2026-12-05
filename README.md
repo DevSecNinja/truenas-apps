@@ -62,7 +62,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Pocket ID](services/pocket-id/README.md)                                                     | Passkey OIDC provider alongside Entra — **controlled post-merge pilot; not deployed as of 2026-11-22**              |
 | [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                          |
 | [Traefik](https://traefik.io/)                                                                | Reverse proxy with automatic SSL via Cloudflare DNS                                                                 |
-| [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID                                                                           |
+| [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID (pilot)                                                      |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                        |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                    |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                  |
@@ -95,7 +95,9 @@ The [local-pilot choice](services/pocket-id/README.md#local-pilot-bootstrap-deci
 accepts first-admin claim risk without a technical restriction: immediately
 claim and verify the intended admin; isolate an unexpectedly claimed instance.
 Independent key recovery and real routing/passkey/client acceptance are still
-required. Entra and existing integrations remain unchanged.
+required. Entra and existing integrations remain unchanged, except that
+[Traefik Forward Auth](services/pocket-id/README.md#traefik-forward-auth-oidc-client)
+now offers Pocket ID as a second login option on svlnas.
 
 The unused arr stack (Bazarr, Lidarr, Prowlarr, qBittorrent, Radarr, SABnzbd,
 Sonarr, and Spottarr) was retired from the repository on **2026-10-25**.
@@ -344,16 +346,16 @@ See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for testing details, commit con
 
 ## 🙏 Thank You
 
-| Project                                                       | Role                                                                                                                  |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [Age](https://github.com/FiloSottile/age)                     | Encryption key provider for SOPS                                                                                      |
-| [DevSecNinja/home](https://github.com/DevSecNinja/home)       | My (former) personal home repo — source of many compose configurations built up over the years                        |
-| [GitHub Copilot](https://github.com/features/copilot)         | AI coding assistant (Claude Sonnet & Opus models) — code may be AI-authored but is always reviewed and verified by me |
-| [Home Operations](https://discord.gg/home-operations)         | Discord community                                                                                                     |
-| [Let's Encrypt](https://letsencrypt.org/)                     | Free, automated SSL certificates                                                                                      |
-| [LinuxServer.io](https://www.linuxserver.io/)                 | Docker socket proxy keeping Traefik secure                                                                            |
-| [loganmarchione/dccd](https://github.com/loganmarchione/dccd) | The CD script this setup is based on                                                                                  |
-| [onedr0p/home-ops](https://github.com/onedr0p/home-ops)       | README inspiration & foundation for configs                                                                           |
-| [SOPS](https://github.com/getsops/sops)                       | Secret encryption                                                                                                     |
-| [Techno Tim](https://technotim.com/posts/truenas-docker-pro/) | The guide this setup is built on                                                                                      |
-| [TrueNAS](https://www.truenas.com/)                           | The platform powering this home lab                                                                                   |
+| Project                                                                                            | Role                                                                                                                  |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [Age](https://github.com/FiloSottile/age)                                                          | Encryption key provider for SOPS                                                                                      |
+| [DevSecNinja/home](https://web.archive.org/web/20250705181508/https://github.com/DevSecNinja/home) | My (former) personal home repo — source of many compose configurations built up over the years                        |
+| [GitHub Copilot](https://github.com/features/copilot)                                              | AI coding assistant (Claude Sonnet & Opus models) — code may be AI-authored but is always reviewed and verified by me |
+| [Home Operations](https://discord.gg/home-operations)                                              | Discord community                                                                                                     |
+| [Let's Encrypt](https://letsencrypt.org/)                                                          | Free, automated SSL certificates                                                                                      |
+| [LinuxServer.io](https://www.linuxserver.io/)                                                      | Docker socket proxy keeping Traefik secure                                                                            |
+| [loganmarchione/dccd](https://github.com/loganmarchione/dccd)                                      | The CD script this setup is based on                                                                                  |
+| [onedr0p/home-ops](https://github.com/onedr0p/home-ops)                                            | README inspiration & foundation for configs                                                                           |
+| [SOPS](https://github.com/getsops/sops)                                                            | Secret encryption                                                                                                     |
+| [Techno Tim](https://technotim.com/posts/truenas-docker-pro/)                                      | The guide this setup is built on                                                                                      |
+| [TrueNAS](https://www.truenas.com/)                                                                | The platform powering this home lab                                                                                   |

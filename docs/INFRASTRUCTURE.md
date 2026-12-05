@@ -54,14 +54,15 @@ The operator has added this small record set to the gateway. Maintain the exact
 hostname each consumer uses, not just a friendly alias, through UniFi's persistent
 **DNS Records** UI. Never edit generated dnsmasq files.
 
-| Hostname role                   | Destination                                                           | Known consumer                                           |
-| ------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------- |
-| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                     |
-| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                               |
-| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                       |
-| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access |
+| Hostname role                   | Destination                                                           | Known consumer                                                                             |
+| ------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                                                       |
+| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                                                                 |
+| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                                                         |
+| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access                                   |
+| Pocket ID hostname              | `${IP_SVLNAS}`                                                        | traefik-forward-auth server-side OIDC token, JWKS and userinfo calls to `id.${DOMAINNAME}` |
 
-Keep the NAS, Gatus, and Home Assistant records in Unbound's tracked
+Keep the NAS, Gatus, Home Assistant, and Pocket ID records in Unbound's tracked
 `services/adguard/config/unbound/conf.d/a-records.conf` as well. Update the gateway
 and Unbound together whenever those names or destination addresses change; no
 automatic sync service has been implemented. JetKVM's management record can
@@ -69,19 +70,31 @@ remain gateway-owned. Keep explicit records during container outages rather than
 deleting them when an app stops: DNS availability does not imply service
 availability.
 
+The Pocket ID record must be created in the UniFi **DNS Records** UI as well as in
+Unbound. Containers on Docker's default DNS, such as traefik-forward-auth, do not
+query Unbound; they resolve through the host and gateway path, so an Unbound-only
+record is invisible to them.
+
 Important consumer limits:
 
+- traefik-forward-auth, and any container on Docker default DNS (no `dns:`
+    setting), resolves internal names only through the gateway records. The
+    symptom of a missing `id.${DOMAINNAME}` record is the Forward Auth callback
+    page showing "An internal error occurred" after a successful Pocket ID login.
+    See the
+    [Traefik Forward Auth troubleshooting](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#troubleshooting).
+
 - Homepage's browser links use client DNS, but `siteMonitor` lookups originate
-  inside its container and need the gateway records on the host-derived path.
+    inside its container and need the gateway records on the host-derived path.
 - Gatus's `dns-resolver` under `tcp-udp-defaults` applies only to checks using
-  those defaults; it is not a global resolver for HTTP checks or alert delivery.
+    those defaults; it is not a global resolver for HTTP checks or alert delivery.
 - `dccd.sh` can pre-resolve its status endpoint with an explicit `-r` resolver.
-  Standard deployment aliases do not pass it; do not assume an automatic
-  `IP_DNS_SERVER_1` fallback for status reporting.
+    Standard deployment aliases do not pass it; do not assume an automatic
+    `IP_DNS_SERVER_1` fallback for status reporting.
 - This record set covers known dependencies in tracked configuration, not every
-  integration. Uninspected SMTP/OAuth environment values and runtime-managed
-  Home Assistant or camera settings may introduce more internal names.
-  Healthy container/network checks do not validate all those consumers.
+    integration. Uninspected SMTP/OAuth environment values and runtime-managed
+    Home Assistant or camera settings may introduce more internal names.
+    Healthy container/network checks do not validate all those consumers.
 
 ### Second Local Resolver Configuration
 
@@ -116,21 +129,21 @@ review their consumers before removing them.
 Before advertising the second resolver, and after relevant DNS changes:
 
 1. Query each resolver directly for infrastructure names, a representative app,
-   and public names. Test cold/uncached queries and both A and AAAA behaviour,
-   including expected `NXDOMAIN` for missing names and `NODATA` for absent
-   record types on existing names.
+    and public names. Test cold/uncached queries and both A and AAAA behaviour,
+    including expected `NXDOMAIN` for missing names and `NODATA` for absent
+    record types on existing names.
 2. Stop the primary resolver, then test with the NAS unavailable. Verify the
-   surviving resolver still answers public and internal queries, and that
-   TrueNAS boot/recovery and image-registry resolution do not require its local
-   DNS containers. Separately stop the secondary and verify the primary alone.
+    surviving resolver still answers public and internal queries, and that
+    TrueNAS boot/recovery and image-registry resolution do not require its local
+    DNS containers. Separately stop the secondary and verify the primary alone.
 3. Check the DNS actually selected by clients and the effective Docker resolver
-   path; exercise Homepage monitors, Gatus alert delivery, and deployment status
-   reporting. Allow bounded OS-dependent timeouts, not a promise of instant
-   failover.
+    path; exercise Homepage monitors, Gatus alert delivery, and deployment status
+    reporting. Allow bounded OS-dependent timeouts, not a promise of instant
+    failover.
 4. Verify that the manual gateway records survive a gateway reboot.
 5. Monitor actual DNS queries through each AdGuard, not only web UI health.
-   Independently hosted DNS checks and alerting are preferable so a NAS outage
-   cannot also silence the only monitor.
+    Independently hosted DNS checks and alerting are preferable so a NAS outage
+    cannot also silence the only monitor.
 
 ## Host Boot-Time Setup
 
@@ -367,11 +380,12 @@ private data permissions or grant shared media/document group access.
 
 **Reservation only: no host provisioning or registry enrollment.** The
 candidate Compose uses the allocation below, separate from Pocket ID's
-declared identity. PR #949 merged at `eafb883`; on 2026-11-22 the operator
-reported Pocket ID production deployment, first-admin passkey setup, and a
-post-setup backup in the personal homelab. Host runtime was not independently
-verified. The Pocket-only records below retain their historical wording;
-that report does not provision or approve TREK.
+declared identity. **2026-12-05 operator report:** Pocket ID is live,
+administrator claimed, and Pocket login works alongside Entra through TFA.
+Runtime was not independently verified and no production secrets were inspected.
+Provider readiness is no longer the blocker; dedicated TREK client issuance
+remains unconfirmed. The Pocket-only records below retain their historical
+wording; that report does not provision or approve TREK.
 
 | App            | Username       | UID  | Primary group  | Primary GID | Shared memberships | Services using the identity                                           |
 | -------------- | -------------- | ---- | -------------- | ----------- | ------------------ | --------------------------------------------------------------------- |
@@ -557,7 +571,7 @@ Advanced provisioning remains deferred to
 [issue #772](https://github.com/DevSecNinja/truenas-apps/issues/772):
 
 - Legacy account-name aliases: `echo-server`, `matter-server`, and
-  `traefik-forward-auth`.
+    `traefik-forward-auth`.
 - Shared media/photo primary groups and [Plex's fixed identity](#plex-exception).
 - Apps requiring no host account or dataset-only provisioning.
 
@@ -570,18 +584,18 @@ generated usage output remain the authoritative supported-key list.
 Scripts executed directly on TrueNAS must minimize external dependencies:
 
 - Verify each new command or library against the actual TrueNAS baseline or a
-  documented provisioning path before using it.
+    documented provisioning path before using it.
 - Prefer shell built-ins and existing dependencies. The provisioning helper
-  reuses `jq` for the JSON registry rather than adding `yq`.
+    reuses `jq` for the JSON registry rather than adding `yq`.
 - Python may be used when appropriate after verifying its interpreter and
-  required libraries against the host baseline. Its standard library does not
-  parse YAML; JSON plus the existing `jq` dependency lets this helper avoid
-  PyYAML or another package.
+    required libraries against the host baseline. Its standard library does not
+    parse YAML; JSON plus the existing `jq` dependency lets this helper avoid
+    PyYAML or another package.
 - Do not assume tools installed by `mise` for development or CI are available
-  at TrueNAS runtime.
+    at TrueNAS runtime.
 - For an unavoidable dependency, add an explicit availability check, document
-  its installation or provisioning path, and validate it on the TrueNAS host.
-  Redesign the implementation if those conditions cannot be met.
+    its installation or provisioning path, and validate it on the TrueNAS host.
+    Redesign the implementation if those conditions cannot be met.
 - Test behavior without optional or non-guaranteed commands when relevant.
 
 The `yq` requirement in [Multi-Server Deployment](#multi-server-deployment)
@@ -650,6 +664,215 @@ protective snapshot **before updating code**. The updated DCCD's `-D` mode
 skips both deployment and orphan cleanup; follow the linked bootstrap procedure
 before using an older installation's `dccd-decrypt` alias to obtain it.
 
+#### App Destroy Helper
+
+`scripts/truenas-destroy-app.sh` resets or removes **one** registered app
+(an app listed in `truenas-apps.json`) on `svlnas`. The `destroy-app` alias
+in `scripts/aliases.sh` wraps `bash /mnt/vm-pool/apps/scripts/truenas-destroy-app.sh`
+and refuses to run elsewhere. Run it as the deployment user, **not root**: host
+commands use `sudo` internally, and `dccd.sh` refuses root.
+
+<!-- dprint-ignore -->
+!!! note "Validated with mocks only"
+    The helper is covered by mock-based tests. It has not yet been exercised on
+    a real TrueNAS host, and the exact `midclt` `app.delete`, `user.delete`,
+    and `group.delete` payloads are unverified there. Confirm on first real use
+    and always start with `--dry-run`.
+
+```sh
+destroy-app --dry-run <app>
+destroy-app <app>
+destroy-app --dry-run --purge <app>
+destroy-app --purge --accept-data-loss <app>
+```
+
+<!-- dprint-ignore -->
+!!! warning "Purge a retired app before its retirement PR is merged"
+    The helper refuses apps that are not listed in `truenas-apps.json`, and a
+    purge needs `services/<app>/compose.yaml` to classify database backups.
+    The retirement PR removes both, so `destroy-app --purge` cannot run after
+    that PR is merged and deployed. Run `destroy-app --dry-run --purge <app>`
+    and then the real purge while the app is still registered and its compose
+    file exists. If the PR is already merged, clean up manually (Custom App,
+    dataset, admin group membership, `svc-app-<app>` user and group) instead of
+    weakening the unknown-app guard.
+
+Full syntax:
+
+```text
+destroy-app [--dry-run] [--purge --accept-data-loss] [--recursive]
+            [--include-backups] [--remove-images] [--skip-backup-check]
+            [--allow-protected] <app>
+```
+
+| Option                | Applies to | Effect                                                                           |
+| --------------------- | ---------- | -------------------------------------------------------------------------------- |
+| `--dry-run`           | Both       | Read-only: lists every item with its command; needs no TTY and takes no lock     |
+| `--purge`             | Purge      | Also deletes the Custom App, dataset, and account; requires `--accept-data-loss` |
+| `--accept-data-loss`  | Purge      | Acknowledges that the dataset is destroyed permanently                           |
+| `--recursive`         | Purge      | Also destroys child datasets and snapshots of the app dataset                    |
+| `--include-backups`   | Wipe       | Also wipes `./backups`                                                           |
+| `--remove-images`     | Both       | Removes images used only by this app's containers                                |
+| `--skip-backup-check` | Purge      | Skips the `*-db-backup` freshness check; allows a missing `compose.yaml`         |
+| `--allow-protected`   | Both       | Allows infrastructure apps (see Guardrails)                                      |
+
+Two modes exist. The default **wipe** keeps everything needed for
+`dccd-app <app>` to redeploy a fresh instance. **Purge** removes the app from
+the host entirely.
+
+| Item                                | Wipe (default)                | Purge                       |
+| ----------------------------------- | ----------------------------- | --------------------------- |
+| Stop and remove the compose project | Yes (`dccd.sh -R`)            | Yes (`dccd.sh -R`)          |
+| Kept ZFS safety snapshot            | Yes                           | No                          |
+| Contents of `./data`                | Wiped                         | Destroyed with dataset      |
+| Contents of `./backups`             | Only with `--include-backups` | Destroyed with dataset      |
+| `./config`                          | Kept                          | Destroyed with dataset      |
+| TrueNAS Custom App registration     | Kept                          | Deleted                     |
+| App dataset                         | Kept                          | Destroyed                   |
+| Admin auxiliary group membership    | Kept                          | Removed                     |
+| `svc-app-<app>` user and group      | Kept                          | Deleted                     |
+| Images                              | Only with `--remove-images`   | Only with `--remove-images` |
+
+```mermaid
+flowchart LR
+    subgraph Wipe
+        direction LR
+        W1[Remove containers] --> W2[Safety snapshot] --> W3[Wipe ./data]
+    end
+    subgraph Purge
+        direction LR
+        P1[Remove containers] --> P2[Custom App] --> P3[Dataset] --> P4[Admin membership] --> P5[User] --> P6[Group]
+    end
+```
+
+Purge takes no snapshot because it would be destroyed with the dataset. Each
+step runs only if the steps it depends on were confirmed and completed:
+
+| Step                          | Requires completed                     |
+| ----------------------------- | -------------------------------------- |
+| Snapshot                      | Containers                             |
+| `./data` and `./backups` wipe | Containers and snapshot                |
+| Custom App                    | Containers                             |
+| Dataset                       | Containers and Custom App              |
+| Admin membership              | Dataset                                |
+| User (account)                | Dataset and admin membership           |
+| Group                         | Dataset, admin membership, and account |
+
+A step whose requirement was declined or skipped is reported as skipped. A
+failed step stops the run with exit code 1; the summary table (step and
+status) is still printed, and later steps are not run. Exit code 2 means the
+run finished but some items were declined.
+
+**Wipe details:** the safety snapshot is named `<dataset>@pre-destroy-<UTC timestamp>-<pid>`
+and carries the user properties `org.truenas-apps:destroy-app` and
+`org.truenas-apps:destroy-mode`. It is never removed by the helper; see
+[pre-destroy snapshots](BACKUP.md#pre-destroy-safety-snapshots) for cleanup.
+The `./data` directory and the dataset stay in place.
+
+**Purge details:**
+
+- The Custom App deletion removes the registration only; images and ix volumes
+    are not selected.
+- The app dataset also holds the tracked service files and the decrypted `.env`.
+    After destroying it, the helper restores tracked files with
+    `git checkout -- services/<app>`.
+- The dataset is destroyed before the account steps. The helper cannot be
+    rerun for the app afterwards (its mounted-dataset guard fails), so if the
+    admin membership, user, or group step is declined or fails, remove the
+    remaining admin aux-group membership, `svc-app-<app>` user, and group
+    manually in the TrueNAS UI.
+- The `svc-app-<app>` user and group are deleted. While the app is still in
+    `truenas-apps.json` its IDs are reserved there. A retirement PR removes that
+    entry, so it must first record the UID and GID in a retained-reservations
+    table (see [Retained Arr Account Reservations](#retained-arr-account-reservations))
+    and they must never be reused.
+- The Docker frontend network is not removed. In wipe mode it is kept for the
+    `dccd-app <app>` redeploy. In purge mode, remove the app's attachment from
+    Traefik through the retirement process, then remove the network manually.
+    Do not use `dccd-all` for this: it force-deploys every registered app.
+- Local `./backups` are lost with the dataset. Rely on replicated or off-site
+    copies and confirm they are current first. For apps with a `*-db-backup`
+    service, the helper requires a completed local dump under 48 hours old
+    (see Guardrails).
+
+**Guardrails** (each refusal happens before any change):
+
+- Unknown app: not listed in `truenas-apps.json`.
+- Protected app (`traefik`, `adguard`, `alloy`, `gatus`, `pocket-id`, `_bootstrap`,
+    `shared`), unless `--allow-protected` is given. Wiping Pocket ID reopens the
+    unauthenticated first-administrator setup on the next deploy, so pause
+    scheduled deployments until the administrator is claimed (see the
+    [Pocket ID README](services/pocket-id.md)).
+- An app directory that is not its own mounted dataset, or a symlinked service
+    directory.
+- A user or group whose UID/GID differs from `truenas-apps.json`.
+- Wipe while the dataset has child datasets. Handle them manually or use
+    `--purge --recursive`.
+- Purge while the dataset has child datasets or snapshots, unless
+    `--recursive` is given. Auto-snapshots are the 3-2-1 backups, so review the
+    printed list first.
+- Purge when `compose.yaml` has a `*-db-backup` service and `./backups/db-backup`
+    has no completed dump. A completed dump is a non-empty file newer than
+    48 hours with a non-empty sibling `<dump>.sha1`. When the service declares
+    `dccd.backup-jobs`, every listed job needs its own such dump, matched by the
+    engine prefix of its `DBnn_TYPE` (for example `pgsql_` and `redis_`). Files ending in `.sha1`,
+    `.log`, `.tmp`, or `.part` do not count. Override with `--skip-backup-check`.
+- Purge when `services/<app>/compose.yaml` is missing, because backups cannot
+    be classified. Verify a fresh backup manually, then pass `--skip-backup-check`.
+- A live or dry purge run from inside `services/<app>` (the shell would keep the
+    dataset busy, so `zfs destroy` would fail after the Custom App was deleted).
+    Run it from another directory such as `/mnt/vm-pool/apps`.
+- A foreign dataset mounted anywhere below the app directory (nested mount)
+    that is not a child of the app dataset.
+- Wipe with a `./data` directory (and `./backups` with `--include-backups`)
+    that is a symlink or lives on another device.
+- A pending deployment recovery marker (`.dccd-maintenance`). It is checked
+    after the deployment lock is taken, so it blocks live runs only (not
+    `--dry-run`). Resolve the recovery first, as described above.
+- A ZFS inventory, `docker ps`, `docker network ls`, or image listing failure.
+    The helper aborts instead of treating the result as empty or the app as
+    stopped.
+- Running as root.
+
+A running `*-db-backup` container is not a refusal: the helper waits for it for
+up to `DESTROY_WAIT_TIMEOUT` seconds before removing the containers.
+
+**Confirmation model:** there is intentionally **no** `--yes` or bypass flag.
+
+1. `--dry-run` prints every item and its command, then exits without changes.
+2. A live run needs a terminal and first asks for the typed app name.
+3. Immediately before each item, a `y/N` prompt appears. The dataset and
+    account prompts require typing the dataset name or account name.
+4. Declining an item skips the items that depend on it. Declining the container
+    removal aborts the run. Closed input (EOF) fails closed.
+
+| Exit code | Meaning                                 |
+| --------- | --------------------------------------- |
+| `0`       | Done                                    |
+| `1`       | Refused or failed                       |
+| `2`       | Partially applied (declined items kept) |
+
+**Deployment coordination:** a live run holds the deployment lock from
+`scripts/lib/deployment-lock.sh` for its whole duration, so cron deployments
+from this checkout are blocked until it finishes. `--dry-run` takes no lock.
+
+**Not changed automatically:** the helper only prints a hint for repo-side
+configuration: `services/<app>/` in Git, the Traefik frontend network, AdGuard
+DNS records, Gatus checks, SOPS secrets, `truenas-apps.json`, and docs. For a
+retirement, follow `.github/skills/retire-docker-app/SKILL.md` and
+[Retiring an App](#retiring-an-app). To onboard the app again after a
+purge, use the [Brand-New Custom App Rollout](#brand-new-custom-app-rollout).
+
+Environment overrides:
+
+| Variable               | Default         | Purpose                               |
+| ---------------------- | --------------- | ------------------------------------- |
+| `TRUENAS_ADMIN_USER`   | `truenas_admin` | Administrative user in the app groups |
+| `DESTROY_WAIT_TIMEOUT` | `900`           | Seconds to wait for a running backup  |
+
+For a broken app that only needs a clean state, see
+[Reset a broken app to a clean state](TROUBLESHOOTING.md#reset-a-broken-app-to-a-clean-state).
+
 #### Brand-New Custom App Rollout
 
 Use this sequence after merging a new registry-supported app. On `svlnas`, the
@@ -669,49 +892,49 @@ has no profile and all eight services are selected normally. Use the sourced
 TrueNAS aliases and sequence below, not generic discovery.
 
 1. Pull the merged changes and decrypt SOPS files while limiting the first pass
-   to the new app:
+    to the new app:
 
-   ```sh
-   dccd-app <app>
-   ```
+    ```sh
+    dccd-app <app>
+    ```
 
-   Because the TrueNAS Custom App does not exist yet, dccd reports that its
-   TrueNAS app config directory is missing and skips deployment. This is
-   expected during the first pass. Do not run `dccd-all` first: Traefik may
-   already reference the new frontend network before its Custom App and network
-   exist.
+    Because the TrueNAS Custom App does not exist yet, dccd reports that its
+    TrueNAS app config directory is missing and skips deployment. This is
+    expected during the first pass. Do not run `dccd-all` first: Traefik may
+    already reference the new frontend network before its Custom App and network
+    exist.
 2. From the updated checkout, provision the registry-declared account, group,
-   and child dataset:
+    and child dataset:
 
-   ```sh
-   cd /mnt/vm-pool/apps
-   sudo bash scripts/truenas-prep-app.sh <app>
-   ```
+    ```sh
+    cd /mnt/vm-pool/apps
+    sudo bash scripts/truenas-prep-app.sh <app>
+    ```
 
-   The helper preserves the files already checked out under the service
-   directory.
+    The helper preserves the files already checked out under the service
+    directory.
 3. In the TrueNAS UI, create a Custom App named `<app>` with:
 
-   ```yaml
-   include:
-     - /mnt/vm-pool/apps/services/<app>/compose.yaml
-   services: {}
-   ```
+    ```yaml
+    include:
+      - /mnt/vm-pool/apps/services/<app>/compose.yaml
+    services: {}
+    ```
 
-   Confirm the app's frontend network exists before adding any deferred shared
-   Traefik attachment and external declaration through normal reviewed,
-   tracked changes.
+    Confirm the app's frontend network exists before adding any deferred shared
+    Traefik attachment and external declaration through normal reviewed,
+    tracked changes.
 4. Run the canonical final deployment:
 
-   ```sh
-   dccd-all
-   ```
+    ```sh
+    dccd-all
+    ```
 
-   This force-deploys all TrueNAS apps in the normal order, includes the new
-   app and dependent AdGuard and Traefik changes, decrypts secrets, and runs the
-   default backup freshness check.
+    This force-deploys all TrueNAS apps in the normal order, includes the new
+    app and dependent AdGuard and Traefik changes, decrypts secrets, and runs the
+    default backup freshness check.
 5. Complete the application-specific first-run setup and verify health and
-   access.
+    access.
 
 Do not replace this handoff with raw `git pull`, raw `dccd.sh` invocations, or
 an improvised series of targeted app deployments unless troubleshooting or
@@ -745,9 +968,9 @@ For shared purpose groups (`media`, `private-photos`, `private-documents`):
 
 1. Create the groups with the designated GIDs (3200, 3202, 3203).
 2. Configure the relevant service accounts' group memberships:
-   - `svc-app-plex` (911): primary group `media` (3200)
-   - `svc-app-metube` (3107): primary group `media` (3200)
-   - `svc-app-immich` (3106): primary group `private-photos` (3202)
+    - `svc-app-plex` (911): primary group `media` (3200)
+    - `svc-app-metube` (3107): primary group `media` (3200)
+    - `svc-app-immich` (3106): primary group `private-photos` (3202)
 3. Add `truenas_admin` as an auxiliary group member of each group if admin access to those datasets is needed
 
 ### apps Dataset ACLs
@@ -786,11 +1009,11 @@ This gives `truenas_admin` full access while blocking all other users from readi
 not by broad dataset-level permission resets:
 
 1. Init containers prepare runtime-only `./data` paths for the declared
-   service identities; they never chown or chmod tracked `./config`.
+    service identities; they never chown or chmod tracked `./config`.
 2. Keep tracked configuration owned by the deployment user and mount it
-   read-only. If runtime changes are needed, seed a separate `./data` copy.
+    read-only. If runtime changes are needed, seed a separate `./data` copy.
 3. Apply administrative group membership only when the registry requests it.
-   Private apps such as Open Archiver require elevated recovery access instead.
+    Private apps such as Open Archiver require elevated recovery access instead.
 
 ### changedetection.io Dataset
 
@@ -860,18 +1083,18 @@ Compose definition and encrypted secrets alongside all Dawarich runtime data:
 Before the first deployment:
 
 1. From the repository root on TrueNAS, provision the account, administrative
-   group membership, and child dataset:
+    group membership, and child dataset:
 
-   ```sh
-   sudo bash scripts/truenas-prep-app.sh dawarich
-   ```
+    ```sh
+    sudo bash scripts/truenas-prep-app.sh dawarich
+    ```
 
-   The helper ensures that the `svc-app-dawarich` group uses GID 3128, adds
-   `truenas_admin` as an auxiliary member for access to mode `770` runtime
-   directories, creates the `svc-app-dawarich` user with UID 3128 and that
-   primary group, and creates the `vm-pool/apps/services/dawarich` dataset.
+    The helper ensures that the `svc-app-dawarich` group uses GID 3128, adds
+    `truenas_admin` as an auxiliary member for access to mode `770` runtime
+    directories, creates the `svc-app-dawarich` user with UID 3128 and that
+    primary group, and creates the `vm-pool/apps/services/dawarich` dataset.
 2. Manually populate every required value in
-   `services/dawarich/secret.sops.env`.
+    `services/dawarich/secret.sops.env`.
 
 `dawarich-init` assigns the public assets, storage, watched imports, and the
 app/worker temporary paths to `3128:3128`. Redis is assigned to its
@@ -917,19 +1140,19 @@ Compose definition and encrypted secrets alongside Karakeep's persistent data:
 Before the first deployment:
 
 1. From the repository root on TrueNAS, provision the account and child
-   dataset:
+    dataset:
 
-   ```sh
-   sudo bash scripts/truenas-prep-app.sh karakeep
-   ```
+    ```sh
+    sudo bash scripts/truenas-prep-app.sh karakeep
+    ```
 
-   The helper creates or verifies the `svc-app-karakeep` group with GID 3130,
-   the `svc-app-karakeep` user with UID 3130 and that primary group, and the
-   `vm-pool/apps/services/karakeep` child dataset. It does not add
-   `truenas_admin` to the service group (`ADMIN_GROUP_MEMBER=false`). When
-   creating the child dataset, it stages and restores the existing service
-   directory. The command is safe to rerun and refuses account identity
-   collisions or mismatches.
+    The helper creates or verifies the `svc-app-karakeep` group with GID 3130,
+    the `svc-app-karakeep` user with UID 3130 and that primary group, and the
+    `vm-pool/apps/services/karakeep` child dataset. It does not add
+    `truenas_admin` to the service group (`ADMIN_GROUP_MEMBER=false`). When
+    creating the child dataset, it stages and restores the existing service
+    directory. The command is safe to rerun and refuses account identity
+    collisions or mismatches.
 2. Populate the required Karakeep secrets through SOPS before deploying.
 
 On every deployment, `karakeep-init` creates `./backups/db-backup` through its
@@ -1025,7 +1248,11 @@ retention, and test-resource cleanup passed. Keys/uploads were unchanged
 while the writer changed database records; this is not a coordinated backup
 of changing uploads.
 Target-host operator acceptance and storage recovery
-coordination remain pending, as do image adoption and live provider/proxy/SSO.
+coordination remain pending, as do image adoption and native TREK OIDC,
+session-revocation, and proxy checks. The [December 5 review](services/trek.md#current-release-review-2026-12-05)
+identifies latest `5.2.2` and advisories affecting pinned/tested `5.1.4`;
+no fresh scan or `5.2.2` recovery is claimed. Main's v5 backup harness does
+not prove TREK-specific consistent recovery with a replacement backup image.
 After approved activation, verify recursive snapshots, replication, and
 off-site recovery for the actual child dataset before claiming protection.
 Restore the database, original keys, and uploads as one consistent set; see
@@ -1125,12 +1352,12 @@ On the TrueNAS host, create or confirm:
 
 - A `media` group (GID 3200) — for all media-touching services
 - A `svc-app-plex` user (UID 911) with primary group `media` (GID 3200)
-  - UID 911 is fixed by the LinuxServer image; it cannot be changed via `PUID`
-  - **UID 911 is reserved exclusively for Plex.** No other service may use this UID unless strictly necessary, and any exception must be documented with a comment in the relevant compose file.
+    - UID 911 is fixed by the LinuxServer image; it cannot be changed via `PUID`
+    - **UID 911 is reserved exclusively for Plex.** No other service may use this UID unless strictly necessary, and any exception must be documented with a comment in the relevant compose file.
 - A dedicated user per media service (e.g., `svc-app-metube` at UID 3107)
-  - Primary group: `media` (GID 3200)
-  - Use a distinct UID per tool so file ownership is unambiguous in `ls -la`
-  - To add a new media service: create its user with primary group `media` — no dataset permission changes needed
+    - Primary group: `media` (GID 3200)
+    - Use a distinct UID per tool so file ownership is unambiguous in `ls -la`
+    - To add a new media service: create its user with primary group `media` — no dataset permission changes needed
 - Add `truenas_admin` as an auxiliary group member of `media` for admin access
 
 Create the `archive-pool/content` dataset via the TrueNAS GUI as a **Dataset** (not a zvol) with the following settings:
@@ -1365,32 +1592,32 @@ data at rest, **not** against an authorized SMB user reading an unlocked dataset
 ### Restrict Filesystem and Share Access
 
 1. Create or reuse a **personal, non-admin local user** with **SMB Access / Samba
-   Authentication** enabled and a password. Do not log in to SMB as `root` or
-   `truenas_admin`; do not enable guest access or create an app service account.
+    Authentication** enabled and a password. Do not log in to SMB as `root` or
+    `truenas_admin`; do not enable guest access or create an app service account.
 2. In **Datasets → archives → Permissions → Edit ACL**, define the new dataset's NFSv4
-   ACL before uploading anything. Retain explicit owner/admin
-   **Full Control**, using the documented administrative owner `truenas_admin` after
-   confirming that account on the host. Grant the personal user **Modify**, with both
-   file and directory inheritance on these entries. A named-user entry avoids adding a
-   shared group. Leave recursive application off while the dataset is empty.
+    ACL before uploading anything. Retain explicit owner/admin
+    **Full Control**, using the documented administrative owner `truenas_admin` after
+    confirming that account on the host. Grant the personal user **Modify**, with both
+    file and directory inheritance on these entries. A named-user entry avoids adding a
+    shared group. Leave recursive application off while the dataset is empty.
 3. Review every preset/inherited entry: remove general data access for `builtin_users`,
-   domain users, or `everyone@`. Ensure `group@` refers only to intended administrators,
-   or remove its broad grants while retaining explicit admin access. Do not blindly trust
-   the SMB preset or inherited ACL.
+    domain users, or `everyone@`. Ensure `group@` refers only to intended administrators,
+    or remove its broad grants while retaining explicit admin access. Do not blindly trust
+    the SMB preset or inherited ACL.
 4. If parent traversal blocks access, stop and diagnose it separately. Do not broaden
-   parent permissions or change `archive-pool` or sibling ACLs as part of this setup.
-   **Never recursively reset permissions on the pool or sibling datasets.**
+    parent permissions or change `archive-pool` or sibling ACLs as part of this setup.
+    **Never recursively reset permissions on the pool or sibling datasets.**
 5. In **Shares → Windows (SMB)**, create a share named `archives` for
-   `/mnt/archive-pool/archives`, using **Default Share** (or the version-equivalent basic
-   SMB purpose). Leave read-only export **off** and guest access **disabled**.
-   Dataset creation might already have created a share: edit it rather than duplicating it.
+    `/mnt/archive-pool/archives`, using **Default Share** (or the version-equivalent basic
+    SMB purpose). Leave read-only export **off** and guest access **disabled**.
+    Dataset creation might already have created a share: edit it rather than duplicating it.
 6. Restrict the **share ACL** as well as the filesystem ACL: allow the personal user
-   **CHANGE**, and only intended administrators **FULL** if needed; remove default
-   general/Everyone access. Both permission layers must allow the intended access.
-   Enable the SMB service and automatic startup.
+    **CHANGE**, and only intended administrators **FULL** if needed; remove default
+    general/Everyone access. Both permission layers must allow the intended access.
+    Enable the SMB service and automatic startup.
 7. Enable **per-share SMB3 encryption** if supported by the installed version and clients.
-   Do not change global settings for unrelated shares. Allow access only over a trusted
-   LAN or VPN; never expose TCP 445 to the WAN.
+    Do not change global settings for unrelated shares. Allow access only over a trusted
+    LAN or VPN; never expose TCP 445 to the WAN.
 
 The official [SMB share guide](https://www.truenas.com/docs/scale/shares/smb/addmanagesmbshares/)
 describes local SMB-enabled users, share presets, and version-dependent UI controls.
@@ -1597,4 +1824,5 @@ Key mechanisms:
 
 - **`dccd-down <app>`** (or `dccd.sh -R <app>`): Server-aware teardown that applies compose overrides and uses the correct project name for each deployment mode.
 - **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup.
+- **`destroy-app`**: Run `destroy-app --dry-run --purge <app>`, then the real purge, **before** the retirement PR is merged and deployed. The [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`), but refuses apps missing from `truenas-apps.json` and needs `services/<app>/compose.yaml`, so it cannot run after the retirement merge. In that case, clean up manually. Because the purge deletes the host user and group, the retirement PR must record the app's UID and GID in a retained-reservations table (see [Retained Arr Account Reservations](#retained-arr-account-reservations)) and never reuse them.
 - **Retired services log**: Add an entry to `docs/RETIRED-SERVICES.md` with the retirement date, reason, and the last active commit hash so the old configuration is easy to find.

@@ -1,6 +1,6 @@
 ---
-# Candidate only: Pocket ID readiness, image adoption, and live SQLite backup
-# validation must clear before removing these profiles or wiring live ingress.
+# Candidate only: dedicated TREK OIDC credentials, app/init adoption and
+# target-host acceptance must clear before removing profiles or wiring ingress.
 services:
   trek-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
@@ -155,8 +155,8 @@ services:
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
-  # Unapproved v4 compatibility candidate. s6 rewrites /etc and requires a
-  # writable root; do not adopt this exception or image without review.
+  # v4's writable-root s6 risk is accepted only for this exact job/artifact
+  # through 2026-12-22 (README). That exception does not approve activation.
   trek-db-backup:
     image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
     container_name: trek-db-backup

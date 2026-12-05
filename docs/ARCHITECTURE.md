@@ -60,14 +60,14 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
 - Every imported image must receive an [upstream dependency maintenance review](#image-selection-upstream-dependency-maintenance); pinning, a fresh tag, and runtime hardening do not establish dependency security.
 - When the same image is published on several registries, prefer the `docker.io` copy — see [Image Selection: Registry Preference](#image-selection-registry-preference) below.
 - **Prefer the smallest, most hardened image variant available** for a given version tag. When multiple variants are published, choose according to this priority order:
-  1. **Hardened** (e.g., `-hardened`, Chainguard distroless/static images, Docker Hub Hardened Images at `dhi.io/<name>`) — minimal attack surface, no shell, stripped of unnecessary OS components. Note that hardened variants are sometimes published under a **different image name or registry** rather than as a tag suffix on the official image (e.g., `eclipse-mosquitto` has a hardened build at `dhi.io/eclipse-mosquitto`). Always check the [Docker Hub Hardened Images catalog](https://hub.docker.com/hardened-images/catalog) and [Chainguard](https://www.chainguard.dev/chainguard-images) for a hardened alternative before falling back to Alpine. **Note:** Images from `dhi.io` require Docker Hub authentication (`docker login dhi.io` with your Docker Hub username and a personal access token). Tag format is `<name>:<version>-<os>` (e.g., `dhi.io/traefik:3.6.14-debian13`). Runtime variants run as a nonroot user (UID 65532) and have no shell; health checks must use `CMD` format (not `CMD-SHELL`).
-  2. **Alpine** (e.g., `2.1.2-alpine`) — musl-based, ~5 MB base layer, no unnecessary tools
-  3. **Slim** (e.g., `2.1.2-slim`) — Debian-based with non-essential packages removed
-  4. **Standard** (e.g., `2.1.2`) — only when no smaller or hardened variant exists, or when the application requires glibc/full Debian (e.g., for `apt` at runtime or native library dependencies)
+    1. **Hardened** (e.g., `-hardened`, Chainguard distroless/static images, Docker Hub Hardened Images at `dhi.io/<name>`) — minimal attack surface, no shell, stripped of unnecessary OS components. Note that hardened variants are sometimes published under a **different image name or registry** rather than as a tag suffix on the official image (e.g., `eclipse-mosquitto` has a hardened build at `dhi.io/eclipse-mosquitto`). Always check the [Docker Hub Hardened Images catalog](https://hub.docker.com/hardened-images/catalog) and [Chainguard](https://www.chainguard.dev/chainguard-images) for a hardened alternative before falling back to Alpine. **Note:** Images from `dhi.io` require Docker Hub authentication (`docker login dhi.io` with your Docker Hub username and a personal access token). Tag format is `<name>:<version>-<os>` (e.g., `dhi.io/traefik:3.6.14-debian13`). Runtime variants run as a nonroot user (UID 65532) and have no shell; health checks must use `CMD` format (not `CMD-SHELL`).
+    2. **Alpine** (e.g., `2.1.2-alpine`) — musl-based, ~5 MB base layer, no unnecessary tools
+    3. **Slim** (e.g., `2.1.2-slim`) — Debian-based with non-essential packages removed
+    4. **Standard** (e.g., `2.1.2`) — only when no smaller or hardened variant exists, or when the application requires glibc/full Debian (e.g., for `apt` at runtime or native library dependencies)
 
-  When choosing a variant, verify it provides the required functionality (some Alpine builds omit optional compiled modules). Document any exception in a comment in the compose file.
+    When choosing a variant, verify it provides the required functionality (some Alpine builds omit optional compiled modules). Document any exception in a comment in the compose file.
 
-  If an image publishes additional non-standard variant suffixes (e.g., `-openssl`, `-jdk`, `-bookworm`, `-ubi9`) that are not covered by the priority order above, **ask the user which variant is preferred** before selecting one — the implications (library compatibility, licence, FIPS compliance, etc.) are context-dependent.
+    If an image publishes additional non-standard variant suffixes (e.g., `-openssl`, `-jdk`, `-bookworm`, `-ubi9`) that are not covered by the priority order above, **ask the user which variant is preferred** before selecting one — the implications (library compatibility, licence, FIPS compliance, etc.) are context-dependent.
 - `read_only: true` with `tmpfs` mounts for writable paths
 - `no-new-privileges` on every container, no exceptions
 - `cap_drop: ALL` on every container — this is a hard security requirement. If a container needs a specific capability, declare `cap_add` with only the minimum required capability and add a comment on the container in the compose file explaining why the exception is necessary
@@ -148,7 +148,7 @@ candidate**, not a deployable service; gate any documented rollout commands.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/traefik/compose.yaml`.
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/traefik/compose.yaml`.
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
@@ -165,7 +165,7 @@ This is a **Renovate limitation keyed on the registry hostname, not an omission 
 
 For updates subject to the 14-day policy, the soak is enforced either way: images from other registries fall back to the required `pr-cooldown` status check described in [Contributing § Enforcing the soak without a trusted timestamp](CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp). Docker Hub mutable/rolling digest exceptions can flow sooner, as described in [Contributing § Update timing policy](CONTRIBUTING.md#update-timing-policy). The argument for `docker.io` is therefore narrower than "gate versus no gate":
 
-- The native soak measures the **actual publish time**. `pr-cooldown` measures age from the **PR branch HEAD committer date**, which is a proxy and restarts when a new head commit is written, including a rebase that preserves the image target. The [frozen-candidate cohort](CONTRIBUTING.md#homepage-frozen-candidate-pilot), expanded from Homepage to include Traefik, both Immich app images in their existing group, and Home Assistant's rolling `:beta` digest, stops ordinary automatic Renovate rewrites to existing candidate branches. Its exact five-package local rule leaves the 14-day gate and accrued HEAD age unchanged; manual rejection or refresh remains available for known-bad candidates or needed security fixes.
+- The native soak measures the **actual publish time**. `pr-cooldown` measures age from the **PR branch HEAD committer date**, which is a proxy and restarts when a new head commit is written, including a rebase that preserves the image target. The [frozen-candidate cohort](CONTRIBUTING.md#homepage-frozen-candidate-pilot), now only Traefik (the other images moved to the first-seen release ledger), stops ordinary automatic Renovate rewrites to existing candidate branches. Its local rule leaves the 14-day gate and accrued HEAD age unchanged; manual rejection or refresh remains available for known-bad candidates or needed security fixes.
 - The fallback has more moving parts — a scheduled workflow, a required status check, and a branch-ruleset entry. ADR 0005 in `DevSecNinja/.github` calls `pr-cooldown` a load-bearing control.
 
 **Tradeoff.** Docker Hub applies pull rate limits to anonymous and free-tier accounts; `ghcr.io` and `lscr.io` do not. `scripts/dccd.sh` re-pulls images on every deploy, so this is a real operational cost on a self-hosted box. Digest pinning keeps pulls cache-friendly, which is what makes the tradeoff acceptable — but it is a genuine tradeoff, and a service that is redeployed very frequently is a fair reason to stay on `ghcr.io`.
@@ -255,11 +255,11 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 **Exceptions — images that manage their own permissions:**
 
 - **s6-overlay images** (LinuxServer, tiredofit/db-backup) start as root and
-  chown their own directories during their own init phase, so they generally
-  do not need a dedicated external init container. Karakeep is an exception:
-  its existing app init container pre-owns the `./backups/db-backup` child
-  because the backup image resets the read-write parent mount root to root
-  ownership.
+    chown their own directories during their own init phase, so they generally
+    do not need a dedicated external init container. Karakeep is an exception:
+    its existing app init container pre-owns the `./backups/db-backup` child
+    because the backup image resets the read-write parent mount root to root
+    ownership.
 - **nfrastack/db-backup** manages backup output ownership internally. Verify the selected image's supported identity settings; Open Archiver uses `DBBACKUP_USER`/`DBBACKUP_GROUP` with a pre-init account check, not the ignored legacy `USER_DBBACKUP` variables.
 - **Database images** (postgres, MongoDB) that start as root can initialise their own data-directory ownership. Direct non-root deployments, such as Open Archiver's PostgreSQL and Valkey containers, still require pre-owned runtime paths.
 
@@ -285,7 +285,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | metube               | `metube-init`               | `./data/state`                                                                                                                                                                                                                                                                     |
 | mosquitto            | `mosquitto-init`            | `./data/data`, `./data/log`                                                                                                                                                                                                                                                        |
 | open-archiver        | `open-archiver-init`        | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
-| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`)                                                                                                                                                                                                                                                    |
+| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700)                                                                                                                                                                                            |
 | outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
 | plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                    |
 | pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`; controlled post-merge pilot                                    |
@@ -300,7 +300,8 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | TREK    | `trek-init`    | `docker.io/library/busybox:1.38.0`; recursively chowns `./data/app` and `./data/uploads` under `/data` to reserved PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config` |
 
 `trek-init` rejects empty or sentinel-valued required secrets, including both
-currently empty OIDC credentials, before changing permissions. It validates
+OIDC credentials, before changing permissions; dedicated client issuance remains
+unconfirmed as of 2026-12-05. It validates
 the encryption key's 32-byte hex encoding. The app uses a direct `user:`
 identity, not PUID/PGID environment variables. All three TREK services retain
 the `trek-candidate` profile; see the
@@ -443,12 +444,16 @@ Some services need secrets or environment-specific values (domain names, API key
 
 This keeps secrets out of Git (the template only contains placeholder names) while the processed config with real values lives in `data/` which is gitignored.
 
+`envsubst.sh` fails the init container when the template is missing or when a `${VAR}` placeholder is still unresolved after substitution, so a missing secret stops the deploy before the main container starts.
+
+**Per-server template selection:** the init script reads the template named by the `TFA_CONFIG_TEMPLATE` environment variable (default `config.yaml`) and always writes `data/config.yaml`. A server compose override can set the variable to use a different template. `traefik-forward-auth` uses this on svlazext, where `compose.svlazext.yaml` sets `TFA_CONFIG_TEMPLATE=config.svlazext.yaml` (Entra ID only) while svlnas uses the default template (Entra ID and Pocket ID). Each server's secrets file must supply every placeholder of its template.
+
 **Services using this pattern:**
 
-| Service              | Init container              | Template → Output                               |
-| -------------------- | --------------------------- | ----------------------------------------------- |
-| adguard (unbound)    | `adguard-unbound-init`      | `config/unbound/*.conf` → `data/unbound/*.conf` |
-| traefik-forward-auth | `traefik-forward-auth-init` | `config/config.yaml` → `data/config.yaml`       |
+| Service              | Init container              | Template → Output                                                                                      |
+| -------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| adguard (unbound)    | `adguard-unbound-init`      | `config/unbound/*.conf` → `data/unbound/*.conf`                                                        |
+| traefik-forward-auth | `traefik-forward-auth-init` | `config/config.yaml` (or `config/config.svlazext.yaml` via `TFA_CONFIG_TEMPLATE`) → `data/config.yaml` |
 
 ### AdGuard Unbound Startup Wrapper
 
@@ -736,22 +741,22 @@ passed synthetic runtime checks on a
 exception warning.
 
 - **Startup and isolation:** both apps, browsers, and proxies were healthy.
-  Browser UID `65532`, proxy UID `65534`, read-only browser/proxy roots,
-  100-PID limits, no published host ports, and internal-only Chrome network
-  membership were confirmed.
+    Browser UID `65532`, proxy UID `65534`, read-only browser/proxy roots,
+    100-PID limits, no published host ports, and internal-only Chrome network
+    membership were confirmed.
 - **changedetection.io:** an API-created public-site browser watch persisted
-  history and a PNG. Python Playwright passed public HTTPS, a JavaScript
-  button click, and screenshot capture through its DHI browser.
+    history and a PNG. Python Playwright passed public HTTPS, a JavaScript
+    button click, and screenshot capture through its DHI browser.
 - **Karakeep client:** the worker image's actual Playwright `1.59.1` client
-  resolved the configured browser URL to IPv4 and passed public HTTPS,
-  JavaScript, and screenshot checks through its DHI browser.
+    resolved the configured browser URL to IPv4 and passed public HTTPS,
+    JavaScript, and screenshot checks through its DHI browser.
 - **Private-destination probes:** both actual browsers blocked private
-  image/subresource and redirect tests against a controlled canary.
-  Positive-control clients reached the canary; browser probes added **zero
-  connections**.
+    image/subresource and redirect tests against a controlled canary.
+    Positive-control clients reached the canary; browser probes added **zero
+    connections**.
 - **Restart recovery:** both browsers were restarted without restarting the
-  apps. Public fetches, reconnection, and the changedetection watch succeeded
-  again; the canary connection count remained unchanged.
+    apps. Public fetches, reconnection, and the changedetection watch succeeded
+    again; the canary connection count remained unchanged.
 
 These checks did **not** validate production TrueNAS, real Entra/SSO or TLS
 termination, the full Karakeep signup/bookmark job flow, or changedetection.io's
@@ -1068,13 +1073,14 @@ alone are not a coordinated archive backup.
 ### TREK Candidate Network and Access Model
 
 [TREK](services/trek.md) remains blocked on app/parser and init image adoption,
-dedicated OIDC client setup, live provider/proxy/SSO checks, target-host operator
-acceptance, and storage recovery coordination. On 2026-11-22 the operator
-reported Pocket ID production deployment in the personal homelab, first-admin
-passkey setup, and a post-setup backup after PR #949 merged at `eafb883`.
-Host runtime was not independently verified; no TREK client issuance is
-confirmed. The Pocket-only review below is preserved as written before this
-report. Pocket's backup exception expires 2026-12-21 and does not cover TREK.
+dedicated OIDC client setup, native TREK auth/revocation and proxy checks,
+target-host operator acceptance, and storage recovery coordination.
+**2026-12-05 operator report:** Pocket ID is live, administrator claimed, and
+Pocket login works alongside Entra through TFA. This session did not verify
+runtime or inspect production secrets. Provider readiness is no longer the
+blocker; dedicated TREK client issuance remains unconfirmed. The Pocket-only
+historical review below is unchanged. Pocket's backup exception expires
+2026-12-21 and does not cover TREK.
 TREK's separate [backup-only exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
 records @DevSecNinja's **2026-11-22** acceptance; the coordinator-defined scope
 expires **2026-12-22**, with owner review by that date and no automatic renewal.
@@ -1086,7 +1092,9 @@ they are not production approval.
 No active DNS, Traefik network attachment, or provisioning registry entry exists.
 `services/traefik/compose.trek.yaml` is an inert fragment, not an active include.
 Its contents must move into active Compose through reviewed activation after
-the app network exists.
+the app network exists. All three services retain `trek-candidate` and are
+excluded from default selection; removing profiles alone is not complete or
+safe activation.
 
 | Component        | Candidate access and isolation                                                                                                                                                                               |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1111,10 +1119,18 @@ flowchart LR
 Use issuer `https://id.${DOMAINNAME}`, exact callback
 `https://trek.${DOMAINNAME}/api/auth/oidc/callback`, a confidential dedicated
 client, scopes `openid email profile`, and username claim `preferred_username`.
-No Entra TFA or inferred admin-group mapping applies. Restrict Pocket ID
-client assignment to the bootstrap administrator before the first SSO login,
-which becomes TREK administrator per the upstream v5 wiki. Then set TREK's
-invitation/SSO auto-provisioning policy before widening access.
+No Forward Auth or inferred admin-group mapping applies. Restrict Pocket ID
+client assignment to a separate group containing only the bootstrap administrator.
+The first SSO user becomes TREK administrator per the upstream v5 wiki.
+Then set TREK's invitation/SSO auto-provisioning policy before widening access.
+
+The [TFA template at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/services/traefik-forward-auth/config/config.yaml)
+offers Entra and Pocket in svlnas default portal `main`; svlazext remains
+Entra-only. TFA's confidential client uses `POCKET_ID_CLIENT_*` and
+`https://auth.${DOMAINNAME}/oauth2/callback`. TREK uses independent
+`OIDC_CLIENT_*` credentials and its own callback above. Do not reuse TFA's
+client or add `chain-auth`: it does not establish native TREK identity and
+may cause two logins. Retain `chain-no-auth` and `OIDC_ONLY=true`.
 
 Candidate `trek-monitor` restricts `monitoring` requests to the TREK Host and
 exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
@@ -1132,7 +1148,7 @@ health checks, metrics, or backup receipts; other routers are unchanged.
 The monitoring entrypoint already disables access logs. These are gated labels,
 not active ingress. The [November 22 synthetic proxy fixture](services/trek.md#november-22-proxy-fixture)
 is reported successful; full Docker-provider, production TLS, and real
-provider/SSO acceptance remain unproven.
+native TREK OIDC acceptance remain unproven.
 
 Profiles are **not a security boundary**: explicitly targeted services can
 start despite default exclusion. Do not use profile overrides, targeted
@@ -1148,9 +1164,14 @@ storage-layer recovery set is still required. The
 was updated by Pocket's coordinator on 2026-11-21. Its narrow local-pipeline
 findings and Pocket's later approval are not TREK approval; only TREK's separate
 dated exception conditionally accepts the scoped backup risk. Broader review
-of TREK's unchanged BusyBox digest remains open. The current
-[TREK image scan](services/trek.md#image-evidence) likewise leaves adoption
-blocked; functional recovery does not approve parser/base findings.
+of TREK's unchanged BusyBox digest remains open. The
+[November 21 image scan](services/trek.md#november-21-artifact-scan) is historical,
+not a current scan. The [December 5 release review](services/trek.md#current-release-review-2026-12-05)
+records latest `5.2.2` and three November 28 advisories affecting pinned
+`5.1.4`; latest-only support no longer covers that pin. No replacement-image
+scan or `5.2.2` recovery was performed. Functional recovery does not approve
+parser/base findings or prove session revocation; do not configure `5.2.2`'s
+new backchannel logout URL on `5.1.4`.
 Read-only source is not a confidentiality boundary: root plus `DAC_OVERRIDE`
 can read persisted key files, plaintext scratch and passphrase material, and modify outputs.
 Network isolation and the short lifecycle reduce exposure; GPG/SHA1 does not protect against
@@ -1171,33 +1192,61 @@ flowchart LR
 ```
 
 - **Startup:** init completion → healthy app → one-shot backup. Create the
-  frontend network before deploying Traefik; coordinate cron and use the
-  [ordered handoff](services/pocket-id.md#controlled-post-merge-operator-handoff).
+    frontend network before deploying Traefik; coordinate cron and use the
+    [ordered handoff](services/pocket-id.md#controlled-post-merge-operator-handoff).
 - **Access:** no host ports or shared backend. The bridge does not restrict
-  outbound egress. Native authentication/recovery must not depend on Entra/TFA
-  or a Pocket ID-backed Forward Auth chain.
+    outbound egress. Native authentication/recovery must not depend on Entra/TFA
+    or a Pocket ID-backed Forward Auth chain.
 - **Bootstrap:** the [operator's local-pilot choice](services/pocket-id.md#local-pilot-bootstrap-decision-2026-11-22)
-  accepts first-admin claim risk without a technical restriction. Immediately
-  claim and verify the intended admin; an unexpected claim requires isolation
-  and security-reviewed recovery, not just an account reset.
+    accepts first-admin claim risk without a technical restriction. Immediately
+    claim and verify the intended admin; an unexpected claim requires isolation
+    and security-reviewed recovery, not just an account reset.
 - **Privacy:** app Docker log retention, OTEL logs/traces and Pocket ID router
-  access logs are disabled. Health/state and backup receipts remain available;
-  see [recovery-token controls](services/pocket-id.md#recovery-token-log-privacy).
+    access logs are disabled. Health/state and backup receipts remain available;
+    see [recovery-token controls](services/pocket-id.md#recovery-token-log-privacy).
 - **Isolation:** init uses the pinned BusyBox image above, read-only root,
-  no network and only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. It validates inputs
-  before changing only `./data` root to the
-  [declared identity](INFRASTRUCTURE.md#pocket-id-candidate-identity-reservation).
-  Backup also has no network and reads the SQLite source read-only.
+    no network and only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. It validates inputs
+    before changing only `./data` root to the
+    [declared identity](INFRASTRUCTURE.md#pocket-id-candidate-identity-reservation).
+    Backup also has no network and reads the SQLite source read-only.
 - **Environment:** all three load `tz.env`; only app/init load per-app `.env`.
-  Backup receives explicit `DEFAULT_ENCRYPT_PASSPHRASE` without inheriting
-  `ENCRYPTION_KEY`, `DOMAINNAME` or raw `DB_ENC_PASSPHRASE`. Restore still
-  requires the original app key independently.
+    Backup receives explicit `DEFAULT_ENCRYPT_PASSPHRASE` without inheriting
+    `ENCRYPTION_KEY`, `DOMAINNAME` or raw `DB_ENC_PASSPHRASE`. Restore still
+    requires the original app key independently.
 
 The [current adoption review](services/pocket-id.md#current-adoption-review-2026-11-22)
 owns exact artifact identities, scoped app/init clearance, the backup-only
 exception and dated evidence limits. First-run routing/passkey/client acceptance
 and a verified post-enrollment recovery point are not yet established.
-Entra and existing integrations remain unchanged.
+Entra and existing integrations remain unchanged, except that
+[Traefik Forward Auth](services/traefik-forward-auth.md#identity-providers)
+now offers Pocket ID as a second login provider on svlnas (see
+[Forward Auth login flow](#forward-auth-login-providers)).
+
+### Forward Auth Login Providers
+
+Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
+portal with more than one provider shows a provider chooser before login, so
+every app on `chain-auth@file` or a `chain-auth-*` variant offers both. svlazext
+keeps a single provider (Entra ID) and shows no chooser.
+
+```mermaid
+flowchart LR
+    User["Browser"] --> Gate["Traefik: chain-auth"]
+    Gate --> TFA["Traefik Forward Auth"]
+    TFA --> Chooser["Provider chooser"]
+    Chooser --> Entra["Entra ID"]
+    Chooser --> Pocket["Pocket ID: id.${DOMAINNAME}"]
+```
+
+- **Pocket ID access:** restricted only in Pocket ID, by limiting the OIDC client
+    to one allowed user group. No Forward Auth `?if=` condition is used.
+- **Pilot risk:** Pocket ID is not approved for production reliance. It is a
+    login option for these apps. Its credentials are required to deploy, even for
+    Entra-only users, but Entra sign-in does not need Pocket ID to be reachable.
+- **Secrets:** `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` live in the
+    svlnas `secret.sops.env` only. Missing values fail the init container.
+- **Setup:** see the [manual setup steps](services/traefik-forward-auth.md#pocket-id-manual-setup).
 
 ### Dawarich Split Authentication Routers
 
@@ -1468,21 +1517,21 @@ prove that old containers or their monitoring labels have disappeared.
 **How to opt in:**
 
 1. Specify what to watch via the `config.watch` label — this is an **app-level setting** that controls which path to hash. Set it exactly once at the top of the service list:
-   - Omit or set `config.watch=config` (default) — hash the entire `./config` directory
-   - Set `config.watch=none` — disable config-change detection (no hashing)
-   - Set `config.watch=config/subdir` — hash only a specific config path (relative to service directory)
+    - Omit or set `config.watch=config` (default) — hash the entire `./config` directory
+    - Set `config.watch=none` — disable config-change detection (no hashing)
+    - Set `config.watch=config/subdir` — hash only a specific config path (relative to service directory)
 
 2. On all services that should recreate when config changes, add a label with the `config.sha256` key:
-   ```yaml
-   services:
-     example:
-       labels:
-         - "config.watch=config/app.conf"    # App-level setting (set exactly once)
-         - "config.sha256=${CONFIG_HASH:-}"  # Recreate when config changes
-     example-init:
-       labels:
-         - "config.sha256=${CONFIG_HASH:-}"  # Also references the same hash
-   ```
+    ```yaml
+    services:
+      example:
+        labels:
+          - "config.watch=config/app.conf"    # App-level setting (set exactly once)
+          - "config.sha256=${CONFIG_HASH:-}"  # Recreate when config changes
+      example-init:
+        labels:
+          - "config.sha256=${CONFIG_HASH:-}"  # Also references the same hash
+    ```
 
 **How it works:**
 
@@ -1611,12 +1660,12 @@ Structural helpers for visual grouping:
 
 - **Functions that return data via stdout** (`printf '%s' "$value"`) must redirect any internal log calls to stderr — otherwise log lines contaminate the captured value:
 
-  ```sh
-  get_thing() {
-      log_info "looking up thing" >&2
-      printf '%s' "${value}"
-  }
-  ```
+    ```sh
+    get_thing() {
+        log_info "looking up thing" >&2
+        printf '%s' "${value}"
+    }
+    ```
 
 - **Heredoc / grouped redirects to a file** (`{ echo …; echo …; } > FILE`) must keep using plain `echo`. Those blocks produce file content, not log output, and routing them through `log_*` would prepend timestamps and tags into the written file.
 

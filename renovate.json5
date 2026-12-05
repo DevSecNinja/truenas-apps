@@ -17,6 +17,14 @@
   // Make room for updates alongside long-lived cooldown branches.
   // branchConcurrentLimit inherits this cap; the hourly limit is unchanged.
   prConcurrentLimit: 20,
+  // First-seen release dates for registries without them, from
+  // DevSecNinja/image-release-ledger (data branch), in the custom datasource's
+  // own format: {"releases": [{"version", "releaseTimestamp", "digest"}]}.
+  customDatasources: {
+    "first-seen": {
+      defaultRegistryUrlTemplate: "https://raw.githubusercontent.com/DevSecNinja/image-release-ledger/data/images/{{packageName}}.json",
+    },
+  },
   packageRules: [
     {
       // DHI prunes superseded tags. Under the shared rangeStrategy "pin",
@@ -38,6 +46,17 @@
       matchDatasources: ["docker"],
       matchPackageNames: ["docker.io/nfrastack/db-backup"],
       allowedVersions: "/^4\\./",
+    },
+    {
+      // Upstream moved to docker.io/nfrastack/db-backup and removed every
+      // versioned tag from this name (only `latest` is left), so Renovate
+      // can't resolve a digest and the dashboard reports a lookup failure,
+      // which fails the scheduled image-security run. No update can come from
+      // this name any more: the remaining 4.1.100 pins move to nfrastack in #80.
+      description: "Stop looking up the retired tiredofit/db-backup image",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/tiredofit/db-backup"],
+      enabled: false,
     },
     {
       // Startup upgrades are non-atomic. Review release compatibility and
@@ -113,15 +132,9 @@
       versioning: "regex:^release-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
     },
     {
-      description: "Freeze Homepage, Traefik, Immich app, and Home Assistant update candidates while they complete the cooldown",
+      description: "Freeze Traefik update candidates while they complete the cooldown",
       matchDatasources: ["docker"],
-      matchPackageNames: [
-        "ghcr.io/gethomepage/homepage",
-        "dhi.io/traefik",
-        "ghcr.io/immich-app/immich-server",
-        "ghcr.io/immich-app/immich-machine-learning",
-        "ghcr.io/home-assistant/home-assistant",
-      ],
+      matchPackageNames: ["dhi.io/traefik"],
       rebaseWhen: "never",
     },
     {
@@ -130,6 +143,58 @@
       matchFileNames: ["services/pocket-id/compose.yaml"],
       automerge: false,
       groupName: null,
+    },
+    {
+      // The ledger records when each tag was first seen, so the shared 14-day
+      // minimumReleaseAge soaks these images natively and proposes the newest
+      // version that is at least 14 days old, pinned to the ledger's digest.
+      // The rest undoes the shared docker-gated rule, which matched before the
+      // datasource changed (timestamp-optional, docker-gated- branch and its
+      // pr-cooldown check, rebaseWhen conflicted). Matched by name only, without
+      // matchDatasources, so it keeps matching after the override. Named
+      // floating tags (latest, beta) must not be listed: the custom datasource
+      // can't return their digest. Images must also be in the ledger's
+      // images.txt, or they get no updates at all (fails closed).
+      description: "Release dates for non-Docker-Hub images from the first-seen ledger",
+      matchPackageNames: [
+        "ghcr.io/italypaleale/traefik-forward-auth",
+        "ghcr.io/openclaw/openclaw",
+        "ghcr.io/alexta69/metube",
+        "ghcr.io/karakeep-app/karakeep",
+        "ghcr.io/meeb/tubesync",
+        "ghcr.io/gethomepage/homepage",
+        "ghcr.io/esphome/esphome",
+        "ghcr.io/blakeblackshear/frigate",
+        "ghcr.io/home-assistant/home-assistant",
+        "ghcr.io/immich-app/immich-server",
+        "ghcr.io/immich-app/immich-machine-learning",
+        "quay.io/prometheuscommunity/postgres-exporter",
+        "ghcr.io/home-assistant-libs/python-matter-server",
+        "ghcr.io/coleifer/sqlite-web",
+        "ghcr.io/bitwarden/lite",
+      ],
+      overrideDatasource: "custom.first-seen",
+      // Custom datasources have no default versioning.
+      versioning: "docker",
+      minimumReleaseAgeBehaviour: "timestamp-required",
+      additionalBranchPrefix: "",
+      rebaseWhen: "auto",
+      groupName: null,
+    },
+    {
+      // The server and machine-learning images must run the same release.
+      // Placed after the ledger rule so its groupName wins over groupName null.
+      // A group doesn't require equal versions, and ML tags can lag the server
+      // (v3.4.2 shipped without v3.4.2-openvino), so the owner merges Immich
+      // updates by hand once both images are on the same release.
+      description: "Update the Immich server and machine-learning images together; merge by hand",
+      matchPackageNames: [
+        "ghcr.io/immich-app/immich-server",
+        "ghcr.io/immich-app/immich-machine-learning",
+      ],
+      groupName: "immich",
+      automerge: false,
+      addLabels: ["merge: manual"],
     },
     {
       description: "Require exact-artifact review for every Trek image update",
