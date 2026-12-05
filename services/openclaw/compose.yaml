@@ -1,7 +1,8 @@
 ---
 services:
-  # Sets ownership on the ./data bind-mount so OpenClaw can persist gateway
-  # config, conversation history, and workspace data as the non-root svc user.
+  # Sets ownership on the ./data and ./backups bind-mounts so OpenClaw can persist
+  # gateway config, conversation history, workspace data, and its encrypted backup
+  # archives as the non-root svc user.
   openclaw-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: openclaw-init
@@ -17,16 +18,17 @@ services:
     cap_drop:
       - ALL
     cap_add:
-      - CHOWN # Required to chown ./data to 3127:3127 (svc-app-openclaw)
+      - CHOWN # Required to chown ./data and ./backups to 3127:3127 (svc-app-openclaw)
       - DAC_OVERRIDE # OpenClaw creates ./data as 3127:3127 mode 0700; UID 0 needs this to traverse it on repeat deployments
     read_only: true
     command:
       - "sh"
       - "-c"
       - |-
-        chown -Rv 3127:3127 /data
+        chown -Rv 3127:3127 /data /backups
     volumes:
       - ./data:/data
+      - ./backups:/backups
 
   openclaw:
     image: ghcr.io/openclaw/openclaw:2026.12.2@sha256:f9b7242693175e4f78ebc2e2a8d531ab774b8e1ec8acdd0859c4c9b166ff90f4
@@ -57,6 +59,9 @@ services:
       - TERM=xterm-256color
       - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
       - OPENCLAW_DISABLE_BONJOUR=${OPENCLAW_DISABLE_BONJOUR:-1}
+      # Passphrase for the encrypted local backup storage location (storage.locations.local-backups
+      # in ./data/openclaw.json). Losing it makes the archives in ./backups unreadable.
+      - OPENCLAW_STORAGE_PASSPHRASE=${OPENCLAW_STORAGE_PASSPHRASE}
       # Read-only root: stage SQLite snapshots on tmpfs instead of ~/.cache
       - XDG_CACHE_HOME=/tmp/.cache
       # GitHub Copilot needs no variable here: the device login stores its
@@ -76,7 +81,9 @@ services:
         window: 120s
     networks:
       - openclaw-frontend
-    mem_limit: ${MEM_LIMIT:-2048m}
+    # 4 GiB: backup staging (SQLite snapshots plus the archive) lands on the /tmp tmpfs,
+    # which counts against this limit; the state dir is about 1.6 GiB.
+    mem_limit: ${MEM_LIMIT:-4096m}
     pids_limit: 100
     security_opt:
       - no-new-privileges=true
@@ -93,6 +100,9 @@ services:
       - /home/node:uid=3127,gid=3127,mode=0700
     volumes:
       - ./data:/home/node/.openclaw
+      # Gateway-scheduled encrypted archives from `openclaw backup enable --to local-backups`;
+      # lives in the same vm-pool dataset so snapshots, replication, and off-site pick it up.
+      - ./backups:/backups
     extra_hosts:
       - host.docker.internal:host-gateway
     healthcheck:

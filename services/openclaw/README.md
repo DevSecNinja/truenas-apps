@@ -77,13 +77,14 @@ pairing approval instead of the shared gateway token.
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                 | Purpose                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------ |
-| `DOMAINNAME`             | Base domain for Traefik routing                                                |
-| `OPENCLAW_GATEWAY_TOKEN` | OpenClaw gateway shared secret (`openssl rand -base64 32`)                     |
-| `AZURE_OPENAI_API_KEY`   | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`      |
-| `AZURE_OPENAI_ENDPOINT`  | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json` |
-| `COPILOT_GITHUB_TOKEN`   | Optional headless Copilot fallback; not set by default                         |
+| Variable                      | Purpose                                                                                                                                                                                                                                                     |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                             |
+| `OPENCLAW_GATEWAY_TOKEN`      | OpenClaw gateway shared secret (`openssl rand -base64 32`)                                                                                                                                                                                                  |
+| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                   |
+| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                              |
+| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                      |
+| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup) |
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -352,7 +353,9 @@ key is needed, and `COPILOT_GITHUB_TOKEN` is not required here.
         tmpfs is required, see the
         [`EACCES` troubleshooting entry](#eacces-on-openclawjson-or-chown-data-permission-denied).
     - Success is exit code `0` and verbose output that names provider
-        `github-copilot`.
+        `github-copilot`. The `Model:` line shows the provider-level label
+        `github-copilot`, not the `text-embedding-3-small` name, so confirm the
+        result with `memory search` in the next step.
     - A full rebuild builds a replacement database and publishes it
         atomically. A failed rebuild keeps the old index, and searches keep
         reading the old index until then.
@@ -420,8 +423,10 @@ sudo docker restart openclaw
     while the gateway owns the state directory. Never delete
     `openclaw-agent.sqlite` to reset the index.
 
-The commands in this section are upstream-derived. `config set` and
-`memory search` were run on `svlnas`. The one-off rebuild is untested.
+The commands in this section are upstream-derived. `config set`, `memory search`
+and the one-off rebuild were run on `svlnas` and worked. For example, the
+rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
+`Memory index updated (main): 6 files indexed`.
 
 ### 8. Verify
 
@@ -558,54 +563,204 @@ login, or a discovery timeout on the Copilot `/models` endpoint. Check in order:
 ## Database Backup
 
 **Classification**: the SQLite stores under `./data` (global and per-agent
-state, including the protected secret store) are a database. This is a
-**reviewed snapshot-only exception**. It is provisional and not an open gap.
+state, including the protected secret store) are a database.
 
-There is no `openclaw-db-backup` sidecar. The repository's tiredofit/nfrastack
-sidecars need exact, verified SQLite file paths, and OpenClaw's file layout is
-not yet verified on this host.
-
-### Why snapshots are acceptable for now
-
-- OpenClaw runs as a single-user gateway.
-- The Copilot token is recreated with the device login.
-- Conversation history and workspace data are low to moderate value.
-- ZFS snapshots of `vm-pool/apps/services/openclaw` give crash-consistent
-    recovery, not application-consistent recovery. SQLite recovers from its WAL
-    after a crash.
+**Status**: native encrypted archive, Gateway-scheduled. This is a reviewed
+exception to the `*-db-backup` sidecar convention. It is implemented but pending
+operator rollout: nothing has run on `svlnas` yet, and the backup stays off
+until you run the [one-time setup](#one-time-setup).
 
 <!-- dprint-ignore -->
-!!! warning "Snapshots and replicas contain the Copilot token"
-    The protected SQLite secret store is unencrypted at rest, so every
-    snapshot, replica, and off-site copy of this dataset holds the Copilot
-    token. Treat them as sensitive. See [Backup](../BACKUP.md).
+!!! note "Sizing and flags (svlnas dry-run, still being confirmed)"
+    The state directory is about 1.6 GiB and the dry-run plans one `state`
+    asset covering the whole directory, workspace included. Decisions:
 
-### Revisit trigger
+    - **Memory**: archive staging lands on the `/tmp` tmpfs, which counts
+      against the container limit, so the default `MEM_LIMIT` is raised from
+      2048m to 4096m. Measure the peak during the first manual archive and trim
+      it if it is far lower.
+    - **Flags**: `--exclude-migration-backups` omits Doctor's
+      `*.pre-startup-migration-*.bak` originals, but in the pinned v2026.12.2
+      CLI only `backup create` registers it. `backup enable` rejects it, so
+      scheduled archives include those originals. Use the flag on the manual
+      archive only. The workspace stays included, and
+      `--exclude-worktree-templates` stays off unless `sudo du -sh` of the
+      template directories shows it matters.
+    - **Not excludable**: `state/openclaw-quarantine.sqlite` is a managed
+      store and no flag omits it.
 
-After the first run, list the stores:
+All commands below are upstream-derived and untested on this host. Always pass
+`--to local-backups`: the default archive path of a bare `backup create` is under
+`/app`, which is read-only in this container, so it fails.
+
+### Overview
+
+OpenClaw backs itself up. A Gateway-owned scheduled job creates a verified,
+encrypted full archive (`backup create --to`) of the config, credentials, agent
+SQLite databases, and workspaces. Upstream documents the databases as managed
+snapshots (SQLite online-backup API), not raw file copies. That is verified at
+first run: `backup verify` checks the manifest `sqliteSnapshots` inventory, and
+the dry-run output does not list it.
+
+| Aspect     | Value                                                                                                                                                      |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Location   | Filesystem storage location `local-backups` at `/backups` (host `/mnt/vm-pool/apps/services/openclaw/backups`, gitignored)                                 |
+| Coverage   | Same ZFS dataset as `./data`, so snapshots, archive-pool replication, and Azure off-site pick it up                                                        |
+| Encryption | OpenClaw OCSTOR1 (scrypt + AES-256-GCM per object), passphrase from `OPENCLAW_STORAGE_PASSPHRASE`                                                          |
+| Namespace  | Always pass `--namespace openclaw`. The default is the container hostname, which changes whenever the container is recreated                               |
+| Schedule   | Every 24h, set with `--every 24h`                                                                                                                          |
+| Retention  | `--keep-daily 3` keeps the newest archive of each of the newest 3 UTC days (about 3 days). This deviates from the 48h convention of the db-backup sidecars |
+| Not used   | Git mode (history keeps credentials unless `--exclude-secrets`) and offsite (R2) mode (upload is off-box)                                                  |
+
+Why there is no `openclaw-db-backup` sidecar: `backup sqlite create` only
+covers the global and per-agent databases, has no scheduling, retention, or
+encryption, and cannot be discovered by `dccd.sh -B`.
+
+<!-- dprint-ignore -->
+!!! warning "dccd.sh -B does not check this backup"
+    `dccd.sh -B` only discovers `*-db-backup` containers. Check freshness
+    manually, see [Retention and freshness checks](#retention-and-freshness-checks).
+
+<!-- dprint-ignore -->
+!!! warning "Keep the passphrase and the marker file"
+    Losing `OPENCLAW_STORAGE_PASSPHRASE` or the location marker file
+    `openclaw-storage.json` makes every archive unreadable. Keep a recoverable
+    copy of both outside the NAS. Deploy order: the passphrase must already be
+    in `secret.sops.env`, then merge, then `dccd-app openclaw` creates
+    `./backups` and chowns it.
+
+### Pre-flight sizing
+
+Measured on `svlnas`: `data` is 1.6G, and the dry-run plans one `state` asset
+(`/home/node/.openclaw`) and skips regenerable paths (`codex-home/.tmp`,
+`plugin-runtime-deps`, `plugin-skills`, `tmp`). To repeat the check:
 
 ```sh
-sudo find /mnt/vm-pool/apps/services/openclaw/data -name '*.sqlite*'
+sudo du -sh /mnt/vm-pool/apps/services/openclaw/data
 ```
 
-If conversation history or memory becomes valuable, add a db-backup sidecar for
-those paths, or evaluate the upstream `openclaw backup sqlite create` command
-with a verified restore. Update [Backup](../BACKUP.md) when the status changes.
+```sh
+sudo docker exec openclaw node dist/index.js backup create --dry-run --json
+```
 
-### Application-consistent manual capture
+### One-time setup
 
-Both options are optional. The upstream command is upstream-derived and
-untested on this host.
-
-- Stop the container before copying `./data`:
+1. Define the storage location:
 
     ```sh
-    sudo docker stop openclaw
+    sudo docker exec openclaw node dist/index.js config set storage.locations.local-backups '{"provider":"filesystem","settings":{"path":"/backups"},"encryption":{"passphrase":{"source":"env","provider":"default","id":"OPENCLAW_STORAGE_PASSPHRASE"}}}' --strict-json
     ```
 
-- Use upstream `openclaw backup sqlite create` (upstream-derived, untested).
+2. Initialise the location:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js storage init local-backups
+    ```
+
+3. Test it:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js storage test local-backups
+    ```
+
+4. Create the first archive (verified automatically):
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js backup create --to local-backups --namespace openclaw --exclude-migration-backups
+    ```
+
+5. Enable the schedule:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js backup enable --to local-backups --namespace openclaw --every 24h --keep-daily 3
+    ```
+
+    `backup enable` has no `--exclude-migration-backups` option in v2026.12.2,
+    so scheduled archives include the migration originals. Only the manual
+    archive in step 4 omits them.
+
+To turn the schedule off:
+
+```sh
+sudo docker exec openclaw node dist/index.js backup disable --offsite
+```
+
+### Verify
+
+```sh
+sudo docker exec openclaw node dist/index.js backup list --from local-backups --namespace openclaw
+```
+
+```sh
+sudo docker exec openclaw node dist/index.js backup verify --from local-backups --namespace openclaw latest
+```
+
+```sh
+sudo docker exec openclaw node dist/index.js status
+```
+
+### Restore a verified archive to staging
+
+Restore never happens in place. The target must not exist or be empty, and it
+cannot be inside the live state dir. Restore into the bind-mounted staging
+path first:
+
+```sh
+sudo docker exec openclaw node dist/index.js backup restore --from local-backups --namespace openclaw latest --target /backups/restore-test
+```
+
+Inspect the result, then clean up:
+
+```sh
+sudo ls /mnt/vm-pool/apps/services/openclaw/backups/restore-test
+```
+
+```sh
+sudo rm -rf /mnt/vm-pool/apps/services/openclaw/backups/restore-test
+```
+
+To recover for real, restore into a fresh empty target, then do an offline
+operator step: stop the gateway, move the restored state into place (or point
+`OPENCLAW_STATE_DIR` at it), run `openclaw doctor`, and start the gateway.
+
+<!-- dprint-ignore -->
+!!! warning "A restore is time travel"
+    Messaging channel ratchet state may desync, and pending approvals and
+    delivery state roll back. Plugin `node_modules` are not archived, so run
+    `openclaw plugins update` or reinstall the plugins. `openclaw skills list`
+    rebuilds the plugin-skills index.
+
+<!-- dprint-ignore -->
+!!! note
+    `backup sqlite verify` and `backup sqlite restore` apply to standalone
+    SQLite snapshots only. They are not used here.
+
+### Retention and freshness checks
+
+| Check             | Where                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| Newest archive    | `backup list --from local-backups --namespace openclaw`                                |
+| Status            | `openclaw status` and the Control UI Backups section                                   |
+| Staleness warning | `openclaw doctor` warns when the newest success is older than three times the interval |
+
+`--keep-daily 3` keeps about 3 days of archives. Longer recovery points come
+from the ZFS snapshot, replication, and off-site layers described in
+[Backup](../BACKUP.md).
+
+### Sensitivity
+
+<!-- dprint-ignore -->
+!!! warning "Archives and snapshots contain credentials"
+    The archives are not plaintext SQLite, but they contain credentials,
+    including the Copilot token. The storage passphrase encrypts the archives.
+    The protected secret store inside `./data` is unencrypted at rest, so
+    `./data` and its ZFS snapshots, replicas, and off-site copies stay
+    sensitive. See [Backup](../BACKUP.md).
 
 ### Restore from a ZFS snapshot
+
+ZFS snapshots of `vm-pool/apps/services/openclaw` remain crash-consistent only,
+not application-consistent. SQLite recovers from its WAL after a crash.
 
 1. Stop the app.
 2. Roll back or clone the `vm-pool/apps/services/openclaw` snapshot.
