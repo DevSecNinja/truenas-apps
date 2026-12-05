@@ -13,9 +13,9 @@ Host Status is a read-only HTTP endpoint that reports the health of `svlazext`, 
 
 ## Compose File
 
-- [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/host-status/compose.yaml)
-- [CGI script](https://github.com/DevSecNinja/truenas-apps/blob/main/services/host-status/config/www/cgi-bin/status)
-- [Producer script](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/host-status-producer.sh)
+- `services/host-status/compose.yaml`
+- CGI script: `services/host-status/config/www/cgi-bin/status`
+- Producer script: `scripts/host-status-producer.sh`
 
 ## Access
 
