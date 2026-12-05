@@ -57,10 +57,11 @@ process.stdin.on("data", (d) => (s += d)).on("end", () => {
     dated++;
     if (!best || t > best.t) {
       const size = e.size ?? e.bytes ?? e.sizeBytes;
-      best = { t, name: String(e.name || e.id || e.key || e.path || "unknown").replace(/\s/g, "_"), size: size === undefined ? "unknown" : size };
+      best = { t, name: String(e.name || e.id || e.key || e.path || "unknown").replace(/\s/g, "_"), size: size === undefined ? null : size };
     }
   }
   if (list.length > 0 && dated === 0) { console.error("no timestamp field found in backup list entries"); process.exit(2); }
+  if (best && best.size === null) { console.error("backup list entry for the newest archive reports no size"); process.exit(2); }
   console.log([best ? Math.floor(best.t) : 0, list.length, best ? best.name : "none", best ? best.size : 0].join("\t"));
 });
 '
@@ -99,6 +100,9 @@ now=$(date +%s)
 age_seconds=$((now - newest_epoch))
 age_hours=$((age_seconds / 3600))
 
+if [ "${age_seconds}" -lt 0 ]; then
+    fail "newest archive ${newest_name} has a timestamp $(((-age_seconds) / 3600))h in the future"
+fi
 if [ "${age_seconds}" -gt $((MAX_AGE_HOURS * 3600)) ]; then
     fail "newest archive ${newest_name} is ${age_hours}h old (limit ${MAX_AGE_HOURS}h)"
 fi

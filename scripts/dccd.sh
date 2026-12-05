@@ -1011,7 +1011,7 @@ run_app_backup_checks() {
         if [ -n "${only_app}" ] && [ "${app_name}" != "${only_app}" ]; then
             continue
         fi
-        if [ -n "${EXCLUDE}" ] && [[ "${app_name}" == *"${EXCLUDE}"* ]]; then
+        if [ -n "${EXCLUDE}" ] && [[ "${app_dir%/}" == *"${EXCLUDE}"* ]]; then
             continue
         fi
         if [ "${#SERVER_APPS[@]}" -gt 0 ]; then

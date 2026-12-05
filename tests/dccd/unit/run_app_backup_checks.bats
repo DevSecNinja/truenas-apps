@@ -140,6 +140,15 @@ add_hook() {
   assert_output --partial "other: other-ok"
 }
 
+@test "run_app_backup_checks: exclusion matches the service directory path" {
+  EXCLUDE="services/widget"
+  add_hook widget 'exit 1'
+
+  run run_app_backup_checks
+
+  assert_success
+}
+
 @test "run_app_backup_checks: excluded apps are not checked" {
   EXCLUDE="widget"
   add_hook widget 'exit 1'

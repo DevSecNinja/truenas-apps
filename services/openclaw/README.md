@@ -623,7 +623,9 @@ encryption. `dccd.sh -B` checks this backup through the app's own
     `backup-check.sh` parses `backup list --json`, whose exact fields are
     inferred from the docs. After the first archive exists, run
     `sudo docker exec openclaw node dist/index.js backup list --from local-backups --namespace openclaw --json`
-    and then `dccd-app openclaw` with `-B`, and confirm the check passes.
+    and then run
+    `bash "${APPS_DIR}/scripts/dccd.sh" -d "${APPS_DIR}" -k "${APPS_DIR}/age.key" -x shared "${DCCD_MODE[@]}" -B -a openclaw`
+    and confirm the check passes (`dccd-app` does not forward `-B`).
 
 <!-- dprint-ignore -->
 !!! warning "Keep the passphrase and the marker file"

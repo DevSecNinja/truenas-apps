@@ -93,6 +93,24 @@ write_list() {
   assert_output --partial "zero.ocstor is empty"
 }
 
+@test "backup-check: archive without a readable size fails" {
+  write_list "[{\"name\":\"nosize.ocstor\",\"createdAt\":\"$(iso_hours_ago 1)\"}]"
+
+  run bash "${SCRIPT}"
+
+  assert_failure
+  assert_output --partial "reports no size"
+}
+
+@test "backup-check: archive timestamped in the future fails" {
+  write_list "[{\"name\":\"future.ocstor\",\"createdAt\":\"$(iso_hours_ago -24)\",\"size\":10}]"
+
+  run bash "${SCRIPT}"
+
+  assert_failure
+  assert_output --partial "in the future"
+}
+
 @test "backup-check: fewer than the retained dailies warns but passes" {
   write_list "{\"archives\":[{\"name\":\"first.ocstor\",\"timestamp\":$(($(date +%s) * 1000 - 3600000)),\"bytes\":10}]}"
 
