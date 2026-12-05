@@ -54,14 +54,15 @@ The operator has added this small record set to the gateway. Maintain the exact
 hostname each consumer uses, not just a friendly alias, through UniFi's persistent
 **DNS Records** UI. Never edit generated dnsmasq files.
 
-| Hostname role                   | Destination                                                           | Known consumer                                           |
-| ------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------- |
-| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                     |
-| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                               |
-| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                       |
-| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access |
+| Hostname role                   | Destination                                                           | Known consumer                                                                             |
+| ------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                                                       |
+| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                                                                 |
+| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                                                         |
+| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access                                   |
+| Pocket ID hostname              | `${IP_SVLNAS}`                                                        | traefik-forward-auth server-side OIDC token, JWKS and userinfo calls to `id.${DOMAINNAME}` |
 
-Keep the NAS, Gatus, and Home Assistant records in Unbound's tracked
+Keep the NAS, Gatus, Home Assistant, and Pocket ID records in Unbound's tracked
 `services/adguard/config/unbound/conf.d/a-records.conf` as well. Update the gateway
 and Unbound together whenever those names or destination addresses change; no
 automatic sync service has been implemented. JetKVM's management record can
@@ -69,7 +70,19 @@ remain gateway-owned. Keep explicit records during container outages rather than
 deleting them when an app stops: DNS availability does not imply service
 availability.
 
+The Pocket ID record must be created in the UniFi **DNS Records** UI as well as in
+Unbound. Containers on Docker's default DNS, such as traefik-forward-auth, do not
+query Unbound; they resolve through the host and gateway path, so an Unbound-only
+record is invisible to them.
+
 Important consumer limits:
+
+- traefik-forward-auth, and any container on Docker default DNS (no `dns:`
+    setting), resolves internal names only through the gateway records. The
+    symptom of a missing `id.${DOMAINNAME}` record is the Forward Auth callback
+    page showing "An internal error occurred" after a successful Pocket ID login.
+    See the
+    [Traefik Forward Auth troubleshooting](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#troubleshooting).
 
 - Homepage's browser links use client DNS, but `siteMonitor` lookups originate
     inside its container and need the gateway records on the host-derived path.
