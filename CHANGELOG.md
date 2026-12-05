@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0](https://github.com/DevSecNinja/truenas-apps/compare/v1.3.0...v1.4.0) (2026-12-05)
+
+
+### Features
+
+* **openclaw:** add encrypted native backup archives for SQLite state ([#1136](https://github.com/DevSecNinja/truenas-apps/issues/1136)) ([aee7537](https://github.com/DevSecNinja/truenas-apps/commit/aee75378dfa243374f9c4d7a69dd7c291715d7b6))
+* **openclaw:** add mobile endpoint for the iOS app ([#1130](https://github.com/DevSecNinja/truenas-apps/issues/1130)) ([9b0677a](https://github.com/DevSecNinja/truenas-apps/commit/9b0677abeb45245f0bfab7b07b2323f88933d330))
+* **openclaw:** finish setup with GitHub Copilot as default provider ([#1116](https://github.com/DevSecNinja/truenas-apps/issues/1116)) ([39da614](https://github.com/DevSecNinja/truenas-apps/commit/39da614d8d24a2709aee06fff35ad518a09f4af7))
+* **traefik-forward-auth:** offer Pocket ID as a login option alongside Entra ID ([#1129](https://github.com/DevSecNinja/truenas-apps/issues/1129)) ([0341e15](https://github.com/DevSecNinja/truenas-apps/commit/0341e15c581fc8f4c7ecf1c3367f1cdf2cc17ba1))
+
+
+### Bug Fixes
+
+* **openclaw:** let init traverse mode 0700 data and stop masking chown errors ([#1119](https://github.com/DevSecNinja/truenas-apps/issues/1119)) ([5a7585d](https://github.com/DevSecNinja/truenas-apps/commit/5a7585d3511d56f54e6bfafc7e0f88abe2d940e3))
+* **openclaw:** make /home/node traversable for UID 3127 ([#1123](https://github.com/DevSecNinja/truenas-apps/issues/1123)) ([ce3adc1](https://github.com/DevSecNinja/truenas-apps/commit/ce3adc17add5e4c23d6b98a04a43d05fa79061eb))
+* **renovate:** stop looking up the retired tiredofit/db-backup image ([#1113](https://github.com/DevSecNinja/truenas-apps/issues/1113)) ([1600568](https://github.com/DevSecNinja/truenas-apps/commit/1600568698a91ed6983f44c404e186e290111edf))
+
 ## [1.3.0](https://github.com/DevSecNinja/truenas-apps/compare/v1.2.0...v1.3.0) (2026-12-04)
 
 
