@@ -19,19 +19,36 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 ## Access
 
-| URL                              | Description                                             |
-| -------------------------------- | ------------------------------------------------------- |
-| `https://openclaw.${DOMAINNAME}` | Web UI / gateway (Traefik forward-auth + gateway token) |
+| URL                                     | Description                                                                                                                                       |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth + gateway token)                                                                                           |
+| `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` WireGuard and corporate subnets and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
 
 The Control UI uses the gateway token plus manual browser device pairing
-(`openclaw devices approve`). Trusted-proxy auth is not used.
+(`openclaw devices approve`). Trusted-proxy auth is not used. The iOS app uses a
+single-use setup-code bootstrap token (10 minute expiry) plus device pairing
+approval instead of the shared gateway token.
+
+<!-- dprint-ignore -->
+!!! warning "The mobile hostname skips Entra"
+    `openclaw-mobile.${DOMAINNAME}` uses `chain-no-auth-mobile@file`. The
+    hostname is restricted by the shared `mobile-ipallowlist` (the WireGuard
+    subnet `192.168.2.0/24` and the corporate network `192.168.10.0/24`) and by
+    Traefik rate limiting, but it does not require Entra sign-in. Any client in
+    those subnets can reach the gateway authentication surface without Entra.
+    The host resolves only through the internal Unbound record, and there is no
+    public DNS record.
+
+    Traefik preserves real client IPs on `svlnas`. This was verified: a request
+    from the phone appeared as `192.168.2.4` in the Traefik access log. Recheck
+    this if the network path or proxy setup changes.
 
 ## Architecture
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router, and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
@@ -189,23 +206,121 @@ origins and the proxy IP.
 
 3. Complete the onboarding in the Control UI.
 
-### 5. Optional: Azure OpenAI / Foundry
+### 5. Optional: iOS app
+
+The OpenClaw iOS app connects directly to the gateway over WebSocket (`wss`).
+It cannot complete the Entra forward-auth browser redirect, so it uses the
+separate `openclaw-mobile.${DOMAINNAME}` hostname. See [Access](#access) for the
+tradeoff.
+
+Prerequisites:
+
+- The phone is connected through WireGuard (subnet `192.168.2.0/24`) or is on
+    the corporate network (`192.168.10.0/24`), with AdGuard as its DNS server so `openclaw-mobile.${DOMAINNAME}` resolves. The
+    record is internal only.
+- The OpenClaw iOS app is installed from the App Store.
+
+1. Set the public origin and the device-pair URL. Substitute `<DOMAINNAME>` with
+    the real base domain, then restart and generate the setup code:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"gateway.publicOrigin","value":"https://openclaw-mobile.<DOMAINNAME>"},{"path":"plugins.entries.device-pair.config.publicUrl","value":"wss://openclaw-mobile.<DOMAINNAME>"}]'
+    sudo docker restart openclaw
+    sudo docker exec openclaw node dist/index.js qr --json
+    ```
+
+    Without these settings, `openclaw qr` fails with
+    "Gateway is only bound to loopback". The bind in the config is loopback. The
+    `--bind lan` flag is only on the command line, so the config does not
+    reflect it.
+2. In the `qr --json` output, check that:
+    - `urlSource` is `plugins.entries.device-pair.config.publicUrl`
+    - `gatewayUrl` is `wss://openclaw-mobile.<DOMAINNAME>`
+3. In the iOS app, open **Settings > Gateway** and either scan the QR code or
+    paste the setup code. For the ASCII QR code, run:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js qr
+    ```
+
+4. If the device is still pending, approve it:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js devices list
+    sudo docker exec openclaw node dist/index.js devices approve <requestId>
+    ```
+
+The setup code is single-use and expires after 10 minutes. Generate a new one
+if it expires. Because the connection uses `wss`, the app gets Full access
+rather than Limited access.
+
+<!-- dprint-ignore -->
+!!! note "Allowlist ranges and reuse"
+    `mobile-ipallowlist` in `services/traefik/config/rules/middlewares.yml` is
+    the single place to add more LAN or VPN subnets. It currently allows the
+    WireGuard subnet `192.168.2.0/24` and the corporate network
+    `192.168.10.0/24`. Other mobile endpoints that cannot
+    complete Entra forward-auth reuse it by setting their router middleware to
+    `chain-no-auth-mobile@file`. Traefik hot-reloads the rules through the file
+    provider, so editing them needs no Traefik redeploy. `dccd-app openclaw`
+    recreates the `openclaw` container to pick up the router label.
+
+<!-- dprint-ignore -->
+!!! warning "Confirm the config paths on first run"
+    The `gateway.publicOrigin` and `plugins.entries.device-pair.config.publicUrl`
+    paths were derived from the upstream source and documentation. They have
+    not been verified on `svlnas`. Confirm them with
+    `sudo docker exec openclaw node dist/index.js config get gateway` and
+    `sudo docker exec openclaw node dist/index.js config get plugins.entries.device-pair`.
+
+### 6. Optional: Azure OpenAI / Foundry
 
 Add a `models.providers.azure-openai` entry to `./data/openclaw.json` that
 references `${AZURE_OPENAI_API_KEY}` and `${AZURE_OPENAI_ENDPOINT}`, populate
 both variables in `secret.sops.env`, then redeploy. Follow the upstream custom
 provider schema for the remaining fields.
 
-### 6. Verify
+### 7. Verify
 
 - `sudo docker ps` shows `openclaw` as `healthy`
 - The Gatus and Homepage entries for OpenClaw appear
 - The Copilot login survives a restart: the `infer model run` request from
     step 2.4 returns a successful response
+- If the iOS app is set up, `qr --json` reports `gatewayUrl` as
+    `wss://openclaw-mobile.<DOMAINNAME>` (step 5.2) and the app shows the
+    gateway as connected
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
 
 ## Troubleshooting
+
+### `openclaw qr` fails with `Gateway is only bound to loopback`
+
+The gateway config bind is loopback, so `qr` has no public URL to embed. Set
+`gateway.publicOrigin` and `plugins.entries.device-pair.config.publicUrl` as
+described in [step 5](#5-optional-ios-app), restart the container, and run `qr`
+again.
+
+### The iOS app cannot connect to the gateway
+
+Check these causes in order:
+
+- The phone is not connected to WireGuard or on the corporate network. `svlnas`
+    is not reachable from the internet, and there is no public DNS record for the mobile hostname.
+- The phone does not use AdGuard as DNS, so `openclaw-mobile.${DOMAINNAME}`
+    does not resolve. Test it from the phone's network.
+- The app is configured with the Entra-protected `openclaw.${DOMAINNAME}`
+    hostname instead of `openclaw-mobile.${DOMAINNAME}`. Generate a fresh setup
+    code after fixing the config in [step 5](#5-optional-ios-app).
+- The client source IP is outside `mobile-ipallowlist` (403 from Traefik).
+    The client must be in `192.168.2.0/24` (WireGuard) or `192.168.10.0/24`
+    (corporate network). It is not if, for example, it is on mobile data or a
+    different LAN. Check the client IP
+    in the Traefik access log and add subnets in
+    `services/traefik/config/rules/middlewares.yml` if needed.
+- The setup code expired or was already used. Run `qr` again.
+- The device is still pending approval. Run `devices list` and
+    `devices approve <requestId>`.
 
 ### `EACCES` on `openclaw.json` or `chown: /data: Permission denied`
 
