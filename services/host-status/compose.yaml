@@ -1,0 +1,72 @@
+---
+# Read-only status endpoint for svlazext, polled by the svlnas Gatus (pull
+# model; nothing needs to reach the NAS). Deployed on svlazext only.
+#
+# A root cron job on the host runs scripts/host-status-producer.sh every minute
+# and writes ./data/status.json (container health, pending updates, reboot
+# state). This container only serves that file plus freshness info. See README.
+services:
+  host-status:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: host-status
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    user: "3134:3134" # svc-app-host-status
+    command:
+      - "httpd"
+      - "-f" # Foreground
+      - "-p"
+      - "8080"
+      - "-h"
+      - "/www"
+    deploy:
+      update_config:
+        order: start-first
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - host-status-frontend
+    mem_limit: ${MEM_LIMIT:-32m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - ./config/www:/www:ro
+      - ./data:/data:ro # Written by the host cron producer; world-readable
+    labels:
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=host-status-frontend"
+      ## HTTP Routers
+      - "traefik.http.routers.host-status-rtr.rule=Host(`status-ext.${DOMAINNAME}`) && (Method(`GET`) || Method(`HEAD`))"
+      - "traefik.http.routers.host-status-rtr.entrypoints=https"
+      ## Middlewares — only the home IP may read it; rate limit and headers via the chain
+      - "traefik.http.middlewares.host-status-allow.ipallowlist.sourcerange=${STATUS_ALLOWED_CIDR}"
+      - "traefik.http.routers.host-status-rtr.middlewares=host-status-allow,chain-no-auth@file"
+      ## HTTP Services
+      - "traefik.http.routers.host-status-rtr.service=host-status"
+      - "traefik.http.services.host-status.loadbalancer.server.port=8080"
+    healthcheck:
+      test:
+        - "CMD"
+        - "wget"
+        - "--spider"
+        - "-q"
+        - "http://127.0.0.1:8080/cgi-bin/status"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  host-status-frontend:
+    name: host-status-frontend
+    driver: bridge

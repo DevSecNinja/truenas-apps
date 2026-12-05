@@ -1394,6 +1394,26 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 | `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus` |
 | `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port      |
 
+### Host Status (svlazext, non-TrueNAS monitoring)
+
+`svlazext` is a plain Debian VM, so it has no TrueNAS alerting. The `host-status` app exposes its state through a pull model, with no Prometheus or Grafana involved:
+
+```mermaid
+flowchart LR
+    cron["Root cron on svlazext"] --> producer["host-status-producer.sh"]
+    producer --> file["./data/status.json"]
+    file --> cgi["host-status container"]
+    cgi --> traefik["Traefik on svlazext"]
+    traefik -->|"ipallowlist"| gatus["Gatus on svlnas"]
+```
+
+- **Producer**: a root cron job (`/etc/cron.d/host-status`) runs `scripts/host-status-producer.sh` every minute. It needs the Docker CLI and `apt-get`, which is why it runs on the host and not in the container.
+- **Container**: a hardened busybox `httpd` (UID `3134`, read-only root, all capabilities dropped, no Docker socket) serves the file through a CGI that adds `status`, `age_seconds`, and `timestamp`. There is no init container; `./data` is mounted read-only and the producer writes it world-readable.
+- **Access**: `status-ext.${DOMAINNAME}` on the svlazext Traefik, `GET` and `HEAD` only, restricted by an `ipallowlist` middleware using `STATUS_ALLOWED_CIDR` (the home IP as seen by svlazext). It uses `chain-no-auth@file` because Gatus cannot do forward-auth.
+- **Consumer**: the svlnas Gatus polls it with the `svlazext status - HTTP` and `svlazext updates - HTTP` endpoints.
+
+See [Host Status](services/host-status.md) for setup and the response fields.
+
 ## Docker Socket Proxy
 
 Services never mount `/var/run/docker.sock` directly. Instead, each gets its own [LinuxServer socket-proxy](https://github.com/linuxserver/docker-socket-proxy) instance with minimal permissions:
