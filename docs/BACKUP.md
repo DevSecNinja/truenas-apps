@@ -2013,6 +2013,7 @@ state beyond what is already covered above:
 - **Echo Server** — `tmpfs`-only; no bind-mounted writable volume.
 - **Excalidraw** — `tmpfs`-only (static nginx site); no bind-mounted writable volume.
 - **Homepage** — only mounts `./config:/app/config:ro` (read-only, git-tracked); no writable persistent volume of its own.
+- **Host Status** (svlazext only): `./data/status.json` is a regeneratable cache written every minute by the root cron job running `scripts/host-status-producer.sh`; the container mounts it read-only. Nothing to back up. After a rebuild, redeploy and reinstall `/etc/cron.d/host-status` (see [Host Status](services/host-status.md)).
 - **Karakeep browser services** (`karakeep-chrome`, `karakeep-browser-proxy`) — the same read-only shared launcher/policy and tmpfs-only scratch, with no persistent browser/proxy state. Karakeep's existing SQLite backup and asset coverage are unchanged.
 - **SQLite Web** — only mounts Home Assistant's database read-only (`../home-assistant/data/config:/data:ro`) as a browser UI; it has no writable state of its own, and the underlying database is already covered in [Covered Databases](#covered-databases).
 - **Traefik Forward Auth** — `./data/config.yaml` is fully regenerated from the git-tracked `./config` template and `secret.sops.env` by `traefik-forward-auth-init` on every deploy; no unique runtime state survives a redeploy that is not already in `./config` or the secrets file.
