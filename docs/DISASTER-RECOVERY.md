@@ -153,7 +153,7 @@ sops -d /mnt/vm-pool/apps/services/echo-server/secret.sops.env
 
 ## Step 5: Create Microsoft Entra ID App Registrations
 
-Traefik Forward Auth uses Microsoft Entra ID (Azure AD) for SSO. Each server gets its **own app registration** for credential isolation — a compromised secret on one server cannot be used to authenticate against another.
+Traefik Forward Auth uses Microsoft Entra ID (Azure AD) for SSO on both servers. On svlnas it also offers [Pocket ID](services/pocket-id.md#traefik-forward-auth-oidc-client) as a second login provider; svlazext stays Entra-only. Each server gets its **own app registration** for credential isolation, so a compromised secret on one server cannot be used to authenticate against another.
 
 Two registrations are needed:
 
@@ -218,6 +218,15 @@ Generate a unique `TRAEFIK_FORWARD_AUTH_SECRET` per server (used to sign session
 ```sh
 openssl rand -hex 32
 ```
+
+The svlnas file (`secret.sops.env`) also needs the Pocket ID OIDC client credentials, because the default config template includes the `pocketID` provider. Do not add them to `secret.svlazext.sops.env`.
+
+| Variable                  | Where to Find                                                                      |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| `POCKET_ID_CLIENT_ID`     | Pocket ID OIDC client `Traefik Forward Auth`                                       |
+| `POCKET_ID_CLIENT_SECRET` | Same client (confidential, PKCE enabled, Allowed User Groups limited to one group) |
+
+If either value is missing, `traefik-forward-auth-init` fails on an unresolved placeholder. See the [manual setup steps](services/traefik-forward-auth.md#pocket-id-manual-setup) for the callback URL and group restriction.
 
 Encrypt new per-server files (the `.sops.yaml` rules will scope the Age keys automatically):
 
@@ -395,6 +404,7 @@ Use this as a quick reference:
 - [ ] Clone the git repository via SSH (as `truenas_admin`)
 - [ ] Restore the Age private key
 - [ ] Create Entra ID app registrations (2 × traefik-forward-auth) and store credentials in SOPS
+- [ ] Add the Pocket ID OIDC client credentials for Traefik Forward Auth to the svlnas SOPS file
 - [ ] Add DNS records for auth subdomains (`auth`, `auth-ext`)
 - [ ] Decrypt secrets by running `dccd.sh`
 - [ ] Restore data from backups (if available)
