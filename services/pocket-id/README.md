@@ -457,7 +457,7 @@ svlazext stays Entra-only.
 | Setting             | Value                                                                                                                       |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Client name         | `Traefik Forward Auth`                                                                                                      |
-| Callback URL        | `https://auth.<DOMAINNAME>/portals/main/oauth2/callback` (exact)                                                            |
+| Callback URL        | `https://auth.<DOMAINNAME>/oauth2/callback` (exact, same form as the Entra ID app)                                          |
 | Client type         | Confidential, PKCE enabled                                                                                                  |
 | Allowed User Groups | One dedicated group, for example `forward-auth-users`                                                                       |
 | Credentials         | `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` in the Traefik Forward Auth `secret.sops.env`, not in this app's `.env` |

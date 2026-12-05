@@ -103,12 +103,12 @@ These steps are manual and have not been run on a host. Complete them before the
 1. In Pocket ID, create a user group for allowed users, for example `forward-auth-users`, and add only the users who may sign in through Forward Auth.
 2. In Pocket ID, create an OIDC client named `Traefik Forward Auth` with these settings:
 
-    | Setting             | Value                                                    |
-    | ------------------- | -------------------------------------------------------- |
-    | Callback URL        | `https://auth.<DOMAINNAME>/portals/main/oauth2/callback` |
-    | Client type         | Confidential (not public)                                |
-    | PKCE                | Enabled                                                  |
-    | Allowed User Groups | Only the group from step 1                               |
+    | Setting             | Value                                       |
+    | ------------------- | ------------------------------------------- |
+    | Callback URL        | `https://auth.<DOMAINNAME>/oauth2/callback` |
+    | Client type         | Confidential (not public)                   |
+    | PKCE                | Enabled                                     |
+    | Allowed User Groups | Only the group from step 1                  |
 
     Use the exact callback URL. Leaving Allowed User Groups empty lets every Pocket ID user sign in.
 3. Copy the client ID and client secret from the new client.
