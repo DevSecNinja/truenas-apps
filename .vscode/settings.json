@@ -24,6 +24,11 @@
       "**/Thumbs.db": true,
       "tests/libs": true
     },
+    "workbench.localHistory.exclude": {
+      "**/secret*.sops.env": true,
+      "**/Temp/**/secret*.sops.env": true,
+      "**/tmp/**/secret*.sops.env": true
+    },
     "search.exclude": {
       "**/.git": true,
       "**/.venv": true,
