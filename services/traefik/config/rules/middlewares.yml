@@ -18,18 +18,13 @@ http:
         sourceRange:
           - "172.30.100.8/29"
     # Restricts mobile app endpoints (routers that skip forward-auth because the
-    # native app cannot complete the browser redirect) to private and VPN
-    # source ranges. Keep the allowed ranges here so every mobile endpoint
-    # reuses one list; apply it through the chain-no-auth-mobile chain.
-    # Traefik must see the real client IP for this to restrict anything.
+    # native app cannot complete the browser redirect) to the WireGuard VPN
+    # subnet. This list is the single place to add more LAN or VPN subnets
+    # later; apply it through the chain-no-auth-mobile chain.
+    # Traefik sees the real client IP on svlnas (verified: 192.168.2.4).
     mobile-ipallowlist:
       ipAllowList:
         sourceRange:
-          - "10.0.0.0/8"
-          - "172.16.0.0/12"
-          - "192.168.0.0/16"
-          # WireGuard VPN subnet (to be confirmed). Already inside 192.168.0.0/16;
-          # listed explicitly so it stays covered if the RFC1918 ranges are narrowed.
           - "192.168.2.0/24"
     middlewares-rate-limit:
       rateLimit:
