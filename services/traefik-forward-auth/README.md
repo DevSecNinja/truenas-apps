@@ -1,6 +1,6 @@
 # Traefik Forward Auth
 
-Traefik Forward Auth provides single sign-on (SSO) authentication for Traefik-proxied services. On svlnas it offers two identity providers, Microsoft Entra ID (Azure AD) and [Pocket ID](pocket-id.md). On svlazext it offers Entra ID only.
+Traefik Forward Auth provides single sign-on (SSO) authentication for Traefik-proxied services. On svlnas it offers two identity providers, Microsoft Entra ID (Azure AD) and [Pocket ID](https://github.com/DevSecNinja/truenas-apps/blob/main/services/pocket-id/README.md). On svlazext it offers Entra ID only.
 
 ## Why
 
@@ -47,8 +47,11 @@ Access restriction for Pocket ID users is done only in Pocket ID. The OIDC clien
 <!-- dprint-ignore -->
 !!! warning "Pocket ID is a pilot"
     Pocket ID is not approved for production reliance (see the
-    [Pocket ID](pocket-id.md) page). It is now a login option for every
-    `chain-auth` app, not a hard dependency for Entra users. Passkeys and
+    [Pocket ID](https://github.com/DevSecNinja/truenas-apps/blob/main/services/pocket-id/README.md) page). It is now a login option for every
+    `chain-auth` app. The Pocket ID credentials are required to deploy, even
+    for Entra-only users, because the init container fails without them. Once
+    running, Entra sign-in does not depend on Pocket ID being reachable (startup
+    with Pocket ID down is unverified, see the checks below). Passkeys and
     recovery for Pocket ID stay independent of Traefik Forward Auth because
     `id.${DOMAINNAME}` uses `chain-no-auth@file`.
 
@@ -95,7 +98,7 @@ The Pocket ID variables belong only in `secret.sops.env`. Do not add them to `se
 
 ## Pocket ID Manual Setup
 
-These steps are manual and have not been run on a host. Complete them before the change is merged and deployed. Replace `<DOMAINNAME>` with the real base domain. Pocket ID itself must already be running and bootstrapped as described in the [Pocket ID runbook](pocket-id.md#controlled-post-merge-operator-handoff).
+These steps are manual and have not been run on a host. Complete them before the change is merged and deployed. Replace `<DOMAINNAME>` with the real base domain. Pocket ID itself must already be running and bootstrapped as described in the [Pocket ID runbook](https://github.com/DevSecNinja/truenas-apps/blob/main/services/pocket-id/README.md#controlled-post-merge-operator-handoff).
 
 1. In Pocket ID, create a user group for allowed users, for example `forward-auth-users`, and add only the users who may sign in through Forward Auth.
 2. In Pocket ID, create an OIDC client named `Traefik Forward Auth` with these settings:

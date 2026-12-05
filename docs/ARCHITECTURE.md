@@ -1121,7 +1121,8 @@ flowchart LR
 - **Pocket ID access:** restricted only in Pocket ID, by limiting the OIDC client
     to one allowed user group. No Forward Auth `?if=` condition is used.
 - **Pilot risk:** Pocket ID is not approved for production reliance. It is a
-    login option for these apps, not a hard dependency for Entra users.
+    login option for these apps. Its credentials are required to deploy, even for
+    Entra-only users, but Entra sign-in does not need Pocket ID to be reachable.
 - **Secrets:** `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` live in the
     svlnas `secret.sops.env` only. Missing values fail the init container.
 - **Setup:** see the [manual setup steps](services/traefik-forward-auth.md#pocket-id-manual-setup).

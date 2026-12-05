@@ -38,6 +38,13 @@ teardown() {
     [[ "${output}" == *'POCKET_ID_CLIENT_ID'* ]] || [[ "${output}" == *'POCKET_ID_CLIENT_SECRET'* ]]
 }
 
+@test "secret values with backslash, ampersand and pipe are substituted literally" {
+    export POCKET_ID_CLIENT_SECRET='a\b&c|d\1'
+    run sh "${TFA_DIR}/config/envsubst.sh"
+    [ "${status}" -eq 0 ]
+    grep -qF 'clientSecret: "a\b&c|d\1"' "${TFA_OUTPUT_DIR}/config.yaml"
+}
+
 @test "svlazext template is Entra-only and does not need Pocket ID secrets" {
     unset POCKET_ID_CLIENT_ID POCKET_ID_CLIENT_SECRET
     TFA_CONFIG_TEMPLATE=config.svlazext.yaml run sh "${TFA_DIR}/config/envsubst.sh"

@@ -25,7 +25,10 @@ grep -oE '\$\{[A-Z_][A-Z0-9_]*\}' "${template}" | sort -u | while read -r patter
     name="${pattern#\$\{}"
     name="${name%\}}"
     val=$(printenv "${name}" 2>/dev/null) || continue
-    sed -i "s|${pattern}|${val}|g" "${output}"
+    # Escape the characters that are special in a sed replacement (backslash, ampersand and the | delimiter)
+    # shellcheck disable=SC2312
+    esc=$(printf '%s' "${val}" | sed -e 's/[\\&|]/\\&/g')
+    sed -i "s|${pattern}|${esc}|g" "${output}"
 done
 
 # Verify no unresolved placeholders remain — catches missing secret.sops.env entries

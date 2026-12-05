@@ -448,10 +448,10 @@ Implementation history: [original guard](https://github.com/DevSecNinja/truenas-
 
 ## Traefik Forward Auth OIDC Client
 
-[Traefik Forward Auth](traefik-forward-auth.md) offers Pocket ID as a second
+[Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md) offers Pocket ID as a second
 provider next to Entra ID on svlnas. This adds an OIDC client to the pilot. Every app behind `chain-auth@file` or a `chain-auth-*` variant now shows
 a provider chooser, so Pocket ID becomes a login option for all of them. It is
-not a hard dependency for Entra users, and the pilot status above is unchanged.
+the Pocket ID client credentials are required to deploy Traefik Forward Auth on svlnas, even for Entra-only users, because its init container fails without them. Entra sign-in does not need Pocket ID to be reachable at login time, and the pilot status above is unchanged.
 svlazext stays Entra-only.
 
 | Setting             | Value                                                                                                                       |
@@ -470,7 +470,7 @@ login. No Traefik Forward Auth `?if=` condition is used.
 Pocket ID keeps `chain-no-auth@file`, so its own login and recovery do not
 depend on Forward Auth. The Traefik Forward Auth container must be able to reach
 `https://id.${DOMAINNAME}`; this is unverified and needs a post-deploy check.
-Follow the [manual setup and verification steps](traefik-forward-auth.md#pocket-id-manual-setup)
+Follow the [manual setup and verification steps](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#pocket-id-manual-setup)
 in the Traefik Forward Auth page.
 
 ## Optional Per-App Cutover and Rollback
