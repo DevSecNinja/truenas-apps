@@ -93,7 +93,7 @@ or Traefik Forward Auth credentials. See the [Pocket ID client pattern](pocket-i
 Also required before the first login:
 
 - In Pocket ID, open **Admin → Users → the user → Mark as verified**. Outline links an existing user by email only when `email_verified` is `true`; otherwise it shows `email address has not been verified`
-- In Outline, enable **Settings → Security → Require invite** so other Pocket ID users cannot self-create accounts
+- Access is restricted by the Pocket ID client group `outline-users`. Outline v1.11.0 only shows the **Require invites** setting on cloud-hosted workspaces, so it is not available here. After deploying, test denial with a Pocket ID user outside `outline-users`: Pocket ID must refuse the login
 - Confirm `outline` can reach `https://id.<DOMAINNAME>` from inside the container (Docker's default DNS, same caveat as Traefik Forward Auth)
 
 ### Account Linking

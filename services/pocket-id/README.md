@@ -524,7 +524,9 @@ Pocket ID UI. Credentials go only in the Outline `secret.sops.env`.
 - Outline links an existing user by email only when `email_verified` is `true`. In Pocket ID, open
     **Admin → Users → the user → Mark as verified**.
 - Create `outline-users` and add only the intended users before the first login.
-- Enable **Settings → Security → Require invite** in Outline so other Pocket ID users cannot self-create accounts.
+- Access is restricted by the Pocket ID client group `outline-users`. Outline v1.11.0 only shows the
+    **Require invites** setting on cloud-hosted workspaces, so it is not available on this deployment.
+    Test denial with a Pocket ID user outside `outline-users`: the login must be refused by Pocket ID.
 - If the Pocket ID email differs from the Outline email, Outline creates a duplicate user. Follow the
     [Outline runbook](outline.md#migration-runbook).
 
@@ -548,8 +550,12 @@ sole intended user, with these compensating controls:
 - The email verified flag is set by a Pocket ID administrator only (Outline requires it, Immich ignores it)
 - The Pocket ID and app emails are compared before the first login
 - A fresh pre-change database backup (`immich-db-backup`, `outline-db-backup`)
-- Reversible checkpoints: the Entra link and credentials stay in place, see the
-    [Immich rollback](immich.md#rollback-to-entra) and [Outline rollback](outline.md#rollback)
+- Reversible checkpoints, which differ per app:
+    - Outline keeps its Entra link and credentials, so rollback removes only the Pocket ID settings
+        ([Outline rollback](outline.md#rollback)).
+    - Immich clears the Entra `oauthId` before cutover. Rollback means unlinking Pocket ID, restoring the
+        Entra config and credentials, and letting the next Entra login re-link by email
+        ([Immich rollback](immich.md#rollback-to-entra)).
 - Authorization and denial testing with a user outside the app group
 
 Other integrations, including TREK, do not inherit this exception.

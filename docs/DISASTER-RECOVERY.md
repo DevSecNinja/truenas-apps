@@ -243,7 +243,7 @@ Create DNS A/CNAME records for each auth subdomain pointing to the correct serve
 
 ### Recreate App-Level Pocket ID Clients
 
-Immich and Outline also use their own Pocket ID clients, separate from the Traefik Forward Auth client. Pocket ID clients are created manually in its UI, so recreate them after a rebuild and store the credentials in each app's `secret.sops.env` (`IMMICH_POCKET_ID_CLIENT_ID` / `IMMICH_POCKET_ID_CLIENT_SECRET` and `OUTLINE_POCKET_ID_CLIENT_ID` / `OUTLINE_POCKET_ID_CLIENT_SECRET`). Immich fails closed at deploy if its two keys are missing. See [Immich](services/pocket-id.md#immich-oidc-client) and [Outline](services/pocket-id.md#outline-oidc-client). The Entra app registrations for those two apps remain the rollback path.
+Immich and Outline also use their own Pocket ID clients, separate from the Traefik Forward Auth client. Restore Pocket ID first (see [Step 6](#step-6-restore-data-optional) and [Backup Strategy](BACKUP.md)), because the restore replaces the clients and keeps their identity mappings. Keep the matching credentials in each app's `secret.sops.env` for the recovered clients (`IMMICH_POCKET_ID_CLIENT_ID` / `IMMICH_POCKET_ID_CLIENT_SECRET` and `OUTLINE_POCKET_ID_CLIENT_ID` / `OUTLINE_POCKET_ID_CLIENT_SECRET`). Recreate a client manually in the Pocket ID UI, and update the corresponding SOPS credentials, only if it is missing from the recovered state. Immich fails closed at deploy if its two keys are missing. See [Immich](services/pocket-id.md#immich-oidc-client) and [Outline](services/pocket-id.md#outline-oidc-client). The Entra app registrations for those two apps remain the rollback path.
 
 ---
 
