@@ -1,0 +1,43 @@
+#!/bin/sh
+# Read-only status endpoint for busybox httpd. Serves the snapshot written by
+# scripts/host-status-producer.sh and adds freshness information so the
+# monitor does not need time arithmetic. Contains no secrets.
+
+STATUS_FILE="${STATUS_FILE:-/data/status.json}"
+MAX_AGE="${MAX_AGE_SECONDS:-180}"
+
+case "${REQUEST_METHOD:-GET}" in
+GET | HEAD) ;;
+*)
+  printf 'Status: 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Type: text/plain\r\n\r\nmethod not allowed\n'
+  exit 0
+  ;;
+esac
+
+printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+
+now="$(date +%s)"
+if [ ! -s "${STATUS_FILE}" ]; then
+  printf '{"status":"unknown","age_seconds":-1,"timestamp":%s}\n' "${now}"
+  exit 0
+fi
+
+snapshot="$(cat "${STATUS_FILE}")"
+health="$(printf '%s' "${snapshot}" | sed -n 's/^{"health":"\([a-z]*\)".*/\1/p')"
+epoch="$(printf '%s' "${snapshot}" | sed -n 's/.*"epoch":\([0-9]*\).*/\1/p')"
+if [ -z "${epoch}" ]; then
+  printf '{"status":"unknown","age_seconds":-1,"timestamp":%s}\n' "${now}"
+  exit 0
+fi
+age=$((now - epoch))
+
+if [ "${age}" -gt "${MAX_AGE}" ]; then
+  status="stale"
+elif [ "${health}" = "ok" ]; then
+  status="ok"
+else
+  status="degraded"
+fi
+
+body="$(printf '%s' "${snapshot}" | sed 's/}$//')"
+printf '%s,"status":"%s","age_seconds":%s,"timestamp":%s}\n' "${body}" "${status}" "${age}" "${now}"
