@@ -279,6 +279,7 @@ AGE-SECRET-KEY-PQ-1TESTTEST"
     assert_failure
     assert_output --partial "could not decrypt"
     assert_output --partial "Recommended 1Password setup"
+    assert_output --partial "op run --env-file"
     assert_target_unchanged
 }
 
