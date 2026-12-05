@@ -91,27 +91,27 @@ This app does not use a TrueNAS dataset or a TrueNAS Custom App. It is deployed 
 2. Create `secret.sops.env` with `DOMAINNAME` and `STATUS_ALLOWED_CIDR`, encrypted for the `svlazext` age key.
 3. Deploy the stack on svlazext:
 
-   ```sh
-   bash /opt/apps/scripts/dccd.sh -d /opt/apps -S svlazext -k /opt/apps/age.key -x shared -f
-   ```
+    ```sh
+    bash /opt/apps/scripts/dccd.sh -d /opt/apps -S svlazext -k /opt/apps/age.key -x shared -f
+    ```
 
 4. Install the producer cron job as root on svlazext:
 
-   ```sh
-   sudo tee /etc/cron.d/host-status >/dev/null <<'EOF'
-   * * * * * root /opt/apps/scripts/host-status-producer.sh
-   EOF
-   sudo chmod 0644 /etc/cron.d/host-status
-   ```
+    ```sh
+    sudo tee /etc/cron.d/host-status >/dev/null <<'EOF'
+    * * * * * root /opt/apps/scripts/host-status-producer.sh
+    EOF
+    sudo chmod 0644 /etc/cron.d/host-status
+    ```
 
 5. Run the producer once and verify the output:
 
-   ```sh
-   sudo /opt/apps/scripts/host-status-producer.sh
-   curl -s https://status-ext.${DOMAINNAME}/cgi-bin/status
-   ```
+    ```sh
+    sudo /opt/apps/scripts/host-status-producer.sh
+    curl -s https://status-ext.${DOMAINNAME}/cgi-bin/status
+    ```
 
-   Run the `curl` from the allowlisted home network. Expect `"status":"ok"` and a small `age_seconds`.
+    Run the `curl` from the allowlisted home network. Expect `"status":"ok"` and a small `age_seconds`.
 
 Do not use `dccd-app` for this app. It is TrueNAS-specific and does not apply to svlazext.
 
