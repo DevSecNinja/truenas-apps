@@ -22,9 +22,14 @@ if [ ! -s "${STATUS_FILE}" ]; then
   exit 0
 fi
 
-mtime="$(stat -c %Y "${STATUS_FILE}")"
-age=$((now - mtime))
-health="$(sed -n 's/^{"health":"\([a-z]*\)".*/\1/p' "${STATUS_FILE}")"
+snapshot="$(cat "${STATUS_FILE}")"
+health="$(printf '%s' "${snapshot}" | sed -n 's/^{"health":"\([a-z]*\)".*/\1/p')"
+epoch="$(printf '%s' "${snapshot}" | sed -n 's/.*"epoch":\([0-9]*\).*/\1/p')"
+if [ -z "${epoch}" ]; then
+  printf '{"status":"unknown","age_seconds":-1,"timestamp":%s}\n' "${now}"
+  exit 0
+fi
+age=$((now - epoch))
 
 if [ "${age}" -gt "${MAX_AGE}" ]; then
   status="stale"
@@ -34,5 +39,5 @@ else
   status="degraded"
 fi
 
-body="$(sed 's/}$//' "${STATUS_FILE}")"
+body="$(printf '%s' "${snapshot}" | sed 's/}$//')"
 printf '%s,"status":"%s","age_seconds":%s,"timestamp":%s}\n' "${body}" "${status}" "${age}" "${now}"

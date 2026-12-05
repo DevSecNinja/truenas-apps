@@ -72,7 +72,7 @@ teardown() {
 
 @test "cgi: stale snapshot reports stale" {
   bash "${PRODUCER}"
-  touch -d '10 minutes ago' "${STATUS_FILE}"
+  sed -i 's/"epoch":[0-9]*/"epoch":1000/' "${STATUS_FILE}"
   REQUEST_METHOD=GET run sh "${CGI}"
   [[ "${output}" == *'"status":"stale"'* ]]
 }
@@ -86,4 +86,38 @@ teardown() {
   bash "${PRODUCER}"
   REQUEST_METHOD=POST run sh "${CGI}"
   [[ "${output}" == *'405 Method Not Allowed'* ]]
+}
+
+@test "producer: exited-0 container outside the one-shot list is a problem" {
+  export DOCKER_C='web2|exited|none|0'
+  run bash "${PRODUCER}"
+  [ "${status}" -eq 0 ]
+  run cat "${STATUS_FILE}"
+  [[ "${output}" == '{"health":"degraded"'* ]]
+  [[ "${output}" == *'"name":"web2"'* ]]
+}
+
+@test "producer: failed docker inspect degrades health" {
+  export DOCKER_C='FAIL'
+  sed -i 's|^c) echo.*|c) [ "${DOCKER_C}" = FAIL ] \&\& exit 1 ;;|' "${WORK}/bin/docker"
+  run bash "${PRODUCER}"
+  [ "${status}" -eq 0 ]
+  run cat "${STATUS_FILE}"
+  [[ "${output}" == '{"health":"degraded"'* ]]
+}
+
+@test "producer: apt-get failure publishes no snapshot" {
+  printf '#!/bin/sh\nexit 100\n' >"${WORK}/bin/apt-get"
+  run bash "${PRODUCER}"
+  [ "${status}" -ne 0 ]
+  [ ! -e "${STATUS_FILE}" ]
+}
+
+@test "producer: reports Debian APT stamp times" {
+  touch -d '@1700000000' "${APT_STAMP_DIR}/update-stamp"
+  touch -d '@1700000100' "${APT_STAMP_DIR}/upgrade-stamp"
+  run bash "${PRODUCER}"
+  run cat "${STATUS_FILE}"
+  [[ "${output}" == *'"apt_update_epoch":1700000000'* ]]
+  [[ "${output}" == *'"last_unattended_upgrade_epoch":1700000100'* ]]
 }
