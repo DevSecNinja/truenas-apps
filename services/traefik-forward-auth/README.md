@@ -134,7 +134,7 @@ These steps are manual and have not been run on a host. Complete them before the
 - Sign in with Entra ID. Access works as before.
 - Sign in with Pocket ID as a user in the allowed group. Access works.
 - Sign in with Pocket ID as a user outside the allowed group. Access is denied.
-- Open `https://auth.<DOMAINNAME>/portal/main/profile` after signing in to see the active session.
+- Open `https://auth.<DOMAINNAME>/portals/main/profile` after signing in to see the active session.
 - Existing Entra sessions still work without a new login.
 - The Gatus entry for Traefik Forward Auth stays green.
 - The `traefik-forward-auth` container can reach `https://id.${DOMAINNAME}`. This is unverified: check the container logs after the first deploy. Also confirm the container still starts when Pocket ID is unavailable, which has not been tested either.
