@@ -4,6 +4,20 @@ Services removed from this repository. The "Last Active Commit" column identifie
 the old configuration for inspection or selective restoration, not a reason to
 roll back the whole repository.
 
+<!-- dprint-ignore -->
+!!! tip "Host cleanup timing"
+    The [App Destroy Helper](INFRASTRUCTURE.md#app-destroy-helper) refuses apps
+    that are no longer in `truenas-apps.json` and needs `services/<app>/compose.yaml`
+    to classify database backups. Both disappear with the retirement PR, so
+    run the purge **before** that PR is merged and deployed: first
+    `destroy-app --dry-run --purge <app>`, then
+    `destroy-app --purge --accept-data-loss <app>`. This removes the leftover
+    dataset, TrueNAS Custom App, and `svc-app-<app>` account. If the PR is
+    already merged, clean up manually instead of weakening the helper's
+    unknown-app guard. Verify current backups first, because a purge also
+    destroys local `./backups`. The Arr stack below deliberately retains its
+    datasets and identities, so do not purge those apps.
+
 | Service       | Retired Date | Reason                                                   | Last Active Commit                                                                                       | Issue/PR                                                       |
 | ------------- | ------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | bazarr        | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |

@@ -30,6 +30,37 @@ Test DNSSEC chain:
 dig +dnssec internetsociety.org @<router IP>
 ```
 
+## Reset a Broken App to a Clean State
+
+Use this when an app (for example `openclaw`) is stuck in a bad state and you
+want a fresh instance without removing its dataset, Custom App, or service
+account. Run on `svlnas` as the deployment user (not root) with the aliases
+sourced. See the [App Destroy Helper](INFRASTRUCTURE.md#app-destroy-helper) for
+all options and guardrails.
+
+1. Review the plan. This is read-only and takes no lock:
+
+    ```sh
+    destroy-app --dry-run openclaw
+    ```
+
+2. Wipe the app. The helper asks for the app name, then confirms each item. It
+    stops the app, takes a kept safety snapshot, and wipes `./data`:
+
+    ```sh
+    destroy-app openclaw
+    ```
+
+3. Redeploy a fresh instance:
+
+    ```sh
+    dccd-app openclaw
+    ```
+
+`./config` is kept. Add `--include-backups` to also wipe local `./backups`.
+Remove the safety snapshot once the app is healthy; see
+[pre-destroy snapshots](BACKUP.md#pre-destroy-safety-snapshots).
+
 ## Permissions
 
 This section covers debugging file-permission errors on TrueNAS datasets. For the full permission model, see [INFRASTRUCTURE.md § UID/GID Allocation](INFRASTRUCTURE.md#uidgid-allocation) and [§ Media Access](INFRASTRUCTURE.md#media-access).
