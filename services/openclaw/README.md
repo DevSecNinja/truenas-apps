@@ -19,10 +19,10 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 ## Access
 
-| URL                                     | Description                                                                                                                        |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth + gateway token)                                                                            |
-| `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` WireGuard subnet and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
+| URL                                     | Description                                                                                                                                       |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth + gateway token)                                                                                           |
+| `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` WireGuard and corporate subnets and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
 
 The Control UI uses the gateway token plus manual browser device pairing
 (`openclaw devices approve`). Trusted-proxy auth is not used. The iOS app uses a
@@ -33,10 +33,11 @@ approval instead of the shared gateway token.
 !!! warning "The mobile hostname skips Entra"
     `openclaw-mobile.${DOMAINNAME}` uses `chain-no-auth-mobile@file`. The
     hostname is restricted by the shared `mobile-ipallowlist` (the WireGuard
-    subnet `192.168.2.0/24`) and by Traefik rate limiting, but it does not
-    require Entra sign-in. Any client in that subnet can reach the gateway
-    authentication surface without Entra. The host resolves only through the
-    internal Unbound record, and there is no public DNS record.
+    subnet `192.168.2.0/24` and the corporate network `192.168.10.0/24`) and by
+    Traefik rate limiting, but it does not require Entra sign-in. Any client in
+    those subnets can reach the gateway authentication surface without Entra.
+    The host resolves only through the internal Unbound record, and there is no
+    public DNS record.
 
     Traefik preserves real client IPs on `svlnas`. This was verified: a request
     from the phone appeared as `192.168.2.4` in the Traefik access log. Recheck
@@ -47,7 +48,7 @@ approval instead of the shared gateway token.
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router, and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard subnet, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router, and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
@@ -214,8 +215,8 @@ tradeoff.
 
 Prerequisites:
 
-- The phone is connected through WireGuard (subnet `192.168.2.0/24`), with
-    AdGuard as its DNS server so `openclaw-mobile.${DOMAINNAME}` resolves. The
+- The phone is connected through WireGuard (subnet `192.168.2.0/24`) or is on
+    the corporate network (`192.168.10.0/24`), with AdGuard as its DNS server so `openclaw-mobile.${DOMAINNAME}` resolves. The
     record is internal only.
 - The OpenClaw iOS app is installed from the App Store.
 
@@ -256,8 +257,9 @@ rather than Limited access.
 <!-- dprint-ignore -->
 !!! note "Allowlist ranges and reuse"
     `mobile-ipallowlist` in `services/traefik/config/rules/middlewares.yml` is
-    the single place to add more LAN or VPN subnets. It currently allows only
-    the WireGuard subnet `192.168.2.0/24`. Other mobile endpoints that cannot
+    the single place to add more LAN or VPN subnets. It currently allows the
+    WireGuard subnet `192.168.2.0/24` and the corporate network
+    `192.168.10.0/24`. Other mobile endpoints that cannot
     complete Entra forward-auth reuse it by setting their router middleware to
     `chain-no-auth-mobile@file`. Traefik hot-reloads the rules through the file
     provider, so editing them needs no Traefik redeploy. `dccd-app openclaw`
@@ -303,16 +305,17 @@ again.
 
 Check these causes in order:
 
-- The phone is not connected to WireGuard. `svlnas` is not reachable from the
-    internet, and there is no public DNS record for the mobile hostname.
+- The phone is not connected to WireGuard or on the corporate network. `svlnas`
+    is not reachable from the internet, and there is no public DNS record for the mobile hostname.
 - The phone does not use AdGuard as DNS, so `openclaw-mobile.${DOMAINNAME}`
     does not resolve. Test it from the phone's network.
 - The app is configured with the Entra-protected `openclaw.${DOMAINNAME}`
     hostname instead of `openclaw-mobile.${DOMAINNAME}`. Generate a fresh setup
     code after fixing the config in [step 5](#5-optional-ios-app).
 - The client source IP is outside `mobile-ipallowlist` (403 from Traefik).
-    The client must be in the WireGuard subnet `192.168.2.0/24`. It is not if,
-    for example, it is on mobile data or a different LAN. Check the client IP
+    The client must be in `192.168.2.0/24` (WireGuard) or `192.168.10.0/24`
+    (corporate network). It is not if, for example, it is on mobile data or a
+    different LAN. Check the client IP
     in the Traefik access log and add subnets in
     `services/traefik/config/rules/middlewares.yml` if needed.
 - The setup code expired or was already used. Run `qr` again.

@@ -19,13 +19,15 @@ http:
           - "172.30.100.8/29"
     # Restricts mobile app endpoints (routers that skip forward-auth because the
     # native app cannot complete the browser redirect) to the WireGuard VPN
-    # subnet. This list is the single place to add more LAN or VPN subnets
+    # and corporate subnets. This list is the single place to add more LAN or VPN subnets
     # later; apply it through the chain-no-auth-mobile chain.
     # Traefik sees the real client IP on svlnas (verified: 192.168.2.4).
     mobile-ipallowlist:
       ipAllowList:
         sourceRange:
           - "192.168.2.0/24"
+          # Corporate network
+          - "192.168.10.0/24"
     middlewares-rate-limit:
       rateLimit:
         average: 100
