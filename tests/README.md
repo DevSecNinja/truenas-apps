@@ -30,7 +30,7 @@ tests/
 │   └── integration/           # Real Age/SOPS integration tests (3 tests)
 └── truenas-destroy-app/
     ├── helpers/               # Shared fixtures and command mocks
-    └── integration/           # Mocked destroy-app guardrail, dry-run, wipe and purge tests (42 tests)
+    └── integration/           # Mocked destroy-app guardrail, dry-run, wipe and purge tests (47 tests)
 ```
 
 ## Setup
@@ -147,7 +147,7 @@ production key.
 
 ### Destroy-app tests (`tests/truenas-destroy-app/`)
 
-The `scripts/truenas-destroy-app.sh` suite contains 42 mock-based integration tests. It needs no
+The `scripts/truenas-destroy-app.sh` suite contains 47 mock-based integration tests. It needs no
 TrueNAS host, ZFS, or Docker: `docker`, `zfs`, `midclt`, `sudo`, and the related commands are
 replaced by PATH mocks. Run it with:
 

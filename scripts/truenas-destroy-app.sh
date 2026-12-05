@@ -24,7 +24,7 @@ DESTROY_WAIT_TIMEOUT="${DESTROY_WAIT_TIMEOUT:-900}"
 BACKUP_MAX_AGE_MINUTES=2880
 
 # Apps whose removal would break the whole environment.
-PROTECTED_APPS=(traefik adguard alloy gatus _bootstrap shared)
+PROTECTED_APPS=(traefik adguard alloy gatus pocket-id _bootstrap shared)
 
 DRY_RUN=0
 PURGE=0
@@ -143,6 +143,14 @@ check_protected() {
             fail "${APP} is an infrastructure app; destroying it needs --allow-protected"
         fi
     done
+    warn_pocket_id
+}
+
+# A fresh Pocket ID instance lets the first client that reaches /setup claim the
+# administrator, so scheduled deployments must stay paused until it is claimed.
+warn_pocket_id() {
+    [ "${APP}" = pocket-id ] || return 0
+    log_warn "Wiping Pocket ID reopens unauthenticated first-administrator setup on redeploy. Pause scheduled deployments (cron dccd) until you can claim the intended administrator at /setup immediately after redeploying."
 }
 
 load_app_config() {
@@ -390,6 +398,9 @@ build_plan() {
         if [ -n "${CHILDREN}${SNAPSHOTS}" ]; then
             detail="${detail}; also destroys children: $(join_lines "${CHILDREN}") snapshots: $(join_lines "${SNAPSHOTS}")"
         fi
+        if [ -n "${ADMIN_API_ID}${USER_API_ID}${GROUP_API_ID}" ]; then
+            detail="${detail}. Afterwards this helper cannot be rerun for ${APP}; if a later account step is declined or fails, remove the remaining admin membership, user and group manually"
+        fi
         add_item dataset "Destroy dataset ${DATASET}" "${detail}" \
             "zfs destroy ${recursive_flag}${DATASET}; then git checkout -- services/${APP}" \
             "containers custom_app" "${DATASET}"
@@ -398,11 +409,11 @@ build_plan() {
                 "auxiliary group membership" "midclt call user.update ${ADMIN_API_ID} {groups:...}" "dataset"
         fi
         if [ -n "${USER_API_ID}" ]; then
-            add_item account "Delete user ${ACCOUNT_NAME}" "UID ${ACCOUNT_ID}; ID stays reserved" \
+            add_item account "Delete user ${ACCOUNT_NAME}" "UID ${ACCOUNT_ID}; record it in the retained reservations (docs/INFRASTRUCTURE.md) and never reuse it" \
                 "midclt call user.delete ${USER_API_ID} {delete_group:false}" "dataset admin_membership" "${ACCOUNT_NAME}"
         fi
         if [ -n "${GROUP_API_ID}" ]; then
-            add_item group "Delete group ${ACCOUNT_NAME}" "GID ${ACCOUNT_ID}; ID stays reserved" \
+            add_item group "Delete group ${ACCOUNT_NAME}" "GID ${ACCOUNT_ID}; record it in the retained reservations (docs/INFRASTRUCTURE.md) and never reuse it" \
                 "midclt call group.delete ${GROUP_API_ID} {delete_users:false}" "dataset admin_membership account"
         fi
     fi
@@ -472,7 +483,8 @@ wait_for_backups() {
             fail "Unable to inspect container ${id}"
         [[ "${service}" == *-db-backup ]] || continue
         while :; do
-            state="$(host_query docker inspect --format '{{.State.Status}}' "${id}" 2>/dev/null || true)"
+            state="$(host_query docker inspect --format '{{.State.Status}}' "${id}")" ||
+                fail "Unable to read the state of backup ${service}; not removing the containers"
             [[ "${state}" == running || "${state}" == restarting ]] || break
             ((SECONDS < deadline)) || fail "Backup ${service} is still active; retry when it finishes"
             sleep 2
@@ -516,7 +528,11 @@ item_containers() {
         return 1
     }
     if [ -n "${networks}" ]; then
-        log_warn "A project network remains (for example while Traefik is still attached); dccd-all clears it"
+        if [ "${MODE}" = wipe ]; then
+            log_warn "A project network remains while Traefik still declares it external; keep it for the redeploy with dccd-app ${APP}"
+        else
+            log_warn "A project network remains while Traefik still declares it external; remove its Traefik attachment through the retirement process, then remove the network manually"
+        fi
     fi
 }
 
@@ -566,15 +582,22 @@ item_group() {
 }
 
 item_images() {
-    local image
+    local image users failed=0
     while IFS= read -r image; do
         [ -n "${image}" ] || continue
-        if [ -n "$(host_query docker ps -aq --filter "ancestor=${image}")" ]; then
+        users="$(host_query docker ps -aq --filter "ancestor=${image}")" || {
+            log_error "Unable to check which containers use ${image}"
+            failed=1
+            continue
+        }
+        if [ -n "${users}" ]; then
             log_info "Keeping ${image}; another container uses it"
         elif ! host_query docker rmi "${image}" >/dev/null; then
-            log_warn "Could not remove image ${image}"
+            log_error "Could not remove image ${image}"
+            failed=1
         fi
     done <<<"${IMAGES}"
+    return "${failed}"
 }
 
 run_plan() {
@@ -629,6 +652,7 @@ print_followups() {
     else
         log_hint "Re-onboarding needs truenas-prep-app.sh, a new Custom App and dccd-all (see docs/INFRASTRUCTURE.md)."
     fi
+    warn_pocket_id
 }
 
 main() {

@@ -38,6 +38,14 @@ teardown() {
   assert_equal "$(mutating_calls)" 0
 }
 
+@test "pocket-id is protected and warns about first-administrator setup" {
+  run_destroy pocket-id
+  assert_failure 1
+  assert_output --partial "needs --allow-protected"
+  run_destroy --allow-protected --dry-run pocket-id
+  assert_output --partial "first-administrator setup"
+}
+
 @test "refuses an invalid app name before touching the host" {
   run_destroy "../etc"
   assert_failure 1
@@ -311,6 +319,37 @@ teardown() {
   assert_file_exist "${APP_PATH}/data/file1"
 }
 
+@test "wipe: teardown that leaves containers behind is refused before any snapshot" {
+  touch "${MOCK_STATE}/dccd-keeps"
+  ANSWERS=$'openclaw\ny\ny\ny' run_destroy openclaw
+  assert_failure 1
+  assert_output --partial "Containers still exist"
+  assert_output --partial "Step containers failed"
+  run grep -c '^zfs snapshot' "${MOCK_LOG}/all.calls"
+  assert_output 0
+  assert_file_exist "${APP_PATH}/data/file1"
+}
+
+@test "wipe: a backup that stays running until the timeout aborts before removal" {
+  touch "${MOCK_STATE}/backup-running"
+  DESTROY_WAIT_TIMEOUT=1 ANSWERS=$'openclaw\ny\ny\ny' run_destroy openclaw
+  assert_failure 1
+  assert_output --partial "still active"
+  run grep -cE '^(dccd-remove|zfs snapshot)' "${MOCK_LOG}/all.calls"
+  assert_output 0
+  assert_file_exist "${APP_PATH}/data/file1"
+}
+
+@test "wipe: a failed backup status query aborts before removal" {
+  touch "${MOCK_STATE}/backup-running" "${MOCK_STATE}/backup-status-fails"
+  ANSWERS=$'openclaw\ny\ny\ny' run_destroy openclaw
+  assert_failure 1
+  assert_output --partial "Unable to read the state of backup"
+  run grep -cE '^(dccd-remove|zfs snapshot)' "${MOCK_LOG}/all.calls"
+  assert_output 0
+  assert_file_exist "${APP_PATH}/data/file1"
+}
+
 @test "wipe: closed input fails closed" {
   unset ANSWERS
   run_destroy openclaw
@@ -326,6 +365,14 @@ teardown() {
   assert_output --partial "another container uses it"
   run grep -c '^docker rmi' "${MOCK_LOG}/all.calls"
   assert_output 0
+}
+
+@test "wipe: a failed image removal fails the step and the run" {
+  touch "${MOCK_STATE}/rmi-fails"
+  ANSWERS=$'openclaw\ny\ny\ny\ny' run_destroy --remove-images openclaw
+  assert_failure 1
+  assert_output --partial "Could not remove image"
+  assert_output --partial "images               failed"
 }
 
 @test "wipe: --remove-images removes unshared images" {

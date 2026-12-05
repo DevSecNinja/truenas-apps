@@ -379,7 +379,9 @@ zfs list -t snapshot -o name,org.truenas-apps:destroy-app,org.truenas-apps:destr
 sudo zfs destroy <dataset>@pre-destroy-<timestamp>-<pid>
 ```
 
-## Use the exact snapshot name printed by the helper. A snapshot also holds the old decrypted `.env` files, so remove it once it is no longer needed.
+Use the exact snapshot name printed by the helper. A snapshot also holds the old decrypted `.env` files, so remove it once it is no longer needed.
+
+---
 
 ## Layer 2: Local Cross-Pool Replication
 

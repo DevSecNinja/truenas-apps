@@ -733,8 +733,20 @@ The `./data` directory and the dataset stay in place.
 - The app dataset also holds the tracked service files and the decrypted `.env`.
     After destroying it, the helper restores tracked files with
     `git checkout -- services/<app>`.
-- The `svc-app-<app>` user and group are deleted, but their IDs stay reserved
-    in `truenas-apps.json`; never reallocate them.
+- The dataset is destroyed before the account steps. The helper cannot be
+    rerun for the app afterwards (its mounted-dataset guard fails), so if the
+    admin membership, user, or group step is declined or fails, remove the
+    remaining admin aux-group membership, `svc-app-<app>` user, and group
+    manually in the TrueNAS UI.
+- The `svc-app-<app>` user and group are deleted. While the app is still in
+    `truenas-apps.json` its IDs are reserved there. A retirement PR removes that
+    entry, so it must first record the UID and GID in a retained-reservations
+    table (see [Retained Arr Account Reservations](#retained-arr-account-reservations))
+    and they must never be reused.
+- The Docker frontend network is not removed. In wipe mode it is kept for the
+    `dccd-app <app>` redeploy. In purge mode, remove the app's attachment from
+    Traefik through the retirement process, then remove the network manually.
+    Do not use `dccd-all` for this: it force-deploys every registered app.
 - Local `./backups` are lost with the dataset. Rely on replicated or off-site
     copies and confirm they are current first. For apps with a `*-db-backup`
     service, the helper requires a completed local dump under 48 hours old
@@ -743,8 +755,11 @@ The `./data` directory and the dataset stay in place.
 **Guardrails** (each refusal happens before any change):
 
 - Unknown app: not listed in `truenas-apps.json`.
-- Protected app (`traefik`, `adguard`, `alloy`, `gatus`, `_bootstrap`, `shared`),
-    unless `--allow-protected` is given.
+- Protected app (`traefik`, `adguard`, `alloy`, `gatus`, `pocket-id`, `_bootstrap`,
+    `shared`), unless `--allow-protected` is given. Wiping Pocket ID reopens the
+    unauthenticated first-administrator setup on the next deploy, so pause
+    scheduled deployments until the administrator is claimed (see the
+    [Pocket ID README](services/pocket-id.md)).
 - An app directory that is not its own mounted dataset, or a symlinked service
     directory.
 - A user or group whose UID/GID differs from `truenas-apps.json`.
@@ -1726,5 +1741,5 @@ Key mechanisms:
 
 - **`dccd-down <app>`** (or `dccd.sh -R <app>`): Server-aware teardown that applies compose overrides and uses the correct project name for each deployment mode.
 - **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup.
-- **`destroy-app`**: Run `destroy-app --dry-run --purge <app>`, then the real purge, **before** the retirement PR is merged and deployed. The [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`), but refuses apps missing from `truenas-apps.json` and needs `services/<app>/compose.yaml`, so it cannot run after the retirement merge. In that case, clean up manually.
+- **`destroy-app`**: Run `destroy-app --dry-run --purge <app>`, then the real purge, **before** the retirement PR is merged and deployed. The [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`), but refuses apps missing from `truenas-apps.json` and needs `services/<app>/compose.yaml`, so it cannot run after the retirement merge. In that case, clean up manually. Because the purge deletes the host user and group, the retirement PR must record the app's UID and GID in a retained-reservations table (see [Retained Arr Account Reservations](#retained-arr-account-reservations)) and never reuse them.
 - **Retired services log**: Add an entry to `docs/RETIRED-SERVICES.md` with the retirement date, reason, and the last active commit hash so the old configuration is easy to find.

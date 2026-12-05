@@ -58,7 +58,7 @@ run_dccd_remove() {
     if [[ -e "${MOCK_STATE}/dccd-fails" ]]; then
         return 1
     fi
-    rm -f "${MOCK_STATE}/containers.exist"
+    [[ -e "${MOCK_STATE}/dccd-keeps" ]] || rm -f "${MOCK_STATE}/containers.exist"
 }
 SEAMS
 }
@@ -143,6 +143,13 @@ printf 'docker %s\n' "$*" >>"${MOCK_LOG}/all.calls"
 exists=0
 [[ -e "${MOCK_STATE}/containers.exist" ]] && exists=1
 case "$*" in
+"ps -q --filter"*) [[ -e "${MOCK_STATE}/backup-running" ]] && printf 'bk1\n' ;;
+*"Config.Labels"*) printf 'openclaw-db-backup\n' ;;
+*"State.Status"*)
+    [[ -e "${MOCK_STATE}/backup-status-fails" ]] && exit 1
+    printf 'running\n'
+    ;;
+"rmi "*) [[ -e "${MOCK_STATE}/rmi-fails" ]] && exit 1 ;;
 *"--format {{.Names}}"*) [[ "${exists}" -eq 1 ]] && printf 'openclaw\n' ;;
 "network ls --filter"*"--format {{.Name}}"*) [[ "${exists}" -eq 1 ]] && printf 'ix-openclaw_default\n' ;;
 *"--format {{.Image}}"*) [[ "${exists}" -eq 1 ]] && printf 'docker.io/example/openclaw@sha256:abc\n' ;;
