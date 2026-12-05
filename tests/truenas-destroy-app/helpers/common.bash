@@ -24,6 +24,7 @@ destroy_common_setup() {
   : >"${TEST_REPO_ROOT}/services/${TEST_APP}/data/sub/file2"
   : >"${TEST_REPO_ROOT}/services/${TEST_APP}/config/keep.yml"
   : >"${TEST_REPO_ROOT}/services/${TEST_APP}/backups/db-backup/dump.sql.zst"
+  printf 'services:\n  openclaw:\n    image: x\n' >"${TEST_REPO_ROOT}/services/${TEST_APP}/compose.yaml"
   : >"${MOCK_LOG}/all.calls"
 
   # Default host state: running app, Custom App, user and group.
@@ -36,32 +37,30 @@ destroy_common_setup() {
   export MOCK_BIN MOCK_LOG MOCK_STATE TEST_REPO_ROOT
   export PATH="${MOCK_BIN}:${PATH}"
   export LOG_COLOR=never LOG_JOURNAL=never LOG_TIMESTAMP="2026-09-07 07:28:02"
-
-  # shellcheck source=../../../scripts/truenas-destroy-app.sh disable=SC1091
-  source "${TEST_PROJECT_ROOT}/scripts/truenas-destroy-app.sh"
-  set +euo pipefail
-
-  # Override the sourced script's settings and host-dependent seams.
-  # shellcheck disable=SC2034
-  BASE_DIR="${TEST_REPO_ROOT}"
-  # shellcheck disable=SC2034
-  SUDO=""
   export DESTROY_WAIT_TIMEOUT=5
+  DESTROY_SCRIPT="${TEST_PROJECT_ROOT}/scripts/truenas-destroy-app.sh"
+  DESTROY_SEAMS="${TEST_TMPDIR}/seams.bash"
+  create_destroy_seams
+}
 
-  # shellcheck disable=SC2329
-  check_user() { :; }
-  # shellcheck disable=SC2329
-  dccd_acquire_lock() { :; }
-  # shellcheck disable=SC2329
-  is_interactive() { [[ ! -e "${MOCK_STATE}/non-interactive" ]]; }
-  # shellcheck disable=SC2329
-  run_dccd_remove() {
+# Host-dependent seams, sourced after the script inside each fresh strict-mode
+# shell so errexit and pipefail behave exactly as in production.
+create_destroy_seams() {
+  cat >"${DESTROY_SEAMS}" <<'SEAMS'
+BASE_DIR="${TEST_REPO_ROOT}"
+SUDO=""
+
+check_user() { :; }
+dccd_acquire_lock() { printf 'lock\n' >>"${MOCK_LOG}/all.calls"; }
+is_interactive() { [[ ! -e "${MOCK_STATE}/non-interactive" ]]; }
+run_dccd_remove() {
     printf 'dccd-remove %s\n' "${APP}" >>"${MOCK_LOG}/all.calls"
     if [[ -e "${MOCK_STATE}/dccd-fails" ]]; then
-      return 1
+        return 1
     fi
     rm -f "${MOCK_STATE}/containers.exist"
-  }
+}
+SEAMS
 }
 
 destroy_common_teardown() {
@@ -76,9 +75,13 @@ create_destroy_mocks() {
 printf 'zfs %s\n' "$*" >>"${MOCK_LOG}/all.calls"
 app_dir="${TEST_REPO_ROOT}/services/openclaw"
 case "$*" in
+list*)
+    [[ -e "${MOCK_STATE}/list-fails" ]] && exit 1
+    ;;&
 "list -H -o name,mountpoint,mounted")
     printf 'tank/services\t%s\tyes\n' "${TEST_REPO_ROOT}/services"
     [[ -e "${MOCK_STATE}/no-dataset" ]] || printf 'tank/services/openclaw\t%s\tyes\n' "${app_dir}"
+    [[ -e "${MOCK_STATE}/foreign-mount" ]] && printf 'tank/other\t%s\tyes\n' "${app_dir}/data"
     ;;
 "list -H -o used tank/services/openclaw") printf '1.2G\n' ;;
 "list -H -o name -r tank/services/openclaw")
@@ -113,7 +116,12 @@ case "$*" in
     [[ -e "${MOCK_STATE}/user.exist" ]] && printf '[{"id":55,"uid":3127,"groups":[]}]\n' || printf '[]\n'
     ;;
 "call user.query"*truenas_admin*)
-    printf '[{"id":1,"groups":[7,41]}]\n'
+    # A group added after the inspection must survive the membership update.
+    if [[ "$(grep -c 'user.query.*truenas_admin' "${MOCK_LOG}/all.calls")" -ge 2 && -e "${MOCK_STATE}/admin-changed" ]]; then
+        printf '[{"id":1,"groups":[7,41,99]}]\n'
+    else
+        printf '[{"id":1,"groups":[7,41]}]\n'
+    fi
     ;;
 "call group.query"*)
     [[ -e "${MOCK_STATE}/group.exist" ]] && printf '[{"id":41,"gid":3127}]\n' || printf '[]\n'
@@ -139,7 +147,10 @@ case "$*" in
 "network ls --filter"*"--format {{.Name}}"*) [[ "${exists}" -eq 1 ]] && printf 'ix-openclaw_default\n' ;;
 *"--format {{.Image}}"*) [[ "${exists}" -eq 1 ]] && printf 'docker.io/example/openclaw@sha256:abc\n' ;;
 "ps -aq --filter ancestor="*) [[ -e "${MOCK_STATE}/image-shared" ]] && printf 'other\n' ;;
-"ps -aq"*) [[ "${exists}" -eq 1 ]] && printf 'abc\n' ;;
+"ps -aq"*)
+    [[ -e "${MOCK_STATE}/ps-fails" ]] && exit 1
+    [[ "${exists}" -eq 1 ]] && printf 'abc\n'
+    ;;
 esac
 exit 0
 MOCK
@@ -154,13 +165,20 @@ MOCK
 
 # Count of mutating host calls recorded, for "nothing changed" assertions.
 mutating_calls() {
-  grep -cE '^(dccd-remove|zfs (snapshot|destroy)|midclt call (-job|user.update|user.delete|group.delete)|git |docker rmi)' \
+  grep -cE '^(dccd-remove|zfs (snapshot|destroy)|midclt call (-job app\.delete|user\.(update|delete)|group\.delete)|git |docker rmi)' \
     "${MOCK_LOG}/all.calls" || true
 }
 
-# Run main with ANSWERS (newline-separated) on stdin.
+# Run main with ANSWERS (newline-separated) on stdin, in a fresh strict-mode
+# shell (the script sets errexit and pipefail itself).
 run_destroy() {
-  run main "$@" <<<"${ANSWERS:-}"
+  if [[ -z "${ANSWERS+x}" ]]; then
+    run bash -c 'source "$1" && source "$2" && shift 2 && main "$@"' \
+      destroy-test "${DESTROY_SCRIPT}" "${DESTROY_SEAMS}" "$@" </dev/null
+    return
+  fi
+  run bash -c 'source "$1" && source "$2" && shift 2 && main "$@"' \
+    destroy-test "${DESTROY_SCRIPT}" "${DESTROY_SEAMS}" "$@" <<<"${ANSWERS}"
 }
 
 # Line number of the first call matching a pattern in the call log.

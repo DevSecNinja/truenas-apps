@@ -176,23 +176,30 @@ host_query() {
 }
 
 inspect_containers() {
-    local filter="label=com.docker.compose.project=${PROJECT}"
-    CONTAINERS="$(host_query docker ps -a --filter "${filter}" --format '{{.Names}}' | sort)"
-    NETWORKS="$(host_query docker network ls --filter "${filter}" --format '{{.Name}}' | sort)"
+    local filter="label=com.docker.compose.project=${PROJECT}" listing
+    listing="$(host_query docker ps -a --filter "${filter}" --format '{{.Names}}')" ||
+        fail "Unable to list containers for ${PROJECT}"
+    CONTAINERS="$(sort <<<"${listing}")"
+    listing="$(host_query docker network ls --filter "${filter}" --format '{{.Name}}')" ||
+        fail "Unable to list networks for ${PROJECT}"
+    NETWORKS="$(sort <<<"${listing}")"
     IMAGES=""
     if [ "${REMOVE_IMAGES}" -eq 1 ]; then
-        IMAGES="$(host_query docker ps -a --filter "${filter}" --format '{{.Image}}' | sort -u)"
+        listing="$(host_query docker ps -a --filter "${filter}" --format '{{.Image}}')" ||
+            fail "Unable to list images for ${PROJECT}"
+        IMAGES="$(sort -u <<<"${listing}")"
     fi
 }
 
 inspect_dataset() {
-    local datasets name mountpoint mounted
+    local datasets name mountpoint mounted listing
 
     [ -d "${APP_DIR}" ] || fail "Service directory not found: ${APP_DIR}"
     [ ! -L "${APP_DIR}" ] && [ "$(readlink -f "${APP_DIR}")" = "${APP_DIR}" ] ||
         fail "The service directory must not be a symlink: ${APP_DIR}"
 
-    datasets="$(host_query zfs list -H -o name,mountpoint,mounted)"
+    datasets="$(host_query zfs list -H -o name,mountpoint,mounted)" ||
+        fail "Unable to list ZFS datasets"
     DATASET=""
     while IFS=$'\t' read -r name mountpoint mounted; do
         if [ "${mountpoint}" = "${APP_DIR}" ] && [ "${mounted}" = yes ]; then
@@ -203,23 +210,54 @@ inspect_dataset() {
     [ -n "${DATASET}" ] ||
         fail "No dedicated ZFS dataset is mounted at ${APP_DIR}; refusing to touch a shared parent"
 
-    DATASET_USED="$(host_query zfs list -H -o used "${DATASET}")"
-    CHILDREN="$(host_query zfs list -H -o name -r "${DATASET}" | grep -vxF "${DATASET}" || true)"
-    SNAPSHOTS="$(host_query zfs list -H -t snapshot -o name -r "${DATASET}" || true)"
+    # A foreign dataset mounted below the app (for example at ./data) would be
+    # wiped without being covered by this app's snapshot.
+    while IFS=$'\t' read -r name mountpoint mounted; do
+        if [ "${mounted}" = yes ] && [[ "${mountpoint}" == "${APP_DIR}/"* ]] &&
+            [[ "${name}" != "${DATASET}/"* ]]; then
+            fail "Nested mount ${mountpoint} (${name}) is not a child of ${DATASET}; refusing"
+        fi
+    done <<<"${datasets}"
+
+    DATASET_USED="$(host_query zfs list -H -o used "${DATASET}")" ||
+        fail "Unable to read the size of ${DATASET}"
+    listing="$(host_query zfs list -H -o name -r "${DATASET}")" ||
+        fail "Unable to list child datasets of ${DATASET}"
+    CHILDREN="$(grep -vxF "${DATASET}" <<<"${listing}" || true)"
+    SNAPSHOTS="$(host_query zfs list -H -t snapshot -o name -r "${DATASET}")" ||
+        fail "Unable to list snapshots of ${DATASET}"
 }
 
 count_entries() {
     local directory="$1"
-    if [ -d "${directory}" ] && [ ! -L "${directory}" ]; then
+    if [ -d "${directory}" ]; then
         host_query find "${directory}" -mindepth 1 -xdev | wc -l | tr -d ' '
     else
         printf '0'
     fi
 }
 
+# Refuse state directories that are symlinks or live on another filesystem.
+check_state_directory() {
+    local directory="$1"
+    if [ -L "${directory}" ]; then
+        fail "${directory} is a symlink; refusing to treat it as app state"
+    fi
+    if [ -d "${directory}" ] &&
+        [ "$(stat -c %d "${directory}")" != "$(stat -c %d "${APP_DIR}")" ]; then
+        fail "${directory} is on a different filesystem than ${APP_DIR}; refusing"
+    fi
+}
+
 inspect_state() {
     DATA_DIR="${APP_DIR}/data"
     BACKUPS_DIR="${APP_DIR}/backups"
+    if [ "${MODE}" = wipe ]; then
+        check_state_directory "${DATA_DIR}"
+        if [ "${INCLUDE_BACKUPS}" -eq 1 ]; then
+            check_state_directory "${BACKUPS_DIR}"
+        fi
+    fi
     DATA_COUNT="$(count_entries "${DATA_DIR}")"
     BACKUPS_COUNT="$(count_entries "${BACKUPS_DIR}")"
 }
@@ -250,21 +288,35 @@ inspect_accounts() {
     fi
 
     ADMIN_API_ID=""
-    ADMIN_GROUPS_JSON="[]"
     if [ "${ADMIN_GROUP_MEMBER}" = true ] && [ -n "${GROUP_API_ID}" ]; then
         admin_json="$(host_query midclt call user.query "[[\"username\",\"=\",\"${ADMIN_USER}\"],[\"local\",\"=\",true]]")"
         if jq -e --argjson gid "${GROUP_API_ID}" 'length > 0 and (.[0].groups | index($gid) != null)' \
             <<<"${admin_json}" >/dev/null; then
             ADMIN_API_ID="$(jq -r '.[0].id' <<<"${admin_json}")"
-            ADMIN_GROUPS_JSON="$(jq -c '.[0].groups' <<<"${admin_json}")"
         fi
     fi
 }
 
 backup_is_fresh() {
-    local found
-    found="$(host_query find "${APP_DIR}/backups/db-backup" -type f -mmin "-${BACKUP_MAX_AGE_MINUTES}" -print -quit 2>/dev/null || true)"
-    [ -n "${found}" ]
+    local file
+    # A completed dump is a non-empty, recent artifact with a non-empty SHA1
+    # sidecar (DEFAULT_CHECKSUM=SHA1); empty or partial output does not count.
+    while IFS= read -r -d '' file; do
+        case "${file}" in *.sha1 | *.log | *.tmp | *.part) continue ;; *) ;; esac
+        if host_query test -s "${file}.sha1"; then
+            return 0
+        fi
+    done < <(host_query find "${APP_DIR}/backups/db-backup" -type f -size +0 -mmin "-${BACKUP_MAX_AGE_MINUTES}" -print0 2>/dev/null)
+    return 1
+}
+
+check_backup_freshness() {
+    [ "${SKIP_BACKUP_CHECK}" -ne 1 ] || return 0
+    [ -f "${APP_DIR}/compose.yaml" ] ||
+        fail "${APP_DIR}/compose.yaml is missing, so database backups cannot be classified; verify a fresh backup and add --skip-backup-check"
+    if grep -q -- '-db-backup' "${APP_DIR}/compose.yaml" && ! backup_is_fresh; then
+        fail "No completed db-backup dump (non-empty, with a SHA1 sidecar) newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
+    fi
 }
 
 enforce_guardrails() {
@@ -276,10 +328,7 @@ enforce_guardrails() {
                 fail "Refusing to destroy them; add --recursive after reviewing the list"
             fi
         fi
-        if [ "${SKIP_BACKUP_CHECK}" -ne 1 ] && [ -f "${APP_DIR}/compose.yaml" ] &&
-            grep -q -- '-db-backup' "${APP_DIR}/compose.yaml" && ! backup_is_fresh; then
-            fail "No db-backup file newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
-        fi
+        check_backup_freshness
     elif [ -n "${CHILDREN}" ]; then
         log_error "${DATASET} has child datasets, so a wipe cannot be scoped safely:"
         printf '%s\n' "${CHILDREN}" >&2
@@ -321,12 +370,12 @@ build_plan() {
         if [ "${DATA_COUNT}" -gt 0 ]; then
             add_item data "Wipe ${DATA_DIR} contents" \
                 "${DATA_COUNT} entries; the directory, ./config and the dataset are kept" \
-                "find ${DATA_DIR} -mindepth 1 -xdev -delete" "containers"
+                "find ${DATA_DIR} -mindepth 1 -xdev -delete" "containers snapshot"
         fi
         if [ "${INCLUDE_BACKUPS}" -eq 1 ] && [ "${BACKUPS_COUNT}" -gt 0 ]; then
             add_item backups "Wipe ${BACKUPS_DIR} contents" \
                 "${BACKUPS_COUNT} entries, including local db-backup dumps" \
-                "find ${BACKUPS_DIR} -mindepth 1 -xdev -delete" "containers"
+                "find ${BACKUPS_DIR} -mindepth 1 -xdev -delete" "containers snapshot"
         fi
     else
         if [ "${RECURSIVE}" -eq 1 ]; then
@@ -354,7 +403,7 @@ build_plan() {
         fi
         if [ -n "${GROUP_API_ID}" ]; then
             add_item group "Delete group ${ACCOUNT_NAME}" "GID ${ACCOUNT_ID}; ID stays reserved" \
-                "midclt call group.delete ${GROUP_API_ID} {delete_users:false}" "account"
+                "midclt call group.delete ${GROUP_API_ID} {delete_users:false}" "dataset admin_membership account"
         fi
     fi
 
@@ -416,9 +465,11 @@ run_dccd_remove() {
 
 wait_for_backups() {
     local deadline=$((SECONDS + DESTROY_WAIT_TIMEOUT)) ids id service state
-    ids="$(host_query docker ps -q --filter "label=com.docker.compose.project=${PROJECT}")"
+    ids="$(host_query docker ps -q --filter "label=com.docker.compose.project=${PROJECT}")" ||
+        fail "Unable to list running containers for ${PROJECT}"
     for id in ${ids}; do
-        service="$(host_query docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "${id}")"
+        service="$(host_query docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "${id}")" ||
+            fail "Unable to inspect container ${id}"
         [[ "${service}" == *-db-backup ]] || continue
         while :; do
             state="$(host_query docker inspect --format '{{.State.Status}}' "${id}" 2>/dev/null || true)"
@@ -431,7 +482,8 @@ wait_for_backups() {
 
 safe_directory() {
     [ -d "$1" ] && [ ! -L "$1" ] && [ "$(readlink -f "$1")" = "$1" ] &&
-        [[ "$1" == "${APP_DIR}/"* ]]
+        [[ "$1" == "${APP_DIR}/"* ]] &&
+        [ "$(stat -c %d "$1")" = "$(stat -c %d "${APP_DIR}")" ]
 }
 
 wipe_directory() {
@@ -442,14 +494,28 @@ wipe_directory() {
     host_query find "$1" -mindepth 1 -xdev -delete
 }
 
+# Handlers run inside an `if`, where errexit is off: every command that can
+# fail must return explicitly so a failure is never masked by a later success.
 item_containers() {
+    local remaining networks
     wait_for_backups
-    run_dccd_remove
-    [ -z "$(host_query docker ps -aq --filter "label=com.docker.compose.project=${PROJECT}")" ] || {
+    run_dccd_remove || {
+        log_error "Container removal failed"
+        return 1
+    }
+    remaining="$(host_query docker ps -aq --filter "label=com.docker.compose.project=${PROJECT}")" || {
+        log_error "Unable to verify that the containers of ${PROJECT} are gone"
+        return 1
+    }
+    [ -z "${remaining}" ] || {
         log_error "Containers still exist for ${PROJECT}"
         return 1
     }
-    if [ -n "$(host_query docker network ls -q --filter "label=com.docker.compose.project=${PROJECT}")" ]; then
+    networks="$(host_query docker network ls -q --filter "label=com.docker.compose.project=${PROJECT}")" || {
+        log_error "Unable to verify that the networks of ${PROJECT} are gone"
+        return 1
+    }
+    if [ -n "${networks}" ]; then
         log_warn "A project network remains (for example while Traefik is still attached); dccd-all clears it"
     fi
 }
@@ -457,7 +523,10 @@ item_containers() {
 item_snapshot() {
     host_query zfs snapshot \
         -o "org.truenas-apps:destroy-app=${APP}" \
-        -o "org.truenas-apps:destroy-mode=${MODE}" "${SNAPSHOT}"
+        -o "org.truenas-apps:destroy-mode=${MODE}" "${SNAPSHOT}" || {
+        log_error "Snapshot ${SNAPSHOT} failed; nothing was wiped"
+        return 1
+    }
     log_hint "Snapshot kept. Remove it later with: sudo zfs destroy ${SNAPSHOT}"
 }
 
@@ -470,9 +539,9 @@ item_custom_app() {
 
 item_dataset() {
     if [ "${RECURSIVE}" -eq 1 ]; then
-        host_query zfs destroy -r "${DATASET}"
+        host_query zfs destroy -r "${DATASET}" || return 1
     else
-        host_query zfs destroy "${DATASET}"
+        host_query zfs destroy "${DATASET}" || return 1
     fi
     # The tracked service files lived in the dataset; recreate them from Git.
     if ! git -C "${BASE_DIR}" checkout -- "services/${APP}"; then
@@ -481,8 +550,10 @@ item_dataset() {
 }
 
 item_admin_membership() {
-    local groups
-    groups="$(jq -c --argjson gid "${GROUP_API_ID}" '. - [$gid]' <<<"${ADMIN_GROUPS_JSON}")"
+    local admin_json groups
+    # Re-read the membership so a change made while confirming is not reverted.
+    admin_json="$(host_query midclt call user.query "[[\"username\",\"=\",\"${ADMIN_USER}\"],[\"local\",\"=\",true]]")" || return 1
+    groups="$(jq -c --argjson gid "${GROUP_API_ID}" '.[0].groups - [$gid]' <<<"${admin_json}")" || return 1
     host_query midclt call user.update "${ADMIN_API_ID}" "$(jq -cn --argjson groups "${groups}" '{groups: $groups}')"
 }
 
@@ -535,7 +606,7 @@ run_plan() {
             ITEM_STATUS["${key}"]="done"
         else
             ITEM_STATUS["${key}"]="failed"
-            print_summary
+            print_summary || true
             fail "Step ${key} failed; later steps were not run"
         fi
     done
@@ -545,7 +616,7 @@ print_summary() {
     local key partial=0
     printf '\nSummary for %s (%s):\n' "${APP}" "${MODE}"
     for key in "${PLAN_KEYS[@]}"; do
-        printf '  %-18s %s\n' "${key}" "${ITEM_STATUS[${key}]:-not run}"
+        printf '  %-20s %s\n' "${key}" "${ITEM_STATUS[${key}]:-not run}"
         [ "${ITEM_STATUS[${key}]:-}" = "done" ] || partial=1
     done
     return "${partial}"
@@ -571,6 +642,8 @@ main() {
     if [ "${DRY_RUN}" -ne 1 ]; then
         is_interactive || fail "Per-item confirmation needs a terminal; use --dry-run to review the plan"
         dccd_acquire_lock || exit $?
+        # Any pending recovery blocks a destroy, even for the same app.
+        dccd_check_maintenance || exit $?
     fi
 
     log_banner "Destroy ${APP} (${MODE})"

@@ -30,7 +30,7 @@ tests/
 │   └── integration/           # Real Age/SOPS integration tests (3 tests)
 └── truenas-destroy-app/
     ├── helpers/               # Shared fixtures and command mocks
-    └── integration/           # Mocked destroy-app guardrail, dry-run, wipe and purge tests (31 tests)
+    └── integration/           # Mocked destroy-app guardrail, dry-run, wipe and purge tests (42 tests)
 ```
 
 ## Setup
@@ -147,7 +147,7 @@ production key.
 
 ### Destroy-app tests (`tests/truenas-destroy-app/`)
 
-The `scripts/truenas-destroy-app.sh` suite contains 31 mock-based integration tests. It needs no
+The `scripts/truenas-destroy-app.sh` suite contains 42 mock-based integration tests. It needs no
 TrueNAS host, ZFS, or Docker: `docker`, `zfs`, `midclt`, `sudo`, and the related commands are
 replaced by PATH mocks. Run it with:
 
@@ -156,14 +156,16 @@ mise exec -- bats tests/truenas-destroy-app/integration
 ```
 
 - **Guardrails:** unknown and protected apps, invalid names, option errors, missing terminal,
-  dataset checks, `--accept-data-loss`, `--recursive`, snapshot and child refusal, db-backup
-  freshness.
+  dataset checks, nested foreign mounts, ZFS inventory failures, symlinked state directories,
+  pending recovery marker, `--accept-data-loss`, `--recursive`, snapshot and child refusal,
+  db-backup freshness (including empty or checksum-less dumps and a missing `compose.yaml`),
+  `--skip-backup-check`.
 - **Dry run:** lists every wipe and purge item, works without a terminal, takes no lock, changes
   nothing.
-- **Wipe:** typed app name, item order, declined and failed items, EOF fail-closed,
-  `--include-backups`, `--remove-images`.
-- **Purge:** item order, dataset-name prompt, `--recursive`, failed dataset destroy, missing Custom
-  App.
+- **Wipe:** typed app name, item order, declined and failed items, failed container checks, EOF
+  fail-closed, `--include-backups`, `--remove-images`.
+- **Purge:** item order, dataset-name prompt, `--recursive`, failed dataset destroy, group
+  deletion prerequisites, admin membership update, missing Custom App.
 
 The mocks validate the command sequence only. The `midclt` `app.delete`, `user.delete`, and
 `group.delete` payloads have not been confirmed on a real TrueNAS host, so use `--dry-run` first on

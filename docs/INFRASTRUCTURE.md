@@ -639,8 +639,20 @@ commands use `sudo` internally, and `dccd.sh` refuses root.
 ```sh
 destroy-app --dry-run <app>
 destroy-app <app>
+destroy-app --dry-run --purge <app>
 destroy-app --purge --accept-data-loss <app>
 ```
+
+<!-- dprint-ignore -->
+!!! warning "Purge a retired app before its retirement PR is merged"
+    The helper refuses apps that are not listed in `truenas-apps.json`, and a
+    purge needs `services/<app>/compose.yaml` to classify database backups.
+    The retirement PR removes both, so `destroy-app --purge` cannot run after
+    that PR is merged and deployed. Run `destroy-app --dry-run --purge <app>`
+    and then the real purge while the app is still registered and its compose
+    file exists. If the PR is already merged, clean up manually (Custom App,
+    dataset, admin group membership, `svc-app-<app>` user and group) instead of
+    weakening the unknown-app guard.
 
 Full syntax:
 
@@ -658,7 +670,7 @@ destroy-app [--dry-run] [--purge --accept-data-loss] [--recursive]
 | `--recursive`         | Purge      | Also destroys child datasets and snapshots of the app dataset                    |
 | `--include-backups`   | Wipe       | Also wipes `./backups`                                                           |
 | `--remove-images`     | Both       | Removes images used only by this app's containers                                |
-| `--skip-backup-check` | Purge      | Skips the 48-hour `*-db-backup` freshness check                                  |
+| `--skip-backup-check` | Purge      | Skips the `*-db-backup` freshness check; allows a missing `compose.yaml`         |
 | `--allow-protected`   | Both       | Allows infrastructure apps (see Guardrails)                                      |
 
 Two modes exist. The default **wipe** keeps everything needed for
@@ -691,7 +703,22 @@ flowchart LR
 ```
 
 Purge takes no snapshot because it would be destroyed with the dataset. Each
-step runs only if the steps it depends on were confirmed and completed.
+step runs only if the steps it depends on were confirmed and completed:
+
+| Step                          | Requires completed                     |
+| ----------------------------- | -------------------------------------- |
+| Snapshot                      | Containers                             |
+| `./data` and `./backups` wipe | Containers and snapshot                |
+| Custom App                    | Containers                             |
+| Dataset                       | Containers and Custom App              |
+| Admin membership              | Dataset                                |
+| User (account)                | Dataset and admin membership           |
+| Group                         | Dataset, admin membership, and account |
+
+A step whose requirement was declined or skipped is reported as skipped. A
+failed step stops the run with exit code 1; the summary table (step and
+status) is still printed, and later steps are not run. Exit code 2 means the
+run finished but some items were declined.
 
 **Wipe details:** the safety snapshot is named `<dataset>@pre-destroy-<UTC timestamp>-<pid>`
 and carries the user properties `org.truenas-apps:destroy-app` and
@@ -709,7 +736,9 @@ The `./data` directory and the dataset stay in place.
 - The `svc-app-<app>` user and group are deleted, but their IDs stay reserved
     in `truenas-apps.json`; never reallocate them.
 - Local `./backups` are lost with the dataset. Rely on replicated or off-site
-    copies and confirm they are current first.
+    copies and confirm they are current first. For apps with a `*-db-backup`
+    service, the helper requires a completed local dump under 48 hours old
+    (see Guardrails).
 
 **Guardrails** (each refusal happens before any change):
 
@@ -717,15 +746,29 @@ The `./data` directory and the dataset stay in place.
 - Protected app (`traefik`, `adguard`, `alloy`, `gatus`, `_bootstrap`, `shared`),
     unless `--allow-protected` is given.
 - An app directory that is not its own mounted dataset, or a symlinked service
-    directory, `./data`, or `./backups`.
+    directory.
 - A user or group whose UID/GID differs from `truenas-apps.json`.
 - Wipe while the dataset has child datasets. Handle them manually or use
     `--purge --recursive`.
 - Purge while the dataset has child datasets or snapshots, unless
     `--recursive` is given. Auto-snapshots are the 3-2-1 backups, so review the
     printed list first.
-- Purge when the compose file has a `*-db-backup` service and no db-backup file
-    newer than 48 hours exists, unless `--skip-backup-check` is given.
+- Purge when `compose.yaml` has a `*-db-backup` service and `./backups/db-backup`
+    has no completed dump. A completed dump is a non-empty file newer than
+    48 hours with a non-empty sibling `<dump>.sha1`. Files ending in `.sha1`,
+    `.log`, `.tmp`, or `.part` do not count. Override with `--skip-backup-check`.
+- Purge when `services/<app>/compose.yaml` is missing, because backups cannot
+    be classified. Verify a fresh backup manually, then pass `--skip-backup-check`.
+- A foreign dataset mounted anywhere below the app directory (nested mount)
+    that is not a child of the app dataset.
+- Wipe with a `./data` directory (and `./backups` with `--include-backups`)
+    that is a symlink or lives on another device.
+- A pending deployment recovery marker (`.dccd-maintenance`). It is checked
+    after the deployment lock is taken, so it blocks live runs only (not
+    `--dry-run`). Resolve the recovery first, as described above.
+- A ZFS inventory, `docker ps`, `docker network ls`, or image listing failure.
+    The helper aborts instead of treating the result as empty or the app as
+    stopped.
 - Running as root.
 
 A running `*-db-backup` container is not a refusal: the helper waits for it for
@@ -1683,5 +1726,5 @@ Key mechanisms:
 
 - **`dccd-down <app>`** (or `dccd.sh -R <app>`): Server-aware teardown that applies compose overrides and uses the correct project name for each deployment mode.
 - **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup.
-- **`destroy-app`**: After the retirement merge, the [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`).
+- **`destroy-app`**: Run `destroy-app --dry-run --purge <app>`, then the real purge, **before** the retirement PR is merged and deployed. The [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`), but refuses apps missing from `truenas-apps.json` and needs `services/<app>/compose.yaml`, so it cannot run after the retirement merge. In that case, clean up manually.
 - **Retired services log**: Add an entry to `docs/RETIRED-SERVICES.md` with the retirement date, reason, and the last active commit hash so the old configuration is easy to find.

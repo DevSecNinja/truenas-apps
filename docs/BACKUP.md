@@ -364,10 +364,13 @@ handles snapshots differently from the recovery helper above.
     with the dataset. Local `./backups` (including `db-backup` dumps) are lost
     with the dataset. Confirm that the periodic snapshots are replicated and
     that fresh application-level backups exist **before** purging. The helper
-    refuses a purge when a `*-db-backup` service has no dump newer than 48 hours
-    (override: `--skip-backup-check`), and refuses datasets that still have
-    snapshots unless `--recursive` is given, because those snapshots are the
-    3-2-1 backups.
+    refuses a purge when a `*-db-backup` service has no completed dump
+    (non-empty, newer than 48 hours, with a non-empty sibling `<dump>.sha1`) under
+    `./backups/db-backup`, and when `compose.yaml` is missing so backups cannot
+    be classified (override for both: `--skip-backup-check`). It also refuses
+    datasets that still have snapshots unless `--recursive` is given, because
+    those snapshots are the 3-2-1 backups. Run the purge before the retirement
+    PR is merged, because the helper needs the app in `truenas-apps.json`.
 
 List and remove leftover pre-destroy snapshots after you have verified the app:
 
