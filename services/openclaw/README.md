@@ -561,21 +561,34 @@ operator rollout: nothing has run on `svlnas` yet, and the backup stays off
 until you run the [one-time setup](#one-time-setup).
 
 <!-- dprint-ignore -->
-!!! note "Pending svlnas dry-run"
-    The final `backup enable` exclude flags are not decided. Candidates are
-    `--no-include-workspace`, `--exclude-migration-backups`, and
-    `--exclude-worktree-templates`. It is also unknown whether the container
-    memory limit (2048m default) needs raising, because managed scratch or
-    staging may land on the `/tmp` tmpfs, which counts against it. Run the
-    [pre-flight sizing](#pre-flight-sizing) first, then update this section.
+!!! note "Sizing and flags (svlnas dry-run, still being confirmed)"
+    The state directory is about 1.6 GiB and the dry-run plans one `state`
+    asset covering the whole directory, workspace included. Decisions:
 
-All commands below are upstream-derived and untested on this host.
+    - **Memory**: archive staging lands on the `/tmp` tmpfs, which counts
+      against the container limit, so the default `MEM_LIMIT` is raised from
+      2048m to 4096m. Measure the peak during the first manual archive and trim
+      it if it is far lower.
+    - **Flags**: use `--exclude-migration-backups`, which omits Doctor's
+      `*.pre-startup-migration-*.bak` originals. They only roll the databases
+      back one migration, and ZFS snapshots keep them anyway. The workspace stays
+      included, and `--exclude-worktree-templates` stays off unless
+      `sudo du -sh` of the template directories shows it matters.
+    - **Not excludable**: `state/openclaw-quarantine.sqlite` is a managed
+      store and no flag omits it.
+
+All commands below are upstream-derived and untested on this host. Always pass
+`--to local-backups`: the default archive path of a bare `backup create` is under
+`/app`, which is read-only in this container, so it fails.
 
 ### Overview
 
 OpenClaw backs itself up. A Gateway-owned scheduled job creates a verified,
 encrypted full archive (`backup create --to`) of the config, credentials, agent
-SQLite databases (captured with SQLite online-backup snapshots), and workspaces.
+SQLite databases, and workspaces. Upstream documents the databases as managed
+snapshots (SQLite online-backup API), not raw file copies. That is verified at
+first run: `backup verify` checks the manifest `sqliteSnapshots` inventory, and
+the dry-run output does not list it.
 
 | Aspect     | Value                                                                                                                                                      |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -606,8 +619,9 @@ encryption, and cannot be discovered by `dccd.sh -B`.
 
 ### Pre-flight sizing
 
-Run both commands before enabling the schedule and record the output here. The
-output is pending.
+Measured on `svlnas`: `data` is 1.6G, and the dry-run plans one `state` asset
+(`/home/node/.openclaw`) and skips regenerable paths (`codex-home/.tmp`,
+`plugin-runtime-deps`, `plugin-skills`, `tmp`). To repeat the check:
 
 ```sh
 sudo du -sh /mnt/vm-pool/apps/services/openclaw/data
@@ -640,14 +654,16 @@ sudo docker exec openclaw node dist/index.js backup create --dry-run --json
 4. Create the first archive (verified automatically):
 
     ```sh
-    sudo docker exec openclaw node dist/index.js backup create --to local-backups --namespace openclaw
+    sudo docker exec openclaw node dist/index.js backup create --to local-backups --namespace openclaw --exclude-migration-backups
     ```
 
-5. Enable the schedule (add the final exclude flags after the dry-run):
+5. Enable the schedule:
 
     ```sh
-    sudo docker exec openclaw node dist/index.js backup enable --to local-backups --namespace openclaw --every 24h --keep-daily 3
+    sudo docker exec openclaw node dist/index.js backup enable --to local-backups --namespace openclaw --every 24h --keep-daily 3 --exclude-migration-backups
     ```
+
+    Step 4 and the schedule use the same flag.
 
 To turn the schedule off:
 

@@ -81,7 +81,9 @@ services:
         window: 120s
     networks:
       - openclaw-frontend
-    mem_limit: ${MEM_LIMIT:-2048m}
+    # 4 GiB: backup staging (SQLite snapshots plus the archive) lands on the /tmp tmpfs,
+    # which counts against this limit; the state dir is about 1.6 GiB.
+    mem_limit: ${MEM_LIMIT:-4096m}
     pids_limit: 100
     security_opt:
       - no-new-privileges=true
