@@ -770,10 +770,15 @@ The `./data` directory and the dataset stay in place.
     printed list first.
 - Purge when `compose.yaml` has a `*-db-backup` service and `./backups/db-backup`
     has no completed dump. A completed dump is a non-empty file newer than
-    48 hours with a non-empty sibling `<dump>.sha1`. Files ending in `.sha1`,
+    48 hours with a non-empty sibling `<dump>.sha1`. When the service declares
+    `dccd.backup-jobs`, every listed job needs its own such dump, matched by the
+    engine prefix of its `DBnn_TYPE` (for example `pgsql_` and `redis_`). Files ending in `.sha1`,
     `.log`, `.tmp`, or `.part` do not count. Override with `--skip-backup-check`.
 - Purge when `services/<app>/compose.yaml` is missing, because backups cannot
     be classified. Verify a fresh backup manually, then pass `--skip-backup-check`.
+- A live or dry purge run from inside `services/<app>` (the shell would keep the
+    dataset busy, so `zfs destroy` would fail after the Custom App was deleted).
+    Run it from another directory such as `/mnt/vm-pool/apps`.
 - A foreign dataset mounted anywhere below the app directory (nested mount)
     that is not a child of the app dataset.
 - Wipe with a `./data` directory (and `./backups` with `--include-backups`)

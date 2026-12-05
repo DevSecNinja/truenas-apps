@@ -135,6 +135,36 @@ teardown() {
   assert_success
 }
 
+@test "purge requires a fresh dump for every declared backup job" {
+  cat >"${APP_PATH}/compose.yaml" <<'YAML'
+services:
+  openclaw-db-backup:
+    image: x
+    labels:
+      - "dccd.backup-jobs=01,02"
+    environment:
+      DB01_TYPE: pgsql
+      DB02_TYPE: redis
+YAML
+  printf 'dump\n' >"${APP_PATH}/backups/db-backup/pgsql_db_host_20260101.sql.zst"
+  printf 'abc\n' >"${APP_PATH}/backups/db-backup/pgsql_db_host_20260101.sql.zst.sha1"
+  run_destroy --dry-run --purge openclaw
+  assert_failure 1
+  assert_output --partial "backup job 02"
+  printf 'dump\n' >"${APP_PATH}/backups/db-backup/redis_host_20260101.rdb.zst"
+  printf 'abc\n' >"${APP_PATH}/backups/db-backup/redis_host_20260101.rdb.zst.sha1"
+  run_destroy --dry-run --purge openclaw
+  assert_success
+}
+
+@test "purge refuses when run from inside the app directory" {
+  cd "${APP_PATH}"
+  run_destroy --dry-run --purge openclaw
+  assert_failure 1
+  assert_output --partial "current directory is inside"
+  assert_equal "$(mutating_calls)" 0
+}
+
 @test "purge refuses when compose.yaml is gone, so backups cannot be classified" {
   rm -f "${APP_PATH}/compose.yaml"
   run_destroy --purge --accept-data-loss openclaw
@@ -253,7 +283,7 @@ teardown() {
   [ "$(call_line '^dccd-remove')" -lt "$(call_line '^zfs snapshot')" ]
   run grep -E '^zfs snapshot -o org.truenas-apps:destroy-app=openclaw .*tank/services/openclaw@pre-destroy-' "${MOCK_LOG}/all.calls"
   assert_success
-  run grep -cE '^(zfs destroy|midclt call (-job app\.delete|user\.(update|delete)|group\.delete))' "${MOCK_LOG}/all.calls"
+  run grep -cE '^(zfs destroy|midclt call (--job app\.delete|user\.(update|delete)|group\.delete))' "${MOCK_LOG}/all.calls"
   assert_output 0
 }
 
@@ -393,7 +423,7 @@ teardown() {
   assert_output --partial "openclaw destroyed (purge)"
   local remove app dataset user group
   remove="$(call_line '^dccd-remove')"
-  app="$(call_line '^midclt call -job app.delete openclaw')"
+  app="$(call_line '^midclt call --job app.delete openclaw')"
   dataset="$(call_line '^zfs destroy tank/services/openclaw$')"
   user="$(call_line '^midclt call user.delete 55')"
   group="$(call_line '^midclt call group.delete 41')"

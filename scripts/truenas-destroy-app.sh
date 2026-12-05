@@ -206,6 +206,15 @@ inspect_dataset() {
     [ ! -L "${APP_DIR}" ] && [ "$(readlink -f "${APP_DIR}")" = "${APP_DIR}" ] ||
         fail "The service directory must not be a symlink: ${APP_DIR}"
 
+    # A shell inside the dataset keeps it busy, so zfs destroy would fail after
+    # the Custom App was already deleted.
+    if [ "${MODE}" = purge ]; then
+        case "$(pwd -P)/" in
+        "${APP_DIR}/"*) fail "The current directory is inside ${APP_DIR}; cd elsewhere (for example cd /mnt/vm-pool/apps) and rerun" ;;
+        *) ;;
+        esac
+    fi
+
     datasets="$(host_query zfs list -H -o name,mountpoint,mounted)" ||
         fail "Unable to list ZFS datasets"
     DATASET=""
@@ -306,11 +315,13 @@ inspect_accounts() {
 }
 
 backup_is_fresh() {
-    local file
+    local prefix="${1:-}" file
     # A completed dump is a non-empty, recent artifact with a non-empty SHA1
     # sidecar (DEFAULT_CHECKSUM=SHA1); empty or partial output does not count.
+    # An optional prefix restricts the match to one job's engine (<type>_...).
     while IFS= read -r -d '' file; do
         case "${file}" in *.sha1 | *.log | *.tmp | *.part) continue ;; *) ;; esac
+        case "${file##*/}" in "${prefix}"*) ;; *) continue ;; esac
         if host_query test -s "${file}.sha1"; then
             return 0
         fi
@@ -318,13 +329,39 @@ backup_is_fresh() {
     return 1
 }
 
+# Dump file prefix (<type>_) of one declared backup job, from its DBnn_TYPE.
+backup_job_prefix() {
+    local job="$1" type
+    type="$(sed -n -E "s/^[[:space:]-]*DB${job}_TYPE[:=][[:space:]]*['\"]?([A-Za-z0-9_]+).*/\1/p" "${APP_DIR}/compose.yaml" | head -n1)"
+    case "${type}" in
+    mariadb) type="mysql" ;;
+    postgres | postgresql) type="pgsql" ;;
+    *) ;;
+    esac
+    printf '%s' "${type}"
+}
+
 check_backup_freshness() {
+    local jobs job prefix
     [ "${SKIP_BACKUP_CHECK}" -ne 1 ] || return 0
     [ -f "${APP_DIR}/compose.yaml" ] ||
         fail "${APP_DIR}/compose.yaml is missing, so database backups cannot be classified; verify a fresh backup and add --skip-backup-check"
-    if grep -q -- '-db-backup' "${APP_DIR}/compose.yaml" && ! backup_is_fresh; then
-        fail "No completed db-backup dump (non-empty, with a SHA1 sidecar) newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
+    grep -q -- '-db-backup' "${APP_DIR}/compose.yaml" || return 0
+
+    # Every job declared in dccd.backup-jobs needs its own fresh dump.
+    jobs="$(sed -n -E "s/.*dccd\.backup-jobs=['\"]?([0-9A-Za-z,]+).*/\1/p" "${APP_DIR}/compose.yaml" | head -n1 | tr ',' ' ')"
+    if [ -z "${jobs}" ]; then
+        backup_is_fresh ||
+            fail "No completed db-backup dump (non-empty, with a SHA1 sidecar) newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
+        return 0
     fi
+    for job in ${jobs}; do
+        prefix="$(backup_job_prefix "${job}")"
+        [ -n "${prefix}" ] ||
+            fail "Cannot determine the DB${job}_TYPE of backup job ${job} in ${APP_DIR}/compose.yaml; verify the backups and add --skip-backup-check"
+        backup_is_fresh "${prefix}_" ||
+            fail "No completed ${prefix} dump for backup job ${job} (non-empty, with a SHA1 sidecar) newer than 48 hours in ${APP_DIR}/backups/db-backup; run a backup or add --skip-backup-check"
+    done
 }
 
 enforce_guardrails() {
@@ -392,7 +429,7 @@ build_plan() {
         if [ "${CUSTOM_APP_EXISTS}" -eq 1 ]; then
             add_item custom_app "Delete TrueNAS Custom App ${APP}" \
                 "registration only; images and volumes are not selected" \
-                "midclt call -job app.delete ${APP} {remove_images:false,remove_ix_volumes:false}" "containers"
+                "midclt call --job app.delete ${APP} {remove_images:false,remove_ix_volumes:false}" "containers"
         fi
         detail="${DATASET} (${DATASET_USED} used, includes ./data, ./backups and the tracked service files)"
         if [ -n "${CHILDREN}${SNAPSHOTS}" ]; then
@@ -550,7 +587,7 @@ item_data() { wipe_directory "${DATA_DIR}"; }
 item_backups() { wipe_directory "${BACKUPS_DIR}"; }
 
 item_custom_app() {
-    host_query midclt call -job app.delete "${APP}" '{"remove_images":false,"remove_ix_volumes":false}'
+    host_query midclt call --job app.delete "${APP}" '{"remove_images":false,"remove_ix_volumes":false}'
 }
 
 item_dataset() {

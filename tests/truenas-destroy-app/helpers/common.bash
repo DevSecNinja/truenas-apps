@@ -126,7 +126,7 @@ case "$*" in
 "call group.query"*)
     [[ -e "${MOCK_STATE}/group.exist" ]] && printf '[{"id":41,"gid":3127}]\n' || printf '[]\n'
     ;;
-"call user.update"* | "call user.delete"* | "call group.delete"* | "call -job app.delete"*)
+"call user.update"* | "call user.delete"* | "call group.delete"* | "call --job app.delete"*)
     [[ -e "${MOCK_STATE}/midclt-fails" ]] && exit 1
     printf '{}\n'
     ;;
@@ -172,7 +172,7 @@ MOCK
 
 # Count of mutating host calls recorded, for "nothing changed" assertions.
 mutating_calls() {
-  grep -cE '^(dccd-remove|zfs (snapshot|destroy)|midclt call (-job app\.delete|user\.(update|delete)|group\.delete)|git |docker rmi)' \
+  grep -cE '^(dccd-remove|zfs (snapshot|destroy)|midclt call (--job app\.delete|user\.(update|delete)|group\.delete)|git |docker rmi)' \
     "${MOCK_LOG}/all.calls" || true
 }
 
