@@ -280,7 +280,79 @@ references `${AZURE_OPENAI_API_KEY}` and `${AZURE_OPENAI_ENDPOINT}`, populate
 both variables in `secret.sops.env`, then redeploy. Follow the upstream custom
 provider schema for the remaining fields.
 
-### 7. Verify
+### 7. Optional: GitHub Copilot memory search embeddings
+
+Memory search needs an embedding provider. Without `memory.search.provider`
+(or with `auto`), embeddings default to OpenAI, and this deployment has no
+OpenAI key. Set the provider to `github-copilot` to reuse the GitHub token from
+the device login in [step 2](#2-github-copilot-login-default-provider). No extra
+key is needed, and `COPILOT_GITHUB_TOKEN` is not required here.
+
+<!-- dprint-ignore -->
+!!! warning "Data handling"
+    Embeddings send the text of memory files and indexed sessions to the GitHub
+    Copilot embeddings endpoint. This is a data-handling choice. Only enable it
+    if sending that content to GitHub Copilot is acceptable.
+
+1. Set the provider and restart. `config set` routes through the running
+    gateway, but restart anyway to be safe:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set memory.search.provider github-copilot
+    sudo docker restart openclaw
+    ```
+
+2. Confirm the setting:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config get memory.search
+    ```
+
+3. Verify that a search works. `memory search` routes through the running
+    gateway, so it works while the gateway is up:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js memory search "OpenClaw" --json
+    ```
+
+    A result without a provider error confirms that embeddings work. In the
+    Control UI, **Memory > Overview > Test** also checks embedding readiness.
+4. Optional: override the auto-discovered embedding model:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set memory.search.model text-embedding-3-small
+    sudo docker restart openclaw
+    ```
+
+How it works: OpenClaw resolves the GitHub token, validates Copilot access, and
+queries the Copilot `/models` endpoint (10 second deadline) to discover
+embedding models. It prefers `text-embedding-3-small`, then
+`text-embedding-3-large`, then `text-embedding-ada-002`, and sends requests to
+the Copilot `/embeddings` endpoint. Model availability depends on the GitHub
+plan. If discovery fails or no embedding model is available, OpenClaw reports an
+error instead of silently choosing another provider. It uses
+`memory.search.fallback` only when that is explicitly configured, and this
+repository does not set it.
+
+To roll back to keyword-only search, set the provider to `none` and restart:
+
+```sh
+sudo docker exec openclaw node dist/index.js config set memory.search.provider none
+sudo docker restart openclaw
+```
+
+<!-- dprint-ignore -->
+!!! note "Backup and rebuild"
+    The embeddings index and cache are derived data stored in the existing
+    SQLite stores under `./data`, so they fall under the snapshot-only backup
+    exception in [Database Backup](#database-backup). The index can be rebuilt
+    with `memory index --force` while the gateway is stopped. `memory status --deep`,
+    `memory index` and `memory reset` refuse to run while the gateway owns the
+    state directory. Never delete `openclaw-agent.sqlite` to reset the index.
+
+The commands in this section are upstream-derived and untested on this host.
+
+### 8. Verify
 
 - `sudo docker ps` shows `openclaw` as `healthy`
 - The Gatus and Homepage entries for OpenClaw appear
@@ -289,6 +361,8 @@ provider schema for the remaining fields.
 - If the iOS app is set up, `qr --json` reports `gatewayUrl` as
     `wss://openclaw-mobile.<DOMAINNAME>` (step 5.2) and the app shows the
     gateway as connected
+- If memory search embeddings are enabled, `memory search` returns results
+    without a provider error (step 7)
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
 
@@ -390,6 +464,19 @@ Output such as `drwx------ ... 1000 1000 ... /home/node` confirms the cause.
     The `chown: /data: Permission denied` failure and the `DAC_OVERRIDE`
     requirement from cause 1 were genuine problems. They are unrelated to the
     `/home/node` permissions, so fixing one does not fix the other.
+
+### Memory search reports an embedding provider error
+
+Typical causes are no embedding models for the GitHub plan, an expired Copilot
+login, or a discovery timeout on the Copilot `/models` endpoint. Check in order:
+
+- Run `sudo docker exec openclaw node dist/index.js models status` to confirm
+    that the Copilot profile is present.
+- Re-run the [device login](#2-github-copilot-login-default-provider) from
+    step 2.
+- As a temporary keyword-only fallback, set `memory.search.provider` to `none`
+    and restart, as described in
+    [step 7](#7-optional-github-copilot-memory-search-embeddings).
 
 ## Database Backup
 
