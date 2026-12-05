@@ -293,16 +293,22 @@ afterwards. Every placeholder below (`<app>`, `REQUIRED_VAR`, `<vault>`,
 $envFile = Join-Path $env:TEMP 'sops-age.env'
 Set-Content -Path $envFile -Value 'SOPS_AGE_KEY=op://<vault>/<item>/<field>'
 $gitBash = 'C:\Program Files\Git\bin\bash.exe'
+$oldKeyCmd = $env:SOPS_AGE_KEY_CMD
 try {
+    Remove-Item Env:SOPS_AGE_KEY_CMD -ErrorAction SilentlyContinue
     $env:SOPS_BIN = (mise which sops) -replace '\\','/'
     $env:SOPS_EDITOR = 'code --wait'
     op run --env-file=$envFile -- (mise which sops) edit --input-type dotenv --output-type dotenv services/<app>/secret.sops.env
-    op run --env-file=$envFile -- $gitBash scripts/validate-sops-secrets.sh services/<app>/secret.sops.env REQUIRED_VAR ...
+    op run --env-file=$envFile -- $gitBash scripts/validate-sops-secrets.sh services/<app>/secret.sops.env REQUIRED_VAR
 } finally {
     Remove-Item $envFile -ErrorAction SilentlyContinue
     Remove-Item Env:SOPS_BIN,Env:SOPS_EDITOR -ErrorAction SilentlyContinue
+    if ($oldKeyCmd) { $env:SOPS_AGE_KEY_CMD = $oldKeyCmd }
 }
 ```
+
+Pass each required variable name as its own argument after the target file (replace `REQUIRED_VAR` with one or more real names); never pass a literal `...`.
+`SOPS_AGE_KEY_CMD` must be unset for the wrapped commands: when it is set, `run_sops` removes the `SOPS_AGE_KEY` that `op run` injects, so SOPS falls back to the key-command path that does not work on Windows. The block clears it and restores it in `finally`.
 
 The same `op run --env-file=$envFile -- $gitBash scripts/generate-sops-secrets.sh ...`
 wrapper applies to the generator. The `sops edit` step still uses a SOPS-owned

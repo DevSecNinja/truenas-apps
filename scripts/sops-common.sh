@@ -72,6 +72,8 @@ On Windows, SOPS_AGE_KEY_CMD does not work with sops.exe. Use `op run` with a
 temporary env file instead, run through Git Bash (plain `bash` may be WSL):
   SOPS_AGE_KEY=op://<vault>/<item>/<field>
   op run --env-file=<temp-env-file> -- <git-bash> <script> ...
+Unset SOPS_AGE_KEY_CMD first (Remove-Item Env:SOPS_AGE_KEY_CMD); while it is
+set, SOPS_AGE_KEY from op run is ignored.
 See the "Windows PowerShell (Git Bash / mise) Invocation" section of
 .github/skills/sops-secrets/SKILL.md. Delete the env file afterwards.
 
