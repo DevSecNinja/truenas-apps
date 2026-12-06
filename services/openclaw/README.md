@@ -128,7 +128,12 @@ The container name is `openclaw`.
     services: {}
     ```
 
-4. Run the canonical final deployment:
+4. Provision the trusted-proxy auth settings offline with the
+    [offline provisioning](#offline-provisioning) procedure. The gateway
+    binds to the LAN interface and refuses to start without authentication,
+    and this deployment has no shared token, so the settings must exist
+    before the first start.
+5. Run the canonical final deployment:
 
     ```sh
     dccd-all
@@ -178,40 +183,96 @@ fixed address `172.30.100.30` on `openclaw-frontend` (pinned in
 `services/traefik/compose.yaml` and `services/openclaw/compose.yaml`), which is
 the only trusted proxy.
 
+OpenClaw refuses to start on a LAN bind without authentication, and this
+deployment sets no shared token. The settings therefore cannot be applied
+with `docker exec` after a deploy: the container exits before it is
+reachable. Write them offline instead, while the gateway is stopped. With no
+running gateway, `config` commands write `openclaw.json` directly.
+
+#### Offline provisioning
+
+Run on `svlnas` after `dccd-app openclaw` has decrypted `.env`. Substitute
+`<DOMAINNAME>` with the real base domain, `<EMAIL>` with your email exactly as
+the identity provider returns it (the same value for Entra ID and Pocket ID)
+and `<email-lowercase>` with its lowercase form (`allowUsers` is an exact,
+case-sensitive match, so both spellings are listed):
+
+```sh
+cd /mnt/vm-pool/apps/services/openclaw
+# Existing deployments only. A fresh install has no container yet.
+sudo docker stop openclaw
+sudo install -d -o 3127 -g 3127 -m 0700 data
+OPENCLAW_IMAGE=$(grep -m1 -o 'ghcr.io/openclaw/openclaw:[^[:space:]]*' compose.yaml)
+openclaw_offline() {
+    sudo docker run --rm -i --network none --read-only \
+        --user 3127:3127 --cap-drop ALL --security-opt no-new-privileges \
+        --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 \
+        -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache --env-file .env \
+        -v "${PWD}/data:/home/node/.openclaw" \
+        "${OPENCLAW_IMAGE}" node dist/index.js "$@"
+}
+openclaw_offline config patch --stdin <<'EOF'
+{
+  gateway: {
+    mode: "local",
+    controlUi: { allowedOrigins: ["https://openclaw.<DOMAINNAME>"] },
+    trustedProxies: ["172.30.100.30"],
+    auth: {
+      mode: "trusted-proxy",
+      token: null,
+      trustedProxy: {
+        userHeader: "x-forwarded-user",
+        requiredHeaders: ["x-forwarded-proto", "x-forwarded-host"],
+        allowUsers: ["<EMAIL>", "<email-lowercase>"],
+      },
+    },
+  },
+}
+EOF
+openclaw_offline config get gateway.auth
+```
+
+`token: null` removes any shared token persisted in `openclaw.json`, because
+OpenClaw also refuses to start in trusted-proxy mode while a token is set.
+Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
+`devices approve`. The next deploy starts the gateway with these settings.
+
 <!-- dprint-ignore -->
-!!! warning "Existing deployments: one-time network migration"
+!!! warning "Existing deployments: migration order"
     The fixed subnet changes the IPAM of the existing `openclaw-frontend`
     network, so Compose must recreate it. Compose only disconnects containers
     from its own project, and Traefik is attached from the `traefik` project,
-    so a plain `dccd-app openclaw` cannot remove the network. Before applying
-    the trusted-proxy settings below, run on `svlnas`:
+    so a plain `dccd-app openclaw` cannot remove the network. The new
+    `secret.sops.env` no longer has a token, so the gateway cannot start until
+    the offline settings exist. If scheduled dccd already redeployed OpenClaw,
+    the container has exited; the same steps recover it. Run on `svlnas`:
 
-    ```sh
-    sudo docker network disconnect openclaw-frontend traefik
-    dccd-app openclaw
-    dccd-app traefik
-    sudo docker network inspect openclaw-frontend --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
-    sudo docker inspect traefik --format '{{(index .NetworkSettings.Networks "openclaw-frontend").IPAddress}}'
-    ```
+    1. `dccd-app openclaw` to pull the changes and decrypt `.env`. OpenClaw
+        may fail to start at this point; that is expected.
+    2. The [offline provisioning](#offline-provisioning) commands above.
+    3. The network migration and redeploy:
+
+        ```sh
+        sudo docker network disconnect openclaw-frontend traefik
+        dccd-app openclaw
+        dccd-app traefik
+        sudo docker network inspect openclaw-frontend --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+        sudo docker inspect traefik --format '{{(index .NetworkSettings.Networks "openclaw-frontend").IPAddress}}'
+        ```
 
     The last two commands must print `172.30.100.24/29` and `172.30.100.30`.
-    OpenClaw is unreachable through Traefik between the disconnect and the
-    Traefik redeploy. Other Traefik routes keep working. A fresh install does
-    not need this step.
+    OpenClaw is unreachable through Traefik from step 1 until the Traefik
+    redeploy. Other Traefik routes keep working. A fresh install does not need
+    the network migration.
 
-1. Apply the settings. Substitute `<DOMAINNAME>` with the real base domain,
-    `<EMAIL>` with your email exactly as the identity provider returns it (the
-    same value for Entra ID and Pocket ID) and `<email-lowercase>` with its
-    lowercase form (`allowUsers` is an exact, case-sensitive match, so both
-    spellings are listed):
+#### Verify the running gateway
+
+1. Confirm that the gateway started with the trusted-proxy settings:
 
     ```sh
-    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"gateway.mode","value":"local"},{"path":"gateway.controlUi.allowedOrigins","value":["https://openclaw.<DOMAINNAME>"]},{"path":"gateway.trustedProxies","value":["172.30.100.30"]},{"path":"gateway.auth.mode","value":"trusted-proxy"},{"path":"gateway.auth.trustedProxy.userHeader","value":"x-forwarded-user"},{"path":"gateway.auth.trustedProxy.requiredHeaders","value":["x-forwarded-proto","x-forwarded-host"]},{"path":"gateway.auth.trustedProxy.allowUsers","value":["<EMAIL>","<email-lowercase>"]}]'
-    sudo docker restart openclaw
+    sudo docker inspect openclaw --format '{{.State.Health.Status}}'
     ```
 
-    Leave `deviceAutoApprove` unset (off), so new browsers still need an
-    explicit `devices approve`.
 2. Confirm the effective config and the audit finding:
 
     ```sh
