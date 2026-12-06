@@ -43,12 +43,17 @@
     {
       // The shared config disables digest-only updates, but a commit-pinned
       // branch can only move by digest. The built code runs on the host, so
-      // every bump gets its own PR for owner review (no automerge).
+      // every bump gets its own PR for owner review (no automerge). git-refs
+      // returns no release timestamp, so the shared 14-day soak with strict
+      // checks would hold every new commit as pending and never open a PR;
+      // the owner review replaces the soak.
       description: "Re-enable reviewed digest updates for commit-pinned git build contexts",
       matchManagers: ["custom.regex"],
       matchDatasources: ["git-refs"],
       matchUpdateTypes: ["digest"],
       enabled: true,
+      minimumReleaseAge: "0",
+      minimumReleaseAgeBehaviour: "timestamp-optional",
       automerge: false,
       groupName: null,
       addLabels: ["merge: manual"],
