@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0](https://github.com/DevSecNinja/truenas-apps/compare/v1.3.0...v1.4.0) (2026-12-06)
+
+
+### Features
+
+* **dccd:** run per-app backup-check hooks with -B ([#1148](https://github.com/DevSecNinja/truenas-apps/issues/1148)) ([78d9210](https://github.com/DevSecNinja/truenas-apps/commit/78d92106ea33684b73ee0a89d2fc3ce7b1d789cd))
+* **immich:** restrict container egress via per-service proxies ([#1169](https://github.com/DevSecNinja/truenas-apps/issues/1169)) ([2b3e09e](https://github.com/DevSecNinja/truenas-apps/commit/2b3e09e0bc865c942da51751413cad4dcd435bd1))
+* **openclaw:** add encrypted native backup archives for SQLite state ([#1136](https://github.com/DevSecNinja/truenas-apps/issues/1136)) ([aee7537](https://github.com/DevSecNinja/truenas-apps/commit/aee75378dfa243374f9c4d7a69dd7c291715d7b6))
+* **openclaw:** add mobile endpoint for the iOS app ([#1130](https://github.com/DevSecNinja/truenas-apps/issues/1130)) ([9b0677a](https://github.com/DevSecNinja/truenas-apps/commit/9b0677abeb45245f0bfab7b07b2323f88933d330))
+* **openclaw:** finish setup with GitHub Copilot as default provider ([#1116](https://github.com/DevSecNinja/truenas-apps/issues/1116)) ([39da614](https://github.com/DevSecNinja/truenas-apps/commit/39da614d8d24a2709aee06fff35ad518a09f4af7))
+* **scripts:** add truenas-destroy-app helper ([#1125](https://github.com/DevSecNinja/truenas-apps/issues/1125)) ([c413795](https://github.com/DevSecNinja/truenas-apps/commit/c413795094b0bb5ee1efe054aac10513bae22fae))
+* **traefik-forward-auth:** offer Pocket ID as a login option alongside Entra ID ([#1129](https://github.com/DevSecNinja/truenas-apps/issues/1129)) ([0341e15](https://github.com/DevSecNinja/truenas-apps/commit/0341e15c581fc8f4c7ecf1c3367f1cdf2cc17ba1))
+
+
+### Bug Fixes
+
+* **dccd:** support multi-app helpers and log incoming commits ([#1171](https://github.com/DevSecNinja/truenas-apps/issues/1171)) ([ef9b69c](https://github.com/DevSecNinja/truenas-apps/commit/ef9b69cbad6edb85080fda5df15a075a9191c127))
+* **gatus:** pin gatus-sidecar build to a commit SHA ([#1151](https://github.com/DevSecNinja/truenas-apps/issues/1151)) ([ba738f4](https://github.com/DevSecNinja/truenas-apps/commit/ba738f4c00212ce288509f4495462fb742507c75))
+* **home-assistant:** deprecate http configuration in configuration.yaml ([8d99a60](https://github.com/DevSecNinja/truenas-apps/commit/8d99a609afdbdf0ed3960dcf87862d7dfc053638))
+* **home-assistant:** use loose rate limit chain for frontend router ([#1165](https://github.com/DevSecNinja/truenas-apps/issues/1165)) ([f87cbd3](https://github.com/DevSecNinja/truenas-apps/commit/f87cbd346b630f8f6482d7f84cf13ea4d0c5f53d))
+* **openclaw:** let init traverse mode 0700 data and stop masking chown errors ([#1119](https://github.com/DevSecNinja/truenas-apps/issues/1119)) ([5a7585d](https://github.com/DevSecNinja/truenas-apps/commit/5a7585d3511d56f54e6bfafc7e0f88abe2d940e3))
+* **openclaw:** make /home/node traversable for UID 3127 ([#1123](https://github.com/DevSecNinja/truenas-apps/issues/1123)) ([ce3adc1](https://github.com/DevSecNinja/truenas-apps/commit/ce3adc17add5e4c23d6b98a04a43d05fa79061eb))
+* **renovate:** stop looking up the retired tiredofit/db-backup image ([#1113](https://github.com/DevSecNinja/truenas-apps/issues/1113)) ([1600568](https://github.com/DevSecNinja/truenas-apps/commit/1600568698a91ed6983f44c404e186e290111edf))
+
 ## [1.3.0](https://github.com/DevSecNinja/truenas-apps/compare/v1.2.0...v1.3.0) (2026-12-04)
 
 
