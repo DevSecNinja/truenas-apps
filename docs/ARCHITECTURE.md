@@ -373,8 +373,10 @@ Karakeep enables browser crawling with `CRAWLER_HEADLESS_BROWSER=true` and
 `BROWSER_WEB_URL=http://karakeep-chrome:9222`. changedetection.io defaults to
 `html_webdriver` with `PLAYWRIGHT_DRIVER_URL=http://172.30.100.22:9222`.
 Both applications wait for healthy Chrome; Chrome waits for its healthy proxy.
+OpenClaw's browser tool attaches to `openclaw-chrome` through a CDP profile in
+`./data/openclaw.json` and has no `depends_on` on Chrome.
 
-Both browser definitions use `dhi.io/playwright:1.63.0-debian13` and are active
+All browser definitions use `dhi.io/playwright:1.63.0-debian13` and are active
 by default, without profiles, with a mandatory Chromium `153.0.8010.52` minimum
 and no active version exception.
 The browser runs as
@@ -601,8 +603,9 @@ Immich's Traefik-facing network is named `immich-ingress` instead of `immich-fro
 
 ### Browser Egress Policy (Public Websites Only)
 
-**Current decision: browser execution enabled with the version floor enforced.** Both
-apps use `dhi.io/playwright:1.63.0-debian13` and a dedicated Squid proxy,
+**Current decision: browser execution enabled with the version floor enforced.** All three
+apps (changedetection.io, Karakeep, and OpenClaw's browser tool)
+use `dhi.io/playwright:1.63.0-debian13` and a dedicated Squid proxy,
 active by default without profiles. Normal Compose deployment recreates the
 changed browser definitions. Initial DHI adoption remains tag-only under the
 repository rule; Renovate will add a digest pin. No custom image publication
@@ -617,6 +620,8 @@ without a version override, with the fixed 512-task cap, UID 65532, read-only
 root and 2 GiB memory. Both stopped cleanly. These isolated checks used no
 network access; they do not revalidate complete app/proxy workflows. The old
 cached `153.0.8010.47` build was rejected with exit code 1 without an override.
+The OpenClaw browser sidecar uses the same image reference and launcher but was
+not part of these checks.
 
 | Verified image reference | Digest                                                                    |
 | ------------------------ | ------------------------------------------------------------------------- |
@@ -638,8 +643,7 @@ image, not the September 17 issue. CVE-2026-93377 was not listed in CISA KEV
 when checked; absence from that catalog does not establish safety.
 
 `services/shared/config/browser/launch.mjs` retains Google's September 17
-fixed-version floor, `153.0.8010.52`. Neither browser definition sets
-`BROWSER_ALLOW_UNPATCHED_VERSION`, so the floor is mandatory for both stacks:
+fixed-version floor, `153.0.8010.52`. None of the browser definitions sets `BROWSER_ALLOW_UNPATCHED_VERSION`, so the floor is mandatory for all three stacks:
 older cached `153.0.8010.47` images fail closed. The launcher's exact-version
 exception compatibility remains in code but is dormant; it is not an active
 deployment exception.
@@ -652,8 +656,9 @@ deployment exception.
     replace browser security updates.
 
 **Existing-app deployment:** with the aliases already sourced, run
-`dccd-app karakeep`, `dccd-app changedetection`, then `dccd-all`.
-Verify the actual Chromium version in **both** containers is at least
+`dccd-app karakeep`, `dccd-app changedetection`, `dccd-app openclaw` (skipped
+until its Custom App exists), then `dccd-all`.
+Verify the actual Chromium version in **each** browser container is at least
 `153.0.8010.52`, with no exception warning, and verify service health and
 browser workflows. The unchanged tag alone does not prove which build is
 running. Do not restore the obsolete override to start an older cached image.
@@ -663,8 +668,8 @@ The launcher mounts read-only at `/opt/browser/launch.mjs` and runs as
 with `--no-sandbox` on loopback port `9223` and relays internal port `9222`
 to it. A Node health check validates `/json/version` and its WebSocket URL.
 
-changedetection.io and Karakeep each use a dedicated `<app>-browser-proxy`.
-Both use the operator-approved Canonical image
+changedetection.io, Karakeep, and OpenClaw each use a dedicated `<app>-browser-proxy`.
+All use the operator-approved Canonical image
 `docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`
 and mount `services/shared/config/browser/squid.conf` read-only at
 `/etc/squid/squid.conf`.
@@ -689,8 +694,12 @@ Basic HTTP paths or optional AI calls.
 | State and logs           | No disk cache or persistent state; access/store logs disabled; diagnostics to stderr; pinger disabled                                         |
 | Readiness                | Bundled Perl sends a loopback-destination HTTP request and requires `403`, not just an open socket                                            |
 
-Chrome depends on a healthy proxy, and both applications depend on healthy
-Chrome. The denial probe tests one policy path, not every destination rule
+Chrome depends on a healthy proxy, and changedetection.io and Karakeep depend on
+healthy Chrome. OpenClaw differs: it has no hard `depends_on` on
+`openclaw-chrome`, so a browser fault such as the version guard cannot take the
+gateway down, and it attaches through a CDP profile in `./data/openclaw.json`
+(see the [OpenClaw browser network model](#openclaw-browser-network-and-access-model)).
+The denial probe tests one policy path, not every destination rule
 or browser workflow.
 
 Immich reuses the same Squid image, runtime hardening, destination deny rules,
@@ -806,7 +815,8 @@ The reservation provides an IP-based HTTP CDP endpoint, avoiding Docker
 hostname `Host` headers and a hardcoded transient WebSocket ID. HTTP discovery
 obtains the current endpoint on each connection. IPv4-only control matches
 the shared launcher's relay. Keep the subnet/range, Chrome address, and app
-driver URL coordinated.
+driver URL coordinated. OpenClaw uses the same IP-based CDP pattern; see the
+[OpenClaw browser network model](#openclaw-browser-network-and-access-model).
 
 `DEFAULT_FETCH_BACKEND=html_webdriver` selects browser fetching with
 `${FETCH_WORKERS:-2}` adjustable workers. Startup waits for successful init
@@ -1130,6 +1140,61 @@ operator validation under
 [issue #789](https://github.com/DevSecNinja/truenas-apps/issues/789).
 See [Restore Open Archiver](BACKUP.md#restore-open-archiver): database dumps
 alone are not a coordinated archive backup.
+
+### OpenClaw Browser Network and Access Model
+
+OpenClaw's browser tool uses a dedicated `openclaw-chrome` and
+`openclaw-browser-proxy` pair, started with the gateway but optional to use.
+Neither container has an init container, a dataset, secrets, or persisted
+state. The browser profile and cookies live on tmpfs only and are wiped when
+the container is recreated.
+
+| Network                   | Members and access                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| `openclaw-browser`        | Gateway, Chrome, and browser proxy; internal, IPv4-only CDP and HTTP proxy traffic |
+| `openclaw-browser-egress` | Browser proxy only; outbound connections to permitted public websites              |
+| `openclaw-frontend`       | Gateway and Traefik; UI routing and gateway outbound traffic                       |
+
+```mermaid
+flowchart LR
+    User[UI client] --> Proxy[Traefik: chain-auth]
+    Proxy -->|frontend: port 18789| Gateway[openclaw]
+    Gateway -->|openclaw-browser: CDP| Chrome[openclaw-chrome]
+    Chrome -->|HTTP proxy| Squid[openclaw-browser-proxy]
+    Squid --> Egress[Dedicated egress bridge]
+    Egress --> Web[Public websites only]
+```
+
+| Browser control reservation | Compose value                               |
+| --------------------------- | ------------------------------------------- |
+| Subnet                      | `172.30.100.24/29`                          |
+| Dynamic allocation range    | `172.30.100.24/30`                          |
+| Chrome `ipv4_address`       | `172.30.100.30` (outside the dynamic range) |
+| CDP endpoint (`cdpUrl`)     | `http://172.30.100.30:9222`                 |
+
+Chromium rejects non-IP `Host` headers on CDP, so the profile uses the static
+address instead of the Docker hostname. Keep the subnet/range, Chrome address,
+and `cdpUrl` coordinated, as for the
+[changedetection.io reservation](#changedetectionio-network-and-access-model).
+
+OpenClaw differs from changedetection.io and Karakeep in two ways:
+
+- **No hard `depends_on`**: the gateway does not wait for `openclaw-chrome`.
+    A browser fault, such as the fail-closed Chromium version guard, cannot take
+    the gateway down. The browser tool reports the browser as unreachable.
+- **Declared in mutable config**: OpenClaw has no environment-only declarative
+    path. The CDP profile (`browser.profiles.<name>.cdpUrl`), the narrow
+    `browser.ssrfPolicy.allowedHostnames` exception for the private CDP address,
+    and `tools.alsoAllow` live in `./data/openclaw.json` and are set in a
+    documented first-run step.
+
+The [public-website-only policy and residual risks](#browser-egress-policy-public-websites-only)
+apply. Two additions: the gateway shares `openclaw-browser`, so a compromised
+native browser can reach the gateway and the proxy, and the gateway's own tools
+such as `web_fetch` are not routed through this proxy. An AI agent that drives
+a browser is also exposed to prompt injection from page content, which network
+controls do not prevent. Operational setup, verification, and residual risk are
+in the [OpenClaw service guide](services/openclaw.md#8-optional-browser).
 
 ### Pocket ID Candidate Isolation
 

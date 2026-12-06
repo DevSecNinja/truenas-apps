@@ -348,6 +348,12 @@ process uses this identity. `karakeep-chrome` uses DHI's `65532:65532`,
 while its proxy uses `65534:65534`.
 Neither needs a new TrueNAS account or shared-group membership.
 
+The OpenClaw gateway keeps `svc-app-openclaw`. Its browser sidecar does not use
+that account: `openclaw-chrome` uses DHI's `65532:65532`, and
+`openclaw-browser-proxy` uses `65534:65534`. Neither needs a host account,
+shared-group membership, or the TrueNAS app allocation, because they mount
+no persistent host paths.
+
 #### Open Archiver Identity
 
 | Username                | UID  | Primary group           | Primary GID | Shared memberships | Services using the identity                                             |
@@ -430,10 +436,10 @@ See [retirement and restoration](RETIRED-SERVICES.md#arr-stack-retirement).
 
 ### Stateless Browser Proxies
 
-changedetection.io and Karakeep each use a dedicated Canonical Squid
+changedetection.io, Karakeep, and OpenClaw each use a dedicated Canonical Squid
 `7.2-26.04_edge` proxy using the same approved digest and shared read-only
 `services/shared/config/browser/squid.conf`. Both browser and proxy services
-are active by default in Compose, without profiles. Neither proxy needs a
+are active by default in Compose, without profiles. None of the proxies needs a
 dataset, host service account, ownership init, new secret, or database backup.
 Each uses only `/tmp` scratch, a read-only root filesystem, dropped
 capabilities, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, and a 100-PID limit.
@@ -447,7 +453,7 @@ do not add direct fallbacks, bypass rules, or Chrome egress networks.
 Non-browser Basic HTTP app traffic is not filtered through this proxy.
 
 The DHI browser mounts `services/shared/config/browser/launch.mjs`
-read-only. The minimum `153.0.8010.52` is mandatory: neither browser definition
+read-only. The minimum `153.0.8010.52` is mandatory: no browser definition
 sets `BROWSER_ALLOW_UNPATCHED_VERSION`, so older cached `153.0.8010.47`
 images fail closed. A fresh pull of the unchanged DHI tag
 reported Chromium `153.0.8010.52` from the actual binary on a disposable
@@ -461,11 +467,12 @@ or new persistent storage is required.
 Normal deployment recreates changed browser definitions; no profile-related
 shutdown is required for this transition. For existing apps **without a pending
 database migration/recovery**, use the sourced aliases to run
-`dccd-app karakeep`, `dccd-app changedetection`, then `dccd-all`.
+`dccd-app karakeep`, `dccd-app changedetection`, `dccd-app openclaw` (skipped
+until its Custom App exists), then `dccd-all`.
 If Karakeep still has the older Meilisearch database, follow
 [snapshot-protected recovery](BACKUP.md#snapshot-protected-app-recovery)
 first; do not use these aliases to install the recovery changes.
-Verify both browsers meet the version floor without an exception
+Verify each browser meets the version floor without an exception
 warning and that service health and browser workflows pass.
 See [Browser Runtime Validation](ARCHITECTURE.md#browser-runtime-validation)
 for historical synthetic checks on the older image and remaining checks.
@@ -479,6 +486,34 @@ runtime identity. The target TrueNAS runtime is rootful Docker. The proxy's
 effective runtime UID remains the explicitly configured non-root identity,
 which worked in the proxy test. No host UID-range or dependency change is
 required by this deployment.
+
+#### OpenClaw Browser Subnet Reservation
+
+| Reservation                | Value                                  |
+| -------------------------- | -------------------------------------- |
+| Internal IPv4-only network | `openclaw-browser`                     |
+| Subnet                     | `172.30.100.24/29`                     |
+| Dynamic allocation range   | `172.30.100.24/30`                     |
+| Chrome static address      | `172.30.100.30`                        |
+| CDP endpoint               | `cdpUrl` = `http://172.30.100.30:9222` |
+
+Chrome's address is outside the dynamic allocation range. OpenClaw reaches the
+CDP endpoint by IP because Chromium rejects non-IP `Host` headers. If
+relocating the subnet, update IPAM, Chrome's `ipv4_address`, and the `cdpUrl`
+in `./data/openclaw.json` (and its `browser.ssrfPolicy.allowedHostnames`
+entry) together. The gateway shares the control network with Chrome and the
+proxy. Only the proxy joins `openclaw-browser-egress`. See the
+[browser network model](ARCHITECTURE.md#openclaw-browser-network-and-access-model).
+
+These `172.30.100.0/24` subnets are taken, so the next free subnet is
+`172.30.100.32/29`:
+
+| Subnet             | Network                   | Used by         |
+| ------------------ | ------------------------- | --------------- |
+| `172.30.100.0/29`  | `gatus-frontend`          | gatus           |
+| `172.30.100.8/29`  | `alloy-frontend`          | alloy           |
+| `172.30.100.16/29` | `changedetection-browser` | changedetection |
+| `172.30.100.24/29` | `openclaw-browser`        | openclaw        |
 
 ### Immich Egress Proxies
 
