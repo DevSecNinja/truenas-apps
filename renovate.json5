@@ -50,6 +50,7 @@
       description: "Re-enable reviewed digest updates for commit-pinned git build contexts",
       matchManagers: ["custom.regex"],
       matchDatasources: ["git-refs"],
+      matchFileNames: ["services/gatus/compose.yaml"],
       matchUpdateTypes: ["digest"],
       enabled: true,
       minimumReleaseAge: "0",
