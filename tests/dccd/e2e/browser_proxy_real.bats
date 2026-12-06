@@ -155,13 +155,22 @@ check_source_browser_policy() {
       (($browser.profiles // []) | length == 0) and
       (($proxy.profiles // []) | length == 0) and
       ((.services[$app].profiles // []) | length == 0) and
-      (.services[$app].depends_on[$app + "-chrome"].condition == "service_healthy") and
+      (.services[$app].depends_on[$app + "-chrome"].condition == "service_healthy" or
+        ($app == "openclaw" and (.services.openclaw.depends_on["openclaw-chrome"] == null))) and
       (if $app == "changedetection" then
         (.services.changedetection.environment.DEFAULT_FETCH_BACKEND == "html_webdriver") and
         (.services.changedetection.environment.PLAYWRIGHT_DRIVER_URL == "http://172.30.100.22:9222") and
         ($browser.networks."changedetection-browser".ipv4_address == "172.30.100.22") and
         (.services.changedetection.environment.PLAYWRIGHT_BROWSER_TYPE == "chromium") and
         (.services.changedetection.environment.FAST_PUPPETEER_CHROME_FETCHER == "false")
+      elif $app == "openclaw" then
+        ($browser.networks."openclaw-browser".ipv4_address == "172.30.100.30") and
+        (.services.openclaw.networks | networks | sort) == ["openclaw-browser", "openclaw-frontend"] and
+        ($browser.volumes | length == 1) and
+        ($browser.env_file == [{"path": "../shared/env/tz.env"}]) and
+        ($browser.tmpfs == ["/tmp", "/var/cache/fontconfig"]) and
+        ($browser.read_only == true) and ($browser.cap_drop == ["ALL"]) and
+        ($browser.security_opt | index("no-new-privileges=true") != null)
       else
         ((.services."karakeep-workers".profiles // []) | length == 0) and
         (.services."karakeep-workers".depends_on.karakeep.condition == "service_healthy") and
@@ -201,10 +210,10 @@ check_source_browser_policy() {
     '
 }
 
-@test "browser_proxy: both apps enforce the version floor without override and retain mandatory proxy isolation" {
+@test "browser_proxy: all apps enforce the version floor without override and retain mandatory proxy isolation" {
     policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
     local app
-    for app in changedetection karakeep; do
+    for app in changedetection karakeep openclaw; do
         run check_source_browser_policy "${app}"
         assert_success
         assert_output "true"

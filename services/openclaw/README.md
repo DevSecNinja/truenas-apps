@@ -52,26 +52,33 @@ pairing approval instead of the shared gateway token.
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
-- **Networks**: `openclaw-frontend` (Traefik-facing)
+- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-browser` (internal and IPv4-only; shared by the gateway, `openclaw-chrome`, and `openclaw-browser-proxy`, with no internet route), and `openclaw-browser-egress` (browser proxy only; outbound connections to public websites)
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
     - `/home/node` (owner `3127:3127`, mode `0700`). It is the traversable parent for the `./data` bind mount at `/home/node/.openclaw`, because the image's own `/home/node` is not reachable for UID `3127`. It also holds the ephemeral `~/.config` (legacy auth-profile secret key directory), which is intentionally not persisted because the Copilot token lives in the `./data` store.
 - **Init image**: `docker.io/library/busybox:1.38.0`
+- **Browser sidecar**: `openclaw-chrome` and `openclaw-browser-proxy` back OpenClaw's optional browser tool. Both are stateless (tmpfs only, no profile or cookies persisted), so they need no backup. Unlike Karakeep and changedetection.io, `openclaw` has no `depends_on` on `openclaw-chrome`: a browser fault, such as the fail-closed Chromium version guard, cannot take the gateway down, and the tool only reports the browser as unreachable. See [Browser (optional)](#8-optional-browser), [Browser Security and Residual Risk](#browser-security-and-residual-risk), and the [shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-public-websites-only)
 
 ### Services
 
-| Container       | Role                                                                                                                                    |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
-| `openclaw`      | OpenClaw gateway process with persistent state under `/home/node/.openclaw`                                                             |
+| Container                | Role                                                                                                                                    |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `openclaw-init`          | One-shot init: chowns `./data` to `3127:3127` before startup. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
+| `openclaw`               | OpenClaw gateway process with persistent state under `/home/node/.openclaw`                                                             |
+| `openclaw-browser-proxy` | Stateless Squid proxy for the browser; allows public websites only (ports 80/443, CONNECT only to 443)                                  |
+| `openclaw-chrome`        | Headless Chromium (DHI Playwright) for the browser tool, reached over CDP at `172.30.100.30:9222`; tmpfs only, no persisted state       |
 
 ### Volumes
 
 | Host path | Container path         | Purpose                                                           |
 | --------- | ---------------------- | ----------------------------------------------------------------- |
 | `./data`  | `/home/node/.openclaw` | OpenClaw gateway config, conversation history, and workspace data |
+
+`openclaw-chrome` and `openclaw-browser-proxy` mount no `./data`, `./config`, or
+secrets. Their only mounts are the read-only shared launcher and Squid policy
+under `../shared/config/browser`.
 
 ## Secrets
 
@@ -428,7 +435,101 @@ and the one-off rebuild were run on `svlnas` and worked. For example, the
 rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
 `Memory index updated (main): 6 files indexed`.
 
-### 8. Verify
+### 8. Optional: Browser
+
+The default OpenClaw image ships no Chromium, so the browser tool cannot work
+without the sidecar. `openclaw-chrome` and `openclaw-browser-proxy` already run
+from `compose.yaml`. This step attaches the gateway to the browser over CDP.
+`web_fetch` and `web_search` are separate tools. They do not use the sidecar and
+are not routed through its proxy.
+
+OpenClaw has no environment-only way to declare this. The settings live in the
+mutable, gitignored `./data/openclaw.json`, so this is a one-time manual step.
+Read [Browser Security and Residual Risk](#browser-security-and-residual-risk)
+before enabling it.
+
+<!-- dprint-ignore -->
+!!! warning "Unverified against a live instance"
+    The `browser.*` and `tools.alsoAllow` keys come from the OpenClaw
+    documentation (v2026.12.2) and have not been verified against a running
+    gateway. Confirm each key with `config get` after setting it. The exact
+    placement of `tools.alsoAllow` may differ for a per-agent setup
+    (`agents.entries.<id>.tools.alsoAllow`).
+
+1. Confirm that the sidecar containers are healthy:
+
+    ```sh
+    sudo docker ps --filter name=openclaw-chrome --filter name=openclaw-browser-proxy
+    ```
+
+    Both should report `healthy`. If `openclaw-chrome` does not, see
+    [`openclaw-chrome` is unhealthy](#openclaw-chrome-is-unhealthy).
+2. Attach OpenClaw to the sidecar with a remote CDP profile named `sidecar` and
+    allow the browser tool:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"browser.enabled","value":true},{"path":"browser.defaultProfile","value":"sidecar"},{"path":"browser.profiles.sidecar","value":{"cdpUrl":"http://172.30.100.30:9222"}},{"path":"browser.ssrfPolicy","value":{"allowedHostnames":["172.30.100.30"]}},{"path":"tools.alsoAllow","value":["browser"]}]'
+    ```
+
+    - `browser.enabled` turns the browser tool on.
+    - `browser.defaultProfile` selects the `sidecar` profile.
+    - `browser.profiles.sidecar.cdpUrl` is the static CDP address of
+        `openclaw-chrome`. A remote `cdpUrl` means OpenClaw never launches a
+        local browser.
+    - `browser.ssrfPolicy.allowedHostnames` is the narrowest exception that
+        lets OpenClaw reach the private-IP CDP endpoint, which the default SSRF
+        policy rejects.
+    - `tools.alsoAllow` adds the browser tool to the agent tool policy. The
+        `coding` tool profile does not include it.
+
+    The `cdpUrl` must use the IP address, not a hostname. Chromium rejects
+    non-IP `Host` headers on CDP, which is why `openclaw-chrome` has a static
+    address on `openclaw-browser`.
+
+<!-- dprint-ignore -->
+!!! danger "Keep the SSRF exception narrow"
+    Never set `dangerouslyAllowPrivateNetwork`, and do not set it to `false`
+    either: strict mode breaks the proxy routing. Only the CDP address belongs
+    in `allowedHostnames`. OpenClaw still blocks navigation to private
+    destinations by default, in addition to the Squid boundary.
+
+3. Confirm that the keys were stored:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config get browser
+    sudo docker exec openclaw node dist/index.js config get tools.alsoAllow
+    ```
+
+4. Verify the browser end to end:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar doctor
+    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar start
+    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open https://example.com
+    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar tabs
+    ```
+
+    `doctor` should not report the CDP endpoint as blocked, and `tabs` should
+    list the `example.com` tab. If `doctor` still reports the SSRF policy as
+    blocking after step 2, restart the gateway with `sudo docker restart openclaw`
+    and run it again. The OpenClaw documentation is inconsistent on whether
+    browser SSRF policy changes need a gateway restart or hot-reload.
+5. Run the negative test. Opening a private or LAN address must be refused:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open http://192.168.1.1/
+    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open http://openclaw/
+    ```
+
+    A refusal from OpenClaw's SSRF guard or a Squid `403` both count as a pass.
+    If either page loads, stop and check the network membership of
+    `openclaw-chrome` and the proxy configuration before using the browser tool.
+
+The sidecar is stateless and needs no backup. The settings from step 2 live in
+`./data/openclaw.json` and are covered by the dataset snapshots. The exact
+output of the commands in this step is not verified.
+
+### 9. Verify
 
 - `sudo docker ps` shows `openclaw` as `healthy`
 - The Gatus and Homepage entries for OpenClaw appear
@@ -440,8 +541,59 @@ rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
 - If memory search embeddings are enabled, `memory search` returns results
     without a provider error and without a `stale` field after the rebuild
     (step 7)
+- If the browser is enabled, `browser --browser-profile sidecar doctor` passes,
+    `open https://example.com` works, and the private-address negative test is
+    refused (step 8)
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
+
+## Browser Security and Residual Risk
+
+An AI agent that drives a browser is exposed to prompt injection. Instructions
+hidden in a web page can steer the agent, and browser tool results are
+untrusted content. The network controls below limit where a compromised or
+misled browser can connect. They do not stop the agent from being misled.
+
+Mitigations:
+
+- **No private network reach**: Squid allows public destinations only, and
+    `openclaw-chrome` sits on an internal network with no internet route.
+    OpenClaw's own SSRF guard also blocks private navigation by default. The
+    OpenClaw documentation states that its Playwright routing is not a network
+    firewall, so Squid and the network isolation are the real boundary.
+- **No OpenClaw secrets or state in the browser container**: it mounts no
+    `./data`, `./config`, or secrets.
+- **No persistent profile or cookies**: `/tmp` and `/var/cache/fontconfig` are
+    tmpfs, wiped when the container is recreated.
+- **No published ports and no Traefik labels** on the browser or proxy.
+- **Runtime limits**: UID `65532`, read-only root, `cap_drop: ALL`,
+    `no-new-privileges`, `${CHROME_MEM_LIMIT:-2048m}`, and 512 PIDs.
+- **Fail-closed version guard**: the shared launcher refuses to start Chromium
+    below the mandatory minimum version.
+
+Residual risk:
+
+- **Prompt injection** from public web pages remains possible. The agent acts
+    with the tools and credentials it already has.
+- **`--no-sandbox`**: the shared launcher runs Chromium without its sandbox. A
+    compromised native browser can reach its peers on `openclaw-browser`, which
+    are the OpenClaw gateway and the proxy, because the gateway shares that
+    internal network.
+- **Logged-in sites**: the agent can act on any public site the browser is
+    logged into. No accounts are logged in by default, so do not log the browser
+    into accounts.
+- **Exfiltration**: public-only egress still allows sending web content to
+    attacker-controlled public sites.
+- **Other gateway tools**: `web_fetch` and the other gateway tools are not
+    routed through this proxy.
+- **DNS rebinding**: complete protection has not been established, as for the
+    other browser sidecars.
+- **Chromium CVEs** need an updated image. Renovate proposes the update, and
+    the version guard blocks images below the minimum.
+
+See the [shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-public-websites-only)
+and the [OpenClaw browser network model](../ARCHITECTURE.md#openclaw-browser-network-and-access-model).
+This sidecar has not been deployed or tested on the host yet.
 
 ## Troubleshooting
 
@@ -559,6 +711,62 @@ login, or a discovery timeout on the Copilot `/models` endpoint. Check in order:
     [step 7](#7-optional-github-copilot-memory-search-embeddings).
 - `StateDatabaseAccessError ... offline maintenance` right after a restart is
     transient. Wait with the readiness one-liner from step 7.2.
+
+### The browser is disabled or the browser tool is missing
+
+The browser tool needs three things: the browser plugin loaded, the browser
+enabled, and the tool allowed by the agent tool policy. Check in order:
+
+- `plugins.allow` is an allowlist that does not include `browser`, so the
+    plugin is not loaded. Read it with
+    `sudo docker exec openclaw node dist/index.js config get plugins.allow` and
+    add `browser` to the existing entries without dropping the others.
+- `browser.enabled` is not `true`. Check it with
+    `sudo docker exec openclaw node dist/index.js config get browser`.
+- The agent tool profile excludes the browser tool. The `coding` profile does
+    not include it, so set `tools.alsoAllow` to `["browser"]` as in
+    [step 8](#8-optional-browser). For a per-agent setup the key is
+    `agents.entries.<id>.tools.alsoAllow`.
+
+### The CDP endpoint is blocked by the SSRF policy
+
+The default browser SSRF policy rejects a private-IP CDP endpoint, and
+`openclaw-chrome` has a private address. Confirm that
+`browser.ssrfPolicy.allowedHostnames` contains the CDP address from `cdpUrl`,
+then run `doctor` again. If it still reports the policy as blocking, restart the
+gateway with `sudo docker restart openclaw`. Do not set
+`dangerouslyAllowPrivateNetwork` to work around this, and do not set it to
+`false`.
+
+### `cdpUrl` with a hostname fails
+
+Chromium rejects non-IP `Host` headers on CDP, so
+`http://openclaw-chrome:9222` does not work. Use the static address from
+`compose.yaml` in `cdpUrl`, and keep it in sync with
+`browser.ssrfPolicy.allowedHostnames`.
+
+### `openclaw-chrome` is unhealthy
+
+Read the container logs:
+
+```sh
+sudo docker logs --tail 50 openclaw-chrome
+```
+
+The shared launcher fails closed when the Chromium version is below the
+mandatory minimum, so an older cached image never starts. Pull the current
+image through a normal deployment (`dccd-app openclaw`) instead of adding an
+exception. `openclaw-chrome` also waits for a healthy `openclaw-browser-proxy`,
+so check `sudo docker logs openclaw-browser-proxy` as well. The gateway stays up
+while the browser is unhealthy, and the browser tool reports the browser as
+unreachable.
+
+### The proxy returns `403` for a private destination
+
+This is expected. `openclaw-browser-proxy` serves public websites only. Do not
+add `DIRECT` fallbacks, bypass rules, or extra Chrome networks to work around
+it. Internal sites are intentionally unsupported, see the
+[shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-public-websites-only).
 
 ## Database Backup
 
@@ -774,3 +982,4 @@ not application-consistent. SQLite recovers from its WAL after a crash.
 - Upstream expects one gateway per state volume. Stop the old container before starting the new one, so two gateways never share `./data`.
 - The official image does not update itself. `openclaw update` tells you to pull a new image instead.
 - Take a dataset snapshot of `./data` before every upgrade.
+- The browser image and the shared launcher and Squid policy under `services/shared/config/browser/` are updated separately. A launcher or policy change recreates `openclaw-chrome` and `openclaw-browser-proxy` on the next deployment through `config.watch`, without touching the gateway.

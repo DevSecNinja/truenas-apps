@@ -33,6 +33,7 @@ setup() {
     declare -gA EXPECTED_LIMITS=(
         [karakeep]='{"karakeep":100,"karakeep-browser-proxy":100,"karakeep-chrome":512,"karakeep-db-backup":100,"karakeep-init":50,"karakeep-meilisearch":100,"karakeep-workers":100}'
         [changedetection]='{"changedetection":100,"changedetection-browser-proxy":100,"changedetection-chrome":512,"changedetection-init":100}'
+        [openclaw]='{"openclaw":100,"openclaw-browser-proxy":100,"openclaw-chrome":512,"openclaw-init":50}'
     )
 }
 
@@ -63,9 +64,9 @@ render_browser_task_limits() {
         jq -cS '.services | with_entries(.value = .value.pids_limit)'
 }
 
-@test "browser_task_limits: both browsers render 512 by default without changing non-browser limits" {
+@test "browser_task_limits: all browsers render 512 by default without changing non-browser limits" {
     local app
-    for app in karakeep changedetection; do
+    for app in karakeep changedetection openclaw; do
         run render_browser_task_limits "${app}"
         assert_success
         assert_output "${EXPECTED_LIMITS[$app]}"
@@ -74,7 +75,7 @@ render_browser_task_limits() {
 
 @test "browser_task_limits: CHROME_PIDS_LIMIT cannot override fixed browser or non-browser limits" {
     local app limit
-    for app in karakeep changedetection; do
+    for app in karakeep changedetection openclaw; do
         for limit in 0 -1 256; do
             run render_browser_task_limits "${app}" "CHROME_PIDS_LIMIT=${limit}"
             assert_success
@@ -85,7 +86,7 @@ render_browser_task_limits() {
 
 @test "browser_task_limits: source retains Node launcher, healthy proxy dependency and browser isolation" {
     local app document
-    for app in karakeep changedetection; do
+    for app in karakeep changedetection openclaw; do
         run yq --yaml-fix-merge-anchor-to-spec=true -o=json 'explode(.)' \
             "${REPO_ROOT}/services/${app}/compose.yaml"
         assert_success
