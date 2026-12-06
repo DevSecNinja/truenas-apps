@@ -480,6 +480,18 @@ effective runtime UID remains the explicitly configured non-root identity,
 which worked in the proxy test. No host UID-range or dependency change is
 required by this deployment.
 
+### Immich Egress Proxies
+
+Immich runs two per-service Squid proxies, `immich-server-proxy` and
+`immich-ml-proxy`, on the same digest-pinned Canonical image as the browser
+proxies. Each mounts its own read-only config from
+`services/immich/config/squid/` and allows HTTPS `CONNECT` only to a fixed host
+allowlist. Like the browser proxies, neither needs a dataset, host service
+account, ownership init, new secret, or backup. Each runs as `65534:65534`
+with `/tmp` scratch, a read-only root, dropped capabilities,
+`${PROXY_MEM_LIMIT:-256m}`, and a 100-PID limit, with no published ports.
+See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egress-model).
+
 ### Shared Purpose Groups
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
