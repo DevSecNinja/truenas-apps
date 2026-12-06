@@ -104,6 +104,16 @@ setup() {
     refute_output --partial "http_access allow all"
 }
 
+@test "signal: egress proxy denies non-public and special-use destinations, including IPv6, before allowing CONNECT" {
+    run grep -E '^acl (eligible|forbidden)_destination ' "${SQUID_CONF}"
+    assert_output --partial "acl eligible_destination dst 1.0.0.0-223.255.255.255 2000::/3"
+    assert_output --partial "acl forbidden_destination dst 2001::/23 2001:db8::/32 2002::/16 3fff::/20"
+    run grep -nE '^http_access (deny !eligible_destination|deny forbidden_destination|allow CONNECT)' "${SQUID_CONF}"
+    assert_line --index 0 --partial "deny !eligible_destination"
+    assert_line --index 1 --partial "deny forbidden_destination"
+    assert_line --index 2 --partial "allow CONNECT"
+}
+
 @test "signal: egress proxy mounts its config read-only from the git-tracked config directory" {
     run yq -r '.services."openclaw-signal-egress".volumes[]' "${COMPOSE}"
     assert_output "./config/signal-squid.conf:/etc/squid/squid.conf:ro"

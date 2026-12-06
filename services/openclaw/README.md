@@ -914,10 +914,20 @@ The aliases must already be sourced, as in
     sudo docker exec openclaw node dist/index.js plugins install "@openclaw/signal@${SIGNAL_PLUGIN_VERSION}"
     ```
 
-6. Check the existing bindings, because step 7 sets `bindings` as a whole.
+6. Check the existing bindings, because step 7 sets `bindings` as a whole, and the plugin allowlist, which step 7 must not replace.
 
     ```sh
     sudo docker exec openclaw node dist/index.js config get bindings
+    sudo docker exec openclaw node dist/index.js config get plugins.allow
+    sudo docker exec openclaw node dist/index.js plugins list
+    ```
+
+    If `plugins.allow` is unset, leave it unset. If it prints a list, enter that list with `signal` appended as one JSON array (for example `["a","b","signal"]` using the IDs it printed), then add it to the plugin set. Setting only `signal` would disable the other plugins, such as the model provider and `device-pair`.
+
+    ```sh
+    read -r PLUGINS_ALLOW_JSON
+    sudo docker exec openclaw node dist/index.js config set --batch-json "[{\"path\":\"plugins.allow\",\"value\":${PLUGINS_ALLOW_JSON}}]"
+    unset PLUGINS_ALLOW_JSON
     ```
 
 7. Apply the channel configuration. It is stored in `./data`, not in Git.
@@ -925,11 +935,10 @@ The aliases must already be sourced, as in
     ```sh
     SIGNAL_BATCH=$(cat << EOF
     [
-    {"path":"plugins.allow","value":["signal"]},
     {"path":"channels.signal","value":{"enabled":true,"account":"${SIGNAL_NUMBER}","transport":{"kind":"container","url":"http://openclaw-signal:8080"},"dmPolicy":"allowlist","allowFrom":["${SIGNAL_OWNER_NUMBER}"],"groupPolicy":"disabled","ignoreAttachments":true,"configWrites":false,"sendReadReceipts":false}},
     {"path":"session.dmScope","value":"per-channel-peer"},
     {"path":"tools.message.crossContext.allowAcrossProviders","value":false},
-    {"path":"agents.entries.signal.tools","value":{"profile":"messaging","deny":["group:automation","group:runtime","group:fs","gateway","cron","sessions_spawn","sessions_send"]}},
+    {"path":"agents.entries.signal.tools","value":{"profile":"messaging","deny":["group:automation","group:runtime","group:fs","gateway","cron","sessions_spawn","sessions_send","sessions_create"]}},
     {"path":"bindings","value":[{"match":{"channel":"signal"},"agentId":"signal"}]}
     ]
     EOF
@@ -986,14 +995,14 @@ A dedicated `signal` agent is bound to the channel with
 `bindings: [{match: {channel: "signal"}, agentId: "signal"}]` and uses the
 `messaging` tool profile with these denials:
 
-| Denied                            | What the Signal agent cannot do            |
-| --------------------------------- | ------------------------------------------ |
-| `group:automation`                | Create or manage automations               |
-| `group:runtime`                   | Run commands or processes                  |
-| `group:fs`                        | Read or write files                        |
-| `gateway`                         | Inspect or change gateway configuration    |
-| `cron`                            | Schedule jobs                              |
-| `sessions_spawn`, `sessions_send` | Start sessions or send into other sessions |
+| Denied                                               | What the Signal agent cannot do            |
+| ---------------------------------------------------- | ------------------------------------------ |
+| `group:automation`                                   | Create or manage automations               |
+| `group:runtime`                                      | Run commands or processes                  |
+| `group:fs`                                           | Read or write files                        |
+| `gateway`                                            | Inspect or change gateway configuration    |
+| `cron`                                               | Schedule jobs                              |
+| `sessions_spawn`, `sessions_send`, `sessions_create` | Start sessions or send into other sessions |
 
 What has not been checked against the pinned OpenClaw version is the effective
 tool list of the `messaging` profile, so confirm it with `security audit`.
@@ -1044,16 +1053,16 @@ Review date: 2026-12-06. Format follows
 
 #### bbernhard/signal-cli-rest-api
 
-| Item              | Result                                                                                                                                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Reference         | `docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9` (index digest)                                                           |
-| Platforms         | amd64 `2636c9bf...`, arm64 `85abd4a5...`, arm/v7 `d0577a5d...`                                                                                                                                   |
-| Contents          | Published 2026-11-21. Bundles signal-cli 0.14.10 on Debian 13.7 with OpenJDK 25. Rootless since 0.101 (`USER signal-api`, s6-overlay, `S6_READ_ONLY_ROOT=1`)                                     |
-| Maintenance flag  | **partial**                                                                                                                                                                                      |
-| Confidence        | Medium. Active releases are evidenced by the 2026-11-21 publication. The delivery of dependency fixes into the image is not: the scan below shows fixes available upstream that this build lacks |
-| Alternatives      | No DHI or Chainguard equivalent exists. The image is a user-mandated choice                                                                                                                      |
-| Security advisory | Upstream advisory status for this release was not verified                                                                                                                                       |
-| Trivy             | Trivy 0.76 on this exact digest, HIGH and CRITICAL, fixed only, run 2026-12-06: 64 findings (below). No separate SBOM was reviewed; the package inventory comes from the scan                    |
+| Item              | Result                                                                                                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reference         | `docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9` (index digest)                                                                                                            |
+| Platforms         | amd64 `2636c9bf...`, arm64 `85abd4a5...`, arm/v7 `d0577a5d...`                                                                                                                                                                                    |
+| Contents          | Published 2026-11-21. Bundles signal-cli 0.14.10 on Debian 13.7 with OpenJDK 25. Rootless since 0.101 (`USER signal-api`, s6-overlay, `S6_READ_ONLY_ROOT=1`)                                                                                      |
+| Maintenance flag  | **partial**                                                                                                                                                                                                                                       |
+| Confidence        | Medium. Active releases are evidenced by the 2026-11-21 publication. The delivery of dependency fixes into the image is not: the scan below shows fixes available upstream that this build lacks                                                  |
+| Alternatives      | No DHI or Chainguard equivalent exists. The image is a user-mandated choice                                                                                                                                                                       |
+| Security advisory | Upstream advisory status for this release was not verified                                                                                                                                                                                        |
+| Trivy             | Trivy 0.76 on this exact digest, HIGH and CRITICAL, fixed only, run 2026-12-06: 69 raw entries (21 distinct advisories), counted per affected package or binary (below). No separate SBOM was reviewed; the package inventory comes from the scan |
 
 | Component                                                                                    | Findings         | Fixed in            |
 | -------------------------------------------------------------------------------------------- | ---------------- | ------------------- |
@@ -1086,18 +1095,18 @@ The adoption gate is cleared for this one digest by an explicit exception, as
 required by
 [Adoption Gate and Remediation Ownership](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
 
-| Item                  | Record                                                                                                                                                                                                                  |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Approved by           | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                             |
-| Image and platform    | `docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9`, scanned on linux/amd64 (the TrueNAS host). arm64 was not scanned and is not covered            |
-| Findings covered      | The 64 fixable HIGH findings in the table above, from the 2026-12-06 scan of that exact digest. Nothing else: a new digest, a new finding, or a CRITICAL finding is not covered                                         |
-| Applicability         | See the reachability assessment above. It is an analysis, not a runtime test, and `wire-runtime-jvm` on the Signal protobuf path is not ruled out                                                                       |
-| Scope                 | `openclaw-signal` in this stack only                                                                                                                                                                                    |
-| Mitigations           | No published ports, no Traefik exposure, internal-only `openclaw-signal` network, egress only through the `.signal.org` CONNECT allowlist, read-only root, non-root user, all capabilities dropped, attachments ignored |
-| Residual risk         | A flaw in the Signal protobuf or Go HTTP paths could be reached by hostile messages from Signal servers or by a compromised proxy path. Impact is limited to the sidecar and the Signal account state                   |
-| Upstream tracking     | Remediation belongs upstream: the next bbernhard release or rebuild. Each new digest is reviewed again through Renovate and the weekly Trivy image scan                                                                 |
-| Expiry and exit       | Review by 2027-01-05. Exit: a digest without the fixable HIGH findings, after which this exception is removed. If none exists, the owner renews it explicitly or the sidecar is disabled                                |
-| Suppression mechanism | None. `.trivyignore.yaml` is not used: it is for findings without an upstream fix, and the weekly scan only gates on CRITICAL. The findings stay visible in scan output, and this record is the exception               |
+| Item                  | Record                                                                                                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Approved by           | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                          |
+| Image and platform    | `docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9`, scanned on linux/amd64 (the TrueNAS host). arm64 was not scanned and is not covered                         |
+| Findings covered      | All 69 raw fixable HIGH entries in the table above (64 Debian, 1 Java, 4 Go; 21 distinct advisories), from the 2026-12-06 scan of that exact digest. Nothing else: a new digest, a new finding, or a CRITICAL finding is not covered |
+| Applicability         | See the reachability assessment above. It is an analysis, not a runtime test, and `wire-runtime-jvm` on the Signal protobuf path is not ruled out                                                                                    |
+| Scope                 | `openclaw-signal` in this stack only                                                                                                                                                                                                 |
+| Mitigations           | No published ports, no Traefik exposure, internal-only `openclaw-signal` network, egress only through the `.signal.org` CONNECT allowlist, read-only root, non-root user, all capabilities dropped, attachments ignored              |
+| Residual risk         | A flaw in the Signal protobuf or Go HTTP paths could be reached by hostile messages from Signal servers or by a compromised proxy path. Impact is limited to the sidecar and the Signal account state                                |
+| Upstream tracking     | Remediation belongs upstream: the next bbernhard release or rebuild. Each new digest is reviewed again through Renovate and the weekly Trivy image scan                                                                              |
+| Expiry and exit       | Review by 2027-01-05. Exit: a digest without the fixable HIGH findings, after which this exception is removed. If none exists, the owner renews it explicitly or the sidecar is disabled                                             |
+| Suppression mechanism | None. `.trivyignore.yaml` is not used: it is for findings without an upstream fix, and the weekly scan only gates on CRITICAL. The findings stay visible in scan output, and this record is the exception                            |
 
 #### Egress proxy image (Squid)
 
@@ -1157,9 +1166,10 @@ Nothing in the Signal channel has run end to end. These items are untested:
     and `/v1/qrcodelink` work in `json-rpc` mode without a temporary mode
     switch.
 - **OpenClaw configuration**: the exact key placement (`agents.entries` versus
-    another path, `tools` deny syntax), whether `plugins.allow` set to
-    `signal` leaves the bundled `device-pair` plugin working for the iOS app
-    (compare `plugins list` before and after), and whether plugin install works
+    another path, `tools` deny syntax), whether appending `signal` to an
+    existing `plugins.allow` list leaves the bundled `device-pair` plugin and
+    the model provider working (compare `plugins list` before and after), and
+    whether plugin install works
     under the read-only OpenClaw root with state in `./data`.
 - **Upstream security status**: the upstream advisory status for the pinned
     release and the Trivy findings covered by the image exception.
