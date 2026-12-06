@@ -619,7 +619,8 @@ The Home Assistant steps run inside the `home-assistant` container over `127.0.0
 Notes:
 
 - **Rotation and retries**: run it again. The new token is stored before the old ones are revoked, so a failed write leaves the earlier token valid and the next run cleans up any orphan. The running OpenClaw container keeps using the revoked token until you run `dccd-app openclaw`.
-- **`--output`**: the repository secret is not changed, so deploying does not pick up the new token until you merge the generated ciphertext into `services/openclaw/secret.sops.env`.
+- **Concurrent runs**: a lock (`/tmp/openclaw-ha-token.lock`, override with `OPENCLAW_HA_TOKEN_LOCK`) covers provisioning, storage and revocation, so a second run is refused while one is in progress.
+- **`--output`**: the repository secret is not changed and the previous token stays valid, so the running gateway keeps working while you merge the generated ciphertext into `services/openclaw/secret.sops.env`. After merging and running `dccd-app openclaw`, run `bash scripts/openclaw-ha-token.sh --revoke-old`. It prompts for the owner credentials again and revokes every token except the one stored in the repository secret. It refuses to revoke anything if that token is not found in Home Assistant.
 - **Dirty checkout**: writing the encrypted file leaves `git status` dirty on `svlnas`, and the unattended `dccd.sh` run stops on uncommitted changes. Either commit the updated ciphertext from a workstation and run `git checkout -- services/openclaw/secret.sops.env` on `svlnas`, or run the script with `--output <file>` to leave the checkout untouched and copy the resulting ciphertext into a pull request yourself.
 - **Owner with MFA**: the script also prompts for an MFA code. Press Enter if the owner account has none. With several MFA methods enabled it selects TOTP when available.
 - **Key location**: set `SOPS_AGE_KEY_FILE` (default `<repo>/age.key`) or `SOPS_AGE_KEY_CMD` if the key lives elsewhere.

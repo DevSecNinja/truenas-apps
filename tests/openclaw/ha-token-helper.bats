@@ -98,6 +98,36 @@ PY
   assert_output --partial "TOKEN_ID=token-1"
 }
 
+@test "revoke-stored keeps only the stored token" {
+  run run_helper provision
+  assert_success
+  run run_helper provision
+  assert_success
+  stored_jwt="$(printf '%s\n' "${output}" | sed -n 's/^TOKEN=//p')"
+  [ "$(token_count)" = "2" ]
+
+  run run_helper revoke-stored "" "${stored_jwt}"
+  assert_success
+  assert_output "REVOKED=1"
+  [ "$(token_count)" = "1" ]
+}
+
+@test "revoke-stored refuses to revoke when the stored token is unknown" {
+  run run_helper provision
+  assert_success
+  old_jwt="$(printf '%s\n' "${output}" | sed -n 's/^TOKEN=//p')"
+  run run_helper provision
+  assert_success
+  run run_helper revoke "" token-2
+  assert_success
+  [ "$(token_count)" = "1" ]
+
+  run run_helper revoke-stored "" "${old_jwt}"
+  assert_failure
+  assert_output --partial "ERROR:stored_token_not_found"
+  [ "$(token_count)" = "1" ]
+}
+
 @test "an MFA owner without a code fails with a fixed error code" {
   export FAKE_HA_MFA=1
   run run_helper provision ""

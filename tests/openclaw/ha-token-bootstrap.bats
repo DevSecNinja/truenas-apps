@@ -27,6 +27,7 @@ setup() {
   export SOPS_AGE_KEY_FILE="${WORK}/age.key"
   export OPENCLAW_SECRET_FILE="${WORK}/secret.sops.env"
   export OPENCLAW_HA_TOKEN_TTY="${WORK}/tty"
+  export OPENCLAW_HA_TOKEN_LOCK="${WORK}/lock"
   : >"${SOPS_AGE_KEY_FILE}"
 
   cat >"${OPENCLAW_SECRET_FILE}" <<'EOF'
@@ -177,6 +178,43 @@ stored_value() {
   assert_output --partial "repository secret is unchanged"
   assert_output --partial "Import "
   refute_output --partial "Next: run 'dccd-app openclaw'"
+  run cat "${MOCK_LOG}/events"
+  assert_output $'helper:provision\nsops:set'
+}
+
+@test "--revoke-old revokes everything except the stored token" {
+  stored="$(printf 'HOME_ASSISTANT_TOKEN=ENC[AES256_GCM,%s]\n' "${FAKE_TOKEN}")"
+  printf '%s\n' "${stored}" >>"${OPENCLAW_SECRET_FILE}"
+  run bash "${SCRIPT}" --revoke-old
+  assert_success
+  run cat "${MOCK_LOG}/events"
+  assert_output "helper:revoke-stored"
+  [ "$(sed -n '6p' "${MOCK_LOG}/helper.stdin.revoke-stored")" = "${FAKE_TOKEN}" ]
+}
+
+@test "--revoke-old fails without a stored token and revokes nothing" {
+  run bash "${SCRIPT}" --revoke-old
+  assert_failure
+  [ ! -e "${MOCK_LOG}/events" ]
+}
+
+@test "--revoke-old cannot be combined with --output" {
+  run bash "${SCRIPT}" --revoke-old --output "${WORK}/out.env"
+  assert_failure
+  assert_output --partial "cannot be combined"
+}
+
+@test "an overlapping run is refused while the lock is held" {
+  if ! command -v flock >/dev/null 2>&1; then
+    skip "flock is not available"
+  fi
+  exec 8>"${OPENCLAW_HA_TOKEN_LOCK}"
+  flock --exclusive --nonblock 8
+  run bash "${SCRIPT}"
+  assert_failure
+  assert_output --partial "Another run of this script is in progress"
+  [ ! -e "${MOCK_LOG}/events" ]
+  exec 8>&-
 }
 
 @test "stops before touching Home Assistant when the age key is missing" {

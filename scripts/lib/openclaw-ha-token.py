@@ -8,12 +8,12 @@ and aiohttp that ship with Home Assistant. It talks to the local instance on
 Secrets are read from stdin only, never from argv or the environment. stdin is
 exactly six lines:
 
-    1. mode: "provision" or "revoke"
-    2. admin username (provision only)
-    3. admin password (provision only)
+    1. mode: "provision", "revoke" or "revoke-stored"
+    2. admin username (not used by revoke)
+    3. admin password (not used by revoke)
     4. admin MFA code, or empty
     5. password of the OpenClaw user
-    6. long-lived token id to keep (revoke only)
+    6. revoke: long-lived token id to keep; revoke-stored: the stored token
 
 stdout carries machine-readable result lines (the token on provision). stderr
 carries only fixed, non-secret error codes. Nothing else is ever printed.
@@ -269,27 +269,27 @@ async def provision(session, args, lines):
     print(f"TOKEN_ID={token_id(jwt)}")
 
 
-async def revoke(session, args, lines):
-    name, client_prefix = args
-    password, keep_id = lines[4], lines[5]
-    if not keep_id:
-        raise Fail("keep_token_id_required")
-
+async def revoke_others(session, name, client_prefix, password, keep_id, must_exist):
     access, refresh = await login(session, name, password, "")
     try:
         sock = await Socket.open(session, access)
         try:
-            revoked = 0
-            for item in await sock.call("auth/refresh_tokens"):
-                client_name = item.get("client_name") or ""
-                managed = client_name == client_prefix or client_name.startswith(
-                    client_prefix + "-"
+            tokens = await sock.call("auth/refresh_tokens")
+            managed_tokens = [
+                item
+                for item in tokens
+                if item.get("type") == LLAT_TYPE
+                and (
+                    (item.get("client_name") or "") == client_prefix
+                    or (item.get("client_name") or "").startswith(client_prefix + "-")
                 )
-                if (
-                    item.get("type") == LLAT_TYPE
-                    and managed
-                    and item.get("id") != keep_id
-                ):
+            ]
+            # Never revoke everything when the token to keep is not there.
+            if must_exist and not any(i.get("id") == keep_id for i in managed_tokens):
+                raise Fail("stored_token_not_found")
+            revoked = 0
+            for item in managed_tokens:
+                if item.get("id") != keep_id:
                     await sock.call(
                         "auth/delete_refresh_token", refresh_token_id=item["id"]
                     )
@@ -298,7 +298,42 @@ async def revoke(session, args, lines):
             await sock.close()
     finally:
         await logout(session, refresh)
+    return revoked
 
+
+async def revoke(session, args, lines):
+    name, client_prefix = args
+    password, keep_id = lines[4], lines[5]
+    if not keep_id:
+        raise Fail("keep_token_id_required")
+
+    revoked = await revoke_others(
+        session, name, client_prefix, password, keep_id, False
+    )
+    print(f"REVOKED={revoked}")
+
+
+async def revoke_stored(session, args, lines):
+    """Revoke every managed token except the one stored in SOPS (line 6)."""
+    name, client_prefix = args
+    admin_user, admin_password, mfa_code, password, stored = lines[1:6]
+    if not stored:
+        raise Fail("stored_token_required")
+    try:
+        keep_id = token_id(stored)
+    except (IndexError, KeyError, ValueError):
+        raise Fail("stored_token_invalid")
+
+    # The OpenClaw user's password is random and unused, so reset it to log in.
+    access, refresh = await login(session, admin_user, admin_password, mfa_code)
+    try:
+        await ensure_user(session, access, password, name)
+    finally:
+        await logout(session, refresh)
+
+    revoked = await revoke_others(
+        session, name, client_prefix, password, keep_id, True
+    )
     print(f"REVOKED={revoked}")
 
 
@@ -306,15 +341,17 @@ async def main(args):
     lines = sys.stdin.read().split("\n")
     lines += [""] * (6 - len(lines))
     mode = lines[0]
-    if len(args) != 2 or mode not in ("provision", "revoke"):
+    handlers = {
+        "provision": provision,
+        "revoke": revoke,
+        "revoke-stored": revoke_stored,
+    }
+    if len(args) != 2 or mode not in handlers:
         raise Fail("invalid_invocation")
 
     timeout = aiohttp.ClientTimeout(total=60)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        if mode == "provision":
-            await provision(session, args, lines)
-        else:
-            await revoke(session, args, lines)
+        await handlers[mode](session, args, lines)
 
 
 try:

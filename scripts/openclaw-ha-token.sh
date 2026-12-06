@@ -30,7 +30,8 @@ SECRET_FILE="${OPENCLAW_SECRET_FILE:-${REPO_ROOT}/services/openclaw/secret.sops.
 # TTY_DEVICE is overridable so the tests can feed the prompts.
 TTY_DEVICE="${OPENCLAW_HA_TOKEN_TTY:-/dev/tty}"
 OUTPUT_FILE=""
-
+# One shared lock so overlapping runs cannot revoke each other's token.
+LOCK_FILE="${OPENCLAW_HA_TOKEN_LOCK:-${TMPDIR:-/tmp}/openclaw-ha-token.lock}"
 TEMP_TARGET=""
 ADMIN_USER=""
 ADMIN_PASSWORD=""
@@ -42,7 +43,7 @@ declare -a DOCKER=()
 
 usage() {
     cat <<EOF
-Usage: bash scripts/openclaw-ha-token.sh [--output FILE]
+Usage: bash scripts/openclaw-ha-token.sh [--output FILE | --revoke-old]
 
 Creates the non-admin Home Assistant user '${HA_USER}', issues a long-lived
 access token for it and stores it as ${SECRET_VARIABLE} in
@@ -51,6 +52,10 @@ stored first, then the previous ones are revoked.
 
   --output FILE   Write the updated encrypted file to FILE and leave the
                   repository file untouched (keeps the git working tree clean).
+                  The previous token is not revoked, so the deployed container
+                  keeps working until the new file is imported and deployed.
+  --revoke-old    After that import and deployment, revoke every token except
+                  the one stored in the repository secret.
 
 Prompts (from the terminal only, nothing is stored or echoed):
   Home Assistant owner username, password, and an optional MFA code.
@@ -267,8 +272,35 @@ revoke_old_tokens() {
     log_info "Revoked previous tokens (${output#REVOKED=})"
 }
 
+# Revokes every managed token except the one in the repository secret. Run it
+# after a --output file was imported and deployed.
+revoke_stored_old_tokens() {
+    local output
+
+    log_step "Revoking tokens other than the one stored in ${SECRET_FILE}"
+    # shellcheck disable=SC2310
+    if ! TOKEN="$(run_sops decrypt --input-type dotenv --output-type dotenv \
+        --extract "[\"${SECRET_VARIABLE}\"]" "${SECRET_FILE}")" || [[ -z "${TOKEN}" ]]; then
+        fail "Unable to read ${SECRET_VARIABLE} from ${SECRET_FILE}; nothing was revoked"
+    fi
+    # shellcheck disable=SC2310
+    if ! output="$(run_helper revoke-stored "${TOKEN}")"; then
+        fail "Revoking failed (see the error code above); the stored token was not touched"
+    fi
+    log_result "Revoked previous tokens (${output#REVOKED=})"
+}
+
+acquire_lock() {
+    command -v flock >/dev/null 2>&1 || fail "flock is required to serialise token rotation"
+    exec 9>"${LOCK_FILE}" || fail "Cannot open lock file ${LOCK_FILE}"
+    if ! flock --exclusive --nonblock 9; then
+        fail "Another run of this script is in progress (lock: ${LOCK_FILE})"
+    fi
+}
+
 main() {
     local status=0
+    local revoke_only=false
 
     while (($#)); do
         case "$1" in
@@ -281,26 +313,43 @@ main() {
             OUTPUT_FILE="$2"
             shift 2
             ;;
+        --revoke-old)
+            revoke_only=true
+            shift
+            ;;
         *)
             usage >&2
             return 2
             ;;
         esac
     done
+    if [[ "${revoke_only}" == true && -n "${OUTPUT_FILE}" ]]; then
+        fail "--revoke-old cannot be combined with --output"
+    fi
 
     resolve_sops
     check_sops_access
     check_docker
+    acquire_lock
     prompt_credentials
     generate_password
+    if [[ "${revoke_only}" == true ]]; then
+        revoke_stored_old_tokens
+        unset ADMIN_PASSWORD OPENCLAW_PASSWORD MFA_CODE TOKEN
+        return 0
+    fi
     provision_token
     store_token
-    revoke_old_tokens || status=$?
+    # With --output the deployed token is still the previous one, so it must
+    # stay valid until the new file is imported and deployed.
+    if [[ -z "${OUTPUT_FILE}" ]]; then
+        revoke_old_tokens || status=$?
+    fi
     unset ADMIN_PASSWORD OPENCLAW_PASSWORD MFA_CODE TOKEN
 
     if ((status == 0)); then
         if [[ -n "${OUTPUT_FILE}" ]]; then
-            log_hint "The repository secret is unchanged. Import ${OUTPUT_FILE} into ${SECRET_FILE} (for example through a pull request that merges the encrypted file), then run 'dccd-app openclaw' so the container uses the new token. Until then the revoked previous token is still in the deployed secret."
+            log_hint "The repository secret is unchanged and the previous token is still valid. Import ${OUTPUT_FILE} into ${SECRET_FILE} (for example through a pull request that merges the encrypted file), run 'dccd-app openclaw' so the container uses the new token, then run 'bash scripts/openclaw-ha-token.sh --revoke-old' to revoke the older tokens."
         else
             log_hint "Next: run 'dccd-app openclaw' so the container picks up ${SECRET_VARIABLE}."
             log_hint "The repository checkout is now modified (git status). Commit the encrypted file through a pull request, then reset it here, or non-forced dccd runs stop on the dirty tree."
