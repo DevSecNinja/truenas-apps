@@ -914,15 +914,16 @@ The aliases must already be sourced, as in
     sudo docker exec openclaw node dist/index.js plugins install "@openclaw/signal@${SIGNAL_PLUGIN_VERSION}"
     ```
 
-6. Check the existing bindings, because step 7 sets `bindings` as a whole, and the plugin allowlist, which step 7 must not replace.
+6. Inspect the current plugin allowlist, agent roster, and bindings. The later steps add to these and must not replace them.
 
     ```sh
-    sudo docker exec openclaw node dist/index.js config get bindings
     sudo docker exec openclaw node dist/index.js config get plugins.allow
+    sudo docker exec openclaw node dist/index.js config get agents
+    sudo docker exec openclaw node dist/index.js config get bindings
     sudo docker exec openclaw node dist/index.js plugins list
     ```
 
-    If `plugins.allow` is unset, leave it unset. If it prints a list, enter that list with `signal` appended as one JSON array (for example `["a","b","signal"]` using the IDs it printed), then add it to the plugin set. Setting only `signal` would disable the other plugins, such as the model provider and `device-pair`.
+7. Only if `plugins.allow` printed a list: add `signal` to it. Enter the printed IDs plus `signal` as one JSON array on one line. Setting only `signal` would disable the other plugins, such as the model provider and `device-pair`. If it is unset, skip this step.
 
     ```sh
     read -r PLUGINS_ALLOW_JSON
@@ -930,24 +931,31 @@ The aliases must already be sourced, as in
     unset PLUGINS_ALLOW_JSON
     ```
 
-7. Apply the channel configuration. It is stored in `./data`, not in Git.
+8. Only if `agents` printed nothing (a fresh install that relies on the implicit `main` agent): make `main` an explicit agent and the owner of unbound requests before adding a second agent. A roster with several agents is rejected without `agents.ownership`, and `signal` alone would become the default agent. If a roster already exists, skip this step and keep it as it is.
 
     ```sh
+    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"agents.ownership","value":"explicit"},{"path":"agents.entries.main","value":{}},{"path":"agents.defaults.systemAgent.agentId","value":"main"}]'
+    ```
+
+9. Apply the channel configuration. It is stored in `./data`, not in Git. Enter the full `bindings` array on one line first: the existing bindings from step 6 plus the Signal binding, for example `[{"match":{"channel":"signal"},"agentId":"signal"}]` when there are none.
+
+    ```sh
+    read -r SIGNAL_BINDINGS_JSON
     SIGNAL_BATCH=$(cat << EOF
     [
     {"path":"channels.signal","value":{"enabled":true,"account":"${SIGNAL_NUMBER}","transport":{"kind":"container","url":"http://openclaw-signal:8080"},"dmPolicy":"allowlist","allowFrom":["${SIGNAL_OWNER_NUMBER}"],"groupPolicy":"disabled","ignoreAttachments":true,"configWrites":false,"sendReadReceipts":false}},
     {"path":"session.dmScope","value":"per-channel-peer"},
     {"path":"tools.message.crossContext.allowAcrossProviders","value":false},
     {"path":"agents.entries.signal.tools","value":{"profile":"messaging","deny":["group:automation","group:runtime","group:fs","gateway","cron","sessions_spawn","sessions_send","sessions_create"]}},
-    {"path":"bindings","value":[{"match":{"channel":"signal"},"agentId":"signal"}]}
+    {"path":"bindings","value":${SIGNAL_BINDINGS_JSON}}
     ]
     EOF
     )
     sudo docker exec openclaw node dist/index.js config set --batch-json "${SIGNAL_BATCH}"
-    unset SIGNAL_BATCH
+    unset SIGNAL_BATCH SIGNAL_BINDINGS_JSON
     ```
 
-8. Validate, probe, and audit.
+10. Validate, probe, and audit. Check that the audit reports no agent roster finding and that `main` is still the agent for requests that no binding matches.
 
     ```sh
     sudo docker exec openclaw node dist/index.js config validate
@@ -955,13 +963,13 @@ The aliases must already be sourced, as in
     sudo docker exec openclaw node dist/index.js security audit
     ```
 
-9. Send a direct message to the bot number from your own number and confirm the reply. Then clear the remaining variables.
+11. Send a direct message to the bot number from your own number and confirm the reply. Then clear the remaining variables.
 
     ```sh
     unset SIGNAL_NUMBER SIGNAL_OWNER_NUMBER SIGNAL_PLUGIN_VERSION
     ```
 
-The exact key placement in step 7 is taken from the OpenClaw documentation and
+The exact key placement in step 9 is taken from the OpenClaw documentation and
 has not been confirmed. Treat `config validate` and `security audit` as
 authoritative and adjust the paths they reject.
 
@@ -1009,13 +1017,13 @@ tool list of the `messaging` profile, so confirm it with `security audit`.
 
 ### Signal Operations
 
-| Task                 | How                                                                                                                                                                                                  |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Image upgrades       | Renovate bumps the pinned digests of `openclaw-signal` and `openclaw-signal-egress`. Squid moves together with the Karakeep and changedetection.io proxies. Review release notes and rerun the probe |
-| Plugin upgrades      | Not covered by Renovate. Reinstall `@openclaw/signal` at a new exact version, then run `channels status --probe` and `security audit`                                                                |
-| Logs                 | `sudo docker logs --tail 100 openclaw-signal`. Proxy access logging is disabled in `config/signal-squid.conf`, so denied hosts show up as connection errors in the `openclaw-signal` log             |
-| Health               | `openclaw-signal` checks `/v1/health` every 30 seconds. The proxy checks that a loopback request is denied with `403`. No Gatus or Homepage entry exists                                             |
-| Squid policy changes | Edit `config/signal-squid.conf`. The proxy is recreated on the next deploy                                                                                                                           |
+| Task                 | How                                                                                                                                                                                                                                             |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Image upgrades       | Renovate bumps the pinned digests of `openclaw-signal` and `openclaw-signal-egress`. Squid moves together with the Karakeep and changedetection.io proxies. Review release notes and rerun the probe                                            |
+| Plugin upgrades      | Not covered by Renovate. Reinstall `@openclaw/signal` at a new exact version, then run `channels status --probe` and `security audit`                                                                                                           |
+| Logs                 | `sudo docker logs --tail 100 openclaw-signal`. Proxy access logging is disabled in `config/signal-squid.conf`, so denied hosts show up as connection errors in the `openclaw-signal` log                                                        |
+| Health               | `openclaw-signal` requests `/v1/accounts` every 30 seconds, which reaches the signal-cli daemon (`/v1/health` only confirms the REST wrapper). The proxy checks that a loopback request is denied with `403`. No Gatus or Homepage entry exists |
+| Squid policy changes | Edit `config/signal-squid.conf`. The proxy is recreated on the next deploy                                                                                                                                                                      |
 
 ### Signal State Backup and Restore
 
@@ -1028,19 +1036,25 @@ key material.
     There is no `openclaw-signal-db-backup` sidecar. A SQLite dump alone cannot
     restore a Signal account, because the identity keys live in the account
     JSON beside the database. Coverage is the `vm-pool` ZFS snapshots,
-    replication, and off-site layers for the dataset. They are
-    crash-consistent only, and the snapshots contain secret keys, so treat them
-    as sensitive. The OpenClaw native archive in `./backups` does not include
+    replication, and off-site layers for the dataset. The snapshots and the
+    replica are crash-consistent only. The Azure copy reads live files without
+    a snapshot, so it can capture the database and its WAL at different times
+    and is not a reliable recovery point. All copies contain secret keys, so
+    treat them as sensitive. The OpenClaw native archive in `./backups` does not include
     this path. No synthetic restore has been run.
 
 Restore:
 
-1. Stop the sidecar with `sudo docker stop openclaw-signal`.
-2. Restore `services/openclaw/signal/data` from a snapshot of
-    `vm-pool/apps/services/openclaw` (see [Backup](../BACKUP.md#selective-file-restore)).
-3. Run `dccd-app openclaw` to restart it. The init container reapplies
-    ownership and mode `0700`.
-4. If the keys are lost, register or link the account again. Contacts then see
+1. Pause the scheduled `dccd` deployment and wait for any running deployment
+    to finish.
+2. Stop the sidecar with `sudo docker stop openclaw-signal`.
+3. Move the current `services/openclaw/signal/data` aside, then restore the
+    complete directory from a snapshot of `vm-pool/apps/services/openclaw`
+    into a clean destination (see [Backup](../BACKUP.md#selective-file-restore)).
+    Do not copy over the existing directory, so no leftover WAL remains.
+4. Run `dccd-app openclaw` to restart it, then re-enable the schedule. The
+    init container reapplies ownership and mode `0700`.
+5. If the keys are lost, register or link the account again. Contacts then see
     a new safety number.
 
 See [Backup](../BACKUP.md#openclaw-signal-state-exception) for the inventory
@@ -1072,9 +1086,12 @@ Review date: 2026-12-06. Format follows
 | Java `com.squareup.wire:wire-runtime-jvm` 6.0.0-alpha02                                      | 1                | 6.3.0               |
 | Go `golang.org/x/net` v0.57.0 in `usr/bin/signal-cli-rest-api` and `usr/bin/jsonrpc2-helper` | 2 in each binary | 0.62.0 and 0.60.0   |
 
-The individual finding IDs are reproducible with
-`trivy image --image-src remote --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed`
-against the digest above and are deliberately not copied here.
+The scan used the Trivy vulnerability database updated 2026-12-05 13:13 UTC.
+Advisory IDs are deliberately not copied into this public record. The table
+above is the accepted baseline: a later scan of the same digest with a newer
+database can list more entries, and any entry for a package or binary not in
+the table, or any count above the table, is a new finding that this exception
+does not cover.
 
 All findings have fixes available upstream (Debian point updates or dependency
 bumps) that this image build has not picked up.
@@ -1095,18 +1112,18 @@ The adoption gate is cleared for this one digest by an explicit exception, as
 required by
 [Adoption Gate and Remediation Ownership](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
 
-| Item                  | Record                                                                                                                                                                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Approved by           | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                          |
-| Image and platform    | `docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9`, scanned on linux/amd64 (the TrueNAS host). arm64 was not scanned and is not covered                         |
-| Findings covered      | All 69 raw fixable HIGH entries in the table above (64 Debian, 1 Java, 4 Go; 21 distinct advisories), from the 2026-12-06 scan of that exact digest. Nothing else: a new digest, a new finding, or a CRITICAL finding is not covered |
-| Applicability         | See the reachability assessment above. It is an analysis, not a runtime test, and `wire-runtime-jvm` on the Signal protobuf path is not ruled out                                                                                    |
-| Scope                 | `openclaw-signal` in this stack only                                                                                                                                                                                                 |
-| Mitigations           | No published ports, no Traefik exposure, internal-only `openclaw-signal` network, egress only through the `.signal.org` CONNECT allowlist, read-only root, non-root user, all capabilities dropped, attachments ignored              |
-| Residual risk         | A flaw in the Signal protobuf or Go HTTP paths could be reached by hostile messages from Signal servers or by a compromised proxy path. Impact is limited to the sidecar and the Signal account state                                |
-| Upstream tracking     | Remediation belongs upstream: the next bbernhard release or rebuild. Each new digest is reviewed again through Renovate and the weekly Trivy image scan                                                                              |
-| Expiry and exit       | Review by 2027-01-05. Exit: a digest without the fixable HIGH findings, after which this exception is removed. If none exists, the owner renews it explicitly or the sidecar is disabled                                             |
-| Suppression mechanism | None. `.trivyignore.yaml` is not used: it is for findings without an upstream fix, and the weekly scan only gates on CRITICAL. The findings stay visible in scan output, and this record is the exception                            |
+| Item                  | Record                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Approved by           | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                                                                                                                                                                    |
+| Image and platform    | `docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9`, scanned on linux/amd64 (the TrueNAS host). arm64 was not scanned and is not covered                                                                                                                                                                   |
+| Findings covered      | All 69 raw fixable HIGH entries in the table above (64 Debian, 1 Java, 4 Go; 21 distinct advisories), from the 2026-12-06 scan of that exact digest. Nothing else: a new digest, a new finding, or a CRITICAL finding is not covered                                                                                                                                           |
+| Applicability         | See the reachability assessment above. It is an analysis, not a runtime test, and `wire-runtime-jvm` on the Signal protobuf path is not ruled out                                                                                                                                                                                                                              |
+| Scope                 | `openclaw-signal` in this stack only                                                                                                                                                                                                                                                                                                                                           |
+| Mitigations           | No published ports, no Traefik exposure, internal-only `openclaw-signal` network, egress only through the `.signal.org` CONNECT allowlist, read-only root, non-root user, all capabilities dropped, attachments ignored                                                                                                                                                        |
+| Residual risk         | A flaw in the Signal protobuf or Go HTTP paths could be reached by hostile messages from Signal servers or by a compromised proxy path. Impact is limited to the sidecar and the Signal account state                                                                                                                                                                          |
+| Upstream tracking     | Remediation belongs upstream: the next bbernhard release or rebuild. Each new digest is reviewed again through Renovate, and at the review date and on every digest change the owner runs a HIGH-inclusive scan (`trivy image --image-src remote --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed` against the pinned digest) and compares it with the baseline table |
+| Expiry and exit       | Review by 2027-01-05. Exit: a digest without the fixable HIGH findings, after which this exception is removed. If none exists, the owner renews it explicitly or the sidecar is disabled                                                                                                                                                                                       |
+| Suppression mechanism | None. `.trivyignore.yaml` is not used: it is for findings without an upstream fix, and the weekly scan only reports CRITICAL, so it does not show these HIGH findings. This record and the HIGH-inclusive review scan above are the exception and its control                                                                                                                  |
 
 #### Egress proxy image (Squid)
 
@@ -1171,6 +1188,12 @@ Nothing in the Signal channel has run end to end. These items are untested:
     the model provider working (compare `plugins list` before and after), and
     whether plugin install works
     under the read-only OpenClaw root with state in `./data`.
+- **s6 runtime path**: that the image starts with a read-only root and only
+    `/tmp` writable, relying on the upstream `S6_RUNTIME_PATH=/tmp/s6-runtime`
+    (the first start shows whether s6 also needs a writable `/run`).
+- **Agent roster**: that `main` still handles unbound requests after step 8
+    (`agents.ownership: explicit` with a `main` entry and
+    `agents.defaults.systemAgent`), checked with `security audit`.
 - **Upstream security status**: the upstream advisory status for the pinned
     release and the Trivy findings covered by the image exception.
 - **Round trip**: a live end-to-end message from the allowlisted number and the

@@ -2130,24 +2130,32 @@ holds the account SQLite database, the message cache, and the account JSON
 with the secret keys. It is mounted only into `openclaw-signal`, never into
 `openclaw`, so the gateway's native archive in `./backups` does not include it.
 
-| Aspect           | Decision                                                                                                                    |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Sidecar          | None. A SQLite dump alone cannot restore an account, because the identity keys live in the account JSON beside the database |
-| Coverage         | vm-pool 3-layer only: ZFS snapshots, replication to `archive-pool`, and Cloud Sync Task A                                   |
-| Consistency      | Crash-consistent snapshots, not application-consistent. SQLite recovers from its WAL after a crash                          |
-| Sensitivity      | Snapshots, replicas, and off-site copies contain secret keys. Treat them like the OpenClaw `./data` snapshots               |
-| Restore evidence | None. The path below is derived from the layer descriptions and has not been exercised                                      |
+| Aspect           | Decision                                                                                                                                                                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sidecar          | None. A SQLite dump alone cannot restore an account, because the identity keys live in the account JSON beside the database                                                                                                                                                   |
+| Coverage         | vm-pool 3-layer only: ZFS snapshots, replication to `archive-pool`, and Cloud Sync Task A (live files, no snapshot)                                                                                                                                                           |
+| Consistency      | ZFS snapshots and the replica are crash-consistent, not application-consistent; SQLite recovers from its WAL. The Task A Azure copy reads live files (`Use Snapshot: No`), so it can capture the database and its WAL at different times and is not a reliable recovery point |
+| Sensitivity      | Snapshots, replicas, and off-site copies contain secret keys. Treat them like the OpenClaw `./data` snapshots                                                                                                                                                                 |
+| Restore evidence | None. The path below is derived from the layer descriptions and has not been exercised                                                                                                                                                                                        |
 
 Restore path:
 
-1. Stop `openclaw-signal` (`sudo docker stop openclaw-signal`).
-2. Restore `services/openclaw/signal/data` from a snapshot or replica with
-    the [selective file restore](#selective-file-restore) method, or from the
-    [replica](#restore-from-replica) or [Azure](#restore-from-azure-blob)
-    copy.
-3. Start the stack again (`dccd-app openclaw`). `openclaw-signal-init`
-    re-applies ownership and mode `0700`.
-4. If the keys are lost or the restored state is rejected by Signal,
+1. Pause the scheduled deployment (the TrueNAS cron job for `dccd`, see
+    [Disaster Recovery](DISASTER-RECOVERY.md#step-11-re-enable-the-cron-job))
+    and wait for any running deployment to finish, so nothing restarts
+    `openclaw-signal` while files are being restored.
+2. Stop `openclaw-signal` (`sudo docker stop openclaw-signal`).
+3. Move the current `services/openclaw/signal/data` aside for rollback, then
+    restore the complete directory from a ZFS snapshot or the `archive-pool`
+    replica into a clean destination (the
+    [selective file restore](#selective-file-restore) or
+    [replica](#restore-from-replica) method). Never copy over the existing
+    directory: a leftover WAL beside a restored database corrupts the state.
+    Do not use the Azure copy (Cloud Sync Task A) for this path, because it
+    reads live files and the database and WAL may not match.
+4. Start the stack again (`dccd-app openclaw`). `openclaw-signal-init`
+    re-applies ownership and mode `0700`. Then re-enable the cron job.
+5. If the keys are lost or the restored state is rejected by Signal,
     re-register or re-link the account. Contacts then see a new safety number.
 
 See the [OpenClaw README](services/openclaw.md#signal-state-backup-and-restore)

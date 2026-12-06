@@ -231,7 +231,12 @@ services:
         - "curl"
         - "--fail"
         - "--silent"
-        - "http://127.0.0.1:8080/v1/health"
+        - "--max-time"
+        - "4"
+        - "--output"
+        - "/dev/null"
+        # /v1/accounts goes through the signal-cli daemon; /v1/health only answers from the REST wrapper
+        - "http://127.0.0.1:8080/v1/accounts"
       interval: 30s
       timeout: 5s
       retries: 5

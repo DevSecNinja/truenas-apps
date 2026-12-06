@@ -98,7 +98,7 @@ setup() {
     run grep -E '^http_access allow ' "${SQUID_CONF}"
     assert_output "http_access allow CONNECT signal_domains tls_ports"
     run grep -E '^acl (signal_domains|tls_ports) ' "${SQUID_CONF}"
-    assert_output "$(printf 'acl signal_domains dstdomain .signal.org\nacl tls_ports port 443')"
+    assert_output "$(printf 'acl signal_domains dstdomain -n .signal.org\nacl tls_ports port 443')"
     run tail -n +1 "${SQUID_CONF}"
     assert_output --partial "http_access deny all"
     refute_output --partial "http_access allow all"
