@@ -15,12 +15,17 @@ set -euo pipefail
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/log.sh disable=SC1091
 . "${_SCRIPT_DIR}/lib/log.sh"
+# shellcheck source=lib/deployment-lock.sh disable=SC1091
+. "${_SCRIPT_DIR}/lib/deployment-lock.sh"
 # shellcheck source=sops-common.sh disable=SC1091
 . "${_SCRIPT_DIR}/sops-common.sh"
 # shellcheck disable=SC2034
 LOG_TAG="openclaw-ha-token"
 
 REPO_ROOT="$(cd "${_SCRIPT_DIR}/.." && pwd -P)"
+# The shared deployment lock and maintenance marker live in the apps directory.
+# OPENCLAW_HA_TOKEN_BASE_DIR exists so the tests can use a scratch directory.
+BASE_DIR="${OPENCLAW_HA_TOKEN_BASE_DIR:-${REPO_ROOT}}"
 HA_CONTAINER="home-assistant"
 HA_USER="openclaw"
 TOKEN_CLIENT_NAME="openclaw-ha-readonly"
@@ -30,8 +35,6 @@ SECRET_FILE="${OPENCLAW_SECRET_FILE:-${REPO_ROOT}/services/openclaw/secret.sops.
 # TTY_DEVICE is overridable so the tests can feed the prompts.
 TTY_DEVICE="${OPENCLAW_HA_TOKEN_TTY:-/dev/tty}"
 OUTPUT_FILE=""
-# One shared lock so overlapping runs cannot revoke each other's token.
-LOCK_FILE="${OPENCLAW_HA_TOKEN_LOCK:-${TMPDIR:-/tmp}/openclaw-ha-token.lock}"
 TEMP_TARGET=""
 ADMIN_USER=""
 ADMIN_PASSWORD=""
@@ -290,11 +293,21 @@ revoke_stored_old_tokens() {
     log_result "Revoked previous tokens (${output#REVOKED=})"
 }
 
+# Take the same lock as dccd.sh and truenas-recover-app.sh, and refuse to run
+# while a recovery is paused, so rotation cannot change the secret or revoke the
+# credential during a deployment or an OpenClaw recovery.
 acquire_lock() {
-    command -v flock >/dev/null 2>&1 || fail "flock is required to serialise token rotation"
-    exec 9>"${LOCK_FILE}" || fail "Cannot open lock file ${LOCK_FILE}"
-    if ! flock --exclusive --nonblock 9; then
-        fail "Another run of this script is in progress (lock: ${LOCK_FILE})"
+    local status=0
+
+    # shellcheck disable=SC2310
+    dccd_acquire_lock || status=$?
+    if ((status != 0)); then
+        fail "Cannot take the deployment lock in ${BASE_DIR}; retry when the running deployment or recovery finishes"
+    fi
+    # shellcheck disable=SC2310
+    dccd_check_maintenance || status=$?
+    if ((status != 0)); then
+        fail "Deployments are paused for a recovery; finish it before rotating the token"
     fi
 }
 
@@ -327,10 +340,10 @@ main() {
         fail "--revoke-old cannot be combined with --output"
     fi
 
+    acquire_lock
     resolve_sops
     check_sops_access
     check_docker
-    acquire_lock
     prompt_credentials
     generate_password
     if [[ "${revoke_only}" == true ]]; then

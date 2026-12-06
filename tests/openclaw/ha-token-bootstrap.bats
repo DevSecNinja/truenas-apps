@@ -27,7 +27,7 @@ setup() {
   export SOPS_AGE_KEY_FILE="${WORK}/age.key"
   export OPENCLAW_SECRET_FILE="${WORK}/secret.sops.env"
   export OPENCLAW_HA_TOKEN_TTY="${WORK}/tty"
-  export OPENCLAW_HA_TOKEN_LOCK="${WORK}/lock"
+  export OPENCLAW_HA_TOKEN_BASE_DIR="${WORK}"
   : >"${SOPS_AGE_KEY_FILE}"
 
   cat >"${OPENCLAW_SECRET_FILE}" <<'EOF'
@@ -204,17 +204,30 @@ stored_value() {
   assert_output --partial "cannot be combined"
 }
 
-@test "an overlapping run is refused while the lock is held" {
+@test "an overlapping run is refused while the deployment lock is held" {
   if ! command -v flock >/dev/null 2>&1; then
     skip "flock is not available"
   fi
-  exec 8>"${OPENCLAW_HA_TOKEN_LOCK}"
+  exec 8>>"${WORK}/.dccd.lock"
   flock --exclusive --nonblock 8
   run bash "${SCRIPT}"
   assert_failure
-  assert_output --partial "Another run of this script is in progress"
+  assert_output --partial "Cannot take the deployment lock"
   [ ! -e "${MOCK_LOG}/events" ]
+  [ ! -e "${MOCK_LOG}/docker.calls" ]
   exec 8>&-
+}
+
+@test "a paused recovery blocks the run before Home Assistant is touched" {
+  if ! command -v flock >/dev/null 2>&1; then
+    skip "flock is not available"
+  fi
+  printf 'openclaw\nsnapshot\n' >"${WORK}/.dccd-maintenance"
+  run bash "${SCRIPT}"
+  assert_failure
+  assert_output --partial "Deployments are paused"
+  [ ! -e "${MOCK_LOG}/events" ]
+  [ ! -e "${MOCK_LOG}/docker.calls" ]
 }
 
 @test "stops before touching Home Assistant when the age key is missing" {
