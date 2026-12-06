@@ -199,7 +199,7 @@ _prepare_standard_cli() {
 _run_standard_cli() {
     run env -u DCCD_TESTING -u BASH_ENV -u ENV -u COMPOSE_PROFILES -u GATUS_CD_TOKEN \
         HOME="${BASE_DIR}" TMPDIR="${BASE_DIR}" \
-        bash "${REPO_ROOT}/scripts/dccd.sh" -d "${BASE_DIR}" -n -f -a testapp
+        bash "${REPO_ROOT}/scripts/dccd.sh" -d "${BASE_DIR}" -n -f -a "${1:-testapp}"
 }
 
 @test "dccd_main: targeted Compose up failure exits one rather than reporting Done" {
@@ -226,5 +226,29 @@ _run_standard_cli() {
     refute_output --partial "App 'testapp' deployment failed"
     assert_mock_called_with docker "up -d --build --quiet-pull --wait --wait-timeout"
     assert_mock_not_called sops
+    assert_mock_not_called op
+}
+
+@test "dccd_main: exact traefik selection excludes failing traefik-forward-auth" {
+    _prepare_standard_cli
+    local app
+    for app in traefik traefik-forward-auth; do
+        mkdir -p "${BASE_DIR}/services/${app}"
+        cp "${BASE_DIR}/services/testapp/compose.yaml" "${BASE_DIR}/services/${app}/compose.yaml"
+    done
+    # shellcheck disable=SC2016 # Dispatch occurs inside the generated Docker stub.
+    printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >> "${MOCK_LOG}/docker.calls"' \
+        'case " $* " in' \
+        '*" config --services "*) printf "web\n" ;;' \
+        '*" up "*) case "$*" in *traefik-forward-auth*) echo "colliding app failed"; exit 17 ;; esac ;;' \
+        'esac' 'exit 0' >"${MOCK_BIN}/docker"
+    chmod +x "${MOCK_BIN}/docker"
+    _run_standard_cli traefik
+    assert_success
+    assert_output --partial "All 1 app(s) deployed successfully"
+    assert_output --partial "Done!"
+    assert_mock_called_with docker "-f ./services/traefik/compose.yaml up -d"
+    run grep -F -- "traefik-forward-auth" "${MOCK_LOG}/docker.calls"
+    assert_failure
     assert_mock_not_called op
 }

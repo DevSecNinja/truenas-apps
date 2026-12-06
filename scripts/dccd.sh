@@ -1564,7 +1564,7 @@ format_incoming_commits() {
         line=$(printf '%s' "${line}" | LC_ALL=C tr -d '[:cntrl:]' |
             LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g') || return 1
         if [ "${#line}" -gt 200 ]; then
-            line="${line:0:200}..."
+            line="${line:0:197}..."
         fi
         summary="${summary}${summary:+; }${line}"
         shown=$((shown + 1))
@@ -1812,7 +1812,7 @@ update_compose_files() {
 
                 # If APP_FILTER is set, only deploy the matching app
                 if [ -n "${APP_FILTER}" ]; then
-                    if [[ "${dir}" != *"${APP_FILTER}"* ]]; then
+                    if [ "${dir##*/}" != "${APP_FILTER}" ]; then
                         continue
                     fi
                 fi

@@ -11,6 +11,12 @@
 #   b. git diff --name-only between the pre- and post-pull commits lists
 #      that relative path (i.e. the file actually changed in this pull).
 
+load '../helpers/diagnostics'
+
+setup_file() {
+    diagnostics_require_helpers
+}
+
 setup() {
     load '../helpers/common'
     load '../helpers/mocks'

@@ -1,5 +1,11 @@
 #!/usr/bin/env bats
 
+load '../helpers/diagnostics'
+
+setup_file() {
+    diagnostics_require_helpers
+}
+
 setup() {
     load '../helpers/common'
     SHELL_UNDER_TEST=bash

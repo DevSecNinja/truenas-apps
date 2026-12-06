@@ -18,6 +18,8 @@ If an app fails, the helper reports its name, returns that failure status, and
 does not attempt later apps.
 Targeted DCCD runs return a failure status when Compose deployment errors are
 recorded, so the helper can stop before deploying the next app.
+App selection matches the directory name exactly; requesting `traefik` does
+not also deploy `traefik-forward-auth`.
 
 Older helpers rely on scalar word splitting, which passes multiple names as
 one app in default Zsh. Updating the checked-out file does not replace functions
@@ -35,7 +37,8 @@ your current shell actually runs, use `type dccd-app` and `type dccd_app`.
 When DCCD pulls updates, the "New commits available" log line includes the
 short SHA and subject of up to five incoming commits, newest first, followed by
 `+N more` when needed. ASCII and UTF-8 C1 control characters are stripped,
-ordinary UTF-8 text is preserved, and each entry is capped at 200 characters.
+ordinary UTF-8 text is preserved, and each entry is capped at 200 characters,
+including the `...` truncation marker.
 Commit bodies, notes, and signatures are not included.
 If Git cannot list the subjects, DCCD logs a warning and still attempts the pull.
 

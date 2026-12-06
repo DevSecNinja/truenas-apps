@@ -1,5 +1,11 @@
 #!/usr/bin/env bats
 
+load '../helpers/diagnostics'
+
+setup_file() {
+    diagnostics_require_helpers
+}
+
 setup() {
     load '../helpers/common'
     load '../helpers/mocks'
@@ -35,6 +41,15 @@ _mock_commits() {
     assert_mock_called_with git "-c safe.directory=${BASE_DIR} -c core.filemode=false log --no-color --no-show-signature --no-notes --no-patch --format=%h %s --max-count=5 old..new"
 }
 
+@test "assert_mock_called_with: treats leading hyphens literally and rejects absent options" {
+    _mock_commits 0
+    run format_incoming_commits "same..same"
+    assert_success
+    assert_mock_called_with git "-c safe.directory=${BASE_DIR}"
+    run assert_mock_called_with git "-c safe.directory=absent"
+    assert_failure
+}
+
 @test "format_incoming_commits: joins exactly five commits without overflow suffix" {
     _mock_commits 5 $'aaaaaaa One\nbbbbbbb Two\nccccccc Three\nddddddd Four\neeeeeee Five'
     run format_incoming_commits "old..new"
@@ -62,13 +77,14 @@ _mock_commits() {
 }
 
 @test "format_incoming_commits: caps each line at 200 characters and adds ellipsis only beyond boundary" {
-    local boundary
+    local boundary retained
     printf -v boundary '%0200d' 0
+    printf -v retained '%0197d' 0
     _mock_commits 2 "${boundary}
 ${boundary}x"
     run format_incoming_commits "old..new"
     assert_success
-    assert_output "${boundary}; ${boundary}..."
+    assert_output "${boundary}; ${retained}..."
 }
 
 @test "format_incoming_commits: propagates failed count without requesting log" {
@@ -116,7 +132,11 @@ ${boundary}x"
 
 _assert_utf8_boundary() {
     local ascii expected locale_name
-    printf -v ascii '%0199d' 0
+    if [[ -n "$1" ]]; then
+        printf -v ascii '%0196d' 0
+    else
+        printf -v ascii '%0199d' 0
+    fi
     expected="${ascii}é"
     if [[ -n "$1" ]]; then expected+='...'; fi
     _mock_commits 1 "${ascii}é$1"
@@ -134,5 +154,5 @@ _assert_utf8_boundary() {
 }
 
 @test "format_incoming_commits: truncates overflow after whole é in inherited C and UTF-8 locales" {
-    _assert_utf8_boundary x
+    _assert_utf8_boundary more
 }
