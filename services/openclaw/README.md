@@ -178,6 +178,27 @@ fixed address `172.30.100.30` on `openclaw-frontend` (pinned in
 `services/traefik/compose.yaml` and `services/openclaw/compose.yaml`), which is
 the only trusted proxy.
 
+<!-- dprint-ignore -->
+!!! warning "Existing deployments: one-time network migration"
+    The fixed subnet changes the IPAM of the existing `openclaw-frontend`
+    network, so Compose must recreate it. Compose only disconnects containers
+    from its own project, and Traefik is attached from the `traefik` project,
+    so a plain `dccd-app openclaw` cannot remove the network. Before applying
+    the trusted-proxy settings below, run on `svlnas`:
+
+    ```sh
+    sudo docker network disconnect openclaw-frontend traefik
+    dccd-app openclaw
+    dccd-app traefik
+    sudo docker network inspect openclaw-frontend --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+    sudo docker inspect traefik --format '{{(index .NetworkSettings.Networks "openclaw-frontend").IPAddress}}'
+    ```
+
+    The last two commands must print `172.30.100.24/29` and `172.30.100.30`.
+    OpenClaw is unreachable through Traefik between the disconnect and the
+    Traefik redeploy. Other Traefik routes keep working. A fresh install does
+    not need this step.
+
 1. Apply the settings. Substitute `<DOMAINNAME>` with the real base domain,
     `<EMAIL>` with your email exactly as the identity provider returns it (the
     same value for Entra ID and Pocket ID) and `<email-lowercase>` with its
