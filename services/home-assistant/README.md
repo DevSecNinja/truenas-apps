@@ -26,7 +26,7 @@ Home Assistant consolidates control of all your smart home devices — lights, s
 
 The `openclaw-home-assistant` network is `internal: true`, owned by `_bootstrap`, and joined only by `home-assistant` and `openclaw`. Its sole purpose is to let OpenClaw call Home Assistant's built-in Model Context Protocol Server at `http://home-assistant:8123/api/mcp` without a Traefik hop.
 
-- **Dedicated user**: OpenClaw must use a non-admin Home Assistant user (`openclaw-readonly`) with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role.
+- **Dedicated user**: OpenClaw must use a non-admin Home Assistant user (`openclaw`, created by `scripts/openclaw-ha-token.sh`) with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role.
 - **Entity allowlist**: only entities exposed to Assist (Settings > Voice assistants > Expose) are visible to the MCP server. Keep the list small.
 - **Production guard**: the production Home Assistant on VLAN50 must stay unreachable from OpenClaw. OpenClaw keeps routed egress through its non-internal `openclaw-frontend` bridge, so the internal network does not block VLAN50 by itself. A verified router or UniFi firewall block is a prerequisite, which this repository cannot enforce.
 - **No configuration change**: the `trusted_proxies` range in `configuration.yaml` already covers the Docker bridge.
