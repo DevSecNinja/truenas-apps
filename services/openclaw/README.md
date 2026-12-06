@@ -568,7 +568,7 @@ sudo docker exec openclaw node dist/index.js agents list --bindings
 
 Do not use `sandbox explain` for this check. With sandbox mode `off` it only prints the inactive sandbox policy and not the agent's `tools.deny`. Read `toolAccess.tools[]` from the `tools.effective` output instead. For `main`, the tools `read`, `write`, `edit`, `apply_patch`, `exec`, `process`, `code_execution`, `secrets`, `terminal`, `gateway`, `automations`, `plugins` and `openclaw` must show status `excluded` with source `agents.entries.main.tools.deny`. This was confirmed on `svlnas`.
 
-The same call for the `home-assistant` agent fails with `unknown session key` until that agent has a session. Open one chat with it through its bound route first, then rerun the call with that agent's session key (list it with `sessions list`). Expect only the two allowed Home Assistant tools. This part is not yet validated on the host.
+The same call with `"sessionKey":"agent:home-assistant:main"` fails with `unknown session key` until that agent has had one chat turn (confirmed on `svlnas`). Open one chat with it through its bound route first, then rerun the call. Expect only the two allowed Home Assistant tools. This part is not yet validated on the host.
 
 Phase 2 adds the Home Assistant MCP server. Apply it only after the token has been deployed (see the setup steps), then probe it:
 
