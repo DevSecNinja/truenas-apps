@@ -42,8 +42,9 @@ services:
   # restricts the WebSocket API to localhost+LAN IP only.
   #
   # Because network_mode: host precludes Docker networks, Home Assistant
-  # connects to this service via the host IP (e.g. ws://<host-ip>:5580/ws).
-  # Configure the URL in HA's Matter integration settings.
+  # connects to this service via the LAN IP (ws://<MATTER_LISTEN_ADDRESS>:5580/ws).
+  # Do not use HA's pre-filled ws://localhost:5580/ws: HA runs on bridge
+  # networks, so localhost there is the HA container itself.
   #
   # KNOWN ISSUE: The CHIP mDNS stack logs "Failed to advertise records" errors
   # at startup. These are a transient race condition in the SDK — it attempts
@@ -72,7 +73,7 @@ services:
       - "--primary-interface"
       - "${PRIMARY_INTERFACE:-eno1}" # Restrict CHIP mDNS to the physical LAN interface
       - "--listen-address"
-      - "127.0.0.1" # WebSocket API on localhost (for same-host HA access)
+      - "127.0.0.1" # WebSocket API on localhost (healthcheck only; bridge-networked HA cannot use it)
       - "--listen-address"
       - "${MATTER_LISTEN_ADDRESS:-192.168.1.30}" # WebSocket API on LAN IP
     deploy:
