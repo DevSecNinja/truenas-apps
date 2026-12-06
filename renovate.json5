@@ -25,7 +25,40 @@
       defaultRegistryUrlTemplate: "https://raw.githubusercontent.com/DevSecNinja/image-release-ledger/data/images/{{packageName}}.json",
     },
   },
+  customManagers: [
+    {
+      // Compose has no Renovate manager for git build contexts. The annotation
+      // above `build: <url>#<sha>` names the branch to follow; Renovate moves
+      // the pinned SHA to that branch's head.
+      customType: "regex",
+      description: "Track commit-pinned git build contexts in compose files",
+      managerFilePatterns: ["/^services/[^/]+/compose(?:\\.[^/]+)?\\.ya?ml$/"],
+      matchStrings: [
+        "#[ \\t]*renovate:[ \\t]*datasource=(?<datasource>git-refs)[ \\t]+depName=(?<depName>\\S+)[ \\t]+currentValue=(?<currentValue>\\S+)[ \\t]*\\r?\\n[ \\t]*build:[ \\t]*\\S+?#(?<currentDigest>[a-f0-9]{40})[ \\t]*(?:\\r?\\n|$)",
+      ],
+      datasourceTemplate: "{{{datasource}}}",
+    },
+  ],
   packageRules: [
+    {
+      // The shared config disables digest-only updates, but a commit-pinned
+      // branch can only move by digest. The built code runs on the host, so
+      // every bump gets its own PR for owner review (no automerge). git-refs
+      // returns no release timestamp, so the shared 14-day soak with strict
+      // checks would hold every new commit as pending and never open a PR;
+      // the owner review replaces the soak.
+      description: "Re-enable reviewed digest updates for commit-pinned git build contexts",
+      matchManagers: ["custom.regex"],
+      matchDatasources: ["git-refs"],
+      matchFileNames: ["services/gatus/compose.yaml"],
+      matchUpdateTypes: ["digest"],
+      enabled: true,
+      minimumReleaseAge: "0",
+      minimumReleaseAgeBehaviour: "timestamp-optional",
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
     {
       // DHI prunes superseded tags. Under the shared rangeStrategy "pin",
       // Renovate takes the current version only from the registry's tag

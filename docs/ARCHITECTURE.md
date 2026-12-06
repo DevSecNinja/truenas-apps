@@ -56,6 +56,7 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
 
 - Images must always include an explicit registry prefix (e.g. `docker.io/library/busybox`, `ghcr.io/gethomepage/homepage`). Bare image names like `busybox` or `user/image` are not allowed — Docker's implicit `docker.io` default is not reliable across runtimes and Renovate cannot enforce the correct registry without it
 - Images are digest-pinned (`@sha256:...`) — Renovate manages updates via PRs
+- Services built from source (no published image) must pin the git `build:` context to a full commit SHA (`<repo>.git#<sha>`, never a branch) and carry a `# renovate: datasource=git-refs depName=<repo URL> currentValue=main` comment directly above the `build:` line. Renovate then proposes each new upstream commit as a manual-merge PR, and the upstream diff must be reviewed because the code runs on the host. See [Gatus](services/gatus.md#sidecar-build) (`gatus-sidecar`) for the example
 - Keep the complete image reference on a literal `image:` source line for Renovate and repository scanners. To share an image, use an `x-app` mapping containing `image:` and merge it with `<<: *app-image`, not a scalar image alias; the extension key must not end in `image`. Prefer unquoted references without inline comments and verify extraction and updates — see “Anti-pattern: Hidden image scalars” in `.github/skills/new-docker-app/SKILL.md`.
 - Every imported image must receive an [upstream dependency maintenance review](#image-selection-upstream-dependency-maintenance); pinning, a fresh tag, and runtime hardening do not establish dependency security.
 - When the same image is published on several registries, prefer the `docker.io` copy — see [Image Selection: Registry Preference](#image-selection-registry-preference) below.
@@ -596,6 +597,10 @@ does not cover Dawarich; see the [v4 compatibility constraint](BACKUP.md#v4-comp
 
 The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication.
 
+### Exception: immich-ingress
+
+Immich's Traefik-facing network is named `immich-ingress` instead of `immich-frontend`, and it is `internal: true`. Traefik declares it as an external network and `immich-server` sets `traefik.docker.network=immich-ingress`. The name deviates from the `<app>-frontend` convention because Docker cannot change an existing network to internal in place while Traefik, another Compose project, is attached; Compose would try to remove and recreate the network and fail. See the [Immich network and egress model](#immich-network-and-egress-model).
+
 ### Browser Egress Policy (Public Websites Only)
 
 **Current decision: browser execution enabled with the version floor enforced.** All three
@@ -696,6 +701,11 @@ gateway down, and it attaches through a CDP profile in `./data/openclaw.json`
 (see the [OpenClaw browser network model](#openclaw-browser-network-and-access-model)).
 The denial probe tests one policy path, not every destination rule
 or browser workflow.
+
+Immich reuses the same Squid image, runtime hardening, destination deny rules,
+and health check for two non-browser proxies, but with a fixed host allowlist
+instead of a public-website policy. See the
+[Immich network and egress model](#immich-network-and-egress-model).
 
 Both browser and proxy declare `config.watch=../shared/config/browser` and
 `config.sha256=${CONFIG_HASH:-}`. The
@@ -818,6 +828,71 @@ apply to this stack; arbitrary per-watch proxy overrides are not covered.
 
 Operational setup and file-state backup limitations are documented in the
 [changedetection.io service guide](services/changedetection.md).
+
+### Immich Network and Egress Model
+
+As defense in depth, `immich-server` and `immich-machine-learning` join only
+internal networks. Each reaches the internet solely through its own Squid
+sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host
+allowlist and denies private and special-use destinations. The proxies are
+per-service and deliberately not shared, so each allowlist stays minimal.
+The database, Redis, exporter, and backup containers remain on
+`immich-backend` only.
+
+| Network                  | Members and access                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `immich-backend`         | Server, ML, Redis, Postgres, exporter, backup, and Alloy; internal app, cache, ML, metrics traffic |
+| `immich-ingress`         | Server and Traefik; internal HTTPS routing, see [naming exception](#exception-immich-ingress)      |
+| `immich-ml-egress`       | `immich-ml-proxy` only; outbound connections to allowlisted model hosts                            |
+| `immich-ml-outbound`     | ML and `immich-ml-proxy`; internal HTTP proxy traffic                                              |
+| `immich-server-egress`   | `immich-server-proxy` only; outbound connections to allowlisted Entra ID hosts                     |
+| `immich-server-outbound` | Server and `immich-server-proxy`; internal HTTP proxy traffic                                      |
+
+| Proxy                 | Allowlist                                          | Purpose                                                     |
+| --------------------- | -------------------------------------------------- | ----------------------------------------------------------- |
+| `immich-ml-proxy`     | `huggingface.co`, `.hf.co`, `.modelscope.cn`       | CLIP and facial recognition models; RapidOCR models         |
+| `immich-server-proxy` | `login.microsoftonline.com`, `graph.microsoft.com` | Entra ID OIDC discovery, token exchange, JWKS, and userinfo |
+
+```mermaid
+flowchart LR
+    Traefik -->|immich-ingress| Server[immich-server]
+    Server -->|immich-server-outbound| SP[immich-server-proxy]
+    SP --> Entra[Microsoft Entra ID]
+    Server -->|immich-backend| ML[immich-machine-learning]
+    ML -->|immich-ml-outbound| MP[immich-ml-proxy]
+    MP --> Models[Hugging Face and ModelScope]
+```
+
+`immich-server` sets `NODE_USE_ENV_PROXY=1` alongside `HTTP_PROXY` and
+`HTTPS_PROXY`, because Node 24's built-in `fetch` ignores the proxy variables
+without it. `NO_PROXY` includes `immich-machine-learning`, so server-to-ML
+traffic stays direct over `immich-backend`. Each client depends on its proxy
+being healthy; Entra ID OAuth login therefore depends on `immich-server-proxy`.
+The Immich version check is disabled and Renovate tracks releases. SMTP
+notifications are disabled, reverse geocoding uses data bundled in the image,
+and the browser loads map tiles directly.
+
+Both proxies run as `65534:65534` with a read-only root, `/tmp` tmpfs,
+`cap_drop: ALL`, `no-new-privileges`, 100 PIDs, and
+`${PROXY_MEM_LIMIT:-256m}`, and use the same `403` readiness probe as the
+browser proxies. Access logging and caching are disabled. Configs live in
+`services/immich/config/squid/`, so the
+[config hash](#config-change-container-recreation) recreates the proxies on
+change.
+
+Runtime tests in Podman with internal client networks confirmed:
+
+- `huggingface_hub` snapshot downloads and RapidOCR model downloads succeed
+    through `immich-ml-proxy`; non-allowlisted hosts are denied and direct
+    egress without the proxy fails
+- Node `fetch` with `NODE_USE_ENV_PROXY` reaches Entra OIDC discovery and the
+    Graph userinfo endpoint through `immich-server-proxy`; non-allowlisted
+    hosts are denied, and without the variable `fetch` fails
+- `NO_PROXY` keeps `immich-machine-learning` traffic direct
+
+`tests/immich/egress-policy.bats` checks these invariants statically in CI.
+Operator procedures (adding a host, troubleshooting, and the `immich-ingress`
+migration) are in the [Immich service documentation](services/immich.md#egress-controls).
 
 ### Karakeep Network and Access Model
 
