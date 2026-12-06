@@ -509,9 +509,11 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
     headers: { Authorization: "Bearer ${HOME_ASSISTANT_TOKEN}" },
     toolFilter: { include: ["homeassistant__GetLiveContext", "llm__GetDateTime"] },
   } } },
-  agents: { entries: {
+  agents: {
+    ownership: "explicit",
+    defaults: { systemAgent: { agentId: "main" } },
+    entries: {
     main: {
-      default: true,
       tools: { deny: ["homeassistant__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] },
     },
     "home-assistant": {
@@ -543,13 +545,21 @@ for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Stat
 sudo docker exec openclaw node dist/index.js config get agents.entries.home-assistant
 ```
 
-The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw` and rerun the failed step. The remaining commands in this section run online through the gateway:
+The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw` and rerun the failed step. This stop, one-off container and start sequence was run on `svlnas` (OpenClaw 2026.12.2): `agents add` succeeded, the gateway restarted and `agents list` showed the new agent. The policy settings below and Home Assistant access are not yet validated on the host. The remaining commands in this section run online through the gateway:
 
 ```sh
 sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"}]'
 ```
 
-Then set from the JSON5 above, with the same `config set --batch-json` form: `agents.entries.main.default` (`true`, which keeps the `main` agent as the fallback route; do not set `agents.ownership`, because `explicit` is rejected together with a `default` marker), the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object. Read the current value with `config get bindings` first and merge, because setting `bindings` replaces the whole array. `config set` routes through the running gateway, so these also run online, unless a path starts with `database`, which only changes offline. According to the 2026.12.2 source, `agents add` without `--agent-dir`, `--role` and `--bind` routes through the gateway and uses the same default agent directory, but this was not tested on the NAS. Verify the isolation:
+Do not set `agents.entries.main.default`: the marker is retired, and a config that still contains it is rejected with "Legacy agents.entries default markers need explicit surface owners". A multi-agent roster uses `agents.ownership: "explicit"` instead, and the fallback agent for traffic that matches no binding is `agents.defaults.systemAgent.agentId`. Check the current values first and keep any existing owner:
+
+```sh
+sudo docker exec openclaw node dist/index.js config get agents.ownership
+sudo docker exec openclaw node dist/index.js config get agents.defaults
+sudo docker exec openclaw node dist/index.js config get bindings
+```
+
+Set `agents.ownership` to `explicit` and `agents.defaults.systemAgent.agentId` to `main` only where they are unset. Then set from the JSON5 above, with the same `config set --batch-json` form: the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object. Merge into the current `bindings` array, because setting `bindings` replaces the whole array, and keep any channel-wide route to `main` (`accountId: "*"`): with explicit ownership the narrower `home-assistant` peer route wins for its room, and the rest of the traffic still reaches `main`. The ownership and `systemAgent` behavior is derived from the 2026.12.2 source and docs (`agents.ownership`, `agents.defaults.systemAgent`, `openclaw doctor --fix`), and setting these paths online is unverified on the NAS. `openclaw doctor --fix` is the upstream migration for legacy `default` markers; it rewrites the config, so run it offline in the same one-off container only if the config still contains a marker, and inspect `config get agents` afterwards. `config set` routes through the running gateway, so these also run online, unless a path starts with `database`, which only changes offline. According to the 2026.12.2 source, `agents add` without `--agent-dir`, `--role` and `--bind` routes through the gateway and uses the same default agent directory, but this was not tested on the NAS. Verify the isolation:
 
 ```sh
 sudo docker exec openclaw node dist/index.js sandbox explain --agent main
