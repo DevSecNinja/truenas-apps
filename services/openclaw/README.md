@@ -539,10 +539,11 @@ Apply it in two phases. Single quotes keep `${HOME_ASSISTANT_TOKEN}` and `~` lit
 sudo docker stop openclaw
 sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js agents add home-assistant --workspace '~/.openclaw/workspace-ha' --agent-dir '~/.openclaw/agents/home-assistant/agent'
 sudo docker start openclaw
-until sudo docker exec openclaw node dist/index.js config get agents.entries.home-assistant >/dev/null 2>&1; do sleep 10; done; echo ready
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+sudo docker exec openclaw node dist/index.js config get agents.entries.home-assistant
 ```
 
-The loop waits out the transient startup SQLite maintenance after the restart and also confirms the agent entry exists. The remaining commands in this section run online through the gateway:
+The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw` and rerun the failed step. The remaining commands in this section run online through the gateway:
 
 ```sh
 sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"}]'
