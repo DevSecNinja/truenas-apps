@@ -28,6 +28,11 @@ on:
         required: false
         type: string
         default: bash
+      shell-version:
+        description: "Exact apt package version of the shell under test; required for zsh and fish"
+        required: false
+        type: string
+        default: ""
       artifact-name:
         description: "Name of the uploaded test results artifact"
         required: false
@@ -66,12 +71,18 @@ jobs:
       - name: Install shell under test
         env:
           SHELL_UNDER_TEST: ${{ inputs.shell-under-test }}
+          SHELL_VERSION: ${{ inputs.shell-version }}
         run: |
           case "${SHELL_UNDER_TEST}" in
             bash) ;;
             zsh|fish)
+              if [ -z "${SHELL_VERSION}" ]; then
+                echo "shell-version is required for ${SHELL_UNDER_TEST}" >&2
+                exit 2
+              fi
               sudo apt-get update
-              sudo apt-get install -y --no-install-recommends "${SHELL_UNDER_TEST}"
+              sudo apt-get install -y --no-install-recommends \
+                "${SHELL_UNDER_TEST}=${SHELL_VERSION}" "${SHELL_UNDER_TEST}-common=${SHELL_VERSION}"
               ;;
             *)
               echo "Unsupported shell: ${SHELL_UNDER_TEST}" >&2

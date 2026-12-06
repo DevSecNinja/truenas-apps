@@ -97,7 +97,8 @@ The shared helper implementations are `scripts/aliases.sh` for Bash and Zsh, and
 Fish implementation is `scripts/aliases.fish`. The shell-matrix workflow is configured in
 `.github/workflows/test.yml` for Bash, Zsh, and Fish; it passes `SHELL_UNDER_TEST` to the reusable
 BATS workflow, which installs the selected shell on each runner (Zsh and Fish are installed only
-in their respective matrix jobs; Bash is already available).
+in their respective matrix jobs, pinned to exact Ubuntu package versions through the
+`shell-version` matrix value; Bash is already available).
 
 Run the shared shell-helper suite locally with all three shells installed:
 

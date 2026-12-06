@@ -58,10 +58,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shell:
-          - bash
-          - zsh
-          - fish
+        # Zsh and Fish are pinned to the exact ubuntu-24.04 (noble) package
+        # versions; Bash is the runner's preinstalled shell.
+        include:
+          - shell: bash
+            shell-version: ""
+          - shell: zsh
+            shell-version: "5.9-6ubuntu2"
+          - shell: fish
+            shell-version: "3.7.0-1"
     uses: ./.github/workflows/bats.yml # zizmor: ignore[self-repository] -- Pinned actionlint does not yet support $/ workflow calls.
     permissions:
       contents: read
@@ -70,6 +75,7 @@ jobs:
       mise-version: "2026.10.13"
       test-dirs: "tests/aliases"
       shell-under-test: ${{ matrix.shell }}
+      shell-version: ${{ matrix.shell-version }}
       check-name: "Shell helpers (${{ matrix.shell }})"
       artifact-name: "shell-helper-results-${{ matrix.shell }}"
 

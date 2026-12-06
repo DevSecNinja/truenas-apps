@@ -9,9 +9,9 @@ if [ -f "${REPO_ROOT}/tests/libs/bats-support/load.bash" ]; then
 else
   # Allow callers with a separately provisioned BATS_LIB_PATH; never fetch
   # test dependencies implicitly from a test helper.
-  load bats-support
-  load bats-assert
-  load bats-file
+  bats_load_library bats-support
+  bats_load_library bats-assert
+  bats_load_library bats-file
 fi
 
 ALL_ALIAS_SHELLS=(bash zsh fish)
