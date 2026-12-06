@@ -53,6 +53,26 @@ jobs:
         tests/truenas-destroy-app/integration tests/immich tests/pocket-id tests/traefik-forward-auth tests/host tests/openclaw"
       check-name: "Unit & Integration Tests"
 
+  shell-helper-matrix:
+    name: Shell helpers (${{ matrix.shell }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shell:
+          - bash
+          - zsh
+          - fish
+    uses: ./.github/workflows/bats.yml # zizmor: ignore[self-repository] -- Pinned actionlint does not yet support $/ workflow calls.
+    permissions:
+      contents: read
+    with:
+      # renovate: datasource=github-releases depName=jdx/mise
+      mise-version: "2026.10.13"
+      test-dirs: "tests/aliases"
+      shell-under-test: ${{ matrix.shell }}
+      check-name: "Shell helpers (${{ matrix.shell }})"
+      artifact-name: "shell-helper-results-${{ matrix.shell }}"
+
   e2e:
     # uses: DevSecNinja/.github/.github/workflows/bats-e2e.yml@  # after extraction
     uses: ./.github/workflows/bats-e2e.yml # zizmor: ignore[self-repository] -- Pinned actionlint does not yet support $/ workflow calls.

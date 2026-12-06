@@ -1,19 +1,32 @@
 #!/bin/bash
 # Shell aliases and helper functions for TrueNAS NAS administration.
+# Supports Bash and Zsh. Fish users source scripts/aliases.fish instead, which
+# implements the same helpers; tests/aliases/ runs one test suite against all three.
 #
 # Source this file from your shell's RC file with a one-time addition:
 #   TrueNAS: echo 'source /mnt/vm-pool/apps/scripts/aliases.sh' >> ~/.zshrc
-#   Bash: echo 'source /opt/apps/scripts/aliases.sh' >> ~/.bashrc
-#.  Zsh:  echo 'source /opt/apps/scripts/aliases.sh' >> ~/.zshrc
+#   Bash:    echo 'source /opt/apps/scripts/aliases.sh' >> ~/.bashrc
+#   Zsh:     echo 'source /opt/apps/scripts/aliases.sh' >> ~/.zshrc
 #
 # dccd.sh updates this file on git pull. Re-source it or open a new shell to
 # load updated functions into an already-running shell.
+#
+# APPS_DIR and the dccd mode are detected from /mnt/vm-pool/apps (TrueNAS, -t)
+# or /opt/apps (-S <short hostname>). Set ALIASES_APPS_DIR (and ALIASES_SERVER
+# for -S mode) before sourcing to use another checkout, as the tests do.
 
 ########################################
 # Environment Detection
 ########################################
 
-if [ -d "/mnt/vm-pool/apps" ]; then
+if [ -n "${ALIASES_APPS_DIR:-}" ]; then
+    APPS_DIR="${ALIASES_APPS_DIR}"
+    if [ -n "${ALIASES_SERVER:-}" ]; then
+        DCCD_MODE=(-S "${ALIASES_SERVER}")
+    else
+        DCCD_MODE=(-t)
+    fi
+elif [ -d "/mnt/vm-pool/apps" ]; then
     APPS_DIR="/mnt/vm-pool/apps"
     DCCD_MODE=(-t)
 elif [ -d "/opt/apps" ]; then
@@ -25,12 +38,28 @@ fi
 # Docker
 ########################################
 
+# These helpers were aliases in older versions. Remove them so re-sourcing in a
+# running shell does not alias-expand the function names below.
+for _aliases_old in dps dstats dprune; do
+    unalias "${_aliases_old}" 2>/dev/null || true
+done
+unset _aliases_old
+
 # Show all containers with their health status
-# shellcheck disable=SC2154 # $header is assigned by read inside the alias at runtime
-alias dps='sudo docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Image}}" | (read -r header; echo "$header"; sort)'
+dps() {
+    sudo docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Image}}" | {
+        local header
+        IFS= read -r header
+        printf '%s\n' "${header}"
+        sort
+    }
+}
 
 # Show only unhealthy or exited containers
-alias dps-bad='sudo docker ps -a --format "table {{.Names}}\t{{.Status}}" --filter "health=unhealthy" --filter "status=exited"'
+dps_bad() {
+    sudo docker ps -a --format "table {{.Names}}\t{{.Status}}" --filter "health=unhealthy" --filter "status=exited"
+}
+alias dps-bad='dps_bad'
 
 # Follow logs for a container: dlog <container-name>
 dlog() {
@@ -66,6 +95,11 @@ ddown() {
 #   dccd-down traefik,hadiscover
 #   dccd-down --all
 dccd_down() {
+    # Zsh aborts on an unmatched glob by default; match Bash and Fish instead.
+    if [ -n "${ZSH_VERSION:-}" ]; then
+        setopt local_options null_glob
+    fi
+
     if [ -z "${APPS_DIR:-}" ]; then
         echo "ERROR: APPS_DIR is not set." >&2
         return 1
@@ -76,12 +110,13 @@ dccd_down() {
         return 1
     fi
 
-    local apps="" svc_dir svc_name app arg_part arg_rest
+    local apps="" svc_dir svc_name app arg arg_part arg_rest
 
     for arg in "$@"; do
         case "${arg}" in
         --all)
             for svc_dir in "${APPS_DIR}/services"/*/; do
+                [ -d "${svc_dir}" ] || continue
                 svc_name="${svc_dir%/}"
                 svc_name="${svc_name##*/}"
                 [ "${svc_name}" = "shared" ] && continue
@@ -116,10 +151,14 @@ EOF
 alias dccd-down='dccd_down'
 
 # Show resource usage of all containers
-alias dstats='sudo docker stats --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}"'
+dstats() {
+    sudo docker stats --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}"
+}
 
 # Prune unused images
-alias dprune='sudo docker image prune --all --force'
+dprune() {
+    sudo docker image prune --all --force
+}
 
 ########################################
 # Cleaning (confirmation-gated)
@@ -127,22 +166,27 @@ alias dprune='sudo docker image prune --all --force'
 
 # Remove all stopped/exited/dead containers (with confirmation)
 dclean_stopped() {
-    local ids
+    local ids id
+    local -a id_list=()
     ids=$(sudo docker ps -aq --filter status=exited --filter status=dead)
-    if [ -z "${ids}" ]; then
+    # Build an array: Zsh does not word-split an unquoted scalar.
+    while IFS= read -r id; do
+        [ -z "${id}" ] || id_list+=("${id}")
+    done <<EOF
+${ids}
+EOF
+    if [ "${#id_list[@]}" -eq 0 ]; then
         echo "No stopped containers found."
         return 0
     fi
     echo "Stopped containers to remove:"
-    # shellcheck disable=SC2086 # word splitting is intentional: $ids is a list of IDs
     sudo docker ps -a --filter status=exited --filter status=dead \
         --format "table {{.Names}}\t{{.Status}}\t{{.Image}}"
     printf "Remove all of the above? [y/N] "
     read -r reply
     case "${reply}" in
     [Yy])
-        # shellcheck disable=SC2086
-        sudo docker rm ${ids}
+        sudo docker rm "${id_list[@]}"
         echo "Done."
         ;;
     *)
@@ -160,52 +204,50 @@ dclean_orphans() {
         return 1
     fi
 
-    local orphan_ids=""
-    local orphan_names=""
+    local cid cname project app_name raw_containers reply
+    local -a orphan_ids=() orphan_names=()
 
-    local raw_containers
     raw_containers=$(sudo docker ps -aq --format '{{.ID}}|{{.Names}}|{{index .Labels "com.docker.compose.project"}}') || true
 
     while IFS="|" read -r cid cname project; do
+        [ -n "${cid}" ] || continue
+
         # No compose project label → started outside Compose
         if [ -z "${project}" ]; then
-            orphan_ids="${orphan_ids} ${cid}"
-            orphan_names="${orphan_names}\n  ${cname} (no compose project)"
+            orphan_ids+=("${cid}")
+            orphan_names+=("${cname} (no compose project)")
             continue
         fi
 
-        # In TrueNAS mode strip the ix- prefix to get the service directory name
-        local app_name="${project}"
-        case "${DCCD_MODE[0]:-}" in
+        # In TrueNAS mode strip the ix- prefix to get the service directory name.
+        # Compare the whole array: Zsh arrays are 1-based, so [0] is not portable.
+        app_name="${project}"
+        case "${DCCD_MODE[*]:-}" in
         -t) app_name="${project#ix-}" ;;
         *) ;;
         esac
 
         # Flag the container if its services directory no longer exists
         if [ ! -d "${APPS_DIR}/services/${app_name}" ]; then
-            orphan_ids="${orphan_ids} ${cid}"
-            orphan_names="${orphan_names}\n  ${cname} (project: ${project}, dir missing: services/${app_name})"
+            orphan_ids+=("${cid}")
+            orphan_names+=("${cname} (project: ${project}, dir missing: services/${app_name})")
         fi
     done <<EOF
 ${raw_containers}
 EOF
 
-    local trimmed_ids
-    trimmed_ids=$(echo "${orphan_ids}" | tr -s ' ' | sed 's/^ //') || true
-    orphan_ids="${trimmed_ids}"
-    if [ -z "${orphan_ids}" ]; then
+    if [ "${#orphan_ids[@]}" -eq 0 ]; then
         echo "No orphaned containers found."
         return 0
     fi
 
     echo "Orphaned containers to remove:"
-    printf '%b\n' "${orphan_names}"
+    printf '  %s\n' "${orphan_names[@]}"
     printf "Remove all of the above? [y/N] "
     read -r reply
     case "${reply}" in
     [Yy])
-        # shellcheck disable=SC2086
-        sudo docker rm ${orphan_ids}
+        sudo docker rm "${orphan_ids[@]}"
         echo "Done."
         ;;
     *)
@@ -408,7 +450,10 @@ destroy_app() {
 alias destroy-app='destroy_app'
 
 # View recent dccd cron job logs from the system journal (syslog tag set by logger -t dccd)
-alias dccd-logs='sudo journalctl -t dccd -n 200 --no-pager'
+dccd_logs() {
+    sudo journalctl -t dccd -n 200 --no-pager
+}
+alias dccd-logs='dccd_logs'
 
 ########################################
 # SOPS
@@ -417,7 +462,11 @@ alias dccd-logs='sudo journalctl -t dccd -n 200 --no-pager'
 # Regenerate .sops.yaml from servers.yaml and re-encrypt all secrets
 # Run this after changing server-app mappings or Age keys
 sops_rekey() {
-    local base_dir
+    # Zsh aborts on an unmatched glob by default; match Bash and Fish instead.
+    if [ -n "${ZSH_VERSION:-}" ]; then
+        setopt local_options null_glob
+    fi
+    local base_dir f
     base_dir="${1:-$(pwd)}"
     bash "${base_dir}/scripts/generate-sops-rules.sh" -d "${base_dir}" || return 1
     echo ""
