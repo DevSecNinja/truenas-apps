@@ -52,7 +52,7 @@ pairing approval instead of the shared gateway token.
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
-- **Networks**: `openclaw-frontend` (Traefik-facing)
+- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only))
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
@@ -77,14 +77,15 @@ pairing approval instead of the shared gateway token.
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                      | Purpose                                                                                                                                                                                                                                                     |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                             |
-| `OPENCLAW_GATEWAY_TOKEN`      | OpenClaw gateway shared secret (`openssl rand -base64 32`)                                                                                                                                                                                                  |
-| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                   |
-| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                              |
-| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                      |
-| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup) |
+| Variable                      | Purpose                                                                                                                                                                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                              |
+| `OPENCLAW_GATEWAY_TOKEN`      | OpenClaw gateway shared secret (`openssl rand -base64 32`)                                                                                                                                                                                                   |
+| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                    |
+| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                               |
+| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                       |
+| `HOME_ASSISTANT_TOKEN`        | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw-readonly`, referenced from `openclaw.json`. Add it yourself with SOPS, never commit plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
+| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)  |
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -442,6 +443,162 @@ rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
     (step 7)
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
+
+## Home Assistant Access (Read-Only)
+
+OpenClaw can read state from the svlnas Home Assistant (`services/home-assistant`) through Home Assistant's built-in Model Context Protocol (MCP) Server integration. The goal is a dedicated agent that answers questions about exposed sensors and devices and cannot change anything.
+
+<!-- dprint-ignore -->
+!!! warning "Untested on the host"
+    This setup has not been deployed or tested on the host. Every OpenClaw
+    config key name below is upstream-derived and must be confirmed on first
+    run with `sudo docker exec openclaw node dist/index.js config get <path>`.
+
+### Design
+
+```mermaid
+flowchart LR
+    OC["openclaw"] -->|"http://home-assistant:8123/api/mcp"| HA["home-assistant"]
+    subgraph NET["openclaw-home-assistant (internal bridge)"]
+        OC
+        HA
+    end
+```
+
+- **Dedicated network**: `openclaw-home-assistant` is an `internal: true` bridge created by `_bootstrap` and joined only by `openclaw` and `home-assistant`. Docker allocates the subnet. See [Architecture](../ARCHITECTURE.md#exception-openclaw-home-assistant).
+- **Direct container path**: OpenClaw calls `http://home-assistant:8123/api/mcp`. The Traefik hostname path was rejected: the Home Assistant router uses `chain-no-auth`, Home Assistant does its own authentication, and a hostname path adds a DNS and TLS hop and a wider path.
+- **Not `iot-backend`**: joining it would expose Mosquitto, ESPHome, Frigate, and wmbusmeters to OpenClaw.
+- **Production Home Assistant is out of reach**: the production instance on VLAN50 must never be reachable from OpenClaw. There is no macvlan, no host route, and no `extra_hosts` or DNS entry for it, and the network is internal.
+- **No Home Assistant config change**: the `trusted_proxies` range already covers the Docker bridge.
+
+<!-- dprint-ignore -->
+!!! warning "Router firewall is a user-side check"
+    This repository cannot enforce the router or UniFi firewall. Check that
+    `svlnas` and its containers are blocked from VLAN50 there as well.
+
+### Read-only layers
+
+| Layer                 | Setting                                                                                                                                                                           | Enforced by     |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| MCP server endpoint   | Use the main URL `/api/mcp` with **Expose all AI tools** off, the **Device control** set only, and **Read-only** on                                                               | Home Assistant  |
+| Endpoint to avoid     | Do not use `/api/mcp/assist`, because it ignores Read-only. Never use the admin **Home Assistant** set                                                                            | Operator choice |
+| Identity              | Dedicated non-admin user `openclaw-readonly` with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role | Home Assistant  |
+| Entity allowlist      | The Assist **Expose** list. Do not expose locks, alarms, cameras, or presence entities                                                                                            | Home Assistant  |
+| MCP tool filter       | `toolFilter.include` limited to `GetLiveContext` and `GetDateTime`                                                                                                                | OpenClaw        |
+| Per-agent tool policy | The `home-assistant` agent allows only those two tools. The `main` agent denies `homeassistant__*`                                                                                | OpenClaw        |
+
+### Limits
+
+- **Read-only mode is unconfirmed**: the MCP server Read-only mode shipped in Home Assistant 2026.12, while the repository pins 2026.11.2. Until Renovate bumps the Home Assistant image, read-only is enforced by the OpenClaw tool policy only, which is convention-grade.
+- **The token is a normal user token**: anything that holds it and can reach `home-assistant:8123` can still call the REST and WebSocket APIs on exposed entities.
+- **Bearer auth on the MCP endpoint**: using a static long-lived token as a Bearer header on the MCP endpoint is expected to work but is unverified.
+- **Data leaves the host**: whatever the agent reads from Home Assistant is sent to the model provider.
+
+### Dedicated Home Assistant agent
+
+The upstream-derived reference configuration in JSON5 (apply it in `./data/openclaw.json` or with the commands below):
+
+```json5
+{
+  tools: { agentToAgent: { enabled: false }, sessions: { visibility: "self" } },
+  mcp: { servers: { homeassistant: {
+    url: "http://home-assistant:8123/api/mcp",
+    transport: "streamable-http",
+    headers: { Authorization: "Bearer ${HOME_ASSISTANT_TOKEN}" },
+    toolFilter: { include: ["GetLiveContext", "GetDateTime"] },
+  } } },
+  agents: { entries: {
+    main: { tools: { deny: ["homeassistant__*"] } },
+    "home-assistant": {
+      workspace: "~/.openclaw/workspace-ha",
+      agentDir: "~/.openclaw/agents/home-assistant/agent",
+      tools: {
+        allow: ["homeassistant__GetLiveContext", "homeassistant__GetDateTime"],
+        deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation",
+               "group:nodes", "group:sessions", "group:messaging", "group:media", "homeassistant__Hass*"],
+      },
+    },
+  } },
+  bindings: [ { agentId: "home-assistant", match: { channel: "<channel>", peer: "<ha-room-or-dm>" } } ],
+}
+```
+
+Apply it with the same command style as the other sections. Single quotes keep `${HOME_ASSISTANT_TOKEN}` and `~` literal on the host, so OpenClaw resolves them itself:
+
+```sh
+sudo docker exec openclaw node dist/index.js agents add home-assistant --workspace '~/.openclaw/workspace-ha' --agent-dir '~/.openclaw/agents/home-assistant/agent' --bind <channel>:<ha-room-or-dm>
+sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"},{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["GetLiveContext","GetDateTime"]}}}]'
+```
+
+Then set the per-agent tool policy for `main` and `home-assistant` from the JSON5 above (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`) with the same `config set --batch-json` form. Verify:
+
+```sh
+sudo docker exec openclaw node dist/index.js mcp doctor homeassistant --probe
+sudo docker exec openclaw node dist/index.js sandbox explain --agent home-assistant
+sudo docker exec openclaw node dist/index.js agents list --bindings
+```
+
+Never reuse an `agentDir` between agents.
+
+What each mechanism guarantees:
+
+| Mechanism                                                                           | Strength                    |
+| ----------------------------------------------------------------------------------- | --------------------------- |
+| Per-agent tool allow and deny (deny wins, a non-empty allow blocks everything else) | Enforced by OpenClaw config |
+| Binding routing of channel and peer to the agent                                    | Enforced by OpenClaw config |
+| Agent-to-agent calls disabled                                                       | Enforced by OpenClaw config |
+| One gateway process hosts both agents                                               | Convention only             |
+| `HOME_ASSISTANT_TOKEN` is a process-wide env var from the shared `.env`             | Convention only             |
+| Workspace is a default working directory, not a sandbox                             | Convention only             |
+| Tool policy filters by tool name                                                    | Convention only             |
+
+The browsing agent cannot obtain the token through tools only if it also lacks the runtime, fs, automation, secrets, and gateway tools. That is recommended hardening for `main`, not the default. OpenClaw is not a hostile multi-tenant boundary. Strict separation would need a second gateway container that holds only the Home Assistant token. That is a documented upgrade path and is not built.
+
+The `home-assistant` agent must have no browser, web fetch or search, exec or shell, or file tools, because those are exfiltration paths for what it reads.
+
+### Prompt injection
+
+Web pages read by the browsing agent (a browser sidecar is being added separately) can carry instructions aimed at the model. Mitigations:
+
+- The `home-assistant` agent has no web, browser, exec, or fs tools.
+- The browsing agent has no Home Assistant tools.
+- Agent-to-agent calls are off.
+- Read-only comes first, so a successful injection can at worst expose data from exposed sensors and cannot actuate anything.
+- The Expose list is small.
+- Do not bind the `home-assistant` agent in public rooms.
+- Use a best-tier model.
+
+Leakage of read data to the model provider remains possible.
+
+### Setup steps (user)
+
+1. Deploy Home Assistant 2026.12 or later (`dccd-app home-assistant`).
+2. In the Home Assistant UI, create a non-admin user `openclaw-readonly` (local access only). Enable **Settings > Devices & services > Model Context Protocol**. On the main URL, set **Expose all AI tools** off, select the **Device control** set only, and set **Read-only** on.
+3. Under **Settings > Voice assistants > Expose**, expose only the entities OpenClaw may read.
+4. Log in as `openclaw-readonly` and create a token under **Profile > Security > Long-lived access tokens**.
+5. Add `HOME_ASSISTANT_TOKEN` to `services/openclaw/secret.sops.env` with SOPS, following the [SOPS secrets skill](https://github.com/DevSecNinja/truenas-apps/blob/main/.github/skills/sops-secrets/SKILL.md). On Windows PowerShell, run this from the repository root. Replace the `op://` placeholders with your own reference locally and never write the real reference or any token value into the repository:
+
+    ```powershell
+    $envFile = Join-Path $env:TEMP 'sops-age.env'
+    Set-Content -Path $envFile -Value 'SOPS_AGE_KEY=op://<vault>/<item>/<field>'
+    $oldKeyCmd = $env:SOPS_AGE_KEY_CMD
+    try {
+        Remove-Item Env:SOPS_AGE_KEY_CMD -ErrorAction SilentlyContinue
+        $env:SOPS_EDITOR = 'code --wait'
+        op run --env-file=$envFile -- (mise which sops) edit --input-type dotenv --output-type dotenv services/openclaw/secret.sops.env
+    } finally {
+        Remove-Item $envFile -ErrorAction SilentlyContinue
+        Remove-Item Env:SOPS_EDITOR -ErrorAction SilentlyContinue
+        if ($oldKeyCmd) { $env:SOPS_AGE_KEY_CMD = $oldKeyCmd }
+    }
+    ```
+
+6. Deploy with `dccd-app openclaw`, then run `dccd-all` so `_bootstrap` creates the `openclaw-home-assistant` network. Restart Home Assistant and OpenClaw so both join it.
+7. Apply the configuration above and run the doctor and verification commands. Test by asking the `home-assistant` agent for a sensor state, and confirm no write tool is offered.
+
+### Enabling writes later
+
+Turn off Read-only in the Home Assistant MCP server settings. Then add single, specific `Hass*` tools to both `toolFilter.include` and the `home-assistant` agent allow list, and remove only those from the deny list. Keep the Expose list small.
 
 ## Troubleshooting
 

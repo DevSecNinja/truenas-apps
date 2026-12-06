@@ -11,6 +11,7 @@
 #   - arr-egress: shared macvlan network for arr stack internet egress
 #   - arr-stack-backend: internal bridge network for arr app inter-communication
 #   - dawarich-backend: internal network shared by Dawarich and Alloy
+#   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -110,6 +111,7 @@ services:
       # Have to add the network to a container for it to be created
       dawarich-backend:
       iot-backend:
+      openclaw-home-assistant:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -141,3 +143,7 @@ networks:
     name: iot-backend
     driver: bridge
     internal: true # Internal only — IoT services (HA, Mosquitto, ESPHome, Frigate, wmbusmeters) communicate here
+  openclaw-home-assistant:
+    name: openclaw-home-assistant
+    driver: bridge
+    internal: true # Internal only — read-only OpenClaw to the svlnas Home Assistant. No route to any other network (never VLAN50 or the production HA)
