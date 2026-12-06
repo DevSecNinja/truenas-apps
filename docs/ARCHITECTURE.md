@@ -287,6 +287,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | mosquitto            | `mosquitto-init`            | `./data/data`, `./data/log`                                                                                                                                                                                                                                                        |
 | open-archiver        | `open-archiver-init`        | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
 | openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700)                                                                                                                                                                                            |
+| openclaw             | `openclaw-signal-init`      | `docker.io/library/busybox:1.38.0`; `network_mode: none`; chowns `./signal/data` (signal-cli state, outside `./data` and never `./config`) → `3127:3127` and sets mode `0700`; keeps `CHOWN`, `DAC_OVERRIDE`, and `FOWNER`                                                         |
 | outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
 | plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                    |
 | pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`; controlled post-merge pilot                                    |
@@ -762,6 +763,32 @@ unpatched image, not the newly verified `153.0.8010.52` build, and do not
 close the DNS-rebinding assurance gap or prove
 native-code compromise containment. See the
 [test-runtime requirement](INFRASTRUCTURE.md#stateless-browser-proxies).
+
+### Per-Service Squid Allowlist Variant (Messaging Bridges)
+
+The browser policy above allows public websites only. A messaging bridge needs
+the opposite: a few named hosts and nothing else. The OpenClaw Signal sidecar
+`openclaw-signal` therefore uses a per-service Squid, `openclaw-signal-egress`,
+with a domain allowlist instead of the public-websites-only policy. The image
+and runtime hardening are unchanged from the browser proxies
+(`docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`,
+`65534:65534`, read-only root, `cap_drop: ALL`, `/tmp` tmpfs only). Renovate
+moves all Squid users to the same digest together.
+
+| Control                   | Browser proxies                             | Messaging bridge proxy                                                    |
+| ------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
+| Policy file               | `services/shared/config/browser/squid.conf` | `services/openclaw/config/signal-squid.conf`, one file per service        |
+| Allowed destinations      | Eligible public IPv4 and IPv6               | `CONNECT` to port `443` on `.signal.org` only                             |
+| Private ranges            | Denied                                      | Denied before the allow rule, then `deny all` for everything else         |
+| Client configuration      | Chrome `--proxy-server`                     | `JAVA_OPTS` `-Dhttps.proxyHost` and `-Dhttps.proxyPort` on signal-cli     |
+| Networks                  | Browser control network plus egress bridge  | `openclaw-signal-egress-control` (internal) plus `openclaw-signal-egress` |
+| Recreate on policy change | `config.sha256` label from the config hash  | `config.sha256` label; dccd computes the hash from `./config`             |
+
+The signal-cli container has no routed network of its own. Without the proxy it
+has no internet route, so a client that ignores the proxy settings fails closed.
+The allowlist is derived from signal-cli's built-in service hosts and has not
+been confirmed against live traffic; see the Unverified list in the
+[OpenClaw README](services/openclaw.md#signal-channel-unverified-items).
 
 ### changedetection.io Network and Access Model
 
@@ -1368,6 +1395,45 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 | `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`       |
 | `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus` |
 | `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port      |
+
+## Messaging Channels
+
+<!-- dprint-ignore -->
+!!! info "Only Signal is implemented"
+    The pattern below is the design for adding more chat platforms to OpenClaw.
+    Only the Signal channel exists today (see the
+    [OpenClaw README](services/openclaw.md#signal-channel)). Telegram,
+    WhatsApp, Discord, and others are not implemented, and nothing here has
+    been tested for them.
+
+Each channel is added as its own sidecar set in `services/openclaw/compose.yaml`
+without changing the existing OpenClaw services. The gateway keeps its one trust
+boundary; a channel adds an isolated bridge in front of it.
+
+```mermaid
+flowchart LR
+    GW[openclaw gateway] -->|openclaw-channel internal| BR[openclaw-channel bridge]
+    BR -->|egress-control internal| PX[egress allowlist proxy]
+    PX -->|egress bridge, named hosts only| NET[Chat platform]
+```
+
+| Rule               | Pattern                                                                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bridge per channel | One bridge or sidecar per channel on its own `openclaw-<channel>` internal network, shared only with the gateway                                                                                                                |
+| Egress allowlist   | A bridge that needs the internet reaches it only through a per-bridge Squid allowlist proxy ([variant](#per-service-squid-allowlist-variant-messaging-bridges)). API-native channels that need no bridge rely on gateway egress |
+| State              | Bridge state lives in its own `./<channel>/data`, outside the gateway's `./data`, so the gateway never reads it and gateway archives never include it                                                                           |
+| Init container     | A dedicated `openclaw-<channel>-init` assigns ownership of that state path only, never `./config`                                                                                                                               |
+| Plugin             | Install the channel plugin pinned to an exact version and list it in `plugins.allow`                                                                                                                                            |
+| Agent              | One restricted agent per channel, selected with `bindings`, with the narrowest tool profile that works                                                                                                                          |
+| Sender access      | Strict allowlist by default. Share allowlists across channels with OpenClaw `accessGroups` (`accessGroup:<name>`); groups disabled unless needed                                                                                |
+| Session isolation  | `session.dmScope` set to `per-channel-peer`; cross-provider message sending denied                                                                                                                                              |
+| Exposure           | No published ports and no Traefik labels. If a channel needs an inbound webhook, add a dedicated router with authentication, never the gateway's own routers                                                                    |
+| Backup             | Classify the state first. Key material needs a reviewed exception if no consistent dump can restore it; see the [Signal state exception](BACKUP.md#openclaw-signal-state-exception)                                             |
+
+Inbound chat messages are untrusted input and can carry prompt injection.
+OpenClaw has one trust boundary per gateway, so per-sender tool policy
+(`toolsBySender`) is defense in depth, not isolation. The restricted per-channel
+agent is the main control.
 
 ## Docker Socket Proxy
 

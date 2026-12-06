@@ -302,7 +302,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3107    | `svc-app-metube`          | metube, metube-init                                                                                                           | No                                                      |
 | 3122    | `svc-app-mosquitto`       | mosquitto, mosquitto-init                                                                                                     | Yes (`./config`)                                        |
 | 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes |
-| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init                                                                                                       | No                                                      |
+| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init, openclaw-signal, openclaw-signal-init                                                                | No                                                      |
 | 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                      |
 | 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                     |
 | 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                        |
@@ -347,6 +347,31 @@ root, then maps `USER_DBBACKUP` and `GROUP_DBBACKUP` to `3130` so the backup
 process uses this identity. `karakeep-chrome` uses DHI's `65532:65532`,
 while its proxy uses `65534:65534`.
 Neither needs a new TrueNAS account or shared-group membership.
+
+#### OpenClaw Signal Sidecar Identity, Networks, and Storage
+
+The Signal channel sidecars in `services/openclaw/compose.yaml` reuse the
+existing `svc-app-openclaw` account (see the table above). No new UID, GID,
+shared-group membership, TrueNAS dataset, `truenas-apps.json` entry, or
+`servers.yaml` entry is needed. `openclaw-signal` sets `user:` to that identity
+and `openclaw-signal-init` assigns the state directory to it. The egress proxy
+`openclaw-signal-egress` uses `65534:65534` and owns no host path.
+
+| Network                          | Type              | Members                                     | Purpose                                                              |
+| -------------------------------- | ----------------- | ------------------------------------------- | -------------------------------------------------------------------- |
+| `openclaw-signal`                | `internal` bridge | `openclaw`, `openclaw-signal`               | OpenClaw to signal-cli REST and WebSocket. No other service may join |
+| `openclaw-signal-egress-control` | `internal` bridge | `openclaw-signal`, `openclaw-signal-egress` | signal-cli to its egress proxy. No route to the internet             |
+| `openclaw-signal-egress`         | routed bridge     | `openclaw-signal-egress`                    | Internet side of the proxy, restricted by the proxy allowlist        |
+
+| Path                            | Owner                    | Purpose                                                                                                                       |
+| ------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `services/openclaw/signal/data` | `svc-app-openclaw`, 0700 | signal-cli account state, mounted only into `openclaw-signal`. Outside `./data` on purpose; gitignored by `services/**/data/` |
+
+The path sits on the existing `vm-pool/apps/services/openclaw` dataset, so
+snapshot, replication, and off-site coverage follow that dataset. See the
+[Signal state exception](BACKUP.md#openclaw-signal-state-exception). The
+Signal sidecars publish no ports. For the network design see
+[Messaging Channels](ARCHITECTURE.md#messaging-channels).
 
 #### Open Archiver Identity
 
