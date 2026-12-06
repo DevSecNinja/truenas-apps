@@ -174,6 +174,9 @@ stored_value() {
   assert_success
   [ "$(cat "${OPENCLAW_SECRET_FILE}")" = "${before}" ]
   [ "$(stored_value "${WORK}/out.env")" = "${FAKE_TOKEN}" ]
+  assert_output --partial "repository secret is unchanged"
+  assert_output --partial "Import "
+  refute_output --partial "Next: run 'dccd-app openclaw'"
 }
 
 @test "stops before touching Home Assistant when the age key is missing" {

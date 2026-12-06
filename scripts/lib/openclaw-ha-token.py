@@ -1,7 +1,7 @@
 """Provision the OpenClaw Home Assistant user and long-lived access token.
 
 Runs inside the Home Assistant container (`docker exec -i home-assistant
-python3 -c <this file> <user> <client_name>`) so it only needs the interpreter
+python3 -c <this file> <user> <client_name_prefix>`) so it only needs the interpreter
 and aiohttp that ship with Home Assistant. It talks to the local instance on
 127.0.0.1:8123 through the supported login flow and WebSocket API.
 
@@ -22,7 +22,9 @@ carries only fixed, non-secret error codes. Nothing else is ever printed.
 import asyncio
 import base64
 import json
+import secrets
 import sys
+import time
 
 import aiohttp
 
@@ -37,6 +39,21 @@ USER_GROUP = "system-users"
 
 class Fail(Exception):
     """A failure whose message is a fixed code that is safe to print."""
+
+
+def pick_mfa_module(step):
+    """Choose the MFA module to use, preferring TOTP, from a select_mfa_module form."""
+    options = []
+    for field in step.get("data_schema") or []:
+        if field.get("name") == "multi_factor_auth_module":
+            raw = field.get("options") or []
+            if isinstance(raw, dict):
+                options = list(raw)
+            else:
+                options = [o[0] if isinstance(o, (list, tuple)) else o for o in raw]
+    if not options:
+        raise Fail("login_mfa_module_unavailable")
+    return "totp" if "totp" in options else options[0]
 
 
 async def login(session, username, password, mfa_code):
@@ -55,7 +72,7 @@ async def login(session, username, password, mfa_code):
 
     payload = {"client_id": CLIENT_ID, "username": username, "password": password}
     code = None
-    for _ in range(3):
+    for _ in range(4):
         async with session.post(
             f"{BASE}/auth/login_flow/{flow_id}", json=payload
         ) as resp:
@@ -67,6 +84,14 @@ async def login(session, username, password, mfa_code):
             break
         if step.get("errors"):
             raise Fail("login_invalid_credentials")
+        if step.get("type") == "form" and step.get("step_id") == "select_mfa_module":
+            if not mfa_code:
+                raise Fail("login_mfa_code_required")
+            payload = {
+                "client_id": CLIENT_ID,
+                "multi_factor_auth_module": pick_mfa_module(step),
+            }
+            continue
         if step.get("type") == "form" and step.get("step_id") == "mfa":
             if not mfa_code:
                 raise Fail("login_mfa_code_required")
@@ -208,7 +233,10 @@ async def ensure_user(session, admin, password, name):
 
 
 async def provision(session, args, lines):
-    name, client_name = args
+    name, client_prefix = args
+    # Home Assistant allows one long-lived token per client name, so each
+    # issued token gets a unique name under the managed prefix.
+    client_name = f"{client_prefix}-{int(time.time())}-{secrets.token_hex(3)}"
     admin_user, admin_password, mfa_code, password = lines[1:5]
 
     access, refresh = await login(session, admin_user, admin_password, mfa_code)
@@ -242,7 +270,7 @@ async def provision(session, args, lines):
 
 
 async def revoke(session, args, lines):
-    name, client_name = args
+    name, client_prefix = args
     password, keep_id = lines[4], lines[5]
     if not keep_id:
         raise Fail("keep_token_id_required")
@@ -253,9 +281,13 @@ async def revoke(session, args, lines):
         try:
             revoked = 0
             for item in await sock.call("auth/refresh_tokens"):
+                client_name = item.get("client_name") or ""
+                managed = client_name == client_prefix or client_name.startswith(
+                    client_prefix + "-"
+                )
                 if (
                     item.get("type") == LLAT_TYPE
-                    and item.get("client_name") == client_name
+                    and managed
                     and item.get("id") != keep_id
                 ):
                     await sock.call(

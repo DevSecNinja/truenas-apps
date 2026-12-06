@@ -299,8 +299,10 @@ main() {
     unset ADMIN_PASSWORD OPENCLAW_PASSWORD MFA_CODE TOKEN
 
     if ((status == 0)); then
-        log_hint "Next: run 'dccd-app openclaw' so the container picks up ${SECRET_VARIABLE}."
-        if [[ -z "${OUTPUT_FILE}" ]]; then
+        if [[ -n "${OUTPUT_FILE}" ]]; then
+            log_hint "The repository secret is unchanged. Import ${OUTPUT_FILE} into ${SECRET_FILE} (for example through a pull request that merges the encrypted file), then run 'dccd-app openclaw' so the container uses the new token. Until then the revoked previous token is still in the deployed secret."
+        else
+            log_hint "Next: run 'dccd-app openclaw' so the container picks up ${SECRET_VARIABLE}."
             log_hint "The repository checkout is now modified (git status). Commit the encrypted file through a pull request, then reset it here, or non-forced dccd runs stop on the dirty tree."
         fi
     fi
