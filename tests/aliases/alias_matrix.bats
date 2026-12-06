@@ -106,6 +106,24 @@ $(call sudo journalctl -t dccd -n 200 --no-pager)"
     done
 }
 
+@test "aliases: alias-compatible helpers forward extra arguments like the old aliases" {
+    for SHELL_UNDER_TEST in "${ALIAS_SHELLS[@]}"; do
+        : >"${CALL_LOG}"
+        run_helper dps-bad --filter 'name=app with spaces'
+        assert_success
+        run_helper dstats --no-stream gatus
+        assert_success
+        run_helper dprune --filter until=24h
+        assert_success
+        run_helper dccd-logs -f --since '1 hour ago'
+        assert_success
+        assert_calls "$(call sudo docker ps -a --format 'table {{.Names}}\t{{.Status}}' --filter health=unhealthy --filter status=exited --filter 'name=app with spaces')
+$(call sudo docker stats --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}' --no-stream gatus)
+$(call sudo docker image prune --all --force --filter until=24h)
+$(call sudo journalctl -t dccd -n 200 --no-pager -f --since '1 hour ago')"
+    done
+}
+
 @test "dps: prints the Docker header and sorts container rows" {
     stub_docker '*docker*ps*--format*) printf "table header\\nzeta\\nalpha\\n" ;;'
     for SHELL_UNDER_TEST in "${ALIAS_SHELLS[@]}"; do

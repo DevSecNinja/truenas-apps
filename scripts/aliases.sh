@@ -57,7 +57,7 @@ dps() {
 
 # Show only unhealthy or exited containers
 dps_bad() {
-    sudo docker ps -a --format "table {{.Names}}\t{{.Status}}" --filter "health=unhealthy" --filter "status=exited"
+    sudo docker ps -a --format "table {{.Names}}\t{{.Status}}" --filter "health=unhealthy" --filter "status=exited" "$@"
 }
 alias dps-bad='dps_bad'
 
@@ -152,12 +152,12 @@ alias dccd-down='dccd_down'
 
 # Show resource usage of all containers
 dstats() {
-    sudo docker stats --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}"
+    sudo docker stats --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}" "$@"
 }
 
 # Prune unused images
 dprune() {
-    sudo docker image prune --all --force
+    sudo docker image prune --all --force "$@"
 }
 
 ########################################
@@ -451,7 +451,7 @@ alias destroy-app='destroy_app'
 
 # View recent dccd cron job logs from the system journal (syslog tag set by logger -t dccd)
 dccd_logs() {
-    sudo journalctl -t dccd -n 200 --no-pager
+    sudo journalctl -t dccd -n 200 --no-pager "$@"
 }
 alias dccd-logs='dccd_logs'
 
