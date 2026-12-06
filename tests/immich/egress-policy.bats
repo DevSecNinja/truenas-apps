@@ -68,14 +68,12 @@ setup() {
 }
 
 @test "proxy configs allow only HTTPS CONNECT to the expected host allowlist" {
-  local conf
+  local conf expected
+  # Squid applies the first matching http_access rule, so the exact order matters.
+  expected=$'http_access deny manager\nhttp_access deny !CONNECT\nhttp_access deny !tls_ports\nhttp_access deny !allowed_domains\nhttp_access deny !eligible_destination\nhttp_access deny forbidden_destination\nhttp_access allow all'
   for conf in server ml; do
-    grep -qx 'http_access deny !CONNECT' "${SQUID_DIR}/${conf}.conf"
-    grep -qx 'http_access deny !tls_ports' "${SQUID_DIR}/${conf}.conf"
-    grep -qx 'http_access deny !allowed_domains' "${SQUID_DIR}/${conf}.conf"
-    grep -qx 'http_access deny forbidden_destination' "${SQUID_DIR}/${conf}.conf"
-    run grep -c '^http_access allow' "${SQUID_DIR}/${conf}.conf"
-    [ "${output}" = "1" ]
+    run grep '^[[:space:]]*http_access' "${SQUID_DIR}/${conf}.conf"
+    [ "${output}" = "${expected}" ]
   done
   run grep '^acl allowed_domains ' "${SQUID_DIR}/server.conf"
   [ "${output}" = "acl allowed_domains dstdomain login.microsoftonline.com graph.microsoft.com" ]
