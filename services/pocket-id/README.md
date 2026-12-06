@@ -129,8 +129,10 @@ dccd-all
 - Independently recover the original app key, backup passphrase and host
     access. Test native recovery, representative uploads, real passkey/OIDC
     signing, client authorization/denial and applicable mobile flows.
-- Confirm Entra/TFA/Immich/Outline behavior is unchanged before resuming
-    coordinated automation. Synthetic evidence does not replace these checks.
+- Confirm Entra/TFA behavior is unchanged before resuming coordinated
+    automation. Immich and Outline now use Pocket ID clients: verify them with
+    their own cutover runbooks ([Immich](immich.md#migrating-from-entra-to-pocket-id),
+    [Outline](outline.md#migration-runbook)). Synthetic evidence does not replace these checks.
 
 **6. Capture and verify a post-enrollment recovery point.**
 
@@ -229,7 +231,8 @@ scope are unchanged. Only app/init load per-app `.env`; all three load
 Each OIDC client needs its own encrypted credentials and an exact redirect
 allowlist, stored with the consuming app. Do not reuse or modify active
 Entra/client credentials. The Traefik Forward Auth client is described in
-[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client).
+[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client); the
+[Immich](#immich-oidc-client) and [Outline](#outline-oidc-client) clients follow the same pattern.
 
 ### Database Backup
 
@@ -481,11 +484,81 @@ Without it, the callback at `https://auth.<DOMAINNAME>/oauth2/callback` shows
 "Error: An internal error occurred" after a successful Pocket ID login. See the
 [Traefik Forward Auth troubleshooting](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#troubleshooting).
 
+## Immich OIDC Client
+
+[Immich](immich.md) uses Pocket ID as its single OAuth provider, replacing the Entra registration for new
+logins. Create the client manually in the Pocket ID UI. Credentials go only in the Immich
+`secret.sops.env`; never reuse the Entra or Traefik Forward Auth credentials.
+
+| Setting             | Value                                                                                                                                                            |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client name         | `Immich`                                                                                                                                                         |
+| Client type         | Confidential, PKCE enabled                                                                                                                                       |
+| Callback URLs       | Exactly `https://photos.<DOMAINNAME>/auth/login`, `https://photos.<DOMAINNAME>/user-settings` and `https://photos-mobile.<DOMAINNAME>/api/oauth/mobile-redirect` |
+| Allowed User Groups | One dedicated group, `immich-users`                                                                                                                              |
+| Scopes              | `openid email profile`                                                                                                                                           |
+| Credentials         | `IMMICH_POCKET_ID_CLIENT_ID` and `IMMICH_POCKET_ID_CLIENT_SECRET` in the Immich `secret.sops.env`                                                                |
+
+- Do not add `app.immich:///oauth-callback`. The mobile override relays through `photos-mobile`.
+- Create `immich-users` and add only the intended users before the first login. An empty list allows every Pocket ID user.
+- Before cutover, check `https://id.<DOMAINNAME>/.well-known/openid-configuration`. It must list `RS256` and
+    `client_secret_post`, which Immich is configured to use (`signingAlgorithm` and `tokenEndpointAuthMethod`).
+- Immich supports one OAuth provider, so the cutover needs an Entra unlink first. Follow the
+    [Immich runbook](immich.md#migrating-from-entra-to-pocket-id).
+
+## Outline OIDC Client
+
+[Outline](outline.md) offers Pocket ID next to its Azure (Entra) sign-in. Outline uses the generic OIDC plugin
+with manual endpoints, so a Pocket ID outage cannot stop Outline at boot. Create the client manually in the
+Pocket ID UI. Credentials go only in the Outline `secret.sops.env`.
+
+| Setting             | Value                                                                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| Client name         | `Outline`                                                                                            |
+| Client type         | Confidential, **PKCE off** (PKCE is not used in manual endpoint mode)                                |
+| Callback URL        | Exactly `https://docs.<DOMAINNAME>/auth/oidc.callback`                                               |
+| Allowed User Groups | One dedicated group, `outline-users`                                                                 |
+| Scopes              | `openid profile email`                                                                               |
+| Credentials         | `OUTLINE_POCKET_ID_CLIENT_ID` and `OUTLINE_POCKET_ID_CLIENT_SECRET` in the Outline `secret.sops.env` |
+
+- Outline links an existing user by email only when `email_verified` is `true`. In Pocket ID, open
+    **Admin → Users → the user → Mark as verified**.
+- Create `outline-users` and add only the intended users before the first login.
+- Access is restricted by the Pocket ID client group `outline-users`. Outline v1.11.0 only shows the
+    **Require invites** setting on cloud-hosted workspaces, so it is not available on this deployment.
+    Test denial with a Pocket ID user outside `outline-users`: the login must be refused by Pocket ID.
+- If the Pocket ID email differs from the Outline email, Outline creates a duplicate user. Follow the
+    [Outline runbook](outline.md#migration-runbook).
+
+Both clients need `https://id.<DOMAINNAME>` to be reachable from the app container through Docker's default
+DNS, the same caveat as in [Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client). Verify it
+after deploying.
+
 ## Optional Per-App Cutover and Rollback
 
-Future integrations, including TREK, need separate approval, explicit identity
-mapping (never email-only), authorization/denial testing and reversible
-per-app checkpoints. No automatic migration or failover is provided.
+Every new Pocket ID integration needs separate approval, explicit identity
+mapping, authorization/denial testing and reversible per-app checkpoints. Keep
+separate encrypted credentials per client and exact redirect URIs. Identity mapping must be explicit,
+and email-only mapping is **not** allowed except for the approved exception below.
+No automatic migration or failover is provided.
+
+**Approved exception: Immich and Outline.** Both apps link an existing account to
+Pocket ID by email on first login. This is accepted only for these two apps, for the
+sole intended user, with these compensating controls:
+
+- A per-app **Allowed User Groups** restriction (`immich-users`, `outline-users`) with only intended users
+- The email verified flag is set by a Pocket ID administrator only (Outline requires it, Immich ignores it)
+- The Pocket ID and app emails are compared before the first login
+- A fresh pre-change database backup (`immich-db-backup`, `outline-db-backup`)
+- Reversible checkpoints, which differ per app:
+    - Outline keeps its Entra link and credentials, so rollback removes only the Pocket ID settings
+        ([Outline rollback](outline.md#rollback)).
+    - Immich clears the Entra `oauthId` before cutover. Rollback means unlinking Pocket ID, restoring the
+        Entra config and credentials, and letting the next Entra login re-link by email
+        ([Immich rollback](immich.md#rollback-to-entra)).
+- Authorization and denial testing with a user outside the app group
+
+Other integrations, including TREK, do not inherit this exception.
 The [archived per-app planning notes](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#optional-per-app-cutover-and-rollback)
 are not part of this deployment runbook.
 

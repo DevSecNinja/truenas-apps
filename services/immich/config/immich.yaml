@@ -154,22 +154,23 @@ notifications:
       username: ""
 
 oauth:
-  # Entra ID — issuer URL format: https://login.microsoftonline.com/<TENANT_ID>/v2.0
+  # Pocket ID. Immich supports a single OAuth provider. Existing users are linked by email only
+  # while their stored oauthId is empty, so unlink the Entra account first (see README).
+  # Rollback to Entra: set clientId/clientSecret/issuerUrl to the IMMICH_OAUTH_* placeholders
+  # (issuer format https://login.microsoftonline.com/<TENANT_ID>/v2.0) and buttonText to "Login with Microsoft".
   autoLaunch: true
   autoRegister: true
-  buttonText: Login with Microsoft
-  clientId: ${IMMICH_OAUTH_CLIENT_ID}
-  clientSecret: ${IMMICH_OAUTH_CLIENT_SECRET}
+  buttonText: Login with Pocket ID
+  clientId: ${IMMICH_POCKET_ID_CLIENT_ID}
+  clientSecret: ${IMMICH_POCKET_ID_CLIENT_SECRET}
   defaultStorageQuota: null
   enabled: true
-  issuerUrl: ${IMMICH_OAUTH_ISSUER_URL}
+  issuerUrl: https://id.${DOMAINNAME}
   # Mobile app OAuth callback relay — bypasses Traefik forward-auth (mobile uses Bearer tokens, not browser sessions)
   mobileOverrideEnabled: true
   mobileRedirectUri: https://photos-mobile.${DOMAINNAME}/api/oauth/mobile-redirect
   profileSigningAlgorithm: none
-  # roleClaim is intentionally omitted: Entra ID emits app roles as a JSON array ["admin"],
-  # but Immich's getClaim validator requires a scalar string — the check silently fails and
-  # falls back to 'user'. Admin access is managed manually via the Immich web UI instead.
+  # roleClaim is intentionally omitted: admin access is managed manually via the Immich web UI.
   scope: openid email profile
   signingAlgorithm: RS256
   storageLabelClaim: preferred_username
