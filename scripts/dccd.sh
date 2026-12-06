@@ -1546,6 +1546,36 @@ sync_host_init() {
     fi
 }
 
+format_incoming_commits() {
+    local LC_ALL=C.UTF-8
+    local range="$1" total commits line summary="" shown=0
+    total=$(git "${GIT_OPTS[@]}" rev-list --count "${range}" 2>/dev/null) || return 1
+    [[ "${total}" =~ ^[0-9]+$ ]] || return 1
+    if [ "${total}" -eq 0 ]; then
+        printf '%s' "none"
+        return 0
+    fi
+
+    commits=$(git "${GIT_OPTS[@]}" log --no-color --no-show-signature --no-notes --no-patch \
+        --format='%h %s' --max-count=5 "${range}" 2>/dev/null) || return 1
+    while IFS= read -r line; do
+        [ -n "${line}" ] || continue
+        # Strip ASCII and UTF-8 C1 controls without corrupting ordinary UTF-8 text.
+        line=$(printf '%s' "${line}" | LC_ALL=C tr -d '[:cntrl:]' |
+            LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g') || return 1
+        if [ "${#line}" -gt 200 ]; then
+            line="${line:0:197}..."
+        fi
+        summary="${summary}${summary:+; }${line}"
+        shown=$((shown + 1))
+    done <<<"${commits}"
+    [ "${shown}" -gt 0 ] || return 1
+    if [ "${total}" -gt "${shown}" ]; then
+        summary="${summary}; +$((total - shown)) more"
+    fi
+    printf '%s' "${summary}"
+}
+
 update_compose_files() {
     local dir="$1"
 
@@ -1661,7 +1691,14 @@ update_compose_files() {
         if [ "${FORCE}" -eq 1 ] || [ "${local_hash}" != "${remote_hash}" ]; then
             # Pull any changes in the Git repository
             if [ "${local_hash}" != "${remote_hash}" ]; then
-                log_state "New commits available on origin/${REMOTE_BRANCH} — pulling (local: ${short_local}, remote: ${short_remote})"
+                local incoming_commits pull_message
+                pull_message="New commits available on origin/${REMOTE_BRANCH} — pulling (local: ${short_local}, remote: ${short_remote})"
+                if incoming_commits=$(format_incoming_commits "${local_hash}..${remote_hash}"); then
+                    pull_message="${pull_message} — commits: ${incoming_commits}"
+                else
+                    log_warn "Unable to list incoming commit subjects; continuing with git pull"
+                fi
+                log_state "${pull_message}"
                 if ! git "${GIT_OPTS[@]}" pull --quiet origin "${REMOTE_BRANCH}"; then
                     log_error "Unable to pull changes from the remote repository (the server may be offline or unreachable)"
                     exit 1
@@ -1775,7 +1812,7 @@ update_compose_files() {
 
                 # If APP_FILTER is set, only deploy the matching app
                 if [ -n "${APP_FILTER}" ]; then
-                    if [[ "${dir}" != *"${APP_FILTER}"* ]]; then
+                    if [ "${dir##*/}" != "${APP_FILTER}" ]; then
                         continue
                     fi
                 fi
@@ -2309,6 +2346,11 @@ _elapsed_time=$((_end_time - _CD_START_TIME))
 log_info "Total execution time: ${_elapsed_time}s"
 
 if [ "${_backup_check_failed}" -eq 1 ]; then
+    exit 1
+fi
+
+if [ -n "${APP_FILTER}" ] && [ "${_DEPLOY_ERRORS}" -gt 0 ]; then
+    log_error "App '${APP_FILTER}' deployment failed"
     exit 1
 fi
 
