@@ -58,8 +58,9 @@ services:
       - HOME=/home/node
       - TERM=xterm-256color
       - OPENCLAW_DISABLE_BONJOUR=${OPENCLAW_DISABLE_BONJOUR:-1}
-      # No OPENCLAW_GATEWAY_TOKEN: gateway.auth.mode is "trusted-proxy" (identity from
-      # Traefik forward-auth) and OpenClaw refuses to start if a shared token is also set.
+      # The gateway shared token is intentionally not set. The gateway auth mode is
+      # "trusted-proxy" (identity from Traefik forward-auth), and OpenClaw refuses to
+      # start if a shared token is also configured.
       # Passphrase for the encrypted local backup storage location (storage.locations.local-backups
       # in ./data/openclaw.json). Losing it makes the archives in ./backups unreadable.
       - OPENCLAW_STORAGE_PASSPHRASE=${OPENCLAW_STORAGE_PASSPHRASE}
