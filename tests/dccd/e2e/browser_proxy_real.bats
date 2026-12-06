@@ -155,8 +155,11 @@ check_source_browser_policy() {
       (($browser.profiles // []) | length == 0) and
       (($proxy.profiles // []) | length == 0) and
       ((.services[$app].profiles // []) | length == 0) and
-      (.services[$app].depends_on[$app + "-chrome"].condition == "service_healthy" or
-        ($app == "openclaw" and (.services.openclaw.depends_on["openclaw-chrome"] == null))) and
+      (if $app == "openclaw" then
+        ((.services.openclaw.depends_on // {}) | has("openclaw-chrome") | not)
+      else
+        (.services[$app].depends_on[$app + "-chrome"].condition == "service_healthy")
+      end) and
       (if $app == "changedetection" then
         (.services.changedetection.environment.DEFAULT_FETCH_BACKEND == "html_webdriver") and
         (.services.changedetection.environment.PLAYWRIGHT_DRIVER_URL == "http://172.30.100.22:9222") and
