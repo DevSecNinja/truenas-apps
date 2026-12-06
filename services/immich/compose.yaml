@@ -50,6 +50,8 @@ services:
         condition: service_healthy
       immich-redis:
         condition: service_healthy
+      immich-server-proxy:
+        condition: service_healthy
     extends:
       file: ./config/hwaccel.transcoding.yml
       service: quicksync # set to one of [cpu, nvenc, quicksync, rkmpp, vaapi, vaapi-wsl] for accelerated transcoding
@@ -68,6 +70,13 @@ services:
       - IMMICH_TRUSTED_PROXIES=172.16.0.0/12
       # Config file path inside the container (processed by immich-config-init from config/immich.yaml)
       - IMMICH_CONFIG_FILE=/config/immich.yaml
+      # No direct internet route: outbound HTTP(S) goes through the allowlisted
+      # immich-server-proxy (OAuth provider only). Node only honors the proxy
+      # variables for fetch/http when NODE_USE_ENV_PROXY is set.
+      - NODE_USE_ENV_PROXY=1
+      - HTTP_PROXY=http://immich-server-proxy:3128
+      - HTTPS_PROXY=http://immich-server-proxy:3128
+      - NO_PROXY=localhost,127.0.0.1,immich-machine-learning
     user: "3106:3202" # svc-app-immich:private-photos
     deploy:
       update_config:
@@ -78,8 +87,9 @@ services:
         max_attempts: 3
         window: 120s
     networks:
-      - immich-frontend
+      - immich-ingress # Internal: Traefik reaches the server, no internet route
       - immich-backend
+      - immich-server-outbound # Internal: reaches immich-server-proxy only
     # Recommended: https://docs.immich.app/install/requirements/
     mem_limit: ${MEM_LIMIT:-6144m}
     pids_limit: 200
@@ -113,7 +123,7 @@ services:
       - homepage.description=Photo Library
       # Traefik
       - "traefik.enable=true"
-      - "traefik.docker.network=immich-frontend"
+      - "traefik.docker.network=immich-ingress"
       ## HTTP Routers
       - "traefik.http.routers.immich-rtr.rule=Host(`photos.${DOMAINNAME}`)"
       - "traefik.http.routers.immich-rtr.entrypoints=https"
@@ -148,6 +158,8 @@ services:
     depends_on:
       immich-init:
         condition: service_completed_successfully
+      immich-ml-proxy:
+        condition: service_healthy
     extends:
       file: ./config/hwaccel.ml.yml
       service: openvino # set to one of [cpu, cuda, openvino, openvino-wsl] for accelerated ML inference
@@ -159,6 +171,11 @@ services:
       - MPLCONFIGDIR=/tmp # matplotlib defaults to /.config/matplotlib which is on the read-only rootfs
       - HF_HOME=/cache # huggingface_hub writes to ~/.cache/huggingface which is on the read-only rootfs
       - HF_HUB_DISABLE_XET=1 # Xet storage backend writes temp files to read-only rootfs paths; use standard HTTP downloads
+      # No direct internet route: model downloads (huggingface_hub and RapidOCR
+      # via requests) go through the allowlisted immich-ml-proxy.
+      - HTTP_PROXY=http://immich-ml-proxy:3128
+      - HTTPS_PROXY=http://immich-ml-proxy:3128
+      - NO_PROXY=localhost,127.0.0.1
     user: "3106:3202" # svc-app-immich:private-photos
     deploy:
       update_config:
@@ -169,8 +186,8 @@ services:
         max_attempts: 3
         window: 120s
     networks:
-      - immich-frontend # Outbound internet required — downloads ML models from huggingface.co and modelscope.cn
       - immich-backend
+      - immich-ml-outbound # Internal: reaches immich-ml-proxy only (model downloads)
     mem_limit: ${ML_MEM_LIMIT:-4096m}
     pids_limit: 100
     security_opt:
@@ -193,6 +210,96 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+
+  # Per-service egress proxies. immich-server and immich-machine-learning sit
+  # only on internal networks; each reaches the internet solely through its
+  # own Squid sidecar, which permits HTTPS CONNECT to an explicit host
+  # allowlist (config/squid/*.conf) and denies everything else.
+  immich-server-proxy:
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    container_name: immich-server-proxy
+    entrypoint:
+      - "/usr/sbin/squid-gnutls"
+    command:
+      - "-N"
+      - "-f"
+      - "/etc/squid/squid.conf"
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "65534:65534" # Stateless proxy; no host-owned persistent paths
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - immich-server-outbound
+      - immich-server-egress
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/squid/server.conf:/etc/squid/squid.conf:ro
+    healthcheck: &squid-healthcheck
+      test:
+        - "CMD"
+        - "perl"
+        - "-MIO::Socket::INET"
+        - "-e"
+        - >-
+          alarm 4;
+          my $$s = IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>3128,Proto=>"tcp",Timeout=>2) or die "proxy unavailable";
+          $$s->autoflush(1);
+          print $$s "GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+          my $$status = <$$s>;
+          exit(($$status // "") =~ m{^HTTP/1\.[01] 403 } ? 0 : 1);
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  immich-ml-proxy:
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    container_name: immich-ml-proxy
+    entrypoint:
+      - "/usr/sbin/squid-gnutls"
+    command:
+      - "-N"
+      - "-f"
+      - "/etc/squid/squid.conf"
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "65534:65534" # Stateless proxy; no host-owned persistent paths
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - immich-ml-outbound
+      - immich-ml-egress
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/squid/ml.conf:/etc/squid/squid.conf:ro
+    healthcheck: *squid-healthcheck
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
 
   immich-redis:
     image: docker.io/valkey/valkey:9-alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b
@@ -397,10 +504,27 @@ services:
       - ./backups/db-backup:/backup
 
 networks:
-  immich-frontend:
-    name: immich-frontend
+  # Traefik-facing network. Internal so the server has no internet route via
+  # ingress; replaces the former non-internal immich-frontend network.
+  immich-ingress:
+    name: immich-ingress
     driver: bridge
+    internal: true
   immich-backend:
     name: immich-backend
     driver: bridge
     internal: true
+  immich-server-outbound:
+    name: immich-server-outbound
+    driver: bridge
+    internal: true
+  immich-server-egress:
+    name: immich-server-egress
+    driver: bridge
+  immich-ml-outbound:
+    name: immich-ml-outbound
+    driver: bridge
+    internal: true
+  immich-ml-egress:
+    name: immich-ml-egress
+    driver: bridge

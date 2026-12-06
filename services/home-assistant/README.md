@@ -20,7 +20,7 @@ Home Assistant consolidates control of all your smart home devices — lights, s
 
 - **Image**: [home-assistant/home-assistant](https://github.com/home-assistant/core) (s6-overlay)
 - **Networks**: `home-assistant-frontend` (Traefik-facing), `iot-backend` (internal IoT communication — connects to Mosquitto, ESPHome, Frigate, wmbusmeters), `openclaw-home-assistant` (internal, shared only with OpenClaw for the read-only MCP endpoint)
-- **Reverse proxy**: Traefik with `chain-no-auth@file` middleware — HA enforces its own login, MFA, and long-lived access tokens. Forward-auth would break the Companion mobile app's direct OAuth flow.
+- **Reverse proxy**: Traefik with dedicated `chain-no-auth-home-assistant@file` middleware for the frontend — uses existing `middlewares-rate-limit-loose` (500 average / 300 burst) to accommodate parallel frontend requests, plus unchanged `middlewares-secure-headers` (including CSP). HA enforces its own login, MFA, and long-lived access tokens. Forward-auth would break the Companion mobile app's direct OAuth flow. The shared `chain-no-auth@file` and HA monitoring router remain unchanged.
 
 ### OpenClaw Read-Only Access
 
