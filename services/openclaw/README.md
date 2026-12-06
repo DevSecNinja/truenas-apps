@@ -689,12 +689,18 @@ the dry-run output does not list it.
 
 Why there is no `openclaw-db-backup` sidecar: `backup sqlite create` only
 covers the global and per-agent databases, has no scheduling, retention, or
-encryption, and cannot be discovered by `dccd.sh -B`.
+encryption. `dccd.sh -B` checks this backup through the app's own
+`backup-check.sh` hook instead, see
+[Retention and freshness checks](#retention-and-freshness-checks).
 
 <!-- dprint-ignore -->
-!!! warning "dccd.sh -B does not check this backup"
-    `dccd.sh -B` only discovers `*-db-backup` containers. Check freshness
-    manually, see [Retention and freshness checks](#retention-and-freshness-checks).
+!!! note "The dccd check is not yet confirmed on svlnas"
+    `backup-check.sh` parses `backup list --json`, whose exact fields are
+    inferred from the docs. After the first archive exists, run
+    `sudo docker exec openclaw node dist/index.js backup list --from local-backups --namespace openclaw --json`
+    and then run
+    `bash "${APPS_DIR}/scripts/dccd.sh" -d "${APPS_DIR}" -k "${APPS_DIR}/age.key" -x shared "${DCCD_MODE[@]}" -B -a openclaw`
+    and confirm the check passes (`dccd-app` does not forward `-B`).
 
 <!-- dprint-ignore -->
 !!! warning "Keep the passphrase and the marker file"
@@ -814,9 +820,19 @@ operator step: stop the gateway, move the restored state into place (or point
 
 | Check             | Where                                                                                  |
 | ----------------- | -------------------------------------------------------------------------------------- |
+| dccd check        | `dccd.sh -B` (`dccd-all`) runs `backup-check.sh`: newest archive under 48h, non-empty  |
 | Newest archive    | `backup list --from local-backups --namespace openclaw`                                |
 | Status            | `openclaw status` and the Control UI Backups section                                   |
 | Staleness warning | `openclaw doctor` warns when the newest success is older than three times the interval |
+
+The dccd hook runs `backup list --json` inside the container, so the host needs
+no extra tools. It warns when fewer than 3 archives exist, which is expected
+for the first two days. To also decrypt and verify the latest archive (heavy,
+not part of `dccd-all`), run on svlnas:
+
+```sh
+BACKUP_CHECK_VERIFY=1 bash /mnt/vm-pool/apps/services/openclaw/backup-check.sh
+```
 
 `--keep-daily 3` keeps about 3 days of archives. Longer recovery points come
 from the ZFS snapshot, replication, and off-site layers described in

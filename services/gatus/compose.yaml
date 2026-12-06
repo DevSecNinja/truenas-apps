@@ -237,10 +237,14 @@ services:
     volumes:
       - ./backups/db-backup:/backup
 
-  # build-from-source: This repo is owned by the same maintainer. The branch
-  # reference is not digest-pinned, which is accepted for this first-party tool.
+  # build-from-source: First-party repo that publishes no release or image, so
+  # dccd builds it on deploy. The build context is pinned to a full commit SHA so
+  # upstream pushes never reach the host unreviewed. Renovate (git-refs custom
+  # manager in renovate.json5) proposes bumps to the head of main as PRs; keep
+  # the annotation directly above `build:`.
   gatus-sidecar:
-    build: https://github.com/DevSecNinja/gatus-sidecar.git
+    # renovate: datasource=git-refs depName=https://github.com/DevSecNinja/gatus-sidecar currentValue=main
+    build: https://github.com/DevSecNinja/gatus-sidecar.git#41e702147ad573b7b05153edbdd91f59b6e1637c
     container_name: gatus-sidecar
     command:
       - --mode=docker
