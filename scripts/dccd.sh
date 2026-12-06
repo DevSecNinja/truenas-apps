@@ -1547,6 +1547,7 @@ sync_host_init() {
 }
 
 format_incoming_commits() {
+    local LC_ALL=C.UTF-8
     local range="$1" total commits line summary="" shown=0
     total=$(git "${GIT_OPTS[@]}" rev-list --count "${range}" 2>/dev/null) || return 1
     [[ "${total}" =~ ^[0-9]+$ ]] || return 1
@@ -2345,6 +2346,11 @@ _elapsed_time=$((_end_time - _CD_START_TIME))
 log_info "Total execution time: ${_elapsed_time}s"
 
 if [ "${_backup_check_failed}" -eq 1 ]; then
+    exit 1
+fi
+
+if [ -n "${APP_FILTER}" ] && [ "${_DEPLOY_ERRORS}" -gt 0 ]; then
+    log_error "App '${APP_FILTER}' deployment failed"
     exit 1
 fi
 

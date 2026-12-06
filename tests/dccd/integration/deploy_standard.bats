@@ -181,3 +181,50 @@ YAML
     assert_stderr --partial "${message}"
     assert_stderr --partial 'Failed to deploy'
 }
+
+_prepare_standard_cli() {
+    mkdir -p "${BASE_DIR}/.git" "${BASE_DIR}/services/testapp"
+    printf 'services:\n  web:\n    image: synthetic.invalid/web:test\n' >"${BASE_DIR}/services/testapp/compose.yaml"
+    create_mock id 0 1000
+    create_mock date 0 1000
+    create_mock yq 0 ""
+    create_mock sops 99 ""
+    create_mock op 99 ""
+    # shellcheck disable=SC2016 # Expansion occurs inside the generated PATH stub.
+    printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >> "${MOCK_LOG}/sudo.calls"' \
+        '[[ "$1" == docker ]] || exit 99' 'exec "$@"' >"${MOCK_BIN}/sudo"
+    chmod +x "${MOCK_BIN}/sudo"
+}
+
+_run_standard_cli() {
+    run env -u DCCD_TESTING -u BASH_ENV -u ENV -u COMPOSE_PROFILES -u GATUS_CD_TOKEN \
+        HOME="${BASE_DIR}" TMPDIR="${BASE_DIR}" \
+        bash "${REPO_ROOT}/scripts/dccd.sh" -d "${BASE_DIR}" -n -f -a testapp
+}
+
+@test "dccd_main: targeted Compose up failure exits one rather than reporting Done" {
+    _prepare_standard_cli
+    create_sequential_mock docker "0:" "0:web" "17:synthetic deployment failure"
+    _run_standard_cli
+    assert_failure 1
+    assert_output --partial "synthetic deployment failure"
+    assert_output --partial "0/1 app(s) deployed successfully, 1 failed"
+    assert_output --partial "App 'testapp' deployment failed"
+    refute_output --partial "Done!"
+    assert_mock_called_with docker "up -d --build --quiet-pull --wait --wait-timeout"
+    assert_mock_not_called sops
+    assert_mock_not_called op
+}
+
+@test "dccd_main: targeted Compose up success exits zero and reports Done" {
+    _prepare_standard_cli
+    create_sequential_mock docker "0:" "0:web" "0:Container testapp-web-1 Running"
+    _run_standard_cli
+    assert_success
+    assert_output --partial "All 1 app(s) deployed successfully"
+    assert_output --partial "Done!"
+    refute_output --partial "App 'testapp' deployment failed"
+    assert_mock_called_with docker "up -d --build --quiet-pull --wait --wait-timeout"
+    assert_mock_not_called sops
+    assert_mock_not_called op
+}

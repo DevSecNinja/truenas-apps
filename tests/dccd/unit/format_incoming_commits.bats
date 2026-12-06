@@ -106,9 +106,33 @@ ${boundary}x"
     done
     _mock_commits 1 "abc1234 ${controls}café 日本語${controls}"
     for locale_name in C C.UTF-8; do
+        # shellcheck disable=SC2030 # BATS isolates this test's locale from other tests.
         export LC_ALL="${locale_name}"
         run format_incoming_commits "old..new"
         assert_success
         assert_output "abc1234 café 日本語"
     done
+}
+
+_assert_utf8_boundary() {
+    local ascii expected locale_name
+    printf -v ascii '%0199d' 0
+    expected="${ascii}é"
+    if [[ -n "$1" ]]; then expected+='...'; fi
+    _mock_commits 1 "${ascii}é$1"
+    for locale_name in C C.UTF-8; do
+        # shellcheck disable=SC2031 # Each BATS test sets its own locale before running the formatter.
+        export LC_ALL="${locale_name}"
+        run format_incoming_commits "old..new"
+        assert_success
+        assert_output "${expected}"
+    done
+}
+
+@test "format_incoming_commits: preserves 199 ASCII characters plus é at the boundary in inherited C and UTF-8 locales" {
+    _assert_utf8_boundary ""
+}
+
+@test "format_incoming_commits: truncates overflow after whole é in inherited C and UTF-8 locales" {
+    _assert_utf8_boundary x
 }

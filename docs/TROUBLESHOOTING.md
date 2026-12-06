@@ -16,6 +16,8 @@ Whitespace between names is accepted, including in quoted arguments such as
 `dccd-app 'dozzle, drawio'`.
 If an app fails, the helper reports its name, returns that failure status, and
 does not attempt later apps.
+Targeted DCCD runs return a failure status when Compose deployment errors are
+recorded, so the helper can stop before deploying the next app.
 
 Older helpers rely on scalar word splitting, which passes multiple names as
 one app in default Zsh. Updating the checked-out file does not replace functions
