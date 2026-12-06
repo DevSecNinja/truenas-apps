@@ -568,7 +568,7 @@ sudo docker exec openclaw node dist/index.js agents list --bindings
 
 Do not use `sandbox explain` for this check. With sandbox mode `off` it only prints the inactive sandbox policy and not the agent's `tools.deny`. Read `toolAccess.tools[]` from the `tools.effective` output instead. For `main`, the tools `read`, `write`, `edit`, `apply_patch`, `exec`, `process`, `code_execution`, `secrets`, `terminal`, `gateway`, `automations`, `plugins` and `openclaw` must show status `excluded` with source `agents.entries.main.tools.deny`. This was confirmed on `svlnas`.
 
-The same call with `"sessionKey":"agent:home-assistant:main"` fails with `unknown session key` until that agent has had one chat turn (confirmed on `svlnas`). Open one chat with it through its bound route first, then rerun the call. Expect only the two allowed Home Assistant tools. This part is not yet validated on the host.
+The `home-assistant` agent cannot be checked yet: its allow list names only the two Home Assistant MCP tools, which do not exist until phase 2. Until then a chat with it fails with "No callable tools remain after resolving explicit tool allowlist" (confirmed on `svlnas`). That is the intended fail-closed behavior, not a fault.
 
 Phase 2 adds the Home Assistant MCP server. Apply it only after the token has been deployed (see the setup steps), then probe it:
 
@@ -576,6 +576,8 @@ Phase 2 adds the Home Assistant MCP server. Apply it only after the token has be
 sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["homeassistant__GetLiveContext","llm__GetDateTime"]}}}]'
 sudo docker exec openclaw node dist/index.js mcp doctor homeassistant --probe
 ```
+
+Then verify the `home-assistant` agent. `tools.effective` fails with `unknown session key` until the agent has a session, so open one chat with it through its bound route first, and use the session key that chat created (list it with `sessions list`; it is scoped to the channel and peer, not necessarily `agent:home-assistant:main`). Run `gateway call tools.effective` with that key as in phase 1. Only the two allow-listed Home Assistant tools should be `available`. This is not yet validated on the host.
 
 The `main` agent keeps `browser` but denies `terminal` explicitly: it is in `group:ui` rather than `group:runtime`, and terminals inherit the gateway environment, which holds `HOME_ASSISTANT_TOKEN`.
 
@@ -616,7 +618,7 @@ Leakage of read data to the model provider remains possible.
 1. Verify the router or UniFi firewall blocks `svlnas` and its containers from VLAN50. Then run `dccd-app _bootstrap` so the external `openclaw-home-assistant` network exists before either consumer is deployed. Home Assistant 2026.12 is already deployed, which provides the MCP Read-only option.
 2. In the Home Assistant UI, enable **Settings > Devices & services > Model Context Protocol**. On the main URL, set **Expose all AI tools** off, select the **Device control** set only, set **Read-only** on, and set **Require an administrator account** off (it defaults to on and gives the non-admin token HTTP 403).
 3. Under **Settings > Voice assistants > Expose**, expose only the entities OpenClaw may read.
-4. Apply and verify the phase 1 isolation settings from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) first. Confirm with the `tools.effective` check that the browsing agent has no runtime, file, automation, secrets or gateway tools. The `agents add` command in that section is offline-only, so it needs the stop, one-off container and start sequence shown there. Do this before any token exists on the gateway.
+4. Apply and verify the phase 1 isolation settings from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) first. Confirm with the `tools.effective` check that the browsing agent has no runtime, file, automation, secrets or gateway tools. The `agents add` command in that section is offline-only, so it needs the stop, one-off container and start sequence shown there. The `home-assistant` agent cannot be checked until phase 2 (step 7), and a chat with it fails closed until then. Do this before any token exists on the gateway.
 5. On `svlnas`, from `/mnt/vm-pool/apps` as your normal user (not with `sudo`), run the [token bootstrap script](#token-bootstrap-script) and answer its prompts:
 
     ```bash
@@ -626,7 +628,7 @@ Leakage of read data to the model provider remains possible.
     It creates the non-admin Home Assistant user `openclaw`, issues its long-lived token, and stores it as `HOME_ASSISTANT_TOKEN` in `services/openclaw/secret.sops.env`. If it cannot run, follow the [manual fallback](#manual-fallback).
 
 6. Deploy with `dccd-app openclaw`, then run `dccd-all`. Restart Home Assistant and OpenClaw so both join the `openclaw-home-assistant` network created in step 1.
-7. Apply the phase 2 MCP server entry and run `mcp doctor homeassistant --probe`. Test by asking the `home-assistant` agent for a sensor state, and confirm no write tool is offered. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
+7. Apply the phase 2 MCP server entry and run `mcp doctor homeassistant --probe`. Check the `home-assistant` agent with `tools.effective` as described above (only the two allow-listed tools `available`), then test by asking it for a sensor state, and confirm no write tool is offered. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
 
 ### Token bootstrap script
 
