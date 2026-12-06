@@ -54,7 +54,7 @@ Key settings in `config/immich.yaml`:
 | `immich-init`             | One-shot init: chowns all writable paths to `3106:3202` and substitutes config placeholders                                                               |
 | `immich-server`           | Main API server and web UI                                                                                                                                |
 | `immich-machine-learning` | Face recognition, CLIP embeddings, smart search                                                                                                           |
-| `immich-server-proxy`     | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID                                                                           |
+| `immich-server-proxy`     | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID (rollback path; Pocket ID bypasses it via Traefik)                        |
 | `immich-ml-proxy`         | Squid egress proxy for `immich-machine-learning`; allows HTTPS only to model download hosts                                                               |
 | `immich-redis`            | Valkey (Redis-compatible) — job queue cache, ephemeral only                                                                                               |
 | `immich-db`               | Custom Postgres with pgvecto.rs and vectorchord vector extensions                                                                                         |
@@ -118,18 +118,18 @@ flowchart LR
 A leading dot matches the domain and all of its subdomains. Both configs also deny private, loopback, link-local, and other special-use destinations, even for allowlisted names.
 
 <!-- dprint-ignore -->
-!!! warning "OAuth login depends on immich-server-proxy"
-    Entra ID is the only login method. If `immich-server-proxy` is down or its allowlist is wrong, OAuth discovery and token exchange fail and nobody can log in. `immich-server` waits for a healthy proxy before starting.
+!!! warning "OAuth login depends on the Pocket ID path"
+    Pocket ID is the login method after the cutover. `immich-server` reaches `https://id.<DOMAINNAME>` directly through Traefik, not through `immich-server-proxy`: Traefik carries the network alias `id.<DOMAINNAME>` on `immich-ingress`, and `NO_PROXY` lists that host. The proxy denies private destinations, so routing the issuer through it would fail. If Traefik or Pocket ID is down, nobody can log in. The Entra hosts stay on the proxy allowlist only so the [rollback to Entra](#rollback-to-entra) keeps working.
 
 #### Client Settings
 
-| Container                 | Variable                    | Value                                         |
-| ------------------------- | --------------------------- | --------------------------------------------- |
-| `immich-server`           | `NODE_USE_ENV_PROXY`        | `1`                                           |
-| `immich-server`           | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-server-proxy:3128`             |
-| `immich-server`           | `NO_PROXY`                  | `localhost,127.0.0.1,immich-machine-learning` |
-| `immich-machine-learning` | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-ml-proxy:3128`                 |
-| `immich-machine-learning` | `NO_PROXY`                  | `localhost,127.0.0.1`                         |
+| Container                 | Variable                    | Value                                                         |
+| ------------------------- | --------------------------- | ------------------------------------------------------------- |
+| `immich-server`           | `NODE_USE_ENV_PROXY`        | `1`                                                           |
+| `immich-server`           | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-server-proxy:3128`                             |
+| `immich-server`           | `NO_PROXY`                  | `localhost,127.0.0.1,immich-machine-learning,id.<DOMAINNAME>` |
+| `immich-machine-learning` | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-ml-proxy:3128`                                 |
+| `immich-machine-learning` | `NO_PROXY`                  | `localhost,127.0.0.1`                                         |
 
 `NODE_USE_ENV_PROXY=1` is required: the built-in `fetch` in Node 24 ignores the proxy variables without it. `immich-machine-learning` in `NO_PROXY` keeps server-to-ML requests direct over `immich-backend`.
 

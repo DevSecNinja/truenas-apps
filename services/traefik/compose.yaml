@@ -82,6 +82,10 @@ services:
       metube-frontend:
       memos-frontend:
       immich-ingress:
+        # immich-server has no internet route and its egress proxy blocks private
+        # destinations, so it reaches the Pocket ID issuer through Traefik here.
+        aliases:
+          - id.${DOMAINNAME}
       karakeep-frontend:
       dozzle-frontend:
       tubesync-frontend:
