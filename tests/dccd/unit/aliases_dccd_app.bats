@@ -137,3 +137,27 @@ expected_calls() {
     assert_failure 23
     assert_output "$(expected_calls broken)"$'\n'"ERROR: dccd-app failed for 'broken' (exit 23)."
 }
+
+_assert_whitespace_apps() {
+    local input
+    MODE=-S
+    for input in $' dozzle\tdrawio\ntraefik\rgatus ' $' dozzle ,\tdrawio,\ntraefik,\rgatus '; do
+        run_alias "${input}" " adguard "
+        assert_success
+        assert_output "$(expected_calls dozzle drawio traefik gatus adguard)"
+    done
+    run_alias $' \t\n\r ' $'\t\r\n'
+    assert_failure 1
+    assert_output --partial "Usage: dccd-app"
+    refute_output --partial "call"
+}
+
+@test "dccd_app: Bash normalizes quoted whitespace and commas and rejects whitespace-only input" {
+    _assert_whitespace_apps
+}
+
+@test "dccd_app: default Zsh normalizes quoted whitespace and commas and rejects whitespace-only input" {
+    command -v zsh >/dev/null || skip "zsh is unavailable"
+    SHELL_UNDER_TEST=zsh
+    _assert_whitespace_apps
+}

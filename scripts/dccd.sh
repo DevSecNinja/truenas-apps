@@ -1559,8 +1559,9 @@ format_incoming_commits() {
         --format='%h %s' --max-count=5 "${range}" 2>/dev/null) || return 1
     while IFS= read -r line; do
         [ -n "${line}" ] || continue
-        # Commit subjects are untrusted: remove terminal/log controls, then bound the line.
-        line=$(printf '%s' "${line}" | LC_ALL=C tr -d '[:cntrl:]') || return 1
+        # Strip ASCII and UTF-8 C1 controls without corrupting ordinary UTF-8 text.
+        line=$(printf '%s' "${line}" | LC_ALL=C tr -d '[:cntrl:]' |
+            LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g') || return 1
         if [ "${#line}" -gt 200 ]; then
             line="${line:0:200}..."
         fi

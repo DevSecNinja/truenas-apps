@@ -96,3 +96,19 @@ ${boundary}x"
     run grep -E '(^| )log( |$)' "${MOCK_LOG}/git.calls"
     assert_failure
 }
+
+@test "format_incoming_commits: strips all UTF-8 C1 controls but preserves ordinary UTF-8 in both locales" {
+    local code byte controls="" locale_name
+    for ((code = 128; code <= 159; code++)); do
+        printf -v byte '\\x%02x' "${code}"
+        printf -v byte '%b' "\\xc2${byte}"
+        controls+="${byte}"
+    done
+    _mock_commits 1 "abc1234 ${controls}café 日本語${controls}"
+    for locale_name in C C.UTF-8; do
+        export LC_ALL="${locale_name}"
+        run format_incoming_commits "old..new"
+        assert_success
+        assert_output "abc1234 café 日本語"
+    done
+}

@@ -12,6 +12,8 @@ sudo docker ps --format "table {{.Names}}\t{{.Status}}"
 
 `dccd-app dozzle drawio` force-deploys only those apps, in argument order.
 Comma-separated names (`dccd-app dozzle,drawio`) and mixed arguments also work.
+Whitespace between names is accepted, including in quoted arguments such as
+`dccd-app 'dozzle, drawio'`.
 If an app fails, the helper reports its name, returns that failure status, and
 does not attempt later apps.
 
@@ -30,8 +32,9 @@ your current shell actually runs, use `type dccd-app` and `type dccd_app`.
 
 When DCCD pulls updates, the "New commits available" log line includes the
 short SHA and subject of up to five incoming commits, newest first, followed by
-`+N more` when needed. Control characters are stripped and each entry is capped
-at 200 characters. Commit bodies, notes, and signatures are not included.
+`+N more` when needed. ASCII and UTF-8 C1 control characters are stripped,
+ordinary UTF-8 text is preserved, and each entry is capped at 200 characters.
+Commit bodies, notes, and signatures are not included.
 If Git cannot list the subjects, DCCD logs a warning and still attempts the pull.
 
 ## DNS

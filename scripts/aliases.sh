@@ -354,7 +354,7 @@ dccd_app() {
     local -a apps=()
     local arg rest app rc
     for arg in "$@"; do
-        rest="${arg}"
+        rest="${arg//[[:space:]]/,}"
         while :; do
             app="${rest%%,*}"
             [ -z "${app}" ] || apps+=("${app}")
