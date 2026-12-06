@@ -279,7 +279,7 @@ Do not paste or print secret values, full `oauthId` values, or tokens at any ste
     ```
     Note the asset count and the `isAdmin` and `has_password` values
 4. **Unlink Entra.** While still logged in via Entra, use **User Settings → OAuth → Unlink**, then re-run the first query. Expect `linked = f`
-5. **Deploy.** Merge the change, then run `dccd-app immich`
+5. **Deploy.** Merge the change, then run `dccd-app traefik immich`. Traefik must deploy first so it carries the `id.<DOMAINNAME>` alias on `immich-ingress` before Immich switches its issuer; `dccd-app immich` alone leaves the running Traefik without the alias and Pocket ID unreachable from `immich-server`. `immich-ingress` already exists, so Traefik can attach to it
 6. **Verify.** Log in with **Login with Pocket ID** and expect:
     - The same user and the same `isAdmin` value
     - `linked = t` with a different `id_prefix`
