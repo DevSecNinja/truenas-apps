@@ -878,7 +878,10 @@ sudo docker logs --tail 50 openclaw-chrome
 The shared launcher fails closed when the Chromium version is below the
 mandatory minimum, so an older cached image never starts. Pull the current
 image through a normal deployment (`dccd-app openclaw`) instead of adding an
-exception. `openclaw-chrome` also waits for a healthy `openclaw-browser-proxy`,
+exception. This applies only after the owner-approved image exceptions in the
+[Image Adoption Review](#image-adoption-review-2026-12-06) are in force for the
+exact digests deployed; a digest change from Renovate needs its own review
+first. `openclaw-chrome` also waits for a healthy `openclaw-browser-proxy`,
 so check `sudo docker logs openclaw-browser-proxy` as well. The gateway stays up
 while the browser is unhealthy, and the browser tool reports the browser as
 unreachable.
