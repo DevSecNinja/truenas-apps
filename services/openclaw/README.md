@@ -468,29 +468,31 @@ flowchart LR
 - **Dedicated network**: `openclaw-home-assistant` is an `internal: true` bridge created by `_bootstrap` and joined only by `openclaw` and `home-assistant`. Docker allocates the subnet. See [Architecture](../ARCHITECTURE.md#exception-openclaw-home-assistant).
 - **Direct container path**: OpenClaw calls `http://home-assistant:8123/api/mcp`. The Traefik hostname path was rejected: the Home Assistant router uses `chain-no-auth`, Home Assistant does its own authentication, and a hostname path adds a DNS and TLS hop and a wider path.
 - **Not `iot-backend`**: joining it would expose Mosquitto, ESPHome, Frigate, and wmbusmeters to OpenClaw.
-- **Production Home Assistant is out of reach**: the production instance on VLAN50 must never be reachable from OpenClaw. There is no macvlan, no host route, and no `extra_hosts` or DNS entry for it, and the network is internal.
+- **Production Home Assistant must stay out of reach**: the production instance on VLAN50 must never be reachable from OpenClaw. The compose files add no macvlan, no host route, and no `extra_hosts` or DNS entry for it, but OpenClaw keeps routed egress through its non-internal `openclaw-frontend` bridge, so the internal network does not block VLAN50 by itself. A verified router or UniFi firewall block is a prerequisite (see below).
 - **No Home Assistant config change**: the `trusted_proxies` range already covers the Docker bridge.
 
 <!-- dprint-ignore -->
-!!! warning "Router firewall is a user-side check"
-    This repository cannot enforce the router or UniFi firewall. Check that
-    `svlnas` and its containers are blocked from VLAN50 there as well.
+!!! warning "Router firewall block is a prerequisite"
+    This repository cannot enforce the router or UniFi firewall. Before
+    setting `HOME_ASSISTANT_TOKEN`, verify there that `svlnas` and its
+    containers cannot reach VLAN50 (for example, from `docker exec openclaw`
+    a connection to a VLAN50 address must fail).
 
 ### Read-only layers
 
 | Layer                 | Setting                                                                                                                                                                           | Enforced by     |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| MCP server endpoint   | Use the main URL `/api/mcp` with **Expose all AI tools** off, the **Device control** set only, and **Read-only** on                                                               | Home Assistant  |
+| MCP server endpoint   | Use the main URL `/api/mcp` with **Expose all AI tools** off, the **Device control** set only, **Require an administrator account** off, and **Read-only** on                     | Home Assistant  |
 | Endpoint to avoid     | Do not use `/api/mcp/assist`, because it ignores Read-only. Never use the admin **Home Assistant** set                                                                            | Operator choice |
 | Identity              | Dedicated non-admin user `openclaw-readonly` with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role | Home Assistant  |
 | Entity allowlist      | The Assist **Expose** list. Do not expose locks, alarms, cameras, or presence entities                                                                                            | Home Assistant  |
-| MCP tool filter       | `toolFilter.include` limited to `GetLiveContext` and `GetDateTime`                                                                                                                | OpenClaw        |
-| Per-agent tool policy | The `home-assistant` agent allows only those two tools. The `main` agent denies `homeassistant__*`                                                                                | OpenClaw        |
+| MCP tool filter       | `toolFilter.include` limited to `homeassistant__GetLiveContext` and `llm__GetDateTime` (the names Home Assistant advertises)                                                      | OpenClaw        |
+| Per-agent tool policy | The `home-assistant` agent allows only those two tools. The `main` agent denies `homeassistant__*` and the tools that could read the token or call Home Assistant directly        | OpenClaw        |
 
 ### Limits
 
-- **Read-only mode is unconfirmed**: the MCP server Read-only mode shipped in Home Assistant 2026.12, while the repository pins 2026.11.2. Until Renovate bumps the Home Assistant image, read-only is enforced by the OpenClaw tool policy only, which is convention-grade.
-- **The token is a normal user token**: anything that holds it and can reach `home-assistant:8123` can still call the REST and WebSocket APIs on exposed entities.
+- **Read-only is server-side but MCP-only**: the Home Assistant MCP server Read-only option (available since Home Assistant 2026.12, which svlnas runs) filters non-read-only tools on the server. It does not restrict the REST and WebSocket APIs, which accept the same token. Verify after setup that the tool list contains no `Hass*` tools.
+- **The token is a normal user token**: anything that holds it and can reach `home-assistant:8123` can still call the REST and WebSocket APIs, including write calls on exposed entities. The Read-only option does not constrain those APIs, so the token must stay out of reach of any agent with exec, file, or direct HTTP tools.
 - **Bearer auth on the MCP endpoint**: using a static long-lived token as a Bearer header on the MCP endpoint is expected to work but is unverified.
 - **Data leaves the host**: whatever the agent reads from Home Assistant is sent to the model provider.
 
@@ -505,32 +507,38 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
     url: "http://home-assistant:8123/api/mcp",
     transport: "streamable-http",
     headers: { Authorization: "Bearer ${HOME_ASSISTANT_TOKEN}" },
-    toolFilter: { include: ["GetLiveContext", "GetDateTime"] },
+    toolFilter: { include: ["homeassistant__GetLiveContext", "llm__GetDateTime"] },
   } } },
-  agents: { entries: {
-    main: { tools: { deny: ["homeassistant__*"] } },
+  agents: { ownership: "explicit", entries: {
+    main: {
+      default: true,
+      tools: { deny: ["homeassistant__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets"] },
+    },
     "home-assistant": {
       workspace: "~/.openclaw/workspace-ha",
       agentDir: "~/.openclaw/agents/home-assistant/agent",
       tools: {
-        allow: ["homeassistant__GetLiveContext", "homeassistant__GetDateTime"],
+        allow: ["homeassistant__homeassistant__GetLiveContext", "homeassistant__llm__GetDateTime"],
         deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation",
-               "group:nodes", "group:sessions", "group:messaging", "group:media", "homeassistant__Hass*"],
+               "group:nodes", "group:sessions", "group:messaging", "group:media", "homeassistant__homeassistant__Hass*", "homeassistant__Hass*"],
       },
     },
   } },
-  bindings: [ { agentId: "home-assistant", match: { channel: "<channel>", peer: "<ha-room-or-dm>" } } ],
+  bindings: [
+    // kind is "direct", "group", or "channel"
+    { agentId: "home-assistant", match: { channel: "<channel>", peer: { kind: "direct", id: "<ha-room-or-dm-id>" } } },
+  ],
 }
 ```
 
 Apply it with the same command style as the other sections. Single quotes keep `${HOME_ASSISTANT_TOKEN}` and `~` literal on the host, so OpenClaw resolves them itself:
 
 ```sh
-sudo docker exec openclaw node dist/index.js agents add home-assistant --workspace '~/.openclaw/workspace-ha' --agent-dir '~/.openclaw/agents/home-assistant/agent' --bind <channel>:<ha-room-or-dm>
-sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"},{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["GetLiveContext","GetDateTime"]}}}]'
+sudo docker exec openclaw node dist/index.js agents add home-assistant --workspace '~/.openclaw/workspace-ha' --agent-dir '~/.openclaw/agents/home-assistant/agent'
+sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"},{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["homeassistant__GetLiveContext","llm__GetDateTime"]}}}]'
 ```
 
-Then set the per-agent tool policy for `main` and `home-assistant` from the JSON5 above (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`) with the same `config set --batch-json` form. Verify:
+Then set from the JSON5 above, with the same `config set --batch-json` form: `agents.ownership` (`explicit`), `agents.entries.main.default` (`true`), the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object. Read the current value with `config get bindings` first and merge, because setting `bindings` replaces the whole array. Verify:
 
 ```sh
 sudo docker exec openclaw node dist/index.js mcp doctor homeassistant --probe
@@ -552,7 +560,7 @@ What each mechanism guarantees:
 | Workspace is a default working directory, not a sandbox                             | Convention only             |
 | Tool policy filters by tool name                                                    | Convention only             |
 
-The browsing agent cannot obtain the token through tools only if it also lacks the runtime, fs, automation, secrets, and gateway tools. That is recommended hardening for `main`, not the default. OpenClaw is not a hostile multi-tenant boundary. Strict separation would need a second gateway container that holds only the Home Assistant token. That is a documented upgrade path and is not built.
+The browsing agent cannot obtain the token through tools only if it also lacks the runtime, fs, automation, secrets, and gateway tools. The `main` deny list above is therefore a requirement, not optional hardening: confirm it with `sandbox explain --agent main` before `HOME_ASSISTANT_TOKEN` is set. If the browsing agent needs exec or file tools, do not inject the token into this gateway. OpenClaw is not a hostile multi-tenant boundary, so strict separation needs a second gateway container that holds only the Home Assistant token. That is a documented upgrade path and is not built.
 
 The `home-assistant` agent must have no browser, web fetch or search, exec or shell, or file tools, because those are exfiltration paths for what it reads.
 
@@ -563,7 +571,7 @@ Web pages read by the browsing agent (a browser sidecar is being added separatel
 - The `home-assistant` agent has no web, browser, exec, or fs tools.
 - The browsing agent has no Home Assistant tools.
 - Agent-to-agent calls are off.
-- Read-only comes first, so a successful injection can at worst expose data from exposed sensors and cannot actuate anything.
+- Read-only comes first. With the `main` deny list in place, a successful injection can at worst expose data from exposed sensors. Read-only on the MCP server does not constrain the REST and WebSocket APIs, so this only holds while no agent that processes web content can read the token or make direct requests.
 - The Expose list is small.
 - Do not bind the `home-assistant` agent in public rooms.
 - Use a best-tier model.
@@ -572,8 +580,8 @@ Leakage of read data to the model provider remains possible.
 
 ### Setup steps (user)
 
-1. Deploy Home Assistant 2026.12 or later (`dccd-app home-assistant`).
-2. In the Home Assistant UI, create a non-admin user `openclaw-readonly` (local access only). Enable **Settings > Devices & services > Model Context Protocol**. On the main URL, set **Expose all AI tools** off, select the **Device control** set only, and set **Read-only** on.
+1. Verify the router or UniFi firewall blocks `svlnas` and its containers from VLAN50. Then run `dccd-app _bootstrap` so the external `openclaw-home-assistant` network exists before either consumer is deployed. Home Assistant 2026.12 is already deployed, which provides the MCP Read-only option.
+2. In the Home Assistant UI, create a non-admin user `openclaw-readonly` (local access only). Enable **Settings > Devices & services > Model Context Protocol**. On the main URL, set **Expose all AI tools** off, select the **Device control** set only, set **Read-only** on, and set **Require an administrator account** off (it defaults to on and gives the non-admin token HTTP 403).
 3. Under **Settings > Voice assistants > Expose**, expose only the entities OpenClaw may read.
 4. Log in as `openclaw-readonly` and create a token under **Profile > Security > Long-lived access tokens**.
 5. Add `HOME_ASSISTANT_TOKEN` to `services/openclaw/secret.sops.env` with SOPS, following the [SOPS secrets skill](https://github.com/DevSecNinja/truenas-apps/blob/main/.github/skills/sops-secrets/SKILL.md). On Windows PowerShell, run this from the repository root. Replace the `op://` placeholders with your own reference locally and never write the real reference or any token value into the repository:
@@ -593,8 +601,8 @@ Leakage of read data to the model provider remains possible.
     }
     ```
 
-6. Deploy with `dccd-app openclaw`, then run `dccd-all` so `_bootstrap` creates the `openclaw-home-assistant` network. Restart Home Assistant and OpenClaw so both join it.
-7. Apply the configuration above and run the doctor and verification commands. Test by asking the `home-assistant` agent for a sensor state, and confirm no write tool is offered.
+6. Deploy with `dccd-app openclaw`, then run `dccd-all`. Restart Home Assistant and OpenClaw so both join the `openclaw-home-assistant` network created in step 1.
+7. Apply the configuration above and run the doctor and verification commands. Test by asking the `home-assistant` agent for a sensor state, and confirm no write tool is offered. Also run `sandbox explain --agent main` and confirm it cannot read the token or reach Home Assistant directly.
 
 ### Enabling writes later
 

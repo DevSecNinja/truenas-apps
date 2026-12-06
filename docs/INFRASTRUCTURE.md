@@ -1104,8 +1104,10 @@ by `openclaw` and `home-assistant` only. A full `dccd.sh` deployment processes
 `_bootstrap` first, so the network exists before either consumer on a fresh
 host. It is `internal: true` and Docker allocates its subnet. It gives OpenClaw
 read-only access to the svlnas Home Assistant through the MCP endpoint and does
-not reach `iot-backend` or the production Home Assistant on VLAN50. No
-dataset, UID, or GID changes are involved. See
+not reach `iot-backend`. It does not block routed access to the
+production Home Assistant on VLAN50, because OpenClaw keeps egress through its
+`openclaw-frontend` bridge; a verified router or UniFi firewall block is a
+prerequisite. No dataset, UID, or GID changes are involved. See
 [Architecture](ARCHITECTURE.md#exception-openclaw-home-assistant) and the
 [OpenClaw guide](services/openclaw.md#home-assistant-access-read-only).
 

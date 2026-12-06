@@ -28,7 +28,7 @@ The `openclaw-home-assistant` network is `internal: true`, owned by `_bootstrap`
 
 - **Dedicated user**: OpenClaw must use a non-admin Home Assistant user (`openclaw-readonly`) with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role.
 - **Entity allowlist**: only entities exposed to Assist (Settings > Voice assistants > Expose) are visible to the MCP server. Keep the list small.
-- **Production guard**: the production Home Assistant on VLAN50 must stay unreachable from OpenClaw. The network has no route to it, and the router or UniFi firewall should block it as well, which this repository cannot enforce.
+- **Production guard**: the production Home Assistant on VLAN50 must stay unreachable from OpenClaw. OpenClaw keeps routed egress through its non-internal `openclaw-frontend` bridge, so the internal network does not block VLAN50 by itself. A verified router or UniFi firewall block is a prerequisite, which this repository cannot enforce.
 - **No configuration change**: the `trusted_proxies` range in `configuration.yaml` already covers the Docker bridge.
 
 See [OpenClaw: Home Assistant Access](openclaw.md#home-assistant-access-read-only) for the MCP server settings, agent configuration, and setup steps.
