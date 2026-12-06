@@ -438,14 +438,11 @@ rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
 ### 8. Optional: Browser
 
 <!-- dprint-ignore -->
-!!! danger "Rollout blocked until the adoption review is cleared"
-    The sidecars are defined in `compose.yaml`, so a merge would deploy them
-    with the next `dccd` run. Do not merge or deploy (`dccd-app openclaw`) this
-    change, and do not run the commands in this step, until the owner clears
-    the gate or approves a narrow exception recorded in
+!!! warning "Not yet deployed: owner-approved image exceptions"
+    This sidecar is implemented in Compose but has not been deployed or tested
+    on the host. The adoption gate is cleared only by time-limited,
+    owner-approved exceptions, see
     [Image Adoption Review 2026-12-06](#image-adoption-review-2026-12-06).
-    This is a blocked candidate. It does not claim that the images are
-    vulnerable beyond the evidence recorded there.
 
 The default OpenClaw image ships no Chromium, so the browser tool cannot work
 without the sidecar. `openclaw-chrome` and `openclaw-browser-proxy` are defined
@@ -576,9 +573,9 @@ output of the commands in this step is not verified.
 This is the adoption record for the browser sidecar images under the
 [image-adoption policy](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance).
 Evidence was gathered on 2026-12-06 and is not a live scan result. The browser
-sidecar is a **blocked candidate**. Do not deploy it or run the
-[step 8](#8-optional-browser) commands until the exit criteria below are met or
-the owner approves an exception.
+sidecar is cleared for the exact digests below only by the owner-approved,
+time-limited exceptions recorded in this section (review by 2027-01-05). The
+[step 8](#8-optional-browser) commands apply only while those exceptions hold.
 
 Scope is both images with the exact digests from `compose.yaml`, reviewed for
 `linux/amd64` (`svlnas`). `arm64` was not reviewed. The same digests are
@@ -597,14 +594,14 @@ carry no dated per-image review either, so the gate is recorded here.
 | Confidence | Low                                                                                                                                                                                        | Medium                                                                                                                                                                                                                                                                                            |
 | Evidence   | None inspected. Trivy could not pull the image anonymously (HTTP 401 from `dhi.io`), so no scan, SBOM or package inventory was reviewed.                                                   | Docker Hub shows the `7.2-26.04_edge` tag rebuilt 2026-12-05 (Ubuntu 26.04 base). Trivy v0.76.0 (`--ignore-unfixed`, HIGH/CRITICAL) on the pinned digest, image created 2026-09-19: 4 raw findings, 4 unique CVEs, all HIGH, all in `usr/bin/pebble` (Go stdlib v1.26.7). No OS package findings. |
 | Gaps       | Authenticated scan missing. Signed SBOM and SLSA provenance were not checked for this digest. The Chromium minimum-version guard is a runtime check, not a dependency-security assessment. | Published maintenance and security policy not checked. SBOM not checked beyond the Trivy inventory.                                                                                                                                                                                               |
-| Decision   | Blocked until scanned                                                                                                                                                                      | **Blocked candidate**                                                                                                                                                                                                                                                                             |
+| Decision   | **Exception approved until 2027-01-05 (see below)**                                                                                                                                        | **Exception approved until 2027-01-05 (see below)**                                                                                                                                                                                                                                               |
 
 **Playwright:** DHI publishes signed SBOMs and SLSA provenance, as described in
 the [architecture doc](../ARCHITECTURE.md#image-selection-docker-hardened-images),
-but that was not checked for this digest. Run an authenticated scan before
-clearance, either through the weekly `trivy-images-dhi` workflow category or
-locally after `docker login dhi.io`. The Chromium minimum version guard
-(>= 153.0.8010.52) in the shared launcher does not replace it.
+but that was not checked for this digest. An authenticated scan is the exit
+condition for the exception. Run it through the weekly `trivy-images-dhi`
+workflow category or locally after `docker login dhi.io`. The Chromium minimum
+version guard (>= 153.0.8010.52) in the shared launcher does not replace it.
 
 **Squid findings** in `usr/bin/pebble` (Go stdlib v1.26.7), all HIGH:
 
@@ -629,24 +626,44 @@ deployment and the findings are believed not reachable here. This is reasoning
 from the compose entrypoint, not proof: the binary stays in the filesystem, and
 unknown reachability is not evidence of safety.
 
-**Decision: blocked candidate.** Known fixable HIGH findings in the exact Squid
-artifact block adoption unless the owner approves an explicit, narrowly scoped
-exception. No exception has been approved. An exception must record the
-approving reviewer and date, the exact digest, platform and CVE list, the
-applicability analysis above, mitigations, residual risk, upstream tracking,
-and an expiry with exit criteria. Remediation belongs upstream, as a rebuilt
-`ubuntu/squid` with updated `pebble`. Do not patch or fork the image.
+**Decision:** the adoption gate is cleared for these two digests only, by the
+explicit, time-limited exceptions below. Remediation belongs upstream: a rebuilt
+`ubuntu/squid` with an updated `pebble`, and a rescan of the DHI image with
+credentials. Do not patch or fork either image.
 
-Exit criteria:
+#### Reviewed exception: Squid proxy
 
-- An authenticated DHI scan of the Playwright digest shows no relevant fixable
-    HIGH or CRITICAL findings.
-- Either an upstream Squid rebuild without the `pebble` findings is adopted, or
-    the owner approves an exception.
+| Reviewed exception for the current digest |                                                                                                                                                                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Approved by                               | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                                                  |
+| Image and platform                        | `docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`, scanned on `linux/amd64` (`svlnas`). `arm64` was not scanned and is not covered.                                                            |
+| Findings covered                          | The 4 fixable HIGH Go stdlib findings in `usr/bin/pebble` listed above, from the 2026-12-06 scan of that exact digest. Nothing else: a new digest, a new finding or a CRITICAL finding is not covered.                                                       |
+| Applicability                             | `pebble` is the Canonical process supervisor bundled in the image. The entrypoint is overridden to `/usr/sbin/squid-gnutls`, so it is not executed. This is an analysis of the Compose entrypoint, not a runtime test. The binary remains in the filesystem. |
+| Scope                                     | `openclaw-browser-proxy` in this stack only. The `changedetection` and `karakeep` proxies use the same digest but are not covered by this record and need their own.                                                                                         |
+| Mitigations                               | No published ports, no Traefik exposure, internal-only `openclaw-browser` network with a separate egress bridge, public-destinations-only Squid policy, runs as UID `65534`, read-only root, all capabilities dropped, 256m memory and 100 PIDs.             |
+| Residual risk                             | If the supervisor binary were ever executed or reached through another path, the stdlib flaws could apply. Impact is limited to the proxy container, which handles only browser traffic.                                                                     |
+| Upstream tracking                         | Remediation belongs upstream (a rebuilt `ubuntu/squid`). Each new digest is reviewed again through Renovate and the weekly Trivy image scan.                                                                                                                 |
+| Expiry and exit                           | Review by 2027-01-05. Exit: a digest without the fixable HIGH findings, after which this exception is removed. Otherwise the owner renews it explicitly or the sidecar is disabled.                                                                          |
+| Suppression mechanism                     | None. `.trivyignore.yaml` is not used. The findings stay visible in scan output and this record is the exception.                                                                                                                                            |
+
+#### Reviewed exception: Playwright browser
+
+| Reviewed exception for the current digest |                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Approved by                               | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                                                                                                                                                                          |
+| Image and platform                        | `dhi.io/playwright:1.63.0-debian13@sha256:67839cf946e4a8eacbb8cb059f8b3c284b4824752bac460110bca76b7f790681`, `linux/amd64`. `arm64` was not reviewed and is not covered.                                                                                                                                                                                                             |
+| Findings covered                          | The absence of a scan result. The image could not be scanned on 2026-12-06 because `dhi.io` requires credentials (HTTP 401 on anonymous pull), so no findings are known and none are waived. Any finding that a later authenticated scan reports is not covered.                                                                                                                     |
+| Applicability                             | Unknown. The image is the same digest already run by `changedetection-chrome` and `karakeep-chrome`. The shared launcher enforces a minimum Chromium version (>= 153.0.8010.52) and fails closed. This is a runtime check, not a vulnerability assessment.                                                                                                                           |
+| Scope                                     | `openclaw-chrome` in this stack only.                                                                                                                                                                                                                                                                                                                                                |
+| Mitigations                               | No published ports, internal-only `openclaw-browser` network, egress only through the public-destinations-only Squid proxy, no OpenClaw secrets or state mounted, tmpfs only with no persistent profile or cookies, UID `65532`, read-only root, all capabilities dropped, 2048m memory and 512 PIDs. See [Browser Security and Residual Risk](#browser-security-and-residual-risk). |
+| Residual risk                             | An unscanned image may contain fixable findings in Chromium or its libraries. Network isolation limits a browser compromise, but the gateway shares the internal network (see [Browser Security and Residual Risk](#browser-security-and-residual-risk)).                                                                                                                            |
+| Upstream tracking                         | The weekly `trivy-images-dhi` scan category, which logs in to `dhi.io` with repository credentials, covers this image. Renovate proposes updates under the existing `dhi.io/**` rule.                                                                                                                                                                                                |
+| Expiry and exit                           | Review by 2027-01-05. Exit: an authenticated scan of the digest (the weekly `trivy-images-dhi` results, or locally after `docker login dhi.io`) with no relevant fixable HIGH or CRITICAL findings, after which this exception is removed. If findings appear, the owner decides whether to renew, replace the digest or disable the sidecar.                                        |
+| Suppression mechanism                     | None.                                                                                                                                                                                                                                                                                                                                                                                |
 
 The same Squid finding applies to the `changedetection` and `karakeep`
-proxies. A decision for one covers the evidence for all three, but each
-exception must name its own scope.
+proxies. Each exception names its own scope, so neither record above covers
+those stacks.
 
 ## Browser Security and Residual Risk
 
