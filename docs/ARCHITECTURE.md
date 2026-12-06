@@ -1166,12 +1166,13 @@ findings and Pocket's later approval are not TREK approval; only TREK's separate
 dated exception conditionally accepts the scoped backup risk. Broader review
 of TREK's unchanged BusyBox digest remains open. The
 [November 21 image scan](services/trek.md#november-21-artifact-scan) is historical,
-not a current scan. The [December 5 release review](services/trek.md#current-release-review-2026-12-05)
-records latest `5.2.2` and three November 28 advisories affecting pinned
-`5.1.4`; latest-only support no longer covers that pin. No replacement-image
-scan or `5.2.2` recovery was performed. Functional recovery does not approve
-parser/base findings or prove session revocation; do not configure `5.2.2`'s
-new backchannel logout URL on `5.1.4`.
+not a current scan. The [December 5 release review](services/trek.md#current-release-review-2026-12-05),
+updated with supplied **2026-12-06** evidence, records latest `5.2.2` and six
+advisories whose affected ranges include pinned `5.1.4`; latest-only support
+no longer covers that pin. No replacement-image scan or `5.2.2` recovery was
+performed. Functional recovery does not approve parser/base findings or prove
+session revocation; do not configure `5.2.2`'s new backchannel logout URL on
+`5.1.4`.
 Read-only source is not a confidentiality boundary: root plus `DAC_OVERRIDE`
 can read persisted key files, plaintext scratch and passphrase material, and modify outputs.
 Network isolation and the short lifecycle reduce exposure; GPG/SHA1 does not protect against

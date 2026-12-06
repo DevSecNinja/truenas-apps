@@ -342,37 +342,51 @@ with no encrypted output. Later AMD64 success supersedes blanket incompatibility
 
 ### Current Release Review 2026-12-05
 
-Upstream [v5.2.2](https://github.com/liketrek/TREK/releases/tag/v5.2.2),
-published **2026-11-28T13:25:13Z**, is latest as of **2026-12-05**.
+**Evidence update, 2026-12-06:** supplied [GitHub latest-release API](https://api.github.com/repos/liketrek/TREK/releases/latest)
+evidence confirms upstream [v5.2.2](https://github.com/liketrek/TREK/releases/tag/v5.2.2),
+published **2026-11-28T13:25:13Z**, remains latest.
 The pinned/tested candidate remains **5.1.4**, no longer the current supported
 release under the [latest-only policy](https://github.com/liketrek/TREK/blob/v5.1.4/SECURITY.md).
-The supplied read-only upstream review identifies three public advisories,
-all published **2026-11-28** and fixed in **5.2.2**:
+The first three advisories below were published **2026-11-28**; supplied
+GitHub API evidence confirmed the other three on **2026-12-06**. All six
+include `5.1.4` in their affected ranges.
 
-| Advisory                                                                                        | Severity | Affected versions  | Issue                                                                  |
-| ----------------------------------------------------------------------------------------------- | -------- | ------------------ | ---------------------------------------------------------------------- |
-| [GHSA-ggc6-wm39-6mcm](https://github.com/liketrek/TREK/security/advisories/GHSA-ggc6-wm39-6mcm) | MEDIUM   | `<=5.2.1`          | Removed trip member still receives already-joined WebSocket broadcasts |
-| [GHSA-v9pf-4vxh-732f](https://github.com/liketrek/TREK/security/advisories/GHSA-v9pf-4vxh-732f) | LOW      | `<=5.2.1`          | Removed Journey contributor remains in studio presence                 |
-| [GHSA-m2m5-wpwm-ff74](https://github.com/liketrek/TREK/security/advisories/GHSA-m2m5-wpwm-ff74) | HIGH     | `>=3.0.0, <=5.2.1` | Password-reset links survive email change                              |
+| Advisory                                                                                        | Severity | Affected versions  | Fixed   | Issue                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------- | -------- | ------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [GHSA-ggc6-wm39-6mcm](https://github.com/liketrek/TREK/security/advisories/GHSA-ggc6-wm39-6mcm) | MEDIUM   | `<=5.2.1`          | `5.2.2` | Removed trip member still receives already-joined WebSocket broadcasts                                                                  |
+| [GHSA-v9pf-4vxh-732f](https://github.com/liketrek/TREK/security/advisories/GHSA-v9pf-4vxh-732f) | LOW      | `<=5.2.1`          | `5.2.2` | Removed Journey contributor remains in studio presence                                                                                  |
+| [GHSA-m2m5-wpwm-ff74](https://github.com/liketrek/TREK/security/advisories/GHSA-m2m5-wpwm-ff74) | HIGH     | `>=3.0.0, <=5.2.1` | `5.2.2` | Password-reset links survive email change                                                                                               |
+| [GHSA-jjrp-qrgw-hh6x](https://github.com/liketrek/TREK/security/advisories/GHSA-jjrp-qrgw-hh6x) | HIGH     | `>=4.1.0, <=5.1.4` | `5.2.0` | A valid read-only public API key can be escalated to its owner's full session                                                           |
+| [GHSA-mvrg-q9p8-whp4](https://github.com/liketrek/TREK/security/advisories/GHSA-mvrg-q9p8-whp4) | HIGH     | `>=5.0.0, <=5.1.4` | `5.2.0` | A `4.3.3/4.3.4` admin-created account with a self-modified email, migrated to an affected release, can be mislinked to a later SSO user |
+| [GHSA-v8rq-hxr6-fj4x](https://github.com/liketrek/TREK/security/advisories/GHSA-v8rq-hxr6-fj4x) | MEDIUM   | `>=5.1.1, <=5.2.1` | `5.2.2` | Native sign-in codes issued by a browser session remain valid after that session ends                                                   |
 
-`5.1.4` falls within these ranges. The supplied
+`GHSA-jjrp-qrgw-hh6x` requires a valid public API key; even a read-only key
+can be escalated. Without any API key, this specific escalation does not apply.
+API-key presence was not checked. `GHSA-mvrg-q9p8-whp4` requires the specified
+legacy account history and migration; applicability to a fresh empty
+installation has not been demonstrated, and no migration history was verified
+here. The native sign-in-code finding is separate from the password-reset finding;
+the existing native-auth and session-revocation gates remain open.
+
+The supplied
 [pinned auth-source review](https://github.com/liketrek/TREK/blob/v5.1.4/server/src/nest/auth/auth.service.ts#L950-L1042)
 finds reset-link issuance denied when password login is disabled, and separately
 for OIDC-linked users. With `OIDC_ONLY=true` and configured OIDC, no new reset link
-is expected on a fresh stack; the HIGH advisory is not a demonstrated OIDC-only
-exploit. However, `resetPassword` lacks the equivalent global-mode guard:
+is expected on a fresh stack; `GHSA-m2m5-wpwm-ff74` is not a demonstrated
+OIDC-only exploit. However, `resetPassword` lacks the equivalent global-mode guard:
 OIDC-only mode does not invalidate old valid links in restored/mixed-mode data.
 Trip WebSocket revocation applies independently of provider. This is limited
 applicability analysis, not security clearance.
 
 **User decision, 2026-12-05, relayed by the coordinator:** retain `5.1.4`
-in PR #954; upgrade to `5.2.2` in a separate follow-up PR. Activation requires
-that separately reviewed upgrade (or a later reviewed fixed release), with
-exact-artifact adoption review and current inventory/scan, compatibility and
-migration checks, full coordinated recovery, and native-auth/session-revocation
-proof. No new artifact is approved; no fresh image scan or `5.2.2` recovery
-was performed. This remains a bounded handoff refresh, not version adoption;
-the older libxml2 and init reviews remain incomplete.
+in PR #954; upgrade to `5.2.2` in a separate follow-up PR.
+Activation requires that separately reviewed upgrade (or a later reviewed fixed
+release), with exact-artifact adoption review and current inventory/scan,
+compatibility and migration checks, full coordinated recovery, and
+native-auth/session-revocation proof. No new artifact is approved; no runtime
+test, image scan, or `5.2.2` recovery was performed for this update. This remains
+a bounded handoff refresh, not version adoption; the older libxml2 and init
+reviews remain incomplete.
 
 ### November 21 Artifact Scan
 
@@ -385,7 +399,7 @@ zero npm/Go HIGH/CRITICAL**. Not global zero-CVE clearance or proof every raw fi
 | --------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | BusyBox `1.38.0`            | Unknown / medium         | Broader exact-build maintenance/delivery review incomplete                                                                                                               |
 | nfrastack/db-backup `4.9.2` | Unmaintained tag / high  | Unsupported; exact backup-job risk conditionally [accepted until 2026-12-22](#temporary-backup-risk-exception-2026-11-22), no automatic renewal; not activation approval |
-| TREK `5.1.4`                | Partial / medium         | Superseded under latest-only support; November 28 advisories plus loaded parser/base applicability and residual-risk review                                              |
+| TREK `5.1.4`                | Partial / medium         | Superseded under latest-only support; public GHSA advisories plus loaded parser/base applicability and residual-risk review                                              |
 
 The November 21 `dpkg` inventory confirmed apt/libapt `3.0.4` and zlib `1:1.3.dfsg+really1.3.1-1+deb13u1`:
 prior `CVE-2026-109518`, `CVE-2026-76844`, and `CVE-2026-85091` were **fixed in that artifact**.
