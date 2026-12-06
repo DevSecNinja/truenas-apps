@@ -437,15 +437,26 @@ rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
 
 ### 8. Optional: Browser
 
+<!-- dprint-ignore -->
+!!! danger "Rollout blocked until the adoption review is cleared"
+    The sidecars are defined in `compose.yaml`, so a merge would deploy them
+    with the next `dccd` run. Do not merge or deploy (`dccd-app openclaw`) this
+    change, and do not run the commands in this step, until the owner clears
+    the gate or approves a narrow exception recorded in
+    [Image Adoption Review 2026-12-06](#image-adoption-review-2026-12-06).
+    This is a blocked candidate. It does not claim that the images are
+    vulnerable beyond the evidence recorded there.
+
 The default OpenClaw image ships no Chromium, so the browser tool cannot work
-without the sidecar. `openclaw-chrome` and `openclaw-browser-proxy` already run
-from `compose.yaml`. This step attaches the gateway to the browser over CDP.
+without the sidecar. `openclaw-chrome` and `openclaw-browser-proxy` are defined
+in `compose.yaml`. This step attaches the gateway to the browser over CDP.
 `web_fetch` and `web_search` are separate tools. They do not use the sidecar and
 are not routed through its proxy.
 
 OpenClaw has no environment-only way to declare this. The settings live in the
 mutable, gitignored `./data/openclaw.json`, so this is a one-time manual step.
 Read [Browser Security and Residual Risk](#browser-security-and-residual-risk)
+and the [Image Adoption Review 2026-12-06](#image-adoption-review-2026-12-06)
 before enabling it.
 
 <!-- dprint-ignore -->
@@ -464,8 +475,19 @@ before enabling it.
 
     Both should report `healthy`. If `openclaw-chrome` does not, see
     [`openclaw-chrome` is unhealthy](#openclaw-chrome-is-unhealthy).
-2. Attach OpenClaw to the sidecar with a remote CDP profile named `sidecar` and
-    allow the browser tool:
+2. Read the current tool allow list. `config set` replaces an array value, so
+    the batch command in the next step would drop any existing entries such as
+    `web_fetch`:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config get tools.alsoAllow
+    ```
+
+    Put the existing entries plus `"browser"` into the `tools.alsoAllow` value
+    of the next step. Use `["browser"]` only if the list is empty or unset.
+3. Attach OpenClaw to the sidecar with a remote CDP profile named `sidecar` and
+    allow the browser tool. The `tools.alsoAllow` value replaces the whole list,
+    so edit it to match step 8.2 before running the command:
 
     ```sh
     sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"browser.enabled","value":true},{"path":"browser.defaultProfile","value":"sidecar"},{"path":"browser.profiles.sidecar","value":{"cdpUrl":"http://172.30.100.30:9222"}},{"path":"browser.ssrfPolicy","value":{"allowedHostnames":["172.30.100.30"]}},{"path":"tools.alsoAllow","value":["browser"]}]'
@@ -479,8 +501,9 @@ before enabling it.
     - `browser.ssrfPolicy.allowedHostnames` is the narrowest exception that
         lets OpenClaw reach the private-IP CDP endpoint, which the default SSRF
         policy rejects.
-    - `tools.alsoAllow` adds the browser tool to the agent tool policy. The
-        `coding` tool profile does not include it.
+    - `tools.alsoAllow` adds `browser` to the existing list in the agent tool
+        policy. The `coding` tool profile does not include it. The value
+        replaces the whole list, so keep the entries from step 8.2.
 
     The `cdpUrl` must use the IP address, not a hostname. Chromium rejects
     non-IP `Host` headers on CDP, which is why `openclaw-chrome` has a static
@@ -493,14 +516,15 @@ before enabling it.
     in `allowedHostnames`. OpenClaw still blocks navigation to private
     destinations by default, in addition to the Squid boundary.
 
-3. Confirm that the keys were stored:
+4. Confirm that the keys were stored and that `tools.alsoAllow` still contains
+    the entries from step 8.2 plus `browser`:
 
     ```sh
     sudo docker exec openclaw node dist/index.js config get browser
     sudo docker exec openclaw node dist/index.js config get tools.alsoAllow
     ```
 
-4. Verify the browser end to end:
+5. Verify the browser end to end:
 
     ```sh
     sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar doctor
@@ -511,10 +535,10 @@ before enabling it.
 
     `doctor` should not report the CDP endpoint as blocked, and `tabs` should
     list the `example.com` tab. If `doctor` still reports the SSRF policy as
-    blocking after step 2, restart the gateway with `sudo docker restart openclaw`
+    blocking after step 8.3, restart the gateway with `sudo docker restart openclaw`
     and run it again. The OpenClaw documentation is inconsistent on whether
     browser SSRF policy changes need a gateway restart or hot-reload.
-5. Run the negative test. Opening a private or LAN address must be refused:
+6. Run the negative test. Opening a private or LAN address must be refused:
 
     ```sh
     sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open http://192.168.1.1/
@@ -525,7 +549,7 @@ before enabling it.
     If either page loads, stop and check the network membership of
     `openclaw-chrome` and the proxy configuration before using the browser tool.
 
-The sidecar is stateless and needs no backup. The settings from step 2 live in
+The sidecar is stateless and needs no backup. The settings from step 8.3 live in
 `./data/openclaw.json` and are covered by the dataset snapshots. The exact
 output of the commands in this step is not verified.
 
@@ -547,12 +571,91 @@ output of the commands in this step is not verified.
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
 
+## Image Adoption Review 2026-12-06
+
+This is the adoption record for the browser sidecar images under the
+[image-adoption policy](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance).
+Evidence was gathered on 2026-12-06 and is not a live scan result. The browser
+sidecar is a **blocked candidate**. Do not deploy it or run the
+[step 8](#8-optional-browser) commands until the exit criteria below are met or
+the owner approves an exception.
+
+Scope is both images with the exact digests from `compose.yaml`, reviewed for
+`linux/amd64` (`svlnas`). `arm64` was not reviewed. The same digests are
+already used by `changedetection-chrome`, `karakeep-chrome` and the two Squid
+proxies of those stacks. This change introduces no new artifacts, but those
+stacks
+carry no dated per-image review either, so the gate is recorded here.
+
+| Field      | Playwright (`openclaw-chrome`)                                                                                                                                                             | Squid (`openclaw-browser-proxy`)                                                                                                                                                                                                                                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Image      | `dhi.io/playwright:1.63.0-debian13`                                                                                                                                                        | `docker.io/ubuntu/squid:7.2-26.04_edge`                                                                                                                                                                                                                                                           |
+| Digest     | `sha256:67839cf946e4a8eacbb8cb059f8b3c284b4824752bac460110bca76b7f790681`                                                                                                                  | `sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`                                                                                                                                                                                                                         |
+| Platform   | `linux/amd64`                                                                                                                                                                              | `linux/amd64`                                                                                                                                                                                                                                                                                     |
+| Reviewed   | 2026-12-06                                                                                                                                                                                 | 2026-12-06                                                                                                                                                                                                                                                                                        |
+| Flag       | **unknown**                                                                                                                                                                                | **partial**                                                                                                                                                                                                                                                                                       |
+| Confidence | Low                                                                                                                                                                                        | Medium                                                                                                                                                                                                                                                                                            |
+| Evidence   | None inspected. Trivy could not pull the image anonymously (HTTP 401 from `dhi.io`), so no scan, SBOM or package inventory was reviewed.                                                   | Docker Hub shows the `7.2-26.04_edge` tag rebuilt 2026-12-05 (Ubuntu 26.04 base). Trivy v0.76.0 (`--ignore-unfixed`, HIGH/CRITICAL) on the pinned digest, image created 2026-09-19: 4 raw findings, 4 unique CVEs, all HIGH, all in `usr/bin/pebble` (Go stdlib v1.26.7). No OS package findings. |
+| Gaps       | Authenticated scan missing. Signed SBOM and SLSA provenance were not checked for this digest. The Chromium minimum-version guard is a runtime check, not a dependency-security assessment. | Published maintenance and security policy not checked. SBOM not checked beyond the Trivy inventory.                                                                                                                                                                                               |
+| Decision   | Blocked until scanned                                                                                                                                                                      | **Blocked candidate**                                                                                                                                                                                                                                                                             |
+
+**Playwright:** DHI publishes signed SBOMs and SLSA provenance, as described in
+the [architecture doc](../ARCHITECTURE.md#image-selection-docker-hardened-images),
+but that was not checked for this digest. Run an authenticated scan before
+clearance, either through the weekly `trivy-images-dhi` workflow category or
+locally after `docker login dhi.io`. The Chromium minimum version guard
+(>= 153.0.8010.52) in the shared launcher does not replace it.
+
+**Squid findings** in `usr/bin/pebble` (Go stdlib v1.26.7), all HIGH:
+
+| CVE               | Fixed in        |
+| ----------------- | --------------- |
+| `CVE-2026-111943` | 1.26.10, 1.27.3 |
+| `CVE-2026-78667`  | Not recorded    |
+| `CVE-2026-78669`  | Not recorded    |
+| `CVE-2026-97031`  | 1.26.9, 1.27.2  |
+
+The newest `7.2-26.04_edge` image at review time (index digest
+`sha256:73e666d4585680e157a05e2c44165fa1b19031b2d8d854b22ae81eaa77fc5598`)
+still has 3 fixable HIGH findings in the same `usr/bin/pebble`, this time in
+golang.org/x/net v0.56.0: `CVE-2026-39821` (fixed in 0.57.0), `CVE-2026-78661`
+(fixed in 0.62.0) and `CVE-2026-78669` (fixed in 0.60.0). The fix has not
+reached the published upstream artifact.
+
+**Applicability (unverified by runtime test):** `pebble` is the Canonical
+Pebble service manager shipped in the image. This stack overrides the
+entrypoint to `/usr/sbin/squid-gnutls`, so `pebble` is not executed by this
+deployment and the findings are believed not reachable here. This is reasoning
+from the compose entrypoint, not proof: the binary stays in the filesystem, and
+unknown reachability is not evidence of safety.
+
+**Decision: blocked candidate.** Known fixable HIGH findings in the exact Squid
+artifact block adoption unless the owner approves an explicit, narrowly scoped
+exception. No exception has been approved. An exception must record the
+approving reviewer and date, the exact digest, platform and CVE list, the
+applicability analysis above, mitigations, residual risk, upstream tracking,
+and an expiry with exit criteria. Remediation belongs upstream, as a rebuilt
+`ubuntu/squid` with updated `pebble`. Do not patch or fork the image.
+
+Exit criteria:
+
+- An authenticated DHI scan of the Playwright digest shows no relevant fixable
+    HIGH or CRITICAL findings.
+- Either an upstream Squid rebuild without the `pebble` findings is adopted, or
+    the owner approves an exception.
+
+The same Squid finding applies to the `changedetection` and `karakeep`
+proxies. A decision for one covers the evidence for all three, but each
+exception must name its own scope.
+
 ## Browser Security and Residual Risk
 
 An AI agent that drives a browser is exposed to prompt injection. Instructions
 hidden in a web page can steer the agent, and browser tool results are
 untrusted content. The network controls below limit where a compromised or
 misled browser can connect. They do not stop the agent from being misled.
+Image maintenance and vulnerability status is tracked separately in the
+[Image Adoption Review 2026-12-06](#image-adoption-review-2026-12-06).
 
 Mitigations:
 
@@ -724,9 +827,11 @@ enabled, and the tool allowed by the agent tool policy. Check in order:
 - `browser.enabled` is not `true`. Check it with
     `sudo docker exec openclaw node dist/index.js config get browser`.
 - The agent tool profile excludes the browser tool. The `coding` profile does
-    not include it, so set `tools.alsoAllow` to `["browser"]` as in
-    [step 8](#8-optional-browser). For a per-agent setup the key is
-    `agents.entries.<id>.tools.alsoAllow`.
+    not include it, so add `browser` to the existing `tools.alsoAllow` list as
+    in [step 8](#8-optional-browser). Read the list first with
+    `sudo docker exec openclaw node dist/index.js config get tools.alsoAllow`,
+    because `config set` replaces the whole array and drops entries you omit.
+    For a per-agent setup the key is `agents.entries.<id>.tools.alsoAllow`.
 
 ### The CDP endpoint is blocked by the SSRF policy
 

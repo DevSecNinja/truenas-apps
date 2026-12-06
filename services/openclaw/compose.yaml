@@ -155,6 +155,7 @@ services:
   # (browser.profiles.<name>.cdpUrl in ./data/openclaw.json). OpenClaw does not
   # depend_on it: a browser fault (e.g. the fail-closed Chromium version guard)
   # must not take the gateway down; the tool simply reports the browser as unreachable.
+  # Blocked candidate until the README "Image Adoption Review" is cleared (both images).
   openclaw-chrome:
     image: dhi.io/playwright:1.63.0-debian13@sha256:67839cf946e4a8eacbb8cb059f8b3c284b4824752bac460110bca76b7f790681
     container_name: openclaw-chrome
