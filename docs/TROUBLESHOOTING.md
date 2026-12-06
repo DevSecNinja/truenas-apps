@@ -8,6 +8,32 @@ Check all compose stack health at once:
 sudo docker ps --format "table {{.Names}}\t{{.Status}}"
 ```
 
+## Deploying Multiple Apps
+
+`dccd-app dozzle drawio` force-deploys only those apps, in argument order.
+Comma-separated names (`dccd-app dozzle,drawio`) and mixed arguments also work.
+If an app fails, the helper reports its name, returns that failure status, and
+does not attempt later apps.
+
+Older helpers rely on scalar word splitting, which passes multiple names as
+one app in default Zsh. Updating the checked-out file does not replace functions
+already loaded in your shell. Once the checkout contains the fix, re-source the
+helper on TrueNAS before retrying:
+
+```sh
+source /mnt/vm-pool/apps/scripts/aliases.sh
+dccd-app dozzle drawio
+```
+
+On other servers, source `/opt/apps/scripts/aliases.sh` instead. To check what
+your current shell actually runs, use `type dccd-app` and `type dccd_app`.
+
+When DCCD pulls updates, the "New commits available" log line includes the
+short SHA and subject of up to five incoming commits, newest first, followed by
+`+N more` when needed. Control characters are stripped and each entry is capped
+at 200 characters. Commit bodies, notes, and signatures are not included.
+If Git cannot list the subjects, DCCD logs a warning and still attempts the pull.
+
 ## DNS
 
 ### Quick Diagnostic Commands

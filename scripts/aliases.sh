@@ -6,7 +6,8 @@
 #   Bash: echo 'source /opt/apps/scripts/aliases.sh' >> ~/.bashrc
 #.  Zsh:  echo 'source /opt/apps/scripts/aliases.sh' >> ~/.zshrc
 #
-# After that, dccd.sh keeps this file up-to-date automatically on every git pull.
+# dccd.sh updates this file on git pull. Re-source it or open a new shell to
+# load updated functions into an already-running shell.
 
 ########################################
 # Environment Detection
@@ -343,20 +344,43 @@ alias dccd-graceful='dccd_graceful'
 
 # Force-deploy one or more apps: dccd-app <app1> <app2> ... or dccd-app app1,app2,...
 # Example: dccd-app traefik   or   dccd-app dozzle drawio traefik   or   dccd-app dozzle,drawio,traefik
+# Apps deploy in argument order; stop on the first failure and return its status.
 dccd_app() {
-    if [ "$#" -eq 0 ]; then
-        echo "Usage: dccd-app <app1> [app2 ...] or dccd-app app1,app2,..."
+    if [ -z "${APPS_DIR:-}" ]; then
+        echo "ERROR: APPS_DIR is not set." >&2
         return 1
     fi
 
-    # Normalize: replace commas with spaces, then iterate over each app
-    local all_apps
-    all_apps=$(printf '%s\n' "$@" | tr ',' ' ')
-    for app in ${all_apps}; do
-        bash "${APPS_DIR}/scripts/dccd.sh" \
+    local -a apps=()
+    local arg rest app rc
+    for arg in "$@"; do
+        rest="${arg}"
+        while :; do
+            app="${rest%%,*}"
+            [ -z "${app}" ] || apps+=("${app}")
+            case "${rest}" in
+            *,*) rest="${rest#*,}" ;;
+            *) break ;;
+            esac
+        done
+    done
+
+    if [ "${#apps[@]}" -eq 0 ]; then
+        echo "Usage: dccd-app <app1> [app2 ...] or dccd-app app1,app2,..." >&2
+        return 1
+    fi
+
+    for app in "${apps[@]}"; do
+        if bash "${APPS_DIR}/scripts/dccd.sh" \
             -d "${APPS_DIR}" \
             -k "${APPS_DIR}/age.key" \
-            -x shared "${DCCD_MODE[@]}" -f -a "${app}"
+            -x shared "${DCCD_MODE[@]}" -f -a "${app}"; then
+            continue
+        else
+            rc=$?
+            echo "ERROR: dccd-app failed for '${app}' (exit ${rc})." >&2
+            return "${rc}"
+        fi
     done
 }
 alias dccd-app='dccd_app'

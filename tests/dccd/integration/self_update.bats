@@ -30,6 +30,7 @@ setup() {
     FORCE=0
     NO_PULL=0
     REMOTE_BRANCH="main"
+    export MOCK_GIT_LOG_STATUS=0
 }
 
 teardown() {
@@ -74,6 +75,11 @@ case "\${subcmd}" in
         fi
         ;;
     fetch)    exit 0 ;;
+    rev-list) echo "1" ;;
+    log)
+        printf '%s\n' 'abc1234 Fix sync'
+        exit "\${MOCK_GIT_LOG_STATUS:-0}"
+        ;;
     rev-parse)
         if printf '%s\n' "\${args[@]}" | grep -q 'origin/'; then
             echo "${remote_hash}"
@@ -106,17 +112,51 @@ MOCK
 }
 
 # ---------------------------------------------------------------------------
-# No-pull mode: git operations are skipped entirely
+# No-pull mode: git sync and summary operations are skipped
 # ---------------------------------------------------------------------------
 
-@test "self_update: no-pull mode skips all git operations" {
+@test "self_update: no-pull mode skips commit summaries and git sync" {
     NO_PULL=1
+    _create_smart_git_mock
 
     run update_compose_files "${BASE_DIR}"
 
     assert_success
     assert_output --partial "No-pull mode enabled"
-    assert_mock_not_called "git"
+    run grep -E '(^| )(log|rev-list|pull)( |$)' "${MOCK_LOG}/git.calls"
+    assert_failure
+}
+
+@test "self_update: up-to-date checkout never requests commit summaries or pulls" {
+    _create_smart_git_mock "aaaaaaa" "aaaaaaa"
+    run update_compose_files "${BASE_DIR}"
+    assert_success
+    assert_output --partial "Already up-to-date"
+    refute_output --partial " — commits:"
+    run grep -E '(^| )(log|rev-list|pull)( |$)' "${MOCK_LOG}/git.calls"
+    assert_failure
+}
+
+@test "self_update: incoming summary appears on the actual pulling line before pull" {
+    _create_smart_git_mock
+    run update_compose_files "${BASE_DIR}"
+    assert_success
+    assert_line --partial "New commits available on origin/main — pulling (local: aaaaaaa, remote: bbbbbbb) — commits: abc1234 Fix sync"
+    assert_mock_called_with git "pull --quiet origin main"
+    run awk '/ log / { summary = NR } / pull / { if (summary && summary < NR) found = 1 } END { exit !found }' "${MOCK_LOG}/git.calls"
+    assert_success
+}
+
+@test "self_update: failed summary warns nonfatally and retains hash-only pulling line" {
+    _create_smart_git_mock
+    export MOCK_GIT_LOG_STATUS=1
+    run update_compose_files "${BASE_DIR}"
+    assert_success
+    assert_line --partial "Unable to list incoming commit subjects; continuing with git pull"
+    assert_line --partial "New commits available on origin/main — pulling (local: aaaaaaa, remote: bbbbbbb)"
+    refute_output --partial " — commits:"
+    assert_output --partial "Pulled latest commits from origin/main"
+    assert_mock_called_with git "pull --quiet origin main"
 }
 
 # ---------------------------------------------------------------------------
