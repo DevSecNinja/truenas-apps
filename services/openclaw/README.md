@@ -77,15 +77,15 @@ pairing approval instead of the shared gateway token.
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                      | Purpose                                                                                                                                                                                                                                                      |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                              |
-| `OPENCLAW_GATEWAY_TOKEN`      | OpenClaw gateway shared secret (`openssl rand -base64 32`)                                                                                                                                                                                                   |
-| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                    |
-| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                               |
-| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                       |
-| `HOME_ASSISTANT_TOKEN`        | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw-readonly`, referenced from `openclaw.json`. Add it yourself with SOPS, never commit plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
-| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)  |
+| Variable                      | Purpose                                                                                                                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                                                      |
+| `OPENCLAW_GATEWAY_TOKEN`      | OpenClaw gateway shared secret (`openssl rand -base64 32`)                                                                                                                                                                                                                           |
+| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                                            |
+| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                                                       |
+| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                                               |
+| `HOME_ASSISTANT_TOKEN`        | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
+| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)                          |
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -480,14 +480,14 @@ flowchart LR
 
 ### Read-only layers
 
-| Layer                 | Setting                                                                                                                                                                           | Enforced by     |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| MCP server endpoint   | Use the main URL `/api/mcp` with **Expose all AI tools** off, the **Device control** set only, **Require an administrator account** off, and **Read-only** on                     | Home Assistant  |
-| Endpoint to avoid     | Do not use `/api/mcp/assist`, because it ignores Read-only. Never use the admin **Home Assistant** set                                                                            | Operator choice |
-| Identity              | Dedicated non-admin user `openclaw-readonly` with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role | Home Assistant  |
-| Entity allowlist      | The Assist **Expose** list. Do not expose locks, alarms, cameras, or presence entities                                                                                            | Home Assistant  |
-| MCP tool filter       | `toolFilter.include` limited to `homeassistant__GetLiveContext` and `llm__GetDateTime` (the names Home Assistant advertises)                                                      | OpenClaw        |
-| Per-agent tool policy | The `home-assistant` agent allows only those two tools. The `main` agent denies `homeassistant__*` and the tools that could read the token or call Home Assistant directly        | OpenClaw        |
+| Layer                 | Setting                                                                                                                                                                    | Enforced by     |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| MCP server endpoint   | Use the main URL `/api/mcp` with **Expose all AI tools** off, the **Device control** set only, **Require an administrator account** off, and **Read-only** on              | Home Assistant  |
+| Endpoint to avoid     | Do not use `/api/mcp/assist`, because it ignores Read-only. Never use the admin **Home Assistant** set                                                                     | Operator choice |
+| Identity              | Dedicated non-admin user `openclaw` with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role   | Home Assistant  |
+| Entity allowlist      | The Assist **Expose** list. Do not expose locks, alarms, cameras, or presence entities                                                                                     | Home Assistant  |
+| MCP tool filter       | `toolFilter.include` limited to `homeassistant__GetLiveContext` and `llm__GetDateTime` (the names Home Assistant advertises)                                               | OpenClaw        |
+| Per-agent tool policy | The `home-assistant` agent allows only those two tools. The `main` agent denies `homeassistant__*` and the tools that could read the token or call Home Assistant directly | OpenClaw        |
 
 ### Limits
 
@@ -581,28 +581,47 @@ Leakage of read data to the model provider remains possible.
 ### Setup steps (user)
 
 1. Verify the router or UniFi firewall blocks `svlnas` and its containers from VLAN50. Then run `dccd-app _bootstrap` so the external `openclaw-home-assistant` network exists before either consumer is deployed. Home Assistant 2026.12 is already deployed, which provides the MCP Read-only option.
-2. In the Home Assistant UI, create a non-admin user `openclaw-readonly` (local access only). Enable **Settings > Devices & services > Model Context Protocol**. On the main URL, set **Expose all AI tools** off, select the **Device control** set only, set **Read-only** on, and set **Require an administrator account** off (it defaults to on and gives the non-admin token HTTP 403).
+2. In the Home Assistant UI, enable **Settings > Devices & services > Model Context Protocol**. On the main URL, set **Expose all AI tools** off, select the **Device control** set only, set **Read-only** on, and set **Require an administrator account** off (it defaults to on and gives the non-admin token HTTP 403).
 3. Under **Settings > Voice assistants > Expose**, expose only the entities OpenClaw may read.
-4. Log in as `openclaw-readonly` and create a token under **Profile > Security > Long-lived access tokens**.
-5. Add `HOME_ASSISTANT_TOKEN` to `services/openclaw/secret.sops.env` with SOPS, following the [SOPS secrets skill](https://github.com/DevSecNinja/truenas-apps/blob/main/.github/skills/sops-secrets/SKILL.md). On Windows PowerShell, run this from the repository root. Replace the `op://` placeholders with your own reference locally and never write the real reference or any token value into the repository:
+4. On `svlnas`, from `/mnt/vm-pool/apps` as your normal user (not with `sudo`), run the [token bootstrap script](#token-bootstrap-script) and answer its prompts:
 
-    ```powershell
-    $envFile = Join-Path $env:TEMP 'sops-age.env'
-    Set-Content -Path $envFile -Value 'SOPS_AGE_KEY=op://<vault>/<item>/<field>'
-    $oldKeyCmd = $env:SOPS_AGE_KEY_CMD
-    try {
-        Remove-Item Env:SOPS_AGE_KEY_CMD -ErrorAction SilentlyContinue
-        $env:SOPS_EDITOR = 'code --wait'
-        op run --env-file=$envFile -- (mise which sops) edit --input-type dotenv --output-type dotenv services/openclaw/secret.sops.env
-    } finally {
-        Remove-Item $envFile -ErrorAction SilentlyContinue
-        Remove-Item Env:SOPS_EDITOR -ErrorAction SilentlyContinue
-        if ($oldKeyCmd) { $env:SOPS_AGE_KEY_CMD = $oldKeyCmd }
-    }
+    ```bash
+    bash scripts/openclaw-ha-token.sh
     ```
 
-6. Deploy with `dccd-app openclaw`, then run `dccd-all`. Restart Home Assistant and OpenClaw so both join the `openclaw-home-assistant` network created in step 1.
-7. Apply the configuration above and run the doctor and verification commands. Test by asking the `home-assistant` agent for a sensor state, and confirm no write tool is offered. Also run `sandbox explain --agent main` and confirm it cannot read the token or reach Home Assistant directly.
+    It creates the non-admin Home Assistant user `openclaw`, issues its long-lived token, and stores it as `HOME_ASSISTANT_TOKEN` in `services/openclaw/secret.sops.env`. If it cannot run, follow the [manual fallback](#manual-fallback).
+
+5. Deploy with `dccd-app openclaw`, then run `dccd-all`. Restart Home Assistant and OpenClaw so both join the `openclaw-home-assistant` network created in step 1.
+6. Apply the configuration above and run the doctor and verification commands. Test by asking the `home-assistant` agent for a sensor state, and confirm no write tool is offered. Also run `sandbox explain --agent main` and confirm it cannot read the token or reach Home Assistant directly.
+
+### Token bootstrap script
+
+`scripts/openclaw-ha-token.sh` replaces the manual user and token steps. It is idempotent and is also the rotation path.
+
+What it does:
+
+1. Checks that this host can decrypt and re-encrypt `services/openclaw/secret.sops.env` (the SOPS binary and age key that `dccd.sh` uses). It stops before contacting Home Assistant if it cannot.
+2. Prompts for the credentials of the Home Assistant **owner** account. Only the owner can set another user's password. The username is echoed, the password and any MFA code are not. Nothing is stored, exported or passed on a command line.
+3. Creates the non-admin user `openclaw` (local access only), or reuses and repairs an existing one. It refuses to touch an `openclaw` user that is an owner, an administrator or system-generated.
+4. Sets a random password for `openclaw` that is never displayed, logs in as that user, and issues a long-lived token named `openclaw-ha-readonly`.
+5. Writes the token to `HOME_ASSISTANT_TOKEN` with SOPS and verifies it reads back, then revokes the older tokens with that name.
+
+The Home Assistant steps run inside the `home-assistant` container over `127.0.0.1`, so the credentials and the token never leave the host and the Traefik forward-auth is not involved. The script prints no secret values.
+
+Notes:
+
+- **Rotation**: run it again. The new token is stored before the old ones are revoked. The running OpenClaw container keeps using the revoked token until you run `dccd-app openclaw`.
+- **Dirty checkout**: writing the encrypted file leaves `git status` dirty on `svlnas`, and the unattended `dccd.sh` run stops on uncommitted changes. Either commit the updated ciphertext from a workstation and run `git checkout -- services/openclaw/secret.sops.env` on `svlnas`, or run the script with `--output <file>` to leave the checkout untouched and copy the resulting ciphertext into a pull request yourself.
+- **Owner with MFA**: the script also prompts for an MFA code. Press Enter if the owner account has none.
+- **Key location**: set `SOPS_AGE_KEY_FILE` (default `<repo>/age.key`) or `SOPS_AGE_KEY_CMD` if the key lives elsewhere.
+
+### Manual fallback
+
+Use this only if the script cannot run, for example when the host cannot decrypt SOPS files.
+
+1. In the Home Assistant UI, create a non-admin user `openclaw` (local access only), log in as it, and create a token under **Profile > Security > Long-lived access tokens**.
+2. Add `HOME_ASSISTANT_TOKEN` to `services/openclaw/secret.sops.env` with SOPS from a workstation, following the [SOPS secrets skill](https://github.com/DevSecNinja/truenas-apps/blob/main/.github/skills/sops-secrets/SKILL.md). Never write the token into the repository in plaintext.
+3. Merge the change and continue with the deploy step above.
 
 ### Enabling writes later
 
