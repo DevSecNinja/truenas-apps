@@ -509,10 +509,10 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
     headers: { Authorization: "Bearer ${HOME_ASSISTANT_TOKEN}" },
     toolFilter: { include: ["homeassistant__GetLiveContext", "llm__GetDateTime"] },
   } } },
-  agents: { ownership: "explicit", entries: {
+  agents: { entries: {
     main: {
       default: true,
-      tools: { deny: ["homeassistant__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets"] },
+      tools: { deny: ["homeassistant__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] },
     },
     "home-assistant": {
       workspace: "~/.openclaw/workspace-ha",
@@ -538,7 +538,7 @@ sudo docker exec openclaw node dist/index.js agents add home-assistant --workspa
 sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"}]'
 ```
 
-Then set from the JSON5 above, with the same `config set --batch-json` form: `agents.ownership` (`explicit`), `agents.entries.main.default` (`true`), the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object. Read the current value with `config get bindings` first and merge, because setting `bindings` replaces the whole array. Verify the isolation:
+Then set from the JSON5 above, with the same `config set --batch-json` form: `agents.entries.main.default` (`true`, which keeps the `main` agent as the fallback route; do not set `agents.ownership`, because `explicit` is rejected together with a `default` marker), the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object. Read the current value with `config get bindings` first and merge, because setting `bindings` replaces the whole array. Verify the isolation:
 
 ```sh
 sudo docker exec openclaw node dist/index.js sandbox explain --agent main
@@ -552,6 +552,8 @@ Phase 2 adds the Home Assistant MCP server. Apply it only after the token has be
 sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["homeassistant__GetLiveContext","llm__GetDateTime"]}}}]'
 sudo docker exec openclaw node dist/index.js mcp doctor homeassistant --probe
 ```
+
+The `main` agent keeps `browser` but denies `terminal` explicitly: it is in `group:ui` rather than `group:runtime`, and terminals inherit the gateway environment, which holds `HOME_ASSISTANT_TOKEN`.
 
 Never reuse an `agentDir` between agents.
 
