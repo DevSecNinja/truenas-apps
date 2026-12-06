@@ -223,7 +223,7 @@ services:
   open-archiver-db:
     # The upstream Alpine entrypoint supports the SQL role-bootstrap hook;
     # DHI PostgreSQL does not process /docker-entrypoint-initdb.d.
-    image: docker.io/library/postgres:17.11-alpine3.24@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    image: docker.io/library/postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     container_name: open-archiver-db
     depends_on:
       open-archiver-init:
@@ -267,7 +267,7 @@ services:
   open-archiver-valkey:
     # DHI offers this version, but authenticated pulls were unavailable in the
     # validation environment. Keep the tested upstream Alpine runtime.
-    image: docker.io/valkey/valkey:9.1.2-alpine3.24@sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11
+    image: docker.io/valkey/valkey:9.2.0-alpine3.24@sha256:c8e2d17498838af5d91e12eb7c11220b3434a7b7131a333e3af52ad5e0b80882
     container_name: open-archiver-valkey
     depends_on:
       open-archiver-init:
@@ -317,7 +317,7 @@ services:
       start_period: 10s
 
   open-archiver-meilisearch:
-    image: docker.io/getmeili/meilisearch:v1.54.0@sha256:0bf32debcbfa8ba4e418679025f4935884972171513c92f0584689ff994a61df
+    image: docker.io/getmeili/meilisearch:v1.57.0@sha256:91bf09897482c17205c8faeca8daa8d57999fb9de20d862763cdfa92ba4ec790
     container_name: open-archiver-meilisearch
     depends_on:
       open-archiver-init:
@@ -359,7 +359,7 @@ services:
 
   open-archiver-tika:
     # Full is required for the explicitly selected Tesseract OCR support.
-    image: docker.io/apache/tika:3.3.3.0-full@sha256:6ef30abd65df4b6c478907904099d0245bdb0e0686f94fb9bc7493558442bb74
+    image: docker.io/apache/tika:3.3.3.1-full@sha256:36f6f322d5ecf2d0ac12fbdda0fe904625aff73b3363328b35d21bdf9b4c650c
     container_name: open-archiver-tika
     user: "35002:35002"
     env_file:
