@@ -91,6 +91,7 @@ services:
       home-assistant-frontend:
       outline-frontend:
       openclaw-frontend:
+        ipv4_address: 172.30.100.30
       sqlite-web-frontend:
       bitwarden-frontend:
     security_opt:

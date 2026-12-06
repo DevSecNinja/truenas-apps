@@ -21,18 +21,18 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 | URL                                     | Description                                                                                                                                       |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID + gateway token)                                                                |
+| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID; the forwarded email is the OpenClaw identity)                                  |
 | `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` WireGuard and corporate subnets and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
 
 Traefik forward-auth is the access gate on the main hostname. Its provider
 chooser lets you sign in with Entra ID or Pocket ID (see
 [Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md)). Pocket ID is a pilot, so Entra
-ID remains the established option. Signing in there does not change OpenClaw
-itself: the Control UI still uses the gateway token plus manual browser device
-pairing (`openclaw devices approve`). Trusted-proxy auth is deliberately not
-used, so OpenClaw does not trust the identity from forward-auth. The iOS app
-uses a single-use setup-code bootstrap token (10 minute expiry) plus device
-pairing approval instead of the shared gateway token.
+ID remains the established option. OpenClaw runs in
+[trusted-proxy auth](#trusted-proxy-authentication) mode: it trusts the
+`X-Forwarded-User` header that forward-auth sets (the `email` claim, which is
+the same for both providers) and no longer uses a shared gateway token. The
+iOS app uses a single-use setup-code bootstrap token (10 minute expiry) plus
+device pairing approval instead.
 
 <!-- dprint-ignore -->
 !!! warning "The mobile hostname skips Entra"
@@ -80,7 +80,6 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 | Variable                      | Purpose                                                                                                                                                                                                                                                     |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                             |
-| `OPENCLAW_GATEWAY_TOKEN`      | OpenClaw gateway shared secret (`openssl rand -base64 32`)                                                                                                                                                                                                  |
 | `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                   |
 | `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                              |
 | `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                      |
@@ -171,26 +170,57 @@ sudo docker exec -it openclaw node dist/index.js models auth login --provider gi
 Model availability depends on the Copilot plan and organisation policy. The
 commands in this section are upstream-derived and untested on this host.
 
-### 3. Control UI configuration
+### 3. Control UI configuration (trusted-proxy auth)
 
 The gateway runs with `--bind lan` behind Traefik, so it needs explicit allowed
-origins and the proxy IP.
+origins, the proxy IP and the trusted-proxy auth settings. Traefik has the
+fixed address `172.30.100.30` on `openclaw-frontend` (pinned in
+`services/traefik/compose.yaml` and `services/openclaw/compose.yaml`), which is
+the only trusted proxy.
 
-1. Find the Traefik IP on `openclaw-frontend`:
+<!-- dprint-ignore -->
+!!! warning "Existing deployments: one-time network migration"
+    The fixed subnet changes the IPAM of the existing `openclaw-frontend`
+    network, so Compose must recreate it. Compose only disconnects containers
+    from its own project, and Traefik is attached from the `traefik` project,
+    so a plain `dccd-app openclaw` cannot remove the network. Before applying
+    the trusted-proxy settings below, run on `svlnas`:
 
     ```sh
-    sudo docker network inspect openclaw-frontend
+    sudo docker network disconnect openclaw-frontend traefik
+    dccd-app openclaw
+    dccd-app traefik
+    sudo docker network inspect openclaw-frontend --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+    sudo docker inspect traefik --format '{{(index .NetworkSettings.Networks "openclaw-frontend").IPAddress}}'
     ```
 
-    Use the IPv4 address (without the prefix length) of the `traefik` container
-    in the `Containers` section.
-2. Apply the settings. Substitute `<DOMAINNAME>` with the real base domain and
-    `<Traefik IP on openclaw-frontend>` with the address from the previous step:
+    The last two commands must print `172.30.100.24/29` and `172.30.100.30`.
+    OpenClaw is unreachable through Traefik between the disconnect and the
+    Traefik redeploy. Other Traefik routes keep working. A fresh install does
+    not need this step.
+
+1. Apply the settings. Substitute `<DOMAINNAME>` with the real base domain,
+    `<EMAIL>` with your email exactly as the identity provider returns it (the
+    same value for Entra ID and Pocket ID) and `<email-lowercase>` with its
+    lowercase form (`allowUsers` is an exact, case-sensitive match, so both
+    spellings are listed):
 
     ```sh
-    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"gateway.mode","value":"local"},{"path":"gateway.controlUi.allowedOrigins","value":["https://openclaw.<DOMAINNAME>"]},{"path":"gateway.trustedProxies","value":["<Traefik IP on openclaw-frontend>"]}]'
+    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"gateway.mode","value":"local"},{"path":"gateway.controlUi.allowedOrigins","value":["https://openclaw.<DOMAINNAME>"]},{"path":"gateway.trustedProxies","value":["172.30.100.30"]},{"path":"gateway.auth.mode","value":"trusted-proxy"},{"path":"gateway.auth.trustedProxy.userHeader","value":"x-forwarded-user"},{"path":"gateway.auth.trustedProxy.requiredHeaders","value":["x-forwarded-proto","x-forwarded-host"]},{"path":"gateway.auth.trustedProxy.allowUsers","value":["<EMAIL>","<email-lowercase>"]}]'
     sudo docker restart openclaw
     ```
+
+    Leave `deviceAutoApprove` unset (off), so new browsers still need an
+    explicit `devices approve`.
+2. Confirm the effective config and the audit finding:
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config get gateway.auth
+    sudo docker exec openclaw node dist/index.js security audit
+    ```
+
+    The audit reports a CRITICAL `gateway.trusted_proxy_auth` reminder. That is
+    intentional: access control is now delegated to Traefik forward-auth.
 
 <!-- dprint-ignore -->
 !!! warning "Confirm the config paths on first run"
@@ -201,9 +231,9 @@ origins and the proxy IP.
 
 ### 4. Open the Control UI and pair the browser
 
-1. Open `https://openclaw.${DOMAINNAME}`, choose Entra ID or Pocket ID on the
-    forward-auth page, and paste the gateway token
-    (`OPENCLAW_GATEWAY_TOKEN`) in **Settings**.
+1. Open `https://openclaw.${DOMAINNAME}` and sign in on the forward-auth page
+    with Entra ID or Pocket ID. No gateway token is needed. OpenClaw reads your
+    identity from the forwarded header.
 2. Approve the pending browser device:
 
     ```sh
@@ -212,6 +242,72 @@ origins and the proxy IP.
     ```
 
 3. Complete the onboarding in the Control UI.
+4. Sign out of forward-auth, sign in with the other provider, and confirm
+    that the same identity is accepted.
+
+#### Trusted-proxy authentication
+
+- **Identity**: forward-auth sets `X-Forwarded-User` from the `email` claim
+    (`services/traefik-forward-auth/config/config.yaml`). Entra ID and
+    Pocket ID return the same email for the same person, so either provider
+    yields one OpenClaw user. Keep Pocket ID sign-ups closed and email changes
+    admin-only, because the email is the identity key.
+- **Access gate**: `allowUsers` is the authorisation list in OpenClaw. The
+    gates in front of it are the Pocket ID OIDC client group restriction and the
+    Entra enterprise-app assignment. No extra `?if=` condition is used on the
+    middleware: Entra ID has no group claim here (only app roles), so a
+    uniform `Group()` condition does not work for both providers.
+- **Spoofing**: `chain-auth` copies `X-Forwarded-User` only from the
+    forward-auth response, replacing any client value. The mobile router
+    (`chain-no-auth-mobile`) and the `openclaw-monitor` router strip the
+    identity headers (`middlewares-strip-identity-headers`), so a client on
+    those routes cannot become a proxy user. OpenClaw only accepts the header
+    from `172.30.100.30` (`gateway.trustedProxies`) and rejects loopback and
+    its own interface addresses.
+- **No shared token**: OpenClaw refuses to start in this mode while
+    `OPENCLAW_GATEWAY_TOKEN` or `gateway.auth.token` is set, so the variable was
+    removed from compose and `secret.sops.env`. A token cannot be used as a
+    fallback in this mode.
+- **Break-glass rollback** (for example forward-auth is down or the
+    identity header is rejected). Run on `svlnas`; this edits the config on the
+    host, so it works while the gateway rejects every request:
+
+    ```sh
+    sudo cp /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+    sudo docker exec openclaw node dist/index.js config set gateway.auth.mode token
+    ```
+
+    Then set a temporary token: add `OPENCLAW_GATEWAY_TOKEN` to
+    `secret.sops.env` (`scripts/generate-sops-secrets.sh`, see the
+    `sops-secrets` skill), expose it in the compose environment, and run
+    `dccd-app openclaw`. If `config set` fails because the gateway refuses the
+    CLI, restore the previous file from the `.bak` copy and set `"mode": "token"`
+    under `gateway.auth` in `openclaw.json` with an editor, then restart.
+- **Local CLI**: `docker exec` commands reach the gateway over loopback,
+    which trusted-proxy auth rejects. Upstream routes this through the local
+    device identity or `gateway.auth.password`. If a command such as
+    `devices list` fails with an auth error, set a password
+    (`OPENCLAW_GATEWAY_PASSWORD` in `secret.sops.env`) as the internal caller
+    credential. This is **unverified** on this host.
+- **HTTP headers**: Traefik owns the response security headers
+    (`middlewares-secure-headers`: HSTS, frame, nosniff, referrer, permissions
+    policy and CSP). The gateway has one configurable response header,
+    `gateway.http.securityHeaders.strictTransportSecurity`, and upstream says
+    to set HSTS at the proxy when the proxy terminates TLS, so it is left unset
+    here to avoid a second, different HSTS policy. The gateway's other
+    response headers (`X-Content-Type-Options`, `Referrer-Policy`,
+    `Permissions-Policy`, and for the Control UI a CSP and `X-Frame-Options`)
+    are fixed in code, not configurable. Identity and request headers are
+    covered by `userHeader`, `requiredHeaders` and the strip middleware above.
+
+<!-- dprint-ignore -->
+!!! warning "iOS app behaviour is unverified"
+    The iOS app uses `openclaw-mobile.${DOMAINNAME}`, where the identity header is
+    stripped, so it cannot authenticate as a proxy user. Upstream says
+    bootstrap and paired-device credentials use their own WebSocket paths, but
+    this has not been tested. Test on a real phone (a new pairing and an
+    already-paired device) before relying on the removed token, and keep the
+    rollback above at hand.
 
 ### 5. Optional: iOS app
 

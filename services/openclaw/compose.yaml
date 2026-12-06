@@ -57,8 +57,10 @@ services:
     environment:
       - HOME=/home/node
       - TERM=xterm-256color
-      - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
       - OPENCLAW_DISABLE_BONJOUR=${OPENCLAW_DISABLE_BONJOUR:-1}
+      # The gateway shared token is intentionally not set. The gateway auth mode is
+      # "trusted-proxy" (identity from Traefik forward-auth), and OpenClaw refuses to
+      # start if a shared token is also configured.
       # Passphrase for the encrypted local backup storage location (storage.locations.local-backups
       # in ./data/openclaw.json). Losing it makes the archives in ./backups unreadable.
       - OPENCLAW_STORAGE_PASSPHRASE=${OPENCLAW_STORAGE_PASSPHRASE}
@@ -142,7 +144,7 @@ services:
       ## Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.openclaw-monitor.rule=Host(`openclaw.${DOMAINNAME}`)"
       - "traefik.http.routers.openclaw-monitor.entrypoints=monitoring"
-      - "traefik.http.routers.openclaw-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.openclaw-monitor.middlewares=chain-no-auth@file,middlewares-strip-identity-headers@file"
       - "traefik.http.routers.openclaw-monitor.service=openclaw-svc"
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/healthz"
@@ -154,3 +156,10 @@ networks:
   openclaw-frontend:
     name: openclaw-frontend
     driver: bridge
+    ipam:
+      # Fixed subnet so Traefik's static address (.30) can be the only entry in
+      # gateway.trustedProxies. ip_range keeps dynamic allocation to .26-.27 so the
+      # static address cannot be handed to another container.
+      config:
+        - subnet: 172.30.100.24/29
+          ip_range: 172.30.100.24/30
