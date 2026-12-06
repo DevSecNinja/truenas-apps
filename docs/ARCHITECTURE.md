@@ -540,13 +540,15 @@ Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
 On full deployment, `_bootstrap` still creates `arr-egress`, `arr-stack-backend`,
-`dawarich-backend`, and `iot-backend` through `arr-egress-init`, which attaches
-to all four networks. Its egress validation still compares the ipify result
+`dawarich-backend`, `iot-backend`, and `openclaw-home-assistant` through
+`arr-egress-init`, which attaches to all five networks. Its egress validation
+still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
 `${EGRESS_SUBNET}`, `${EGRESS_GATEWAY}`, and the required DNS/internet
 connectivity. Despite its name, this init container also creates networks
-needed by active Dawarich and IoT services; it is not part of the retirement.
+needed by active Dawarich, IoT, and OpenClaw services; it is not part of the
+retirement.
 
 **Plex remains active** with its existing frontend network, authentication
 policy, monitoring, and read-only media mount. `_bootstrap`'s `content-init` still prepares the
@@ -594,6 +596,29 @@ does not cover Dawarich; see the [v4 compatibility constraint](BACKUP.md#v4-comp
 ### Exception: iot-backend
 
 The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication.
+
+### Exception: openclaw-home-assistant
+
+OpenClaw and Home Assistant share the external `openclaw-home-assistant` internal bridge so OpenClaw can read the svlnas Home Assistant over `http://home-assistant:8123/api/mcp` (Home Assistant's built-in Model Context Protocol Server). Access is read-only first. See [OpenClaw: Home Assistant Access](services/openclaw.md#home-assistant-access-read-only) for the layers that enforce it.
+
+| Property        | Value                                                                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner           | `_bootstrap`, attached to `arr-egress-init` so the network exists before its consumers (the same pattern as `iot-backend`)                                     |
+| Members         | `openclaw` and `home-assistant` only                                                                                                                           |
+| Type            | `internal: true` bridge, no internet route. Docker allocates the subnet, it is not pinned                                                                      |
+| Not joined      | `iot-backend`. Sharing it would expose Mosquitto, ESPHome, Frigate, and wmbusmeters to OpenClaw                                                                |
+| Production HA   | The compose files add no macvlan, host routes, `extra_hosts` or DNS entries for the production Home Assistant on VLAN50. A verified firewall block is required |
+| Traefik         | Not used. The Home Assistant router is `chain-no-auth-home-assistant`, and a hostname path would add a DNS and TLS hop and widen the exposure                  |
+| Trusted proxies | The existing `trusted_proxies` range in Home Assistant's `configuration.yaml` template already covers the Docker bridge, so no configuration change is needed  |
+
+<!-- dprint-ignore -->
+!!! warning "Router firewall block is a prerequisite"
+    OpenClaw keeps routed egress through its non-internal `openclaw-frontend`
+    bridge, so the internal `openclaw-home-assistant` network does not by
+    itself prevent requests to a VLAN50 address. This repository cannot
+    enforce the router or UniFi firewall. Verify there that the `svlnas` host
+    and its containers cannot reach VLAN50 before setting
+    `HOME_ASSISTANT_TOKEN`.
 
 ### Exception: immich-ingress
 

@@ -71,6 +71,9 @@ services:
       # substitution in ./data/openclaw.json under models.providers.azure-openai
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
       - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT:-}
+      # Long-lived token of a dedicated non-admin Home Assistant user, referenced from
+      # ./data/openclaw.json (mcp.servers.homeassistant.headers). Read-only access first.
+      - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
     deploy:
       update_config:
         order: start-first
@@ -81,6 +84,7 @@ services:
         window: 120s
     networks:
       - openclaw-frontend
+      - openclaw-home-assistant
     # 4 GiB: backup staging (SQLite snapshots plus the archive) lands on the /tmp tmpfs,
     # which counts against this limit; the state dir is about 1.6 GiB.
     mem_limit: ${MEM_LIMIT:-4096m}
@@ -154,3 +158,6 @@ networks:
   openclaw-frontend:
     name: openclaw-frontend
     driver: bridge
+  openclaw-home-assistant:
+    name: openclaw-home-assistant
+    external: true
