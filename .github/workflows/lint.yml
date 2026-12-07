@@ -31,6 +31,8 @@ jobs:
     with:
       # renovate: datasource=github-releases depName=jdx/mise
       mise-version: "2026.10.13"
+      # A failing linter fails the run, not only gitleaks.
+      lint-fail-on-error: true
       # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
       upload-gitleaks-history: false
       lint-config-drift: false
