@@ -21,14 +21,18 @@ services:
       - CHOWN # Required to chown ./data and ./backups to 3127:3127 (svc-app-openclaw)
       - DAC_OVERRIDE # OpenClaw creates ./data as 3127:3127 mode 0700; UID 0 needs this to traverse it on repeat deployments
     read_only: true
+    # Fails closed before the gateway starts when the mobile proxy header settings are
+    # missing or malformed (see mobile-proxy-check.sh).
     command:
       - "sh"
-      - "-c"
+      - "-ec"
       - |-
+        sh /mobile-proxy-check.sh
         chown -Rv 3127:3127 /data /backups
     volumes:
       - ./data:/data
       - ./backups:/backups
+      - ./mobile-proxy-check.sh:/mobile-proxy-check.sh:ro
 
   openclaw:
     image: ghcr.io/openclaw/openclaw:2026.12.2@sha256:f9b7242693175e4f78ebc2e2a8d531ab774b8e1ec8acdd0859c4c9b166ff90f4
@@ -139,10 +143,16 @@ services:
       - "traefik.http.services.openclaw-svc.loadbalancer.server.port=18789"
       ## Mobile app endpoint — bypasses Traefik forward-auth (the iOS app cannot complete the browser redirect;
       ## it authenticates with the setup-code bootstrap token and device pairing). Internal DNS only.
-      - "traefik.http.routers.openclaw-mobile-rtr.rule=Host(`openclaw-mobile.${DOMAINNAME}`)"
+      ## The iOS app sends per-gateway custom headers on the WebSocket upgrade and HTTP requests, so the
+      ## router only matches requests carrying the proxy header secret; others get a Traefik 404.
+      - >-
+        traefik.http.routers.openclaw-mobile-rtr.rule=Host(`openclaw-mobile.${DOMAINNAME}`) &&
+        Header(`${OPENCLAW_MOBILE_PROXY_HEADER:-X-OpenClaw-Proxy-Token}`, `${OPENCLAW_MOBILE_PROXY_TOKEN}`)
       - "traefik.http.routers.openclaw-mobile-rtr.entrypoints=https"
-      - "traefik.http.routers.openclaw-mobile-rtr.middlewares=chain-no-auth-mobile@file"
+      - "traefik.http.routers.openclaw-mobile-rtr.middlewares=chain-no-auth-mobile@file,openclaw-mobile-strip"
       - "traefik.http.routers.openclaw-mobile-rtr.service=openclaw-svc"
+      ## Removes the proxy header before the request reaches OpenClaw (an empty value deletes it).
+      - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.${OPENCLAW_MOBILE_PROXY_HEADER:-X-OpenClaw-Proxy-Token}="
       ## Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.openclaw-monitor.rule=Host(`openclaw.${DOMAINNAME}`)"
       - "traefik.http.routers.openclaw-monitor.entrypoints=monitoring"
