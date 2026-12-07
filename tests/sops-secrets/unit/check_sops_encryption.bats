@@ -20,7 +20,10 @@ setup() {
 		'FIRST=ENC[AES256_GCM,data:bW9jaw==,iv:bW9jaw==,tag:bW9jaw==,type:str]' \
 		'OPTIONAL=' \
 		'' \
+		'#' \
+		'sops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\\nbW9jaw==\\n-----END AGE ENCRYPTED FILE-----\\n' \
 		'sops_age__list_0__map_recipient=age1example' \
+		'sops_lastmodified=2026-01-01T00:00:00Z' \
 		'sops_mac=ENC[AES256_GCM,data:bW9jaw==,iv:bW9jaw==,tag:bW9jaw==,type:str]' \
 		'sops_version=3.13.3' >"${MARKED}"
 	cp -- "${MARKED}" "${SPACED}"
@@ -107,4 +110,24 @@ teardown() {
 	run bash "${CHECK_SCRIPT}" "${broken}"
 	assert_failure 1
 	assert_output "ERROR: ${broken} is not SOPS-encrypted"
+}
+
+@test "check_sops_encryption: plaintext comments fail without printing their text" {
+	local leaked="${TEST_ROOT}/comment.env" line
+	for line in '# API_TOKEN=synthetic-plaintext-must-not-appear' '#synthetic-plaintext-must-not-appear'; do
+		write_with_line "${leaked}" "${line}"
+		run bash "${CHECK_SCRIPT}" "${leaked}"
+		assert_failure 1
+		assert_output "ERROR: ${leaked} line 1 has an unencrypted comment"
+		refute_output --partial 'synthetic-plaintext-must-not-appear'
+	done
+}
+
+@test "check_sops_encryption: unrecognized sops_ keys must hold encrypted values" {
+	local leaked="${TEST_ROOT}/meta.env"
+	write_with_line "${leaked}" 'sops_backup_password=synthetic-plaintext-must-not-appear'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
+	assert_failure 1
+	assert_output "ERROR: ${leaked} line 1 (sops_backup_password) has an unencrypted value"
+	refute_output --partial 'synthetic-plaintext-must-not-appear'
 }

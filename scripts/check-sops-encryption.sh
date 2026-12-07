@@ -10,6 +10,9 @@ fi
 
 enc_re='^ENC\[AES256_GCM,.*\]$'
 key_re='^[A-Za-z_][A-Za-z0-9_.]*$'
+# Only SOPS's own metadata keys may hold plaintext values.
+meta_re='^sops_(version|mac|lastmodified|unencrypted_suffix|encrypted_suffix|unencrypted_regex|encrypted_regex|unencrypted_comment_regex|encrypted_comment_regex|mac_only_encrypted|shamir_threshold)$'
+key_meta_re='^sops_(age|pgp|kms|gcp_kms|azure_kv|hc_vault|hcvault_transit)__list_[0-9]+__map_[a-z_]+$'
 
 for file in "$@"; do
     if [[ ! -f "${file}" ]] ||
@@ -22,8 +25,15 @@ for file in "$@"; do
     while IFS= read -r line || [[ -n "${line}" ]]; do
         line_number=$((line_number + 1))
         line="${line%$'\r'}"
-        if [[ -z "${line}" || "${line}" == \#* ]]; then
+        if [[ -z "${line}" ]]; then
             continue
+        fi
+        if [[ "${line}" == \#* ]]; then
+            if [[ "${line}" =~ ^#[[:space:]]*$ || "${line:1}" =~ ${enc_re} ]]; then
+                continue
+            fi
+            printf 'ERROR: %s line %d has an unencrypted comment\n' "${file}" "${line_number}" >&2
+            exit 1
         fi
         key="${line%%=*}"
         value="${line#*=}"
@@ -31,7 +41,10 @@ for file in "$@"; do
             printf 'ERROR: %s line %d is not a dotenv assignment\n' "${file}" "${line_number}" >&2
             exit 1
         fi
-        if [[ "${key}" == sops_* || -z "${value}" || "${value}" =~ ${enc_re} ]]; then
+        if [[ "${key}" =~ ${meta_re} || "${key}" =~ ${key_meta_re} ]]; then
+            continue
+        fi
+        if [[ -z "${value}" || "${value}" =~ ${enc_re} ]]; then
             continue
         fi
         printf 'ERROR: %s line %d (%s) has an unencrypted value\n' "${file}" "${line_number}" "${key}" >&2
