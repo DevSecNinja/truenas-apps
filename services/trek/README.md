@@ -22,9 +22,9 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 ## Compose Files
 
-- [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/trek/compose.yaml): candidate init, app, and backup.
-- [config/backup.sh](https://github.com/DevSecNinja/truenas-apps/blob/main/services/trek/config/backup.sh): fail-closed backup verifier.
-- [compose.trek.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik/compose.trek.yaml): inert Traefik fragment, not an active include.
+- `services/trek/compose.yaml`: candidate init, app, and backup.
+- `services/trek/config/backup.sh`: fail-closed backup verifier.
+- `services/traefik/compose.trek.yaml`: inert Traefik fragment, not an active include.
 
 ## Access
 
