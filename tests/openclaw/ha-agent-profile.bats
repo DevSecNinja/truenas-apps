@@ -1,0 +1,214 @@
+#!/usr/bin/env bats
+# Tests for scripts/openclaw-ha-agent-profile.sh with a stubbed `docker`. No real
+# Docker, OpenClaw or `op` CLI is used. The stub only models `config get` and
+# `config set` closely enough to check the call order, the batch that is sent,
+# the guard and the recovery paths; the real OpenClaw behavior needs a live
+# gateway (see services/openclaw/README.md).
+
+setup() {
+  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+  if [ ! -f "${REPO_ROOT}/tests/libs/bats-support/load.bash" ]; then
+    bash "${REPO_ROOT}/tests/setup_libs.sh"
+  fi
+  load "${REPO_ROOT}/tests/libs/bats-support/load"
+  load "${REPO_ROOT}/tests/libs/bats-assert/load"
+
+  SCRIPT="${REPO_ROOT}/scripts/openclaw-ha-agent-profile.sh"
+  WORK="$(mktemp -d "${BATS_TMPDIR}/ha-profile.XXXXXX")"
+  DATA="${WORK}/data"
+  WS="${DATA}/workspace-ha"
+  MOCK_LOG="${WORK}/log"
+  mkdir -p "${WS}" "${MOCK_LOG}" "${WORK}/bin"
+  printf '{ original: true }\n' >"${DATA}/openclaw.json"
+  printf '# Existing operating instructions\n\nKeep this line.\n' >"${WS}/AGENTS.md"
+  printf '# Existing identity\n- Name: Old\n' >"${WS}/IDENTITY.md"
+  cp "${WS}/IDENTITY.md" "${WORK}/IDENTITY.original"
+
+  export PATH="${WORK}/bin:${PATH}"
+  export MOCK_LOG MOCK_DATA="${DATA}"
+  export OPENCLAW_PROFILE_SUDO=""
+  export OPENCLAW_PROFILE_BASE_DIR="${WORK}"
+  export OPENCLAW_PROFILE_DATA_DIR="${DATA}"
+  OPENCLAW_PROFILE_UID="$(id -u)"
+  OPENCLAW_PROFILE_GID="$(id -g)"
+  export OPENCLAW_PROFILE_UID OPENCLAW_PROFILE_GID
+  export OPENCLAW_PROFILE_HEALTH_INTERVAL=0
+  export OPENCLAW_PROFILE_HEALTH_ATTEMPTS=2
+
+  cat >"${WORK}/bin/docker" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${MOCK_LOG}/docker.calls"
+case "$1" in
+    info) exit 0 ;;
+    inspect)
+        case "$*" in
+            *Config.Image*) echo "ghcr.io/openclaw/openclaw:test" ;;
+            *) echo "${MOCK_HEALTH:-healthy}" ;;
+        esac
+        exit 0
+        ;;
+    stop | start) exit 0 ;;
+    run) ;;
+    *) exit 1 ;;
+esac
+args=("$@")
+for i in "${!args[@]}"; do
+    [ "${args[$i]}" = "dist/index.js" ] && sub=("${args[@]:$((i + 1))}")
+done
+if [ "${sub[0]} ${sub[1]}" = "config set" ]; then
+    printf '%s\n' "${sub[3]}" >"${MOCK_LOG}/batch"
+    touch "${MOCK_LOG}/set.done"
+    printf 'changed\n' >>"${MOCK_DATA}/openclaw.json"
+    exit "${MOCK_SET_RC:-0}"
+fi
+if [ "${sub[0]} ${sub[1]}" = "config get" ]; then
+    if [ -f "${MOCK_LOG}/set.done" ] && [ -n "${MOCK_TOOLS_CHANGE:-}" ] && [ "${sub[2]}" = "agents.entries.home-assistant.tools" ]; then
+        echo '{"allow":["changed"]}'
+    else
+        printf '{"value":"%s"}\n' "${sub[2]}"
+    fi
+    exit 0
+fi
+exit 1
+MOCK
+  chmod +x "${WORK}/bin/docker"
+}
+
+teardown() {
+  rm -rf "${WORK}"
+}
+
+@test "apply installs the avatar and managed blocks and keeps existing content" {
+  run bash "${SCRIPT}" apply
+  assert_success
+  [ -f "${WS}/avatars/home-assistant.png" ]
+  cmp "${WS}/avatars/home-assistant.png" "${REPO_ROOT}/services/openclaw/ha-agent/home-assistant-logomark.png"
+  run grep -c 'Keep this line.' "${WS}/AGENTS.md"
+  assert_output "1"
+  run grep -c 'truenas-apps:ha-profile:start' "${WS}/AGENTS.md"
+  assert_output "1"
+  run grep -c 'truenas-apps:ha-profile:start' "${WS}/SOUL.md"
+  assert_output "1"
+  run cmp "${WS}/IDENTITY.md" "${WORK}/IDENTITY.original"
+  assert_success
+}
+
+@test "apply sends only identity, description and recommendedPrompts" {
+  run bash "${SCRIPT}" apply
+  assert_success
+  run python3 -c '
+import json, sys
+batch = json.load(open(sys.argv[1]))
+paths = [item["path"] for item in batch]
+assert paths == [
+    "agents.entries.home-assistant.identity",
+    "agents.entries.home-assistant.description",
+    "agents.entries.home-assistant.recommendedPrompts",
+], paths
+values = {item["path"]: item["value"] for item in batch}
+identity = values["agents.entries.home-assistant.identity"]
+assert identity["name"] == "Home Assistant"
+assert identity["emoji"] == "\U0001F3E0"
+assert identity["avatar"] == "avatars/home-assistant.png"
+assert values["agents.entries.home-assistant.description"] == "Read-only home insights"
+prompts = values["agents.entries.home-assistant.recommendedPrompts"]
+assert 0 < len(prompts) <= 3 and all(0 < len(p) <= 128 for p in prompts), prompts
+' "${MOCK_LOG}/batch"
+  assert_success
+}
+
+@test "apply stops the gateway before the config write and starts it afterwards" {
+  run bash "${SCRIPT}" apply
+  assert_success
+  run grep -nE '^(stop|start) |config set' "${MOCK_LOG}/docker.calls"
+  assert_line --index 0 --partial "stop openclaw"
+  assert_line --index 1 --partial "config set"
+  assert_line --index 2 --partial "start openclaw"
+  run grep -c -- '--network none' "${MOCK_LOG}/docker.calls"
+  [ "${output}" -gt 0 ]
+}
+
+@test "a second apply gives the same files" {
+  run bash "${SCRIPT}" apply
+  assert_success
+  cp "${WS}/AGENTS.md" "${WORK}/agents.first"
+  cp "${WS}/SOUL.md" "${WORK}/soul.first"
+  run bash "${SCRIPT}" apply
+  assert_success
+  cmp "${WS}/AGENTS.md" "${WORK}/agents.first"
+  cmp "${WS}/SOUL.md" "${WORK}/soul.first"
+}
+
+@test "an unbalanced marker stops before the gateway is touched" {
+  printf '# Notes\n<!-- truenas-apps:ha-profile:start -->\nhalf a block\n' >"${WS}/AGENTS.md"
+  run bash "${SCRIPT}" apply
+  assert_failure
+  assert_output --partial "unbalanced"
+  run grep -c '^stop ' "${MOCK_LOG}/docker.calls"
+  assert_output "0"
+}
+
+@test "a modified avatar is refused" {
+  mkdir -p "${WORK}/assets"
+  cp "${REPO_ROOT}"/services/openclaw/ha-agent/* "${WORK}/assets/"
+  printf 'x' >>"${WORK}/assets/home-assistant-logomark.png"
+  OPENCLAW_PROFILE_ASSET_DIR="${WORK}/assets" run bash "${SCRIPT}" apply
+  assert_failure
+  assert_output --partial "checksum"
+}
+
+@test "a failed config write restores openclaw.json and starts the gateway" {
+  MOCK_SET_RC=1 run bash "${SCRIPT}" apply
+  assert_failure
+  run cat "${DATA}/openclaw.json"
+  assert_output "{ original: true }"
+  run grep -c '^start ' "${MOCK_LOG}/docker.calls"
+  assert_output "1"
+}
+
+@test "the guard fails and restores when a protected setting changes" {
+  MOCK_TOOLS_CHANGE=1 run bash "${SCRIPT}" apply
+  assert_failure
+  run cat "${DATA}/openclaw.json"
+  assert_output "{ original: true }"
+}
+
+@test "--no-guard only reports a protected setting change" {
+  MOCK_TOOLS_CHANGE=1 run bash "${SCRIPT}" --no-guard apply
+  assert_success
+  assert_output --partial "differs"
+}
+
+@test "an unhealthy gateway is reported as a failure" {
+  MOCK_HEALTH=starting run bash "${SCRIPT}" apply
+  assert_failure
+  assert_output --partial "did not become healthy"
+}
+
+@test "rollback restores the files and removes what the apply created" {
+  run bash "${SCRIPT}" apply
+  assert_success
+  run bash "${SCRIPT}" rollback
+  assert_success
+  run cat "${DATA}/openclaw.json"
+  assert_output "{ original: true }"
+  run grep -c 'ha-profile' "${WS}/AGENTS.md"
+  assert_output "0"
+  [ ! -e "${WS}/SOUL.md" ]
+  [ ! -e "${WS}/avatars/home-assistant.png" ]
+  run cmp "${WS}/IDENTITY.md" "${WORK}/IDENTITY.original"
+  assert_success
+}
+
+@test "rollback refuses a directory outside the backup naming scheme" {
+  mkdir -p "${DATA}/elsewhere"
+  : >"${DATA}/elsewhere/openclaw.json"
+  run bash "${SCRIPT}" rollback "${DATA}/elsewhere"
+  assert_failure
+  assert_output --partial "must be a"
+}
+
+@test "the profile text grants nothing and names no secret" {
+  run grep -rIiE 'token|password|sops|op://' "${REPO_ROOT}/services/openclaw/ha-agent"
+  assert_failure
+}
