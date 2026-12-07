@@ -25,6 +25,11 @@ http:
         middlewares:
           - "middlewares-rate-limit-loose"
           - "middlewares-immich-secure-headers"
+    chain-no-auth-home-assistant:
+      chain:
+        middlewares:
+          - "middlewares-rate-limit-loose"
+          - "middlewares-secure-headers"
     chain-auth-immich:
       chain:
         middlewares:

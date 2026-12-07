@@ -540,13 +540,15 @@ Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
 On full deployment, `_bootstrap` still creates `arr-egress`, `arr-stack-backend`,
-`dawarich-backend`, and `iot-backend` through `arr-egress-init`, which attaches
-to all four networks. Its egress validation still compares the ipify result
+`dawarich-backend`, `iot-backend`, and `openclaw-home-assistant` through
+`arr-egress-init`, which attaches to all five networks. Its egress validation
+still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
 `${EGRESS_SUBNET}`, `${EGRESS_GATEWAY}`, and the required DNS/internet
 connectivity. Despite its name, this init container also creates networks
-needed by active Dawarich and IoT services; it is not part of the retirement.
+needed by active Dawarich, IoT, and OpenClaw services; it is not part of the
+retirement.
 
 **Plex remains active** with its existing frontend network, authentication
 policy, monitoring, and read-only media mount. `_bootstrap`'s `content-init` still prepares the
@@ -594,6 +596,33 @@ does not cover Dawarich; see the [v4 compatibility constraint](BACKUP.md#v4-comp
 ### Exception: iot-backend
 
 The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication.
+
+### Exception: openclaw-home-assistant
+
+OpenClaw and Home Assistant share the external `openclaw-home-assistant` internal bridge so OpenClaw can read the svlnas Home Assistant over `http://home-assistant:8123/api/mcp` (Home Assistant's built-in Model Context Protocol Server). Access is read-only first. See [OpenClaw: Home Assistant Access](services/openclaw.md#home-assistant-access-read-only) for the layers that enforce it.
+
+| Property        | Value                                                                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner           | `_bootstrap`, attached to `arr-egress-init` so the network exists before its consumers (the same pattern as `iot-backend`)                                     |
+| Members         | `openclaw` and `home-assistant` only                                                                                                                           |
+| Type            | `internal: true` bridge, no internet route. Docker allocates the subnet, it is not pinned                                                                      |
+| Not joined      | `iot-backend`. Sharing it would expose Mosquitto, ESPHome, Frigate, and wmbusmeters to OpenClaw                                                                |
+| Production HA   | The compose files add no macvlan, host routes, `extra_hosts` or DNS entries for the production Home Assistant on VLAN50. A verified firewall block is required |
+| Traefik         | Not used. The Home Assistant router is `chain-no-auth-home-assistant`, and a hostname path would add a DNS and TLS hop and widen the exposure                  |
+| Trusted proxies | The existing `trusted_proxies` range in Home Assistant's `configuration.yaml` template already covers the Docker bridge, so no configuration change is needed  |
+
+<!-- dprint-ignore -->
+!!! warning "Router firewall block is a prerequisite"
+    OpenClaw keeps routed egress through its non-internal `openclaw-frontend`
+    bridge, so the internal `openclaw-home-assistant` network does not by
+    itself prevent requests to a VLAN50 address. This repository cannot
+    enforce the router or UniFi firewall. Verify there that the `svlnas` host
+    and its containers cannot reach VLAN50 before setting
+    `HOME_ASSISTANT_TOKEN`.
+
+### Exception: immich-ingress
+
+Immich's Traefik-facing network is named `immich-ingress` instead of `immich-frontend`, and it is `internal: true`. Traefik declares it as an external network and `immich-server` sets `traefik.docker.network=immich-ingress`. The name deviates from the `<app>-frontend` convention because Docker cannot change an existing network to internal in place while Traefik, another Compose project, is attached; Compose would try to remove and recreate the network and fail. See the [Immich network and egress model](#immich-network-and-egress-model).
 
 ### Browser Egress Policy (Public Websites Only)
 
@@ -688,6 +717,11 @@ Basic HTTP paths or optional AI calls.
 Chrome depends on a healthy proxy, and both applications depend on healthy
 Chrome. The denial probe tests one policy path, not every destination rule
 or browser workflow.
+
+Immich reuses the same Squid image, runtime hardening, destination deny rules,
+and health check for two non-browser proxies, but with a fixed host allowlist
+instead of a public-website policy. See the
+[Immich network and egress model](#immich-network-and-egress-model).
 
 Both browser and proxy declare `config.watch=../shared/config/browser` and
 `config.sha256=${CONFIG_HASH:-}`. The
@@ -809,6 +843,71 @@ apply to this stack; arbitrary per-watch proxy overrides are not covered.
 
 Operational setup and file-state backup limitations are documented in the
 [changedetection.io service guide](services/changedetection.md).
+
+### Immich Network and Egress Model
+
+As defense in depth, `immich-server` and `immich-machine-learning` join only
+internal networks. Each reaches the internet solely through its own Squid
+sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host
+allowlist and denies private and special-use destinations. The proxies are
+per-service and deliberately not shared, so each allowlist stays minimal.
+The database, Redis, exporter, and backup containers remain on
+`immich-backend` only.
+
+| Network                  | Members and access                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `immich-backend`         | Server, ML, Redis, Postgres, exporter, backup, and Alloy; internal app, cache, ML, metrics traffic |
+| `immich-ingress`         | Server and Traefik; internal HTTPS routing, see [naming exception](#exception-immich-ingress)      |
+| `immich-ml-egress`       | `immich-ml-proxy` only; outbound connections to allowlisted model hosts                            |
+| `immich-ml-outbound`     | ML and `immich-ml-proxy`; internal HTTP proxy traffic                                              |
+| `immich-server-egress`   | `immich-server-proxy` only; outbound connections to allowlisted Entra ID hosts                     |
+| `immich-server-outbound` | Server and `immich-server-proxy`; internal HTTP proxy traffic                                      |
+
+| Proxy                 | Allowlist                                          | Purpose                                                     |
+| --------------------- | -------------------------------------------------- | ----------------------------------------------------------- |
+| `immich-ml-proxy`     | `huggingface.co`, `.hf.co`, `.modelscope.cn`       | CLIP and facial recognition models; RapidOCR models         |
+| `immich-server-proxy` | `login.microsoftonline.com`, `graph.microsoft.com` | Entra ID OIDC discovery, token exchange, JWKS, and userinfo |
+
+```mermaid
+flowchart LR
+    Traefik -->|immich-ingress| Server[immich-server]
+    Server -->|immich-server-outbound| SP[immich-server-proxy]
+    SP --> Entra[Microsoft Entra ID]
+    Server -->|immich-backend| ML[immich-machine-learning]
+    ML -->|immich-ml-outbound| MP[immich-ml-proxy]
+    MP --> Models[Hugging Face and ModelScope]
+```
+
+`immich-server` sets `NODE_USE_ENV_PROXY=1` alongside `HTTP_PROXY` and
+`HTTPS_PROXY`, because Node 24's built-in `fetch` ignores the proxy variables
+without it. `NO_PROXY` includes `immich-machine-learning`, so server-to-ML
+traffic stays direct over `immich-backend`. Each client depends on its proxy
+being healthy; Entra ID OAuth login therefore depends on `immich-server-proxy`.
+The Immich version check is disabled and Renovate tracks releases. SMTP
+notifications are disabled, reverse geocoding uses data bundled in the image,
+and the browser loads map tiles directly.
+
+Both proxies run as `65534:65534` with a read-only root, `/tmp` tmpfs,
+`cap_drop: ALL`, `no-new-privileges`, 100 PIDs, and
+`${PROXY_MEM_LIMIT:-256m}`, and use the same `403` readiness probe as the
+browser proxies. Access logging and caching are disabled. Configs live in
+`services/immich/config/squid/`, so the
+[config hash](#config-change-container-recreation) recreates the proxies on
+change.
+
+Runtime tests in Podman with internal client networks confirmed:
+
+- `huggingface_hub` snapshot downloads and RapidOCR model downloads succeed
+    through `immich-ml-proxy`; non-allowlisted hosts are denied and direct
+    egress without the proxy fails
+- Node `fetch` with `NODE_USE_ENV_PROXY` reaches Entra OIDC discovery and the
+    Graph userinfo endpoint through `immich-server-proxy`; non-allowlisted
+    hosts are denied, and without the variable `fetch` fails
+- `NO_PROXY` keeps `immich-machine-learning` traffic direct
+
+`tests/immich/egress-policy.bats` checks these invariants statically in CI.
+Operator procedures (adding a host, troubleshooting, and the `immich-ingress`
+migration) are in the [Immich service documentation](services/immich.md#egress-controls).
 
 ### Karakeep Network and Access Model
 

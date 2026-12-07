@@ -81,7 +81,7 @@ services:
       pocket-id-frontend:
       metube-frontend:
       memos-frontend:
-      immich-frontend:
+      immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
       tubesync-frontend:
@@ -253,8 +253,11 @@ networks:
   memos-frontend:
     name: memos-frontend
     external: true
-  immich-frontend:
-    name: immich-frontend
+  # Internal network (no internet route); Immich deviates from the
+  # <app>-frontend naming because Docker cannot flip an existing network to
+  # internal in place while Traefik is attached.
+  immich-ingress:
+    name: immich-ingress
     external: true
   karakeep-frontend:
     name: karakeep-frontend
