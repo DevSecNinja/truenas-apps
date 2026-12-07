@@ -103,7 +103,7 @@ services:
         max_attempts: 3
         window: 120s
     networks:
-      - karakeep-frontend
+      - karakeep-ingress
       - karakeep-backend
       - karakeep-browser
     mem_limit: ${MEM_LIMIT:-1024m}
@@ -137,7 +137,7 @@ services:
       - homepage.description=Bookmark Manager
       # Traefik
       - "traefik.enable=true"
-      - "traefik.docker.network=karakeep-frontend"
+      - "traefik.docker.network=karakeep-ingress"
       ## HTTP Routers
       - "traefik.http.routers.karakeep-rtr.rule=Host(`karakeep.${DOMAINNAME}`)"
       - "traefik.http.routers.karakeep-rtr.entrypoints=https"
@@ -447,8 +447,11 @@ services:
       start_period: 15s
 
 networks:
-  karakeep-frontend:
-    name: karakeep-frontend
+  # Internal Traefik-facing network. It replaces the former non-internal
+  # karakeep-frontend because Docker cannot change an existing network to
+  # internal in place while Traefik, another Compose project, is attached.
+  karakeep-ingress:
+    name: karakeep-ingress
     driver: bridge
     internal: true # All app egress goes through karakeep-browser-proxy
   karakeep-backend:

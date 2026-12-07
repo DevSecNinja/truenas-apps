@@ -451,7 +451,8 @@ do not add direct fallbacks, bypass rules, or Chrome egress networks.
 Non-browser app traffic uses the same proxies as described in
 [Application Fetch Egress](ARCHITECTURE.md#browser-egress-policy-public-websites-only);
 the shared `squid.conf` also defines a port `3129` listener that admits only
-`api.openai.com`, used by Karakeep for optional AI calls.
+`api.openai.com`, matched by hostname only (no reverse DNS), so literal IP
+destinations never match, used by Karakeep for optional AI calls.
 
 The DHI browser mounts `services/shared/config/browser/launch.mjs`
 read-only. The minimum `153.0.8010.52` is mandatory: neither browser definition

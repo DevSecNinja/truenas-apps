@@ -176,8 +176,8 @@ check_source_browser_policy() {
           (.environment.CRAWLER_NO_PROXY == null) and
           (.environment.OPENAI_PROXY_URL == "http://karakeep-browser-proxy:3129") and
           (.networks | networks | index("karakeep-browser") != null))) and
-        (.services."karakeep-workers".networks | networks | index("karakeep-frontend") == null) and
-        (.networks."karakeep-frontend".internal == true)
+        (.services."karakeep-workers".networks | networks | index("karakeep-ingress") == null) and
+        (.networks."karakeep-ingress".internal == true)
       end) and
       ($browser.environment.BROWSER_ALLOW_UNPATCHED_VERSION == null) and
       ($browser.image | test("^dhi\\.io/playwright:[^@]+(@sha256:[a-f0-9]{64})?$")) and

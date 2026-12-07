@@ -624,6 +624,8 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
 
 Immich's Traefik-facing network is named `immich-ingress` instead of `immich-frontend`, and it is `internal: true`. Traefik declares it as an external network and `immich-server` sets `traefik.docker.network=immich-ingress`. The name deviates from the `<app>-frontend` convention because Docker cannot change an existing network to internal in place while Traefik, another Compose project, is attached; Compose would try to remove and recreate the network and fail. See the [Immich network and egress model](#immich-network-and-egress-model).
 
+Karakeep follows the same precedent: its Traefik-facing network is the internal `karakeep-ingress` instead of `karakeep-frontend`, for the same reason. See the [Karakeep network and access model](#karakeep-network-and-access-model).
+
 ### Browser Egress Policy (Public Websites Only)
 
 **Current decision: browser execution enabled with the version floor enforced.** Both
@@ -757,7 +759,9 @@ along with other container output.
 
 The shared `squid.conf` defines both listeners, so the port `3129` listener
 also exists, unused, on the changedetection.io proxy. The AI listener is used
-only when `KARAKEEP_OPENAI_API_KEY` is set.
+only when `KARAKEEP_OPENAI_API_KEY` is set. It matches the destination by
+hostname only (`dstdomain -n`, no reverse DNS lookup), so literal IP
+destinations never match on the `3129` listener.
 
 <!-- dprint-ignore -->
 !!! note "AI provider limitation"
@@ -844,7 +848,7 @@ Compose; no profile activation is required.
 | -------------------------------- | ---------------------------------------------------------------------------------------- |
 | `changedetection-browser`        | App, dedicated Chrome, and browser proxy; internal, IPv4-only CDP and HTTP proxy traffic |
 | `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites                    |
-| `changedetection-frontend`       | App and Traefik; HTTPS UI/API routing and direct egress for non-proxied traffic          |
+| `changedetection-frontend`       | App and Traefik; HTTPS UI/API routing and direct egress for non-HTTP(S) notifications    |
 
 Traefik routes `https://changedetection.${DOMAINNAME}` to the app's fixed
 internal port `5000` through `chain-auth@file`. The entire UI and API use this
@@ -888,13 +892,16 @@ and visual-selector integration remain pending validation.
 The [public-website-only policy and residual risks](#browser-egress-policy-public-websites-only)
 apply to this stack; arbitrary per-watch proxy overrides are not covered.
 
-The app's requests-based fetcher and Apprise notifications to public HTTPS
-targets use `changedetection-browser-proxy` through `HTTP_PROXY`/`HTTPS_PROXY`.
-`NO_PROXY=172.30.100.22,localhost,127.0.0.1` keeps the Playwright CDP endpoint
-direct. `changedetection-frontend` is intentionally not `internal: true`:
-notification targets that are not public HTTPS (LAN webhooks, SMTP) still
-egress directly. Per-watch proxy overrides and `extra_proxies` remain outside
-the policy.
+The app's requests-based fetcher and notification handlers that use HTTP(S)
+(Apprise custom, JSON, and webhook handlers, via `requests`) honor the global
+`HTTP_PROXY`/`HTTPS_PROXY`, so they use `changedetection-browser-proxy`.
+Public HTTPS notification targets work; LAN HTTP(S) webhook targets are denied
+by the public-only proxy. `NO_PROXY=172.30.100.22,localhost,127.0.0.1` only
+excludes the Playwright CDP endpoint and loopback. Only non-HTTP(S)
+notification transports (for example SMTP) still egress directly, which is why
+`changedetection-frontend` is intentionally not `internal: true`. A LAN webhook
+target needs a policy decision rather than a workaround. Per-watch proxy
+overrides and `extra_proxies` remain outside the policy.
 
 Operational setup and file-state backup limitations are documented in the
 [changedetection.io service guide](services/changedetection.md).
@@ -966,13 +973,15 @@ migration) are in the [Immich service documentation](services/immich.md#egress-c
 
 ### Karakeep Network and Access Model
 
-Karakeep uses `karakeep-frontend` only for Traefik access to the web container.
+Karakeep uses `karakeep-ingress` only for Traefik access to the web container.
 The network is `internal: true`; Traefik still reaches the web service, and all
 app egress goes through `karakeep-browser-proxy`. The internal
 `karakeep-backend` network carries communication between the web, worker, and
 Meilisearch containers, including worker access to the web service. Workers do
-not join `karakeep-frontend`. Meilisearch is backend-only; only the web
-container is exposed through Traefik.
+not join `karakeep-ingress`. Meilisearch is backend-only; only the web
+container is exposed through Traefik. The name deviates from the
+`<app>-frontend` convention, see the
+[naming exception](#exception-immich-ingress).
 
 `CRAWLER_HEADLESS_BROWSER=true` and
 `BROWSER_WEB_URL=http://karakeep-chrome:9222` enable browser crawling.
@@ -983,7 +992,7 @@ The web service depends on healthy Chrome; Chrome and Squid have no profiles.
 | `karakeep-backend`        | Web, workers, and Meilisearch; internal application and search traffic       |
 | `karakeep-browser`        | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic |
 | `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites        |
-| `karakeep-frontend`       | Web and Traefik; `internal: true`, Traefik access only                       |
+| `karakeep-ingress`        | Web and Traefik; `internal: true`, Traefik access only                       |
 
 The `karakeep-browser` control network is IPv4-only, matching the
 shared launcher's CDP relay. IPv4-only control is not an SSRF mitigation.

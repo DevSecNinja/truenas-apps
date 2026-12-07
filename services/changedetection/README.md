@@ -82,12 +82,12 @@ or profile-related manual shutdown is required for this transition.
 | -------------------------------- | --------------------------------------------------------------------------------------- |
 | `changedetection-browser`        | App, Chrome, and browser proxy; private, internal, IPv4-only CDP and HTTP proxy traffic |
 | `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites                   |
-| `changedetection-frontend`       | App and Traefik; UI/API traffic and direct egress for non-proxied notifications         |
+| `changedetection-frontend`       | App and Traefik; UI/API traffic and direct egress for non-HTTP(S) notifications         |
 
 #### Non-Browser Fetch Egress
 
-The app's `requests`-based fetcher and Apprise notifications to public HTTPS
-targets use the same proxy:
+The app's `requests`-based fetcher and notification handlers that use HTTP(S)
+(Apprise custom, JSON, and webhook handlers) use the same proxy:
 
 | Variable      | Value                                       | Purpose                                               |
 | ------------- | ------------------------------------------- | ----------------------------------------------------- |
@@ -95,10 +95,15 @@ targets use the same proxy:
 | `HTTPS_PROXY` | `http://changedetection-browser-proxy:3128` | Same paths for HTTPS requests                         |
 | `NO_PROXY`    | `172.30.100.22,localhost,127.0.0.1`         | Keeps the Playwright CDP endpoint and loopback direct |
 
-`changedetection-frontend` is intentionally **not** `internal: true`.
-Notification targets that are not public HTTPS (for example LAN webhooks or
-SMTP) still egress directly from the app. Per-watch proxy overrides and
-`extra_proxies` remain outside the public-only policy.
+Because these handlers honor the global `HTTP_PROXY`/`HTTPS_PROXY`, the
+public-only policy applies to them: public HTTPS notification targets work,
+but LAN HTTP(S) webhook targets are denied by the proxy. `NO_PROXY` only
+excludes the Playwright CDP endpoint and loopback. Only non-HTTP(S)
+notification transports (for example SMTP) still egress directly from the app,
+which is why `changedetection-frontend` is intentionally **not**
+`internal: true`. A LAN webhook target needs a policy decision rather than a
+workaround. Per-watch proxy overrides and `extra_proxies` remain outside the
+public-only policy.
 
 The shared `squid.conf` also defines an AI listener on port `3129`. It is
 unused in this stack.

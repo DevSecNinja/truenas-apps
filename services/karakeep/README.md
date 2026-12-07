@@ -256,7 +256,8 @@ These paths use the same public-only policy as the browser. No global
 and the Chrome CDP endpoint stay direct.
 
 The AI listener on port `3129` admits only `api.openai.com`; the public-only
-rules still apply on top.
+rules still apply on top. The ACL matches by hostname only (`dstdomain -n`, no
+reverse DNS lookup), so literal IP destinations never match on this listener.
 
 <!-- dprint-ignore -->
 !!! note "AI provider limitation"
@@ -349,7 +350,9 @@ workflows. No version exception is active. See
     It has a read-only root, dropped capabilities, and bounded resources.
     Chrome waits for its denial-check health probe.
 - The proxy serves a second listener on port `3129` that admits only
-    `api.openai.com` for optional AI calls; the public-only rules still apply.
+    `api.openai.com` for optional AI calls, matched by hostname only (no reverse
+    DNS), so literal IP destinations never match; the public-only rules still
+    apply.
 - Only the web container is routed through Traefik. Meilisearch remains on the
     internal backend network. Chrome is internal-browser-network-only; only the
     browser proxy joins the browser egress bridge.
@@ -375,10 +378,28 @@ workflows. No version exception is active. See
 | `karakeep-backend`        | Web, workers, and Meilisearch; internal application and search traffic       |
 | `karakeep-browser`        | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic |
 | `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites        |
-| `karakeep-frontend`       | Web and Traefik; `internal: true`, so Traefik reaches the web service only   |
+| `karakeep-ingress`        | Web and Traefik; `internal: true`, so Traefik reaches the web service only   |
 
 Workers reach the web service on `karakeep-backend` and do not join
-`karakeep-frontend`. All app egress goes through `karakeep-browser-proxy`.
+`karakeep-ingress`. All app egress goes through `karakeep-browser-proxy`.
+The name deviates from the `<app>-frontend` convention, following
+[`immich-ingress`](immich.md#migrating-to-immich-ingress).
+
+### Migrating to karakeep-ingress
+
+The Traefik-facing network was the non-internal `karakeep-frontend` and is now
+the internal `karakeep-ingress`. Docker cannot change an existing network to
+internal in place while Traefik, another Compose project, is attached to it;
+Compose would try to remove and recreate it and fail.
+
+`dccd-all` deploys Karakeep (creating `karakeep-ingress`) before Traefik.
+Traefik cannot route to Karakeep during the short window until Traefik
+redeploys. After Traefik is redeployed, `karakeep-frontend` has no members
+left; remove the orphan:
+
+```sh
+sudo docker network rm karakeep-frontend
+```
 
 ## Secrets
 
@@ -478,7 +499,7 @@ provisioning the mobile proxy token.
     and secret decryption still complete.
 
     **Do not start with `dccd-all`.** Traefik references the
-    `karakeep-frontend` network before it exists; the Karakeep Custom App must
+    `karakeep-ingress` network before it exists; the Karakeep Custom App must
     create that network first.
 2. From the updated TrueNAS checkout, provision the Karakeep host
     prerequisites:
