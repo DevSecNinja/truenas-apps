@@ -28,6 +28,16 @@ http:
           - "192.168.2.0/24"
           # Corporate network
           - "192.168.10.0/24"
+    # Removes client-supplied identity headers (an empty value deletes a request header).
+    # Required on every route to a backend that trusts X-Forwarded-User and does not sit
+    # behind forward-auth (OpenClaw mobile and monitoring routers), so the header can only
+    # be set by the forward-auth response (middlewares-forward-auth.authResponseHeaders).
+    middlewares-strip-identity-headers:
+      headers:
+        customRequestHeaders:
+          X-Forwarded-User: ""
+          X-Forwarded-DisplayName: ""
+          X-Authenticated-User: ""
     middlewares-rate-limit:
       rateLimit:
         average: 100
