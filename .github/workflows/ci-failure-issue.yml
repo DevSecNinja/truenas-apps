@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   sync:
-    uses: DevSecNinja/.github/.github/workflows/ci-failure-issue.yml@7f47ce5a0a00e8c36357e547fd66e5dac102f072 # v5.3.0
+    uses: DevSecNinja/.github/.github/workflows/ci-failure-issue.yml@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
     permissions:
       actions: read
       contents: read
