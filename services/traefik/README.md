@@ -52,7 +52,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 ### TLS Policy and Post-Quantum Key Exchange
 
-The `default` TLS option in `config/rules/tls-options.yml` applies to every router, including the `8444` monitoring entrypoint. It sets `minVersion: VersionTLS13`, `sniStrict: true` and these `curvePreferences`: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `CurveP521`, `CurveP384`. Go ignores the list order and applies its own preference, with hybrids first.
+The `default` TLS option in `config/rules/tls-options.yml` applies to every TLS-enabled router on the `https` entrypoint (`:443`). It does not cover the `8444` monitoring entrypoint, which serves plaintext HTTP on the internal network. It sets `minVersion: VersionTLS13`, `sniStrict: true` and these `curvePreferences`: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `CurveP521`, `CurveP384`. Go ignores the list order and applies its own preference, with hybrids first.
 
 | Client                                                                         | Result                             |
 | ------------------------------------------------------------------------------ | ---------------------------------- |
