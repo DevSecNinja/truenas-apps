@@ -710,12 +710,42 @@ fetch paths use the proxy as described after the control table below.
 | IPv6 transitions         | IPv4-mapped addresses checked against IPv4 policy; NAT64 and 6to4 excluded by eligibility/deny rules                                          |
 | Request checks           | `host_verify_strict on`; cache-manager access denied                                                                                          |
 | Proxy runtime            | Explicit `65534:65534`, read-only root, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, `/tmp` tmpfs only |
-| State and logs           | No disk cache or persistent state; access/store logs disabled; diagnostics to stderr; pinger disabled                                         |
+| State and logs           | No disk cache or persistent state; audit log to stdout (see below); store log disabled; diagnostics to stderr; pinger disabled                |
 | Readiness                | Bundled Perl sends a loopback-destination HTTP request and requires `403`, not just an open socket                                            |
 
 Chrome depends on a healthy proxy, and both applications depend on healthy
 Chrome. The denial probe tests one policy path, not every destination rule
 or browser workflow.
+
+**Audit Log.** The shared `squid.conf` writes one line per request to the
+container log (`stdio:/dev/stdout`), so no log file exists in the read-only
+non-root container. Both allowed and denied requests are logged. Loopback
+clients, which includes the container health check, are excluded.
+
+| Field    | Squid format code | Content                               |
+| -------- | ----------------- | ------------------------------------- |
+| `client` | `%>a`             | Client IP address                     |
+| `method` | `%>rm`            | Request method, for example `CONNECT` |
+| `dest`   | `%>rd:%>rP`       | Destination host and port             |
+| `status` | `%>Hs`            | HTTP status returned to the client    |
+| `result` | `%Ss/%Sh`         | Squid result code and hierarchy code  |
+
+Only these fields are recorded. The URL path, query string, and bodies are
+never logged. A denied `CONNECT` looks like this:
+
+```text
+client=10.89.0.1 method=CONNECT dest=example.com:443 status=403 result=TCP_DENIED/HIER_NONE
+```
+
+Read the log with `docker logs karakeep-browser-proxy` or
+`docker logs changedetection-browser-proxy`. It is the first place to check
+when a host is blocked: a `TCP_DENIED` result with status `403` shows the
+proxy refused the destination. Only these two proxies mount the shared file.
+The Immich proxies use their own per-service configs and are unchanged.
+
+Container logs are collected by the [Alloy](services/alloy.md) log pipeline,
+so the destination hostnames in this audit log reach the central log store
+along with other container output.
 
 **Application Fetch Egress.** The same proxies also carry plain app fetches:
 

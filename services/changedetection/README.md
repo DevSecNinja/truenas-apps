@@ -153,7 +153,7 @@ Private/reserved destinations and IPv6 transition paths are filtered by the
 
 The proxy runs as `65534:65534`, with a read-only root, `cap_drop: ALL`,
 `no-new-privileges`, a 100-PID limit, and only `/tmp` as writable scratch.
-It has no published ports, persistent state, disk cache, or URL access log.
+It has no published ports, persistent state, or disk cache.
 The bundled Perl health check requires an actual HTTP `403` for a loopback
 destination. Both services watch `../shared/config/browser` through
 `config.watch` and `config.sha256`, covering the launcher and Squid policy
@@ -171,6 +171,26 @@ together for recreation on deployment. No custom image publication is needed.
     peers on the shared internal control network. This is not full
     native-code compromise containment or protection against browser zero-days.
     Complete DNS-rebinding protection has not been established.
+
+##### Proxy Audit Log
+
+The proxy logs every allowed and denied request to its container log, without
+URL paths, query strings, or bodies. Loopback health checks are excluded.
+Alloy collects container logs, so destination hostnames reach the central log
+store. See the
+[audit log reference](../ARCHITECTURE.md#browser-egress-policy-public-websites-only).
+
+```sh
+sudo docker logs changedetection-browser-proxy
+```
+
+```text
+client=10.89.0.1 method=CONNECT dest=example.com:443 status=403 result=TCP_DENIED/HIER_NONE
+```
+
+Fields are the client IP, request method, destination `host:port`, HTTP status,
+and Squid result code. Use it to diagnose a blocked host: `TCP_DENIED` with
+status `403` means the policy refused that destination.
 
 ## Secrets
 

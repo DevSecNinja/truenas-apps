@@ -209,7 +209,7 @@ for private/reserved IPv4, native IPv6, and transition-address filtering.
 
 The proxy runs as `65534:65534`, with a read-only root, `cap_drop: ALL`,
 `no-new-privileges`, a 100-PID limit, and only `/tmp` as writable scratch.
-It has no published ports, persistent state, disk cache, or URL access log.
+It has no published ports, persistent state, or disk cache.
 Its bundled Perl health check requires an HTTP `403` for a loopback
 destination. Both services use `config.watch=../shared/config/browser`
 and `config.sha256` so the launcher and policy are watched together.
@@ -218,6 +218,26 @@ or host dependency is required.
 
 Internal-site crawling is intentionally unsupported. Do not add `DIRECT`
 fallbacks, proxy bypass rules, or extra Chrome egress networks to restore it.
+
+##### Proxy Audit Log
+
+The proxy logs every allowed and denied request to its container log, without
+URL paths, query strings, or bodies. Loopback health checks are excluded.
+Alloy collects container logs, so destination hostnames reach the central log
+store. See the
+[audit log reference](../ARCHITECTURE.md#browser-egress-policy-public-websites-only).
+
+```sh
+sudo docker logs karakeep-browser-proxy
+```
+
+```text
+client=10.89.0.1 method=CONNECT dest=example.com:443 status=403 result=TCP_DENIED/HIER_NONE
+```
+
+Fields are the client IP, request method, destination `host:port`, HTTP status,
+and Squid result code. Use it to diagnose a blocked host: `TCP_DENIED` with
+status `403` means the policy refused that destination.
 
 #### Application Fetch Egress
 

@@ -258,6 +258,24 @@ check_source_browser_policy() {
     assert_canary_untouched
 }
 
+@test "browser_proxy: audit log records denials to the container log without URL paths or queries" {
+    policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
+    start_policy_fixture
+    run docker exec "${POLICY_CLIENT}" python -c '
+import http.client
+c = http.client.HTTPConnection("policy-proxy", 3128, timeout=8)
+c.request("GET", "http://192.168.1.1/secret-path?token=SECRET")
+print(c.getresponse().status)'
+    assert_success
+    assert_output "403"
+    run docker logs "${POLICY_PROXY}"
+    assert_success
+    assert_output --partial "method=GET dest=192.168.1.1:80 status=403 result=TCP_DENIED/HIER_NONE"
+    refute_output --partial "secret-path"
+    refute_output --partial "SECRET"
+    assert_canary_untouched
+}
+
 @test "browser_proxy: AI listener denies every destination except the provider host" {
     policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
     start_policy_fixture

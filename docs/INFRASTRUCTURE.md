@@ -437,6 +437,10 @@ are active by default in Compose, without profiles. Neither proxy needs a
 dataset, host service account, ownership init, new secret, or database backup.
 Each uses only `/tmp` scratch, a read-only root filesystem, dropped
 capabilities, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, and a 100-PID limit.
+Each proxy writes a request audit log (client IP, method, destination
+host:port, status, and Squid result code) to its container log, which Alloy
+collects; see the
+[audit log](ARCHITECTURE.md#browser-egress-policy-public-websites-only).
 
 Only each proxy joins its app's browser-egress bridge. Chrome is attached
 only to the internal browser network, which it shares with app clients and
