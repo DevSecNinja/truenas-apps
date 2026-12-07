@@ -528,7 +528,7 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
   } },
   bindings: [
     // kind is "direct", "group", or "channel"
-    { agentId: "home-assistant", match: { channel: "<channel>", peer: { kind: "direct", id: "<ha-room-or-dm-id>" } } },
+    { agentId: "home-assistant", match: { channel: "<channel>", accountId: "<account>", peer: { kind: "direct", id: "<ha-room-or-dm-id>" } } },
   ],
 }
 ```
@@ -545,7 +545,7 @@ for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Stat
 sudo docker exec openclaw node dist/index.js config get agents.entries.home-assistant
 ```
 
-The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw` and rerun the failed step. This stop, one-off container and start sequence was run on `svlnas` (OpenClaw 2026.12.2): `agents add` succeeded, the gateway restarted and `agents list` showed the new agent. The policy settings below and Home Assistant access are not yet validated on the host. The remaining commands in this section run online through the gateway:
+The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw`. The one-off container only works while the gateway is stopped, so after an `agents add` failure run `sudo docker stop openclaw` again before retrying it, then repeat the start, the health loop and the agent check. This stop, one-off container and start sequence was run on `svlnas` (OpenClaw 2026.12.2): `agents add` succeeded, the gateway restarted and `agents list` showed the new agent. The policy settings below and Home Assistant access are not yet validated on the host. The remaining commands in this section run online through the gateway:
 
 ```sh
 sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"}]'
@@ -559,7 +559,17 @@ sudo docker exec openclaw node dist/index.js config get agents.defaults
 sudo docker exec openclaw node dist/index.js config get bindings
 ```
 
-Set `agents.ownership` to `explicit` and `agents.defaults.systemAgent.agentId` to `main` only where they are unset. Then set from the JSON5 above, with the same `config set --batch-json` form: the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object. Merge into the current `bindings` array, because setting `bindings` replaces the whole array, and keep any channel-wide route to `main` (`accountId: "*"`): with explicit ownership the narrower `home-assistant` peer route wins for its room, and the rest of the traffic still reaches `main`. The ownership and `systemAgent` behavior is derived from the 2026.12.2 source and docs (`agents.ownership`, `agents.defaults.systemAgent`, `openclaw doctor --fix`). Applying the batch without the `default` marker online was confirmed on `svlnas`, where `agents.defaults.systemAgent.agentId` was already `main`. `openclaw doctor --fix` is the upstream migration for legacy `default` markers; it rewrites the config, so run it offline in the same one-off container only if the config still contains a marker, and inspect `config get agents` afterwards. `config set` routes through the running gateway, so these also run online, unless a path starts with `database`, which only changes offline. According to the 2026.12.2 source, `agents add` without `--agent-dir`, `--role` and `--bind` routes through the gateway and uses the same default agent directory, but this was not tested on the NAS. Verify the isolation:
+Set `agents.ownership` to `explicit` and `agents.defaults.systemAgent.agentId` to `main` only where they are unset. If a different `systemAgent` is already configured, it receives all traffic that matches no binding, so it must pass the same isolation check as `main` below before the token is deployed (use its id in the session key); otherwise set the fallback to `main`, or keep the token off the gateway.
+
+Then set from the JSON5 above, with the same `config set --batch-json` form: the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object.
+
+Merge into the current `bindings` array, because setting `bindings` replaces the whole array, and keep any channel-wide route to `main` (`accountId: "*"`): the narrower `home-assistant` peer route wins for its room, and the rest of the traffic still reaches `main`. Set `accountId` in the peer route to the account the room uses; a binding without it matches only the default account, so a room on another account would fall through to the channel-wide `main` route. The ownership and `systemAgent` behavior is derived from the 2026.12.2 source and docs (`agents.ownership`, `agents.defaults.systemAgent`, `openclaw doctor --fix`). Applying the batch without the `default` marker online was confirmed on `svlnas`, where `agents.defaults.systemAgent.agentId` was already `main`.
+
+If the config already contains a legacy `default` marker (the host this was validated on did not), the gateway refuses to start with it, so the online steps cannot run. Upstream, `openclaw doctor --fix` is the migration. It rewrites the config, so run it offline before `sudo docker start openclaw`: with the gateway stopped, use the same one-off `docker run` command with `node dist/index.js doctor --fix --non-interactive` in place of `agents add`. Then start the gateway, wait for `healthy`, and inspect `config get agents`. The doctor invocation is derived from the 2026.12.2 docs and was not run on the NAS.
+
+`config set` routes through the running gateway, so these also run online, unless a path starts with `database`, which only changes offline. According to the 2026.12.2 source, `agents add` without `--agent-dir`, `--role` and `--bind` routes through the gateway and uses the same default agent directory, but this was not tested on the NAS.
+
+Verify the isolation. `tools.effective` needs an existing session, so the `main` session must exist first. Send one message to `main` through its bound route, or take its key from `sudo docker exec openclaw node dist/index.js sessions list`. The key below is the default direct-chat key; with `session.dmScope` set to `per-peer` or `per-channel-peer` the key differs, so use the listed one:
 
 ```sh
 sudo docker exec openclaw node dist/index.js gateway call tools.effective --params '{"sessionKey":"agent:main:main"}'
