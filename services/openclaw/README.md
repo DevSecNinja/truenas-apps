@@ -6,12 +6,6 @@ OpenClaw is a self-hosted personal AI assistant and gateway for local and cloud 
 
 OpenClaw provides a private gateway for AI assistant workflows while keeping state in a TrueNAS-hosted dataset. The default model provider for this deployment is **GitHub Copilot**, authenticated with the interactive device login (no SOPS secret). **Azure OpenAI / Azure AI Foundry** is kept as an optional extra provider, configured as a custom provider in `openclaw.json` (`models.providers.azure-openai`) with `${AZURE_OPENAI_API_KEY}` / `${AZURE_OPENAI_ENDPOINT}` substitution. Local model providers such as Ollama or LM Studio remain reachable via `host.docker.internal`. No GPU passthrough is configured for this stack.
 
-<!-- dprint-ignore -->
-!!! warning "Not yet deployed"
-    This stack has not been deployed or tested on the host yet. Commands marked
-    as upstream-derived below come from the OpenClaw documentation and must be
-    verified on first run.
-
 ## Compose Files
 
 - [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/compose.yaml)
@@ -545,7 +539,7 @@ for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Stat
 sudo docker exec openclaw node dist/index.js config get agents.entries.home-assistant
 ```
 
-The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw`. The one-off container only works while the gateway is stopped, so after an `agents add` failure run `sudo docker stop openclaw` again before retrying it, then repeat the start, the health loop and the agent check. This stop, one-off container and start sequence was run on `svlnas` (OpenClaw 2026.12.2): `agents add` succeeded, the gateway restarted and `agents list` showed the new agent. The policy settings below and Home Assistant access are not yet validated on the host. The remaining commands in this section run online through the gateway:
+The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw`. The one-off container only works while the gateway is stopped, so after an `agents add` failure run `sudo docker stop openclaw` again before retrying it, then repeat the start, the health loop and the agent check. This stop, one-off container and start sequence was run on `svlnas` (OpenClaw 2026.12.2): `agents add` succeeded, the gateway restarted and `agents list` showed the new agent. The remaining commands in this section run online through the gateway:
 
 ```sh
 sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"}]'
@@ -580,14 +574,24 @@ Do not use `sandbox explain` for this check. With sandbox mode `off` it only pri
 
 The `home-assistant` agent cannot be checked yet: its allow list names only the two Home Assistant MCP tools, which do not exist until phase 2. Until then a chat with it fails with "No callable tools remain after resolving explicit tool allowlist" (confirmed on `svlnas`). That is the intended fail-closed behavior, not a fault.
 
-Phase 2 adds the Home Assistant MCP server. Apply it only after the token has been deployed (see the setup steps), then probe it:
+Phase 2 adds the Home Assistant MCP server. Apply it only after the token has been deployed (see the setup steps). In trusted-proxy mode an in-container `openclaw config set` fails with "unauthorized: device token scope mismatch": the `cli` device only holds `operator.pairing`, and it is kept least-privileged on purpose. Write the entry offline instead, with the gateway stopped. The `openclaw_offline` function wraps the same one-off container as phase 1, and the token stays an environment reference (`${HOME_ASSISTANT_TOKEN}`), never a raw value:
 
 ```sh
-sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["homeassistant__GetLiveContext","llm__GetDateTime"]}}}]'
-sudo docker exec openclaw node dist/index.js mcp doctor homeassistant --probe
+openclaw_offline() {
+    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
+}
+sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+sudo docker stop openclaw
+openclaw_offline config set --batch-json '[{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["homeassistant__GetLiveContext","llm__GetDateTime"]}}}]'
+sudo docker start openclaw
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
 ```
 
-Then verify the `home-assistant` agent. `tools.effective` fails with `unknown session key` until the agent has a session, so open one chat with it through its bound route first, and use the session key that chat created (list it with `sessions list`; it is scoped to the channel and peer, not necessarily `agent:home-assistant:main`). Run `gateway call tools.effective` with that key as in phase 1. Only the two allow-listed Home Assistant tools should be `available`. This is not yet validated on the host.
+Continue only when the last command prints `healthy`. If the gateway does not start, restore the backup (`openclaw.json.bak`) and check `sudo docker logs --tail 20 openclaw`. Delete the backup afterwards if you do not want to keep it.
+
+`mcp list` only reads the file and does not prove a connection, and `mcp doctor --probe` only works offline, so neither is a verification step. The real check is functional. In the Control UI, ask the `home-assistant` agent for the state of an exposed sensor and confirm that it answers. Then ask it to control a device and confirm that it refuses. This was confirmed on `svlnas`: the agent answered a sensor question and refused a control action.
+
+Optionally, also read the tool list. `tools.effective` fails with `unknown session key` until the agent has a session, so use the session key from that chat (list it with `sessions list`; it is scoped to the channel and peer, not necessarily `agent:home-assistant:main`). Run `gateway call tools.effective` with that key as in phase 1. Only the two allow-listed Home Assistant tools should be `available`.
 
 The `main` agent keeps `browser` but denies `terminal` explicitly: it is in `group:ui` rather than `group:runtime`, and terminals inherit the gateway environment, which holds `HOME_ASSISTANT_TOKEN`.
 
@@ -638,7 +642,7 @@ Leakage of read data to the model provider remains possible.
     It creates the non-admin Home Assistant user `openclaw`, issues its long-lived token, and stores it as `HOME_ASSISTANT_TOKEN` in `services/openclaw/secret.sops.env`. If it cannot run, follow the [manual fallback](#manual-fallback).
 
 6. Deploy with `dccd-app openclaw`, then run `dccd-all`. Restart Home Assistant and OpenClaw so both join the `openclaw-home-assistant` network created in step 1.
-7. Apply the phase 2 MCP server entry and run `mcp doctor homeassistant --probe`. Check the `home-assistant` agent with `tools.effective` as described above (only the two allow-listed tools `available`), then test by asking it for a sensor state, and confirm no write tool is offered. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
+7. Apply the phase 2 MCP server entry offline as described above. Then ask the `home-assistant` agent for a sensor state in the Control UI, and confirm that it refuses a control action. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
 
 ### Token bootstrap script
 
