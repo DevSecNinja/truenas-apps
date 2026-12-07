@@ -95,7 +95,7 @@ teardown() {
 		'traefik.http.services.trek.loadbalancer.server.port=3000' \
 		'gatus.url=http://172.30.100.6:8444/api/health/ready' \
 		'gatus.headers.Host=trek.${DOMAINNAME}' \
-		'gatus.client.ignore-redirect=true' \
+		'gatus.client={"ignore-redirect": true}' \
 		'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'; do
 		key="${label%%=*}"
 		assert_compose_value ".services.trek.labels[] | select((split(\"=\") | .[0]) == \"${key}\")" "${label}"
@@ -149,6 +149,8 @@ teardown() {
 	assert_compose_value '.services."trek-init".healthcheck.retries' 3
 	assert_compose_value '.services."trek-db-backup".healthcheck.interval' 15s
 	assert_compose_value '.services."trek-db-backup".healthcheck.retries' 3
+	assert_compose_value '.services."trek-db-backup".healthcheck.start_period' 30s
+	assert_compose_value '.services."trek-db-backup".healthcheck.start_interval' 1s
 	assert_compose_value '.services.trek.healthcheck.interval' 15s
 	assert_compose_value '.services.trek.healthcheck.retries' 5
 	assert_compose_value '.services.trek.healthcheck.start_period' 60s

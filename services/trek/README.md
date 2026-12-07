@@ -277,14 +277,19 @@ use the existing aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`:
 ## Backup
 
 Deployment-triggered GPG/ZSTD binary SQLite + SHA1, retained 48 hours; no autonomous nightly timer.
-Verification requires exactly one fresh nonempty pair, no extra fresh files, checksum/decrypt/decompress
-success, `quick_check=ok`, and `users`/`trips`.
+Verification requires exactly one new nonempty pair, no extra new files, checksum/decrypt/decompress
+success, `quick_check=ok`, and `users`/`trips`. New files are paths absent from a pre-dump
+inventory of `/backup`, so retained files with future timestamps are never selected.
+If a run is rejected after discovery, any new output that is not an encrypted dump or its
+SHA1 sidecar is deleted; older retained backups are never touched.
 The sidecar must contain one lowercase SHA1 record naming the selected dump
 (two spaces for text mode, or space plus `*` for binary mode). Verification hashes
 that selected dump directly with `sha1sum --`; it never follows a manifest path
 to another, possibly older file.
-Each dump/discovery/checksum/decrypt/decompress/integrity/schema stage has
-`timeout --signal=TERM --kill-after=10s 300s`, not a whole-job deadline.
+All inventory/dump/discovery/checksum/decrypt/decompress/integrity/schema stages share one
+90-second budget: each runs under `timeout --signal=TERM --kill-after=10s <remaining>s`, and the
+run fails once the budget is spent. The worst case (about 100 seconds) fits inside the default
+120-second DCCD backup check (`WAIT_TIMEOUT`).
 Pipeline `pipefail`, private `umask 077` scratch, and exit cleanup remain; only upstream
 invocation uses `umask 022` for root-created scratch compatibility. Table presence is not
 a row-level restore drill. [Conditional recovery](https://homelab.devsecninja.com/BACKUP/#trek-candidate-coverage-and-restore)

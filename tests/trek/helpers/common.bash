@@ -54,7 +54,7 @@ trek_mock() {
 
 trek_backup_setup() {
   trek_setup
-  trek_mock timeout backup01-now find touch sha1sum gpg zstd sqlite3 tree-worker
+  trek_mock timeout backup01-now find sha1sum gpg zstd sqlite3 tree-worker
   # Old outputs must neither count as new nor be removed by cleanup.
   cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_old.sqlite3.zst.gpg"
   cp "${FIXTURE_DIR}/retained-sidecar.txt" "${BACKUP_ROOT}/sqlite3_travel_old.sqlite3.zst.gpg.sha1"

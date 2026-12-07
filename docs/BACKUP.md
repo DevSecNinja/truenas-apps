@@ -1690,7 +1690,10 @@ Git synchronization) during recovery. Run each step separately in the same
 Bash session; **stop on any failure and do not continue to restart**.
 
 1. Validate the selected dump in private scratch, never over live data.
-    `DUMP` is a placeholder for the selected absolute artifact path. Supply
+    `DUMP` is a placeholder for the selected absolute artifact path. The
+    backup pair is owned by `3134:3134` with mode `0600`, so `sudo install`
+    copies it, with its original basenames, into scratch owned by the
+    deployment user; every later check reads only those copies. Supply
     the matching `DB_ENC_PASSPHRASE` at GPG's prompt, not in command history.
 
     ```bash
@@ -1699,19 +1702,23 @@ Bash session; **stop on any failure and do not continue to restart**.
     cd /mnt/vm-pool/apps
     RECOVERY_REVISION=$(git rev-parse HEAD)
     DUMP=/path/to/selected.sqlite3.zst.gpg
-    [[ "${DUMP}" == /* && -f "${DUMP}" && -s "${DUMP}" && -s "${DUMP}.sha1" ]]
+    [[ "${DUMP}" == /* ]]
+    sudo test -f "${DUMP}" -a -s "${DUMP}" -a -s "${DUMP}.sha1"
     SCRATCH=$(mktemp -d /tmp/trek-restore.XXXXXX)
     mkdir -m 700 "${SCRATCH}/gnupg"
-    checksum="$(<"${DUMP}.sha1")"
+    COPY="${SCRATCH}/${DUMP##*/}"
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${COPY}"
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}.sha1" "${COPY}.sha1"
+    checksum="$(<"${COPY}.sha1")"
     expected="${checksum:0:40}"
     [[ "${expected}" =~ ^[a-f0-9]{40}$ &&
-        ( "${checksum}" == "${expected}  ${DUMP##*/}" ||
-            "${checksum}" == "${expected} *${DUMP##*/}" ) ]]
-    actual="$(sha1sum -- "${DUMP}")"
+        ( "${checksum}" == "${expected}  ${COPY##*/}" ||
+            "${checksum}" == "${expected} *${COPY##*/}" ) ]]
+    actual="$(sha1sum -- "${COPY}")"
     [[ "${actual%% *}" == "${expected}" ]]
     gpg --homedir "${SCRATCH}/gnupg" \
-        --output "${SCRATCH}/travel.db.zst" --decrypt "${DUMP}"
-    zstd --decompress --output "${SCRATCH}/travel.db" "${SCRATCH}/travel.db.zst"
+        --output "${SCRATCH}/travel.db.zst" --decrypt "${COPY}"
+    zstd --decompress -o "${SCRATCH}/travel.db" "${SCRATCH}/travel.db.zst"
     test "$(sqlite3 "${SCRATCH}/travel.db" 'PRAGMA integrity_check;')" = ok
     sqlite3 "${SCRATCH}/travel.db" \
         'SELECT count(*) FROM users; SELECT count(*) FROM trips;'

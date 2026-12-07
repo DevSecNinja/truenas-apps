@@ -8,10 +8,20 @@ fail() {
     exit 1
 }
 
+# The whole run, plus one stage's KILL grace, must finish inside DCCD's
+# default 120-second backup check (scripts/dccd.sh WAIT_TIMEOUT).
+budget_seconds=90
+deadline=$((SECONDS + budget_seconds))
+
 run_stage() {
-    local stage="${1}" status
+    local stage="${1}" remaining status
     shift
-    if timeout --signal=TERM --kill-after=10s 300s "$@"; then
+    remaining=$((deadline - SECONDS))
+    if ((remaining <= 0)); then
+        printf 'ERROR: TREK backup: time budget exhausted before %s\n' "${stage}" >&2
+        return 124
+    fi
+    if timeout --signal=TERM --kill-after=10s "${remaining}s" "$@"; then
         return 0
     else
         status=$?
@@ -27,14 +37,28 @@ esac
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/trek-backup.XXXXXX")"
 cleanup() {
-    rm -f -- "${work}/started" "${work}/outputs" "${work}/restored.sqlite3"
+    local status=$? output
+    if ((status != 0)) && [[ -f "${work}/outputs" ]]; then
+        # Never retain a new unencrypted or unexpected output in backups.
+        # Pre-existing files never appear in this list.
+        while IFS= read -r output; do
+            [[ "${output}" =~ /sqlite3_travel_[^/]+\.sqlite3\.zst\.gpg(\.sha1)?$ ]] &&
+                continue
+            rm -f -- "${output}"
+            printf 'ERROR: TREK backup: removed new unexpected output %s\n' "${output##*/}" >&2
+        done <"${work}/outputs"
+    fi
+    rm -f -- "${work}/before" "${work}/after" "${work}/outputs" "${work}/restored.sqlite3"
     # GnuPG owns files beneath this private, per-run temporary directory.
     rm -rf -- "${work}/gnupg"
     rmdir -- "${work}"
 }
 trap cleanup EXIT
 trap 'printf "ERROR: TREK backup or verification command failed\n" >&2' ERR
-touch "${work}/started"
+
+# Compare paths, not mtimes: retained files with future timestamps must not
+# be mistaken for this run's output.
+run_stage inventory find /backup -type f -print >"${work}/before"
 
 (
     # v4 creates SQLite scratch as root, then reads it as the backup user.
@@ -43,23 +67,33 @@ touch "${work}/started"
     run_stage dump backup01-now now
 )
 
-run_stage discovery find /backup -type f -newer "${work}/started" -print >"${work}/outputs"
+run_stage discovery find /backup -type f -print >"${work}/after"
+declare -A existing=()
+while IFS= read -r output; do
+    existing["${output}"]=1
+done <"${work}/before"
+new_outputs=()
+while IFS= read -r output; do
+    [[ -n "${existing["${output}"]+x}" ]] || new_outputs+=("${output}")
+done <"${work}/after"
+if ((${#new_outputs[@]} > 0)); then
+    printf '%s\n' "${new_outputs[@]}" >"${work}/outputs"
+fi
 dumps=()
 checksums=()
-while IFS= read -r output; do
+for output in "${new_outputs[@]}"; do
     if [[ "${output}" =~ /sqlite3_travel_[^/]+\.sqlite3\.zst\.gpg$ ]]; then
         dumps+=("${output}")
     elif [[ "${output}" =~ /sqlite3_travel_[^/]+\.sqlite3\.zst\.gpg\.sha1$ ]]; then
         checksums+=("${output}")
     fi
-done <"${work}/outputs"
+done
 [[ ${#dumps[@]} -eq 1 && ${#checksums[@]} -eq 1 ]] ||
     fail "expected exactly one new encrypted dump and one SHA1 sidecar"
 dump="${dumps[0]}"
 [[ "${checksums[0]}" == "${dump}.sha1" && -s "${dump}" ]] ||
     fail "dump and checksum do not form a nonempty output pair"
-output_count="$(wc -l <"${work}/outputs")"
-[[ "${output_count}" -eq 2 ]] ||
+[[ ${#new_outputs[@]} -eq 2 ]] ||
     fail "unexpected output files; inspect for incomplete or unencrypted backups"
 
 checksum="$(<"${dump}.sha1")"

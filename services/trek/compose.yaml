@@ -151,7 +151,7 @@ services:
       - "traefik.http.routers.trek-monitor.service=trek"
       - "gatus.url=http://172.30.100.6:8444/api/health/ready"
       - "gatus.headers.Host=trek.${DOMAINNAME}"
-      - "gatus.client.ignore-redirect=true"
+      - 'gatus.client={"ignore-redirect": true}'
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
@@ -233,6 +233,10 @@ services:
       interval: 15s
       timeout: 5s
       retries: 3
+      # Probe every second at first so `compose up --wait` sees this one-shot
+      # healthy before the backup finishes and the container exits.
+      start_period: 30s
+      start_interval: 1s
 
 networks:
   trek-frontend:

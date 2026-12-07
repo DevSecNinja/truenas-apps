@@ -27,7 +27,7 @@ teardown() {
 	for stage in timeout backup01-now find sha1sum gpg zstd sqlite-integrity sqlite-schema; do
 		assert_called "${stage}"
 	done
-	for stage in dump discovery checksum decrypt decompress integrity schema; do
+	for stage in inventory dump discovery checksum decrypt decompress integrity schema; do
 		assert_dir_exists "${MOCK_LOG}/deadline-${stage}"
 	done
 	# The strict mock rejects duplicate deadlines and any other command/query.
@@ -47,6 +47,39 @@ teardown() {
 	assert_not_called sha1sum
 }
 
+@test "backup: ignores retained pairs with future mtimes when upstream writes no dump" {
+	export BACKUP_SCENARIO=no-dump
+	"${REAL_TOUCH}" -t 209901010000 "${BACKUP_ROOT}"/*
+	run_backup
+	assert_backup_rejected 'expected exactly one new encrypted dump and one SHA1 sidecar'
+	assert_not_called sha1sum
+}
+
+@test "backup: later stages receive only the remaining shared time budget" {
+	export BACKUP_SCENARIO=slow-dump
+	run_backup
+	assert_success
+	local dump_limit discovery_limit
+	dump_limit="$(basename "${MOCK_LOG}"/deadline-dump/limit-*)"
+	discovery_limit="$(basename "${MOCK_LOG}"/deadline-discovery/limit-*)"
+	assert test "${dump_limit#limit-}" -le 90
+	assert test "${discovery_limit#limit-}" -le $((${dump_limit#limit-} - 2))
+}
+
+@test "backup: rejects a run that exhausts its shared time budget" {
+	# Isolated copy with a 2-second budget; the 3-second dump always exhausts it.
+	local short="${TEST_ROOT}/backup-short-budget.sh"
+	sed 's/^budget_seconds=90$/budget_seconds=2/' "${TREK_BACKUP}" >"${short}"
+	run grep -c '^budget_seconds=2$' "${short}"
+	assert_output 1
+	export BACKUP_SCENARIO=slow-dump TREK_BACKUP="${short}"
+	run_backup
+	assert_failure 124
+	assert_backup_rejected 'time budget exhausted before discovery'
+	assert_dir_not_exists "${MOCK_LOG}/deadline-discovery"
+	assert_not_called sha1sum
+}
+
 @test "backup: propagates nonzero upstream status and cleans temporary files" {
 	export BACKUP_SCENARIO=upstream-failure
 	run_backup
@@ -55,7 +88,7 @@ teardown() {
 	assert_backup_rejected 'backup or verification command failed'
 	assert_called timeout
 	assert_called backup01-now
-	assert_not_called find
+	assert_dir_not_exists "${MOCK_LOG}/deadline-discovery"
 	assert_not_called sha1sum
 }
 
@@ -67,7 +100,7 @@ teardown() {
 	assert_output --partial 'mock upstream timed out'
 	assert_backup_rejected 'backup or verification command failed'
 	assert_called timeout
-	assert_not_called find
+	assert_dir_not_exists "${MOCK_LOG}/deadline-discovery"
 	assert_not_called sha1sum
 	assert_not_called gpg
 	assert_not_called sqlite3
@@ -279,22 +312,31 @@ teardown() {
 @test "backup: rejects an unencrypted SQLite output alongside a valid pair" {
 	export BACKUP_SCENARIO=plaintext
 	run_backup
+	assert_output --partial 'removed new unexpected output'
 	assert_backup_rejected 'unexpected output files; inspect for incomplete or unencrypted backups'
 	assert_not_called sha1sum
+	assert_no_backup_plaintext
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
 }
 
 @test "backup: rejects a compressed but unencrypted output alongside a valid pair" {
 	export BACKUP_SCENARIO=compressed-plaintext
 	run_backup
+	assert_output --partial 'removed new unexpected output'
 	assert_backup_rejected 'unexpected output files; inspect for incomplete or unencrypted backups'
 	assert_not_called sha1sum
+	assert_no_backup_plaintext
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
 }
 
 @test "backup: rejects any unexpected new file alongside the encrypted pair" {
 	export BACKUP_SCENARIO=unexpected-output
 	run_backup
+	assert_output --partial 'removed new unexpected output'
 	assert_backup_rejected 'unexpected output files; inspect for incomplete or unencrypted backups'
 	assert_not_called sha1sum
+	assert_no_backup_plaintext
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
 }
 
 @test "backup: rejects an unset encryption passphrase before invoking upstream" {
@@ -302,7 +344,7 @@ teardown() {
 	run_backup
 	assert_backup_rejected 'a populated encryption passphrase is required'
 	assert_not_called backup01-now
-	assert_not_called touch
+	assert_not_called find
 }
 
 @test "backup: rejects an empty encryption passphrase before invoking upstream" {
@@ -331,7 +373,7 @@ teardown() {
 	run_backup
 	assert_stage_rejected dump 124
 	assert_called backup01-now
-	assert_not_called find
+	assert_dir_not_exists "${MOCK_LOG}/deadline-discovery"
 	assert_not_called sha1sum
 	assert_not_called gpg
 	assert_not_called sqlite3
@@ -441,11 +483,11 @@ run_deadline_mock() {
 	local variant
 	for variant in signal grace duration foreground missing; do
 		case "${variant}" in
-		signal) header=(--signal=KILL --kill-after=10s 300s) ;;
-		grace) header=(--signal=TERM --kill-after=11s 300s) ;;
-		duration) header=(--signal=TERM --kill-after=10s 301s) ;;
-		foreground) header=(--foreground --signal=TERM --kill-after=10s 300s) ;;
-		missing) header=(--signal=TERM 300s) ;;
+		signal) header=(--signal=KILL --kill-after=10s 90s) ;;
+		grace) header=(--signal=TERM --kill-after=11s 90s) ;;
+		duration) header=(--signal=TERM --kill-after=10s 91s) ;;
+		foreground) header=(--foreground --signal=TERM --kill-after=10s 90s) ;;
+		missing) header=(--signal=TERM 90s) ;;
 		*) return 97 ;;
 		esac
 		run_deadline_mock "${header[@]}" backup01-now now
@@ -456,14 +498,14 @@ run_deadline_mock() {
 }
 
 @test "timeout_mock: rejects unknown commands extra arguments and unapproved SQLite queries" {
-	run_deadline_mock --signal=TERM --kill-after=10s 300s sh -c 'exit 0'
+	run_deadline_mock --signal=TERM --kill-after=10s 90s sh -c 'exit 0'
 	assert_failure 97
-	run_deadline_mock --signal=TERM --kill-after=10s 300s backup01-now now extra
+	run_deadline_mock --signal=TERM --kill-after=10s 90s backup01-now now extra
 	assert_failure 97
-	run_deadline_mock --signal=TERM --kill-after=10s 300s sqlite3 \
+	run_deadline_mock --signal=TERM --kill-after=10s 90s sqlite3 \
 		"${WORK_ROOT}/trek-backup.synthetic/restored.sqlite3" 'PRAGMA integrity_check;'
 	assert_failure 97
-	run_deadline_mock --signal=TERM --kill-after=10s 300s sqlite3 \
+	run_deadline_mock --signal=TERM --kill-after=10s 90s sqlite3 \
 		"${WORK_ROOT}/trek-backup.synthetic/restored.sqlite3" 'SELECT 2;'
 	assert_failure 97
 	assert_not_called backup01-now
@@ -477,13 +519,13 @@ run_deadline_mock() {
 	cp "${TREK_BACKUP}" "${prior}"
 	sed -i \
 		-e '/^run_stage() {$/,/^}$/d' \
-		-e 's/run_stage dump /timeout --signal=TERM --kill-after=10s 300s /' \
-		-e 's/run_stage \(discovery\|checksum\|decrypt\|decompress\|integrity\|schema\) //' \
+		-e 's/run_stage dump /timeout --signal=TERM --kill-after=10s 90s /' \
+		-e 's/run_stage \(inventory\|discovery\|checksum\|decrypt\|decompress\|integrity\|schema\) //' \
 		"${prior}"
 	run grep -c run_stage "${prior}"
 	assert_failure 1
 	assert_output 0
-	run grep -c 'timeout --signal=TERM --kill-after=10s 300s backup01-now now' "${prior}"
+	run grep -c 'timeout --signal=TERM --kill-after=10s 90s backup01-now now' "${prior}"
 	assert_success
 	assert_output 1
 

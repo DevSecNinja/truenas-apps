@@ -12,8 +12,11 @@ bad_call() {
 # Shared by simulated timeout and its real-timeout mode. Validate before
 # injecting a failure or accelerating anything; never accept arbitrary commands.
 trek_validate_deadline() {
+  # The wrapper passes its remaining 90-second budget, never more.
   [[ $# -ge 4 && "$1" == --signal=TERM && "$2" == --kill-after=10s &&
-    "$3" == 300s ]] || bad_call
+    "$3" =~ ^([1-9][0-9]?)s$ ]] || bad_call
+  deadline_seconds="${BASH_REMATCH[1]}"
+  ((deadline_seconds <= 90)) || bad_call
   shift 3
   case "$1" in
   backup01-now)
@@ -21,9 +24,13 @@ trek_validate_deadline() {
     deadline_stage=dump
     ;;
   find)
-    [[ $# == 7 && "$2" == /backup && "$3" == -type && "$4" == f &&
-      "$5" == -newer && "$6" == "${WORK_ROOT}/"*/started && "$7" == -print ]] || bad_call
-    deadline_stage=discovery
+    [[ $# == 5 && "$2" == /backup && "$3" == -type && "$4" == f &&
+      "$5" == -print ]] || bad_call
+    if [[ -d "${MOCK_LOG}/deadline-inventory" ]]; then
+      deadline_stage=discovery
+    else
+      deadline_stage=inventory
+    fi
     ;;
   sha1sum)
     [[ $# == 3 && "$2" == -- &&
@@ -55,6 +62,7 @@ trek_validate_deadline() {
   esac
   # A separate directory per invocation detects duplicates even in the pipeline.
   mkdir "${MOCK_LOG}/deadline-${deadline_stage}" || bad_call
+  "${REAL_TOUCH}" "${MOCK_LOG}/deadline-${deadline_stage}/limit-${deadline_seconds}"
 }
 
 trek_tree_worker() {
@@ -152,8 +160,7 @@ dump="${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
 case "${command_name}" in
 timeout)
   trek_validate_deadline "$@"
-  if [[ "${BACKUP_SCENARIO}" == timeout ]]; then
-    [[ "${deadline_stage}" == dump ]] || bad_call
+  if [[ "${BACKUP_SCENARIO}" == timeout && "${deadline_stage}" == dump ]]; then
     printf '%s\n' 'mock upstream timed out' >&2
     exit 124
   fi
@@ -171,14 +178,14 @@ timeout)
   fi
   exec "$@"
   ;;
-touch)
-  [[ $# == 1 && "$1" == "${WORK_ROOT}/"*/started ]] || bad_call
-  # Deterministic -newer comparisons without sleeps or filesystem clock races.
-  exec "${REAL_TOUCH}" -t 200001010000 "$1"
-  ;;
 find)
-  [[ $# == 6 && "$1" == /backup && "$2" == -type && "$3" == f &&
-    "$4" == -newer && "$5" == "${WORK_ROOT}/"*/started && "$6" == -print ]] || bad_call
+  [[ $# == 4 && "$1" == /backup && "$2" == -type && "$3" == f &&
+    "$4" == -print ]] || bad_call
+  shift
+  if [[ ! -e "${MOCK_LOG}/find-inventory" ]]; then
+    "${REAL_TOUCH}" "${MOCK_LOG}/find-inventory"
+    exec "${REAL_FIND}" "${BACKUP_ROOT}" "$@"
+  fi
   case "${BACKUP_SCENARIO}" in
   discovery-partial-failure)
     printf '%s\n' "${dump}"
@@ -193,7 +200,6 @@ find)
     ;;
   *) ;;
   esac
-  shift
   # The only path substitution: execute the unmodified production script.
   exec "${REAL_FIND}" "${BACKUP_ROOT}" "$@"
   ;;
@@ -207,6 +213,10 @@ backup01-now)
   "${REAL_TOUCH}" "${MOCK_LOG}/upstream-umask-022"
   case "${BACKUP_SCENARIO}" in
   no-dump) exit 0 ;;
+  slow-dump)
+    sleep 3
+    cp "${FIXTURE_DIR}/dump.txt" "${dump}"
+    ;;
   upstream-failure) exit 23 ;;
   empty-dump) "${REAL_TOUCH}" "${dump}" ;;
   checksum-content-mismatch | checksum-old-record-different)
