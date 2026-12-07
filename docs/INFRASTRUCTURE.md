@@ -492,10 +492,10 @@ required by this deployment.
 | Reservation                | Value                                  |
 | -------------------------- | -------------------------------------- |
 | Internal IPv4-only network | `openclaw-browser`                     |
-| Subnet                     | `172.30.100.24/29`                     |
-| Dynamic allocation range   | `172.30.100.24/30`                     |
-| Chrome static address      | `172.30.100.30`                        |
-| CDP endpoint               | `cdpUrl` = `http://172.30.100.30:9222` |
+| Subnet                     | `172.30.100.32/29`                     |
+| Dynamic allocation range   | `172.30.100.32/30`                     |
+| Chrome static address      | `172.30.100.38`                        |
+| CDP endpoint               | `cdpUrl` = `http://172.30.100.38:9222` |
 
 Chrome's address is outside the dynamic allocation range. OpenClaw reaches the
 CDP endpoint by IP because Chromium rejects non-IP `Host` headers. If
@@ -506,14 +506,15 @@ proxy. Only the proxy joins `openclaw-browser-egress`. See the
 [browser network model](ARCHITECTURE.md#openclaw-browser-network-and-access-model).
 
 These `172.30.100.0/24` subnets are taken, so the next free subnet is
-`172.30.100.32/29`:
+`172.30.100.40/29`:
 
 | Subnet             | Network                   | Used by         |
 | ------------------ | ------------------------- | --------------- |
 | `172.30.100.0/29`  | `gatus-frontend`          | gatus           |
 | `172.30.100.8/29`  | `alloy-frontend`          | alloy           |
 | `172.30.100.16/29` | `changedetection-browser` | changedetection |
-| `172.30.100.24/29` | `openclaw-browser`        | openclaw        |
+| `172.30.100.24/29` | `openclaw-frontend`       | openclaw        |
+| `172.30.100.32/29` | `openclaw-browser`        | openclaw        |
 
 ### Immich Egress Proxies
 
