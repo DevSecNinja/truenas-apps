@@ -285,11 +285,16 @@ in the app.
 2. In the `qr --json` output, check that:
     - `urlSource` is `plugins.entries.device-pair.config.publicUrl`
     - `gatewayUrl` is `wss://openclaw-mobile.<DOMAINNAME>`
-3. In the iOS app, open **Settings > Gateway > Custom Headers** for this
-    gateway. Add the exact configured header name and the same value you
-    entered as `OPENCLAW_MOBILE_PROXY_TOKEN` in SOPS. Then scan the QR code or
-    paste the setup code to bootstrap the gateway connection. For the ASCII QR
-    code, run:
+3. In the iOS app, open **Settings > Gateway**, turn on **Use Manual Gateway**,
+    and enter host `openclaw-mobile.<DOMAINNAME>`, port `443`, with TLS on. Do
+    not tap **Connect** yet. Without the header, Traefik answers with a 404.
+    With TLS on, **Custom Headers** appears for this manual gateway, even on a
+    fresh install with no saved gateway. Add the exact configured header name
+    and the same value you entered as `OPENCLAW_MOBILE_PROXY_TOKEN` in SOPS.
+    Then scan the QR code or paste the setup code. Applying the setup code
+    connects through the same manual host, port, and TLS entry, so the header is
+    sent. This sequence was derived from the upstream iOS source and has not
+    yet been verified on a device. For the ASCII QR code, run:
 
     ```sh
     sudo docker exec openclaw node dist/index.js qr
