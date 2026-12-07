@@ -78,7 +78,7 @@ check() {
 
 @test "rejects reserved header names case-insensitively" {
   export OPENCLAW_MOBILE_PROXY_TOKEN="${VALID_TOKEN}"
-  for reserved in Authorization cookie Host Upgrade Sec-WebSocket-Key X-Forwarded-User X-Real-IP; do
+  for reserved in Authorization cookie Host Upgrade Sec-WebSocket-Key X-Forwarded-User X-Real-IP User-Agent content-type; do
     export OPENCLAW_MOBILE_PROXY_HEADER="${reserved}"
     check
     assert_failure

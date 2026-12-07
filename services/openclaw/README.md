@@ -122,8 +122,12 @@ fails closed if `OPENCLAW_MOBILE_PROXY_TOKEN` is missing, malformed, or shorter
 than 32 characters. Creating the TrueNAS Custom App starts the stack, so the
 token must be in the repository before the first `dccd-app openclaw` run.
 
-On a workstation, from the repository root, add an operator-chosen value of at
-least 32 characters to the encrypted secret file through SOPS:
+On a workstation, from the repository root, add a random value of at least 32
+characters to the encrypted secret file through SOPS. Generate it with a
+cryptographically secure generator, for example `openssl rand -hex 32`, rather
+than choosing it by hand. The value may contain only `A-Z`, `a-z`, `0-9`, `.`,
+`_`, `~`, `+`, `/`, `=`, and `-`. If you set `OPENCLAW_MOBILE_PROXY_HEADER`, do
+not use `User-Agent` or `Content-Type`; Traefik keeps those in its access log.
 
 ```sh
 SOPS_EDITOR='code --wait' mise exec -- sops edit services/openclaw/secret.sops.env

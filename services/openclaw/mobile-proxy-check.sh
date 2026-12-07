@@ -24,11 +24,13 @@ esac
 
 # Headers that the iOS app, Traefik, forward-auth, or the WebSocket handshake
 # own. The app overwrites Authorization on resource requests, and Traefik
-# rewrites or strips forwarded and identity headers.
+# rewrites or strips forwarded and identity headers. User-Agent and Content-Type
+# are kept in the Traefik access log (services/traefik/config/traefik.yml), so a
+# token in either would be logged for rejected requests; keep these aligned.
 lower_header="$(printf '%s' "${header}" | tr '[:upper:]' '[:lower:]')"
 case "${lower_header}" in
 authorization | cookie | connection | content-length | host | proxy-connection | upgrade | \
-    sec-websocket-* | x-forwarded-* | x-real-ip | remote-user)
+    sec-websocket-* | x-forwarded-* | x-real-ip | remote-user | user-agent | content-type)
     fail "OPENCLAW_MOBILE_PROXY_HEADER uses a reserved header name"
     ;;
 *) ;;
