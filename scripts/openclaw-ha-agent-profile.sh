@@ -45,7 +45,7 @@ PROFILED_FILES=(AGENTS.md SOUL.md IDENTITY.md)
 GUARD_PATHS=(agents.entries.main agents.entries.home-assistant.tools agents.defaults tools bindings)
 # \ud83c\udfe0 is the house emoji, escaped so the script stays ASCII. The avatar key
 # is added only when --avatar is given.
-IDENTITY_JSON='{"name":"Home Assistant","theme":"calm, precise, read-only","emoji":"\ud83c\udfe0"'
+IDENTITY_FIELDS='"name":"Home Assistant","theme":"calm, precise, read-only","emoji":"\ud83c\udfe0"'
 OTHER_BATCH='{"path":"agents.entries.home-assistant.description","value":"Read-only home insights"},{"path":"agents.entries.home-assistant.recommendedPrompts","value":["Give me a current overview of my home","Which exposed sensors are unavailable?"]}'
 CONFIG_BATCH=""
 
@@ -181,7 +181,7 @@ take_lock() {
 }
 
 preflight() {
-    local file magic size
+    local file magic size identity
     for file in "${ASSET_DIR}/profile-agents.txt" "${ASSET_DIR}/profile-soul.txt"; do
         [[ -f "${file}" ]] || fail "Missing ${file}"
     done
@@ -191,10 +191,11 @@ preflight() {
         [[ "${magic}" == "89504e470d0a1a0a" ]] || fail "The avatar must be a PNG file"
         size="$(stat -c %s "${AVATAR_SOURCE}")"
         ((size > 0 && size <= AVATAR_MAX_BYTES)) || fail "The avatar must be at most ${AVATAR_MAX_BYTES} bytes"
-        CONFIG_BATCH="[{\"path\":\"agents.entries.home-assistant.identity\",\"value\":${IDENTITY_JSON},\"avatar\":\"avatars/${AVATAR_NAME}\"}},${OTHER_BATCH}]"
+        identity="{${IDENTITY_FIELDS},\"avatar\":\"avatars/${AVATAR_NAME}\"}"
     else
-        CONFIG_BATCH="[{\"path\":\"agents.entries.home-assistant.identity\",\"value\":${IDENTITY_JSON}}},${OTHER_BATCH}]"
+        identity="{${IDENTITY_FIELDS}}"
     fi
+    CONFIG_BATCH="[{\"path\":\"agents.entries.home-assistant.identity\",\"value\":${identity}},${OTHER_BATCH}]"
     check_docker
     IMAGE="$(docker_cmd inspect --format '{{.Config.Image}}' "${CONTAINER}" 2>/dev/null)" || fail "Container '${CONTAINER}' does not exist"
     [[ -n "${IMAGE}" ]] || fail "Cannot read the image of '${CONTAINER}'"
