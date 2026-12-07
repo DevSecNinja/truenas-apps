@@ -84,7 +84,8 @@ Expected output contains `Negotiated TLS1.3 group: X25519MLKEM768`. With `-group
     - Rejections come from the configured policy: with Go defaults, X25519-only, P-256-only, TLS 1.2, unknown SNI and no SNI all connected (default cert served). With the previous and new configs they were rejected (handshake failure, protocol version alert, and `unrecognized_name` alert 112 for SNI). Pure `MLKEM1024` was rejected in all configs.
     - Invalid curve control: every handshake failed and the error above was logged.
     - Windows Schannel curl connected (HTTP 418) but cannot report the negotiated group.
-- **Not verified**: the pinned DHI image `dhi.io/traefik:3.7.10-debian13` digest (registry requires authentication, pull denied) and the production hosts (svlnas, svlazext). Run the verification command above after rollout.
+- **Pinned DHI image (source-level check only)**: the v3.7.10 `CurveIDs` map refers to the Go `tls.SecP256r1MLKEM768` and `tls.SecP384r1MLKEM1024` constants, which exist only in Go 1.26 and later, and its `go.mod` declares `go 1.26`. Any build of 3.7.10, including the non-FIPS `dhi.io/traefik:3.7.10-debian13`, therefore links a TLS stack that implements all three hybrid groups. The default GODEBUG settings from `go 1.26` leave ML-KEM enabled, and explicitly configured `curvePreferences` are used as given.
+- **Not verified**: the pinned DHI image digest at runtime (the registry requires authentication and the pull was denied), including whether the image sets a GODEBUG override, and the production hosts (svlnas, svlazext). Run the verification command above after rollout.
 
 See [Traefik TLS algorithms](https://doc.traefik.io/traefik/security/tls-algorithms/) for details.
 
