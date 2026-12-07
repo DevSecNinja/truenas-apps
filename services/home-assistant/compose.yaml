@@ -48,7 +48,7 @@ services:
   #                "[Errno 1] Operation not permitted" and the DHCP
   #                integration silently stops tracking devices.
   home-assistant:
-    image: ghcr.io/home-assistant/home-assistant:2026.11.2@sha256:493a07e8f6530fc640223f4a0a5248f20a61ca2f718bb1d31efbf08a2c5ea28f
+    image: ghcr.io/home-assistant/home-assistant:2026.12.0@sha256:c9919da0a62f34530d1c640e15c4ec145e86360e22c30d6c55fb59304824f6b6
     container_name: home-assistant
     depends_on:
       home-assistant-init:
@@ -65,6 +65,7 @@ services:
     networks:
       - home-assistant-frontend
       - iot-backend
+      - openclaw-home-assistant # OpenClaw reaches the HA MCP endpoint here (read-only agent)
     mem_limit: ${MEM_LIMIT:-1024m}
     pids_limit: 100
     security_opt:
@@ -102,12 +103,13 @@ services:
       ## HTTP Routers
       - "traefik.http.routers.home-assistant-rtr.rule=Host(`home-assistant.${DOMAINNAME}`)"
       ## Middlewares
-      # chain-no-auth: HA enforces its own authentication (login page, MFA,
+      # HA enforces its own authentication (login page, MFA,
       # long-lived access tokens). The Companion mobile app authenticates
       # directly via HA's own OAuth/token flow; adding forward auth (chain-auth)
       # at the Traefik layer would redirect Companion API calls to the SSO
       # provider, breaking mobile connectivity.
-      - "traefik.http.routers.home-assistant-rtr.middlewares=chain-no-auth@file"
+      # Allow parallel frontend chunks while retaining the standard secure headers.
+      - "traefik.http.routers.home-assistant-rtr.middlewares=chain-no-auth-home-assistant@file"
       ## HTTP Services
       - "traefik.http.routers.home-assistant-rtr.service=home-assistant"
       - "traefik.http.services.home-assistant.loadbalancer.server.port=8123"
@@ -194,4 +196,7 @@ networks:
     driver: bridge
   iot-backend:
     name: iot-backend
+    external: true
+  openclaw-home-assistant:
+    name: openclaw-home-assistant
     external: true

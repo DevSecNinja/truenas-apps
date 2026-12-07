@@ -37,15 +37,15 @@ roll back the whole repository.
 Sonarr, and Spottarr together because they are unused. **Plex remains active.**
 The date above records repository retirement, not a completed production teardown.
 
-| Resource                                           | Retirement policy                                                                                                                                                         |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Eight app stacks and their live integrations       | Remove from deployment, routing, discovery, monitoring, and active provisioning                                                                                           |
-| Shared `_bootstrap`                                | Retain `content-init`, `arr-egress-init`, its SOPS/DDNS/egress configuration, and all four networks: `arr-egress`, `arr-stack-backend`, `dawarich-backend`, `iot-backend` |
-| `vm-pool/apps/services/<app>` for each retired app | Retain the dataset, all runtime data, configuration, and backups                                                                                                          |
-| `archive-pool/content`                             | Retain all `media/` and `downloads/` data and the single-filesystem layout                                                                                                |
-| Plex                                               | Keep its stack, dataset, media access, routing, and monitoring                                                                                                            |
-| Accounts, groups, and ownership IDs                | Retain existing identities and memberships; never reallocate them                                                                                                         |
-| Existing Docker volumes                            | Retain; no volume cleanup is part of this retirement                                                                                                                      |
+| Resource                                           | Retirement policy                                                                                                                                                                                    |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Eight app stacks and their live integrations       | Remove from deployment, routing, discovery, monitoring, and active provisioning                                                                                                                      |
+| Shared `_bootstrap`                                | Retain `content-init`, `arr-egress-init`, its SOPS/DDNS/egress configuration, and all five networks: `arr-egress`, `arr-stack-backend`, `dawarich-backend`, `iot-backend`, `openclaw-home-assistant` |
+| `vm-pool/apps/services/<app>` for each retired app | Retain the dataset, all runtime data, configuration, and backups                                                                                                                                     |
+| `archive-pool/content`                             | Retain all `media/` and `downloads/` data and the single-filesystem layout                                                                                                                           |
+| Plex                                               | Keep its stack, dataset, media access, routing, and monitoring                                                                                                                                       |
+| Accounts, groups, and ownership IDs                | Retain existing identities and memberships; never reallocate them                                                                                                                                    |
+| Existing Docker volumes                            | Retain; no volume cleanup is part of this retirement                                                                                                                                                 |
 
 See [retained datasets](INFRASTRUCTURE.md#retained-arr-datasets),
 [account reservations](INFRASTRUCTURE.md#retained-arr-account-reservations),
@@ -98,7 +98,7 @@ steps on TrueNAS, not actions already performed by this documentation change.
     not abandoned storage to remove.
     Do not remove `_bootstrap`, its SOPS/DDNS/egress configuration, or its
     shared networks/connectivity. `arr-egress-init` still validates egress
-    and creates networks needed by active Dawarich and IoT services;
+    and creates networks needed by active Dawarich, IoT, and OpenClaw services;
     `content-init` still prepares the shared media tree. See the
     [retained bootstrap requirements](ARCHITECTURE.md#retired-arr-stack).
 

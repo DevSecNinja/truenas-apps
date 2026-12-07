@@ -39,9 +39,12 @@ SERVER_APPS=()   # Apps assigned to the server (populated by parse_server_apps)
 WAIT_TIMEOUT=120 # Timeout in seconds for --wait (0 = no timeout)
 CHECK_BACKUPS=0  # Check one-shot database backup containers after deployment
 BACKUP_MAX_AGE_HOURS=48
-GATUS_URL=""        # Gatus instance URL for CD status reporting (e.g., https://status.example.com)
-QUIET=0             # Quiet mode: suppress output unless deploying or error
-GATUS_DNS_SERVER="" # DNS server for Gatus curl calls (e.g., 192.168.1.1 — overrides system resolver just for Gatus)
+# Seconds allowed per services/<app>/backup-check.sh hook (env override honored)
+BACKUP_CHECK_TIMEOUT="${BACKUP_CHECK_TIMEOUT:-120}"
+BACKUP_CHECK_KILL_AFTER=10 # Grace seconds before SIGKILL once the timeout expires
+GATUS_URL=""               # Gatus instance URL for CD status reporting (e.g., https://status.example.com)
+QUIET=0                    # Quiet mode: suppress output unless deploying or error
+GATUS_DNS_SERVER=""        # DNS server for Gatus curl calls (e.g., 192.168.1.1 — overrides system resolver just for Gatus)
 # GATUS_URL, GATUS_CD_TOKEN, and GATUS_DNS_SERVER can also be sourced from services/gatus/.env (already decrypted on disk)
 # GATUS_DNS_SERVER falls back to IP_DNS_SERVER_1 from the same .env file if -r is not supplied
 _DEPLOY_ERRORS=0       # Count of deployment failures (non-fatal errors logged during deploy)
@@ -988,6 +991,106 @@ check_backup_jobs() {
     log_result "All ${checked} database backup job(s) completed successfully within ${BACKUP_MAX_AGE_HOURS} hours"
 }
 
+# Run each deployed app's optional services/<app>/backup-check.sh hook.
+# Contract: executed with bash as the dccd user from the app directory under
+# BACKUP_CHECK_TIMEOUT seconds. Exit 0 = ok; non-zero or timeout = failed.
+# Output is logged and must never contain secrets. Context is passed through
+# DCCD_APP, DCCD_APP_DIR, DCCD_BASE_DIR, DCCD_PROJECT, DCCD_SUDO and
+# DCCD_BACKUP_MAX_AGE_HOURS. Apps without a running container are skipped.
+# Optional $1 limits the run to one app directory name.
+run_app_backup_checks() {
+    local only_app="${1:-}"
+    local services_dir="${BASE_DIR}/services"
+    local checked=0 failed=0
+    local app_dir abs_dir app_name project running output rc line
+
+    for app_dir in "${services_dir}"/*/; do
+        [ -f "${app_dir}backup-check.sh" ] || continue
+        app_name=$(basename "${app_dir}")
+
+        if [ -n "${only_app}" ] && [ "${app_name}" != "${only_app}" ]; then
+            continue
+        fi
+        if [ -n "${EXCLUDE}" ] && [[ "${app_dir%/}" == *"${EXCLUDE}"* ]]; then
+            continue
+        fi
+        if [ "${#SERVER_APPS[@]}" -gt 0 ]; then
+            local assigned=0 srv_app
+            for srv_app in "${SERVER_APPS[@]}"; do
+                if [ "${srv_app}" = "${app_name}" ]; then
+                    assigned=1
+                    break
+                fi
+            done
+            [ "${assigned}" -eq 1 ] || continue
+        fi
+
+        project="${app_name}"
+        if [ "${TRUENAS}" -eq 1 ]; then
+            project="ix-${app_name#_}"
+        fi
+
+        if ! running=$(
+            ${SUDO} docker ps \
+                --filter "label=com.docker.compose.project=${project}" \
+                --format '{{.ID}}' 2>/dev/null
+        ); then
+            log_error "${app_name}: unable to list running containers for the backup check"
+            failed=$((failed + 1))
+            continue
+        fi
+        if [ -z "${running}" ]; then
+            log_warn "${app_name}: not running; skipping app backup check"
+            continue
+        fi
+
+        if ! abs_dir=$(cd "${app_dir}" && pwd); then
+            log_error "${app_name}: unable to resolve the app directory for the backup check"
+            failed=$((failed + 1))
+            continue
+        fi
+
+        checked=$((checked + 1))
+        [ "${checked}" -eq 1 ] && log_banner "App Backup Check" RESULT
+
+        rc=0
+        output=$(
+            cd "${abs_dir}" &&
+                DCCD_APP="${app_name}" \
+                    DCCD_APP_DIR="${abs_dir}" \
+                    DCCD_BASE_DIR="${BASE_DIR}" \
+                    DCCD_PROJECT="${project}" \
+                    DCCD_SUDO="${SUDO}" \
+                    DCCD_BACKUP_MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS}" \
+                    timeout --kill-after="${BACKUP_CHECK_KILL_AFTER}" "${BACKUP_CHECK_TIMEOUT}" bash ./backup-check.sh 2>&1
+        ) || rc=$?
+
+        if [ "${rc}" -eq 0 ]; then
+            while IFS= read -r line; do
+                [ -n "${line}" ] && log_result "${app_name}: ${line}"
+            done <<<"${output}"
+            log_result "${app_name}: app backup check passed"
+        else
+            if [ "${rc}" -eq 124 ] || [ "${rc}" -eq 137 ]; then
+                log_error "${app_name}: app backup check timed out after ${BACKUP_CHECK_TIMEOUT}s"
+            else
+                log_error "${app_name}: app backup check failed (exit ${rc})"
+            fi
+            [ -n "${output}" ] && printf '%s\n' "${output}" | log_data ERROR "${app_name}: backup check output"
+            failed=$((failed + 1))
+        fi
+    done
+
+    if [ "${checked}" -eq 0 ] && [ "${failed}" -eq 0 ]; then
+        return 0
+    fi
+    if [ "${failed}" -gt 0 ]; then
+        log_error "${failed} app backup check(s) failed"
+        return 1
+    fi
+    log_result "All ${checked} app backup check(s) passed"
+}
+
 redeploy_truenas_apps() {
     local src_dir="${BASE_DIR}/services"
 
@@ -1443,6 +1546,36 @@ sync_host_init() {
     fi
 }
 
+format_incoming_commits() {
+    local LC_ALL=C.UTF-8
+    local range="$1" total commits line summary="" shown=0
+    total=$(git "${GIT_OPTS[@]}" rev-list --count "${range}" 2>/dev/null) || return 1
+    [[ "${total}" =~ ^[0-9]+$ ]] || return 1
+    if [ "${total}" -eq 0 ]; then
+        printf '%s' "none"
+        return 0
+    fi
+
+    commits=$(git "${GIT_OPTS[@]}" log --no-color --no-show-signature --no-notes --no-patch \
+        --format='%h %s' --max-count=5 "${range}" 2>/dev/null) || return 1
+    while IFS= read -r line; do
+        [ -n "${line}" ] || continue
+        # Strip ASCII and UTF-8 C1 controls without corrupting ordinary UTF-8 text.
+        line=$(printf '%s' "${line}" | LC_ALL=C tr -d '[:cntrl:]' |
+            LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g') || return 1
+        if [ "${#line}" -gt 200 ]; then
+            line="${line:0:197}..."
+        fi
+        summary="${summary}${summary:+; }${line}"
+        shown=$((shown + 1))
+    done <<<"${commits}"
+    [ "${shown}" -gt 0 ] || return 1
+    if [ "${total}" -gt "${shown}" ]; then
+        summary="${summary}; +$((total - shown)) more"
+    fi
+    printf '%s' "${summary}"
+}
+
 update_compose_files() {
     local dir="$1"
 
@@ -1558,7 +1691,14 @@ update_compose_files() {
         if [ "${FORCE}" -eq 1 ] || [ "${local_hash}" != "${remote_hash}" ]; then
             # Pull any changes in the Git repository
             if [ "${local_hash}" != "${remote_hash}" ]; then
-                log_state "New commits available on origin/${REMOTE_BRANCH} — pulling (local: ${short_local}, remote: ${short_remote})"
+                local incoming_commits pull_message
+                pull_message="New commits available on origin/${REMOTE_BRANCH} — pulling (local: ${short_local}, remote: ${short_remote})"
+                if incoming_commits=$(format_incoming_commits "${local_hash}..${remote_hash}"); then
+                    pull_message="${pull_message} — commits: ${incoming_commits}"
+                else
+                    log_warn "Unable to list incoming commit subjects; continuing with git pull"
+                fi
+                log_state "${pull_message}"
                 if ! git "${GIT_OPTS[@]}" pull --quiet origin "${REMOTE_BRANCH}"; then
                     log_error "Unable to pull changes from the remote repository (the server may be offline or unreachable)"
                     exit 1
@@ -1672,7 +1812,7 @@ update_compose_files() {
 
                 # If APP_FILTER is set, only deploy the matching app
                 if [ -n "${APP_FILTER}" ]; then
-                    if [[ "${dir}" != *"${APP_FILTER}"* ]]; then
+                    if [ "${dir##*/}" != "${APP_FILTER}" ]; then
                         continue
                     fi
                 fi
@@ -1827,7 +1967,7 @@ usage() {
     Options:
       -a <name>       Only deploy the specified app (optional - matches directory name)
       -b <name>       Specify the remote branch to track (default: main)
-      -B              Check database backup jobs within 48 hours (scoped to the app when -a is used)
+      -B              Check database backup jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the app when -a is used)
       -d <path>       Specify the base directory of the git repository (required)
       -D              Decrypt-only: git sync then decrypt all SOPS secret files, skip deploying
       -f              Force redeploy, skip the hash comparison check (optional)
@@ -2195,6 +2335,10 @@ if [ "${CHECK_BACKUPS}" -eq 1 ]; then
     if ! check_backup_jobs "${_backup_project}"; then
         _backup_check_failed=1
     fi
+    # shellcheck disable=SC2310  # failure is returned after execution timing is logged
+    if ! run_app_backup_checks "${APP_FILTER}"; then
+        _backup_check_failed=1
+    fi
 fi
 
 _end_time=$(date +%s)
@@ -2202,6 +2346,11 @@ _elapsed_time=$((_end_time - _CD_START_TIME))
 log_info "Total execution time: ${_elapsed_time}s"
 
 if [ "${_backup_check_failed}" -eq 1 ]; then
+    exit 1
+fi
+
+if [ -n "${APP_FILTER}" ] && [ "${_DEPLOY_ERRORS}" -gt 0 ]; then
+    log_error "App '${APP_FILTER}' deployment failed"
     exit 1
 fi
 

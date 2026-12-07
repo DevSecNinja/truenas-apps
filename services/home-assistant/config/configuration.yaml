@@ -15,11 +15,12 @@ automation: !include automations.yaml
 script: !include scripts.yaml
 scene: !include scenes.yaml
 
-http:
-  # Trust X-Forwarded-For headers from Traefik.
-  # Without this HA logs "not set-up for reverse proxies" and rejects the headers.
-  # 172.16.0.0/12 covers the full Docker bridge range (172.16.x.x – 172.31.x.x).
-  use_x_forwarded_for: true
-  trusted_proxies:
-    - 127.0.0.1
-    - 172.16.0.0/12
+# NOTE: Deprecated since 2026.8. Keeping this for reference.
+# http:
+#   # Trust X-Forwarded-For headers from Traefik.
+#   # Without this HA logs "not set-up for reverse proxies" and rejects the headers.
+#   # 172.16.0.0/12 covers the full Docker bridge range (172.16.x.x – 172.31.x.x).
+#   use_x_forwarded_for: true
+#   trusted_proxies:
+#     - 127.0.0.1
+#     - 172.16.0.0/12
