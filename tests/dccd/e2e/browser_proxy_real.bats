@@ -168,7 +168,7 @@ check_source_browser_policy() {
         (.services.changedetection.environment.FAST_PUPPETEER_CHROME_FETCHER == "false")
       elif $app == "openclaw" then
         ($browser.networks."openclaw-browser".ipv4_address == "172.30.100.30") and
-        (.services.openclaw.networks | networks | sort) == ["openclaw-browser", "openclaw-frontend"] and
+        (.services.openclaw.networks | networks | sort) == ["openclaw-browser", "openclaw-frontend", "openclaw-home-assistant"] and
         ($browser.volumes | length == 1) and
         ($browser.env_file == [{"path": "../shared/env/tz.env"}]) and
         ($browser.tmpfs == ["/tmp", "/var/cache/fontconfig"]) and
