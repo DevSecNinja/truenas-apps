@@ -294,7 +294,7 @@ use the existing aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`:
 
 ## Backup
 
-Deployment-triggered GPG/ZSTD binary SQLite + SHA1, retained 48 hours; no autonomous nightly timer.
+Deployment-triggered GPG/ZSTD binary SQLite + SHA1, retained 48 hours by the wrapper; no autonomous nightly timer.
 Verification requires exactly one new nonempty pair, no extra new files, checksum/decrypt/decompress
 success, `quick_check=ok`, and `users`/`trips`. New files are paths absent from a pre-dump
 inventory of `/backup`, so retained files with future timestamps are never selected.
@@ -305,11 +305,16 @@ autumn DST hour) instead of replacing a verified backup with an unverified one.
 If a run fails at any stage, including an early dump or discovery failure, a bounded scan
 deletes any new output that is not an encrypted dump or its SHA1 sidecar; older retained
 backups are never touched and the original failure status is preserved.
+Retention is wrapper-owned: `DEFAULT_CLEANUP_TIME` is unset, disabling v4's pre-verification cleanup.
+Only after the new pair passes every check does a bounded `prune` stage delete files older than
+2880 minutes (48 hours) named `sqlite3_travel_YYYYMMDD-HHMMSS.sqlite3.zst.gpg(.sha1)`, never the
+new pair. A failed verification leaves retained pairs untouched; a failed retention scan fails the run
+without deleting anything.
 The sidecar must contain one lowercase SHA1 record naming the selected dump
 (two spaces for text mode, or space plus `*` for binary mode). Verification hashes
 that selected dump directly with `sha1sum --`; it never follows a manifest path
 to another, possibly older file.
-All inventory/dump/discovery/checksum/decrypt/decompress/integrity/schema stages share one
+All inventory/dump/discovery/checksum/decrypt/decompress/integrity/schema/prune stages share one
 90-second budget: each runs under `timeout --signal=TERM --kill-after=10s <remaining>s`, and the
 run fails once the budget is spent. The worst case (about 100 seconds) fits inside the default
 120-second DCCD backup check (`WAIT_TIMEOUT`).
@@ -333,16 +338,16 @@ and retention drill below or extend the backup exception.
 Compose 5.5.1 on Linux AMD64 pulled the exact official artifact with verified config digest.
 Synthetic secrets, owned Linux named volumes with child bind paths, no ports, no-egress networks.
 
-| Check                   | Recorded result                                                                                                                                                                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Real upgrade            | Populated `5.1.0` → `5.1.4`, healthy without manual DB repair; 550 → 554 SQL objects, only two tables/two autoindexes added; geography data also changed                                                                        |
-| Migration choices       | Deleted legacy chat text cleared, live text retained; existing journeys/collections off preserved                                                                                                                               |
-| Live backup             | Original `4.9.2` `/init` plus unchanged wrapper exited `0`; writer completed 417 transactions, coherent snapshot revision `211`; source database/WAL/SHM readable at `RW=false`, write denied                                   |
-| Output and receipts     | Each cycle: one GPG/ZSTD + SHA1 pair, ownership `3134:3134`, mode `0600`; one start, one `Backup 01` zero-exit receipt, one wrapper-success message                                                                             |
-| Full recovery           | Checksum/decrypt/decompress/integrity/foreign-key checks passed; all 554 schema objects matched; original `.encryption_key`/`.jwt_secret`, AES-GCM value, and uploads preserved                                                 |
-| Access and repeat       | Upload `200`, pre-upgrade session `/api/auth/me` `200`, owner `200`, nonmember `404`, anonymous `401`; all recovery/migration assertions passed again after restored-app force-recreation, without clock/expiry workarounds     |
-| Retention and hardening | Second cycle kept 47-hour pair, removed 49-hour pair; `CapEff=0`, `NoNewPrivs=1`, read-only root, writable `/tmp`, 1 GiB memory, PID `100`, data `0700`, keys `0600`                                                            |
-| Checks and cleanup      | 19 Compose/init/activation tests with BATS 1.14.0, 10 selected pre-commit checks, separate strict MkDocs build with 32 materialized link targets passed; four containers/four volumes/two networks removed, label queries empty |
+| Check                   | Recorded result                                                                                                                                                                                                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Real upgrade            | Populated `5.1.0` → `5.1.4`, healthy without manual DB repair; 550 → 554 SQL objects, only two tables/two autoindexes added; geography data also changed                                                                                                                     |
+| Migration choices       | Deleted legacy chat text cleared, live text retained; existing journeys/collections off preserved                                                                                                                                                                            |
+| Live backup             | Original `4.9.2` `/init` plus unchanged wrapper exited `0`; writer completed 417 transactions, coherent snapshot revision `211`; source database/WAL/SHM readable at `RW=false`, write denied                                                                                |
+| Output and receipts     | Each cycle: one GPG/ZSTD + SHA1 pair, ownership `3134:3134`, mode `0600`; one start, one `Backup 01` zero-exit receipt, one wrapper-success message                                                                                                                          |
+| Full recovery           | Checksum/decrypt/decompress/integrity/foreign-key checks passed; all 554 schema objects matched; original `.encryption_key`/`.jwt_secret`, AES-GCM value, and uploads preserved                                                                                              |
+| Access and repeat       | Upload `200`, pre-upgrade session `/api/auth/me` `200`, owner `200`, nonmember `404`, anonymous `401`; all recovery/migration assertions passed again after restored-app force-recreation, without clock/expiry workarounds                                                  |
+| Retention and hardening | Previous v4-cleanup configuration only, rerun needed on the host/container for wrapper-owned retention: second cycle kept 47-hour pair, removed 49-hour pair; `CapEff=0`, `NoNewPrivs=1`, read-only root, writable `/tmp`, 1 GiB memory, PID `100`, data `0700`, keys `0600` |
+| Checks and cleanup      | 19 Compose/init/activation tests with BATS 1.14.0, 10 selected pre-commit checks, separate strict MkDocs build with 32 materialized link targets passed; four containers/four volumes/two networks removed, label queries empty                                              |
 
 Direct-app checks did not exercise Pocket OIDC or Traefik. Keys/uploads stayed unchanged during writes;
 changing-upload coordination, ARM64, hardware/mobile, and production TrueNAS recovery remain unproven.
@@ -494,13 +499,16 @@ privileges and grant no new exception.
 The commit/hash above remain the historical proof, not the revised wrapper's
 hash or evidence of a new runtime validation. The original acceptance and
 **2026-12-22** expiry remain unchanged.
+Wrapper-owned post-verification retention now replaces v4 `DEFAULT_CLEANUP_TIME=2880` cleanup.
+This changed retention behavior does not renew, extend, or broaden the exception;
+@DevSecNinja must review it as part of exception review.
 
 - Only `trek-db-backup`: local SQLite Online Backup API binary snapshot of
     `/trek-data/travel.db`, `./data/app:/trek-data:ro`, `./config:/trek-config:ro`,
     and output `./backups/db-backup:/backup`; no other engine or path.
-- Manual deployment-triggered one-shot job `01`, GPG/ZSTD/SHA1, 2880-minute/48-hour
-    retention; image-local `trekbackup` UID/GID `3134:3134`, PID limit `100`,
-    memory `${BACKUP_MEM_LIMIT:-512m}`; no autonomous timer.
+- Manual deployment-triggered one-shot job `01`, GPG/ZSTD/SHA1, wrapper-owned post-verification
+    2880-minute/48-hour retention (v4 cleanup disabled); image-local `trekbackup`
+    UID/GID `3134:3134`, PID limit `100`, memory `${BACKUP_MEM_LIMIT:-512m}`; no autonomous timer.
 - `network_mode: none`, no ports or host-control socket; root s6/writable root,
     `no-new-privileges`, `cap_drop: ALL`, only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`,
     `SETUID`, `SETGID`, `KILL` added.
@@ -510,7 +518,8 @@ hash or evidence of a new runtime validation. The original acceptance and
 - Preserve [all wrapper checks](#backup): one shared 90-second budget, each stage
     bounded by the remaining time plus a 10-second KILL grace; one new pair by
     path inventory, no extra new files, checksum, decrypt/decompress, `quick_check`,
-    `users`/`trips`, failure cleanup of new unencrypted outputs, private scratch and cleanup.
+    `users`/`trips`, failure cleanup of new unencrypted outputs, post-verification retention
+    prune, private scratch and cleanup.
     Keep `config.watch=config`, `config.sha256=${CONFIG_HASH:-}`, `dccd.backup-jobs=01`.
 
 **Dated evidence, not new execution:** reuse the [November 21 results](#november-21-current-candidate),

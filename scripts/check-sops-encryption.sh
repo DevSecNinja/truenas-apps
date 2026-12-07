@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Structural, content-silent check for staged SOPS dotenv files. Trivy skips
-# *.sops.* files, so this hook is what rejects plaintext values before commit.
+# Structural, content-silent check for SOPS dotenv files, run by the
+# pre-commit hook and the Lint workflow. Trivy skips *.sops.* files, so this
+# check is what rejects plaintext values.
 set -euo pipefail
 
 if (($# == 0)); then

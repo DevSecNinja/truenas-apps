@@ -1619,7 +1619,7 @@ full database/original-key/uploads recovery, and auth-revocation proof.
 | Job / cadence   | `trek-db-backup`, pinned nfrastack `4.9.2`; deployment-triggered one-shot, no autonomous nightly timer                              |
 | Source          | `./data/app:/trek-data:ro`, database `/trek-data/travel.db`                                                                         |
 | Output          | `./backups/db-backup`; GPG-encrypted, ZSTD-compressed binary SQLite and SHA1 sidecar                                                |
-| Retention       | `DEFAULT_CLEANUP_TIME=2880` (48 hours)                                                                                              |
+| Retention       | Wrapper-owned 2880 minutes (48 hours), pruned only after the new pair verifies; v4 `DEFAULT_CLEANUP_TIME` unset                     |
 | Verification    | Exactly one new nonempty matching pair, no extra new files; checksum/decrypt/decompress, `quick_check=ok`, `users`/`trips` presence |
 | Environment     | Shared timezone plus explicit backup settings/passphrase; no inherited per-app `.env` or application/OIDC secrets                   |
 | Not in the dump | Original encryption/JWT keys and `./data/uploads`; preserve a matching storage-layer recovery set                                   |
@@ -1637,6 +1637,12 @@ original failure status is preserved. Before dumping, the wrapper refuses to run
 local clock is newer than every retained timestamped dump name, so a repeated
 v4 timestamp (clock or DST rollback) fails closed instead of overwriting a
 verified pair.
+Only after every check passes does a bounded `prune` stage, inside the same
+budget, delete strictly named `sqlite3_travel_*` pairs older than 2880 minutes,
+never the new pair. A failed verification prunes nothing; a failed retention
+scan fails the run without deleting anything. This replaces v4 cleanup, which
+pruned before verification; @DevSecNinja must review it during exception review
+(no renewal or broadening implied).
 Checksum verification requires one lowercase SHA1 record naming the selected
 dump (two spaces for text mode or space plus `*` for binary mode), then hashes
 the selected dump directly. It does not trust a manifest path to select another
@@ -1665,8 +1671,9 @@ The writer completed 417 transactions; the snapshot held coherent revision
 `211`. Full recovery of all 554 schema objects, original keys, AES-GCM data,
 uploads, pre-upgrade sessions, and direct-app authorization passed again
 after restored-app recreation. Each cycle produced one encrypted pair and
-the required receipts; 48-hour retention kept the 47-hour pair and removed
-the 49-hour pair. See [dated evidence](services/trek.md#november-21-current-candidate)
+the required receipts; under the previous v4 cleanup, 48-hour retention kept
+the 47-hour pair and removed the 49-hour pair (not yet rerun with
+wrapper-owned retention). See [dated evidence](services/trek.md#november-21-current-candidate)
 for ownership, hardening, cleanup, and the historical November 21 test results.
 
 The [immutable historical record](https://github.com/DevSecNinja/truenas-apps/blob/e37798bde88184534ec54d171e27f0ab1a25792b/services/trek/README.md)

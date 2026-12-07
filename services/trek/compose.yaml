@@ -207,7 +207,9 @@ services:
       ENABLE_NOTIFICATIONS: "FALSE"
       DEFAULT_CHECKSUM: SHA1
       DEFAULT_COMPRESSION: ZSTD
-      DEFAULT_CLEANUP_TIME: "2880"
+      # DEFAULT_CLEANUP_TIME is intentionally unset: v4 prunes before the
+      # wrapper verifies the new pair. backup.sh applies the 2880-minute
+      # retention only after verification succeeds.
       DEFAULT_ENCRYPT: "TRUE"
       DEFAULT_ENCRYPT_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
       DB01_TYPE: sqlite3

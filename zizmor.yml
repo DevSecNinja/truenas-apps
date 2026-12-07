@@ -16,6 +16,7 @@ rules:
       - lint.yml:74
       - lint.yml:95
       - lint.yml:121
+      - lint.yml:170
       - release-please.yml:61
       - release-please.yml:64
       - test.yml:26

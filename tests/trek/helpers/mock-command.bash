@@ -24,16 +24,25 @@ trek_validate_deadline() {
     deadline_stage=dump
     ;;
   find)
-    [[ $# == 5 && "$2" == /backup && "$3" == -type && "$4" == f &&
-      ("$5" == -print || "$5" == -print0) ]] || bad_call
-    if [[ "$5" == -print0 ]]; then
+    if [[ $# == 9 && "$2" == /backup && "$3" == -type && "$4" == f &&
+      "$5" == -name && "$6" == 'sqlite3_travel_*' && "$7" == -mmin &&
+      "$8" == +2880 && "$9" == -print ]]; then
+      # Post-verification retention scan.
+      deadline_stage=prune
+    elif [[ $# == 5 && "$2" == /backup && "$3" == -type && "$4" == f &&
+      "$5" == -print0 ]]; then
       # Only the failure cleanup scan uses NUL-delimited output.
       [[ "${deadline_seconds}" == 20 ]] || bad_call
       deadline_stage=cleanup
-    elif [[ -d "${MOCK_LOG}/deadline-inventory" ]]; then
-      deadline_stage=discovery
+    elif [[ $# == 5 && "$2" == /backup && "$3" == -type && "$4" == f &&
+      "$5" == -print ]]; then
+      if [[ -d "${MOCK_LOG}/deadline-inventory" ]]; then
+        deadline_stage=discovery
+      else
+        deadline_stage=inventory
+      fi
     else
-      deadline_stage=inventory
+      bad_call
     fi
     ;;
   sha1sum)
@@ -183,6 +192,16 @@ timeout)
   exec "$@"
   ;;
 find)
+  if [[ $# == 8 && "$1" == /backup && "$2" == -type && "$3" == f &&
+    "$4" == -name && "$5" == 'sqlite3_travel_*' && "$6" == -mmin &&
+    "$7" == +2880 && "$8" == -print ]]; then
+    "${REAL_TOUCH}" "${MOCK_LOG}/find-prune"
+    if [[ "${BACKUP_SCENARIO}" == prune-failure ]]; then
+      exit 37
+    fi
+    shift
+    exec "${REAL_FIND}" "${BACKUP_ROOT}" "$@"
+  fi
   [[ $# == 4 && "$1" == /backup && "$2" == -type && "$3" == f &&
     ("$4" == -print || "$4" == -print0) ]] || bad_call
   shift

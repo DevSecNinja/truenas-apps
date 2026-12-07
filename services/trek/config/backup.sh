@@ -62,7 +62,7 @@ cleanup() {
             printf 'ERROR: TREK backup: removed new unexpected output %s\n' "${output##*/}" >&2
         done <"${work}/outputs"
     fi
-    rm -f -- "${work}/before" "${work}/after" "${work}/outputs" "${work}/restored.sqlite3"
+    rm -f -- "${work}/before" "${work}/after" "${work}/outputs" "${work}/expired" "${work}/restored.sqlite3"
     # GnuPG owns files beneath this private, per-run temporary directory.
     rm -rf -- "${work}/gnupg"
     rmdir -- "${work}"
@@ -147,5 +147,16 @@ integrity="$(run_stage integrity sqlite3 "${work}/restored.sqlite3" 'PRAGMA quic
 tables="$(run_stage schema sqlite3 "${work}/restored.sqlite3" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('users','trips');")"
 [[ "${tables}" == "2" ]] ||
     fail "restored database is missing TREK tables"
+
+# v4 cleanup is disabled because it prunes before this verification. Expire
+# timestamped pairs only now, so a failed run never deletes the last verified
+# recovery point.
+run_stage prune find /backup -type f -name 'sqlite3_travel_*' -mmin +2880 -print >"${work}/expired"
+while IFS= read -r output; do
+    [[ "${output}" != "${dump}" && "${output}" != "${dump}.sha1" &&
+        "${output}" =~ /sqlite3_travel_[0-9]{8}-[0-9]{6}\.sqlite3\.zst\.gpg(\.sha1)?$ ]] ||
+        continue
+    rm -f -- "${output}"
+done <"${work}/expired"
 
 printf '%s\n' 'TREK encrypted backup verified: SHA1, GPG, ZSTD, SQLite integrity and schema.'

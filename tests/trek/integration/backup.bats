@@ -27,7 +27,7 @@ teardown() {
 	for stage in timeout backup01-now find sha1sum gpg zstd sqlite-integrity sqlite-schema; do
 		assert_called "${stage}"
 	done
-	for stage in inventory dump discovery checksum decrypt decompress integrity schema; do
+	for stage in inventory dump discovery checksum decrypt decompress integrity schema prune; do
 		assert_dir_exists "${MOCK_LOG}/deadline-${stage}"
 	done
 	# The strict mock rejects duplicate deadlines and any other command/query.
@@ -37,6 +37,53 @@ teardown() {
 	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg.sha1"
 	assert_backup_cleaned
 	assert_no_backup_plaintext
+}
+
+seed_retention_pairs() {
+	expired="${BACKUP_ROOT}/sqlite3_travel_20200101-000000.sqlite3.zst.gpg"
+	recent="${BACKUP_ROOT}/sqlite3_travel_20200102-000000.sqlite3.zst.gpg"
+	cp "${FIXTURE_DIR}/dump.txt" "${expired}"
+	cp "${FIXTURE_DIR}/retained-sidecar.txt" "${expired}.sha1"
+	"${REAL_TOUCH}" -t 202001010000 "${expired}" "${expired}.sha1"
+	cp "${FIXTURE_DIR}/dump.txt" "${recent}"
+	cp "${FIXTURE_DIR}/retained-sidecar.txt" "${recent}.sha1"
+}
+
+@test "backup: prunes expired timestamped pairs only after the new pair verifies" {
+	seed_retention_pairs
+	run_backup
+	assert_success
+	assert_called find-prune
+	assert_file_not_exists "${expired}"
+	assert_file_not_exists "${expired}.sha1"
+	assert_file_exists "${recent}"
+	assert_file_exists "${recent}.sha1"
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg.sha1"
+	assert_backup_cleaned
+}
+
+@test "backup: a failed verification never prunes the last verified recovery point" {
+	seed_retention_pairs
+	export BACKUP_SCENARIO=checksum-failure
+	run_backup
+	assert_backup_rejected 'checksum failed (exit 31)'
+	assert_not_called find-prune
+	assert_dir_not_exists "${MOCK_LOG}/deadline-prune"
+	assert_file_exists "${expired}"
+	assert_file_exists "${expired}.sha1"
+}
+
+@test "backup: a failed retention scan fails the run and removes nothing" {
+	seed_retention_pairs
+	export BACKUP_SCENARIO=prune-failure
+	run_backup
+	assert_failure 37
+	assert_backup_rejected 'ERROR: TREK backup: prune failed (exit 37)'
+	assert_file_exists "${expired}"
+	assert_file_exists "${expired}.sha1"
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg.sha1"
 }
 
 @test "backup: rejects upstream exit zero with no new dump even when an old pair exists" {

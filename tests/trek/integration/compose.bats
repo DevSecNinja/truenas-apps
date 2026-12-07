@@ -198,6 +198,8 @@ teardown() {
 	assert_compose_value '.services."trek-db-backup".environment.DEFAULT_ENCRYPT_PASSPHRASE' '${DB_ENC_PASSPHRASE:-}'
 	assert_compose_value '.services."trek-db-backup".environment.DEFAULT_CHECKSUM' SHA1
 	assert_compose_value '.services."trek-db-backup".environment.DEFAULT_COMPRESSION' ZSTD
+	# v4 would prune before verification; backup.sh owns retention instead.
+	assert_compose_value '.services."trek-db-backup".environment | has("DEFAULT_CLEANUP_TIME")' false
 	assert_compose_value '.services."trek-db-backup".environment.MODE' MANUAL
 	assert_compose_value '.services."trek-db-backup".environment.CONTAINER_ENABLE_SCHEDULING' FALSE
 	assert_compose_value '.services."trek-db-backup".environment.DBBACKUP_USER' trekbackup
