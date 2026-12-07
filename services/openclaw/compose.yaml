@@ -45,10 +45,10 @@ services:
     depends_on:
       openclaw-init:
         condition: service_completed_successfully
-    # --allow-unconfigured lets the gateway start with an empty
-    # ./data/openclaw.json so first-run onboarding happens via the Control UI
-    # instead of a one-shot CLI step. After onboarding writes openclaw.json,
-    # the flag is harmless on subsequent restarts.
+    # --allow-unconfigured lets the gateway start before onboarding has written
+    # the rest of ./data/openclaw.json. It does not bypass auth: with --bind lan
+    # the gateway still refuses to start until the trusted-proxy settings exist,
+    # so provision them offline first (README "Offline provisioning").
     command:
       - "node"
       - "dist/index.js"
@@ -66,8 +66,10 @@ services:
     environment:
       - HOME=/home/node
       - TERM=xterm-256color
-      - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
       - OPENCLAW_DISABLE_BONJOUR=${OPENCLAW_DISABLE_BONJOUR:-1}
+      # The gateway shared token is intentionally not set. The gateway auth mode is
+      # "trusted-proxy" (identity from Traefik forward-auth), and OpenClaw refuses to
+      # start if a shared token is also configured.
       # Passphrase for the encrypted local backup storage location (storage.locations.local-backups
       # in ./data/openclaw.json). Losing it makes the archives in ./backups unreadable.
       - OPENCLAW_STORAGE_PASSPHRASE=${OPENCLAW_STORAGE_PASSPHRASE}
@@ -156,16 +158,13 @@ services:
       - "traefik.http.routers.openclaw-mobile-rtr.entrypoints=https"
       - "traefik.http.routers.openclaw-mobile-rtr.middlewares=chain-no-auth-mobile@file,openclaw-mobile-strip"
       - "traefik.http.routers.openclaw-mobile-rtr.service=openclaw-svc"
-      ## Removes the proxy header and client-supplied forward-auth identity headers before the
-      ## request reaches OpenClaw (an empty value deletes a header); this route skips forward-auth.
+      ## Removes the proxy header before the request reaches OpenClaw (an empty value deletes a header).
+      ## Client-supplied identity headers are stripped by chain-no-auth-mobile@file.
       - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.${OPENCLAW_MOBILE_PROXY_HEADER:-X-OpenClaw-Proxy-Token}="
-      - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.X-Forwarded-User="
-      - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.X-Forwarded-Displayname="
-      - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.X-Authenticated-User="
       ## Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.openclaw-monitor.rule=Host(`openclaw.${DOMAINNAME}`)"
       - "traefik.http.routers.openclaw-monitor.entrypoints=monitoring"
-      - "traefik.http.routers.openclaw-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.openclaw-monitor.middlewares=chain-no-auth@file,middlewares-strip-identity-headers@file"
       - "traefik.http.routers.openclaw-monitor.service=openclaw-svc"
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/healthz"
@@ -177,6 +176,13 @@ networks:
   openclaw-frontend:
     name: openclaw-frontend
     driver: bridge
+    ipam:
+      # Fixed subnet so Traefik's static address (.30) can be the only entry in
+      # gateway.trustedProxies. ip_range keeps dynamic allocation to .26-.27 so the
+      # static address cannot be handed to another container.
+      config:
+        - subnet: 172.30.100.24/29
+          ip_range: 172.30.100.24/30
   openclaw-home-assistant:
     name: openclaw-home-assistant
     external: true

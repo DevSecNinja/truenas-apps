@@ -55,6 +55,18 @@ Access restriction for Pocket ID users is done only in Pocket ID. The OIDC clien
     recovery for Pocket ID stay independent of Traefik Forward Auth because
     `id.${DOMAINNAME}` uses `chain-no-auth@file`.
 
+### Forwarded Identity Headers
+
+The `main` portal sets `headers` explicitly, which replaces the built-in defaults, so all three are listed in `config/config.yaml` (svlnas only; `config.svlazext.yaml` keeps the defaults):
+
+| Header                    | Claim   | Forwarded by Traefik (`authResponseHeaders`) |
+| ------------------------- | ------- | -------------------------------------------- |
+| `X-Forwarded-User`        | `email` | Yes                                          |
+| `X-Forwarded-Displayname` | `name`  | Yes                                          |
+| `X-Authenticated-User`    | `sub`   | No                                           |
+
+`X-Forwarded-User` carries the email because Entra ID and Pocket ID return the same value for the same person, so an app that trusts it sees one identity whichever provider was used. Previously this header held a provider-specific user ID. Apps that trust the header (currently [OpenClaw](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)) must pair it with an allowlist, and routes that skip forward-auth must strip it (`middlewares-strip-identity-headers@file`). If a claim is missing from an ID token, the header may be empty, so only use claims present in both providers.
+
 ### Config Template Substitution
 
 The config templates (`config/config.yaml` and `config/config.svlazext.yaml`) contain `${VAR}` placeholders for secrets. The `traefik-forward-auth-init` container runs `config/envsubst.sh` at deploy time to substitute values from the per-server SOPS file and writes the processed output to `data/config.yaml`. The main container mounts the processed file read-only.
