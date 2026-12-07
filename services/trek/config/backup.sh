@@ -38,6 +38,20 @@ esac
 work="$(mktemp -d "${TMPDIR:-/tmp}/trek-backup.XXXXXX")"
 cleanup() {
     local status=$? output
+    local -A retained=()
+    if ((status != 0)) && [[ -n "${inventory_complete:-}" && ! -f "${work}/outputs" ]]; then
+        # A dump or discovery failure exits before new outputs are listed.
+        # Reconcile against the completed pre-run inventory with a bounded scan.
+        while IFS= read -r output; do
+            retained["${output}"]=1
+        done <"${work}/before"
+        : >"${work}/outputs"
+        while IFS= read -r -d '' output; do
+            [[ -n "${retained["${output}"]+x}" ]] ||
+                printf '%s\n' "${output}" >>"${work}/outputs"
+        done < <(timeout --signal=TERM --kill-after=10s 20s find /backup -type f -print0 ||
+            printf 'ERROR: TREK backup: failure cleanup scan incomplete\n' >&2)
+    fi
     if ((status != 0)) && [[ -f "${work}/outputs" ]]; then
         # Never retain a new unencrypted or unexpected output in backups.
         # Pre-existing files never appear in this list.
@@ -52,6 +66,7 @@ cleanup() {
     # GnuPG owns files beneath this private, per-run temporary directory.
     rm -rf -- "${work}/gnupg"
     rmdir -- "${work}"
+    return "${status}"
 }
 trap cleanup EXIT
 trap 'printf "ERROR: TREK backup or verification command failed\n" >&2' ERR
@@ -59,6 +74,7 @@ trap 'printf "ERROR: TREK backup or verification command failed\n" >&2' ERR
 # Compare paths, not mtimes: retained files with future timestamps must not
 # be mistaken for this run's output.
 run_stage inventory find /backup -type f -print >"${work}/before"
+inventory_complete=1
 
 (
     # v4 creates SQLite scratch as root, then reads it as the backup user.

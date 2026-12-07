@@ -1614,27 +1614,34 @@ policy. No fresh image scan or `5.2.2` recovery was performed. Any replacement
 requires current exact-artifact inventory/scan, migration compatibility,
 full database/original-key/uploads recovery, and auth-revocation proof.
 
-| Property        | Candidate implementation                                                                                                                |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Job / cadence   | `trek-db-backup`, pinned nfrastack `4.9.2`; deployment-triggered one-shot, no autonomous nightly timer                                  |
-| Source          | `./data/app:/trek-data:ro`, database `/trek-data/travel.db`                                                                             |
-| Output          | `./backups/db-backup`; GPG-encrypted, ZSTD-compressed binary SQLite and SHA1 sidecar                                                    |
-| Retention       | `DEFAULT_CLEANUP_TIME=2880` (48 hours)                                                                                                  |
-| Verification    | Exactly one fresh nonempty matching pair, no extra fresh files; checksum/decrypt/decompress, `quick_check=ok`, `users`/`trips` presence |
-| Environment     | Shared timezone plus explicit backup settings/passphrase; no inherited per-app `.env` or application/OIDC secrets                       |
-| Not in the dump | Original encryption/JWT keys and `./data/uploads`; preserve a matching storage-layer recovery set                                       |
+| Property        | Candidate implementation                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Job / cadence   | `trek-db-backup`, pinned nfrastack `4.9.2`; deployment-triggered one-shot, no autonomous nightly timer                              |
+| Source          | `./data/app:/trek-data:ro`, database `/trek-data/travel.db`                                                                         |
+| Output          | `./backups/db-backup`; GPG-encrypted, ZSTD-compressed binary SQLite and SHA1 sidecar                                                |
+| Retention       | `DEFAULT_CLEANUP_TIME=2880` (48 hours)                                                                                              |
+| Verification    | Exactly one new nonempty matching pair, no extra new files; checksum/decrypt/decompress, `quick_check=ok`, `users`/`trips` presence |
+| Environment     | Shared timezone plus explicit backup settings/passphrase; no inherited per-app `.env` or application/OIDC secrets                   |
+| Not in the dump | Original encryption/JWT keys and `./data/uploads`; preserve a matching storage-layer recovery set                                   |
 
-The [wrapper](services/trek.md#backup) has separate 300-second stage deadlines
-and 10-second KILL grace, not a whole-job deadline. It retains pipeline
-`pipefail`, private scratch cleanup, and stage-named errors; table presence
-alone is not a row-level recovery drill.
+The [wrapper](services/trek.md#backup) runs every stage within one shared
+90-second budget: each stage gets only the remaining time plus a 10-second
+KILL grace, so the worst case fits the 120-second DCCD backup check. It retains
+pipeline `pipefail`, private scratch cleanup, and stage-named errors; table
+presence alone is not a row-level recovery drill.
+New outputs are the paths absent from a pre-dump inventory of `/backup`, so
+mtimes cannot select a retained file. On any failure, including an early dump
+or discovery failure, a bounded scan deletes new files that are not an
+encrypted dump or its SHA1 sidecar; retained files are never touched and the
+original failure status is preserved.
 Checksum verification requires one lowercase SHA1 record naming the selected
 dump (two spaces for text mode or space plus `*` for binary mode), then hashes
 the selected dump directly. It does not trust a manifest path to select another
-file. PR #954 tightens only this verification; no backup artifact, path, engine,
-network, or privileges change, and no new exception is granted. The exception's
-recorded `29c7e97` job and wrapper hash remain historical proof, not runtime
-validation of the revised wrapper.
+file. PR #954 tightens checksum verification and adds the shared budget,
+inventory-based discovery, and failure cleanup above; no backup artifact, path,
+engine, network, or privileges change, and no new exception is granted. The
+exception's recorded `29c7e97` job and wrapper hash remain historical proof, not
+runtime validation of the revised wrapper.
 Persisted key files remain readable in the source mount: root plus `DAC_OVERRIDE`
 can read them, plaintext scratch and passphrase material, and modify outputs.
 Read-only source, no network and the short job do not eliminate exposure;

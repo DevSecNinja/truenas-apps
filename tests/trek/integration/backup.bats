@@ -92,6 +92,31 @@ teardown() {
 	assert_not_called sha1sum
 }
 
+@test "backup: removes new plaintext after an upstream failure and preserves its status" {
+	export BACKUP_SCENARIO=upstream-failure-plaintext
+	run_backup
+	assert_failure 23
+	assert_output --partial 'ERROR: TREK backup: dump failed (exit 23)'
+	assert_output --partial 'removed new unexpected output sqlite3_travel_current.sqlite3'
+	assert_backup_rejected 'backup or verification command failed'
+	assert_dir_exists "${MOCK_LOG}/deadline-cleanup"
+	assert_dir_not_exists "${MOCK_LOG}/deadline-discovery"
+	assert_no_backup_plaintext
+}
+
+@test "backup: removes new plaintext after a discovery failure and keeps the encrypted pair" {
+	export BACKUP_SCENARIO=discovery-failure-plaintext
+	run_backup
+	assert_failure 36
+	assert_output --partial 'removed new unexpected output sqlite3_travel_current.sqlite3'
+	assert_stage_rejected discovery 36
+	assert_dir_exists "${MOCK_LOG}/deadline-cleanup"
+	assert_no_backup_plaintext
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg.sha1"
+	assert_not_called sha1sum
+}
+
 @test "backup: propagates timeout status and cleans temporary files without starting verification" {
 	export BACKUP_SCENARIO=timeout
 	run_backup

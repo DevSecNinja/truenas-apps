@@ -25,8 +25,12 @@ trek_validate_deadline() {
     ;;
   find)
     [[ $# == 5 && "$2" == /backup && "$3" == -type && "$4" == f &&
-      "$5" == -print ]] || bad_call
-    if [[ -d "${MOCK_LOG}/deadline-inventory" ]]; then
+      ("$5" == -print || "$5" == -print0) ]] || bad_call
+    if [[ "$5" == -print0 ]]; then
+      # Only the failure cleanup scan uses NUL-delimited output.
+      [[ "${deadline_seconds}" == 20 ]] || bad_call
+      deadline_stage=cleanup
+    elif [[ -d "${MOCK_LOG}/deadline-inventory" ]]; then
       deadline_stage=discovery
     else
       deadline_stage=inventory
@@ -180,8 +184,12 @@ timeout)
   ;;
 find)
   [[ $# == 4 && "$1" == /backup && "$2" == -type && "$3" == f &&
-    "$4" == -print ]] || bad_call
+    ("$4" == -print || "$4" == -print0) ]] || bad_call
   shift
+  if [[ "$3" == -print0 ]]; then
+    "${REAL_TOUCH}" "${MOCK_LOG}/find-cleanup"
+    exec "${REAL_FIND}" "${BACKUP_ROOT}" "$@"
+  fi
   if [[ ! -e "${MOCK_LOG}/find-inventory" ]]; then
     "${REAL_TOUCH}" "${MOCK_LOG}/find-inventory"
     exec "${REAL_FIND}" "${BACKUP_ROOT}" "$@"
@@ -193,6 +201,10 @@ find)
     ;;
   discovery-pair-failure)
     printf '%s\n' "${dump}" "${dump}.sha1"
+    exit 36
+    ;;
+  discovery-failure-plaintext)
+    printf '%s\n' "${dump}"
     exit 36
     ;;
   tree-cooperative | tree-ignoring)
@@ -218,6 +230,10 @@ backup01-now)
     cp "${FIXTURE_DIR}/dump.txt" "${dump}"
     ;;
   upstream-failure) exit 23 ;;
+  upstream-failure-plaintext)
+    cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"
+    exit 23
+    ;;
   empty-dump) "${REAL_TOUCH}" "${dump}" ;;
   checksum-content-mismatch | checksum-old-record-different)
     cp "${FIXTURE_DIR}/dump-different.txt" "${dump}"
@@ -250,6 +266,9 @@ backup01-now)
   plaintext) cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3" ;;
   compressed-plaintext) cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst" ;;
   unexpected-output) cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/partial.tmp" ;;
+  discovery-failure-plaintext)
+    cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"
+    ;;
   *) ;;
   esac
   ;;

@@ -280,8 +280,9 @@ Deployment-triggered GPG/ZSTD binary SQLite + SHA1, retained 48 hours; no autono
 Verification requires exactly one new nonempty pair, no extra new files, checksum/decrypt/decompress
 success, `quick_check=ok`, and `users`/`trips`. New files are paths absent from a pre-dump
 inventory of `/backup`, so retained files with future timestamps are never selected.
-If a run is rejected after discovery, any new output that is not an encrypted dump or its
-SHA1 sidecar is deleted; older retained backups are never touched.
+If a run fails at any stage, including an early dump or discovery failure, a bounded scan
+deletes any new output that is not an encrypted dump or its SHA1 sidecar; older retained
+backups are never touched and the original failure status is preserved.
 The sidecar must contain one lowercase SHA1 record naming the selected dump
 (two spaces for text mode, or space plus `*` for binary mode). Verification hashes
 that selected dump directly with `sha1sum --`; it never follows a manifest path
@@ -464,8 +465,10 @@ at `29c7e97a8686ef886e5dd2c73c2676b42e098ffd`; recorded wrapper SHA256
 `6b59bb8de430c5de31fb016ccd048a734522f60db7f421242c0d7f29d9d0d42b`.
 
 PR #954 tightens checksum verification to bind the record to the selected dump
-and hash that dump directly. This checksum-only review changes no backup
-artifact, path, engine, network, or privileges and grants no new exception.
+and hash that dump directly. It also adds a shared 90-second stage budget,
+inventory-based discovery, and failure cleanup of new unencrypted outputs.
+These wrapper changes alter no backup artifact, path, engine, network, or
+privileges and grant no new exception.
 The commit/hash above remain the historical proof, not the revised wrapper's
 hash or evidence of a new runtime validation. The original acceptance and
 **2026-12-22** expiry remain unchanged.
@@ -482,9 +485,10 @@ hash or evidence of a new runtime validation. The original acceptance and
 - Only shared `tz.env` plus explicit backup settings/GPG passphrase; no inherited
     app `.env`, `ENCRYPTION_KEY`, JWT or OIDC credentials in the environment.
     Persisted key files remain in the source mount; read-only is not confidentiality.
-- Preserve [all wrapper checks](#backup): 300-second TERM plus 10-second KILL grace
-    **per stage**, not whole-job; one fresh pair, no extra fresh files, checksum,
-    decrypt/decompress, `quick_check`, `users`/`trips`, private scratch and cleanup.
+- Preserve [all wrapper checks](#backup): one shared 90-second budget, each stage
+    bounded by the remaining time plus a 10-second KILL grace; one new pair by
+    path inventory, no extra new files, checksum, decrypt/decompress, `quick_check`,
+    `users`/`trips`, failure cleanup of new unencrypted outputs, private scratch and cleanup.
     Keep `config.watch=config`, `config.sha256=${CONFIG_HASH:-}`, `dccd.backup-jobs=01`.
 
 **Dated evidence, not new execution:** reuse the [November 21 results](#november-21-current-candidate),
