@@ -43,11 +43,48 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 ### Config Structure
 
-| Path                           | Purpose                                                                                  |
-| ------------------------------ | ---------------------------------------------------------------------------------------- |
-| `config/traefik.yml`           | Static configuration — entrypoints, providers, certificate resolvers                     |
-| `config/rules/middlewares.yml` | Middleware chains (`chain-auth`, `chain-no-auth`, rate limiting, headers, IP allowlists) |
-| `data/acme/acme.json`          | Let's Encrypt certificate store (runtime, `600` permissions)                             |
+| Path                           | Purpose                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `config/traefik.yml`           | Static configuration — entrypoints, providers, certificate resolvers                             |
+| `config/rules/middlewares.yml` | Middleware chains (`chain-auth`, `chain-no-auth`, rate limiting, headers, IP allowlists)         |
+| `config/rules/tls-options.yml` | Default TLS option (TLS 1.3 minimum, strict SNI, hybrid post-quantum + P-521/P-384 key exchange) |
+| `data/acme/acme.json`          | Let's Encrypt certificate store (runtime, `600` permissions)                                     |
+
+### TLS Policy and Post-Quantum Key Exchange
+
+The `default` TLS option in `config/rules/tls-options.yml` applies to every router, including the `8444` monitoring entrypoint. It sets `minVersion: VersionTLS13`, `sniStrict: true` and these `curvePreferences`: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `CurveP521`, `CurveP384`. Go ignores the list order and applies its own preference, with hybrids first.
+
+| Client                                                                         | Result                             |
+| ------------------------------------------------------------------------------ | ---------------------------------- |
+| TLS 1.3 offering `X25519MLKEM768`, `SecP256r1MLKEM768` or `SecP384r1MLKEM1024` | Hybrid ML-KEM group negotiated     |
+| TLS 1.3 offering only P-521 or P-384                                           | Classical key exchange (as before) |
+| X25519-only or P-256-only classical clients                                    | Rejected (unchanged)               |
+| TLS 1.2, unknown SNI, missing SNI                                              | Rejected (unchanged)               |
+
+Modern browsers and OpenSSL 3.5+ offer `X25519MLKEM768` by default. Post-quantum key exchange is not required, and pure `MLKEM1024` is not enabled.
+
+<!-- dprint-ignore -->
+!!! note "Scope"
+    Hybrid key exchange protects session keys against "harvest now, decrypt later" attacks. It does not make the Let's Encrypt certificates and signatures, client authentication, Traefik-to-backend connections (Go defaults, not configurable) or any other traffic post-quantum.
+
+Verify after deployment:
+
+```sh
+openssl s_client -connect traefik.${DOMAINNAME}:443 -servername traefik.${DOMAINNAME} -groups X25519MLKEM768 </dev/null 2>&1 | grep -E "Negotiated TLS1.3 group|Peer Temp Key|alert"
+```
+
+Expected output contains `Negotiated TLS1.3 group: X25519MLKEM768`. With `-groups P-384`, expect `Peer Temp Key: ECDH, secp384r1`.
+
+**Test coverage (2026-12-07):**
+
+- **Validated** against an isolated upstream `docker.io/library/traefik:v3.7.10` container (Go 1.26.5) with a synthetic self-signed certificate, using OpenSSL 3.5.6 clients and a Windows Schannel curl client:
+    - All three hybrid groups negotiated
+    - P-384 and P-521 fallback worked
+    - X25519-only, P-256-only, pure `MLKEM1024`, TLS 1.2, unknown SNI and no SNI were rejected
+    - The previous config (`CurveP521`, `CurveP384` only) negotiated no post-quantum group
+- **Not verified**: the pinned DHI image itself (registry requires authentication; its Go toolchain was not inspected) and the production hosts (svlnas, svlazext) after deployment. Run the verification command above after rollout.
+
+See [Traefik TLS algorithms](https://doc.traefik.io/traefik/security/tls-algorithms/) for details.
 
 ### Multi-Server Deployment
 
@@ -74,4 +111,4 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 ## Upgrade Notes
 
-No special upgrade procedures. Traefik handles configuration changes gracefully on restart. Check the [Traefik migration guides](https://doc.traefik.io/traefik/migrate/v2-to-v3/) when upgrading across major versions (e.g. v2 → v3). Image updates are managed by Renovate.
+No special upgrade procedures. Traefik handles configuration changes gracefully on restart. Check the [Traefik migration guides](https://doc.traefik.io/traefik/migrate/v2-to-v3/) when upgrading across major versions (e.g. v2 → v3). Image updates are managed by Renovate. When upgrading to Traefik 3.7.21+, a warning is logged if `curvePreferences` lists no post-quantum group; keep the hybrid entries in `config/rules/tls-options.yml`.
