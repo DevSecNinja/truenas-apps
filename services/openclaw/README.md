@@ -118,8 +118,15 @@ The container name is `openclaw`.
 
 `openclaw-init` checks the mobile header settings before the gateway starts. It
 fails closed if `OPENCLAW_MOBILE_PROXY_TOKEN` is missing, malformed, or shorter
-than 32 characters. Creating the TrueNAS Custom App starts the stack, so the
-token must be in the repository before the first `dccd-app openclaw` run.
+than 32 characters, so OpenClaw does not start. The token must be merged to
+`main` before any deployment of this change:
+
+- On a fresh install, before the first `dccd-app openclaw` run, because creating
+    the TrueNAS Custom App starts the stack.
+- On an existing installation, before the change that adds the header check is
+    merged. Scheduled dccd deploys merged changes automatically, so adding the
+    token afterwards leaves OpenClaw stopped until the next deploy. Adding the
+    token to `main` first is harmless.
 
 On a workstation, from the repository root, add a random value of at least 32
 characters to the encrypted secret file through SOPS. Generate it with a
@@ -283,7 +290,10 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
     so a plain `dccd-app openclaw` cannot remove the network. The new
     `secret.sops.env` no longer has a token, so the gateway cannot start until
     the offline settings exist. If scheduled dccd already redeployed OpenClaw,
-    the container has exited; the same steps recover it. Run on `svlnas`:
+    the container has exited; the same steps recover it. The
+    [mobile proxy token](#prerequisite-mobile-proxy-token-workstation) must
+    also be in `secret.sops.env`, or `openclaw-init` fails before the gateway
+    starts. Run on `svlnas`:
 
     1. `dccd-app openclaw` to pull the changes and decrypt `.env`. OpenClaw
         may fail to start at this point; that is expected.
