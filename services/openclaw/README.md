@@ -64,7 +64,7 @@ and device pairing.
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only))
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID). The iOS `openclaw-mobile-rtr` requires an exact match for `OPENCLAW_MOBILE_PROXY_HEADER` (default `X-OpenClaw-Proxy-Token`) and `OPENCLAW_MOBILE_PROXY_TOKEN`, then applies `chain-no-auth-mobile@file` (IP allowlist, rate limit, secure headers) and strips the proxy header before forwarding to OpenClaw. The proxy token only gates this route; OpenClaw still requires its own setup-code bootstrap and device pairing.
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID). The iOS `openclaw-mobile-rtr` requires an exact match for `OPENCLAW_MOBILE_PROXY_HEADER` (default `X-OpenClaw-Proxy-Token`) and `OPENCLAW_MOBILE_PROXY_TOKEN`, then applies `chain-no-auth-mobile@file` (IP allowlist, rate limit, secure headers) and strips the proxy header and client-supplied identity headers (`X-Forwarded-User`, `X-Forwarded-Displayname`, `X-Authenticated-User`) before forwarding to OpenClaw. The proxy token only gates this route; OpenClaw still requires its own setup-code bootstrap and device pairing.
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
@@ -113,11 +113,31 @@ an environment fallback.
 
 ## First-Run Setup
 
-The aliases must already be sourced from
-`/mnt/vm-pool/apps/scripts/aliases.sh` on `svlnas`. Run all commands on `svlnas`.
 The container name is `openclaw`.
 
+### Prerequisite: mobile proxy token (workstation)
+
+`openclaw-init` checks the mobile header settings before the gateway starts. It
+fails closed if `OPENCLAW_MOBILE_PROXY_TOKEN` is missing, malformed, or shorter
+than 32 characters. Creating the TrueNAS Custom App starts the stack, so the
+token must be in the repository before the first `dccd-app openclaw` run.
+
+On a workstation, from the repository root, add an operator-chosen value of at
+least 32 characters to the encrypted secret file through SOPS:
+
+```sh
+SOPS_EDITOR='code --wait' mise exec -- sops edit services/openclaw/secret.sops.env
+```
+
+Save and close the editor so SOPS re-encrypts the file. Do not put the value in
+plaintext files or Compose configuration. Commit the encrypted change and merge
+it before continuing.
+
 ### 1. Provisioning
+
+The aliases must already be sourced from
+`/mnt/vm-pool/apps/scripts/aliases.sh` on `svlnas`. Run these commands on
+`svlnas`.
 
 1. Pull the changes and decrypt the SOPS files with the app-scoped alias:
 
@@ -143,21 +163,7 @@ The container name is `openclaw`.
     services: {}
     ```
 
-4. Before the first actual deployment, add an operator-chosen
-    `OPENCLAW_MOBILE_PROXY_TOKEN` value of at least 32 characters to the
-    encrypted `services/openclaw/secret.sops.env` file. Edit it through SOPS
-    from the repository root using the established encrypted-file workflow:
-
-    ```sh
-    SOPS_EDITOR='code --wait' mise exec -- sops edit services/openclaw/secret.sops.env
-    ```
-
-    Save and close the editor so SOPS re-encrypts the file. Do not put the value
-    in plaintext files or Compose configuration. The init container checks the
-    header settings before the gateway starts and fails closed if the token is
-    missing, malformed, or shorter than 32 characters.
-
-5. Run the canonical final deployment:
+4. Run the canonical final deployment:
 
     ```sh
     dccd-all
@@ -256,7 +262,8 @@ Prerequisites:
 - The OpenClaw iOS app is installed from the App Store.
 
 The required `OPENCLAW_MOBILE_PROXY_TOKEN` must be configured as described in
-[First-Run Setup](#first-run-setup) before `dccd-all` is run. The init
+[the mobile proxy token prerequisite](#prerequisite-mobile-proxy-token-workstation)
+and merged before OpenClaw is deployed. The init
 container fails closed if the token is missing or invalid. The header name
 defaults to `X-OpenClaw-Proxy-Token`; if you set
 `OPENCLAW_MOBILE_PROXY_HEADER` to a different valid name, use that exact name

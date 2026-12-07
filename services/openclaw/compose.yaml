@@ -9,6 +9,11 @@ services:
     env_file:
       - path: .env # Decrypted from secret.sops.env
         required: false
+    # Pass the Compose-interpolated values the Traefik labels use, so the check
+    # validates exactly what is installed in the router rule.
+    environment:
+      OPENCLAW_MOBILE_PROXY_HEADER: ${OPENCLAW_MOBILE_PROXY_HEADER:-X-OpenClaw-Proxy-Token}
+      OPENCLAW_MOBILE_PROXY_TOKEN: ${OPENCLAW_MOBILE_PROXY_TOKEN:-}
     restart: "no"
     network_mode: none
     mem_limit: 64m
@@ -151,8 +156,12 @@ services:
       - "traefik.http.routers.openclaw-mobile-rtr.entrypoints=https"
       - "traefik.http.routers.openclaw-mobile-rtr.middlewares=chain-no-auth-mobile@file,openclaw-mobile-strip"
       - "traefik.http.routers.openclaw-mobile-rtr.service=openclaw-svc"
-      ## Removes the proxy header before the request reaches OpenClaw (an empty value deletes it).
+      ## Removes the proxy header and client-supplied forward-auth identity headers before the
+      ## request reaches OpenClaw (an empty value deletes a header); this route skips forward-auth.
       - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.${OPENCLAW_MOBILE_PROXY_HEADER:-X-OpenClaw-Proxy-Token}="
+      - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.X-Forwarded-User="
+      - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.X-Forwarded-Displayname="
+      - "traefik.http.middlewares.openclaw-mobile-strip.headers.customrequestheaders.X-Authenticated-User="
       ## Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.openclaw-monitor.rule=Host(`openclaw.${DOMAINNAME}`)"
       - "traefik.http.routers.openclaw-monitor.entrypoints=monitoring"
