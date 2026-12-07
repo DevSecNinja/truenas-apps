@@ -80,6 +80,8 @@ SOPS_EDITOR='code --wait' mise exec -- sops edit "${target}"
 
 Replace remaining sentinels and required user-supplied or shared values in the editor. Save and close the file; SOPS then re-encrypts it. Never redirect decrypted output to a plaintext file.
 
+SOPS writes the decrypted content to a temporary file outside the repository (for example `%TEMP%\<digits>\secret.sops.env`), and VS Code Local History can keep a plaintext copy of it. The tracked workspace setting `workbench.localHistory.exclude` in `.vscode/settings.json` excludes these files, so no user-level setting is needed. It only applies when the file opens in a window that uses this workspace's settings. If in doubt, check `%APPDATA%\Code\User\History` and delete any entry whose `entries.json` `resource` points at the SOPS temporary file.
+
 Check encryption status, reject unresolved sentinels without printing
 plaintext, review the Git status, scan the working tree for leaks, and confirm
 that no generated temporary files remain:

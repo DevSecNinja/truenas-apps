@@ -19,8 +19,19 @@ Home Assistant consolidates control of all your smart home devices — lights, s
 ## Architecture
 
 - **Image**: [home-assistant/home-assistant](https://github.com/home-assistant/core) (s6-overlay)
-- **Networks**: `home-assistant-frontend` (Traefik-facing), `iot-backend` (internal IoT communication — connects to Mosquitto, ESPHome, Frigate, wmbusmeters)
-- **Reverse proxy**: Traefik with `chain-no-auth@file` middleware — HA enforces its own login, MFA, and long-lived access tokens. Forward-auth would break the Companion mobile app's direct OAuth flow.
+- **Networks**: `home-assistant-frontend` (Traefik-facing), `iot-backend` (internal IoT communication — connects to Mosquitto, ESPHome, Frigate, wmbusmeters), `openclaw-home-assistant` (internal, shared only with OpenClaw for the read-only MCP endpoint)
+- **Reverse proxy**: Traefik with dedicated `chain-no-auth-home-assistant@file` middleware for the frontend — uses existing `middlewares-rate-limit-loose` (500 average / 300 burst) to accommodate parallel frontend requests, plus unchanged `middlewares-secure-headers` (including CSP). HA enforces its own login, MFA, and long-lived access tokens. Forward-auth would break the Companion mobile app's direct OAuth flow. The shared `chain-no-auth@file` and HA monitoring router remain unchanged.
+
+### OpenClaw Read-Only Access
+
+The `openclaw-home-assistant` network is `internal: true`, owned by `_bootstrap`, and joined only by `home-assistant` and `openclaw`. Its sole purpose is to let OpenClaw call Home Assistant's built-in Model Context Protocol Server at `http://home-assistant:8123/api/mcp` without a Traefik hop.
+
+- **Dedicated user**: OpenClaw must use a non-admin Home Assistant user (`openclaw`, created by `scripts/openclaw-ha-token.sh`) with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role.
+- **Entity allowlist**: only entities exposed to Assist (Settings > Voice assistants > Expose) are visible to the MCP server. Keep the list small.
+- **Production guard**: the production Home Assistant on VLAN50 must stay unreachable from OpenClaw. OpenClaw keeps routed egress through its non-internal `openclaw-frontend` bridge, so the internal network does not block VLAN50 by itself. A verified router or UniFi firewall block is a prerequisite, which this repository cannot enforce.
+- **No configuration change**: the `trusted_proxies` range in `configuration.yaml` already covers the Docker bridge.
+
+See [OpenClaw: Home Assistant Access](openclaw.md#home-assistant-access-read-only) for the MCP server settings, agent configuration, and setup steps.
 
 ### s6-overlay Exceptions
 

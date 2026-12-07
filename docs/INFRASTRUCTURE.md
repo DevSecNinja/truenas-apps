@@ -505,6 +505,18 @@ effective runtime UID remains the explicitly configured non-root identity,
 which worked in the proxy test. No host UID-range or dependency change is
 required by this deployment.
 
+### Immich Egress Proxies
+
+Immich runs two per-service Squid proxies, `immich-server-proxy` and
+`immich-ml-proxy`, on the same digest-pinned Canonical image as the browser
+proxies. Each mounts its own read-only config from
+`services/immich/config/squid/` and allows HTTPS `CONNECT` only to a fixed host
+allowlist. Like the browser proxies, neither needs a dataset, host service
+account, ownership init, new secret, or backup. Each runs as `65534:65534`
+with `/tmp` scratch, a read-only root, dropped capabilities,
+`${PROXY_MEM_LIMIT:-256m}`, and a 100-PID limit, with no published ports.
+See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egress-model).
+
 ### Shared Purpose Groups
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
@@ -1120,6 +1132,21 @@ invalid bigint conversion; `4.9.2` preserves the proven v4 workflow but is an
 unsupported artifact from the actively maintained nfrastack upstream project.
 Pocket ID's backup-only exception does not cover Dawarich; see the
 [v4 compatibility constraint](BACKUP.md#v4-compatibility-constraint).
+
+### OpenClaw Home Assistant Network
+
+The internal `openclaw-home-assistant` network is owned by `_bootstrap`
+(attached to `arr-egress-init` so Docker creates it) and referenced as external
+by `openclaw` and `home-assistant` only. A full `dccd.sh` deployment processes
+`_bootstrap` first, so the network exists before either consumer on a fresh
+host. It is `internal: true` and Docker allocates its subnet. It gives OpenClaw
+read-only access to the svlnas Home Assistant through the MCP endpoint and does
+not reach `iot-backend`. It does not block routed access to the
+production Home Assistant on VLAN50, because OpenClaw keeps egress through its
+`openclaw-frontend` bridge; a verified router or UniFi firewall block is a
+prerequisite. No dataset, UID, or GID changes are involved. See
+[Architecture](ARCHITECTURE.md#exception-openclaw-home-assistant) and the
+[OpenClaw guide](services/openclaw.md#home-assistant-access-read-only).
 
 ### Karakeep Dataset
 

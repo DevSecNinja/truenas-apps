@@ -130,7 +130,9 @@ metadata:
     import: false
 
 newVersionCheck:
-  enabled: true
+  # Disabled: the server has no general internet egress (only the OAuth
+  # allowlist via immich-server-proxy). Renovate tracks new Immich releases.
+  enabled: false
 
 nightlyTasks:
   clusterNewFaces: true

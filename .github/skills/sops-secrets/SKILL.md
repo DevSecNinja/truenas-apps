@@ -204,12 +204,13 @@ SOPS_EDITOR='code --wait' mise exec -- sops edit "${target}"
 Replace remaining `GENERATE` sentinels and any required user-supplied or shared values, then save and close the editor so SOPS re-encrypts the file.
 
 **VS Code Local History warning.** VS Code can keep a plaintext copy of the
-SOPS temporary editor file under its Local History. The workspace setting
-`workbench.localHistory.exclude` in `.vscode/settings.json` excludes
-`secret*.sops.env` files, including ones under `Temp` and `tmp` directories,
-but it only applies when the temporary file opens in a window that uses this
-workspace's settings. If it opens in a different window, the exclude does not
-apply. After every edit, check `%APPDATA%\Code\User\History` and delete any
+SOPS temporary editor file under its Local History. The tracked workspace
+setting `workbench.localHistory.exclude` in `.vscode/settings.json` excludes
+`secret*.sops.env` files, including ones under `Temp` and `tmp` directories.
+No user-level setting or dotfiles script is needed; do not edit the user's
+live `settings.json` for this. The setting only applies when the temporary
+file opens in a window that uses this workspace's settings. If it opens in a
+different window, the exclude does not apply. After every edit, check `%APPDATA%\Code\User\History` and delete any
 entry folder whose `entries.json` `resource` points at the SOPS temporary file
 (for example `%TEMP%\<digits>\secret.sops.env`). Do not print the contents of
 those files.

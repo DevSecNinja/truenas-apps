@@ -64,7 +64,9 @@ setup() {
 
 @test "signal: OpenClaw keeps its existing networks and never joins the Signal egress networks" {
     run yq -r '.services.openclaw.networks[]' "${COMPOSE}"
-    assert_output "$(printf 'openclaw-frontend\nopenclaw-signal')"
+    assert_output --partial "openclaw-frontend"
+    assert_output --partial "openclaw-signal"
+    refute_output --partial "openclaw-signal-egress"
 }
 
 @test "signal: signal-cli is routed through the proxy and ignores untrusted attachments" {
