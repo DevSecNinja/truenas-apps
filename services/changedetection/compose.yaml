@@ -64,6 +64,11 @@ services:
       PLAYWRIGHT_DRIVER_URL: http://172.30.100.22:9222
       PLAYWRIGHT_BROWSER_TYPE: chromium
       FAST_PUPPETEER_CHROME_FETCHER: "false"
+      # Non-browser fetcher and notification HTTP(S) use the public-only proxy.
+      # The CDP endpoint is a private address and must bypass it.
+      HTTP_PROXY: http://changedetection-browser-proxy:3128
+      HTTPS_PROXY: http://changedetection-browser-proxy:3128
+      NO_PROXY: 172.30.100.22,localhost,127.0.0.1
       DISABLE_VERSION_CHECK: "true"
       PYTHONDONTWRITEBYTECODE: "1"
       HOME: /tmp

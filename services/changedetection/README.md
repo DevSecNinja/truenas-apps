@@ -82,7 +82,26 @@ or profile-related manual shutdown is required for this transition.
 | -------------------------------- | --------------------------------------------------------------------------------------- |
 | `changedetection-browser`        | App, Chrome, and browser proxy; private, internal, IPv4-only CDP and HTTP proxy traffic |
 | `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites                   |
-| `changedetection-frontend`       | App and Traefik; UI/API traffic and app egress                                          |
+| `changedetection-frontend`       | App and Traefik; UI/API traffic and direct egress for non-proxied notifications         |
+
+#### Non-Browser Fetch Egress
+
+The app's `requests`-based fetcher and Apprise notifications to public HTTPS
+targets use the same proxy:
+
+| Variable      | Value                                       | Purpose                                               |
+| ------------- | ------------------------------------------- | ----------------------------------------------------- |
+| `HTTP_PROXY`  | `http://changedetection-browser-proxy:3128` | Requests-based fetcher and notification HTTP traffic  |
+| `HTTPS_PROXY` | `http://changedetection-browser-proxy:3128` | Same paths for HTTPS requests                         |
+| `NO_PROXY`    | `172.30.100.22,localhost,127.0.0.1`         | Keeps the Playwright CDP endpoint and loopback direct |
+
+`changedetection-frontend` is intentionally **not** `internal: true`.
+Notification targets that are not public HTTPS (for example LAN webhooks or
+SMTP) still egress directly from the app. Per-watch proxy overrides and
+`extra_proxies` remain outside the public-only policy.
+
+The shared `squid.conf` also defines an AI listener on port `3129`. It is
+unused in this stack.
 
 The HTTP CDP endpoint uses the reserved Chrome address. The read-only
 `../shared/config/browser/launch.mjs` checks the version
@@ -145,8 +164,9 @@ together for recreation on deployment. No custom image publication is needed.
     Internal-site monitoring is intentionally unsupported. Do not add
     `DIRECT` fallbacks, bypass rules, extra Chrome egress networks, or
     unreviewed per-watch proxy overrides to work around denials. The policy
-    targets browser HTTP(S) redirect/subresource SSRF, not every app fetch
-    path or arbitrary watch proxy override. The launcher uses
+    targets browser HTTP(S) redirect/subresource SSRF plus the proxied
+    app fetch paths, not every notification target or arbitrary watch proxy
+    override. The launcher uses
     `--no-sandbox`; a native-code compromise could reach its app and proxy
     peers on the shared internal control network. This is not full
     native-code compromise containment or protection against browser zero-days.

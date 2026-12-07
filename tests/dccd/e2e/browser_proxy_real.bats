@@ -161,13 +161,23 @@ check_source_browser_policy() {
         (.services.changedetection.environment.PLAYWRIGHT_DRIVER_URL == "http://172.30.100.22:9222") and
         ($browser.networks."changedetection-browser".ipv4_address == "172.30.100.22") and
         (.services.changedetection.environment.PLAYWRIGHT_BROWSER_TYPE == "chromium") and
-        (.services.changedetection.environment.FAST_PUPPETEER_CHROME_FETCHER == "false")
+        (.services.changedetection.environment.FAST_PUPPETEER_CHROME_FETCHER == "false") and
+        (.services.changedetection.environment.HTTP_PROXY == "http://changedetection-browser-proxy:3128") and
+        (.services.changedetection.environment.HTTPS_PROXY == "http://changedetection-browser-proxy:3128") and
+        (.services.changedetection.environment.NO_PROXY == "172.30.100.22,localhost,127.0.0.1")
       else
         ((.services."karakeep-workers".profiles // []) | length == 0) and
         (.services."karakeep-workers".depends_on.karakeep.condition == "service_healthy") and
         (all((.services.karakeep, .services."karakeep-workers");
           (.environment.CRAWLER_HEADLESS_BROWSER == "true") and
-          (.environment.BROWSER_WEB_URL == "http://karakeep-chrome:9222")))
+          (.environment.BROWSER_WEB_URL == "http://karakeep-chrome:9222") and
+          (.environment.CRAWLER_HTTP_PROXY == "http://karakeep-browser-proxy:3128") and
+          (.environment.CRAWLER_HTTPS_PROXY == "http://karakeep-browser-proxy:3128") and
+          (.environment.CRAWLER_NO_PROXY == null) and
+          (.environment.OPENAI_PROXY_URL == "http://karakeep-browser-proxy:3129") and
+          (.networks | networks | index("karakeep-browser") != null))) and
+        (.services."karakeep-workers".networks | networks | index("karakeep-frontend") == null) and
+        (.networks."karakeep-frontend".internal == true)
       end) and
       ($browser.environment.BROWSER_ALLOW_UNPATCHED_VERSION == null) and
       ($browser.image | test("^dhi\\.io/playwright:[^@]+(@sha256:[a-f0-9]{64})?$")) and
@@ -245,6 +255,24 @@ check_source_browser_policy() {
     assert_success
     assert_line "HTTP example.com: 200"
     assert_line "HTTPS example.com: 200 (verified TLS)"
+    assert_canary_untouched
+}
+
+@test "browser_proxy: AI listener denies every destination except the provider host" {
+    policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
+    start_policy_fixture
+    run docker exec "${POLICY_CLIENT}" python /probe.py deny-ai-listener
+    assert_success
+    assert_output "ai-listener: 6 non-provider requests denied with Squid 403"
+    assert_canary_untouched
+}
+
+@test "browser_proxy: AI listener admits a certificate-verified provider tunnel" {
+    policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
+    start_policy_fixture true
+    run docker exec "${POLICY_CLIENT}" python /probe.py ai-listener-allowed
+    assert_success
+    assert_output "ai-listener: api.openai.com tunnel allowed (verified TLS)"
     assert_canary_untouched
 }
 

@@ -144,15 +144,15 @@ starting the server.
 
 ### Services
 
-| Container                | Role                                                                  |
-| ------------------------ | --------------------------------------------------------------------- |
-| `karakeep`               | Web UI and API on the internal container port `3000`                  |
-| `karakeep-browser-proxy` | Stateless Squid proxy; filters browser HTTP(S) to public websites     |
-| `karakeep-chrome`        | DHI browser with a mandatory Chromium version floor                   |
-| `karakeep-db-backup`     | One-shot encrypted SQLite backup sidecar                              |
-| `karakeep-init`          | Validates required settings and assigns runtime directory ownership   |
-| `karakeep-meilisearch`   | Full-text search engine on the internal port `7700`                   |
-| `karakeep-workers`       | Background crawling, asset processing, indexing, and optional AI work |
+| Container                | Role                                                                   |
+| ------------------------ | ---------------------------------------------------------------------- |
+| `karakeep`               | Web UI and API on the internal container port `3000`                   |
+| `karakeep-browser-proxy` | Stateless Squid proxy; filters browser and app HTTP(S) to public sites |
+| `karakeep-chrome`        | DHI browser with a mandatory Chromium version floor                    |
+| `karakeep-db-backup`     | One-shot encrypted SQLite backup sidecar                               |
+| `karakeep-init`          | Validates required settings and assigns runtime directory ownership    |
+| `karakeep-meilisearch`   | Full-text search engine on the internal port `7700`                    |
+| `karakeep-workers`       | Background crawling, asset processing, indexing, and optional AI work  |
 
 ### Browser Rendering and Screenshots
 
@@ -219,6 +219,32 @@ or host dependency is required.
 Internal-site crawling is intentionally unsupported. Do not add `DIRECT`
 fallbacks, proxy bypass rules, or extra Chrome egress networks to restore it.
 
+#### Application Fetch Egress
+
+The same proxy also carries the web and worker plain fetch paths. These
+settings are in the shared Compose environment block:
+
+| Variable              | Value                                | Purpose                                                                                    |
+| --------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `CRAWLER_HTTP_PROXY`  | `http://karakeep-browser-proxy:3128` | Crawler, RSS, webhooks, link preview, favicon, `yt-dlp`, and `monolith` HTTP requests      |
+| `CRAWLER_HTTPS_PROXY` | `http://karakeep-browser-proxy:3128` | Same paths for HTTPS requests                                                              |
+| `CRAWLER_NO_PROXY`    | Not set                              | Must stay unset so no destination skips the proxy                                          |
+| `OPENAI_PROXY_URL`    | `http://karakeep-browser-proxy:3129` | AI inference calls; used only when `KARAKEEP_OPENAI_API_KEY` is set and harmless otherwise |
+
+These paths use the same public-only policy as the browser. No global
+`HTTP_PROXY` or `HTTPS_PROXY` is set, so Meilisearch, the app's own API URL,
+and the Chrome CDP endpoint stay direct.
+
+The AI listener on port `3129` admits only `api.openai.com`; the public-only
+rules still apply on top.
+
+<!-- dprint-ignore -->
+!!! note "AI provider limitation"
+    Ollama and custom `OPENAI_BASE_URL` endpoints are not supported through
+    this proxy. Karakeep has no proxy support for Ollama, and the `3129`
+    listener denies any host other than `api.openai.com`. Do not widen the
+    listener or add bypass rules to enable them.
+
 #### Browser Threat Model
 
 <!-- dprint-ignore -->
@@ -249,8 +275,8 @@ destination checks rather than relying only on app-side validation before
 browser resolution. This targets redirect/subresource SSRF; it is not a
 blanket guarantee against every DNS-rebinding or native-code attack;
 complete DNS-rebinding protection has not been established. The
-web/worker plain HTTP path and optional AI calls retain their own egress and
-are not forced through this browser proxy. Review the upstream
+web/worker plain HTTP path and optional OpenAI calls also use the proxy; see
+[Application Fetch Egress](#application-fetch-egress). Review the upstream
 [security considerations](https://docs.karakeep.app/administration/security-considerations/)
 and the
 [source revision reviewed for this deployment](https://github.com/karakeep-app/karakeep/tree/a1a887d5a0c311aacfbe13fcc080b1ddef5b8175)
@@ -302,6 +328,8 @@ workflows. No version exception is active. See
 - The stateless browser proxy uses `65534:65534`, distinct from DHI.
     It has a read-only root, dropped capabilities, and bounded resources.
     Chrome waits for its denial-check health probe.
+- The proxy serves a second listener on port `3129` that admits only
+    `api.openai.com` for optional AI calls; the public-only rules still apply.
 - Only the web container is routed through Traefik. Meilisearch remains on the
     internal backend network. Chrome is internal-browser-network-only; only the
     browser proxy joins the browser egress bridge.
@@ -327,7 +355,10 @@ workflows. No version exception is active. See
 | `karakeep-backend`        | Web, workers, and Meilisearch; internal application and search traffic       |
 | `karakeep-browser`        | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic |
 | `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites        |
-| `karakeep-frontend`       | Web and workers; Traefik access plus outbound crawling and optional AI calls |
+| `karakeep-frontend`       | Web and Traefik; `internal: true`, so Traefik reaches the web service only   |
+
+Workers reach the web service on `karakeep-backend` and do not join
+`karakeep-frontend`. All app egress goes through `karakeep-browser-proxy`.
 
 ## Secrets
 
