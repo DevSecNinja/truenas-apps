@@ -63,7 +63,7 @@ stage_fixed = true
 
 [pre-commit.commands.sops-encryption-check]
 run = "bash scripts/check-sops-encryption.sh {staged_files}"
-glob = ["**/secret.sops.env"]
+glob = ["**/*.sops.env"]
 
 [pre-commit.commands.validate-servers-schema]
 run = "mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Marker-only hook contract: synthetic files, real grep, no SOPS execution.
+# Structural hook contract: synthetic files, real grep, no SOPS execution.
 
 load '../../libs/bats-support/load'
 load '../../libs/bats-assert/load'
@@ -16,10 +16,24 @@ setup() {
 	SPACED="${TEST_ROOT}/second marked.env"
 	UNMARKED="${TEST_ROOT}/unmarked file.env"
 	assert_file_exists "${CHECK_SCRIPT}"
-	printf '%s\n' 'sops_mac=synthetic-marker-only' >"${MARKED}"
+	printf '%s\n' '#ENC[AES256_GCM,data:Y29tbWVudA==,iv:eA==,tag:eA==,type:comment]' \
+		'FIRST=ENC[AES256_GCM,data:bW9jaw==,iv:bW9jaw==,tag:bW9jaw==,type:str]' \
+		'OPTIONAL=' \
+		'' \
+		'sops_age__list_0__map_recipient=age1example' \
+		'sops_mac=ENC[AES256_GCM,data:bW9jaw==,iv:bW9jaw==,tag:bW9jaw==,type:str]' \
+		'sops_version=3.13.3' >"${MARKED}"
 	cp -- "${MARKED}" "${SPACED}"
 	printf '%s\n' 'NOTE=synthetic-content-must-not-appear' \
 		'not_sops_mac=synthetic-not-a-line-prefix' >"${UNMARKED}"
+}
+
+write_with_line() {
+	local target="$1" line="$2"
+	{
+		printf '%s\n' "${line}"
+		cat -- "${MARKED}"
+	} >"${target}"
 }
 
 teardown() {
@@ -60,4 +74,37 @@ teardown() {
 	run bash "${CHECK_SCRIPT}"
 	assert_failure 1
 	assert_output 'ERROR: provide at least one encrypted dotenv file'
+}
+
+@test "check_sops_encryption: plaintext beside valid metadata fails without printing the value" {
+	local leaked="${TEST_ROOT}/secret.svlazext.sops.env"
+	write_with_line "${leaked}" 'API_TOKEN=synthetic-plaintext-must-not-appear'
+	run bash "${CHECK_SCRIPT}" "${MARKED}" "${leaked}"
+	assert_failure 1
+	assert_output "ERROR: ${leaked} line 1 (API_TOKEN) has an unencrypted value"
+	refute_output --partial 'synthetic-plaintext-must-not-appear'
+}
+
+@test "check_sops_encryption: partial ENC prefixes and CRLF plaintext are rejected" {
+	local leaked="${TEST_ROOT}/partial.env" line
+	for line in 'TOKEN=ENC[AES256_GCM,unterminated' 'TOKEN=xENC[AES256_GCM,data:x]' $'TOKEN=plain\r'; do
+		write_with_line "${leaked}" "${line}"
+		run bash "${CHECK_SCRIPT}" "${leaked}"
+		assert_failure 1
+		assert_output "ERROR: ${leaked} line 1 (TOKEN) has an unencrypted value"
+	done
+}
+
+@test "check_sops_encryption: non-assignment lines and missing version fail closed" {
+	local broken="${TEST_ROOT}/broken.env"
+	write_with_line "${broken}" 'export TOKEN=synthetic-plaintext-must-not-appear'
+	run bash "${CHECK_SCRIPT}" "${broken}"
+	assert_failure 1
+	assert_output "ERROR: ${broken} line 1 is not a dotenv assignment"
+	refute_output --partial 'synthetic-plaintext-must-not-appear'
+
+	grep -v '^sops_version=' "${MARKED}" >"${broken}"
+	run bash "${CHECK_SCRIPT}" "${broken}"
+	assert_failure 1
+	assert_output "ERROR: ${broken} is not SOPS-encrypted"
 }
