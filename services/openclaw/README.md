@@ -624,15 +624,15 @@ The `home-assistant` agent must have no browser, web fetch or search, exec or sh
 
 The `home-assistant` agent can carry a name, logo, description, starter prompts and a short answer profile. It changes presentation and answer style only. The agent id, workspace, `agentDir`, bindings, session history and credentials, the model settings, the tool allow and deny lists, the `main` agent, the global defaults, memory and schedules are not touched.
 
-| Item            | Where it lives                                                                                                              | Value                                                                       |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Display name    | `agents.entries.home-assistant.identity.name`                                                                               | `Home Assistant`                                                            |
-| Logo            | `identity.avatar`, a workspace-relative path to `avatars/home-assistant.png`; only set when you pass `--avatar` (see below) | Optional, supplied by the operator                                          |
-| Fallback emoji  | `identity.emoji`                                                                                                            | House                                                                       |
-| Persona theme   | `identity.theme`                                                                                                            | `calm, precise, read-only` (persona metadata, not a UI colour)              |
-| Description     | `agents.entries.home-assistant.description`                                                                                 | `Read-only home insights`                                                   |
-| Starter prompts | `agents.entries.home-assistant.recommendedPrompts`                                                                          | A current home overview, and which exposed sensors are unavailable          |
-| Answer profile  | A managed block in the workspace `AGENTS.md`, and a short one in `SOUL.md`                                                  | Concise answers with units, current readings, honest about gaps (see below) |
+| Item            | Where it lives                                                             | Value                                                                       |
+| --------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Display name    | `agents.entries.home-assistant.identity.name`                              | `Home Assistant`                                                            |
+| Logo            | None. The built-in house emoji is the avatar (`identity.emoji`)            | Settled: no custom logo                                                     |
+| Fallback emoji  | `identity.emoji`                                                           | House                                                                       |
+| Persona theme   | `identity.theme`                                                           | `calm, precise, read-only` (persona metadata, not a UI colour)              |
+| Description     | `agents.entries.home-assistant.description`                                | `Read-only home insights`                                                   |
+| Starter prompts | `agents.entries.home-assistant.recommendedPrompts`                         | A current home overview, and which exposed sensors are unavailable          |
+| Answer profile  | A managed block in the workspace `AGENTS.md`, and a short one in `SOUL.md` | Concise answers with units, current readings, honest about gaps (see below) |
 
 `identity` and `description` are supported by the pinned OpenClaw 2026.12.2 and `recommendedPrompts` takes up to three strings of at most 128 characters each. It replaces the default welcome suggestions in the Control UI, and clicking one sends it as a normal message. Config `identity` wins over the name in the workspace `IDENTITY.md`, so that file is never edited. The workspace `AGENTS.md`, `SOUL.md` and `IDENTITY.md` are injected into every session by OpenClaw, so the agent needs no file tool to read them. These findings come from the 2026.12.2 source and docs and the rendering in the Control UI is not yet checked on the NAS.
 
@@ -640,9 +640,9 @@ The answer profile asks the agent to give concise factual answers with units, fe
 
 The two managed blocks are tracked in `services/openclaw/ha-agent/`. The script `scripts/openclaw-ha-agent-profile.sh` applies them on the host. It takes the shared deployment lock, writes a backup, adds the managed blocks between `truenas-apps:ha-profile` markers (existing content outside them is kept, and a second run changes nothing), stops the gateway, sets the three config paths with the offline `openclaw_offline config set --batch-json` route from above, compares the protected settings before and after (`main`, the `home-assistant` tool policy, defaults, `tools` and `bindings`), starts the gateway and waits up to five minutes for `healthy`. Both managed files are checked before anything is written. If anything fails after that, including a protected setting that differs or cannot be read, or a gateway that does not become healthy, the script restores `openclaw.json` and the workspace files from the backup and starts the gateway again. `--no-guard` only reports a difference or an unreadable setting instead of failing. Use it only when the guard fails because of output noise, never to accept a changed policy. Reading the protected settings with `config get` and treating a missing path as unset was not verified against the real CLI output.
 
-The logo is not bundled in this repository. The [Home Assistant logo notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md) states that the logo is not released under the CC licence of that repository and that all rights are reserved, and Home Assistant is a trademark of the Open Home Foundation. Without `--avatar` the agent shows the house emoji. To show the logo, download the official logomark yourself from the [Home Assistant brand page](https://design.home-assistant.io/#brand/logo), follow its guidelines (use it unmodified, without a container, outline or shadow, and do not imply that the agent is an official product), and check that your use is permitted. This is a decision for the owner. Save it as a PNG of at most 2 MB on `svlnas` as `/tmp/home-assistant-logomark.png`, for example with `scp`.
+The avatar is the built-in house emoji and the rollout does not pass `--avatar`, so no logo file is used. The Home Assistant logo is all rights reserved by the Open Home Foundation ([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)), which is why none is bundled. The script keeps an optional `--avatar FILE` for a PNG you supply, which this setup does not use.
 
-Run the rollout on `svlnas` after the pull. The first block pulls the merged files, the second applies the profile:
+Run the rollout on `svlnas` after the pull. The first block pulls the merged files, the second applies the profile with the house emoji:
 
 ```sh
 dccd-app openclaw
@@ -650,12 +650,6 @@ dccd-app openclaw
 
 ```sh
 cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh
-```
-
-To also set the logo, use this block instead of the one above, after saving the PNG as described. A file that is not a PNG, or is over 2 MB, is refused before anything changes:
-
-```sh
-cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh --avatar /tmp/home-assistant-logomark.png
 ```
 
 The backup is written next to `openclaw.json`, in `/mnt/vm-pool/apps/services/openclaw/data/ha-agent-profile-backup-*`. To undo the rollout, restore the newest backup. It also reverts any other `openclaw.json` change made since, so do not use it after later configuration work:
