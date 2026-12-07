@@ -92,6 +92,33 @@ teardown() {
 	assert_not_called sha1sum
 }
 
+@test "backup: refuses to dump when a retained backup name is not older than the clock" {
+	local name="${BACKUP_ROOT}/sqlite3_travel_20991231-235959.sqlite3.zst.gpg"
+	cp "${FIXTURE_DIR}/dump.txt" "${name}"
+	cp "${FIXTURE_DIR}/retained-sidecar.txt" "${name}.sha1"
+	run_backup
+	assert_failure 1
+	assert_output --partial 'is not after retained backup 20991231-235959; refusing to risk overwriting it'
+	assert_not_called backup01-now
+	assert_dir_not_exists "${MOCK_LOG}/deadline-discovery"
+	run cmp "${FIXTURE_DIR}/dump.txt" "${name}"
+	assert_success
+	run cmp "${FIXTURE_DIR}/retained-sidecar.txt" "${name}.sha1"
+	assert_success
+	assert_no_backup_plaintext
+}
+
+@test "backup: proceeds when every retained backup name is older than the clock" {
+	local name="${BACKUP_ROOT}/sqlite3_travel_19990101-000000.sqlite3.zst.gpg"
+	cp "${FIXTURE_DIR}/dump.txt" "${name}"
+	cp "${FIXTURE_DIR}/retained-sidecar.txt" "${name}.sha1"
+	run_backup
+	assert_success
+	assert_called backup01-now
+	assert_file_exists "${name}"
+	assert_file_exists "${name}.sha1"
+}
+
 @test "backup: removes new plaintext after an upstream failure and preserves its status" {
 	export BACKUP_SCENARIO=upstream-failure-plaintext
 	run_backup

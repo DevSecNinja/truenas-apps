@@ -1633,7 +1633,10 @@ New outputs are the paths absent from a pre-dump inventory of `/backup`, so
 mtimes cannot select a retained file. On any failure, including an early dump
 or discovery failure, a bounded scan deletes new files that are not an
 encrypted dump or its SHA1 sidecar; retained files are never touched and the
-original failure status is preserved.
+original failure status is preserved. Before dumping, the wrapper refuses to run unless the
+local clock is newer than every retained timestamped dump name, so a repeated
+v4 timestamp (clock or DST rollback) fails closed instead of overwriting a
+verified pair.
 Checksum verification requires one lowercase SHA1 record naming the selected
 dump (two spaces for text mode or space plus `*` for binary mode), then hashes
 the selected dump directly. It does not trust a manifest path to select another

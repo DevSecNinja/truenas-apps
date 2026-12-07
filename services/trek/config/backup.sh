@@ -76,6 +76,21 @@ trap 'printf "ERROR: TREK backup or verification command failed\n" >&2' ERR
 run_stage inventory find /backup -type f -print >"${work}/before"
 inventory_complete=1
 
+# v4 names each pair sqlite3_travel_<local %Y%m%d-%H%M%S> and moves it over any
+# same-named file, so a repeated timestamp would replace a retained backup
+# before verification. Run only when this second is newer than every retained
+# name; a clock or DST rollback then fails closed instead of overwriting.
+newest=""
+while IFS= read -r output; do
+    if [[ "${output}" =~ /sqlite3_travel_([0-9]{8}-[0-9]{6})\.sqlite3\.zst\.gpg(\.sha1)?$ &&
+        "${BASH_REMATCH[1]}" > "${newest}" ]]; then
+        newest="${BASH_REMATCH[1]}"
+    fi
+done <"${work}/before"
+printf -v now '%(%Y%m%d-%H%M%S)T' -1
+[[ -z "${newest}" || "${now}" > "${newest}" ]] ||
+    fail "clock ${now} is not after retained backup ${newest}; refusing to risk overwriting it"
+
 (
     # v4 creates SQLite scratch as root, then reads it as the backup user.
     # Its private temporary directory protects that intermediate file.

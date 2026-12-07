@@ -280,6 +280,10 @@ Deployment-triggered GPG/ZSTD binary SQLite + SHA1, retained 48 hours; no autono
 Verification requires exactly one new nonempty pair, no extra new files, checksum/decrypt/decompress
 success, `quick_check=ok`, and `users`/`trips`. New files are paths absent from a pre-dump
 inventory of `/backup`, so retained files with future timestamps are never selected.
+Before the dump, the wrapper refuses to run unless the current local timestamp is newer
+than every retained `sqlite3_travel_<YYYYMMDD-HHMMSS>` name. v4 moves a new pair over any
+same-named file, so a clock or DST rollback fails closed (for example during the repeated
+autumn DST hour) instead of replacing a verified backup with an unverified one.
 If a run fails at any stage, including an early dump or discovery failure, a bounded scan
 deletes any new output that is not an encrypted dump or its SHA1 sidecar; older retained
 backups are never touched and the original failure status is preserved.
