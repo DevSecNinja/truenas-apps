@@ -23,6 +23,7 @@ setup() {
   printf '# Existing operating instructions\n\nKeep this line.\n' >"${WS}/AGENTS.md"
   printf '# Existing identity\n- Name: Old\n' >"${WS}/IDENTITY.md"
   cp "${WS}/IDENTITY.md" "${WORK}/IDENTITY.original"
+  printf '\x89PNG\r\n\x1a\nfake image body' >"${WORK}/logo.png"
 
   export PATH="${WORK}/bin:${PATH}"
   export MOCK_LOG MOCK_DATA="${DATA}"
@@ -62,6 +63,14 @@ if [ "${sub[0]} ${sub[1]}" = "config set" ]; then
     exit "${MOCK_SET_RC:-0}"
 fi
 if [ "${sub[0]} ${sub[1]}" = "config get" ]; then
+    if [ -n "${MOCK_GET_FAIL:-}" ]; then
+        echo "connection refused" >&2
+        exit 1
+    fi
+    if [ -n "${MOCK_GET_ABSENT:-}" ] && [ "${sub[2]}" = "bindings" ]; then
+        echo "Config path not found: bindings" >&2
+        exit 1
+    fi
     if [ -f "${MOCK_LOG}/set.done" ] && [ -n "${MOCK_TOOLS_CHANGE:-}" ] && [ "${sub[2]}" = "agents.entries.home-assistant.tools" ]; then
         echo '{"allow":["changed"]}'
     else
@@ -78,11 +87,10 @@ teardown() {
   rm -rf "${WORK}"
 }
 
-@test "apply installs the avatar and managed blocks and keeps existing content" {
+@test "apply installs the managed blocks and keeps existing content" {
   run bash "${SCRIPT}" apply
   assert_success
-  [ -f "${WS}/avatars/home-assistant.png" ]
-  cmp "${WS}/avatars/home-assistant.png" "${REPO_ROOT}/services/openclaw/ha-agent/home-assistant-logomark.png"
+  [ ! -e "${WS}/avatars" ]
   run grep -c 'Keep this line.' "${WS}/AGENTS.md"
   assert_output "1"
   run grep -c 'truenas-apps:ha-profile:start' "${WS}/AGENTS.md"
@@ -109,12 +117,42 @@ values = {item["path"]: item["value"] for item in batch}
 identity = values["agents.entries.home-assistant.identity"]
 assert identity["name"] == "Home Assistant"
 assert identity["emoji"] == "\U0001F3E0"
-assert identity["avatar"] == "avatars/home-assistant.png"
+assert "avatar" not in identity, identity
 assert values["agents.entries.home-assistant.description"] == "Read-only home insights"
 prompts = values["agents.entries.home-assistant.recommendedPrompts"]
 assert 0 < len(prompts) <= 3 and all(0 < len(p) <= 128 for p in prompts), prompts
 ' "${MOCK_LOG}/batch"
   assert_success
+}
+
+@test "--avatar installs the file and sets identity.avatar" {
+  run bash "${SCRIPT}" --avatar "${WORK}/logo.png" apply
+  assert_success
+  cmp "${WS}/avatars/home-assistant.png" "${WORK}/logo.png"
+  run python3 -c '
+import json, sys
+batch = json.load(open(sys.argv[1]))
+identity = batch[0]["value"]
+assert identity["avatar"] == "avatars/home-assistant.png", identity
+assert identity["name"] == "Home Assistant"
+' "${MOCK_LOG}/batch"
+  assert_success
+}
+
+@test "an avatar that is not a PNG is refused before anything changes" {
+  printf 'not an image' >"${WORK}/bad.png"
+  run bash "${SCRIPT}" --avatar "${WORK}/bad.png" apply
+  assert_failure
+  assert_output --partial "must be a PNG"
+  [ ! -e "${MOCK_LOG}/docker.calls" ]
+  [ ! -e "${WS}/avatars" ]
+}
+
+@test "an avatar over the size limit is refused" {
+  head -c 2097200 /dev/zero >>"${WORK}/logo.png"
+  run bash "${SCRIPT}" --avatar "${WORK}/logo.png" apply
+  assert_failure
+  assert_output --partial "at most"
 }
 
 @test "apply stops the gateway before the config write and starts it afterwards" {
@@ -148,29 +186,55 @@ assert 0 < len(prompts) <= 3 and all(0 < len(p) <= 128 for p in prompts), prompt
   assert_output "0"
 }
 
-@test "a modified avatar is refused" {
-  mkdir -p "${WORK}/assets"
-  cp "${REPO_ROOT}"/services/openclaw/ha-agent/* "${WORK}/assets/"
-  printf 'x' >>"${WORK}/assets/home-assistant-logomark.png"
-  OPENCLAW_PROFILE_ASSET_DIR="${WORK}/assets" run bash "${SCRIPT}" apply
-  assert_failure
-  assert_output --partial "checksum"
-}
-
-@test "a failed config write restores openclaw.json and starts the gateway" {
-  MOCK_SET_RC=1 run bash "${SCRIPT}" apply
+@test "a failed config write restores openclaw.json and the workspace and starts the gateway" {
+  cp "${WS}/AGENTS.md" "${WORK}/agents.original"
+  MOCK_SET_RC=1 run bash "${SCRIPT}" --avatar "${WORK}/logo.png" apply
   assert_failure
   run cat "${DATA}/openclaw.json"
   assert_output "{ original: true }"
+  cmp "${WS}/AGENTS.md" "${WORK}/agents.original"
+  [ ! -e "${WS}/SOUL.md" ]
+  [ ! -e "${WS}/avatars/home-assistant.png" ]
   run grep -c '^start ' "${MOCK_LOG}/docker.calls"
   assert_output "1"
 }
 
 @test "the guard fails and restores when a protected setting changes" {
+  cp "${WS}/AGENTS.md" "${WORK}/agents.original"
   MOCK_TOOLS_CHANGE=1 run bash "${SCRIPT}" apply
   assert_failure
   run cat "${DATA}/openclaw.json"
   assert_output "{ original: true }"
+  cmp "${WS}/AGENTS.md" "${WORK}/agents.original"
+  [ ! -e "${WS}/SOUL.md" ]
+}
+
+@test "a protected setting that cannot be read fails closed and restores" {
+  cp "${WS}/AGENTS.md" "${WORK}/agents.original"
+  MOCK_GET_FAIL=1 run bash "${SCRIPT}" apply
+  assert_failure
+  assert_output --partial "Could not read"
+  [ ! -e "${MOCK_LOG}/set.done" ]
+  cmp "${WS}/AGENTS.md" "${WORK}/agents.original"
+  [ ! -e "${WS}/SOUL.md" ]
+  run grep -c '^start ' "${MOCK_LOG}/docker.calls"
+  assert_output "1"
+}
+
+@test "a protected setting that is simply not set is not a read failure" {
+  MOCK_GET_ABSENT=1 run bash "${SCRIPT}" apply
+  assert_success
+}
+
+@test "an invalid marker in SOUL.md stops before the workspace or gateway changes" {
+  printf '<!-- truenas-apps:ha-profile:end -->\n<!-- truenas-apps:ha-profile:start -->\n' >"${WS}/SOUL.md"
+  cp "${WS}/AGENTS.md" "${WORK}/agents.original"
+  run bash "${SCRIPT}" --avatar "${WORK}/logo.png" apply
+  assert_failure
+  cmp "${WS}/AGENTS.md" "${WORK}/agents.original"
+  [ ! -e "${WS}/avatars" ]
+  run grep -c '^stop ' "${MOCK_LOG}/docker.calls"
+  assert_output "0"
 }
 
 @test "--no-guard only reports a protected setting change" {
@@ -179,14 +243,22 @@ assert 0 < len(prompts) <= 3 and all(0 < len(p) <= 128 for p in prompts), prompt
   assert_output --partial "differs"
 }
 
-@test "an unhealthy gateway is reported as a failure" {
+@test "a gateway that never becomes healthy is stopped, restored and restarted" {
+  cp "${WS}/AGENTS.md" "${WORK}/agents.original"
   MOCK_HEALTH=starting run bash "${SCRIPT}" apply
   assert_failure
   assert_output --partial "did not become healthy"
+  run cat "${DATA}/openclaw.json"
+  assert_output "{ original: true }"
+  cmp "${WS}/AGENTS.md" "${WORK}/agents.original"
+  run grep -c '^stop ' "${MOCK_LOG}/docker.calls"
+  assert_output "2"
+  run grep -c '^start ' "${MOCK_LOG}/docker.calls"
+  assert_output "2"
 }
 
 @test "rollback restores the files and removes what the apply created" {
-  run bash "${SCRIPT}" apply
+  run bash "${SCRIPT}" --avatar "${WORK}/logo.png" apply
   assert_success
   run bash "${SCRIPT}" rollback
   assert_success

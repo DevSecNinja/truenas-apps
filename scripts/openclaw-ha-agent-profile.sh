@@ -2,12 +2,12 @@
 # Applies the Home Assistant agent profile (branding plus a read-only answer
 # profile) to the OpenClaw gateway on svlnas, or rolls it back. Run it as the
 # normal apps user from /mnt/vm-pool/apps; it uses sudo for ./data and Docker:
-#   bash scripts/openclaw-ha-agent-profile.sh [--no-guard] [apply]
+#   bash scripts/openclaw-ha-agent-profile.sh [--no-guard] [--avatar FILE] [apply]
 #   bash scripts/openclaw-ha-agent-profile.sh rollback [BACKUP_DIR]
 #
 # It only touches the identity, description and recommendedPrompts of the
-# home-assistant agent, the avatar file in its workspace, and a managed block in
-# the workspace AGENTS.md and SOUL.md. It never changes tool policies, models,
+# home-assistant agent, an optional avatar file in its workspace, and a managed
+# block in the workspace AGENTS.md and SOUL.md. It never changes tool policies, models,
 # memory, schedules, bindings or secrets, and it prints no secret values.
 # See services/openclaw/README.md.
 
@@ -35,16 +35,19 @@ HEALTH_INTERVAL="${OPENCLAW_PROFILE_HEALTH_INTERVAL:-10}"
 CONTAINER="openclaw"
 WORKSPACE_DIR="${DATA_DIR}/workspace-ha"
 AVATAR_NAME="home-assistant.png"
-AVATAR_SOURCE="${ASSET_DIR}/home-assistant-logomark.png"
-AVATAR_SHA256="78a2f4e5dc994f57ec5cfaaf4d516868b144f8e1733a4c665c66093e7cbe5a22"
+AVATAR_SOURCE=""
+AVATAR_MAX_BYTES=2097152
 START_MARK="<!-- truenas-apps:ha-profile:start -->"
 END_MARK="<!-- truenas-apps:ha-profile:end -->"
 BACKUP_PREFIX="ha-agent-profile-backup-"
 PROFILED_FILES=(AGENTS.md SOUL.md IDENTITY.md)
 # Paths the profile must not change. They are compared before and after the write.
 GUARD_PATHS=(agents.entries.main agents.entries.home-assistant.tools agents.defaults tools bindings)
-# \ud83c\udfe0 is the house emoji, escaped so the script stays ASCII.
-CONFIG_BATCH='[{"path":"agents.entries.home-assistant.identity","value":{"name":"Home Assistant","theme":"calm, precise, read-only","emoji":"\ud83c\udfe0","avatar":"avatars/home-assistant.png"}},{"path":"agents.entries.home-assistant.description","value":"Read-only home insights"},{"path":"agents.entries.home-assistant.recommendedPrompts","value":["Give me a current overview of my home","Which exposed sensors are unavailable?"]}]'
+# \ud83c\udfe0 is the house emoji, escaped so the script stays ASCII. The avatar key
+# is added only when --avatar is given.
+IDENTITY_JSON='{"name":"Home Assistant","theme":"calm, precise, read-only","emoji":"\ud83c\udfe0"'
+OTHER_BATCH='{"path":"agents.entries.home-assistant.description","value":"Read-only home insights"},{"path":"agents.entries.home-assistant.recommendedPrompts","value":["Give me a current overview of my home","Which exposed sensors are unavailable?"]}'
+CONFIG_BATCH=""
 
 declare -a DOCKER=()
 declare -a SUDO=()
@@ -54,6 +57,7 @@ BACKUP_DIR=""
 GUARD_STRICT=true
 GATEWAY_STOPPED=false
 CONFIG_TOUCHED=false
+WORKSPACE_TOUCHED=false
 
 if [[ -n "${OPENCLAW_PROFILE_SUDO+x}" ]]; then
     read -r -a SUDO <<<"${OPENCLAW_PROFILE_SUDO}"
@@ -63,19 +67,21 @@ fi
 
 usage() {
     cat <<EOF
-Usage: bash scripts/openclaw-ha-agent-profile.sh [--no-guard] [apply]
+Usage: bash scripts/openclaw-ha-agent-profile.sh [--no-guard] [--avatar FILE] [apply]
        bash scripts/openclaw-ha-agent-profile.sh rollback [BACKUP_DIR]
 
-apply     Back up openclaw.json and the workspace files, install the avatar and
-          the managed AGENTS.md and SOUL.md blocks, stop the gateway, set the
+apply     Back up openclaw.json and the workspace files, install the managed
+          AGENTS.md and SOUL.md blocks (and the avatar, if given), stop the gateway, set the
           identity, description and recommendedPrompts of the home-assistant
           agent offline, start the gateway and wait for it to be healthy.
 rollback  Stop the gateway, restore the backup (the newest one unless
           BACKUP_DIR is given), start the gateway and wait for it to be healthy.
           Restoring openclaw.json also reverts any other change made since.
 
---no-guard  Report, instead of failing on, a difference in the settings that
-            the profile must not change.
+--no-guard    Report, instead of failing on, a difference in, or a failed read
+              of, the settings that the profile must not change.
+--avatar FILE  A PNG of at most 2 MB to use as the agent logo.
+              Without it the agent keeps the emoji and no avatar is set.
 EOF
 }
 
@@ -121,16 +127,28 @@ stop_gateway() {
     GATEWAY_STOPPED=true
 }
 
+# Runs on every exit. A failed apply puts back the workspace files and, once the
+# config was touched, openclaw.json; a gateway that was stopped, or restarted with
+# the new config and never became healthy, is stopped, restored and started again.
 cleanup() {
     local status=$?
-    if [[ "${status}" -ne 0 && "${GATEWAY_STOPPED}" == true ]]; then
-        log_error "Failed while the gateway was stopped; recovering"
-        if [[ "${CONFIG_TOUCHED}" == true && -n "${BACKUP_DIR}" ]]; then
-            as_root cp -a "${BACKUP_DIR}/openclaw.json" "${DATA_DIR}/openclaw.json" || log_warn "Could not restore openclaw.json from ${BACKUP_DIR}"
+    if [[ "${status}" -ne 0 ]]; then
+        if [[ "${GATEWAY_STOPPED}" == true ]]; then
+            log_error "Failed while the gateway was stopped or unhealthy; recovering"
+            docker_cmd stop "${CONTAINER}" >/dev/null 2>&1 || true
+            if [[ "${CONFIG_TOUCHED}" == true && -n "${BACKUP_DIR}" ]]; then
+                as_root cp -a "${BACKUP_DIR}/openclaw.json" "${DATA_DIR}/openclaw.json" || log_warn "Could not restore openclaw.json from ${BACKUP_DIR}"
+            fi
         fi
-        start_gateway || log_warn "Could not start the gateway; run 'sudo docker start ${CONTAINER}'"
-        if wait_healthy; then
-            log_hint "The gateway is healthy again with the pre-run configuration. The backup is in ${BACKUP_DIR:-n/a}."
+        if [[ "${WORKSPACE_TOUCHED}" == true && -n "${BACKUP_DIR}" ]]; then
+            log_error "Restoring the workspace files from ${BACKUP_DIR}"
+            restore_workspace || log_warn "Could not restore every workspace file from ${BACKUP_DIR}"
+        fi
+        if [[ "${GATEWAY_STOPPED}" == true ]]; then
+            start_gateway || log_warn "Could not start the gateway; run 'sudo docker start ${CONTAINER}'"
+            if wait_healthy; then
+                log_hint "The gateway is healthy again with the pre-run configuration. The backup is in ${BACKUP_DIR:-n/a}."
+            fi
         fi
     fi
     if [[ -n "${TMP_DIR}" ]]; then
@@ -163,12 +181,20 @@ take_lock() {
 }
 
 preflight() {
-    local file actual
-    for file in "${AVATAR_SOURCE}" "${ASSET_DIR}/profile-agents.txt" "${ASSET_DIR}/profile-soul.txt"; do
+    local file magic size
+    for file in "${ASSET_DIR}/profile-agents.txt" "${ASSET_DIR}/profile-soul.txt"; do
         [[ -f "${file}" ]] || fail "Missing ${file}"
     done
-    actual="$(sha256sum "${AVATAR_SOURCE}" | awk '{print $1}')"
-    [[ "${actual}" == "${AVATAR_SHA256}" ]] || fail "The avatar checksum does not match the official asset"
+    if [[ -n "${AVATAR_SOURCE}" ]]; then
+        [[ -f "${AVATAR_SOURCE}" ]] || fail "The avatar file ${AVATAR_SOURCE} does not exist"
+        magic="$(head -c 8 "${AVATAR_SOURCE}" | od -An -tx1 | tr -d ' \n')"
+        [[ "${magic}" == "89504e470d0a1a0a" ]] || fail "The avatar must be a PNG file"
+        size="$(stat -c %s "${AVATAR_SOURCE}")"
+        ((size > 0 && size <= AVATAR_MAX_BYTES)) || fail "The avatar must be at most ${AVATAR_MAX_BYTES} bytes"
+        CONFIG_BATCH="[{\"path\":\"agents.entries.home-assistant.identity\",\"value\":${IDENTITY_JSON},\"avatar\":\"avatars/${AVATAR_NAME}\"}},${OTHER_BATCH}]"
+    else
+        CONFIG_BATCH="[{\"path\":\"agents.entries.home-assistant.identity\",\"value\":${IDENTITY_JSON}}},${OTHER_BATCH}]"
+    fi
     check_docker
     IMAGE="$(docker_cmd inspect --format '{{.Config.Image}}' "${CONTAINER}" 2>/dev/null)" || fail "Container '${CONTAINER}' does not exist"
     [[ -n "${IMAGE}" ]] || fail "Cannot read the image of '${CONTAINER}'"
@@ -202,7 +228,9 @@ make_backup() {
     fi
 }
 
-install_managed_block() {
+# Builds the new file in the temp directory and checks the markers, so a bad file
+# is found before anything in the workspace is written.
+build_managed_block() {
     local name="$1" block="$2"
     local target="${WORKSPACE_DIR}/${name}"
     local current="${TMP_DIR}/${name}.current" stripped="${TMP_DIR}/${name}.stripped" updated="${TMP_DIR}/${name}.new"
@@ -237,28 +265,53 @@ install_managed_block() {
         cat "${block}"
         printf '%s\n' "${END_MARK}"
     } >"${updated}"
-    as_root install -o "${OWNER_UID}" -g "${OWNER_GID}" -m "${mode}" "${updated}" "${target}"
+    printf '%s\n' "${mode}" >"${TMP_DIR}/${name}.mode"
+}
+
+install_built_block() {
+    local name="$1"
+    as_root install -o "${OWNER_UID}" -g "${OWNER_GID}" -m "$(cat "${TMP_DIR}/${name}.mode")" "${TMP_DIR}/${name}.new" "${WORKSPACE_DIR}/${name}"
 }
 
 install_profile() {
-    as_root install -d -o "${OWNER_UID}" -g "${OWNER_GID}" -m 0755 "${WORKSPACE_DIR}/avatars"
-    as_root install -o "${OWNER_UID}" -g "${OWNER_GID}" -m 0644 "${AVATAR_SOURCE}" "${WORKSPACE_DIR}/avatars/${AVATAR_NAME}"
-    install_managed_block AGENTS.md "${ASSET_DIR}/profile-agents.txt"
-    install_managed_block SOUL.md "${ASSET_DIR}/profile-soul.txt"
-    log_info "Installed the avatar and the AGENTS.md and SOUL.md blocks in ${WORKSPACE_DIR}"
+    WORKSPACE_TOUCHED=true
+    if [[ -n "${AVATAR_SOURCE}" ]]; then
+        as_root install -d -o "${OWNER_UID}" -g "${OWNER_GID}" -m 0755 "${WORKSPACE_DIR}/avatars"
+        as_root install -o "${OWNER_UID}" -g "${OWNER_GID}" -m 0644 "${AVATAR_SOURCE}" "${WORKSPACE_DIR}/avatars/${AVATAR_NAME}"
+    fi
+    install_built_block AGENTS.md
+    install_built_block SOUL.md
+    log_info "Installed the managed AGENTS.md and SOUL.md blocks in ${WORKSPACE_DIR}"
 }
 
+# Records the protected settings. A path that is not set is recorded as absent; any
+# other read error fails the snapshot, so an unreadable policy is never reported as
+# unchanged.
 snapshot() {
-    local output="$1" path rc
+    local output="$1" path rc failed=0
     : >"${output}"
     for path in "${GUARD_PATHS[@]}"; do
         rc=0
         printf '## %s\n' "${path}" >>"${output}"
-        offline config get "${path}" --json >>"${output}" 2>/dev/null || rc=$?
-        printf 'rc=%s\n' "${rc}" >>"${output}"
+        offline config get "${path}" --json >>"${output}" 2>"${TMP_DIR}/get.err" || rc=$?
+        if ((rc != 0)); then
+            if grep -qiE 'not found|not set|no value|does not exist|undefined' "${TMP_DIR}/get.err"; then
+                printf 'absent\n' >>"${output}"
+            else
+                log_warn "Could not read ${path} (exit ${rc})"
+                failed=1
+            fi
+        fi
     done
+    return "${failed}"
 }
 
+guard_read_failed() {
+    if [[ "${GUARD_STRICT}" == true ]]; then
+        fail "Could not read the protected settings, so they cannot be checked; the previous configuration is restored (use --no-guard to continue anyway)"
+    fi
+    log_warn "The protected settings could not be read in full; the comparison below is incomplete"
+}
 compare_snapshots() {
     if diff -u "${TMP_DIR}/before" "${TMP_DIR}/after" >"${TMP_DIR}/guard.diff"; then
         log_info "Tool policies, models, defaults and bindings are unchanged"
@@ -281,23 +334,27 @@ show_result() {
 
 apply_profile() {
     preflight
+    build_managed_block AGENTS.md "${ASSET_DIR}/profile-agents.txt"
+    build_managed_block SOUL.md "${ASSET_DIR}/profile-soul.txt"
     make_backup
     install_profile
     log_step "Stopping the gateway"
     stop_gateway
-    snapshot "${TMP_DIR}/before"
+    snapshot "${TMP_DIR}/before" || guard_read_failed
     CONFIG_TOUCHED=true
     offline config set --batch-json "${CONFIG_BATCH}"
-    snapshot "${TMP_DIR}/after"
+    snapshot "${TMP_DIR}/after" || guard_read_failed
     compare_snapshots
     show_result
     log_step "Starting the gateway"
-    start_gateway
-    wait_healthy || fail "The gateway did not become healthy; check 'sudo docker logs --tail 20 ${CONTAINER}'"
+    docker_cmd start "${CONTAINER}" >/dev/null
+    # GATEWAY_STOPPED stays set until the gateway is healthy, so a gateway that
+    # does not come up with the new config is stopped, restored and restarted.
+    wait_healthy || fail "The gateway did not become healthy with the new configuration; check 'sudo docker logs --tail 20 ${CONTAINER}'"
+    GATEWAY_STOPPED=false
     log_result "Profile applied. Backup: ${BACKUP_DIR}"
-    log_hint "Open the Control UI, start a new chat with the Home Assistant agent and check the name, avatar, description and starter prompts."
+    log_hint "Open the Control UI, start a new chat with the Home Assistant agent and check the name, description and starter prompts."
 }
-
 restore_item() {
     local name="$1" target="$2"
     if as_root test -f "${BACKUP_DIR}/${name}"; then
@@ -309,8 +366,17 @@ restore_item() {
     fi
 }
 
+restore_workspace() {
+    local file rc=0
+    for file in "${PROFILED_FILES[@]}"; do
+        (restore_item "${file}" "${WORKSPACE_DIR}/${file}") || rc=1
+    done
+    (restore_item "avatar.png" "${WORKSPACE_DIR}/avatars/${AVATAR_NAME}") || rc=1
+    return "${rc}"
+}
+
 rollback_profile() {
-    local requested="${1:-}" file
+    local requested="${1:-}"
     preflight
     if [[ -n "${requested}" ]]; then
         BACKUP_DIR="${requested}"
@@ -323,10 +389,7 @@ rollback_profile() {
     log_step "Stopping the gateway"
     stop_gateway
     as_root cp -a "${BACKUP_DIR}/openclaw.json" "${DATA_DIR}/openclaw.json"
-    for file in "${PROFILED_FILES[@]}"; do
-        restore_item "${file}" "${WORKSPACE_DIR}/${file}"
-    done
-    restore_item "avatar.png" "${WORKSPACE_DIR}/avatars/${AVATAR_NAME}"
+    restore_workspace || fail "Could not restore every workspace file from ${BACKUP_DIR}"
     log_step "Starting the gateway"
     start_gateway
     wait_healthy || fail "The gateway did not become healthy; check 'sudo docker logs --tail 20 ${CONTAINER}'"
@@ -344,6 +407,14 @@ main() {
         --no-guard)
             GUARD_STRICT=false
             shift
+            ;;
+        --avatar)
+            (($# >= 2)) || {
+                usage >&2
+                return 2
+            }
+            AVATAR_SOURCE="$2"
+            shift 2
             ;;
         apply | rollback)
             command="$1"
