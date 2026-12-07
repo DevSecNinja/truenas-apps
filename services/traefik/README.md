@@ -77,12 +77,14 @@ Expected output contains `Negotiated TLS1.3 group: X25519MLKEM768`. With `-group
 
 **Test coverage (2026-12-07):**
 
-- **Validated** against an isolated upstream `docker.io/library/traefik:v3.7.10` container (Go 1.26.5) with a synthetic self-signed certificate, using OpenSSL 3.5.6 clients and a Windows Schannel curl client:
-    - All three hybrid groups negotiated
-    - P-384 and P-521 fallback worked
-    - X25519-only, P-256-only, pure `MLKEM1024`, TLS 1.2, unknown SNI and no SNI were rejected
-    - The previous config (`CurveP521`, `CurveP384` only) negotiated no post-quantum group
-- **Not verified**: the pinned DHI image itself (registry requires authentication; its Go toolchain was not inspected) and the production hosts (svlnas, svlazext) after deployment. Run the verification command above after rollout.
+- **Version compatibility**: the v3.7 migration guide says `curvePreferences` accepts post-quantum names from v3.7.21. That note comes from a v2.11.65 backport, which added pure `MLKEM1024` and a warning when no PQ group is listed. The `CurveIDs` map in `pkg/tls/certificate.go` at the v3.7.0, v3.7.9 and v3.7.10 tags already contains `X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`, so the pinned 3.7.10 accepts them. An unknown name fails the TLS option with `invalid CurveID in curvePreferences` and its routers refuse TLS; Traefik does not fall back to defaults.
+- **Validated** against an isolated upstream `docker.io/library/traefik:v3.7.10` (version 3.7.10, Go 1.26.5) with a synthetic self-signed certificate and OpenSSL 3.5.6 clients, comparing four configs: Go defaults (no TLS option), the previous P-521/P-384 config, the new config, and the new config plus an invalid curve name:
+    - New config: all three hybrid groups negotiated; P-384 and P-521 fallback worked; Traefik logged the five curves and no errors.
+    - Previous config (negative control): every hybrid-only client was rejected; a client offering a hybrid plus P-384 got P-384.
+    - Rejections come from the configured policy: with Go defaults, X25519-only, P-256-only, TLS 1.2, unknown SNI and no SNI all connected (default cert served). With the previous and new configs they were rejected (handshake failure, protocol version alert, and `unrecognized_name` alert 112 for SNI). Pure `MLKEM1024` was rejected in all configs.
+    - Invalid curve control: every handshake failed and the error above was logged.
+    - Windows Schannel curl connected (HTTP 418) but cannot report the negotiated group.
+- **Not verified**: the pinned DHI image `dhi.io/traefik:3.7.10-debian13` digest (registry requires authentication, pull denied) and the production hosts (svlnas, svlazext). Run the verification command above after rollout.
 
 See [Traefik TLS algorithms](https://doc.traefik.io/traefik/security/tls-algorithms/) for details.
 
