@@ -85,6 +85,35 @@ teardown() {
 	done
 }
 
+@test "compose: app container logs are discarded so path tokens never reach Alloy" {
+	assert_compose_value '.services.trek.logging.driver' none
+}
+
+@test "compose: native registration is denied ahead of the public router" {
+	local label key rule pattern path
+	rule='traefik.http.routers.trek-register-deny.rule=Host(`trek.${DOMAINNAME}`) && PathRegexp(`(?i)^/api/auth/register/*$`)'
+	for label in \
+		"${rule}" \
+		'traefik.http.routers.trek-register-deny.entrypoints=https' \
+		'traefik.http.routers.trek-register-deny.priority=200' \
+		'traefik.http.routers.trek-register-deny.middlewares=trek-deny-all' \
+		'traefik.http.routers.trek-register-deny.service=trek' \
+		'traefik.http.middlewares.trek-deny-all.ipallowlist.sourcerange=192.0.2.1/32'; do
+		key="${label%%=*}"
+		assert_compose_value ".services.trek.labels[] | select((split(\"=\") | .[0]) == \"${key}\")" "${label}"
+	done
+	pattern="${rule##*PathRegexp(\`}"
+	pattern="${pattern%\`)}"
+	for path in /api/auth/register /api/auth/register/ /API/Auth/Register; do
+		run perl -e 'exit($ARGV[1] =~ /$ARGV[0]/ ? 0 : 1)' -- "${pattern}" "${path}"
+		assert_success
+	done
+	for path in /api/auth/login /api/auth/registered /api/auth/invite/x /api/auth/oidc/callback; do
+		run perl -e 'exit($ARGV[1] =~ /$ARGV[0]/ ? 0 : 1)' -- "${pattern}" "${path}"
+		assert_failure
+	done
+}
+
 @test "compose: Gatus checks only the internal readiness router without following redirects" {
 	local label key
 	for label in \

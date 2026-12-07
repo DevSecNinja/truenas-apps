@@ -58,6 +58,18 @@ Per the upstream [v5 wiki](https://github.com/liketrek/TREK/wiki), **the first S
 Restrict client assignment to that bootstrap user before first login. Choose TREK's invitation/SSO
 auto-provisioning policy before widening assignment; authentication is not trip authorization.
 
+Restricting the Pocket ID client does not protect bootstrap on its own. Pinned `5.1.4`
+accepts anonymous `POST /api/auth/register` while the database has no users, and
+that first registrant becomes administrator even with `OIDC_ONLY=true`
+([`auth.service.ts`](https://github.com/liketrek/TREK/blob/v5.1.4/server/src/nest/auth/auth.service.ts#L441-L482)).
+The candidate therefore defines a higher-priority `trek-register-deny` router that
+returns `403` for any case or trailing-slash variant of that path, so native
+password and invitation registration is unavailable; SSO users are provisioned
+through the OIDC callback instead. Before activation, verify against an empty
+database through the real Traefik route that anonymous registration is rejected
+and that the intended SSO user becomes the first administrator. Remove the denial
+only after an upstream fix is adopted and reviewed.
+
 ## Architecture
 
 ```mermaid
@@ -104,9 +116,15 @@ No community-sharing consent or add-on enablement is granted.
     redaction. Rejected OIDC callbacks or invitations could otherwise expose
     `code` or `token`; app-level redaction cannot protect proxy logs.
 - Only TREK's public router loses those proxy access diagnostics; other routers
-    and shared logging are unchanged. App `LOG_LEVEL=info`, health checks,
-    metrics, and backup receipts remain available. The monitoring entrypoint
-    already disables access logs.
+    and shared logging are unchanged. The monitoring entrypoint already disables
+    access logs.
+- The `trek` container uses `logging: driver: none`, like Pocket ID. At
+    `LOG_LEVEL=info`, `5.1.4` logs a rate-limited request's full path, including a
+    still-valid `/api/auth/invite/:token`, and Alloy exports container logs without
+    redaction. Disabling Traefik access logs cannot prevent that application leak.
+    The cost is no `docker logs` output or Grafana Cloud application logs for TREK;
+    diagnose with the health check, Gatus, and records TREK keeps under `./data/app`,
+    which stay local. Re-enable only after upstream path-token redaction is verified.
 
 These labels do not activate ingress: profiles and the inert Traefik attachment
 remain gated. Native TREK OIDC acceptance is still pending; the logging change is
@@ -551,9 +569,11 @@ checks under the [adoption policy](https://homelab.devsecninja.com/ARCHITECTURE/
 - Keep `LOG_LEVEL=info`. The November 22 [versioned middleware review](https://github.com/liketrek/TREK/blob/v5.1.4/server/src/middleware/globalMiddleware.ts)
     found info-level error/warn request lines use `req.path`, unlike Pocket's raw-URL behavior.
     Query/body appear only in redacted debug logging; `code`, `token`, and `client_secret` are redacted.
-    Do not debug real OIDC flows until reviewed. Error stacks may vary: this is not blanket log
-    safety or privacy/ingress acceptance. App redaction does not cover Traefik's query-bearing
-    error access logs; the [router-specific control](#proxy-health-and-log-privacy) disables those
-    for TREK without copying Pocket's app-log disablement.
+    That review missed path tokens: `req.path` still carries a live `/api/auth/invite/:token`,
+    so the app's container logs are now disabled like Pocket's
+    ([log privacy](#proxy-health-and-log-privacy)). Do not debug real OIDC flows until reviewed.
+    Error stacks may vary: this is not blanket log safety or privacy/ingress acceptance. App
+    redaction does not cover Traefik's query-bearing error access logs; the router-specific
+    control disables those for TREK.
 
 [history]: https://github.com/DevSecNinja/truenas-apps/blob/e37798bde88184534ec54d171e27f0ab1a25792b/services/trek/README.md

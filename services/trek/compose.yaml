@@ -101,6 +101,10 @@ services:
       OIDC_SCOPE: openid email profile
       OIDC_USERNAME_CLAIM: preferred_username
       LOG_LEVEL: info
+    # 5.1.4 logs rate-limited paths verbatim, including live invite tokens,
+    # and Alloy exports container logs unredacted; discard them like Pocket ID.
+    logging:
+      driver: none
     restart: on-failure:3
     networks:
       - trek-frontend
@@ -145,6 +149,16 @@ services:
       - "traefik.http.routers.trek-rtr.observability.accesslogs=false"
       - "traefik.http.routers.trek-rtr.service=trek"
       - "traefik.http.services.trek.loadbalancer.server.port=3000"
+      # 5.1.4 lets the first anonymous password registrant become admin even
+      # with OIDC_ONLY=true. Deny native registration (Express routes are
+      # case-insensitive and ignore a trailing slash); SSO provisioning uses
+      # the OIDC callback. 192.0.2.1 (TEST-NET-1) never matches a client.
+      - "traefik.http.routers.trek-register-deny.rule=Host(`trek.${DOMAINNAME}`) && PathRegexp(`(?i)^/api/auth/register/*$`)"
+      - "traefik.http.routers.trek-register-deny.entrypoints=https"
+      - "traefik.http.routers.trek-register-deny.priority=200"
+      - "traefik.http.routers.trek-register-deny.middlewares=trek-deny-all"
+      - "traefik.http.routers.trek-register-deny.service=trek"
+      - "traefik.http.middlewares.trek-deny-all.ipallowlist.sourcerange=192.0.2.1/32"
       - "traefik.http.routers.trek-monitor.rule=Host(`trek.${DOMAINNAME}`) && Path(`/api/health/ready`)"
       - "traefik.http.routers.trek-monitor.entrypoints=monitoring"
       - "traefik.http.routers.trek-monitor.middlewares=chain-no-auth@file"
