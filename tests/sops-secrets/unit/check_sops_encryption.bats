@@ -111,6 +111,16 @@ teardown() {
 	done
 }
 
+@test "check_sops_encryption: accepts one- and two-byte Base64 ciphertext" {
+	local leaked="${TEST_ROOT}/short-ciphertext.env" data
+	for data in 'YQ==' 'YWI='; do
+		write_with_line "${leaked}" "TOKEN=ENC[AES256_GCM,data:${data},iv:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,tag:AAAAAAAAAAAAAAAAAAAAAA==,type:str]"
+		run bash "${CHECK_SCRIPT}" "${leaked}"
+		assert_success
+		assert_output ""
+	done
+}
+
 @test "check_sops_encryption: malformed MAC ciphertext is rejected" {
 	local leaked="${TEST_ROOT}/bad-mac.env"
 	write_with_line "${leaked}" 'sops_mac=ENC[AES256_GCM,x plaintext [y]'
@@ -127,7 +137,7 @@ teardown() {
 	assert_output "ERROR: ${leaked} line 1 (sops_age__list_0__map_password) is an unsupported SOPS metadata key"
 	refute_output --partial 'synthetic-plaintext-must-not-appear'
 
-	write_with_line "${leaked}" 'sops_age__list_1__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nYQ==\n-----END AGE ENCRYPTED FILE-----\n'
+	write_with_line "${leaked}" 'sops_age__list_1__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRlZC1rZXk=\n-----END AGE ENCRYPTED FILE-----\n'
 	run bash "${CHECK_SCRIPT}" "${leaked}"
 	assert_failure 1
 	assert_output "ERROR: ${leaked} has incomplete SOPS age metadata"
@@ -138,9 +148,49 @@ teardown() {
 	write_with_lines "${kms}" \
 		'sops_kms__list_0__map_arn=arn:aws:kms:us-west-2:107501996527:key/612d5f0p-p1l3-45e6-aca6-a5b005693a48' \
 		'sops_kms__list_0__map_created_at=2026-01-01T00:00:00Z' \
-		'sops_kms__list_0__map_context__map_Project=synthetic' \
+		'sops_kms__list_0__map_context__map_project=synthetic' \
 		'sops_kms__list_0__map_enc=c29tZS1jaXBoZXI='
 	run bash "${CHECK_SCRIPT}" "${kms}"
+	assert_success
+	assert_output ""
+}
+
+@test "check_sops_encryption: validates lowercase grouped KMS context fields" {
+	local kms="${TEST_ROOT}/grouped-kms.env"
+	write_with_lines "${kms}" \
+		'sops_key_groups__list_0__map_kms__list_0__map_arn=arn:aws:kms:us-west-2:107501996527:key/612d5f0p-p1l3-45e6-aca6-a5b005693a48' \
+		'sops_key_groups__list_0__map_kms__list_0__map_created_at=2026-01-01T00:00:00Z' \
+		'sops_key_groups__list_0__map_kms__list_0__map_context__map_project=synthetic' \
+		'sops_key_groups__list_0__map_kms__list_0__map_enc=c29tZS1jaXBoZXI='
+	run bash "${CHECK_SCRIPT}" "${kms}"
+	assert_success
+	assert_output ""
+}
+
+@test "check_sops_encryption: rejects plaintext in Age and PGP armor bodies" {
+	local leaked="${TEST_ROOT}/bad-armor.env"
+	write_with_lines "${leaked}" \
+		'sops_age__list_1__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nAPI_TOKEN=synthetic-plaintext\n-----END AGE ENCRYPTED FILE-----\n' \
+		'sops_age__list_1__map_recipient=age1example'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
+	assert_failure 1
+	assert_output --partial 'has invalid provider ciphertext'
+	refute_output --partial 'synthetic-plaintext'
+
+	write_with_lines "${leaked}" \
+		'sops_pgp__list_0__map_enc=-----BEGIN PGP MESSAGE-----\n\nAPI_TOKEN=synthetic-plaintext\n-----END PGP MESSAGE-----\n' \
+		'sops_pgp__list_0__map_fp=0123456789abcdef0123456789abcdef01234567' \
+		'sops_pgp__list_0__map_created_at=2026-01-01T00:00:00Z'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
+	assert_failure 1
+	assert_output --partial 'has invalid provider ciphertext'
+	refute_output --partial 'synthetic-plaintext'
+
+	write_with_lines "${leaked}" \
+		'sops_pgp__list_0__map_enc=-----BEGIN PGP MESSAGE-----\nVersion: GnuPG v2.4.0\n\nc3ludGhldGljLXBncC1jaXBoZXJ0ZXh0\n-----END PGP MESSAGE-----\n' \
+		'sops_pgp__list_0__map_fp=0123456789abcdef0123456789abcdef01234567' \
+		'sops_pgp__list_0__map_created_at=2026-01-01T00:00:00Z'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
 	assert_success
 	assert_output ""
 }

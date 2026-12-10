@@ -9,7 +9,7 @@ if (($# == 0)); then
     exit 1
 fi
 
-enc_re='^ENC\[AES256_GCM,data:([A-Za-z0-9+/]{4})+([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?,iv:[A-Za-z0-9+/]{43}=,tag:[A-Za-z0-9+/]{22}==,type:(str|int|float|bool|time|comment|bytes)\]$'
+enc_re='^ENC\[AES256_GCM,data:(([A-Za-z0-9+/]{4})+([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?|[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=),iv:[A-Za-z0-9+/]{43}=,tag:[A-Za-z0-9+/]{22}==,type:(str|int|float|bool|time|comment|bytes)\]$'
 key_re='^[A-Za-z_][A-Za-z0-9_.]*$'
 version_re='^[0-9]+\.[0-9]+\.[0-9]+$'
 timestamp_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
@@ -20,6 +20,53 @@ group_provider_re='^sops_key_groups__list_[0-9]+__map_(age|pgp|kms|gcp_kms|hckms
 context_re='^sops_kms__list_[0-9]+__map_context__map_[^=]+$'
 group_context_re='^sops_key_groups__list_[0-9]+__map_kms__list_[0-9]+__map_context__map_[^=]+$'
 declare -A provider_fields=() provider_objects=()
+
+valid_age_armor() {
+    local value="$1" payload line index
+    local -a lines=()
+    [[ "${value}" == '-----BEGIN AGE ENCRYPTED FILE-----\n'*'\n-----END AGE ENCRYPTED FILE-----\n' ]] || return 1
+    payload="${value#'-----BEGIN AGE ENCRYPTED FILE-----\n'}"
+    payload="${payload%'\n-----END AGE ENCRYPTED FILE-----\n'}"
+    payload="${payload//\\n/$'\n'}"
+    mapfile -t lines <<<"${payload}"
+    payload=""
+    for ((index = 0; index < ${#lines[@]}; index++)); do
+        line="${lines[index]}"
+        [[ "${line}" =~ ^[A-Za-z0-9+/]+={0,2}$ && ${#line} -le 64 ]] || return 1
+        if ((index < ${#lines[@]} - 1)); then
+            ((${#line} == 64)) || return 1
+        fi
+        payload+="${line}"
+    done
+    [[ "${payload}" =~ ${base64_re} ]]
+}
+
+valid_pgp_armor() {
+    local value="$1" payload line checksum=false in_body=false
+    local -a lines=()
+    [[ "${value}" == '-----BEGIN PGP MESSAGE-----\n'*'\n-----END PGP MESSAGE-----\n' ]] || return 1
+    payload="${value#'-----BEGIN PGP MESSAGE-----\n'}"
+    payload="${payload%'\n-----END PGP MESSAGE-----\n'}"
+    payload="${payload//\\n/$'\n'}"
+    mapfile -t lines <<<"${payload}"
+    payload=""
+    for line in "${lines[@]}"; do
+        if [[ "${in_body}" == false ]]; then
+            if [[ -z "${line}" ]]; then
+                in_body=true
+            elif [[ ! "${line}" =~ ^[A-Za-z0-9-]+:[[:space:]][[:print:]]*$ ]]; then
+                return 1
+            fi
+        elif [[ "${line}" == =* ]]; then
+            [[ "${line}" =~ ^=[A-Za-z0-9+/]{4}$ && "${checksum}" == false ]] || return 1
+            checksum=true
+        else
+            [[ "${checksum}" == false && "${line}" =~ ^[A-Za-z0-9+/]+={0,2}$ && ${#line} -le 76 ]] || return 1
+            payload+="${line}"
+        fi
+    done
+    [[ "${in_body}" == true && "${payload}" =~ ${base64_re} ]]
+}
 
 for file in "$@"; do
     provider_fields=()
@@ -100,12 +147,12 @@ for file in "$@"; do
 
         provider=""
         field=""
-        if [[ "${key}" =~ ${provider_re} || "${key}" =~ ${group_provider_re} ]]; then
-            provider="${BASH_REMATCH[1]}"
-            field="${BASH_REMATCH[2]}"
-        elif [[ "${key}" =~ ${context_re} || "${key}" =~ ${group_context_re} ]]; then
+        if [[ "${key}" =~ ${context_re} || "${key}" =~ ${group_context_re} ]]; then
             provider=kms
             field=context
+        elif [[ "${key}" =~ ${provider_re} || "${key}" =~ ${group_provider_re} ]]; then
+            provider="${BASH_REMATCH[1]}"
+            field="${BASH_REMATCH[2]}"
         elif [[ "${key}" == sops_* ]]; then
             printf 'ERROR: %s line %d (%s) is an unsupported SOPS metadata key\n' "${file}" "${line_number}" "${key}" >&2
             exit 1
@@ -139,14 +186,14 @@ for file in "$@"; do
             if [[ "${field}" == enc ]]; then
                 case "${provider}" in
                 age)
-                    [[ "${value}" == '-----BEGIN AGE ENCRYPTED FILE-----\n'*'\n-----END AGE ENCRYPTED FILE-----\n' ]] ||
+                    valid_age_armor "${value}" ||
                         {
                             printf 'ERROR: %s line %d (%s) has invalid provider ciphertext\n' "${file}" "${line_number}" "${key}" >&2
                             exit 1
                         }
                     ;;
                 pgp)
-                    [[ "${value}" == '-----BEGIN PGP MESSAGE-----\n'*'\n-----END PGP MESSAGE-----\n' ]] ||
+                    valid_pgp_armor "${value}" ||
                         {
                             printf 'ERROR: %s line %d (%s) has invalid provider ciphertext\n' "${file}" "${line_number}" "${key}" >&2
                             exit 1
