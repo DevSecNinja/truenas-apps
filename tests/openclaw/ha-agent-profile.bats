@@ -67,7 +67,7 @@ if [ "${sub[0]} ${sub[1]}" = "config set" ]; then
     exit "${MOCK_SET_RC:-0}"
 fi
 if [ "${sub[0]} ${sub[1]}" = "config get" ]; then
-    if [ -n "${MOCK_GET_FAIL:-}" ]; then
+    if [ -n "${MOCK_GET_FAIL:-}" ] && [[ "${sub[2]}" != agents.entries.home-assistant.@(identity|description|recommendedPrompts) ]]; then
         echo "connection refused" >&2
         exit 1
     fi
@@ -274,6 +274,35 @@ assert identity["name"] == "Home Assistant"
   MOCK_SET_RC=1 MOCK_START_RC=1 run bash "${SCRIPT}" apply
   assert_failure
   assert_output --partial "Could not start the gateway"
+}
+
+@test "a symlinked managed file is rejected before the gateway stops" {
+  mkdir -p "${WORK}/shared"
+  printf '# shared\n' >"${WORK}/shared/SOUL.md"
+  ln -s ../shared/SOUL.md "${WS}/SOUL.md"
+  run bash "${SCRIPT}" apply
+  assert_failure
+  assert_output --partial "is a symlink"
+  run grep -c '^stop ' "${MOCK_LOG}/docker.calls"
+  assert_output "0"
+}
+
+@test "--no-guard does not call an unreadable comparison unchanged" {
+  MOCK_GET_FAIL=1 run bash "${SCRIPT}" --no-guard apply
+  assert_success
+  assert_output --partial "nothing is verified"
+  refute_output --partial "are unchanged"
+}
+
+@test "a failed rollback says the profile is partly restored" {
+  run bash "${SCRIPT}" apply
+  assert_success
+  rm -f "${WS}/SOUL.md"
+  mkdir -p "${WS}/SOUL.md/keep"
+  run bash "${SCRIPT}" rollback
+  assert_failure
+  assert_output --partial "rollback is incomplete"
+  refute_output --partial "pre-run configuration"
 }
 
 @test "a finished apply leaves a complete backup and no partial directory" {

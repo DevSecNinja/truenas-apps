@@ -55,6 +55,8 @@ IMAGE=""
 TMP_DIR=""
 BACKUP_DIR=""
 PARTIAL_DIR=""
+SNAPSHOT_INCOMPLETE=false
+ROLLBACK_WRITTEN=false
 GUARD_STRICT=true
 GATEWAY_STOPPED=false
 CONFIG_TOUCHED=false
@@ -147,7 +149,9 @@ cleanup() {
         fi
         if [[ "${GATEWAY_STOPPED}" == true ]]; then
             start_gateway || log_warn "Could not start the gateway; run 'sudo docker start ${CONTAINER}'"
-            if wait_healthy; then
+            if [[ "${ROLLBACK_WRITTEN}" == true ]]; then
+                log_error "The rollback is incomplete and the profile is only partly restored. Fix the cause and run the rollback again with the same backup: ${BACKUP_DIR}"
+            elif wait_healthy; then
                 log_hint "The gateway is healthy again with the pre-run configuration. The backup is in ${BACKUP_DIR:-n/a}."
             fi
         fi
@@ -208,6 +212,19 @@ preflight() {
     as_root test -d "${WORKSPACE_DIR}" || fail "${WORKSPACE_DIR} not found; create the home-assistant agent first"
     TMP_DIR="$(mktemp -d)"
     take_lock
+}
+
+# A symlinked file would be backed up as a link whose target is not in the backup.
+reject_links() {
+    local file
+    for file in "${PROFILED_FILES[@]}"; do
+        if as_root test -L "${WORKSPACE_DIR}/${file}"; then
+            fail "${WORKSPACE_DIR}/${file} is a symlink; replace it with a regular file first"
+        fi
+    done
+    if as_root test -L "${WORKSPACE_DIR}/avatars/${AVATAR_NAME}"; then
+        fail "${WORKSPACE_DIR}/avatars/${AVATAR_NAME} is a symlink; replace it with a regular file first"
+    fi
 }
 
 backup_item() {
@@ -332,11 +349,17 @@ guard_read_failed() {
     if [[ "${GUARD_STRICT}" == true ]]; then
         fail "Could not read the protected settings, so they cannot be checked; the previous configuration is restored (use --no-guard to continue anyway)"
     fi
+    SNAPSHOT_INCOMPLETE=true
     log_warn "The protected settings could not be read in full; the comparison below is incomplete"
 }
+
 compare_snapshots() {
     if diff -u "${TMP_DIR}/before" "${TMP_DIR}/after" >"${TMP_DIR}/guard.diff"; then
-        log_info "Tool policies, models, defaults and bindings are unchanged"
+        if [[ "${SNAPSHOT_INCOMPLETE}" == true ]]; then
+            log_warn "No difference was found in the settings that could be read, but some were unreadable, so nothing is verified"
+        else
+            log_info "Tool policies, models, defaults and bindings are unchanged"
+        fi
         return 0
     fi
     cat "${TMP_DIR}/guard.diff" >&2
@@ -358,6 +381,7 @@ apply_profile() {
     preflight
     build_managed_block AGENTS.md "${ASSET_DIR}/profile-agents.txt"
     build_managed_block SOUL.md "${ASSET_DIR}/profile-soul.txt"
+    reject_links
     log_step "Stopping the gateway"
     stop_gateway
     make_backup
@@ -418,11 +442,13 @@ rollback_profile() {
     validate_backup "${BACKUP_DIR}"
     log_step "Stopping the gateway"
     stop_gateway
+    ROLLBACK_WRITTEN=true
     as_root cp -a "${BACKUP_DIR}/openclaw.json" "${DATA_DIR}/openclaw.json"
     restore_workspace || fail "Could not restore every workspace file from ${BACKUP_DIR}"
     log_step "Starting the gateway"
     start_gateway
     wait_healthy || fail "The gateway did not become healthy; check 'sudo docker logs --tail 20 ${CONTAINER}'"
+    ROLLBACK_WRITTEN=false
     log_result "Rolled back to ${BACKUP_DIR}"
 }
 
