@@ -27,12 +27,13 @@ trek_setup() {
   TREK_BACKUP="${TREK_TEST_BACKUP:-${TREK_REPO_ROOT}/services/trek/config/backup.sh}"
   REAL_FIND="$(command -v find)"
   REAL_TOUCH="$(command -v touch)"
+  REAL_RM="$(command -v rm)"
   REAL_SHA1SUM="$(command -v sha1sum)" || return 1
   REAL_SH="$(command -v sh)"
   mkdir -p "${MOCK_BIN}" "${MOCK_LOG}" "${BACKUP_ROOT}" "${WORK_ROOT}"
   cp "${TREK_REPO_ROOT}/tests/trek/helpers/mock-command.bash" "${TEST_ROOT}/mock-command"
   chmod +x "${TEST_ROOT}/mock-command"
-  export MOCK_BIN MOCK_LOG BACKUP_ROOT WORK_ROOT FIXTURE_DIR REAL_FIND REAL_TOUCH REAL_SHA1SUM
+  export MOCK_BIN MOCK_LOG BACKUP_ROOT WORK_ROOT FIXTURE_DIR REAL_FIND REAL_TOUCH REAL_RM REAL_SHA1SUM
   # Prepend mocks only in the child under test, not in BATS's own helper processes.
   export BACKUP_SCENARIO=success TREK_MOCK_CONTEXT=backup
   export DEFAULT_ENCRYPT_PASSPHRASE=trek-test-only-passphrase
@@ -54,7 +55,7 @@ trek_mock() {
 
 trek_backup_setup() {
   trek_setup
-  trek_mock timeout backup01-now find sha1sum gpg zstd sqlite3 tree-worker
+  trek_mock timeout backup01-now find sha1sum gpg zstd sqlite3 tree-worker rm
   # Old outputs must neither count as new nor be removed by cleanup.
   cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_old.sqlite3.zst.gpg"
   cp "${FIXTURE_DIR}/retained-sidecar.txt" "${BACKUP_ROOT}/sqlite3_travel_old.sqlite3.zst.gpg.sha1"
@@ -67,14 +68,14 @@ run_backup() {
   if [[ "${DEFAULT_ENCRYPT_PASSPHRASE+x}" == x ]]; then
     passphrase=("DEFAULT_ENCRYPT_PASSPHRASE=${DEFAULT_ENCRYPT_PASSPHRASE}")
   fi
-  if [[ "${BACKUP_SCENARIO}" == tree-* ]]; then
+  if [[ "${BACKUP_SCENARIO}" == tree-* || "${BACKUP_SCENARIO}" == slow-prune ]]; then
     # Independent bound if the script under test loses its discovery deadline.
     watchdog=("${REAL_TIMEOUT}" --signal=TERM --kill-after=1s 10s)
   fi
   run env -i PATH="${MOCK_BIN}:${ORIGINAL_PATH}" HOME="${TEST_ROOT}" TMPDIR="${WORK_ROOT}" \
     MOCK_BIN="${MOCK_BIN}" MOCK_LOG="${MOCK_LOG}" BACKUP_ROOT="${BACKUP_ROOT}" WORK_ROOT="${WORK_ROOT}" \
     FIXTURE_DIR="${FIXTURE_DIR}" REAL_FIND="${REAL_FIND}" REAL_TOUCH="${REAL_TOUCH}" \
-    REAL_SHA1SUM="${REAL_SHA1SUM}" REAL_TIMEOUT="${REAL_TIMEOUT:-}" \
+    REAL_SHA1SUM="${REAL_SHA1SUM}" REAL_RM="${REAL_RM}" REAL_TIMEOUT="${REAL_TIMEOUT:-}" \
     TREK_MOCK_CONTEXT=backup BACKUP_SCENARIO="${BACKUP_SCENARIO}" \
     "${passphrase[@]}" "${watchdog[@]}" "${BASH}" "${TREK_BACKUP}"
 }

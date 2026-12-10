@@ -26,9 +26,8 @@ trek_validate_deadline() {
   find)
     if [[ $# == 9 && "$2" == /backup && "$3" == -type && "$4" == f &&
       "$5" == -name && "$6" == 'sqlite3_travel_*' && "$7" == -mmin &&
-      "$8" == +2880 && "$9" == -print ]]; then
-      # Post-verification retention scan.
-      deadline_stage=prune
+      "$8" == +2880 && "$9" == -print0 ]]; then
+      deadline_stage=prune-scan
     elif [[ $# == 5 && "$2" == /backup && "$3" == -type && "$4" == f &&
       "$5" == -print0 ]]; then
       # Only the failure cleanup scan uses NUL-delimited output.
@@ -44,6 +43,12 @@ trek_validate_deadline() {
     else
       bad_call
     fi
+    ;;
+  */bash)
+    [[ "$1" == */bash && $# == 4 && "$2" == "${WORK_ROOT}/"*/prune.sh &&
+      "$3" == "${WORK_ROOT}/"*/expired &&
+      "$4" == "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg" ]] || bad_call
+    deadline_stage=prune
     ;;
   sha1sum)
     [[ $# == 3 && "$2" == -- &&
@@ -184,6 +189,10 @@ timeout)
     "$@"
     exit 124
   fi
+  if [[ "${BACKUP_SCENARIO}" == slow-prune && "${deadline_stage}" == prune ]]; then
+    "${REAL_TOUCH}" "${MOCK_LOG}/real-deadline"
+    exec "${REAL_TIMEOUT}" --signal=TERM --kill-after=1s 2s "$@"
+  fi
   if [[ "${BACKUP_SCENARIO}" == tree-* && "${deadline_stage}" == discovery ]]; then
     # Test-only acceleration, AFTER validating every production argument.
     "${REAL_TOUCH}" "${MOCK_LOG}/real-deadline"
@@ -194,7 +203,7 @@ timeout)
 find)
   if [[ $# == 8 && "$1" == /backup && "$2" == -type && "$3" == f &&
     "$4" == -name && "$5" == 'sqlite3_travel_*' && "$6" == -mmin &&
-    "$7" == +2880 && "$8" == -print ]]; then
+    "$7" == +2880 && "$8" == -print0 ]]; then
     "${REAL_TOUCH}" "${MOCK_LOG}/find-prune"
     if [[ "${BACKUP_SCENARIO}" == prune-failure ]]; then
       exit 37
@@ -233,6 +242,15 @@ find)
   esac
   # The only path substitution: execute the unmodified production script.
   exec "${REAL_FIND}" "${BACKUP_ROOT}" "$@"
+  ;;
+rm)
+  if [[ "${BACKUP_SCENARIO}" == slow-prune &&
+    ("$*" == *"${BACKUP_ROOT}/sqlite3_travel_20200101-000000"* ||
+    "$*" == *"${BACKUP_ROOT}/sqlite3_travel_20200102-000000"*) ]]; then
+    "${REAL_TOUCH}" "${MOCK_LOG}/rm-prune"
+    sleep 10
+  fi
+  exec "${REAL_RM}" "$@"
   ;;
 tree-worker)
   trek_tree_worker "$@"

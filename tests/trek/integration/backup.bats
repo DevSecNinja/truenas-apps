@@ -27,7 +27,7 @@ teardown() {
 	for stage in timeout backup01-now find sha1sum gpg zstd sqlite-integrity sqlite-schema; do
 		assert_called "${stage}"
 	done
-	for stage in inventory dump discovery checksum decrypt decompress integrity schema prune; do
+	for stage in inventory dump discovery checksum decrypt decompress integrity schema prune-scan prune; do
 		assert_dir_exists "${MOCK_LOG}/deadline-${stage}"
 	done
 	# The strict mock rejects duplicate deadlines and any other command/query.
@@ -79,11 +79,21 @@ seed_retention_pairs() {
 	export BACKUP_SCENARIO=prune-failure
 	run_backup
 	assert_failure 37
-	assert_backup_rejected 'ERROR: TREK backup: prune failed (exit 37)'
+	assert_backup_rejected 'ERROR: TREK backup: prune-scan failed (exit 37)'
 	assert_file_exists "${expired}"
 	assert_file_exists "${expired}.sha1"
 	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
 	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg.sha1"
+}
+
+@test "backup: slow retention deletion is stopped by the shared deadline" {
+	seed_retention_pairs
+	export BACKUP_SCENARIO=slow-prune
+	run_backup
+	assert_backup_rejected 'ERROR: TREK backup: prune failed (exit 124)'
+	assert_called rm-prune
+	assert_file_exists "${expired}"
+	assert_file_exists "${expired}.sha1"
 }
 
 @test "backup: rejects upstream exit zero with no new dump even when an old pair exists" {
@@ -619,7 +629,7 @@ run_deadline_mock() {
 	sed -i \
 		-e '/^run_stage() {$/,/^}$/d' \
 		-e 's/run_stage dump /timeout --signal=TERM --kill-after=10s 90s /' \
-		-e 's/run_stage \(inventory\|discovery\|checksum\|decrypt\|decompress\|integrity\|schema\) //' \
+		-e 's/run_stage \(inventory\|discovery\|checksum\|decrypt\|decompress\|integrity\|schema\|prune-scan\|prune\) //' \
 		"${prior}"
 	run grep -c run_stage "${prior}"
 	assert_failure 1
