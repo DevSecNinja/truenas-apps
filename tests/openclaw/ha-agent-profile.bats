@@ -48,7 +48,11 @@ case "$1" in
         esac
         exit 0
         ;;
-    stop | start) exit 0 ;;
+    stop)
+        [ -n "${MOCK_STOP_EDITS:-}" ] && printf 'edited-while-running\n' >>"${MOCK_DATA}/openclaw.json"
+        exit 0
+        ;;
+    start) exit 0 ;;
     run) ;;
     *) exit 1 ;;
 esac
@@ -68,7 +72,11 @@ if [ "${sub[0]} ${sub[1]}" = "config get" ]; then
         exit 1
     fi
     if [ -n "${MOCK_GET_ABSENT:-}" ] && [ "${sub[2]}" = "bindings" ]; then
-        echo "Config path not found: bindings" >&2
+        printf '{"ok":false,"error":{"type":"cli_error","message":"Config path is valid but unset: bindings"}}\n'
+        exit 1
+    fi
+    if [ -n "${MOCK_GET_UNKNOWN:-}" ] && [ "${sub[2]}" = "bindings" ]; then
+        printf '{"ok":false,"error":{"type":"cli_error","message":"Config path not found: bindings"}}\n'
         exit 1
     fi
     if [ -f "${MOCK_LOG}/set.done" ] && [ -n "${MOCK_TOOLS_CHANGE:-}" ] && [ "${sub[2]}" = "agents.entries.home-assistant.tools" ]; then
@@ -224,6 +232,39 @@ assert identity["name"] == "Home Assistant"
 @test "a protected setting that is simply not set is not a read failure" {
   MOCK_GET_ABSENT=1 run bash "${SCRIPT}" apply
   assert_success
+}
+
+@test "an unknown path or a free-text not-found error is a read failure" {
+  MOCK_GET_UNKNOWN=1 run bash "${SCRIPT}" apply
+  assert_failure
+  assert_output --partial "Could not read"
+  [ ! -e "${MOCK_LOG}/set.done" ]
+}
+
+@test "a config edit made while the gateway was running is kept by a failed apply" {
+  MOCK_STOP_EDITS=1 MOCK_SET_RC=1 run bash "${SCRIPT}" apply
+  assert_failure
+  run grep -c 'edited-while-running' "${DATA}/openclaw.json"
+  assert_output "1"
+}
+
+@test "an incomplete backup is never selected and is refused before the gateway stops" {
+  mkdir -p "${DATA}/ha-agent-profile-backup-99999999-999999-1"
+  cp "${DATA}/openclaw.json" "${DATA}/ha-agent-profile-backup-99999999-999999-1/openclaw.json"
+  run bash "${SCRIPT}" rollback
+  assert_failure
+  assert_output --partial "incomplete"
+  run grep -c '^stop ' "${MOCK_LOG}/docker.calls"
+  assert_output "0"
+}
+
+@test "a finished apply leaves a complete backup and no partial directory" {
+  run bash "${SCRIPT}" apply
+  assert_success
+  run find "${DATA}" -maxdepth 1 -name '.ha-agent-profile-backup-partial-*'
+  assert_output ""
+  run find "${DATA}" -maxdepth 1 -name 'ha-agent-profile-backup-*'
+  assert_output --partial "ha-agent-profile-backup-"
 }
 
 @test "an invalid marker in SOUL.md stops before the workspace or gateway changes" {

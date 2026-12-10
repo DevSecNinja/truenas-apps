@@ -54,6 +54,7 @@ declare -a SUDO=()
 IMAGE=""
 TMP_DIR=""
 BACKUP_DIR=""
+PARTIAL_DIR=""
 GUARD_STRICT=true
 GATEWAY_STOPPED=false
 CONFIG_TOUCHED=false
@@ -151,6 +152,9 @@ cleanup() {
             fi
         fi
     fi
+    if [[ -n "${PARTIAL_DIR}" ]]; then
+        as_root rm -rf "${PARTIAL_DIR}" || true
+    fi
     if [[ -n "${TMP_DIR}" ]]; then
         rm -rf "${TMP_DIR}"
     fi
@@ -182,6 +186,7 @@ take_lock() {
 
 preflight() {
     local file magic size identity
+    command -v jq >/dev/null 2>&1 || fail "jq is required to read the OpenClaw config output"
     for file in "${ASSET_DIR}/profile-agents.txt" "${ASSET_DIR}/profile-soul.txt"; do
         [[ -f "${file}" ]] || fail "Missing ${file}"
     done
@@ -208,21 +213,28 @@ preflight() {
 backup_item() {
     local source="$1" name="$2"
     if as_root test -f "${source}"; then
-        as_root cp -a "${source}" "${BACKUP_DIR}/${name}"
+        as_root cp -a "${source}" "${PARTIAL_DIR}/${name}"
     else
-        as_root touch "${BACKUP_DIR}/${name}.absent"
+        as_root touch "${PARTIAL_DIR}/${name}.absent"
     fi
 }
 
+# The backup is built under a dot-prefixed name that rollback never selects and is
+# renamed only when every entry is saved, so a backup is either complete or absent.
 make_backup() {
-    local file
-    BACKUP_DIR="${DATA_DIR}/${BACKUP_PREFIX}$(date +%Y%m%d-%H%M%S)-$$"
-    as_root mkdir -m 0700 "${BACKUP_DIR}"
-    as_root cp -a "${DATA_DIR}/openclaw.json" "${BACKUP_DIR}/openclaw.json"
+    local file final
+    final="${DATA_DIR}/${BACKUP_PREFIX}$(date +%Y%m%d-%H%M%S)-$$"
+    PARTIAL_DIR="${DATA_DIR}/.${BACKUP_PREFIX}partial-$$"
+    as_root rm -rf "${PARTIAL_DIR}"
+    as_root mkdir -m 0700 "${PARTIAL_DIR}"
+    as_root cp -a "${DATA_DIR}/openclaw.json" "${PARTIAL_DIR}/openclaw.json"
     for file in "${PROFILED_FILES[@]}"; do
         backup_item "${WORKSPACE_DIR}/${file}" "${file}"
     done
     backup_item "${WORKSPACE_DIR}/avatars/${AVATAR_NAME}" "avatar.png"
+    as_root mv "${PARTIAL_DIR}" "${final}"
+    PARTIAL_DIR=""
+    BACKUP_DIR="${final}"
     log_info "Backup written to ${BACKUP_DIR}"
     if as_root test -f "${WORKSPACE_DIR}/BOOTSTRAP.md"; then
         log_warn "${WORKSPACE_DIR}/BOOTSTRAP.md exists; the agent has no file tools to finish it, and it is left untouched"
@@ -285,6 +297,13 @@ install_profile() {
     log_info "Installed the managed AGENTS.md and SOUL.md blocks in ${WORKSPACE_DIR}"
 }
 
+# The pinned CLI reports a valid but unset path as exit 1 with a JSON error envelope on
+# stdout. Only the stable start of the message is matched, as the rest of it changes
+# between builds.
+config_path_unset() {
+    jq -e '.ok == false and .error.type == "cli_error" and (.error.message | type == "string" and startswith("Config path is valid but unset:"))' "$1" >/dev/null 2>&1
+}
+
 # Records the protected settings. A path that is not set is recorded as absent; any
 # other read error fails the snapshot, so an unreadable policy is never reported as
 # unchanged.
@@ -294,14 +313,14 @@ snapshot() {
     for path in "${GUARD_PATHS[@]}"; do
         rc=0
         printf '## %s\n' "${path}" >>"${output}"
-        offline config get "${path}" --json >>"${output}" 2>"${TMP_DIR}/get.err" || rc=$?
-        if ((rc != 0)); then
-            if grep -qiE 'not found|not set|no value|does not exist|undefined' "${TMP_DIR}/get.err"; then
-                printf 'absent\n' >>"${output}"
-            else
-                log_warn "Could not read ${path} (exit ${rc})"
-                failed=1
-            fi
+        offline config get "${path}" --json >"${TMP_DIR}/get.out" 2>"${TMP_DIR}/get.err" || rc=$?
+        if ((rc == 0)); then
+            cat "${TMP_DIR}/get.out" >>"${output}"
+        elif config_path_unset "${TMP_DIR}/get.out"; then
+            printf 'absent\n' >>"${output}"
+        else
+            log_warn "Could not read ${path} (exit ${rc})"
+            failed=1
         fi
     done
     return "${failed}"
@@ -337,10 +356,10 @@ apply_profile() {
     preflight
     build_managed_block AGENTS.md "${ASSET_DIR}/profile-agents.txt"
     build_managed_block SOUL.md "${ASSET_DIR}/profile-soul.txt"
-    make_backup
-    install_profile
     log_step "Stopping the gateway"
     stop_gateway
+    make_backup
+    install_profile
     snapshot "${TMP_DIR}/before" || guard_read_failed
     CONFIG_TOUCHED=true
     offline config set --batch-json "${CONFIG_BATCH}"
@@ -356,6 +375,14 @@ apply_profile() {
     log_result "Profile applied. Backup: ${BACKUP_DIR}"
     log_hint "Open the Control UI, start a new chat with the Home Assistant agent and check the name, description and starter prompts."
 }
+validate_backup() {
+    local dir="$1" name
+    as_root test -f "${dir}/openclaw.json" || fail "${dir}/openclaw.json not found"
+    for name in "${PROFILED_FILES[@]}" avatar.png; do
+        as_root test -f "${dir}/${name}" || as_root test -f "${dir}/${name}.absent" || fail "${dir} is incomplete: no entry for ${name}"
+    done
+}
+
 restore_item() {
     local name="$1" target="$2"
     if as_root test -f "${BACKUP_DIR}/${name}"; then
@@ -386,7 +413,7 @@ rollback_profile() {
     fi
     [[ -n "${BACKUP_DIR}" ]] || fail "No backup found in ${DATA_DIR}"
     [[ "${BACKUP_DIR}" == "${DATA_DIR}/${BACKUP_PREFIX}"* ]] || fail "The backup must be a ${DATA_DIR}/${BACKUP_PREFIX}* directory"
-    as_root test -f "${BACKUP_DIR}/openclaw.json" || fail "${BACKUP_DIR}/openclaw.json not found"
+    validate_backup "${BACKUP_DIR}"
     log_step "Stopping the gateway"
     stop_gateway
     as_root cp -a "${BACKUP_DIR}/openclaw.json" "${DATA_DIR}/openclaw.json"
