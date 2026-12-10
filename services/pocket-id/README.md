@@ -30,6 +30,7 @@ GitHub README and its MkDocs copy; updates become available after publication.
 | Origin         | `https://id.${DOMAINNAME}`; DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}`                                                                                          |
 | Authentication | Native Pocket ID passkeys behind HTTPS Traefik, `chain-no-auth@file`                                                                                               |
 | Network        | Dedicated `pocket-id-frontend` bridge; no host-published ports or shared backend                                                                                   |
+| Monitoring     | Gatus through the `/healthz`-only `pocket-id-monitor` router with email and custom alerts; see [Monitoring](#monitoring)                                           |
 | Host identity  | Registry account `svc-app-pocket-id`, UID/primary GID `3133:3133`, no shared memberships or administrator group access; provision using the first-run helper below |
 
 Do not put Pocket ID behind Entra `chain-auth@file` or a Pocket ID-backed
@@ -171,11 +172,11 @@ disable/sanitize environment setting in this version; see
 [router logging](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/router_bootstrap.go#L401-L460)
 and [observability setup](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/observability_boostrap.go#L82-L160).
 
-| Boundary         | Required configured control                                                                                 |
-| ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| App console      | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export               |
-| App telemetry    | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                      |
-| Pocket ID router | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections |
+| Boundary          | Required configured control                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| App console       | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export                                                  |
+| App telemetry     | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                                                         |
+| Pocket ID routers | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections; `pocket-id-monitor` sets the same |
 
 App console and Pocket ID proxy access diagnostics are lost; health checks,
 container state and separate backup receipt logs remain. Do not re-enable
@@ -265,6 +266,27 @@ a conditional read-only open failure; it does not explain every platform
 failure. Never use a read-write/`immutable` shortcut or arbitrary startup sleep.
 Follow the [single restore procedure](https://homelab.devsecninja.com/BACKUP/#pocket-id-blocked-candidate-coverage-and-future-restore);
 storage-layer coverage must be verified separately.
+
+### Monitoring
+
+Gatus checks Pocket ID through `pocket-id-monitor` on Traefik's internal
+`monitoring` entrypoint; see the
+[Gatus Internal Monitoring Entrypoint](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint).
+The router matches only ``Host(`id.${DOMAINNAME}`) && Path(`/healthz`)``, so
+setup, OIDC and recovery paths are never routed on that entrypoint.
+
+| Setting     | Value                                                                             |
+| ----------- | --------------------------------------------------------------------------------- |
+| Gatus URL   | `http://172.30.100.6:8444/healthz` with `Host: id.${DOMAINNAME}`                  |
+| Conditions  | `[STATUS] == 204` (`/healthz` returns `204 No Content`), `[RESPONSE_TIME] < 1000` |
+| Alerts      | Email and custom; see [Gatus alerting](gatus.md#alerting)                         |
+| Access logs | Disabled, like `pocket-id-rtr`                                                    |
+| Middleware  | `chain-no-auth@file`, like `pocket-id-rtr`                                        |
+
+The check reaches Traefik by IP with a `Host` header and no longer depends on
+the gateway's `id.${DOMAINNAME}` DNS record. Keep that record: Traefik Forward
+Auth and LAN clients that resolve through the gateway still need it (see
+[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client)).
 
 ## Current Adoption Review 2026-11-22
 

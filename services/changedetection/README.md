@@ -16,17 +16,44 @@ filtering proxy. No browser version exception is active.
 
 ## Access and Authentication
 
-| Property       | Configuration                                                     |
-| -------------- | ----------------------------------------------------------------- |
-| URL            | `https://changedetection.${DOMAINNAME}`                           |
-| Traefik router | `changedetection-rtr`, HTTPS, `chain-auth@file`                   |
-| App listener   | Fixed internal port `5000`; no host-published port                |
-| API access     | Behind the same SSO middleware as the entire UI; no bypass router |
-| Monitoring     | Container health checks; no Gatus integration                     |
+| Property       | Configuration                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------- |
+| URL            | `https://changedetection.${DOMAINNAME}`                                                                         |
+| Traefik router | `changedetection-rtr`, HTTPS, `chain-auth@file`                                                                 |
+| Monitor router | `changedetection-monitor`, internal `monitoring` entrypoint, `chain-no-auth@file`, one static favicon path only |
+| App listener   | Fixed internal port `5000`; no host-published port                                                              |
+| API access     | Behind the same SSO middleware as the entire UI; the monitor router does not reach it                           |
+| Monitoring     | Container health checks and Gatus with email and custom alerts; see [Monitoring](#monitoring)                   |
 
 An application API key does not bypass Traefik SSO. An optional application
 password can be configured under **Settings** as an additional control; this
 is not a new-user account registration flow.
+
+### Monitoring
+
+Gatus checks the app through `changedetection-monitor` on Traefik's internal
+`monitoring` entrypoint; see the
+[Gatus Internal Monitoring Entrypoint](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint).
+The rule adds an exact `Path()` to the host match, so only
+`/static/favicons/favicon-32x32.png` bypasses SSO. The app serves bundled
+`/static/<group>/<file>` assets without a login. The UI, API, screenshots and
+watch data stay behind `changedetection-rtr`.
+
+| Gatus label          | Value                                                        |
+| -------------------- | ------------------------------------------------------------ |
+| `gatus.url`          | `http://172.30.100.6:8444/static/favicons/favicon-32x32.png` |
+| `gatus.headers.Host` | `changedetection.${DOMAINNAME}`                              |
+| `gatus.conditions`   | `[STATUS] == 200`, `[RESPONSE_TIME] < 2000`                  |
+| `gatus.alerts`       | Email and custom                                             |
+
+Alerts follow the shared [Gatus alerting](gatus.md#alerting) thresholds.
+
+<!-- dprint-ignore -->
+!!! warning "A renamed favicon turns the check red"
+    The check depends on that one bundled file. If a changedetection.io release
+    renames or removes it, the endpoint fails even though the app is healthy.
+    Point both the `Path()` in the `changedetection-monitor` rule and
+    `gatus.url` at another file in the image's `static/favicons/` directory.
 
 ## Architecture
 
@@ -293,7 +320,8 @@ source /mnt/vm-pool/apps/scripts/aliases.sh
     - Optionally set an application password under **Settings**; do not look
         for a new-user account flow.
 6. Verify init completed, proxy/Chrome/app health checks pass, and
-    unauthenticated UI/API requests remain behind SSO. Check the browser's
+    unauthenticated UI/API requests remain behind SSO. Confirm the
+    changedetection endpoint in Gatus is green. Check the browser's
     actual version is at least `153.0.8010.52`, with no exception warning.
     Browser-step and visual-selector integration remain pending verification.
 
@@ -305,6 +333,8 @@ source /mnt/vm-pool/apps/scripts/aliases.sh
 - Do not run old and new app instances against the same datastore.
 - Recheck JavaScript fetching, screenshots/diffs, browser reconnection, and
     notifications after upgrades.
+- Confirm the Gatus changedetection check is still green. If it fails while
+    the UI works, the favicon was probably renamed; see [Monitoring](#monitoring).
 - After DHI updates, verify the actual Chromium version in both browsers is
     at least `153.0.8010.52`, with no exception warning. The obsolete
     `BROWSER_ALLOW_UNPATCHED_VERSION` override is already absent from both
