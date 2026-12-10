@@ -52,11 +52,9 @@ valid_pgp_armor() {
     payload=""
     for line in "${lines[@]}"; do
         if [[ "${in_body}" == false ]]; then
-            if [[ -z "${line}" ]]; then
-                in_body=true
-            elif [[ ! "${line}" =~ ^[A-Za-z0-9-]+:[[:space:]][[:print:]]*$ ]]; then
-                return 1
-            fi
+            # Armor headers are free text that Trivy does not scan; SOPS output has none.
+            [[ -z "${line}" ]] || return 1
+            in_body=true
         elif [[ "${line}" == =* ]]; then
             [[ "${line}" =~ ^=[A-Za-z0-9+/]{4}$ && "${checksum}" == false ]] || return 1
             checksum=true

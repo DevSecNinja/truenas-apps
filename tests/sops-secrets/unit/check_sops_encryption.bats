@@ -167,7 +167,7 @@ teardown() {
 	assert_output ""
 }
 
-@test "check_sops_encryption: rejects plaintext in Age and PGP armor bodies" {
+@test "check_sops_encryption: rejects plaintext in Age and PGP armor bodies and headers" {
 	local leaked="${TEST_ROOT}/bad-armor.env"
 	write_with_lines "${leaked}" \
 		'sops_age__list_1__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nAPI_TOKEN=synthetic-plaintext\n-----END AGE ENCRYPTED FILE-----\n' \
@@ -187,7 +187,16 @@ teardown() {
 	refute_output --partial 'synthetic-plaintext'
 
 	write_with_lines "${leaked}" \
-		'sops_pgp__list_0__map_enc=-----BEGIN PGP MESSAGE-----\nVersion: GnuPG v2.4.0\n\nc3ludGhldGljLXBncC1jaXBoZXJ0ZXh0\n-----END PGP MESSAGE-----\n' \
+		'sops_pgp__list_0__map_enc=-----BEGIN PGP MESSAGE-----\nComment: API_TOKEN=synthetic-plaintext\n\nc3ludGhldGljLXBncC1jaXBoZXJ0ZXh0\n-----END PGP MESSAGE-----\n' \
+		'sops_pgp__list_0__map_fp=0123456789abcdef0123456789abcdef01234567' \
+		'sops_pgp__list_0__map_created_at=2026-01-01T00:00:00Z'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
+	assert_failure 1
+	assert_output --partial 'has invalid provider ciphertext'
+	refute_output --partial 'synthetic-plaintext'
+
+	write_with_lines "${leaked}" \
+		'sops_pgp__list_0__map_enc=-----BEGIN PGP MESSAGE-----\n\nc3ludGhldGljLXBncC1jaXBoZXJ0ZXh0\n=AbCd\n-----END PGP MESSAGE-----\n' \
 		'sops_pgp__list_0__map_fp=0123456789abcdef0123456789abcdef01234567' \
 		'sops_pgp__list_0__map_created_at=2026-01-01T00:00:00Z'
 	run bash "${CHECK_SCRIPT}" "${leaked}"
