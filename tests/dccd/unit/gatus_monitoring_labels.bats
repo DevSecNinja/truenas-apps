@@ -13,6 +13,19 @@ GATUS_MONITORING_ALLOWLIST=(
     "open-archiver/open-archiver" # https://github.com/DevSecNinja/truenas-apps/issues/1222
 )
 
+load '../helpers/diagnostics'
+
+setup_file() {
+    diagnostics_require_helpers || return
+    local tool
+    for tool in yq jq awk; do
+        command -v "${tool}" >/dev/null || {
+            printf 'Required tool missing: %s\n' "${tool}" >&2
+            return 1
+        }
+    done
+}
+
 setup() {
     load '../helpers/common'
 }
