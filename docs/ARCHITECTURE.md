@@ -1204,8 +1204,9 @@ Entra and existing integrations remain unchanged, except that
 [Traefik Forward Auth](services/traefik-forward-auth.md#identity-providers)
 now offers Pocket ID as a second login provider on svlnas (see
 [Forward Auth login flow](#forward-auth-login-providers)). The
-[Authentication Register](AUTHENTICATION.md#proposed-target-not-approved-policy)
-separates proposed app integrations from approved pilot reliance.
+[Authentication Register](AUTHENTICATION.md#confirmed-target-policy)
+records the confirmed target policy separately from per-app rollout
+authorization and Pocket ID pilot reliance.
 
 ### Forward Auth Login Providers
 
