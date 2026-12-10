@@ -46,23 +46,23 @@ device pairing approval instead.
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
-- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-browser` (internal and IPv4-only; shared by the gateway, `openclaw-chrome`, and `openclaw-browser-proxy`, with no internet route), `openclaw-browser-egress` (browser proxy only; outbound connections to public websites), and `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only))
+- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-browser` (internal and IPv4-only; shared by the gateway, `openclaw-chrome`, and `openclaw-browser-proxy`, with no internet route), `openclaw-browser-egress` (browser proxy only; outbound connections to allowlisted public websites), and `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only))
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
     - `/home/node` (owner `3127:3127`, mode `0700`). It is the traversable parent for the `./data` bind mount at `/home/node/.openclaw`, because the image's own `/home/node` is not reachable for UID `3127`. It also holds the ephemeral `~/.config` (legacy auth-profile secret key directory), which is intentionally not persisted because the Copilot token lives in the `./data` store.
 - **Init image**: `docker.io/library/busybox:1.38.0`
-- **Browser sidecar**: `openclaw-chrome` and `openclaw-browser-proxy` back OpenClaw's optional browser tool. Both are stateless (tmpfs only, no profile or cookies persisted), so they need no backup. Unlike Karakeep and changedetection.io, `openclaw` has no `depends_on` on `openclaw-chrome`: a browser fault, such as the fail-closed Chromium version guard, cannot take the gateway down, and the tool only reports the browser as unreachable. See [Browser (optional)](#8-optional-browser), [Browser Security and Residual Risk](#browser-security-and-residual-risk), and the [shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-public-websites-only)
+- **Browser sidecar**: `openclaw-chrome` and `openclaw-browser-proxy` back OpenClaw's optional browser tool. Both are stateless (tmpfs only, no profile or cookies persisted), so they need no backup. The proxy is a deny-by-default allowlist proxy: it only reaches the domains in the SOPS-managed `OPENCLAW_BROWSER_ALLOWED_DOMAINS` and refuses to start without them (fail closed, so the browser does not start either). Unlike Karakeep and changedetection.io, whose shared proxy is public-only, OpenClaw uses its own proxy policy under `./config/browser-proxy`. Also unlike them, `openclaw` has no `depends_on` on `openclaw-chrome`: a browser fault, such as the fail-closed Chromium version guard or a missing allowlist, cannot take the gateway down, and the tool only reports the browser as unreachable. The allowlist limits only the browser, not gateway tools such as `web_fetch`. See [Browser (optional)](#8-optional-browser), [Browser Security and Residual Risk](#browser-security-and-residual-risk), and the [shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-public-websites-only)
 
 ### Services
 
-| Container                | Role                                                                                                                                    |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `openclaw-init`          | One-shot init: chowns `./data` to `3127:3127` before startup. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
-| `openclaw`               | OpenClaw gateway process with persistent state under `/home/node/.openclaw`                                                             |
-| `openclaw-browser-proxy` | Stateless Squid proxy for the browser; allows public websites only (ports 80/443, CONNECT only to 443)                                  |
-| `openclaw-chrome`        | Headless Chromium (DHI Playwright) for the browser tool, reached over CDP at `172.30.100.38:9222`; tmpfs only, no persisted state       |
+| Container                | Role                                                                                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `openclaw-init`          | One-shot init: chowns `./data` to `3127:3127` before startup. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails   |
+| `openclaw`               | OpenClaw gateway process with persistent state under `/home/node/.openclaw`                                                               |
+| `openclaw-browser-proxy` | Stateless Squid allowlist proxy for the browser; only domains from `OPENCLAW_BROWSER_ALLOWED_DOMAINS` (ports 80/443, CONNECT only to 443) |
+| `openclaw-chrome`        | Headless Chromium (DHI Playwright) for the browser tool, reached over CDP at `172.30.100.38:9222`; tmpfs only, no persisted state         |
 
 ### Volumes
 
@@ -70,22 +70,26 @@ device pairing approval instead.
 | --------- | ---------------------- | ----------------------------------------------------------------- |
 | `./data`  | `/home/node/.openclaw` | OpenClaw gateway config, conversation history, and workspace data |
 
-`openclaw-chrome` and `openclaw-browser-proxy` mount no `./data`, `./config`, or
-secrets. Their only mounts are the read-only shared launcher and Squid policy
-under `../shared/config/browser`.
+`openclaw-chrome` and `openclaw-browser-proxy` mount no `./data` or `./config`,
+and `openclaw-chrome` receives no secrets. Chrome mounts only the read-only
+shared launcher under `../shared/config/browser`. The proxy mounts only its
+read-only `squid.conf` and `entrypoint.pl` from `./config/browser-proxy`, and
+receives a single secret, `OPENCLAW_BROWSER_ALLOWED_DOMAINS`, through an explicit
+`environment:` entry (not `env_file`), so no other value from `.env` reaches it.
 
 ## Secrets
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                      | Purpose                                                                                                                                                                                                                                                                              |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                                                      |
-| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                                            |
-| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                                                       |
-| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                                               |
-| `HOME_ASSISTANT_TOKEN`        | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
-| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)                          |
+| Variable                           | Purpose                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DOMAINNAME`                       | Base domain for Traefik routing                                                                                                                                                                                                                                                                              |
+| `AZURE_OPENAI_API_KEY`             | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                                                                    |
+| `AZURE_OPENAI_ENDPOINT`            | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                                                                               |
+| `COPILOT_GITHUB_TOKEN`             | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                                                                       |
+| `HOME_ASSISTANT_TOKEN`             | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)                         |
+| `OPENCLAW_BROWSER_ALLOWED_DOMAINS` | Required for the browser sidecar. Comma-separated domain allowlist for `openclaw-browser-proxy`. Kept in the encrypted file so the repository, PRs, CI, and logs never reveal which sites the agent may visit. The proxy refuses to start without it. See [Browser allowlist](#browser-allowlist-owner-step) |
+| `OPENCLAW_STORAGE_PASSPHRASE`      | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)                                                  |
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -600,7 +604,7 @@ The default OpenClaw image ships no Chromium, so the browser tool cannot work
 without the sidecar. `openclaw-chrome` and `openclaw-browser-proxy` are defined
 in `compose.yaml`. This step attaches the gateway to the browser over CDP.
 `web_fetch` and `web_search` are separate tools. They do not use the sidecar and
-are not routed through its proxy.
+are not routed through its proxy, so the browser allowlist does not limit them.
 
 OpenClaw has no environment-only way to declare this. The settings live in the
 mutable, gitignored `./data/openclaw.json`, so this is a one-time manual step.
@@ -616,13 +620,80 @@ before enabling it.
     placement of `tools.alsoAllow` may differ for a per-agent setup
     (`agents.entries.<id>.tools.alsoAllow`).
 
+#### Browser allowlist (owner step)
+
+`openclaw-browser-proxy` is deny-by-default. It only reaches the domains in
+`OPENCLAW_BROWSER_ALLOWED_DOMAINS`, a comma-separated value in
+`secret.sops.env`. The value is deliberately not in the repository, in PR text,
+or in CI, so only the owner can add it. Do this before the first deployment
+that includes the sidecar, and before the CDP configuration below.
+
+<!-- dprint-ignore -->
+!!! danger "The proxy fails closed until the key exists"
+    A missing, empty, or malformed value makes `openclaw-browser-proxy` exit
+    with "refusing to start". `openclaw-chrome` depends on the healthy proxy, so
+    the browser does not start either. OpenClaw itself keeps running.
+
+Order of operations:
+
+1. Add the key and push the encrypted file (the block below).
+2. Deploy on `svlnas` with `dccd-app openclaw`, then `dccd-all`.
+3. Configure OpenClaw's browser profile (steps 8.1 to 8.3 below, `cdpUrl`
+    `http://172.30.100.38:9222`) and verify (steps 8.4 to 8.6).
+
+Editing a SOPS file needs the age key, and `svlnas` deploys from Git, so edit
+and commit on a workstation with a checkout of this repository. Set up the age
+key as described in the
+[contributing guide](../CONTRIBUTING.md#recommended-age-key-setup-1password-cli).
+Run this block from the repository root, on the PR branch or on `main` after
+the merge. Replace the placeholder reference and the example domains:
+
+```bash
+# SOPS-native key command; replace every angle-bracket component.
+export SOPS_AGE_KEY_CMD='op read "op://<vault>/<item>/<field>"'
+# Opens the SOPS editor. Add ONE line, then save and close:
+# OPENCLAW_BROWSER_ALLOWED_DOMAINS=<comma-separated domains, e.g. host.example,*.wild.example>
+SOPS_EDITOR='code --wait' mise exec -- sops edit services/openclaw/secret.sops.env
+# Prints variable names only, never values.
+bash scripts/validate-sops-secrets.sh services/openclaw/secret.sops.env OPENCLAW_BROWSER_ALLOWED_DOMAINS
+git add services/openclaw/secret.sops.env
+git commit -m "chore(openclaw): add browser allowlist secret"
+git push
+```
+
+The validator only checks that the key exists and is not a `GENERATE` or
+`CHANGE_ME` placeholder. It does not check the domain syntax; the proxy does
+that at startup. Do not paste real domains into commit messages, PR text, or
+issues.
+
+Entry rules:
+
+| Form             | Matches                                                         |
+| ---------------- | --------------------------------------------------------------- |
+| `host.example`   | That exact host only                                            |
+| `*.host.example` | `host.example` and every subdomain (`.host.example` also works) |
+
+- Case-insensitive. Whitespace around commas is tolerated. ASCII or punycode only.
+- Each entry needs at least two labels and a letter-initial TLD. IP literals,
+    bare TLDs (single-label wildcards such as `*.test`), and URLs, paths, or
+    ports are rejected, and a rejected entry stops the proxy.
+- A wildcard over a multi-label public suffix (for example a country-code
+    second-level domain) is **not** rejected and would allow every site beneath
+    it. Wildcard only a registrable domain you intend to trust.
+- Only listed hosts load. A site's CDN, asset, authentication, and third-party
+    hosts must be listed too, or pages render broken.
+
+#### Attach OpenClaw to the browser
+
 1. Confirm that the sidecar containers are healthy:
 
     ```sh
     sudo docker ps --filter name=openclaw-chrome --filter name=openclaw-browser-proxy
     ```
 
-    Both should report `healthy`. If `openclaw-chrome` does not, see
+    Both should report `healthy`. If the proxy has exited, see
+    [The proxy refuses to start](#the-proxy-refuses-to-start). If
+    `openclaw-chrome` does not report `healthy`, see
     [`openclaw-chrome` is unhealthy](#openclaw-chrome-is-unhealthy).
 2. Read the current tool allow list. `config set` replaces an array value, so
     the batch command in the next step would drop any existing entries such as
@@ -673,30 +744,35 @@ before enabling it.
     sudo docker exec openclaw node dist/index.js config get tools.alsoAllow
     ```
 
-5. Verify the browser end to end:
+5. Verify the browser end to end. Use a host from your allowlist
+    (`<allowed-host>` below is a placeholder for one of your own entries):
 
     ```sh
     sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar doctor
     sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar start
-    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open https://example.com
+    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open https://<allowed-host>
     sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar tabs
     ```
 
     `doctor` should not report the CDP endpoint as blocked, and `tabs` should
-    list the `example.com` tab. If `doctor` still reports the SSRF policy as
+    list the `<allowed-host>` tab. If `doctor` still reports the SSRF policy as
     blocking after step 8.3, restart the gateway with `sudo docker restart openclaw`
     and run it again. The OpenClaw documentation is inconsistent on whether
     browser SSRF policy changes need a gateway restart or hot-reload.
-6. Run the negative test. Opening a private or LAN address must be refused:
+6. Run the negative tests. A host that is not on the allowlist, and any private
+    or LAN address, must be refused:
 
     ```sh
+    sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open https://unlisted.example/
     sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open http://192.168.1.1/
     sudo docker exec openclaw node dist/index.js browser --browser-profile sidecar open http://openclaw/
     ```
 
     A refusal from OpenClaw's SSRF guard or a Squid `403` both count as a pass.
-    If either page loads, stop and check the network membership of
-    `openclaw-chrome` and the proxy configuration before using the browser tool.
+    The first command only proves the deny-by-default behavior if
+    `unlisted.example` is not on your allowlist. If any page loads, stop and
+    check the allowlist, the network membership of `openclaw-chrome`, and the
+    proxy configuration before using the browser tool.
 
 The sidecar is stateless and needs no backup. The settings from step 8.3 live in
 `./data/openclaw.json` and are covered by the dataset snapshots. The exact
@@ -715,8 +791,8 @@ output of the commands in this step is not verified.
     without a provider error and without a `stale` field after the rebuild
     (step 7)
 - If the browser is enabled, `browser --browser-profile sidecar doctor` passes,
-    `open https://example.com` works, and the private-address negative test is
-    refused (step 8)
+    `open https://<allowed-host>` works, and the unlisted-host and private-address
+    negative tests are refused (step 8)
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
 
@@ -728,6 +804,9 @@ Evidence was gathered on 2026-12-06 and is not a live scan result. The browser
 sidecar is cleared for the exact digests below only by the owner-approved,
 time-limited exceptions recorded in this section (review by 2027-01-05). The
 [step 8](#8-optional-browser) commands apply only while those exceptions hold.
+The proxy policy is now an allowlist (see
+[Browser Security and Residual Risk](#browser-security-and-residual-risk)); the
+reviewed images, digests, findings, and exit criteria below are unchanged.
 
 Scope is both images with the exact digests from `compose.yaml`, reviewed for
 `linux/amd64` (`svlnas`). `arm64` was not reviewed. The same digests are
@@ -773,7 +852,8 @@ reached the published upstream artifact.
 
 **Applicability (unverified by runtime test):** `pebble` is the Canonical
 Pebble service manager shipped in the image. This stack overrides the
-entrypoint to `/usr/sbin/squid-gnutls`, so `pebble` is not executed by this
+entrypoint with a small Perl script (`entrypoint.pl`) that execs
+`/usr/sbin/squid-gnutls`, so `pebble` is not executed by this
 deployment and the findings are believed not reachable here. This is reasoning
 from the compose entrypoint, not proof: the binary stays in the filesystem, and
 unknown reachability is not evidence of safety.
@@ -785,33 +865,33 @@ credentials. Do not patch or fork either image.
 
 #### Reviewed exception: Squid proxy
 
-| Reviewed exception for the current digest |                                                                                                                                                                                                                                                              |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Approved by                               | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                                                  |
-| Image and platform                        | `docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`, scanned on `linux/amd64` (`svlnas`). `arm64` was not scanned and is not covered.                                                            |
-| Findings covered                          | The 4 fixable HIGH Go stdlib findings in `usr/bin/pebble` listed above, from the 2026-12-06 scan of that exact digest. Nothing else: a new digest, a new finding or a CRITICAL finding is not covered.                                                       |
-| Applicability                             | `pebble` is the Canonical process supervisor bundled in the image. The entrypoint is overridden to `/usr/sbin/squid-gnutls`, so it is not executed. This is an analysis of the Compose entrypoint, not a runtime test. The binary remains in the filesystem. |
-| Scope                                     | `openclaw-browser-proxy` in this stack only. The `changedetection` and `karakeep` proxies use the same digest but are not covered by this record and need their own.                                                                                         |
-| Mitigations                               | No published ports, no Traefik exposure, internal-only `openclaw-browser` network with a separate egress bridge, public-destinations-only Squid policy, runs as UID `65534`, read-only root, all capabilities dropped, 256m memory and 100 PIDs.             |
-| Residual risk                             | If the supervisor binary were ever executed or reached through another path, the stdlib flaws could apply. Impact is limited to the proxy container, which handles only browser traffic.                                                                     |
-| Upstream tracking                         | Remediation belongs upstream (a rebuilt `ubuntu/squid`). Each new digest is reviewed again through Renovate and the weekly Trivy image scan.                                                                                                                 |
-| Expiry and exit                           | Review by 2027-01-05. Exit: a digest without the fixable HIGH findings, after which this exception is removed. Otherwise the owner renews it explicitly or the sidecar is disabled.                                                                          |
-| Suppression mechanism                     | None. `.trivyignore.yaml` is not used. The findings stay visible in scan output and this record is the exception.                                                                                                                                            |
+| Reviewed exception for the current digest |                                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Approved by                               | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                                                                                             |
+| Image and platform                        | `docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`, scanned on `linux/amd64` (`svlnas`). `arm64` was not scanned and is not covered.                                                                                                       |
+| Findings covered                          | The 4 fixable HIGH Go stdlib findings in `usr/bin/pebble` listed above, from the 2026-12-06 scan of that exact digest. Nothing else: a new digest, a new finding or a CRITICAL finding is not covered.                                                                                                  |
+| Applicability                             | `pebble` is the Canonical process supervisor bundled in the image. The entrypoint is overridden to a Perl script that execs `/usr/sbin/squid-gnutls`, so it is not executed. This is an analysis of the Compose entrypoint, not a runtime test. The binary remains in the filesystem.                   |
+| Scope                                     | `openclaw-browser-proxy` in this stack only. The `changedetection` and `karakeep` proxies use the same digest but are not covered by this record and need their own.                                                                                                                                    |
+| Mitigations                               | No published ports, no Traefik exposure, internal-only `openclaw-browser` network with a separate egress bridge, allowlist-only Squid policy (public destinations in `OPENCLAW_BROWSER_ALLOWED_DOMAINS` only), runs as UID `65534`, read-only root, all capabilities dropped, 256m memory and 100 PIDs. |
+| Residual risk                             | If the supervisor binary were ever executed or reached through another path, the stdlib flaws could apply. Impact is limited to the proxy container, which handles only browser traffic.                                                                                                                |
+| Upstream tracking                         | Remediation belongs upstream (a rebuilt `ubuntu/squid`). Each new digest is reviewed again through Renovate and the weekly Trivy image scan.                                                                                                                                                            |
+| Expiry and exit                           | Review by 2027-01-05. Exit: a digest without the fixable HIGH findings, after which this exception is removed. Otherwise the owner renews it explicitly or the sidecar is disabled.                                                                                                                     |
+| Suppression mechanism                     | None. `.trivyignore.yaml` is not used. The findings stay visible in scan output and this record is the exception.                                                                                                                                                                                       |
 
 #### Reviewed exception: Playwright browser
 
-| Reviewed exception for the current digest |                                                                                                                                                                                                                                                                                                                                                                                      |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Approved by                               | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                                                                                                                                                                          |
-| Image and platform                        | `dhi.io/playwright:1.63.0-debian13@sha256:67839cf946e4a8eacbb8cb059f8b3c284b4824752bac460110bca76b7f790681`, `linux/amd64`. `arm64` was not reviewed and is not covered.                                                                                                                                                                                                             |
-| Findings covered                          | The absence of a scan result. The image could not be scanned on 2026-12-06 because `dhi.io` requires credentials (HTTP 401 on anonymous pull), so no findings are known and none are waived. Any finding that a later authenticated scan reports is not covered.                                                                                                                     |
-| Applicability                             | Unknown. The image is the same digest already run by `changedetection-chrome` and `karakeep-chrome`. The shared launcher enforces a minimum Chromium version (>= 153.0.8010.52) and fails closed. This is a runtime check, not a vulnerability assessment.                                                                                                                           |
-| Scope                                     | `openclaw-chrome` in this stack only.                                                                                                                                                                                                                                                                                                                                                |
-| Mitigations                               | No published ports, internal-only `openclaw-browser` network, egress only through the public-destinations-only Squid proxy, no OpenClaw secrets or state mounted, tmpfs only with no persistent profile or cookies, UID `65532`, read-only root, all capabilities dropped, 2048m memory and 512 PIDs. See [Browser Security and Residual Risk](#browser-security-and-residual-risk). |
-| Residual risk                             | An unscanned image may contain fixable findings in Chromium or its libraries. Network isolation limits a browser compromise, but the gateway shares the internal network (see [Browser Security and Residual Risk](#browser-security-and-residual-risk)).                                                                                                                            |
-| Upstream tracking                         | The weekly `trivy-images-dhi` scan category, which logs in to `dhi.io` with repository credentials, covers this image. Renovate proposes updates under the existing `dhi.io/**` rule.                                                                                                                                                                                                |
-| Expiry and exit                           | Review by 2027-01-05. Exit: an authenticated scan of the digest (the weekly `trivy-images-dhi` results, or locally after `docker login dhi.io`) with no relevant fixable HIGH or CRITICAL findings, after which this exception is removed. If findings appear, the owner decides whether to renew, replace the digest or disable the sidecar.                                        |
-| Suppression mechanism                     | None.                                                                                                                                                                                                                                                                                                                                                                                |
+| Reviewed exception for the current digest |                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Approved by                               | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                                                                                                                                                                      |
+| Image and platform                        | `dhi.io/playwright:1.63.0-debian13@sha256:67839cf946e4a8eacbb8cb059f8b3c284b4824752bac460110bca76b7f790681`, `linux/amd64`. `arm64` was not reviewed and is not covered.                                                                                                                                                                                                         |
+| Findings covered                          | The absence of a scan result. The image could not be scanned on 2026-12-06 because `dhi.io` requires credentials (HTTP 401 on anonymous pull), so no findings are known and none are waived. Any finding that a later authenticated scan reports is not covered.                                                                                                                 |
+| Applicability                             | Unknown. The image is the same digest already run by `changedetection-chrome` and `karakeep-chrome`. The shared launcher enforces a minimum Chromium version (>= 153.0.8010.52) and fails closed. This is a runtime check, not a vulnerability assessment.                                                                                                                       |
+| Scope                                     | `openclaw-chrome` in this stack only.                                                                                                                                                                                                                                                                                                                                            |
+| Mitigations                               | No published ports, internal-only `openclaw-browser` network, egress only through the allowlist Squid proxy, no OpenClaw state mounted and no secrets passed, tmpfs only with no persistent profile or cookies, UID `65532`, read-only root, all capabilities dropped, 2048m memory and 512 PIDs. See [Browser Security and Residual Risk](#browser-security-and-residual-risk). |
+| Residual risk                             | An unscanned image may contain fixable findings in Chromium or its libraries. Network isolation limits a browser compromise, but the gateway shares the internal network (see [Browser Security and Residual Risk](#browser-security-and-residual-risk)).                                                                                                                        |
+| Upstream tracking                         | The weekly `trivy-images-dhi` scan category, which logs in to `dhi.io` with repository credentials, covers this image. Renovate proposes updates under the existing `dhi.io/**` rule.                                                                                                                                                                                            |
+| Expiry and exit                           | Review by 2027-01-05. Exit: an authenticated scan of the digest (the weekly `trivy-images-dhi` results, or locally after `docker login dhi.io`) with no relevant fixable HIGH or CRITICAL findings, after which this exception is removed. If findings appear, the owner decides whether to renew, replace the digest or disable the sidecar.                                    |
+| Suppression mechanism                     | None.                                                                                                                                                                                                                                                                                                                                                                            |
 
 The same Squid finding applies to the `changedetection` and `karakeep`
 proxies. Each exception names its own scope, so neither record above covers
@@ -828,13 +908,28 @@ Image maintenance and vulnerability status is tracked separately in the
 
 Mitigations:
 
-- **No private network reach**: Squid allows public destinations only, and
-    `openclaw-chrome` sits on an internal network with no internet route.
-    OpenClaw's own SSRF guard also blocks private navigation by default. The
-    OpenClaw documentation states that its Playwright routing is not a network
-    firewall, so Squid and the network isolation are the real boundary.
+- **Deny-by-default allowlist**: Squid only allows the domains in
+    `OPENCLAW_BROWSER_ALLOWED_DOMAINS` (SOPS-managed, see
+    [Browser allowlist](#browser-allowlist-owner-step)). Everything else gets a
+    `403`, which limits the blast radius of prompt injection or a misled agent
+    to the listed hosts.
+- **Fail closed**: the proxy refuses to start when the value is missing, empty,
+    or malformed, and `openclaw-chrome` depends on the healthy proxy, so the
+    browser never runs without an allowlist. The entrypoint output never echoes
+    a value, only the position of a malformed entry.
+- **No private network reach**: on top of the allowlist, Squid keeps the
+    public-destination check, so a listed name that resolves to a LAN or private
+    address is still denied. Only ports 80 and 443 are allowed, `CONNECT` only
+    to 443, and IP-literal and `user@host` URLs are denied. `openclaw-chrome`
+    sits on an internal network with no internet route. OpenClaw's own SSRF
+    guard also blocks private navigation by default. The OpenClaw documentation
+    states that its Playwright routing is not a network firewall, so Squid and
+    the network isolation are the real boundary.
+- **No destination hosts in logs**: Squid `access_log` is off, `cache_log` is
+    `/dev/null`, and the entrypoint discards Squid's stderr, so no visited host
+    reaches container logs. Alloy forwards container logs to Grafana Cloud.
 - **No OpenClaw secrets or state in the browser container**: it mounts no
-    `./data`, `./config`, or secrets.
+    `./data`, `./config`, or secrets. The proxy receives only the allowlist.
 - **No persistent profile or cookies**: `/tmp` and `/var/cache/fontconfig` are
     tmpfs, wiped when the container is recreated.
 - **No published ports and no Traefik labels** on the browser or proxy.
@@ -845,23 +940,68 @@ Mitigations:
 
 Residual risk:
 
-- **Prompt injection** from public web pages remains possible. The agent acts
-    with the tools and credentials it already has.
+- **Prompt injection** from web pages on listed hosts remains possible. The
+    agent acts with the tools and credentials it already has. The allowlist
+    limits where the browser can go, not what a listed page can tell the agent.
+- **Gateway tools are not covered**: the allowlist constrains **only the
+    headless browser**. `web_fetch` and any other tool that makes HTTP requests
+    from the gateway container do not go through this proxy and are not limited
+    by it. Restricting them needs separate OpenClaw tool allow and deny
+    configuration or network controls. Do not treat the allowlist as an
+    agent-wide egress policy.
+- **Allowlist visibility**: the gateway uses `env_file: .env`, the same
+    decrypted file, so the allowlist is also present in the gateway container's
+    environment. It is visible to the agent host and to anyone with host or
+    Docker access, but not to repository readers, CI, PR text, or logs.
+- **Probing**: the agent can learn which hosts are allowed by observing which
+    are denied. The Squid error page goes to the agent, not to logs.
+- **CDN and third-party hosts**: only listed hosts load, so a site's asset,
+    authentication, and third-party hosts must be listed too. Each addition
+    widens the list.
+- **Broad wildcards**: a wildcard over a multi-label public suffix (for example
+    a country-code second-level domain) is not rejected by the entrypoint and
+    would allow every site beneath it.
 - **`--no-sandbox`**: the shared launcher runs Chromium without its sandbox. A
     compromised native browser can reach its peers on `openclaw-browser`, which
     are the OpenClaw gateway and the proxy, because the gateway shares that
     internal network.
-- **Logged-in sites**: the agent can act on any public site the browser is
+- **Logged-in sites**: the agent can act on any listed site the browser is
     logged into. No accounts are logged in by default, so do not log the browser
     into accounts.
-- **Exfiltration**: public-only egress still allows sending web content to
-    attacker-controlled public sites.
-- **Other gateway tools**: `web_fetch` and the other gateway tools are not
-    routed through this proxy.
+- **Exfiltration**: egress to listed hosts still allows sending web content to
+    any of them, including a listed host that is attacker-influenced.
 - **DNS rebinding**: complete protection has not been established, as for the
     other browser sidecars.
 - **Chromium CVEs** need an updated image. Renovate proposes the update, and
     the version guard blocks images below the minimum.
+
+#### Optional defense in depth: `browser.ssrfPolicy`
+
+OpenClaw can also restrict browser navigation itself. According to the OpenClaw
+documentation (docs.openclaw.ai, browser configuration; not verified against a
+live instance), `browser.ssrfPolicy` with `dangerouslyAllowPrivateNetwork: false`
+(strict mode) requires browser navigation to use either an IP-literal URL or a
+hostname listed in `browser.ssrfPolicy.allowedHostnames` (exact hostnames only,
+no wildcards), and it also checks redirects and frames.
+
+This is possible but **not shipped and not recommended as the default**:
+
+- It would duplicate the secret list in plaintext in `./data/openclaw.json` on
+    the host, readable by the agent and outside SOPS.
+- It takes exact hostnames only, so it cannot express wildcard entries.
+- Strict mode permits IP-literal navigation, which the proxy denies.
+- The OpenClaw documentation says Playwright routing is not a network firewall.
+    It does not cover subresource, fetch, or XHR requests, popup first requests,
+    or service workers, and it recommends a policy-enforcing proxy for egress
+    isolation, which is what Squid is here.
+- In strict mode the private CDP endpoint (`http://172.30.100.38:9222`) is
+    probably checked too and would need to stay in `allowedHostnames`. This is
+    unverified. The danger note in [step 8](#8-optional-browser) also says that
+    setting `dangerouslyAllowPrivateNetwork` to `false` breaks the proxy
+    routing, which is another reason to leave this off.
+
+Treat it as optional hardening for owners who accept the duplication. The proxy
+remains the enforcing boundary.
 
 See the [shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-public-websites-only)
 and the [OpenClaw browser network model](../ARCHITECTURE.md#openclaw-browser-network-and-access-model).
@@ -1286,9 +1426,41 @@ so check `sudo docker logs openclaw-browser-proxy` as well. The gateway stays up
 while the browser is unhealthy, and the browser tool reports the browser as
 unreachable.
 
+### The proxy refuses to start
+
+`sudo docker logs openclaw-browser-proxy` ends with
+`openclaw-browser-proxy: ... refusing to start`, the proxy container has exited,
+and `openclaw-chrome` never starts because it waits for a healthy proxy. The
+gateway stays up. The cause is the allowlist value:
+
+- `OPENCLAW_BROWSER_ALLOWED_DOMAINS` is missing from `secret.sops.env`, empty,
+    or only separators. Add it as described in
+    [Browser allowlist](#browser-allowlist-owner-step), push the encrypted file,
+    then run `dccd-app openclaw`.
+- An entry is malformed. The message names only the entry position (for
+    example "entry 3"), never the value. Check that entry for a scheme, path,
+    port, IP literal, bare TLD, non-ASCII character, or a single label.
+    Edit the secret with `sops edit` on a workstation.
+- The decrypted `.env` on `svlnas` is stale. Run `dccd-app openclaw` so the
+    current encrypted file is decrypted and the proxy is recreated.
+
+Do not paste domains or the decrypted value into issues, PRs, or logs.
+
+### A page loads broken or a site is blocked in the browser
+
+Only listed hosts are reachable, so a page that renders without images,
+styles, scripts, or login can be missing its CDN, asset, authentication, or
+third-party hosts. A Squid `403` for a host not on the list is the expected
+deny-by-default behavior, and the error page goes to the agent, not to logs.
+Add the missing host (or a wildcard for a registrable domain you trust) to
+`OPENCLAW_BROWSER_ALLOWED_DOMAINS` with `sops edit`, push, and run
+`dccd-app openclaw`. Keep the list as small as possible and do not paste
+domains into issues, PRs, or logs.
+
 ### The proxy returns `403` for a private destination
 
-This is expected. `openclaw-browser-proxy` serves public websites only. Do not
+This is expected. `openclaw-browser-proxy` only serves allowlisted public
+websites, and it denies private and special ranges even for a listed name. Do not
 add `DIRECT` fallbacks, bypass rules, or extra Chrome networks to work around
 it. Internal sites are intentionally unsupported, see the
 [shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-public-websites-only).
@@ -1523,4 +1695,4 @@ not application-consistent. SQLite recovers from its WAL after a crash.
 - Upstream expects one gateway per state volume. Stop the old container before starting the new one, so two gateways never share `./data`.
 - The official image does not update itself. `openclaw update` tells you to pull a new image instead.
 - Take a dataset snapshot of `./data` before every upgrade.
-- The browser image and the shared launcher and Squid policy under `services/shared/config/browser/` are updated separately. A launcher or policy change recreates `openclaw-chrome` and `openclaw-browser-proxy` on the next deployment through `config.watch`, without touching the gateway.
+- The browser image and the shared launcher under `services/shared/config/browser/` are updated separately. A launcher change recreates `openclaw-chrome` on the next deployment through `config.watch`, without touching the gateway. The OpenClaw proxy uses its own policy and entrypoint under `./config/browser-proxy`, so a change there (or to `OPENCLAW_BROWSER_ALLOWED_DOMAINS` followed by `dccd-app openclaw`) recreates only `openclaw-browser-proxy`. The shared `squid.conf` used by Karakeep and changedetection.io no longer applies to it.

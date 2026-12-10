@@ -157,7 +157,7 @@ services:
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
-  # Public-only headless browser for OpenClaw's browser tool, attached over CDP
+  # Allowlist-only headless browser for OpenClaw's browser tool, attached over CDP
   # (browser.profiles.<name>.cdpUrl in ./data/openclaw.json). OpenClaw does not
   # depend_on it: a browser fault (e.g. the fail-closed Chromium version guard)
   # must not take the gateway down; the tool simply reports the browser as unreachable.
@@ -229,17 +229,25 @@ services:
       - "config.watch=../shared/config/browser"
       - "config.sha256=${CONFIG_HASH:-}"
 
+  # Deny-by-default allowlist proxy: only domains from the SOPS-managed
+  # OPENCLAW_BROWSER_ALLOWED_DOMAINS are reachable (plus the public-only,
+  # 80/443 and CONNECT-443 guards). The entrypoint renders the list onto tmpfs
+  # and refuses to start when it is missing, empty or malformed. It is passed
+  # explicitly, not via env_file, so no other value from .env reaches this container.
   openclaw-browser-proxy:
     image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
     container_name: openclaw-browser-proxy
     entrypoint:
-      - "/usr/sbin/squid-gnutls"
+      - "/usr/bin/perl"
+      - "/opt/browser-proxy/entrypoint.pl"
     command:
       - "-N"
       - "-f"
       - "/etc/squid/squid.conf"
     env_file:
       - path: ../shared/env/tz.env
+    environment:
+      OPENCLAW_BROWSER_ALLOWED_DOMAINS: ${OPENCLAW_BROWSER_ALLOWED_DOMAINS:-}
     user: "65534:65534" # Stateless proxy; no host-owned persistent paths
     deploy:
       restart_policy:
@@ -259,7 +267,8 @@ services:
     tmpfs:
       - /tmp
     volumes:
-      - ../shared/config/browser/squid.conf:/etc/squid/squid.conf:ro
+      - ./config/browser-proxy/squid.conf:/etc/squid/squid.conf:ro
+      - ./config/browser-proxy/entrypoint.pl:/opt/browser-proxy/entrypoint.pl:ro
     healthcheck:
       test:
         - "CMD"
@@ -278,7 +287,7 @@ services:
       retries: 3
       start_period: 15s
     labels:
-      - "config.watch=../shared/config/browser"
+      - "config.watch=./config/browser-proxy"
       - "config.sha256=${CONFIG_HASH:-}"
 
 networks:

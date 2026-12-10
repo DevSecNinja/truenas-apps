@@ -374,7 +374,9 @@ Karakeep enables browser crawling with `CRAWLER_HEADLESS_BROWSER=true` and
 `html_webdriver` with `PLAYWRIGHT_DRIVER_URL=http://172.30.100.22:9222`.
 Both applications wait for healthy Chrome; Chrome waits for its healthy proxy.
 OpenClaw's browser tool attaches to `openclaw-chrome` through a CDP profile in
-`./data/openclaw.json` and has no `depends_on` on Chrome.
+`./data/openclaw.json` and has no `depends_on` on Chrome. Its proxy is an
+allowlist proxy fed by a secret domain list, see the
+[OpenClaw browser network model](#openclaw-browser-network-and-access-model).
 
 All browser definitions use `dhi.io/playwright:1.63.0-debian13` and are active
 by default, without profiles, with a mandatory Chromium `153.0.8010.52` minimum
@@ -695,9 +697,14 @@ to it. A Node health check validates `/json/version` and its WebSocket URL.
 
 changedetection.io, Karakeep, and OpenClaw each use a dedicated `<app>-browser-proxy`.
 All use the operator-approved Canonical image
-`docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`
-and mount `services/shared/config/browser/squid.conf` read-only at
-`/etc/squid/squid.conf`.
+`docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`.
+The changedetection.io and Karakeep proxies mount
+`services/shared/config/browser/squid.conf` read-only at `/etc/squid/squid.conf`
+and are **public-only**: any eligible public destination on the allowed ports.
+The OpenClaw proxy is different: it is a **deny-by-default allowlist proxy** with
+its own `services/openclaw/config/browser-proxy/squid.conf` and `entrypoint.pl`,
+described in the [OpenClaw browser network model](#openclaw-browser-network-and-access-model).
+The controls below apply to all three unless that section says otherwise.
 
 Chrome joins only its app's internal browser network. Only the Squid proxy
 joins both that control network and the existing browser-egress bridge.
@@ -719,6 +726,10 @@ Basic HTTP paths or optional AI calls.
 | State and logs           | No disk cache or persistent state; access/store logs disabled; diagnostics to stderr; pinger disabled                                         |
 | Readiness                | Bundled Perl sends a loopback-destination HTTP request and requires `403`, not just an open socket                                            |
 
+The table describes the shared public-only proxy. The OpenClaw proxy keeps
+these checks and adds a deny-by-default domain allowlist, and it discards
+Squid's stderr so no destination host reaches container logs.
+
 Chrome depends on a healthy proxy, and changedetection.io and Karakeep depend on
 healthy Chrome. OpenClaw differs: it has no hard `depends_on` on
 `openclaw-chrome`, so a browser fault such as the version guard cannot take the
@@ -736,9 +747,12 @@ Both browser and proxy declare `config.watch=../shared/config/browser` and
 `config.sha256=${CONFIG_HASH:-}`. The
 [config-change mechanism](#config-change-container-recreation) recreates
 enabled consumers on their next dccd deployment when the shared launcher or
-policy changes.
-There are no new host firewall rules, host dependencies, secrets, databases,
-or persistent-volume init containers.
+policy changes. The OpenClaw proxy instead watches
+`./config/browser-proxy`, so a change to the shared `squid.conf` does not
+recreate it.
+There are no new host firewall rules, host dependencies, databases,
+or persistent-volume init containers. The only secret is OpenClaw's domain
+allowlist, passed to its proxy alone.
 
 <!-- dprint-ignore -->
 !!! warning "Public websites only is an intentional restriction"
@@ -1170,14 +1184,15 @@ alone are not a coordinated archive backup.
 
 OpenClaw's browser tool uses a dedicated `openclaw-chrome` and
 `openclaw-browser-proxy` pair, started with the gateway but optional to use.
-Neither container has an init container, a dataset, secrets, or persisted
+Neither container has an init container, a dataset, or persisted
 state. The browser profile and cookies live on tmpfs only and are wiped when
-the container is recreated.
+the container is recreated. The proxy receives one secret, the domain allowlist
+described below; Chrome receives none.
 
 | Network                   | Members and access                                                                 |
 | ------------------------- | ---------------------------------------------------------------------------------- |
 | `openclaw-browser`        | Gateway, Chrome, and browser proxy; internal, IPv4-only CDP and HTTP proxy traffic |
-| `openclaw-browser-egress` | Browser proxy only; outbound connections to permitted public websites              |
+| `openclaw-browser-egress` | Browser proxy only; outbound connections to allowlisted public websites            |
 | `openclaw-frontend`       | Gateway and Traefik; UI routing and gateway outbound traffic                       |
 
 ```mermaid
@@ -1187,8 +1202,52 @@ flowchart LR
     Gateway -->|openclaw-browser: CDP| Chrome[openclaw-chrome]
     Chrome -->|HTTP proxy| Squid[openclaw-browser-proxy]
     Squid --> Egress[Dedicated egress bridge]
-    Egress --> Web[Public websites only]
+    Egress --> Web[Allowlisted public websites only]
 ```
+
+#### Allowlist proxy
+
+Unlike the shared public-only proxy used by changedetection.io and Karakeep,
+`openclaw-browser-proxy` denies everything except the domains in
+`OPENCLAW_BROWSER_ALLOWED_DOMAINS`. The comma-separated value lives in
+`services/openclaw/secret.sops.env` (SOPS-encrypted), so the repository, PR
+text, CI, and logs never reveal which sites the agent may visit.
+
+| Item             | Behavior                                                                                                                                                                                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delivery         | `compose.yaml` passes the variable to the proxy only (explicit `environment:`, not `env_file`), so no other value from `.env` reaches that container                                                                                                 |
+| Startup          | `./config/browser-proxy/entrypoint.pl` (Perl, because the chiseled Squid image has no bash, `sort`, or `tr`) validates the value, renders it to `/tmp/allowed-domains.txt` on tmpfs (mode `600`), unsets the variable, and starts Squid              |
+| Policy           | `./config/browser-proxy/squid.conf`, mounted read-only; the shared `services/shared/config/browser/squid.conf` is unchanged                                                                                                                          |
+| Entry forms      | `host.example` matches that host only; `*.host.example` (or `.host.example`) matches `host.example` and all subdomains. Case-insensitive, ASCII or punycode, whitespace around commas allowed                                                        |
+| Rejected entries | IP literals, single-label names and bare TLDs (for example `*.test`), and anything with a scheme, path, port, or userinfo                                                                                                                            |
+| Fail closed      | A missing, empty, separator-only, or malformed value makes the proxy exit non-zero with a generic message that names only the entry position. Chrome `depends_on` the healthy proxy, so the browser does not start either. The gateway keeps running |
+| Guards kept      | Public-only destination check (a listed name that resolves to a private or special range is still denied), ports `80` and `443` only, `CONNECT` only to `443`, IP-literal and `user@host` URLs denied, `http_access deny all` last                   |
+| Logging          | Squid `access_log` is off, `cache_log` is `/dev/null`, and Squid stderr is discarded, so no destination host reaches container logs (Alloy forwards container logs to Grafana Cloud)                                                                 |
+
+<!-- dprint-ignore -->
+!!! warning "Wildcards over multi-label public suffixes are not rejected"
+    The validator rejects single-label wildcards but cannot tell a registrable
+    domain from a multi-label public suffix. A wildcard over, for example, a
+    country-code second-level domain would allow every site beneath it. Wildcard
+    only a registrable domain you intend to trust.
+
+Operational limits of the allowlist model:
+
+- **Sub-resources**: only listed hosts load, so a site's CDN, asset, auth, and
+    third-party hosts must also be listed or pages render broken.
+- **Probing**: the agent can learn the list by observing which hosts are
+    denied. The Squid error page goes to the agent, not to logs.
+- **Visibility**: the gateway uses `env_file: .env` (the same decrypted file),
+    so the value is also visible in the gateway container's environment. It is
+    readable by the agent host and anyone with host or Docker access, but not by
+    repository readers, CI, PR text, or logs.
+- **Scope gap**: the allowlist constrains **only the headless browser**.
+    Gateway-side tools such as `web_fetch`, and any other tool that makes HTTP
+    requests from the gateway container, do not use this proxy and are not
+    limited by it. Restricting them needs separate OpenClaw tool allow or deny
+    configuration or network controls.
+
+#### Network reservation
 
 | Browser control reservation | Compose value                               |
 | --------------------------- | ------------------------------------------- |
@@ -1202,24 +1261,33 @@ address instead of the Docker hostname. Keep the subnet/range, Chrome address,
 and `cdpUrl` coordinated, as for the
 [changedetection.io reservation](#changedetectionio-network-and-access-model).
 
-OpenClaw differs from changedetection.io and Karakeep in two ways:
+OpenClaw differs from changedetection.io and Karakeep in three ways:
 
+- **Allowlist instead of public-only**: see [Allowlist proxy](#allowlist-proxy).
+    The shared policy file and the shared proxy behavior are unchanged for the
+    other two apps.
 - **No hard `depends_on`**: the gateway does not wait for `openclaw-chrome`.
-    A browser fault, such as the fail-closed Chromium version guard, cannot take
-    the gateway down. The browser tool reports the browser as unreachable.
+    A browser fault, such as the fail-closed Chromium version guard or the
+    allowlist proxy refusing to start, cannot take the gateway down. The browser
+    tool reports the browser as unreachable.
 - **Declared in mutable config**: OpenClaw has no environment-only declarative
     path. The CDP profile (`browser.profiles.<name>.cdpUrl`), the narrow
     `browser.ssrfPolicy.allowedHostnames` exception for the private CDP address,
     and `tools.alsoAllow` live in `./data/openclaw.json` and are set in a
     documented first-run step.
 
-The [public-website-only policy and residual risks](#browser-egress-policy-public-websites-only)
-apply. Two additions: the gateway shares `openclaw-browser`, so a compromised
-native browser can reach the gateway and the proxy, and the gateway's own tools
-such as `web_fetch` are not routed through this proxy. An AI agent that drives
-a browser is also exposed to prompt injection from page content, which network
-controls do not prevent. Operational setup, verification, and residual risk are
-in the [OpenClaw service guide](services/openclaw.md#8-optional-browser).
+The [shared browser egress policy and residual risks](#browser-egress-policy-public-websites-only)
+apply, with the allowlist as an additional restriction on top of the
+public-only checks. Two further points: the gateway shares `openclaw-browser`,
+so a compromised native browser can reach the gateway and the proxy, and the
+gateway's own tools such as `web_fetch` are not routed through this proxy. An
+AI agent that drives a browser is also exposed to prompt injection from page
+content, which network controls do not prevent; the allowlist limits the blast
+radius to the listed hosts. OpenClaw's own `browser.ssrfPolicy` could duplicate
+the list as defense in depth, but that is not shipped, see
+[Browser Security](services/openclaw.md#browser-security-and-residual-risk).
+Operational setup, verification, and residual risk are in the
+[OpenClaw service guide](services/openclaw.md#8-optional-browser).
 
 ### Pocket ID Candidate Isolation
 

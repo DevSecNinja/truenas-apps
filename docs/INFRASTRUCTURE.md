@@ -502,7 +502,8 @@ CDP endpoint by IP because Chromium rejects non-IP `Host` headers. If
 relocating the subnet, update IPAM, Chrome's `ipv4_address`, and the `cdpUrl`
 in `./data/openclaw.json` (and its `browser.ssrfPolicy.allowedHostnames`
 entry) together. The gateway shares the control network with Chrome and the
-proxy. Only the proxy joins `openclaw-browser-egress`. See the
+proxy. Only the proxy joins `openclaw-browser-egress`, and it only reaches
+domains from its secret allowlist. See the
 [browser network model](ARCHITECTURE.md#openclaw-browser-network-and-access-model).
 
 These `172.30.100.0/24` subnets are taken, so the next free subnet is

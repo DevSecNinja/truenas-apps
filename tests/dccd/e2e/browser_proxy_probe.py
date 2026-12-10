@@ -122,6 +122,26 @@ def denied_ports():
     print("ports: 8 requests denied with Squid 403")
 
 
+def denied_unlisted(private_ip):
+    # OpenClaw's allowlist profile. Every name here is synthetic and absent from
+    # the allowlist (or an authority trick), so none may need DNS or egress.
+    cases = (
+        ("GET", "unlisted.example.net:80"),
+        ("GET", "example.com.attacker.test:80"),
+        ("GET", "notexample.com:80"),
+        ("GET", "wild.test.attacker.test:80"),
+        ("CONNECT", "unlisted.example.net:443"),
+        ("CONNECT", "example.com.attacker.test:443"),
+        ("GET", f"example.com@{private_ip}:80"),
+        ("GET", "example.com@private.fixture.test:80"),
+        ("GET", "1.1.1.1:80"),
+        ("CONNECT", "1.1.1.1:443"),
+    )
+    for method, authority in cases:
+        deny(method, authority)
+    print(f"allowlist: {len(cases)} requests denied with Squid 403")
+
+
 def public():
     # Fixed public endpoint, no environment proxy settings or URL overrides.
     for secure in (False, True):
@@ -382,6 +402,8 @@ if __name__ == "__main__":
         denied_destinations(sys.argv[2], "CONNECT")
     elif mode == "deny-ports":
         denied_ports()
+    elif mode == "deny-unlisted":
+        denied_unlisted(sys.argv[2])
     elif mode == "public":
         public()
     elif mode == "launcher-reject":

@@ -18,6 +18,8 @@ setup_file() {
     # Read YAML directly: compose config could load real service .env files.
     export POLICY_COMPOSE="${REPO_ROOT}/services/changedetection/compose.yaml"
     export POLICY_CONFIG="${REPO_ROOT}/services/shared/config/browser/squid.conf"
+    export POLICY_OPENCLAW_CONFIG="${REPO_ROOT}/services/openclaw/config/browser-proxy/squid.conf"
+    export POLICY_OPENCLAW_ENTRYPOINT="${REPO_ROOT}/services/openclaw/config/browser-proxy/entrypoint.pl"
     export POLICY_LAUNCHER="${REPO_ROOT}/services/shared/config/browser/launch.mjs"
     export POLICY_PROBE="${BATS_TEST_DIRNAME}/browser_proxy_probe.py"
     export POLICY_PROXY_IMAGE POLICY_CLIENT_IMAGE
@@ -114,11 +116,24 @@ start_policy_fixture() {
         -c 'import time; time.sleep(600)'
     POLICY_CLIENT="${POLICY_LAST_CONTAINER}"
 
+    local proxy_args=(-N -f /etc/squid/squid.conf)
+    local proxy_mounts=(--mount "type=bind,src=${POLICY_CONFIG},dst=/etc/squid/squid.conf,readonly")
+    local proxy_entrypoint=(--entrypoint /usr/sbin/squid-gnutls)
+    if [[ "${POLICY_PROFILE:-}" == "openclaw" ]]; then
+        # Synthetic names only: the real allowlist is a SOPS secret and must never appear here.
+        # The canary name is listed to prove the public-only guards still deny a listed private host.
+        proxy_mounts=(
+            --mount "type=bind,src=${POLICY_OPENCLAW_CONFIG},dst=/etc/squid/squid.conf,readonly"
+            --mount "type=bind,src=${POLICY_OPENCLAW_ENTRYPOINT},dst=/opt/browser-proxy/entrypoint.pl,readonly"
+            --env "OPENCLAW_BROWSER_ALLOWED_DOMAINS=private.fixture.test, example.com ,*.wild.test"
+        )
+        proxy_entrypoint=(--entrypoint /usr/bin/perl)
+        proxy_args=(/opt/browser-proxy/entrypoint.pl "${proxy_args[@]}")
+    fi
     policy_container proxy --network "${POLICY_INTERNAL}" --memory 256m \
         --network-alias policy-proxy --network-alias changedetection-browser-proxy \
-        --mount "type=bind,src=${POLICY_CONFIG},dst=/etc/squid/squid.conf,readonly" \
-        --entrypoint /usr/sbin/squid-gnutls "${POLICY_PROXY_IMAGE}" \
-        -N -f /etc/squid/squid.conf
+        "${proxy_mounts[@]}" "${proxy_entrypoint[@]}" "${POLICY_PROXY_IMAGE}" \
+        "${proxy_args[@]}"
     POLICY_PROXY="${POLICY_LAST_CONTAINER}"
     if [[ "${online}" == "true" ]]; then
         policy_network egress
@@ -203,9 +218,16 @@ check_source_browser_policy() {
       ($browser.command | index("--disable-quic") != null) and
       ([$browser.command[] | select(test("^--(no-proxy-server|proxy-auto-detect|proxy-pac-url|enable-quic)"))] | length == 0) and
       ($proxy.image == $image) and
-      ($proxy.entrypoint == ["/usr/sbin/squid-gnutls"]) and
+      (if $app == "openclaw" then
+        ($proxy.entrypoint == ["/usr/bin/perl", "/opt/browser-proxy/entrypoint.pl"]) and
+        ($proxy.volumes == ["./config/browser-proxy/squid.conf:/etc/squid/squid.conf:ro", "./config/browser-proxy/entrypoint.pl:/opt/browser-proxy/entrypoint.pl:ro"]) and
+        ($proxy.environment | keys) == ["OPENCLAW_BROWSER_ALLOWED_DOMAINS"] and
+        ($proxy.env_file == [{"path": "../shared/env/tz.env"}])
+      else
+        ($proxy.entrypoint == ["/usr/sbin/squid-gnutls"]) and
+        ($proxy.volumes == ["../shared/config/browser/squid.conf:/etc/squid/squid.conf:ro"])
+      end) and
       ($proxy.command == ["-N", "-f", "/etc/squid/squid.conf"]) and
-      ($proxy.volumes == ["../shared/config/browser/squid.conf:/etc/squid/squid.conf:ro"]) and
       ($proxy.read_only == true) and ($proxy.user == "65534:65534") and
       ($proxy.cap_drop == ["ALL"]) and
       ($proxy.security_opt | index("no-new-privileges=true") != null) and
@@ -258,6 +280,71 @@ check_source_browser_policy() {
     assert_line "HTTP example.com: 200"
     assert_line "HTTPS example.com: 200 (verified TLS)"
     assert_canary_untouched
+}
+
+@test "openclaw_browser_proxy: public-only guards still deny listed private names, literals and ports" {
+    policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
+    POLICY_PROFILE=openclaw start_policy_fixture
+    run docker exec "${POLICY_CLIENT}" python /probe.py deny-http "${POLICY_PRIVATE_IP}"
+    assert_success
+    assert_output "HTTP: 8 destinations denied with Squid 403"
+    run docker exec "${POLICY_CLIENT}" python /probe.py deny-connect "${POLICY_PRIVATE_IP}"
+    assert_success
+    assert_output "CONNECT: 8 destinations denied with Squid 403"
+    run docker exec "${POLICY_CLIENT}" python /probe.py deny-ports
+    assert_success
+    assert_output "ports: 8 requests denied with Squid 403"
+    assert_canary_untouched
+}
+
+@test "openclaw_browser_proxy: unlisted names, lookalikes and userinfo URLs are denied by default" {
+    policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
+    POLICY_PROFILE=openclaw start_policy_fixture
+    run docker exec "${POLICY_CLIENT}" python /probe.py deny-unlisted "${POLICY_PRIVATE_IP}"
+    assert_success
+    assert_output "allowlist: 10 requests denied with Squid 403"
+    assert_canary_untouched
+}
+
+@test "openclaw_browser_proxy: listed public hosts work and the allowlist stays out of container output" {
+    policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
+    POLICY_PROFILE=openclaw start_policy_fixture true
+    run docker exec "${POLICY_CLIENT}" python /probe.py public
+    assert_success
+    assert_line "HTTP example.com: 200"
+    assert_line "HTTPS example.com: 200 (verified TLS)"
+    run docker logs "${POLICY_PROXY}"
+    assert_success
+    refute_output --partial "example.com"
+    refute_output --partial "wild.test"
+    refute_output --partial "fixture.test"
+    assert_canary_untouched
+}
+
+@test "openclaw_browser_proxy: missing, empty and malformed allowlists fail closed without echoing values" {
+    policy_e2e_enabled || skip "E2E tests require DCCD_E2E=1"
+    local value name=0
+    for value in "__UNSET__" "" " , " "good.example,bad_name.example" "1.2.3.4" "*.test"; do
+        name=$((name + 1))
+        local args=(--name "${POLICY_PREFIX}-failclosed-${name}" --label "${POLICY_LABEL}"
+            --read-only --cap-drop ALL --security-opt no-new-privileges=true
+            --user 65534:65534 --pids-limit 100 --tmpfs /tmp --memory 256m
+            --mount "type=bind,src=${POLICY_OPENCLAW_CONFIG},dst=/etc/squid/squid.conf,readonly"
+            --mount "type=bind,src=${POLICY_OPENCLAW_ENTRYPOINT},dst=/opt/browser-proxy/entrypoint.pl,readonly")
+        if [[ "${value}" != "__UNSET__" ]]; then
+            args+=(--env "OPENCLAW_BROWSER_ALLOWED_DOMAINS=${value}")
+        fi
+        run docker create "${args[@]}" --entrypoint /usr/bin/perl "${POLICY_PROXY_IMAGE}" \
+            /opt/browser-proxy/entrypoint.pl -N -f /etc/squid/squid.conf
+        assert_success
+        POLICY_CONTAINERS+=("${output}")
+        run docker start --attach "${output}"
+        assert_failure
+        refute_output --partial "good.example"
+        refute_output --partial "bad_name"
+        refute_output --partial "1.2.3.4"
+        assert_output --partial "refusing to start"
+    done
 }
 
 start_launcher_fixture() {
