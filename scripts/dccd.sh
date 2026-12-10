@@ -463,6 +463,7 @@ check_dhi_login() {
 #   $1  app_dir   — absolute path to the app's service directory
 #   $2  watch     — optional: path relative to app_dir to hash, or "none" to
 #                   disable hashing. Defaults to "config" (the full config dir).
+#                   A comma-separated list hashes every listed path together.
 # This hash is exported as CONFIG_HASH so compose.yaml labels can reference it
 # via ${CONFIG_HASH:-}, causing Docker Compose to recreate containers when the
 # watched path changes.
@@ -471,6 +472,21 @@ check_dhi_login() {
 compute_config_hash() {
     local app_dir="$1"
     local watch="${2:-config}"
+
+    # Comma-separated list: hash each path and combine, so one app-level label
+    # can cover several trees. Single paths keep their existing hash value.
+    if [[ "${watch}" == *,* ]]; then
+        local -a watch_paths
+        local part part_hash combined=""
+        IFS=',' read -r -a watch_paths <<<"${watch}"
+        for part in "${watch_paths[@]}"; do
+            [ -n "${part}" ] || continue
+            part_hash=$(compute_config_hash "${app_dir}" "${part}")
+            combined+="${part}:${part_hash}"$'\n'
+        done
+        printf '%s' "${combined}" | sha256sum | cut -d' ' -f1
+        return 0
+    fi
 
     # "none" explicitly disables config-change detection for this service
     if [ "${watch}" = "none" ]; then

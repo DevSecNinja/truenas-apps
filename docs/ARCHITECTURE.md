@@ -1638,6 +1638,7 @@ prove that old containers or their monitoring labels have disappeared.
     - Omit or set `config.watch=config` (default) — hash the entire `./config` directory
     - Set `config.watch=none` — disable config-change detection (no hashing)
     - Set `config.watch=config/subdir` — hash only a specific config path (relative to service directory)
+    - Set a comma-separated list, for example `config.watch=../shared/config/browser,config/browser-proxy` — hash every listed path together (a single path keeps its existing hash)
 
 2. On all services that should recreate when config changes, add a label with the `config.sha256` key:
     ```yaml
