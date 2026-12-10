@@ -44,7 +44,8 @@ _gatus_monitoring_status() {
             rest = substr(label, length("gatus.url=" prefix) + 1)
             if (rest == "" || rest ~ /^[\/?]/) { url[svc] = 1 }
         }
-        label ~ /^gatus\.alerts=\[.+\]$/ { alerts[svc] = 1 }
+        # Require at least one alert object; "[]" and "[ ]" mean no alerts.
+        label ~ /^gatus\.alerts=\[[[:space:]]*\{.*\}[[:space:]]*\]$/ { alerts[svc] = 1 }
         END {
             for (svc in routed) {
                 if (optout[svc]) { status = "OPTOUT" }
@@ -113,6 +114,12 @@ _is_allowlisted() {
         "demo/spoof" "traefik.http.routers.spoof-rtr.rule=Host(\`spoof.example.invalid\`)" \
         "demo/spoof" "gatus.url=${GATUS_MONITORING_URL_PREFIX}0" \
         "demo/spoof" 'gatus.alerts=[{"type": "email"}]' \
+        "demo/noalerts" "traefik.http.routers.noalerts-rtr.rule=Host(\`noalerts.example.invalid\`)" \
+        "demo/noalerts" "gatus.url=${GATUS_MONITORING_URL_PREFIX}/healthz" \
+        "demo/noalerts" "gatus.alerts=[]" \
+        "demo/blankalerts" "traefik.http.routers.blankalerts-rtr.rule=Host(\`blankalerts.example.invalid\`)" \
+        "demo/blankalerts" "gatus.url=${GATUS_MONITORING_URL_PREFIX}/healthz" \
+        "demo/blankalerts" "gatus.alerts=[ ]" \
         "demo/off" "traefik.http.routers.off-rtr.rule=Host(\`off.example.invalid\`)" \
         "demo/off" "gatus.enabled=false" \
         "demo/norouter" "gatus.alerts=[]")"
@@ -120,6 +127,8 @@ _is_allowlisted() {
     assert_line --partial $'MISSING\tdemo/web'
     assert_line --partial $'OK\tdemo/ok'
     assert_line --partial $'MISSING\tdemo/spoof'
+    assert_line --partial $'MISSING\tdemo/noalerts'
+    assert_line --partial $'MISSING\tdemo/blankalerts'
     assert_line --partial $'OPTOUT\tdemo/off'
     refute_line --partial 'demo/norouter'
 }
