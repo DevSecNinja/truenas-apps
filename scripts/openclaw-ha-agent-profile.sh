@@ -139,6 +139,12 @@ cleanup() {
         if [[ "${GATEWAY_STOPPED}" == true ]]; then
             log_error "Failed while the gateway was stopped or unhealthy; recovering"
             docker_cmd stop "${CONTAINER}" >/dev/null 2>&1 || true
+            if [[ "$(docker_cmd inspect --format '{{.State.Running}}' "${CONTAINER}" 2>/dev/null)" != "false" ]]; then
+                log_error "The gateway could not be confirmed stopped, so nothing was restored. Stop it with 'sudo docker stop ${CONTAINER}', then restore from ${BACKUP_DIR:-the backup} by hand or run the rollback."
+                [[ -z "${PARTIAL_DIR}" ]] || as_root rm -rf "${PARTIAL_DIR}" || true
+                [[ -z "${TMP_DIR}" ]] || rm -rf "${TMP_DIR}"
+                return "${status}"
+            fi
             if [[ "${CONFIG_TOUCHED}" == true && -n "${BACKUP_DIR}" ]]; then
                 as_root cp -a "${BACKUP_DIR}/openclaw.json" "${DATA_DIR}/openclaw.json" || log_warn "Could not restore openclaw.json from ${BACKUP_DIR}"
             fi
@@ -164,7 +170,11 @@ cleanup() {
     fi
     return "${status}"
 }
+# A signal can reach the EXIT trap with status 0, which would skip the recovery.
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 check_docker() {
     if docker info >/dev/null 2>&1; then
@@ -384,6 +394,9 @@ apply_profile() {
     reject_links
     log_step "Stopping the gateway"
     stop_gateway
+    # Rebuilt from the stopped workspace, so an edit saved while the gateway was running is kept.
+    build_managed_block AGENTS.md "${ASSET_DIR}/profile-agents.txt"
+    build_managed_block SOUL.md "${ASSET_DIR}/profile-soul.txt"
     make_backup
     install_profile
     snapshot "${TMP_DIR}/before" || guard_read_failed

@@ -44,12 +44,14 @@ case "$1" in
     inspect)
         case "$*" in
             *Config.Image*) echo "ghcr.io/openclaw/openclaw:test" ;;
+            *State.Running*) echo "${MOCK_RUNNING:-false}" ;;
             *) echo "${MOCK_HEALTH:-healthy}" ;;
         esac
         exit 0
         ;;
     stop)
         [ -n "${MOCK_STOP_EDITS:-}" ] && printf 'edited-while-running\n' >>"${MOCK_DATA}/openclaw.json"
+        [ -n "${MOCK_STOP_WS_EDIT:-}" ] && printf 'edited-in-ui\n' >>"${MOCK_DATA}/workspace-ha/AGENTS.md"
         exit 0
         ;;
     start) exit "${MOCK_START_RC:-0}" ;;
@@ -303,6 +305,41 @@ assert identity["name"] == "Home Assistant"
   assert_failure
   assert_output --partial "rollback is incomplete"
   refute_output --partial "pre-run configuration"
+}
+
+@test "a workspace edit saved while the gateway was running is kept" {
+  MOCK_STOP_WS_EDIT=1 run bash "${SCRIPT}" apply
+  assert_success
+  run grep -c 'edited-in-ui' "${WS}/AGENTS.md"
+  assert_output "1"
+  run grep -c 'ha-profile:start' "${WS}/AGENTS.md"
+  assert_output "1"
+}
+
+@test "recovery restores nothing while the gateway cannot be confirmed stopped" {
+  MOCK_SET_RC=1 MOCK_RUNNING=true run bash "${SCRIPT}" apply
+  assert_failure
+  assert_output --partial "could not be confirmed stopped"
+  run grep -c 'changed' "${DATA}/openclaw.json"
+  assert_output "1"
+  run grep -c '^start ' "${MOCK_LOG}/docker.calls"
+  assert_output "0"
+}
+
+@test "a TERM signal during the health wait triggers the recovery" {
+  OPENCLAW_PROFILE_HEALTH_ATTEMPTS=60 OPENCLAW_PROFILE_HEALTH_INTERVAL=1 MOCK_HEALTH=starting bash "${SCRIPT}" apply >"${WORK}/out" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 30); do
+    grep -q "Starting the gateway" "${WORK}/out" && break
+    sleep 0.2
+  done
+  sleep 1
+  kill -TERM "${pid}"
+  rc=0
+  wait "${pid}" || rc=$?
+  [ "${rc}" -eq 143 ]
+  run cat "${DATA}/openclaw.json"
+  assert_output "{ original: true }"
 }
 
 @test "a finished apply leaves a complete backup and no partial directory" {
