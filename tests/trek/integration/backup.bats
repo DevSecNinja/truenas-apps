@@ -188,6 +188,19 @@ seed_retention_pairs() {
 	assert_no_backup_plaintext
 }
 
+@test "backup: failed output removal preserves the original status and continues scratch cleanup" {
+	export BACKUP_SCENARIO=cleanup-rm-failure
+	run_backup
+	assert_failure 23
+	assert_output --partial 'ERROR: TREK backup: failed to remove new unexpected output sqlite3_travel_current.sqlite3'
+	assert_called rm-output-failure
+	assert_called rm-scratch
+	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"
+	run "${REAL_FIND}" "${WORK_ROOT}" -mindepth 1 -print
+	assert_success
+	assert_output ""
+}
+
 @test "backup: removes new plaintext after a discovery failure and keeps the encrypted pair" {
 	export BACKUP_SCENARIO=discovery-failure-plaintext
 	run_backup

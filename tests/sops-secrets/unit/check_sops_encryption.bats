@@ -16,15 +16,15 @@ setup() {
 	SPACED="${TEST_ROOT}/second marked.env"
 	UNMARKED="${TEST_ROOT}/unmarked file.env"
 	assert_file_exists "${CHECK_SCRIPT}"
-	printf '%s\n' '#ENC[AES256_GCM,data:Y29tbWVudA==,iv:eA==,tag:eA==,type:comment]' \
-		'FIRST=ENC[AES256_GCM,data:bW9jaw==,iv:bW9jaw==,tag:bW9jaw==,type:str]' \
+	printf '%s\n' '#ENC[AES256_GCM,data:Y29tbWVudA==,iv:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,tag:AAAAAAAAAAAAAAAAAAAAAA==,type:comment]' \
+		'FIRST=ENC[AES256_GCM,data:bW9jaw==,iv:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,tag:AAAAAAAAAAAAAAAAAAAAAA==,type:str]' \
 		'OPTIONAL=' \
 		'' \
 		'#' \
-		'sops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\\nbW9jaw==\\n-----END AGE ENCRYPTED FILE-----\\n' \
+		'sops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nbW9jaw==\n-----END AGE ENCRYPTED FILE-----\n' \
 		'sops_age__list_0__map_recipient=age1example' \
 		'sops_lastmodified=2026-01-01T00:00:00Z' \
-		'sops_mac=ENC[AES256_GCM,data:bW9jaw==,iv:bW9jaw==,tag:bW9jaw==,type:str]' \
+		'sops_mac=ENC[AES256_GCM,data:bW9jaw==,iv:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,tag:AAAAAAAAAAAAAAAAAAAAAA==,type:str]' \
 		'sops_version=3.13.3' >"${MARKED}"
 	cp -- "${MARKED}" "${SPACED}"
 	printf '%s\n' 'NOTE=synthetic-content-must-not-appear' \
@@ -35,6 +35,15 @@ write_with_line() {
 	local target="$1" line="$2"
 	{
 		printf '%s\n' "${line}"
+		cat -- "${MARKED}"
+	} >"${target}"
+}
+
+write_with_lines() {
+	local target="$1"
+	shift
+	{
+		printf '%s\n' "$@"
 		cat -- "${MARKED}"
 	} >"${target}"
 }
@@ -90,12 +99,63 @@ teardown() {
 
 @test "check_sops_encryption: partial ENC prefixes and CRLF plaintext are rejected" {
 	local leaked="${TEST_ROOT}/partial.env" line
-	for line in 'TOKEN=ENC[AES256_GCM,unterminated' 'TOKEN=xENC[AES256_GCM,data:x]' $'TOKEN=plain\r'; do
+	for line in \
+		'TOKEN=ENC[AES256_GCM,unterminated' \
+		'TOKEN=xENC[AES256_GCM,data:x]' \
+		'TOKEN=ENC[AES256_GCM,x plaintext [y]' \
+		$'TOKEN=plain\r'; do
 		write_with_line "${leaked}" "${line}"
 		run bash "${CHECK_SCRIPT}" "${leaked}"
 		assert_failure 1
 		assert_output "ERROR: ${leaked} line 1 (TOKEN) has an unencrypted value"
 	done
+}
+
+@test "check_sops_encryption: malformed MAC ciphertext is rejected" {
+	local leaked="${TEST_ROOT}/bad-mac.env"
+	write_with_line "${leaked}" 'sops_mac=ENC[AES256_GCM,x plaintext [y]'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
+	assert_failure 1
+	assert_output "ERROR: ${leaked} line 1 (sops_mac) has an invalid encrypted value"
+}
+
+@test "check_sops_encryption: unsupported or incomplete provider metadata fails closed" {
+	local leaked="${TEST_ROOT}/provider.env"
+	write_with_line "${leaked}" 'sops_age__list_0__map_password=synthetic-plaintext-must-not-appear'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
+	assert_failure 1
+	assert_output "ERROR: ${leaked} line 1 (sops_age__list_0__map_password) is an unsupported SOPS metadata key"
+	refute_output --partial 'synthetic-plaintext-must-not-appear'
+
+	write_with_line "${leaked}" 'sops_age__list_1__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nYQ==\n-----END AGE ENCRYPTED FILE-----\n'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
+	assert_failure 1
+	assert_output "ERROR: ${leaked} has incomplete SOPS age metadata"
+}
+
+@test "check_sops_encryption: validates supported KMS metadata fields and context" {
+	local kms="${TEST_ROOT}/kms.env"
+	write_with_lines "${kms}" \
+		'sops_kms__list_0__map_arn=arn:aws:kms:us-west-2:107501996527:key/612d5f0p-p1l3-45e6-aca6-a5b005693a48' \
+		'sops_kms__list_0__map_created_at=2026-01-01T00:00:00Z' \
+		'sops_kms__list_0__map_context__map_Project=synthetic' \
+		'sops_kms__list_0__map_enc=c29tZS1jaXBoZXI='
+	run bash "${CHECK_SCRIPT}" "${kms}"
+	assert_success
+	assert_output ""
+}
+
+@test "check_sops_encryption: accepts Azure raw URL-safe ciphertext metadata" {
+	local azure="${TEST_ROOT}/azure.env"
+	write_with_lines "${azure}" \
+		'sops_azure_kv__list_0__map_vault_url=https://vault.example.test' \
+		'sops_azure_kv__list_0__map_name=key' \
+		'sops_azure_kv__list_0__map_version=version' \
+		'sops_azure_kv__list_0__map_created_at=2026-01-01T00:00:00Z' \
+		'sops_azure_kv__list_0__map_enc=abc-_'
+	run bash "${CHECK_SCRIPT}" "${azure}"
+	assert_success
+	assert_output ""
 }
 
 @test "check_sops_encryption: non-assignment lines and missing version fail closed" {
@@ -128,6 +188,6 @@ teardown() {
 	write_with_line "${leaked}" 'sops_backup_password=synthetic-plaintext-must-not-appear'
 	run bash "${CHECK_SCRIPT}" "${leaked}"
 	assert_failure 1
-	assert_output "ERROR: ${leaked} line 1 (sops_backup_password) has an unencrypted value"
+	assert_output "ERROR: ${leaked} line 1 (sops_backup_password) is an unsupported SOPS metadata key"
 	refute_output --partial 'synthetic-plaintext-must-not-appear'
 }

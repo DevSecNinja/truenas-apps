@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Structural, content-silent check for SOPS dotenv files, run by the
-# pre-commit hook and the Lint workflow. Trivy skips *.sops.* files, so this
-# check is what rejects plaintext values.
+# Content-silent SOPS dotenv validation for the pre-commit hook and Lint
+# workflow. Trivy skips *.sops.* files, so this rejects plaintext and malformed
+# ciphertext without decrypting the files.
 set -euo pipefail
 
 if (($# == 0)); then
@@ -9,16 +9,25 @@ if (($# == 0)); then
     exit 1
 fi
 
-enc_re='^ENC\[AES256_GCM,.*\]$'
+enc_re='^ENC\[AES256_GCM,data:([A-Za-z0-9+/]{4})+([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?,iv:[A-Za-z0-9+/]{43}=,tag:[A-Za-z0-9+/]{22}==,type:(str|int|float|bool|time|comment|bytes)\]$'
 key_re='^[A-Za-z_][A-Za-z0-9_.]*$'
-# Only SOPS's own metadata keys may hold plaintext values.
+version_re='^[0-9]+\.[0-9]+\.[0-9]+$'
+timestamp_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+base64_re='^([A-Za-z0-9+/]{4})+([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$'
 meta_re='^sops_(version|mac|lastmodified|unencrypted_suffix|encrypted_suffix|unencrypted_regex|encrypted_regex|unencrypted_comment_regex|encrypted_comment_regex|mac_only_encrypted|shamir_threshold)$'
-key_meta_re='^sops_(age|pgp|kms|gcp_kms|azure_kv|hc_vault|hcvault_transit)__list_[0-9]+__map_[a-z_]+$'
+provider_re='^sops_(age|pgp|kms|gcp_kms|hckms|azure_kv|hc_vault)__list_[0-9]+__map_([a-z_]+)$'
+group_provider_re='^sops_key_groups__list_[0-9]+__map_(age|pgp|kms|gcp_kms|hckms|azure_kv|hc_vault)__list_[0-9]+__map_([a-z_]+)$'
+context_re='^sops_kms__list_[0-9]+__map_context__map_[^=]+$'
+group_context_re='^sops_key_groups__list_[0-9]+__map_kms__list_[0-9]+__map_context__map_[^=]+$'
+declare -A provider_fields=() provider_objects=()
 
 for file in "$@"; do
+    provider_fields=()
+    provider_objects=()
     if [[ ! -f "${file}" ]] ||
-        ! grep -q '^sops_mac=ENC\[AES256_GCM,' "${file}" ||
-        ! grep -q '^sops_version=' "${file}"; then
+        ! grep -q '^sops_mac=' "${file}" ||
+        ! grep -q '^sops_version=' "${file}" ||
+        ! grep -q '^sops_lastmodified=' "${file}"; then
         printf 'ERROR: %s is not SOPS-encrypted\n' "${file}" >&2
         exit 1
     fi
@@ -42,7 +51,134 @@ for file in "$@"; do
             printf 'ERROR: %s line %d is not a dotenv assignment\n' "${file}" "${line_number}" >&2
             exit 1
         fi
-        if [[ "${key}" =~ ${meta_re} || "${key}" =~ ${key_meta_re} ]]; then
+        case "${key}" in
+        sops_mac)
+            if [[ ! "${value}" =~ ${enc_re} ]]; then
+                printf 'ERROR: %s line %d (%s) has an invalid encrypted value\n' "${file}" "${line_number}" "${key}" >&2
+                exit 1
+            fi
+            continue
+            ;;
+        sops_version)
+            if [[ ! "${value}" =~ ${version_re} ]]; then
+                printf 'ERROR: %s line %d (%s) has invalid metadata\n' "${file}" "${line_number}" "${key}" >&2
+                exit 1
+            fi
+            continue
+            ;;
+        sops_lastmodified)
+            if [[ ! "${value}" =~ ${timestamp_re} ]]; then
+                printf 'ERROR: %s line %d (%s) has invalid metadata\n' "${file}" "${line_number}" "${key}" >&2
+                exit 1
+            fi
+            continue
+            ;;
+        sops_mac_only_encrypted)
+            if [[ "${value}" != true && "${value}" != false ]]; then
+                printf 'ERROR: %s line %d (%s) has invalid metadata\n' "${file}" "${line_number}" "${key}" >&2
+                exit 1
+            fi
+            continue
+            ;;
+        sops_shamir_threshold)
+            if [[ ! "${value}" =~ ^[1-9][0-9]*$ ]]; then
+                printf 'ERROR: %s line %d (%s) has invalid metadata\n' "${file}" "${line_number}" "${key}" >&2
+                exit 1
+            fi
+            continue
+            ;;
+        *)
+            ;;
+        esac
+        if [[ "${key}" =~ ${meta_re} ]]; then
+            if [[ -z "${value}" ]]; then
+                printf 'ERROR: %s line %d (%s) has empty metadata\n' "${file}" "${line_number}" "${key}" >&2
+                exit 1
+            fi
+            continue
+        fi
+
+        provider=""
+        field=""
+        if [[ "${key}" =~ ${provider_re} || "${key}" =~ ${group_provider_re} ]]; then
+            provider="${BASH_REMATCH[1]}"
+            field="${BASH_REMATCH[2]}"
+        elif [[ "${key}" =~ ${context_re} || "${key}" =~ ${group_context_re} ]]; then
+            provider=kms
+            field=context
+        elif [[ "${key}" == sops_* ]]; then
+            printf 'ERROR: %s line %d (%s) is an unsupported SOPS metadata key\n' "${file}" "${line_number}" "${key}" >&2
+            exit 1
+        fi
+
+        if [[ -n "${provider}" ]]; then
+            case "${provider}:${field}" in
+            age:enc | age:recipient | pgp:enc | pgp:fp | pgp:created_at | \
+                kms:enc | kms:arn | kms:role | kms:created_at | kms:aws_profile | kms:context | \
+                gcp_kms:enc | gcp_kms:resource_id | gcp_kms:created_at | \
+                hckms:enc | hckms:key_id | hckms:created_at | \
+                azure_kv:enc | azure_kv:vault_url | azure_kv:name | azure_kv:version | azure_kv:created_at | \
+                hc_vault:enc | hc_vault:vault_address | hc_vault:engine_path | hc_vault:key_name | hc_vault:created_at)
+                ;;
+            *)
+                printf 'ERROR: %s line %d (%s) is an unsupported SOPS metadata key\n' "${file}" "${line_number}" "${key}" >&2
+                exit 1
+                ;;
+            esac
+            if [[ -z "${value}" && "${field}" != aws_profile && "${field}" != role && "${field}" != context ]]; then
+                printf 'ERROR: %s line %d (%s) has empty SOPS metadata\n' "${file}" "${line_number}" "${key}" >&2
+                exit 1
+            fi
+            if [[ "${field}" == context ]]; then
+                object="${key%__map_context__map_*}"
+            else
+                object="${key%__map_*}"
+            fi
+            provider_objects["${object}"]="${provider}"
+            provider_fields["${object}:${field}"]=1
+            if [[ "${field}" == enc ]]; then
+                case "${provider}" in
+                age)
+                    [[ "${value}" == '-----BEGIN AGE ENCRYPTED FILE-----\n'*'\n-----END AGE ENCRYPTED FILE-----\n' ]] ||
+                        {
+                            printf 'ERROR: %s line %d (%s) has invalid provider ciphertext\n' "${file}" "${line_number}" "${key}" >&2
+                            exit 1
+                        }
+                    ;;
+                pgp)
+                    [[ "${value}" == '-----BEGIN PGP MESSAGE-----\n'*'\n-----END PGP MESSAGE-----\n' ]] ||
+                        {
+                            printf 'ERROR: %s line %d (%s) has invalid provider ciphertext\n' "${file}" "${line_number}" "${key}" >&2
+                            exit 1
+                        }
+                    ;;
+                kms | gcp_kms | hckms)
+                    [[ "${value}" =~ ${base64_re} ]] ||
+                        {
+                            printf 'ERROR: %s line %d (%s) has invalid provider ciphertext\n' "${file}" "${line_number}" "${key}" >&2
+                            exit 1
+                        }
+                    ;;
+                azure_kv)
+                    [[ "${value}" =~ ^[A-Za-z0-9_-]+$ ]] ||
+                        {
+                            printf 'ERROR: %s line %d (%s) has invalid provider ciphertext\n' "${file}" "${line_number}" "${key}" >&2
+                            exit 1
+                        }
+                    ;;
+                hc_vault)
+                    [[ "${value}" =~ ^vault:v[0-9]+:[A-Za-z0-9+/=]+$ ]] ||
+                        {
+                            printf 'ERROR: %s line %d (%s) has invalid provider ciphertext\n' "${file}" "${line_number}" "${key}" >&2
+                            exit 1
+                        }
+                    ;;
+                *)
+                    printf 'ERROR: %s line %d (%s) has invalid provider ciphertext\n' "${file}" "${line_number}" "${key}" >&2
+                    exit 1
+                    ;;
+                esac
+            fi
             continue
         fi
         if [[ -z "${value}" || "${value}" =~ ${enc_re} ]]; then
@@ -51,4 +187,30 @@ for file in "$@"; do
         printf 'ERROR: %s line %d (%s) has an unencrypted value\n' "${file}" "${line_number}" "${key}" >&2
         exit 1
     done <"${file}"
+    if ((${#provider_objects[@]} == 0)); then
+        printf 'ERROR: %s has no SOPS key metadata\n' "${file}" >&2
+        exit 1
+    fi
+    for object in "${!provider_objects[@]}"; do
+        provider="${provider_objects["${object}"]}"
+        case "${provider}" in
+        age) required_fields=(enc recipient) ;;
+        pgp) required_fields=(enc fp created_at) ;;
+        kms) required_fields=(enc arn created_at) ;;
+        gcp_kms) required_fields=(enc resource_id created_at) ;;
+        hckms) required_fields=(enc key_id created_at) ;;
+        azure_kv) required_fields=(enc vault_url name created_at) ;;
+        hc_vault) required_fields=(enc vault_address engine_path key_name created_at) ;;
+        *)
+            printf 'ERROR: %s has unsupported SOPS provider metadata\n' "${file}" >&2
+            exit 1
+            ;;
+        esac
+        for field in "${required_fields[@]}"; do
+            if [[ -z "${provider_fields["${object}:${field}"]+x}" ]]; then
+                printf 'ERROR: %s has incomplete SOPS %s metadata\n' "${file}" "${provider}" >&2
+                exit 1
+            fi
+        done
+    done
 done

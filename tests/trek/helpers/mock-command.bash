@@ -244,6 +244,14 @@ find)
   exec "${REAL_FIND}" "${BACKUP_ROOT}" "$@"
   ;;
 rm)
+  if [[ "${BACKUP_SCENARIO}" == cleanup-rm-failure &&
+    "$*" == *"${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"* ]]; then
+    "${REAL_TOUCH}" "${MOCK_LOG}/rm-output-failure"
+    exit 42
+  fi
+  if [[ "$*" == *"${WORK_ROOT}/"* ]]; then
+    "${REAL_TOUCH}" "${MOCK_LOG}/rm-scratch"
+  fi
   if [[ "${BACKUP_SCENARIO}" == slow-prune &&
     ("$*" == *"${BACKUP_ROOT}/sqlite3_travel_20200101-000000"* ||
     "$*" == *"${BACKUP_ROOT}/sqlite3_travel_20200102-000000"*) ]]; then
@@ -267,7 +275,7 @@ backup01-now)
     cp "${FIXTURE_DIR}/dump.txt" "${dump}"
     ;;
   upstream-failure) exit 23 ;;
-  upstream-failure-plaintext)
+  upstream-failure-plaintext | cleanup-rm-failure)
     cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"
     exit 23
     ;;

@@ -58,14 +58,23 @@ cleanup() {
         while IFS= read -r output; do
             [[ "${output}" =~ /sqlite3_travel_[^/]+\.sqlite3\.zst\.gpg(\.sha1)?$ ]] &&
                 continue
-            rm -f -- "${output}"
-            printf 'ERROR: TREK backup: removed new unexpected output %s\n' "${output##*/}" >&2
+            if rm -f -- "${output}"; then
+                printf 'ERROR: TREK backup: removed new unexpected output %s\n' "${output##*/}" >&2
+            else
+                printf 'ERROR: TREK backup: failed to remove new unexpected output %s\n' "${output##*/}" >&2
+            fi
         done <"${work}/outputs"
     fi
-    rm -f -- "${work}/before" "${work}/after" "${work}/outputs" "${work}/expired" "${work}/prune.sh" "${work}/restored.sqlite3"
+    if ! rm -f -- "${work}/before" "${work}/after" "${work}/outputs" "${work}/expired" "${work}/prune.sh" "${work}/restored.sqlite3"; then
+        printf '%s\n' 'ERROR: TREK backup: scratch file cleanup failed' >&2
+    fi
     # GnuPG owns files beneath this private, per-run temporary directory.
-    rm -rf -- "${work}/gnupg"
-    rmdir -- "${work}"
+    if ! rm -rf -- "${work}/gnupg"; then
+        printf '%s\n' 'ERROR: TREK backup: GnuPG scratch cleanup failed' >&2
+    fi
+    if ! rmdir -- "${work}"; then
+        printf '%s\n' 'ERROR: TREK backup: temporary directory cleanup failed' >&2
+    fi
     return "${status}"
 }
 trap cleanup EXIT
