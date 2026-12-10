@@ -1227,6 +1227,15 @@ flowchart LR
     svlnas `secret.sops.env` only. Missing values fail the init container.
 - **Setup:** see the [manual setup steps](services/traefik-forward-auth.md#pocket-id-manual-setup).
 
+### Trusted-Proxy Identity (OpenClaw)
+
+OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). The trust boundary has four parts:
+
+- **Source IP:** `openclaw-frontend` has the fixed subnet `172.30.100.24/29` (dynamic range `.24/30`). Traefik's static address on it is `172.30.100.30`, the only entry in `gateway.trustedProxies`. Keep the subnet, the Traefik `ipv4_address` and the OpenClaw setting in step.
+- **Header origin:** on `chain-auth`, Traefik overwrites `X-Forwarded-User` from the forward-auth response (`authResponseHeaders`). Routers that skip forward-auth (`openclaw-mobile-rtr`, `openclaw-monitor`) use `middlewares-strip-identity-headers@file`, which blanks the identity headers, so a client cannot supply one.
+- **Authorisation:** `allowUsers` in OpenClaw (exact, case-sensitive). The Pocket ID client group and the Entra enterprise-app assignment gate sign-in. No `?if=` condition is used because Entra ID has no group claim here.
+- **Shared token:** removed. OpenClaw refuses to start in this mode while a token is set. Recovery is a switch back to `token` mode (see the [service README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)).
+
 ### Dawarich Split Authentication Routers
 
 Dawarich's main HTTPS router uses `chain-auth-dawarich@file` as defense in depth
