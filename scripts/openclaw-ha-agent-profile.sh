@@ -119,7 +119,7 @@ wait_healthy() {
 }
 
 start_gateway() {
-    docker_cmd start "${CONTAINER}" >/dev/null
+    docker_cmd start "${CONTAINER}" >/dev/null || return 1
     GATEWAY_STOPPED=false
 }
 
@@ -232,6 +232,8 @@ make_backup() {
         backup_item "${WORKSPACE_DIR}/${file}" "${file}"
     done
     backup_item "${WORKSPACE_DIR}/avatars/${AVATAR_NAME}" "avatar.png"
+    # The gateway's own backup walks this tree as the service user, so it must be able to read the directory.
+    as_root chown -R "${OWNER_UID}:${OWNER_GID}" "${PARTIAL_DIR}"
     as_root mv "${PARTIAL_DIR}" "${final}"
     PARTIAL_DIR=""
     BACKUP_DIR="${final}"

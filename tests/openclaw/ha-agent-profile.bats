@@ -52,7 +52,7 @@ case "$1" in
         [ -n "${MOCK_STOP_EDITS:-}" ] && printf 'edited-while-running\n' >>"${MOCK_DATA}/openclaw.json"
         exit 0
         ;;
-    start) exit 0 ;;
+    start) exit "${MOCK_START_RC:-0}" ;;
     run) ;;
     *) exit 1 ;;
 esac
@@ -89,6 +89,11 @@ fi
 exit 1
 MOCK
   chmod +x "${WORK}/bin/docker"
+  cat >"${WORK}/bin/chown" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${MOCK_LOG}/chown.calls"
+MOCK
+  chmod +x "${WORK}/bin/chown"
 }
 
 teardown() {
@@ -256,6 +261,19 @@ assert identity["name"] == "Home Assistant"
   assert_output --partial "incomplete"
   run grep -c '^stop ' "${MOCK_LOG}/docker.calls"
   assert_output "0"
+}
+
+@test "the backup directory is handed to the service user" {
+  run bash "${SCRIPT}" apply
+  assert_success
+  run grep -c "^-R ${OPENCLAW_PROFILE_UID}:${OPENCLAW_PROFILE_GID} .*/\.ha-agent-profile-backup-partial-" "${MOCK_LOG}/chown.calls"
+  assert_output "1"
+}
+
+@test "a failed recovery start of the gateway is reported" {
+  MOCK_SET_RC=1 MOCK_START_RC=1 run bash "${SCRIPT}" apply
+  assert_failure
+  assert_output --partial "Could not start the gateway"
 }
 
 @test "a finished apply leaves a complete backup and no partial directory" {
