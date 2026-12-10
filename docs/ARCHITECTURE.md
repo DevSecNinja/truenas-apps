@@ -980,7 +980,8 @@ path-preparation and privilege-drop set.
 
 The standard `karakeep-rtr` web router applies `chain-auth@file`, and Karakeep
 retains its own local user authentication behind that middleware. All
-unspecified web and API requests use this router.
+unspecified web and API requests use this router. Native SSO candidates and
+dated integration blockers are maintained in the [Authentication Register](AUTHENTICATION.md).
 
 The higher-priority `karakeep-mobile-rtr` permits the official mobile app to
 bypass interactive Forward Auth only when the request supplies
@@ -1087,6 +1088,8 @@ There are no published host ports or UI/API/monitoring bypasses.
 Open Archiver intentionally has no Gatus integration or unauthenticated
 monitoring router; in-container health checks remain enabled. Adding any
 route, including monitoring, requires review.
+The [Authentication Register](AUTHENTICATION.md#split-router-review-notes) tracks
+why the Pocket ID chooser alone does not satisfy this app's role gate.
 
 Shared Traefik currently has neither an `open-archiver-frontend` attachment
 nor an external declaration for that network. All eight Open Archiver services,
@@ -1200,14 +1203,22 @@ and a verified post-enrollment recovery point are not yet established.
 Entra and existing integrations remain unchanged, except that
 [Traefik Forward Auth](services/traefik-forward-auth.md#identity-providers)
 now offers Pocket ID as a second login provider on svlnas (see
-[Forward Auth login flow](#forward-auth-login-providers)).
+[Forward Auth login flow](#forward-auth-login-providers)). The
+[Authentication Register](AUTHENTICATION.md#proposed-target-not-approved-policy)
+separates proposed app integrations from approved pilot reliance.
 
 ### Forward Auth Login Providers
 
 Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
 portal with more than one provider shows a provider chooser before login, so
-every app on `chain-auth@file` or a `chain-auth-*` variant offers both. svlazext
-keeps a single provider (Entra ID) and shows no chooser.
+every app on `chain-auth@file` or a `chain-auth-*` variant offers both at the
+outer gate. App-specific role gates and native authentication still apply.
+svlazext keeps a single provider (Entra ID) and shows no chooser.
+
+The [Authentication Register](AUTHENTICATION.md) is the single maintained source
+for per-service/host layers, pinned versions, native Pocket ID candidates,
+combination blockers, in-flight work, and review dates. Its scope is tracked
+configuration, not observed production login or device behavior.
 
 ```mermaid
 flowchart LR
@@ -1219,7 +1230,8 @@ flowchart LR
 ```
 
 - **Pocket ID access:** restricted only in Pocket ID, by limiting the OIDC client
-    to one allowed user group. No Forward Auth `?if=` condition is used.
+    to one allowed user group. No Forward Auth `?if=` condition is used by the
+    shared gate; Open Archiver adds its own role condition.
 - **Pilot risk:** Pocket ID is not approved for production reliance. It is a
     login option for these apps. Its credentials are required to deploy, even for
     Entra-only users, but Entra sign-in does not need Pocket ID to be reachable.
@@ -1229,7 +1241,7 @@ flowchart LR
 
 ### Trusted-Proxy Identity (OpenClaw)
 
-OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). The trust boundary has four parts:
+The documented OpenClaw setup uses `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). Runtime configuration was not inspected for the [Authentication Register](AUTHENTICATION.md#split-router-review-notes). The trust boundary has four parts:
 
 - **Source IP:** `openclaw-frontend` has the fixed subnet `172.30.100.24/29` (dynamic range `.24/30`). Traefik's static address on it is `172.30.100.30`, the only entry in `gateway.trustedProxies`. Keep the subnet, the Traefik `ipv4_address` and the OpenClaw setting in step.
 - **Header origin:** on `chain-auth`, Traefik overwrites `X-Forwarded-User` from the forward-auth response (`authResponseHeaders`). Routers that skip forward-auth (`openclaw-mobile-rtr`, `openclaw-monitor`) use `middlewares-strip-identity-headers@file`, which blanks the identity headers, so a client cannot supply one.
@@ -1237,6 +1249,9 @@ OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-F
 - **Shared token:** removed. OpenClaw refuses to start in this mode while a token is set. Recovery is a switch back to `token` mode (see the [service README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)).
 
 ### Dawarich Split Authentication Routers
+
+The [Authentication Register](AUTHENTICATION.md#split-router-review-notes) tracks
+these layers alongside native SSO candidates and dated upstream checks.
 
 Dawarich's main HTTPS router uses `chain-auth-dawarich@file` as defense in depth
 for the web UI, including protection against exposure of the upstream seeded
