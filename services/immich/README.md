@@ -12,10 +12,27 @@ Google Photos and iCloud lock your personal photos into proprietary ecosystems w
 
 ## Access
 
-| URL                                   | Description                                                                           |
-| ------------------------------------- | ------------------------------------------------------------------------------------- |
-| `https://photos.${DOMAINNAME}`        | Web UI (Traefik forward-auth + Immich OAuth)                                          |
-| `https://photos-mobile.${DOMAINNAME}` | Mobile app endpoint (no Traefik forward-auth — Immich handles its own authentication) |
+| URL                                   | Description                                                                     |
+| ------------------------------------- | ------------------------------------------------------------------------------- |
+| `https://photos.${DOMAINNAME}`        | Web UI (Traefik forward-auth + Immich OAuth)                                    |
+| `https://photos-mobile.${DOMAINNAME}` | Mobile app (proxy header after gate deployment + Immich session authentication) |
+
+### Mobile access gate
+
+**Before merging the gate:** cron deploys `main`. The operator must use SOPS to add `IMMICH_MOBILE_PROXY_TOKEN` to `services/immich/secret.sops.env` and land the **encrypted change on `main` first**. Generate a high-entropy random token of at least 32 characters from `A-Za-z0-9._~+/=-`. The optional `IMMICH_MOBILE_PROXY_HEADER` defaults to `X-Immich-Proxy-Token`; overrides must match `^X-Immich-Proxy-[A-Za-z0-9][A-Za-z0-9-]*$` (case-sensitive prefix).
+
+Keep the plaintext token out of Git, commands, logs, and URLs. At deploy time the SOPS-derived `.env` supplies both Compose (router labels) and `immich-init` (validation). Anyone who can read the Docker labels can read the token. [#1179](https://github.com/DevSecNinja/truenas-apps/issues/1179) tracks a label-free alternative.
+
+With the gate deployed, an unset or blank token disables mobile app access only; the web UI and monitoring still work. A malformed token or header name instead blocks `immich-init` and can interrupt web access too. After merge, wait for cron or run `dccd-app immich` on the TrueNAS host to force a sync. No Traefik restart or new app setup is needed.
+
+1. **Before selecting the server**, open **Settings → Advanced → Custom proxy headers** on the app's pre-login server screen. Enter the configured header name and the operator-supplied token, then [back out to save](https://github.com/immich-app/immich/blob/db355f79d910bbfc6378117ed10868493c97b922/mobile/lib/pages/common/headers_settings.page.dart#L83-L98). Select `https://photos-mobile.${DOMAINNAME}` and sign in. The native client applies headers globally, not per URL, so configured auxiliary endpoints also receive the token. Use only trusted endpoints and clear the header before changing servers.
+2. **Verify the gate:** open `https://photos-mobile.${DOMAINNAME}/api/server/ping` in a browser without the header; expect a Traefik `404`. A wrong value also returns `404`. Only requests with the correct header reach the mobile API. Traefik strips that header but leaves the app's session credentials intact: a `401` from Immich on a protected request is an app authentication failure, not a gate rejection.
+3. **Rotate:** the operator replaces the token using SOPS, lands the encrypted change on `main`, and syncs Immich. Update the header on every device and repeat the check; the old token no longer matches after deployment.
+4. **After rollout and after each rotation**, check the installed app on each phone: load an uncached thumbnail, download a photo, and stream a video. Queue a new backup, lock the screen, and check from the web UI that the upload completes while the phone is locked. Disconnect and restore the phone's network, then confirm live updates resume.
+
+In the v3.2.4 client, [discovery and ping](https://github.com/immich-app/immich/blob/db355f79d910bbfc6378117ed10868493c97b922/mobile/lib/services/api.service.dart#L115-L153) use the same client. [Android background uploads](https://github.com/immich-app/immich/blob/db355f79d910bbfc6378117ed10868493c97b922/mobile/lib/domain/services/background_worker.service.dart#L292-L320) reuse the foreground path; [iOS snapshots headers per queued task](https://github.com/immich-app/immich/blob/db355f79d910bbfc6378117ed10868493c97b922/mobile/lib/services/background_upload.service.dart#L351-L415), so requeue stale iOS uploads after rotation. Thumbnails and downloads explicitly use the headers, the [video player receives them](https://github.com/immich-app/immich/blob/db355f79d910bbfc6378117ed10868493c97b922/mobile/lib/presentation/widgets/asset_viewer/video_viewer.widget.dart#L162-L166), and WebSocket connections use the native client. The inspected v3.4.2 native client paths for startup, login, [server discovery](https://github.com/immich-app/immich/blob/b6b4b80df113656bfa4872cab31c7319e89438a9/mobile/lib/services/api.service.dart#L119-L159), uploads, and OAuth remain compatible with the gate. These are source findings, not verification on physical phones.
+
+The external OAuth browser does **not** need the header. With `mobileOverrideEnabled: true`, keep `https://photos-mobile.${DOMAINNAME}/api/oauth/mobile-redirect` registered at the identity provider, not the `app.immich` URI. Only an exact `GET /api/oauth/mobile-redirect` on the mobile host takes this header-free route: Traefik (`noop@internal`) redirects to the fixed `app.immich:///oauth-callback` and preserves the query string. The browser hands the callback to the app; the request never reaches the Immich backend.
 
 ## Architecture
 
@@ -38,7 +55,7 @@ Key settings in `config/immich.yaml`:
 
 - **`oauth`**: Microsoft Entra ID OIDC login — credentials from `secret.sops.env`; `autoLaunch` skips
     the login page; `roleClaim: roles` maps Entra App Roles to Immich admin/user at account creation;
-    `mobileRedirectUri` points to `photos-mobile` so the OAuth callback relay bypasses forward-auth
+    `mobileRedirectUri` points to the HTTPS callback on `photos-mobile` (see [Mobile access gate](#mobile-access-gate))
 - **`passwordLogin`**: Disabled — Entra OAuth is the only login method
 - **`storageTemplate`**: Enabled with `{{y}}/{{MM}}/{{filename}}` — organizes originals by year/month
     on disk, keeping the raw file tree readable by any future tool without Immich running
@@ -217,11 +234,11 @@ After registration:
 6. **Authentication tab → Add a platform → Web**:
     - Redirect URI 1: `https://photos.YOURDOMAIN/auth/login`
     - Redirect URI 2: `https://photos.YOURDOMAIN/user-settings` (for manually linking OAuth in the web UI)
-    - Redirect URI 3: `https://photos-mobile.YOURDOMAIN/api/oauth/mobile-redirect` (OAuth callback relay for the mobile app)
+    - Redirect URI 3: `https://photos-mobile.${DOMAINNAME}/api/oauth/mobile-redirect` (mobile HTTPS callback; substitute your domain)
     - Click **Configure**
 
-    > **Important**: All three URIs must be under the **Web** platform. The mobile relay is a
-    > server-side endpoint — Immich exchanges the code using its `client_secret`. Registering it
+    > **Important**: All three URIs must be under the **Web** platform. Traefik redirects the mobile
+    > callback to the app, but Immich still exchanges the code using its `client_secret`. Registering the HTTPS URI
     > under "Mobile and desktop applications" enables public client mode and causes Entra to reject
     > the `client_secret` with `AADSTS700025`.
 
@@ -284,6 +301,8 @@ To add or change values, run `sops services/immich/secret.sops.env`.
 | ---------------------------- | --------------------------------------------------------------------------- |
 | `DOMAINNAME`                 | Base domain for Traefik routing rules and config file substitution          |
 | `IMMICH_DB_PASSWORD`         | Postgres password for the `immich` user                                     |
+| `IMMICH_MOBILE_PROXY_HEADER` | Optional mobile header name; defaults to `X-Immich-Proxy-Token`             |
+| `IMMICH_MOBILE_PROXY_TOKEN`  | Shared mobile proxy token; see [Mobile access gate](#mobile-access-gate)    |
 | `IMMICH_REDIS_PASSWORD`      | Valkey (Redis) password                                                     |
 | `DB_ENC_PASSPHRASE`          | Encryption passphrase for database backups                                  |
 | `NOTIFICATIONS_EMAIL_*`      | SMTP settings for backup job email alerts                                   |
