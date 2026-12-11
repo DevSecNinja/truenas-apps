@@ -1,0 +1,26 @@
+---
+# Preview-only overlay for pull request documentation builds
+# (.github/workflows/docs-preview-build.yml). The production mkdocs.yml and its
+# GitHub Pages deployment are unchanged.
+#
+# Without a site_url the build emits only relative asset, navigation and search
+# URLs, no canonical links, and no production URLs in the sitemap, so the site
+# works at any preview origin. The override template marks every page as a
+# preview of one pull request and commit and tells search engines not to index it.
+INHERIT: mkdocs.yml
+
+site_url: ""
+
+# The MkDocs defaults plus the production custom domain file, which a preview must not carry.
+exclude_docs: |
+  .*
+  /templates/
+  /CNAME
+
+theme:
+  custom_dir: docs-preview/overrides
+
+extra:
+  preview:
+    pr: !ENV PREVIEW_PR_NUMBER
+    sha: !ENV PREVIEW_SHA

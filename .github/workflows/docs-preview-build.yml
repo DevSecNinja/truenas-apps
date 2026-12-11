@@ -1,0 +1,85 @@
+---
+name: Docs preview build
+
+# Builds the documentation of a pull request for the trusted preview publisher
+# (docs-preview.yml). The pull request's own MkDocs configuration, plugins and
+# content run here, so this workflow is unprivileged by design: a read-only token,
+# no secrets, no environment, no persisted checkout credentials and no cache that
+# a privileged job could read. It only uploads the static site as an artifact.
+# Production deployment stays in docs.yml.
+#
+# Contract with the publisher: this file path and the artifact name below are
+# pinned in docs-preview.yml, and the build must run on the pull request head
+# commit, not the default merge commit.
+
+on:
+  pull_request:
+    # The default activity types stay: a reopened pull request must rebuild.
+    branches:
+      - main
+    paths:
+      - docs/**
+      - docs-preview/**
+      - mkdocs.yml
+      - mkdocs.preview.yml
+      # docs/services/*.md are symlinks to these files.
+      - services/*/README.md
+      - scripts/gha-docs-preview-check-site.sh
+      - .github/workflows/docs-preview-build.yml
+
+# Newer commits supersede older builds. The publisher skips a cancelled build of
+# a stale head, and its serialized update re-checks the head commit before
+# advertising a preview.
+concurrency:
+  group: docs-preview-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build docs preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PREVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
+      PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Harden runner
+        # renovate: datasource=github-tags depName=DevSecNinja/.github
+        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+
+      - name: Checkout pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The exact pull request head, so the preview describes what the author pushed.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Install MkDocs Material
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install: true
+          # Only the documentation toolchain, at the versions pinned in .mise.toml and mise.lock.
+          install_args: pipx pipx:mkdocs-material
+          cache: false
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.10.13
+
+      - name: Build docs preview
+        run: mise exec -- mkdocs build --strict --config-file mkdocs.preview.yml --site-dir "${RUNNER_TEMP}/docs-preview-site"
+
+      - name: Check the static site limits
+        run: bash scripts/gha-docs-preview-check-site.sh "${RUNNER_TEMP}/docs-preview-site"
+
+      - name: Upload preview site
+        # Fork pull requests are validated above but never published.
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-preview-site
+          path: ${{ runner.temp }}/docs-preview-site
+          if-no-files-found: error
+          retention-days: 7

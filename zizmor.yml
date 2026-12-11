@@ -3,7 +3,12 @@ rules:
   ref-version-mismatch:
     # Renovate tracks these SHA-pinned main references. Keep the inline branch
     # comments parseable; zizmor's version-comment span cannot hold an ignore.
+    # The two docs-preview central pins reference the head of an unreleased pull
+    # request; replace them with the release tag and drop these entries when it ships.
     ignore:
+      - docs-preview-build.yml:52
+      - docs-preview-cleanup.yml:36
+      - docs-preview.yml:33
       - image-security.yml:36
       - image-security.yml:70
       - image-security.yml:110

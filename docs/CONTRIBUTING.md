@@ -445,3 +445,80 @@ Because MkDocs resolves links relative to `docs/services/` (the symlink location
     ```
 
 4. Commit the symlink and `mkdocs.yml` change together
+
+## Documentation Previews
+
+A same-repository pull request that changes the documentation gets a rendered preview on a public `*.pages.dev` URL, so reviewers can read the result instead of the Markdown diff. Production is separate and unchanged: `docs.yml` still validates every docs pull request with `mkdocs build --strict` and deploys to GitHub Pages only on pushes to `main`.
+
+<!-- dprint-ignore -->
+!!! warning "Hosting is not configured yet"
+    The Cloudflare Pages project, API token and `docs-preview` GitHub environment do not exist yet. Until the operator setup in [Documentation preview hosting](INFRASTRUCTURE.md#documentation-preview-hosting) is done, the publish step fails and no preview comment is written. The build still runs.
+
+### How it works
+
+```mermaid
+flowchart LR
+    PR[Docs pull request] --> Build[Docs preview build]
+    Build -->|docs-preview-site artifact| Publish[Docs preview]
+    Publish --> CF[Cloudflare Pages preview]
+    Publish --> Comment[Documentation preview comment]
+    Close[Pull request closed] --> Cleanup[Docs preview cleanup]
+    Cleanup --> CF
+    Cleanup --> Comment
+```
+
+| Workflow                                          | Trigger                                                                                                                                                   | Role                                                                                                                                   |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Docs preview build (`docs-preview-build.yml`)     | `pull_request` to `main` that changes `docs/**`, `docs-preview/**`, `services/*/README.md`, `mkdocs.yml`, `mkdocs.preview.yml` or the preview build files | Unprivileged strict build of the exact PR head commit, size check, upload of artifact `docs-preview-site` (7-day retention)            |
+| Docs preview (`docs-preview.yml`)                 | `workflow_run`, after the build completes for a pull request                                                                                              | Trusted caller of the central publisher: verifies the artifact's provenance, deploys, checks the live preview, then writes the comment |
+| Docs preview cleanup (`docs-preview-cleanup.yml`) | `pull_request_target`, closed or reopened                                                                                                                 | Metadata only: removes the PR's preview deployments on close and refreshes the comment                                                 |
+
+- **The build runs the pull request's code**, so it has a read-only token, no secrets, no environment and no cache. `scripts/gha-docs-preview-check-site.sh` bounds the result: `index.html` at the root, regular files only, at most 20000 files, 25 MiB per file and 500 MiB in total.
+- **The publisher and cleanup hold the credentials**, run from the default branch and never check out or execute pull request content. They call reusable workflows in `DevSecNinja/.github`, pinned to a full commit SHA.
+- **`mkdocs.preview.yml`** inherits `mkdocs.yml` with an empty `site_url`, so assets, navigation and search are relative. It also drops `docs/CNAME`, and `docs-preview/overrides/main.html` adds `noindex, nofollow` and a banner with the pull request number and the full commit SHA to every page.
+
+### The preview comment
+
+One comment titled "Documentation preview", authored by `github-actions[bot]`, is created or updated in place. Only a verified deployment creates it. It shows the full head SHA, a link to the build and the immutable `https://<hash>.truenas-apps-pr-previews.pages.dev` URL.
+
+| State            | Meaning                                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `ready`          | The preview was deployed and the live site passed the anonymous checks                                   |
+| `pending`        | A newer commit or a reopen is waiting for its build to be published; no preview is advertised until then |
+| `build-failed`   | The newest build failed, so no preview is advertised for it                                              |
+| `not-built`      | The build of the current commit was cancelled or skipped; an older commit's preview link is withdrawn    |
+| `failed`         | Publishing or verification failed, including a site the publisher rejects (see the limits)               |
+| `unavailable`    | The build artifact is missing or expired (7-day retention); push or rerun the build                      |
+| `closed`         | The pull request is closed, so no preview is advertised; removal is not claimed                          |
+| `removed`        | The preview deployments of the closed pull request were deleted                                          |
+| `cleanup-failed` | Removing the preview deployments failed; check the cleanup run                                           |
+
+There is no handler for new pushes. After a push the comment keeps showing the previous full SHA as ready until the new build is published, then it is updated in place. A failed or superseded build never replaces it with an unverified link, and a failed new build moves it to `build-failed`. Compare the SHA in the comment with the commit you are reviewing.
+
+### Eligibility and limits
+
+- Same-repository pull requests only. Fork pull requests are built and validated, but not uploaded or published.
+- Pull requests authored by `renovate[bot]` or `dependabot[bot]` get no preview.
+- Previews are public `pages.dev` URLs. Never put private content in the docs. The preview origin runs the site's JavaScript in visitors' browsers; the publisher credential never reaches it.
+- Static files only. The publisher rejects docs that produce `_redirects`, `_headers`, `_worker.js`, a `functions/` directory, Wrangler config or dotfiles such as `.env*`, and the comment shows `failed`.
+- The preview build does not replace `docs.yml`, which keeps validating pull requests for production.
+
+### Local preview
+
+Set `PREVIEW_PR_NUMBER` and `PREVIEW_SHA` to see the banner that reviewers see; unset, the banner shows `local`. `task docs:serve` serves the production configuration without the banner.
+
+```sh
+PREVIEW_PR_NUMBER=123 PREVIEW_SHA=$(git rev-parse HEAD) mise exec -- mkdocs serve --config-file mkdocs.preview.yml
+```
+
+### Checking a page that a pull request adds
+
+By default the publisher checks the home page and the Contributing page of the live preview: title, `noindex`, the pull request number, the full SHA, CSS and JS assets, navigation links and the search index. To assert the content of a page a pull request adds, an operator sets the repository variable `DOCS_PREVIEW_VERIFY_SPEC` to JSON in the central verify-spec format. The publisher fills in `{pr}` and `{sha}`.
+
+```json
+{"pages":[{"path":"/","content_type":"text/html","contains":["<code>{sha}</code>"],"check_assets":true},{"path":"/my-new-page/","content_type":"text/html","contains":["Expected heading"]}]}
+```
+
+The variable **replaces the whole default spec**, so repeat any default check you still need, and unset it when the check is no longer needed because it applies to every preview. Invalid JSON makes the publisher fail closed. The variable is unset in normal operation; see [Documentation preview hosting](INFRASTRUCTURE.md#documentation-preview-hosting).
+
+The workflow contracts, the overlay build and the site size check are covered by `tests/docs-preview/*.bats`, which run in `test.yml`.

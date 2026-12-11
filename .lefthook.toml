@@ -92,5 +92,10 @@ glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate
 run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.docs-preview-tests]
+# Builds the preview overlay and checks the preview workflows' security contract; needs Linux symlinks for docs/services.
+run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/docs-preview\""
+glob = [".github/workflows/docs.yml", ".github/workflows/docs-preview*.yml", "docs-preview/**", "mkdocs.yml", "mkdocs.preview.yml", "scripts/gha-docs-preview-check-site.sh", "tests/docs-preview/**"]
+
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify --file '{1}'"

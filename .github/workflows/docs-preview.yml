@@ -1,0 +1,62 @@
+---
+name: Docs preview
+
+# Publishes the rendered documentation of a same-repository pull request to the
+# preview-only Cloudflare Pages project and keeps one bot comment on the pull
+# request current. Production stays on GitHub Pages (docs.yml).
+#
+# This workflow runs from the default branch with credentials and a write-capable
+# token, so it never checks out, builds or executes anything from the pull request.
+# The unprivileged build (docs-preview-build.yml) produces the static site, and the
+# central reusable workflow verifies its provenance through the GitHub API, extracts
+# it with trusted code and deploys it from a dedicated environment. See
+# docs/INFRASTRUCTURE.md (Documentation preview hosting) for the operator setup that
+# must exist first; without it this workflow fails instead of reporting a preview.
+
+on:
+  # Safe: only the run's identity is read here. The artifact is treated as data by
+  # the pinned reusable workflow, and nothing from the pull request is executed.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows:
+      - Docs preview build
+    types:
+      - completed
+
+permissions: {}
+
+jobs:
+  preview:
+    name: Publish docs preview
+    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    # Provisional pin: the head commit of DevSecNinja/.github#743, which is not released yet.
+    # Repin to the tagged release that contains it before this workflow merges.
+    uses: DevSecNinja/.github/.github/workflows/pages-preview-publish.yml@9b5a03d63cadb49ee4437fbb40f23c7031936bcb # DevSecNinja/.github#743
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      run-id: ${{ github.event.workflow_run.id }}
+      run-attempt: ${{ github.event.workflow_run.run_attempt }}
+      build-workflow-path: .github/workflows/docs-preview-build.yml
+      artifact-name: docs-preview-site
+      # The one approved Direct Upload project. The Cloudflare token is account-scoped, so
+      # the publisher refuses every other project; keep this in sync with the cleanup workflow.
+      cloudflare-project-name: truenas-apps-pr-previews
+      # renovate: datasource=npm depName=wrangler
+      wrangler-version: "4.173.1"
+      deployment-environment: docs-preview
+      comment-title: Documentation preview
+      # Anonymous checks of the live deployment before a ready comment is written. {sha} and {pr}
+      # are filled in by the publisher. Set the repository variable DOCS_PREVIEW_VERIFY_SPEC to
+      # replace these checks, for example to assert the content of a page a pull request adds.
+      verify-spec: >-
+        ${{ vars.DOCS_PREVIEW_VERIFY_SPEC || '{"pages":[
+        {"path":"/","content_type":"text/html",
+        "contains":["<title>TrueNAS Home Lab Apps</title>","noindex, nofollow","pull request #{pr}","<code>{sha}</code>"],
+        "links":["/ARCHITECTURE/","/INFRASTRUCTURE/"],"check_assets":true},
+        {"path":"/CONTRIBUTING/","content_type":"text/html",
+        "contains":["noindex, nofollow","<code>{sha}</code>"],"check_assets":true},
+        {"path":"/search/search_index.json","content_type":"application/json",
+        "json":[{"path":"docs"}]}
+        ]}' }}

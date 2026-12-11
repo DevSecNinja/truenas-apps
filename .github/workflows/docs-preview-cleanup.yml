@@ -1,0 +1,46 @@
+---
+name: Docs preview cleanup
+
+# Removes the Cloudflare Pages preview of a closed same-repository pull request and
+# refreshes its bot comment, and withdraws a stale "closed" comment when the pull
+# request reopens (the build a reopen triggers publishes a fresh preview).
+#
+# This workflow runs from the default branch with credentials and a write-capable
+# token. It is metadata only: nothing from the pull request is checked out, built or
+# executed, and the central reusable workflow looks everything up through the GitHub
+# API. It shares its per-pull-request concurrency group with the publisher, so a
+# deployment and a removal never interleave.
+
+on:
+  # Safe: only the pull request number and action are read, and nothing from the
+  # pull request is checked out or executed.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    branches:
+      - main
+    types:
+      - closed
+      - reopened
+
+permissions: {}
+
+jobs:
+  cleanup:
+    name: Remove docs preview
+    # Forks never get a preview, and bot-authored pull requests are on the publisher's skip list.
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login != 'renovate[bot]'
+      && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    # Provisional pin: the head commit of DevSecNinja/.github#743, which is not released yet.
+    # Repin to the tagged release that contains it before this workflow merges.
+    uses: DevSecNinja/.github/.github/workflows/pages-preview-cleanup.yml@9b5a03d63cadb49ee4437fbb40f23c7031936bcb # DevSecNinja/.github#743
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      pull-request-number: ${{ github.event.pull_request.number }}
+      action: ${{ github.event.action }}
+      # Must match docs-preview.yml.
+      cloudflare-project-name: truenas-apps-pr-previews
+      deployment-environment: docs-preview
+      comment-title: Documentation preview

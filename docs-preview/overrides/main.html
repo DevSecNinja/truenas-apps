@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <meta name="robots" content="noindex, nofollow">
+{% endblock %}
+
+{% block announce %}
+  <strong>Preview</strong> of pull request #{{ config.extra.preview.pr or "local" }} at commit
+  <code>{{ config.extra.preview.sha or "local" }}</code>. This is not the production site.
+{% endblock %}
