@@ -1778,6 +1778,71 @@ Each remote server (Azure VMs) is managed by Ansible-pull which:
 3. Places the server's Age private key at `<base_dir>/age.key`
 4. Sets up a cron job running `dccd.sh -S <server>` at the desired interval
 
+## Documentation Preview Hosting
+
+Rendered documentation previews of same-repository pull requests are hosted on one Cloudflare Pages Direct Upload project. This section is the operator setup. How previews behave for contributors, including the comment states and limits, is described in [Documentation Previews](CONTRIBUTING.md#documentation-previews). Production (`https://homelab.devsecninja.com`) stays on GitHub Pages through `docs.yml` and is independent of everything below.
+
+<!-- dprint-ignore -->
+!!! warning "Status: not configured"
+    None of the prerequisites below exist yet. Until they do, the publisher (`docs-preview.yml`) and cleanup (`docs-preview-cleanup.yml`) workflows fail closed and never write a ready comment. The central reusable workflow pin is also still provisional (see [Open prerequisite: central workflow pin](#open-prerequisite-central-workflow-pin)).
+
+### Where Things Live
+
+| Item                                            | Location                                                                             | Notes                                                                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Preview files                                   | Cloudflare Pages project `truenas-apps-pr-previews` (Direct Upload)                  | Public `*.pages.dev` URLs; a closed pull request's deployments are removed by branch name `pr-<number>` |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Secrets of the GitHub environment `docs-preview` in `DevSecNinja/truenas-apps`       | Environment secrets only; not repository or organization secrets, and not SOPS secrets                  |
+| Project name                                    | `cloudflare-project-name` in `docs-preview.yml` and `docs-preview-cleanup.yml`       | Must match in both; `tests/docs-preview/workflow-contract.bats` asserts it                              |
+| Central workflows                               | `pages-preview-publish.yml` and `pages-preview-cleanup.yml` in `DevSecNinja/.github` | Pinned to a full commit SHA in both callers                                                             |
+| Build artifact                                  | GitHub Actions artifact `docs-preview-site`                                          | Built without secrets, 7-day retention                                                                  |
+| Verify spec override                            | Repository variable `DOCS_PREVIEW_VERIFY_SPEC`                                       | Unset in normal operation; replaces the default checks when set                                         |
+
+### Setup
+
+Nothing in this list has been done.
+
+1. **Cloudflare Pages project.** Create one Direct Upload project named exactly `truenas-apps-pr-previews`.
+    - Do not connect Git, and do not attach any custom domain, especially not `homelab.devsecninja.com`.
+    - Use no DNS records, Functions, Workers or paid upgrades.
+    - Confirm that the `pages.dev` subdomain Cloudflare reports matches the project name before relying on it. If Cloudflare appends a suffix, the central publisher's immutable URL validation may refuse it. Rename the project in both caller workflows in a follow-up change.
+2. **API token.** Create a token with the single permission Account > Cloudflare Pages > Edit, restricted to the selected account, with no other permissions. Note the account ID.
+3. **GitHub environment.** In `DevSecNinja/truenas-apps`, create the environment `docs-preview`.
+    - Deployment branches: only the default branch (`main`).
+    - Environment secrets: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+    - No required reviewers, because the publisher runs unattended.
+    - Create it before merging. A job that names a missing environment makes GitHub create it with no protection rules.
+4. **Ordering.** Finish steps 1 to 3 before this change merges to `main`. Otherwise every docs pull request build triggers a publisher run that fails, and the `ci-failure-issue` workflow opens an issue for the failing "Docs preview" workflow.
+
+<!-- dprint-ignore -->
+!!! warning "The token is account-scoped, not project-scoped"
+    The Account > Cloudflare Pages > Edit permission lets the token edit every Pages project in that account. The workflows pin and validate the single project name, which prevents mistakes and drift but is not isolation. Use an account that holds nothing else of value, or accept the wider blast radius knowingly.
+
+### Open Prerequisite: Central Workflow Pin
+
+Both caller workflows use the central reusable workflows `pages-preview-publish.yml` and `pages-preview-cleanup.yml` from `DevSecNinja/.github`, pinned to a full commit SHA. The pin is provisional: it is the head commit of the open, unmerged pull request [DevSecNinja/.github#743](https://github.com/DevSecNinja/.github/pull/743), not a released version.
+
+Before this change merges, repin both `docs-preview.yml` and `docs-preview-cleanup.yml` to the tagged release that contains it, replace the pull request comment with the release tag, and drop their entries from `zizmor.yml`. Keep both on the same commit; the workflow contract test fails when they differ.
+
+### First Live Verification
+
+Run this once after the setup is complete. It has not been run.
+
+1. Open or update a same-repository docs pull request.
+2. Confirm that the "Docs preview build" run succeeded and uploaded the artifact `docs-preview-site`.
+3. Confirm that the "Docs preview" run succeeded and that the pull request has a single "Documentation preview" comment with the full head SHA and a `*.pages.dev` link.
+4. Open the preview. The banner shows the pull request number and SHA, navigation and search work, and view-source shows `noindex, nofollow`.
+5. Push a new commit and confirm that the comment moves to the new SHA.
+6. Close the pull request and confirm that the comment becomes `removed` and that the preview URL no longer answers. The central workflow's documentation states that the Cloudflare deletion API behavior was not exercised against a real account, so verify the first real removal.
+7. Reopen the pull request and confirm that a fresh preview is published.
+8. Confirm that production at `https://homelab.devsecninja.com` is unchanged and that no custom domain was attached to the Cloudflare project.
+
+### Rollback
+
+1. Delete `docs-preview.yml` and `docs-preview-cleanup.yml`, or disable them in the Actions tab. `docs-preview-build.yml` can stay, and its artifacts expire after 7 days.
+2. Delete the Cloudflare project and the API token.
+
+Production GitHub Pages (`docs.yml`) is independent and unaffected.
+
 ## Retiring an App
 
 Retirement is the inverse of adding an app. Use the skill at `.github/skills/retire-docker-app/SKILL.md` for the full checklist — it covers removing compose files, Traefik networks/middleware, DNS records, documentation entries, and post-merge host cleanup.
