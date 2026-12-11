@@ -75,7 +75,7 @@ jobs:
             ${TEST_DIRS}
 
       - name: Publish test results
-        uses: DevSecNinja/.github/actions/test-report@5452dbd33d61b4fc58b1780f57e0b60ff131be75 # v4.10.0
+        uses: DevSecNinja/.github/actions/test-report@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
         if: always()
         with:
           paths: report.xml
