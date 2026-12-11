@@ -11,7 +11,7 @@ color: slate
 
 useEqualHeights: true
 hideVersion: true
-showStats: true # Show Docker stats
+showStats: false # Collapse Docker stats; click a card's status badge to expand
 headerStyle: clean
 columns: 4
 
