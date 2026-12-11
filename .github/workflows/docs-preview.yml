@@ -54,7 +54,9 @@ jobs:
         ${{ vars.DOCS_PREVIEW_VERIFY_SPEC || '{"pages":[
         {"path":"/","content_type":"text/html",
         "contains":["<title>TrueNAS Home Lab Apps</title>","noindex, nofollow","pull request #{pr}","<code>{sha}</code>"],
-        "links":["/ARCHITECTURE/","/INFRASTRUCTURE/","/search/search_index.json"],"check_assets":true},
+        "links":["/ARCHITECTURE/","/INFRASTRUCTURE/"],"check_assets":true},
         {"path":"/CONTRIBUTING/","content_type":"text/html",
-        "contains":["noindex, nofollow","<code>{sha}</code>"],"check_assets":true}
+        "contains":["noindex, nofollow","<code>{sha}</code>"],"check_assets":true},
+        {"path":"/search/search_index.json","content_type":"application/json",
+        "json":[{"path":"docs"}]}
         ]}' }}

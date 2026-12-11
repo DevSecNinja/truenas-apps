@@ -128,6 +128,16 @@ val() {
     [ "$(yq -p=json -o=json '[.pages[] | select(has("path") | not)] | length' "${BATS_TEST_TMPDIR}/spec.json")" = '0' ]
 }
 
+@test "the default verify spec only lists anchor targets as links and checks the search index as a page" {
+    spec="$(val "${PUBLISH}" '.jobs.preview.with."verify-spec"')"
+    spec="${spec#*|| \'}"
+    spec="${spec%\' \}\}}"
+    printf '%s' "${spec}" >"${BATS_TEST_TMPDIR}/spec.json"
+    # The verifier only counts <a href> targets as links, and MkDocs loads the search index from script.
+    [ "$(yq -p=json -o=json '[.pages[].links[]? | select(test("/$") | not)] | length' "${BATS_TEST_TMPDIR}/spec.json")" = '0' ]
+    [ "$(yq -p=json -o=json '[.pages[] | select(.path == "/search/search_index.json" and .content_type == "application/json")] | length' "${BATS_TEST_TMPDIR}/spec.json")" = '1' ]
+}
+
 @test "cleanup is a metadata-only pull_request_target caller with minimal permissions" {
     [ "$(json "${CLEANUP}" '.on | keys')" = '["pull_request_target"]' ]
     [ "$(json "${CLEANUP}" '.on.pull_request_target.types')" = '["closed","reopened"]' ]
