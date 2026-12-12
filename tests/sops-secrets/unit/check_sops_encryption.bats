@@ -71,6 +71,9 @@ teardown() {
 
 @test "check_sops_encryption: --staged checks the index blob, not the working copy" {
 	command -v git || skip "git is required"
+	# Hooks export GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE; never touch the real repository.
+	unset "${!GIT_@}"
+	export GIT_CEILING_DIRECTORIES="${TEST_ROOT}"
 	local repo="${TEST_ROOT}/repo"
 	git init --quiet "${repo}"
 	cp -- "${UNMARKED}" "${repo}/secret.sops.env"
