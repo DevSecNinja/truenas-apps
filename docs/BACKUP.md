@@ -1941,9 +1941,27 @@ Bash session; **stop on any failure and do not continue to restart**.
     sudo mkdir -- services/trek/backups/pre-restore/db-backup
     sudo cp -a -- services/trek/backups/db-backup/. \
         services/trek/backups/pre-restore/db-backup/
+    BEFORE="$(sudo find services/trek/backups/db-backup -type f -name 'sqlite3_travel_*' | sort)"
     sudo docker compose --project-name ix-trek --env-file services/trek/.env \
-        -f services/trek/compose.yaml up -d trek-db-backup
+        -f services/trek/compose.yaml up -d --no-deps --force-recreate trek-db-backup
+    test "$(sudo timeout 300 docker wait trek-db-backup)" = 0
+    LOGS="$(sudo docker logs trek-db-backup 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    test "$(grep -cE 'Backup 01 routines finish time: .+ with exit code 0([[:space:]]|$)' <<<"${LOGS}")" = 1
+    if grep -qE 'routines finish time: .+ with exit code (-|[1-9])|reported errors' <<<"${LOGS}"; then
+        exit 1
+    fi
+    test "$(grep -cF 'TREK encrypted backup verified: SHA1, GPG, ZSTD, SQLite integrity and schema.' <<<"${LOGS}")" = 1
+    AFTER="$(sudo find services/trek/backups/db-backup -type f -name 'sqlite3_travel_*' | sort)"
+    NEW="$(comm -13 <(printf '%s\n' "${BEFORE}") <(printf '%s\n' "${AFTER}"))"
+    test "$(grep -cE '\.sqlite3\.zst\.gpg$' <<<"${NEW}")" = 1
+    test "$(grep -cE '\.sqlite3\.zst\.gpg\.sha1$' <<<"${NEW}")" = 1
     ```
+
+    `--force-recreate` gives the job a fresh log, so earlier runs cannot satisfy
+    the checks. The block stops unless, within 300 seconds, the job exits `0`,
+    logs exactly one successful job `01` completion and no errors, prints the
+    wrapper's verification message once, and writes exactly one new encrypted
+    dump and SHA1 sidecar. Resume deployment automation only after it passes.
 
     Remove private decrypted scratch after validation, or after an aborted
     attempt once no longer needed.
