@@ -88,6 +88,12 @@ Important consumer limits:
     inside its container and need the gateway records on the host-derived path.
 - Gatus's `dns-resolver` under `tcp-udp-defaults` applies only to checks using
     those defaults; it is not a global resolver for HTTP checks or alert delivery.
+- The Gatus `traefik-ext - HTTP` and `adguard-ext - HTTP` checks set their own
+    `client.dns-resolver` to the NAS DNS server (`${IP_SVLNAS}`) and need no
+    gateway records. They also fail while NAS AdGuard is down.
+- Gatus probes Pocket ID by IP through Traefik's monitoring entrypoint and no
+    longer uses the gateway `id.${DOMAINNAME}` record. Keep that record for
+    Traefik Forward Auth and LAN clients.
 - `dccd.sh` can pre-resolve its status endpoint with an explicit `-r` resolver.
     Standard deployment aliases do not pass it; do not assume an automatic
     `IP_DNS_SERVER_1` fallback for status reporting.

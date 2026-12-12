@@ -801,7 +801,9 @@ Compose; no profile activation is required.
 
 Traefik routes `https://changedetection.${DOMAINNAME}` to the app's fixed
 internal port `5000` through `chain-auth@file`. The entire UI and API use this
-SSO-protected router: there are no bypass routers or Gatus integration.
+SSO-protected router. The only other router, `changedetection-monitor`, serves
+one static favicon to Gatus on the internal monitoring entrypoint; see
+[path-restricted monitor routers](#gatus-internal-monitoring-entrypoint).
 Neither app nor Chrome publishes a host port. Chrome has no Traefik labels
 and does not join the frontend network.
 
@@ -1364,7 +1366,20 @@ Other container attempting to use monitoring entrypoint:
     → ipAllowList ✗ (403 Forbidden)
 ```
 
-**Services with monitoring routers:** All services monitored by Gatus have a `-monitor` router on the monitoring entrypoint. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`).
+**Services with monitoring routers:** All services monitored by Gatus have a `-monitor` router on the monitoring entrypoint. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Gatus itself opts out with `gatus.enabled=false`. Open Archiver has no monitoring router yet and is temporarily allowlisted in the guard test below.
+
+**Path-restricted monitor routers:** When the main router needs auth and the app serves an unauthenticated health or static path, add `&& Path(...)` to the `<app>-monitor` rule. Only that path then bypasses auth on the monitoring entrypoint; every other request still goes through the main router. Pick a path that needs no login and returns no user data.
+
+| Service         | Main router middleware | Monitor router path                                             | Expected status |
+| --------------- | ---------------------- | --------------------------------------------------------------- | --------------- |
+| changedetection | `chain-auth@file`      | `/static/favicons/favicon-32x32.png` (one bundled static asset) | `200`           |
+| pocket-id       | `chain-no-auth@file`   | `/healthz`                                                      | `204`           |
+
+Pocket ID's main router needs no forward-auth, but the restriction still limits the monitoring entrypoint to the health probe, and its monitor router disables access logs like the main router. An upstream release can rename a static asset; the check then fails until the `Path()` and `gatus.url` point at a file that exists. See [changedetection.io monitoring](services/changedetection.md#monitoring) and [Pocket ID monitoring](services/pocket-id.md#monitoring).
+
+**Alerts are required:** A monitor router alone gives a status-page entry with no notifications. Each monitored container also needs a `gatus.alerts` label, normally `[{"type": "email"}, {"type": "custom"}]`; see [Gatus alerting](services/gatus.md#alerting). The guard test `tests/dccd/unit/gatus_monitoring_labels.bats` runs in the Tests workflow. Every service in `services/*/compose.yaml` with a `traefik.http.routers.*.rule` label must set either `gatus.enabled=false`, or both a `gatus.url` starting with `http://172.30.100.6:8444` and a non-empty `gatus.alerts`. The allowlist holds only Open Archiver ([#1222](https://github.com/DevSecNinja/truenas-apps/issues/1222)), and a second test fails once an allowlisted entry no longer needs the exemption.
+
+**Static endpoints with internal-only hostnames:** Endpoints in `services/gatus/config/config.yaml` that probe a real hostname, for TLS SNI or the certificate-expiry condition, cannot use the IP-plus-`Host` pattern. Docker's embedded DNS in the Gatus container forwards to the UniFi gateway, and names that exist only in Unbound fail with `no such host`. Set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"` to query the NAS DNS server instead, as `traefik-ext - HTTP` and `adguard-ext - HTTP` do. Don't add a container-wide `dns:` override: alert delivery would then depend on AdGuard.
 
 **Configuration locations (keep in sync when changing the subnet):**
 

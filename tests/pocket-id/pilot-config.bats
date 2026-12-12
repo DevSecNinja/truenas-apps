@@ -206,15 +206,26 @@ pocket_compose_config() {
   assert_output "true"
 }
 
-@test "pocket_pilot_config: the router matching the Pocket ID hostname disables access logs" {
+@test "pocket_pilot_config: every router matching the Pocket ID hostname disables access logs" {
   run pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local document="${output}"
   run jq -e '
-    .services["pocket-id"].labels |
-    (.["traefik.http.routers.pocket-id-rtr.rule"] == "Host(`id.example.invalid`)") and
-    (.["traefik.http.routers.pocket-id-rtr.service"] == "pocket-id") and
-    (.["traefik.http.routers.pocket-id-rtr.observability.accesslogs"] == "false")
+    .services["pocket-id"].labels as $labels |
+    [
+      $labels | to_entries[] |
+      select(.key | test("^traefik\\.http\\.routers\\.[^.]+\\.rule$")) |
+      select(.value | contains("Host(`id.example.invalid`)")) |
+      .key | capture("^traefik\\.http\\.routers\\.(?<name>[^.]+)\\.rule$").name
+    ] as $routers |
+    (($routers | sort) == ["pocket-id-monitor", "pocket-id-rtr"]) and
+    all($routers[];
+      ($labels["traefik.http.routers.\(.).service"] == "pocket-id") and
+      ($labels["traefik.http.routers.\(.).observability.accesslogs"] == "false")) and
+    ($labels["traefik.http.routers.pocket-id-rtr.rule"] == "Host(`id.example.invalid`)") and
+    ($labels["traefik.http.routers.pocket-id-monitor.rule"] == "Host(`id.example.invalid`) && Path(`/healthz`)") and
+    ($labels["traefik.http.routers.pocket-id-monitor.entrypoints"] == "monitoring") and
+    ($labels["traefik.http.routers.pocket-id-monitor.middlewares"] == "chain-no-auth@file")
   ' <<<"${document}"
   assert_success
   assert_output "true"

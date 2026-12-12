@@ -143,6 +143,8 @@ endpoints:
     group: External
     client:
       ignore-redirect: true # Don't follow forward-auth redirect
+      # Internal-only record; Docker DNS forwards to the router, which lacks it.
+      dns-resolver: "udp://${IP_SVLNAS}:53"
     conditions:
       - "[STATUS] == any(200, 302, 303, 307)"
       - "[CERTIFICATE_EXPIRATION] > 48h"
@@ -154,6 +156,8 @@ endpoints:
     group: External
     client:
       ignore-redirect: true # Don't follow forward-auth redirect
+      # Internal-only record; Docker DNS forwards to the router, which lacks it.
+      dns-resolver: "udp://${IP_SVLNAS}:53"
     conditions:
       - "[STATUS] == any(200, 302, 303, 307)"
       - "[CERTIFICATE_EXPIRATION] > 48h"
