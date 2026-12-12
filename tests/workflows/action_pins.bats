@@ -27,14 +27,17 @@ setup() {
 
 @test "DevSecNinja/.github SHA pins carry a release tag comment" {
     local pins bad workflows
+    # YAML may quote the reference, and GitHub matches the owner and repo
+    # case-insensitively, so neither may bypass the guard.
+    local ref_re="^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*[\"']?DevSecNinja/\\.github/[^@[:space:]\"']+@[0-9a-f]{40}"
+    local tag_re="@[0-9a-f]{40}[\"']?[[:space:]]+#[[:space:]]*v[0-9]+\\.[0-9]+\\.[0-9]+[[:space:]]*\$"
     shopt -s nullglob
     workflows=("${WORKFLOWS_DIR}"/*.yml "${WORKFLOWS_DIR}"/*.yaml)
     shopt -u nullglob
     [ "${#workflows[@]}" -gt 0 ]
-    pins="$(grep -HnE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*DevSecNinja/\.github/[^@[:space:]]+@[0-9a-f]{40}' \
-        "${workflows[@]}" || true)"
+    pins="$(grep -HniE "${ref_re}" "${workflows[@]}" || true)"
     [ -n "${pins}" ]
-    bad="$(grep -vE '@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$' <<<"${pins}" || true)"
+    bad="$(grep -viE "${tag_re}" <<<"${pins}" || true)"
     if [ -n "${bad}" ]; then
         printf 'pins without a # vX.Y.Z tag comment:\n%s\n' "${bad}"
         return 1
