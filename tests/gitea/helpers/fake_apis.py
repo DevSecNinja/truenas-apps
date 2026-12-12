@@ -17,6 +17,14 @@ STATE_PATH = sys.argv[1]
 LOCK = threading.Lock()
 
 
+class Raw:
+    """A literal response body; `declared` can exceed it to simulate truncation."""
+
+    def __init__(self, data, declared=None):
+        self.data = data
+        self.declared = len(data) if declared is None else declared
+
+
 def now(offset_hours=0.0):
     return (datetime.now(timezone.utc) + timedelta(hours=offset_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -36,12 +44,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, body=None, headers=None):
-        raw = b"" if body is None else json.dumps(body).encode()
+        declared = None
+        if isinstance(body, Raw):
+            raw, declared = body.data, body.declared
+        else:
+            raw = b"" if body is None else json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         for key, value in (headers or {}).items():
             self.send_header(key, value)
-        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Content-Length", str(len(raw) if declared is None else declared))
         self.end_headers()
         self.wfile.write(raw)
 
@@ -82,6 +94,9 @@ class Handler(BaseHTTPRequestHandler):
             return 403, {"message": "API rate limit exceeded"}, {"X-RateLimit-Remaining": "0",
                                                                  "X-RateLimit-Reset": "1700000000"}
         if path == "/user":
+            if gh.get("truncate_user"):
+                self.close_connection = True
+                return 200, Raw(b'{"lo', declared=100)
             headers = {}
             if gh.get("expires_in_days") is not None:
                 expiry = datetime.now(timezone.utc) + timedelta(days=gh["expires_in_days"])
@@ -118,6 +133,8 @@ class Handler(BaseHTTPRequestHandler):
             gt["org_exists"] = True
             return 201, {"username": org}
         if path == f"/api/v1/orgs/{org}/repos":
+            if gt.get("listing_garbage"):
+                return 200, Raw(b"<html>proxy error</html>")
             limit = int(query["limit"][0])
             page = int(query["page"][0])
             names = sorted(repos)
@@ -152,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
                 return 404, {"message": "not found"}
             repo = repos[name]
             if sub == "topics" and method == "PUT":
+                if name in gt.get("fail_topics", []):
+                    return 500, {"message": "synthetic topic failure"}
                 repo["topics"] = self.body()["topics"]
                 return 204, None
             if sub == "" and method == "PATCH":

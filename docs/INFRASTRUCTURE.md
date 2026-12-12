@@ -1191,11 +1191,11 @@ candidate; not provisioned.** Follow the gated
 [activation gates](services/gitea.md#activation-gates) are met. No shared
 group or SMB access is needed.
 
-| Path                  | Classification and protection                                                                                                    |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `./backups/db-backup` | AGE-encrypted SQLite dumps with JSON sidecars; 48-hour local retention                                                           |
-| `./config`            | Tracked job script, Squid allowlists and backup config, mounted read-only; never an ownership target                             |
-| `./data`              | SQLite database, repositories, LFS objects, `app.ini` secrets and the bot token; init sets the roots to `3136:3136`, mode `0700` |
+| Path                  | Classification and protection                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `./backups/db-backup` | AGE-encrypted SQLite dumps with JSON sidecars; 48-hour local retention                                              |
+| `./config`            | Tracked job script, Squid allowlists and backup config, mounted read-only; never an ownership target                |
+| `./data`              | SQLite database, repositories, `app.ini` secrets and the bot token; init sets the roots to `3136:3136`, mode `0700` |
 
 `gitea-init` sets ownership and mode `0700` on `./data`, `./data/gitea`,
 `./data/etc` and `./data/mirror-sync` without recursion. Gitea stores the

@@ -11,9 +11,10 @@ setup() {
     fi
     load "${REPO_ROOT}/tests/libs/bats-support/load"
     load "${REPO_ROOT}/tests/libs/bats-assert/load"
+    load "${REPO_ROOT}/tests/libs/bats-file/load"
 
     JOB="${REPO_ROOT}/services/gitea/config/mirror-sync/mirror_sync.py"
-    WORK="$(mktemp -d "${BATS_TMPDIR}/gitea-mirror.XXXXXX")"
+    WORK="$(mktemp -d "${BATS_TMPDIR}/dccd-test.XXXXXX")"
     export PYTHONDONTWRITEBYTECODE=1
     export FAKE_STATE="${WORK}/fake.json"
     mkdir -p "${WORK}/state"
@@ -36,9 +37,12 @@ setup() {
     export STATE_DIR="${WORK}/state"
     export GITEA_MIRROR_INTERVAL="1h"
     export GITEA_WAIT_SECONDS=5
+    # Every other job input is unset so the caller's environment cannot leak in.
     unset GITEA_MIRROR_EXCLUDE GITEA_MIRROR_INCLUDE_FORKS GITEA_MIRROR_INCLUDE_ARCHIVED \
         GITEA_MIRROR_MAX_NEW_PER_RUN GITEA_MIRROR_ALLOW_MASS_PAUSE GATUS_URL GATUS_MIRROR_TOKEN \
-        GITEA_MIRROR_FORCE_CREDENTIAL_UPDATE NO_PROXY no_proxy HTTP_PROXY http_proxy HTTPS_PROXY https_proxy
+        GATUS_ENDPOINT_KEY GITEA_MIRROR_FORCE_CREDENTIAL_UPDATE GITEA_MIRROR_ORG \
+        GITEA_MIRROR_STALE_FACTOR GITEA_MIRROR_STALE_GRACE GITEA_MIGRATE_TIMEOUT MIN_RUNTIME_SECONDS \
+        NO_PROXY no_proxy HTTP_PROXY http_proxy HTTPS_PROXY https_proxy
 }
 
 teardown() {
@@ -93,7 +97,7 @@ run_job() {
     refute_output --partial "synthetic-gitea-token"
 }
 
-@test "creates the organization and private mirrors for every owned repository" {
+@test "mirror_sync: creates the organization and private mirrors for every owned repository" {
     run_job
     assert_success
     assert_output --partial 'msg="mirror sync summary" created=3'
@@ -107,7 +111,7 @@ run_job() {
     assert_output "['github-id-103', 'upstream-archived']"
 }
 
-@test "a second run creates no duplicate mirrors" {
+@test "mirror_sync: a second run creates no duplicate mirrors" {
     run_job
     assert_success
     run_job
@@ -117,7 +121,7 @@ run_job() {
     assert_output "3"
 }
 
-@test "scope settings exclude forks, archived and listed repositories and pause existing mirrors" {
+@test "mirror_sync: scope settings exclude forks, archived and listed repositories and pause existing mirrors" {
     run_job
     assert_success
     export GITEA_MIRROR_INCLUDE_FORKS=false GITEA_MIRROR_INCLUDE_ARCHIVED=false
@@ -134,7 +138,7 @@ run_job() {
     assert_output "['github-id-101', 'mirror-excluded']"
 }
 
-@test "a missing upstream pauses the mirror without deleting it and resumes when it returns" {
+@test "mirror_sync: a missing upstream pauses the mirror without deleting it and resumes when it returns" {
     run_job
     assert_success
     mutate 's["github"]["saved"] = s["github"]["repos"].pop(0)'
@@ -151,7 +155,7 @@ run_job() {
     assert_output "('1h0m0s', ['github-id-101'])"
 }
 
-@test "refuses to pause most mirrors at once" {
+@test "mirror_sync: refuses to pause most mirrors at once" {
     mutate 's["github"]["repos"] += [{"id": 200 + i, "name": f"r{i}", "owner": {"login": "DevSecNinja"}, "clone_url": f"https://github.test/DevSecNinja/r{i}.git"} for i in range(4)]'
     run_job
     assert_success
@@ -167,7 +171,7 @@ run_job() {
     assert_output --partial "paused=5"
 }
 
-@test "an empty upstream listing never pauses existing mirrors" {
+@test "mirror_sync: an empty upstream listing never pauses existing mirrors" {
     run_job
     assert_success
     mutate 's["github"]["repos"] = []'
@@ -176,7 +180,7 @@ run_job() {
     assert_output --partial "refusing to pause 3 of 3 active mirrors"
 }
 
-@test "a rename freezes the old mirror, mirrors the new name, and never adopts a reused name" {
+@test "mirror_sync: a rename freezes the old mirror, mirrors the new name, and never adopts a reused name" {
     run_job
     assert_success
     mutate 'r = s["github"]["repos"][0]; r["name"] = "alpha-renamed"; r["clone_url"] = "https://github.test/DevSecNinja/alpha-renamed.git"'
@@ -193,7 +197,7 @@ run_job() {
     assert_output "0s"
 }
 
-@test "adopts an unmanaged mirror of the same upstream, making it private before refreshing credentials" {
+@test "mirror_sync: adopts an unmanaged mirror of the same upstream, making it private before refreshing credentials" {
     mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "private": False, "mirror_interval": "8h0m0s", "original_url": "https://github.test/DevSecNinja/alpha", "topics": ["keep-me"], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}'
     run_job
     assert_success
@@ -205,7 +209,7 @@ run_job() {
     assert_output "[['private'], ['mirror_password', 'mirror_username']]"
 }
 
-@test "a managed mirror that became public is made private again" {
+@test "mirror_sync: a managed mirror that became public is made private again" {
     run_job
     assert_success
     mutate 's["gitea"]["repos"]["beta"]["private"] = False'
@@ -216,7 +220,7 @@ run_job() {
     assert_output "True"
 }
 
-@test "a credential refresh makes a public mirror private before giving it the new token" {
+@test "mirror_sync: a credential refresh makes a public mirror private before giving it the new token" {
     run_job
     assert_success
     mutate 's["gitea"]["repos"]["beta"]["private"] = False; s["gitea"]["patches"] = []'
@@ -228,10 +232,10 @@ run_job() {
     assert_output "[['private'], ['mirror_password', 'mirror_username']]"
 }
 
-@test "a token change refreshes the credentials of every managed mirror" {
+@test "mirror_sync: a token change refreshes the credentials of every managed mirror" {
     run_job
     assert_success
-    [ -f "${WORK}/state/state.json" ]
+    assert_file_exists "${WORK}/state/state.json"
     refute_output --partial "credentials_updated=3"
     mutate 's["github"]["token"] = "ghp_rotated_synthetic"'
     export GITHUB_MIRROR_TOKEN="ghp_rotated_synthetic"
@@ -245,7 +249,7 @@ run_job() {
     assert_output --partial "credentials_updated=0"
 }
 
-@test "lost or corrupt job state refreshes every managed mirror's credentials" {
+@test "mirror_sync: lost or corrupt job state refreshes every managed mirror's credentials" {
     run_job
     assert_success
     printf 'not json' >"${WORK}/state/state.json"
@@ -260,7 +264,7 @@ run_job() {
     assert_output --partial "credentials_updated=0"
 }
 
-@test "stale active mirrors fail the run; paused mirrors are ignored" {
+@test "mirror_sync: stale active mirrors fail the run; paused mirrors are ignored" {
     run_job
     assert_success
     mutate 's["gitea"]["repos"]["alpha"]["mirror_last_sync_at"] = "2000-01-02T00:00:00Z"; s["gitea"]["repos"]["beta"]["mirror_last_sync_at"] = "2000-01-02T00:00:00Z"; s["gitea"]["repos"]["beta"]["mirror_interval"] = "0s"; s["gitea"]["repos"]["beta"]["topics"].append("upstream-missing")'
@@ -271,7 +275,7 @@ run_job() {
     refute_output --partial 'repo="beta'
 }
 
-@test "creation is capped per run and continues on the next run" {
+@test "mirror_sync: creation is capped per run and continues on the next run" {
     export GITEA_MIRROR_MAX_NEW_PER_RUN=2
     run_job
     assert_success
@@ -281,12 +285,12 @@ run_job() {
     assert_output --partial "created=1 adopted=0 deferred=0"
 }
 
-@test "a failed migration's leftover fails closed and is never deleted automatically" {
+@test "mirror_sync: a failed migration's leftover fails closed and is never deleted automatically" {
     mutate 's["gitea"]["fail_migrate"] = ["beta"]'
     run_job
     assert_failure
     assert_output --partial "beta: POST /api/v1/repos/migrate returned HTTP 422"
-    mutate 's["gitea"]["fail_migrate"] = []'
+    mutate 's["gitea"]["fail_migrate"] = []; s["gitea"]["repos"]["beta"]["created_at"] = "2026-01-01T00:00:00Z"'
     run_job
     assert_failure
     assert_output --partial "beta: an incomplete migration is left behind; inspect it and delete it manually"
@@ -301,7 +305,7 @@ run_job() {
     assert_output "['github-id-102']"
 }
 
-@test "a concurrent run skips while another holds the lock, and state writes leave no temp files" {
+@test "mirror_sync: a concurrent run skips while another holds the lock, and state writes leave no temp files" {
     python3 -c 'import fcntl, sys, time; h = open(sys.argv[1], "a"); fcntl.flock(h, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(30)' \
         "${WORK}/state/.lock" "${WORK}/locked" &
     local holder=$!
@@ -322,7 +326,7 @@ run_job() {
     assert_output ".lock gitea-token state.json "
 }
 
-@test "a leftover that is not empty or still has its mirror row is never deleted" {
+@test "mirror_sync: a leftover that is not empty or still has its mirror row is never deleted" {
     mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "empty": False, "original_url": "https://github.test/DevSecNinja/alpha", "topics": [], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}'
     run_job
     assert_success
@@ -331,7 +335,7 @@ run_job() {
     assert_output "[]"
 }
 
-@test "GitHub authentication failures and rate limits fail with a clear message" {
+@test "mirror_sync: GitHub authentication failures and rate limits fail with a clear message" {
     export GITHUB_MIRROR_TOKEN="ghp_wrong_synthetic"
     run python3 "${JOB}"
     assert_failure
@@ -344,7 +348,7 @@ run_job() {
     assert_output --partial "GitHub rate limit reached (HTTP 403"
 }
 
-@test "rejects a token for another account and unconfigured secrets" {
+@test "mirror_sync: rejects a token for another account and unconfigured secrets" {
     mutate 's["github"]["login"] = "someone-else"'
     run_job
     assert_failure
@@ -361,7 +365,7 @@ run_job() {
     assert_output --partial "Gitea bot token was rejected"
 }
 
-@test "rejects clone URLs outside the GitHub host" {
+@test "mirror_sync: rejects clone URLs outside the GitHub host" {
     mutate 's["github"]["repos"][0]["clone_url"] = "https://evil.test/DevSecNinja/alpha.git"'
     run_job
     assert_failure
@@ -370,14 +374,14 @@ run_job() {
     assert_output "['beta', 'gamma']"
 }
 
-@test "warns before the GitHub token expires" {
+@test "mirror_sync: warns before the GitHub token expires" {
     mutate 's["github"]["expires_in_days"] = 10'
     run_job
     assert_success
     assert_output --regexp 'level=warn msg="GitHub token expiry" days_left=(9|10)'
 }
 
-@test "reports the result to a Gatus external endpoint when configured" {
+@test "mirror_sync: reports the result to a Gatus external endpoint when configured" {
     export GATUS_URL="http://127.0.0.1:${PORT}/gatus" GATUS_MIRROR_TOKEN="synthetic-gatus-token"
     run_job
     assert_success
@@ -388,4 +392,96 @@ run_job() {
     assert_failure
     run query '(s["gatus"][-1]["success"], s["gatus"][-1]["error"])'
     assert_output "('false', '1 error(s), 0 stale mirror(s)')"
+}
+
+@test "mirror_sync: a recent incomplete leftover is treated as a migration that may still be running" {
+    mutate 's["gitea"]["fail_migrate"] = ["beta"]'
+    run_job
+    assert_failure
+    mutate 's["gitea"]["fail_migrate"] = []'
+    run_job
+    assert_success
+    assert_output --partial 'msg="migration may still be running; checking again next run" repo="beta"'
+    assert_output --partial "deferred=1"
+}
+
+@test "mirror_sync: a repository renamed back resumes its frozen mirror" {
+    run_job
+    assert_success
+    mutate 'r = s["github"]["repos"][0]; r["name"] = "alpha-renamed"; r["clone_url"] = "https://github.test/DevSecNinja/alpha-renamed.git"'
+    run_job
+    assert_success
+    mutate 'r = s["github"]["repos"][0]; r["name"] = "alpha"; r["clone_url"] = "https://github.test/DevSecNinja/alpha.git"'
+    run_job
+    assert_success
+    assert_output --partial 'msg="upstream renamed back; resumed the earlier mirror" repo="alpha"'
+    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha-renamed"]["topics"], s["gitea"]["repos"]["alpha-renamed"]["mirror_interval"])'
+    assert_output "(['github-id-101'], '1h0m0s', ['github-renamed-101', 'upstream-renamed'], '0s')"
+    run_job
+    assert_success
+    assert_output --partial "created=0 adopted=0 deferred=0 paused=0 resumed=0 renamed=0"
+}
+
+@test "mirror_sync: a rename onto a name used by another repository leaves the active mirror untouched" {
+    run_job
+    assert_success
+    mutate 's["gitea"]["repos"]["taken"] = {"name": "taken", "mirror": False, "topics": [], "created_at": "2026-01-01T00:00:00Z"}'
+    mutate 'r = s["github"]["repos"][0]; r["name"] = "taken"; r["clone_url"] = "https://github.test/DevSecNinja/taken.git"'
+    run_job
+    assert_failure
+    assert_output --partial "taken: renamed upstream, but a different Gitea repository already uses the new name"
+    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"])'
+    assert_output "(['github-id-101'], '1h0m0s')"
+}
+
+@test "mirror_sync: pausing an excluded mirror also makes it private" {
+    run_job
+    assert_success
+    mutate 's["gitea"]["repos"]["alpha"]["private"] = False'
+    export GITEA_MIRROR_EXCLUDE=alpha
+    run_job
+    assert_success
+    run query '(s["gitea"]["repos"]["alpha"]["private"], s["gitea"]["repos"]["alpha"]["mirror_interval"])'
+    assert_output "(True, '0s')"
+    mutate 's["gitea"]["repos"]["alpha"]["private"] = False'
+    run_job
+    assert_success
+    run query 's["gitea"]["repos"]["alpha"]["private"]'
+    assert_output "True"
+}
+
+@test "mirror_sync: a created mirror counts toward the cap even if its topic write fails" {
+    export GITEA_MIRROR_MAX_NEW_PER_RUN=1
+    mutate 's["gitea"]["fail_topics"] = ["alpha"]'
+    run_job
+    assert_failure
+    assert_output --partial "created=1 adopted=0 deferred=2"
+    mutate 's["gitea"]["fail_topics"] = []'
+    run_job
+    assert_output --partial "adopted=1"
+}
+
+@test "mirror_sync: invalid staleness settings are rejected" {
+    export GITEA_MIRROR_STALE_FACTOR=nan
+    run_job
+    assert_failure
+    assert_output --partial "GITEA_MIRROR_STALE_FACTOR must be a positive number"
+    export GITEA_MIRROR_STALE_FACTOR=3 GITEA_MIRROR_STALE_GRACE=-1h
+    run_job
+    assert_failure
+}
+
+@test "mirror_sync: a malformed Gitea listing fails instead of counting as empty" {
+    mutate 's["gitea"]["listing_garbage"] = True'
+    run_job
+    assert_failure
+    assert_output --partial "Gitea repository listing is not a JSON list"
+}
+
+@test "mirror_sync: a truncated HTTP response is a controlled failure" {
+    mutate 's["github"]["truncate_user"] = True'
+    run_job
+    assert_failure
+    assert_output --partial 'msg="mirror sync failed" error="GET /gh/user failed:'
+    refute_output --partial "Traceback"
 }

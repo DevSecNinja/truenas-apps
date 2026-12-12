@@ -83,7 +83,9 @@ services:
       GITEA__server__HTTP_PORT: "3000"
       GITEA__server__DISABLE_SSH: "true"
       GITEA__server__START_SSH_SERVER: "false"
-      GITEA__server__LFS_START_SERVER: "true"
+      # Git LFS is not mirrored until a monitored LFS completeness check exists:
+      # Gitea 28.4.0 logs LFS download errors without failing the mirror sync.
+      GITEA__server__LFS_START_SERVER: "false"
       GITEA__server__OFFLINE_MODE: "true"
       GITEA__server__LANDING_PAGE: login
       GITEA__database__DB_TYPE: sqlite3
@@ -166,11 +168,11 @@ services:
       - "traefik.http.routers.gitea-rtr.middlewares=chain-auth@file"
       - "traefik.http.routers.gitea-rtr.service=gitea"
       # Git clients cannot complete Forward Auth. Only read operations skip it:
-      # GET/HEAD ref discovery and LFS downloads, and POST fetch negotiation and
-      # LFS batch. Pushes and LFS uploads (PUT) stay behind Forward Auth, and
-      # Gitea requires a personal access token on every request.
-      - "traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) && (((Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/(info/refs|info/lfs/objects/[0-9a-f]{64}(/[^/]+)?)$`))
-        || (Method(`POST`) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/(git-upload-pack|info/lfs/objects/batch)$`)))"
+      # GET/HEAD ref discovery and POST fetch negotiation. Pushes stay behind
+      # Forward Auth, and Gitea accepts only personal access tokens over HTTP.
+      # LFS is not mirrored yet (see README), so no LFS path is exposed.
+      - "traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) && (((Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/info/refs$`))
+        || (Method(`POST`) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/git-upload-pack$`)))"
       - "traefik.http.routers.gitea-git-rtr.priority=100"
       - "traefik.http.routers.gitea-git-rtr.entrypoints=https"
       - "traefik.http.routers.gitea-git-rtr.middlewares=chain-no-auth@file"

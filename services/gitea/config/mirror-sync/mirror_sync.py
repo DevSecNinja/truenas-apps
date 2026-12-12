@@ -14,7 +14,9 @@ names, not request bodies or URLs with credentials.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+import math
 import os
 import re
 import sys
@@ -151,6 +153,8 @@ def load_config() -> Config:
         raise SyncError(f"invalid setting: {exc}") from None
     if interval_seconds <= 0:
         raise SyncError("GITEA_MIRROR_INTERVAL must be positive")
+    if not math.isfinite(stale_factor) or stale_factor <= 0 or not math.isfinite(stale_grace) or stale_grace < 0:
+        raise SyncError("GITEA_MIRROR_STALE_FACTOR must be a positive number and GITEA_MIRROR_STALE_GRACE non-negative")
     owner = env.get("GITHUB_OWNER", "DevSecNinja").strip()
     return Config(
         github_token=require_secret("GITHUB_MIRROR_TOKEN", env.get("GITHUB_MIRROR_TOKEN")),
@@ -215,10 +219,14 @@ class Http:
                 raw, status = resp.read(), resp.status
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
         except urllib.error.HTTPError as exc:
-            raw, status = exc.read(), exc.code
+            try:
+                raw = exc.read()
+            except (http.client.HTTPException, OSError):
+                raw = b""
+            status = exc.code
             resp_headers = {k.lower(): v for k, v in (exc.headers or {}).items()}
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise SyncError(f"{method} {shown} failed: {getattr(exc, 'reason', exc)}") from None
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+            raise SyncError(f"{method} {shown} failed: {getattr(exc, 'reason', exc)!s:.200}") from None
         try:
             parsed = json.loads(raw) if raw else None
         except ValueError:
@@ -379,7 +387,8 @@ class Gitea:
             self.http.request("GET", "/api/v1/user")
         except HttpStatusError as exc:
             if exc.response.status in (401, 403):
-                raise SyncError("Gitea bot token was rejected; rerun gitea-bootstrap") from None
+                raise SyncError("Gitea bot token was rejected; delete data/mirror-sync/gitea-token and redeploy "
+                                "(README: Reissue the bot token)") from None
             raise
 
     def ensure_org(self) -> None:
@@ -396,9 +405,9 @@ class Gitea:
         repos: list[GiteaRepo] = []
         for page in range(1, 1001):
             resp = self.http.request("GET", f"/api/v1/orgs/{quote(self.cfg.org)}/repos?limit=50&page={page}")
-            items = resp.body or []
+            items = resp.body
             if not isinstance(items, list):
-                raise SyncError("Gitea repository listing is not a list")
+                raise SyncError("Gitea repository listing is not a JSON list")
             repos.extend(to_gitea_repo(item) for item in items)
             if len(items) < 50:
                 return repos
@@ -415,7 +424,7 @@ class Gitea:
             "mirror_interval": self.cfg.interval,
             "private": True,
             "wiki": repo.has_wiki,
-            "lfs": True,
+            "lfs": False,
             "description": repo.description,
             "issues": False,
             "pull_requests": False,
@@ -562,9 +571,10 @@ class Reconciler:
 
     def pause(self, repo: GiteaRepo, reason: str) -> None:
         topics = set(repo.topics)
-        if repo.interval == 0 and reason in topics:
-            return
         try:
+            self.ensure_private(repo)
+            if repo.interval == 0 and reason in topics:
+                return
             if repo.interval != 0:
                 self.gitea.patch(repo.name, {"mirror_interval": "0s"})
             topics -= {TOPIC_MISSING, TOPIC_EXCLUDED}
@@ -578,7 +588,19 @@ class Reconciler:
     def reconcile(self, gh: GitHubRepo, existing: GiteaRepo | None, by_name: dict[str, GiteaRepo],
                   login: str) -> None:
         if existing is not None and existing.name.lower() != gh.name.lower():
+            # Check the new name before freezing the current copy, so a
+            # collision leaves the active mirror untouched.
+            target = by_name.get(gh.name.lower())
+            revivable = target is not None and target.mirror and not target.incomplete and \
+                f"{RENAMED_PREFIX}{gh.id}" in target.topics and \
+                normalize_clone_url(target.original_url) == normalize_clone_url(gh.clone_url)
+            if target is not None and not revivable:
+                raise SyncError("renamed upstream, but a different Gitea repository already uses the new name")
             self.retire_renamed(existing, gh)
+            if revivable:
+                # Renamed back: the frozen copy of this same repository resumes.
+                self.revive(target, gh, login)
+                return
             existing = None
         if existing is not None:
             self.update(existing, gh)
@@ -589,10 +611,15 @@ class Reconciler:
             same_upstream = clash.mirror and clash.github_id() is None and not frozen and \
                 normalize_clone_url(clash.original_url) == normalize_clone_url(gh.clone_url)
             if same_upstream and clash.incomplete:
+                age = (datetime.now(timezone.utc) - clash.created).total_seconds() if clash.created else None
+                if age is not None and age < 2 * self.cfg.migrate_timeout:
+                    # Gitea may still be cloning after the client request timed out.
+                    log("warn", "migration may still be running; checking again next run", repo=clash.name)
+                    self.report.deferred.append(gh.name)
+                    return
                 # A failed migration leaves a repository without a mirror row.
-                # It may still hold cloned history (for example after an LFS
-                # failure), so never delete it automatically: fail closed and
-                # leave the inspection and cleanup to the operator (README).
+                # It may still hold cloned history, so never delete it
+                # automatically: fail closed and leave cleanup to the operator.
                 raise SyncError("an incomplete migration is left behind; inspect it and delete it manually "
                                 "(see the Gitea README), then rerun")
             if same_upstream:
@@ -604,12 +631,23 @@ class Reconciler:
             return
         log("info", "creating mirror", repo=gh.name)
         self.gitea.migrate(gh, login)
-        self.gitea.set_topics(gh.name, self.desired_topics([], gh))
+        # Count the mirror as soon as it exists; a failed topic write is
+        # repaired by adoption on the next run.
         self.report.created.append(gh.name)
+        self.gitea.set_topics(gh.name, self.desired_topics([], gh))
+
+    def revive(self, repo: GiteaRepo, gh: GitHubRepo, login: str) -> None:
+        self.ensure_private(repo)
+        self.set_credentials(repo.name, login)
+        self.report.credentials_updated += 1
+        self.gitea.set_topics(repo.name, self.desired_topics(repo.topics, gh))
+        self.gitea.patch(repo.name, {"mirror_interval": self.cfg.interval})
+        self.report.resumed.append(repo.name)
+        log("info", "upstream renamed back; resumed the earlier mirror", repo=repo.name)
 
     @staticmethod
     def desired_topics(current: list[str], gh: GitHubRepo) -> list[str]:
-        topics = {t for t in current if t not in STATUS_TOPICS and not t.startswith(ID_PREFIX)}
+        topics = {t for t in current if t not in STATUS_TOPICS and not t.startswith((ID_PREFIX, RENAMED_PREFIX))}
         topics.add(f"{ID_PREFIX}{gh.id}")
         if gh.archived:
             topics.add(TOPIC_ARCHIVED)

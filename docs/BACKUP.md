@@ -1624,12 +1624,12 @@ PostgreSQL database.
 [synthetic test](services/gitea.md#synthetic-test-evidence-2026-12-12) with a
 throwaway AGE key. It has not run on the TrueNAS host.
 
-| Recovery input                       | Source                                                                                                                            |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| Database dump                        | `services/gitea/backups/db-backup/*.sql.zst.age` (48-hour local retention), or the same path in a snapshot, replica or Azure copy |
-| AGE identity                         | Private key in 1Password ([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)); never stored on the NAS              |
-| Repositories, LFS objects, `app.ini` | ZFS snapshot of `vm-pool/apps/services/gitea` closest to the dump                                                                 |
-| `GITEA_SECRET_KEY`                   | `services/gitea/secret.sops.env`                                                                                                  |
+| Recovery input             | Source                                                                                                                            |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Database dump              | `services/gitea/backups/db-backup/*.sql.zst.age` (48-hour local retention), or the same path in a snapshot, replica or Azure copy |
+| AGE identity               | Private key in 1Password ([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)); never stored on the NAS              |
+| Repositories and `app.ini` | ZFS snapshot of `vm-pool/apps/services/gitea` closest to the dump                                                                 |
+| `GITEA_SECRET_KEY`         | `services/gitea/secret.sops.env`                                                                                                  |
 
 Gitea pull mirrors prune. Upstream force-pushes, branch and tag deletions and
 history rewrites reach the mirror at the next fetch (within 1 hour). Recovering
@@ -1702,7 +1702,7 @@ sensitive: repository remotes hold the GitHub token.
     The subshell changes no database file unless the protective snapshot was
     created and is listed. Continue only after `database installed`.
 
-4. If repositories, LFS objects or `app.ini` are damaged or missing, restore
+4. If repositories or `app.ini` are damaged or missing, restore
     them from the matching snapshot. Then reset ownership, because
     `gitea-init` does not recurse. The block reuses `APP_DIR` from step 3.
 
@@ -2142,7 +2142,7 @@ backs up the named database engine, not arbitrary files on the volume).
 | Dawarich       | `./data/redis`                                                    | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                 |
 | Gatus          | `./data/sidecar-config`                                           | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                     |
 | Gitea          | `./data/etc/app.ini`                                              | **Critical mutable file state** (generated `INTERNAL_TOKEN` and JWT secrets)                                                                 | vm-pool 3-layer; not deployed              | Not in `gitea-db-backup`. `SECRET_KEY` comes from SOPS.                                                                                                                                   |
-| Gitea          | `./data/gitea/git/repositories`, `./data/gitea/git/lfs`           | **Critical mutable file state** (local copy of upstream repositories and LFS objects; remotes hold the GitHub token)                         | vm-pool 3-layer; not deployed              | Not in the dump. Pull mirrors prune, so overwritten history survives only in ZFS snapshots; see [Restore Gitea](#restore-gitea).                                                          |
+| Gitea          | `./data/gitea/git/repositories`                                   | **Critical mutable file state** (local copy of upstream repositories; LFS is not mirrored; remotes hold the GitHub token)                    | vm-pool 3-layer; not deployed              | Not in the dump. Pull mirrors prune, so overwritten history survives only in ZFS snapshots; see [Restore Gitea](#restore-gitea).                                                          |
 | Gitea          | `./data/mirror-sync`                                              | Regeneratable (bot token and token fingerprint)                                                                                              | vm-pool 3-layer; not deployed              | Delete `gitea-token` and `state.json` after any database restore (see [Restore Gitea](#restore-gitea)).                                                                                   |
 | Gitea          | `./data/gitea/tmp`; sessions and queues under `./data/gitea/data` | Regeneratable cache                                                                                                                          | vm-pool 3-layer; not deployed              | Safe to lose while Gitea is stopped.                                                                                                                                                      |
 | Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                               |

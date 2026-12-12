@@ -856,15 +856,14 @@ the routers are inert.
 - **Egress:** Gitea and the `gitea-mirror-sync` job join only internal
     networks. Each reaches GitHub through its own Squid proxy, following the
     [Immich pattern](#immich-network-and-egress-model): `gitea-proxy` allows
-    `github.com` and `github-cloud.githubusercontent.com`, and
+    only `github.com` (Git LFS is not mirrored yet), and
     `gitea-mirror-sync-proxy` allows only `api.github.com`. Private and
     special-use destinations are denied. Init, bootstrap and backup have no
     network.
 - **Git router:** git clients cannot complete Forward Auth, so a priority-100
-    `chain-no-auth@file` router matches only read operations by method and
-    path: `GET`/`HEAD` on `info/refs` and LFS objects, `POST` on
-    `git-upload-pack` and the LFS batch endpoint. Pushes, LFS uploads and
-    `/api` stay behind Forward Auth. `REQUIRE_SIGNIN_VIEW` and
+    `chain-no-auth@file` router matches only `GET`/`HEAD` on `info/refs` and
+    `POST` on `git-upload-pack`. Pushes, every LFS path and `/api` stay behind
+    Forward Auth. `REQUIRE_SIGNIN_VIEW` and
     `ENABLE_BASIC_AUTHENTICATION=false` make Gitea require a personal access
     token on every request; account passwords are not accepted over HTTP.
 - **UI and API:** `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in
