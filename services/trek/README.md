@@ -15,6 +15,12 @@ were inspected. This PR #954 handoff refresh does not adopt a new image or
 authorize merge/deployment; [image, native-auth, and recovery gates](#activation-prerequisites)
 remain open.
 
+**Owner image clearance, 2026-12-12:** @DevSecNinja stated "Image is cleared."
+This records the owner's decision on the image-adoption gate. No scan or
+image review was performed in this session to support it. It does not
+change the separate [TREK backup exception](#temporary-backup-risk-exception-2026-11-22)
+(expires **2026-12-22**) or the native-auth and recovery gates.
+
 ## Why
 
 Keep trip planning and uploaded travel documents on TrueNAS, using native
@@ -180,8 +186,9 @@ persisted key files; environment minimization is not file isolation.
 ### Activation Prerequisites
 
 - Complete the separately reviewed `5.2.2` upgrade (or a later reviewed fixed release)
-    required by the [2026-12-05 decision](#current-release-review-2026-12-05),
-    and clear remaining app/parser and init [image gates](#image-evidence); keep the
+    required by the [2026-12-05 decision](#current-release-review-2026-12-05). The owner's
+    2026-12-12 statement "Image is cleared." (see the status above) records the
+    [image gate](#image-evidence) decision; it does not complete or waive this upgrade. Keep the
     [TREK backup exception](#temporary-backup-risk-exception-2026-11-22) within scope and unexpired
     (**2026-12-22**, no automatic renewal). Pocket's **2026-12-21** exception covers Pocket ID only.
 - Complete client preparation below, then verify issued credentials through SOPS. Do not rotate existing keys.
