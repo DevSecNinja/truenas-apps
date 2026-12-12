@@ -81,6 +81,23 @@
       allowedVersions: "/^4\\./",
     },
     {
+      // Gitea is the v5 pilot (#80, #1007): its sidecar uses the AGE-encrypted
+      // configuration proven by scripts/gha-backup-restore-test-v5.sh. Every
+      // other stack stays on the v4 line until it migrates deliberately.
+      description: "Allow the db-backup v5 line for the Gitea pilot only",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/nfrastack/db-backup"],
+      matchFileNames: ["services/gitea/compose.yaml"],
+      allowedVersions: "/^5\\./",
+    },
+    {
+      description: "Require exact-artifact review for every Gitea image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/gitea/compose.yaml"],
+      automerge: false,
+      groupName: null,
+    },
+    {
       // Upstream moved to docker.io/nfrastack/db-backup and removed every
       // versioned tag from this name (only `latest` is left), so Renovate
       // can't resolve a digest and the dashboard reports a lookup failure,

@@ -15,7 +15,7 @@ teardown() {
   prep_common_teardown
 }
 
-@test "load_app_config: loads exactly the 19 approved simple-model accounts" {
+@test "load_app_config: loads exactly the 20 approved simple-model accounts" {
   local row app account_id admin_group_member
   local -a cases=(
     "adguard|3101|false"
@@ -26,6 +26,7 @@ teardown() {
     "dozzle|3109|false"
     "drawio|3119|false"
     "gatus|3103|false"
+    "gitea|3136|false"
     "homepage|3102|false"
     "karakeep|3130|false"
     "memos|3129|false"

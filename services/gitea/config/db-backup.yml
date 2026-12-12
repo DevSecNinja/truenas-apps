@@ -1,0 +1,38 @@
+---
+# nfrastack/db-backup v5 configuration for the Gitea SQLite database. Same
+# shape as the CI-proven SQLite scenario in scripts/gha-backup-restore-test-v5.sh:
+# one job, AGE encryption to the shared public recipient, SHA1, zstd and
+# 48-hour retention. The container runs it once per deployment (MODE=MANUAL).
+log:
+  type: console
+  colour: false
+defaults:
+  checksum: sha1
+  compression:
+    type: zstd
+  storage:
+    backend: filesystem
+    path: /backup
+  retention:
+    within: 2880m
+profiles:
+  connections:
+    gitea:
+      type: sqlite
+      host: /gitea-data/data/gitea.db
+  databases:
+    gitea:
+      connection: gitea
+      options:
+        single_transaction: true
+  encryption:
+    age:
+      type: age
+      recipients:
+        - env://DB_BACKUP_AGE_RECIPIENT
+jobs:
+  - name: db01
+    database: gitea
+    encryption: age
+    schedule:
+      interval: 1440

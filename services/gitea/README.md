@@ -1,0 +1,546 @@
+# Gitea
+
+Gitea keeps private, read-only pull mirrors of the GitHub repositories owned by
+`DevSecNinja` on TrueNAS. A one-shot discovery job adds new repositories,
+pauses mirrors whose upstream disappears, and reports stale mirrors; Gitea's
+own scheduler fetches each mirror every hour.
+
+## Status
+
+Implemented under [issue #1007](https://github.com/DevSecNinja/truenas-apps/issues/1007).
+**Blocked candidate; not deployed and not approved for activation.**
+
+<!-- dprint-ignore -->
+!!! danger "Do not deploy yet"
+    The stack is blocked until every [activation gate](#activation-gates) is
+    met: the shared AGE backup recipient
+    ([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)), owner
+    sign-off on the [Gitea image review](#adoption-review-2026-12-12) or a
+    re-scanned newer release, the SOPS secrets, and a separate reviewed
+    activation PR. The [rollout steps](#rollout-after-activation) are recorded
+    for later use only. Nothing here has run on the TrueNAS host.
+
+## Why
+
+- Keep a local copy of every owned repository, including private repositories,
+    forks and archived repositories, if GitHub access is lost.
+- Discover new repositories automatically instead of maintaining a list.
+- Keep the copy private: Forward Auth, Gitea sign-in, and per-service egress
+    allowlists, with no SSH and no published host ports.
+
+A live mirror is not a historical backup. Upstream force-pushes and deletions
+reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
+
+## Compose Files
+
+- [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/compose.yaml)
+- [config/mirror-sync/mirror_sync.py](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/mirror-sync/mirror_sync.py)
+- [config/squid/gitea.conf](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/squid/gitea.conf)
+- [config/squid/mirror-sync.conf](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/squid/mirror-sync.conf)
+- [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
+- [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
+
+Tests: `tests/gitea/mirror-sync.bats` (17 cases against fake GitHub, Gitea and
+Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
+`tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
+test workflow and the Lefthook bats hook.
+
+## Access
+
+All routes are inert until the activation PR attaches Traefik to
+`gitea-frontend`.
+
+| Route                                                                     | Router                         | Authentication                                                                | Purpose                   |
+| ------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------- | ------------------------- |
+| `https://git.${DOMAINNAME}`                                               | `gitea-rtr`                    | `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in                  | Web UI and API            |
+| `/<owner>/<repo>[.git]/info/refs`, `git-upload-pack`, `info/lfs/objects/` | `gitea-git-rtr` (priority 100) | `chain-no-auth@file`; Gitea requires a personal access token on every request | Read-only clone and fetch |
+| `/api/healthz` on the `monitoring` entrypoint                             | `gitea-monitor`                | `chain-no-auth@file`, internal monitoring entrypoint only                     | Gatus health check        |
+
+Git clients cannot complete a Forward Auth browser login, so the git router
+skips it for the smart-HTTP read paths only. It does not match
+`git-receive-pack` or `/api`; those stay behind Forward Auth.
+`REQUIRE_SIGNIN_VIEW` makes Gitea reject anonymous requests, so clone with a
+Gitea personal access token as the HTTP password. SSH is disabled.
+
+Homepage lists Gitea under **Productivity**.
+
+## Architecture
+
+### Services
+
+All images except the DHI Python image are digest-pinned in Compose.
+`dhi.io/python` is tag-only; Renovate pins its digest under the
+[DHI rule](../ARCHITECTURE.md#image-selection-docker-hardened-images).
+
+| Container                 | Image                                   | Role                                                                                                 |
+| ------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `gitea`                   | `docker.io/gitea/gitea:28.4.0-rootless` | Web UI, API, pull mirrors, SQLite (WAL) database                                                     |
+| `gitea-bootstrap`         | Same Gitea image                        | One-shot CLI, no network: creates the local `mirror-bot` account and its scoped API token if missing |
+| `gitea-db-backup`         | `docker.io/nfrastack/db-backup:5.1.0`   | One-shot AGE-encrypted SQLite dump, no network; db-backup v5 pilot                                   |
+| `gitea-init`              | `docker.io/library/busybox:1.38.0`      | Validates required secrets, prepares `./data` roots; never touches `./config`                        |
+| `gitea-mirror-sync`       | `dhi.io/python:3.14-debian13`           | One-shot discovery and reconcile job                                                                 |
+| `gitea-mirror-sync-proxy` | `docker.io/ubuntu/squid:7.2-26.04_edge` | Egress allowlist for the job                                                                         |
+| `gitea-proxy`             | `docker.io/ubuntu/squid:7.2-26.04_edge` | Egress allowlist for Gitea                                                                           |
+
+```mermaid
+flowchart TD
+    Init["gitea-init completes"] --> Gitea["gitea healthy"]
+    Proxy["gitea-proxy healthy"] --> Gitea
+    Gitea --> Bootstrap["gitea-bootstrap completes"]
+    Bootstrap --> Sync["gitea-mirror-sync runs once"]
+    SyncProxy["gitea-mirror-sync-proxy healthy"] --> Sync
+    Gitea --> Backup["gitea-db-backup runs once"]
+```
+
+Gitea applies the `GITEA__*` environment to `./data/etc/app.ini` on every
+start; the secrets it generated on first start persist in that file. Disabled
+features: Actions, packages, SSH, self-registration, OIDC auto-registration,
+OpenID, mail notifications, the repository indexer, metrics and Swagger.
+`FORCE_PRIVATE` makes every repository private.
+
+### Networks and Egress
+
+Gitea and the job sit only on internal networks. Each reaches the internet
+through its own Squid proxy, which permits HTTPS `CONNECT` on port 443 to a
+fixed allowlist and denies private and special-use destinations. This follows
+the [Immich egress pattern](../ARCHITECTURE.md#immich-network-and-egress-model).
+
+| Network                      | Internal | Members                           | Purpose                                                  |
+| ---------------------------- | -------- | --------------------------------- | -------------------------------------------------------- |
+| `gitea-backend`              | Yes      | `gitea`, `gitea-mirror-sync`      | Job to Gitea API                                         |
+| `gitea-egress`               | No       | `gitea-proxy`                     | Outbound to the Gitea allowlist                          |
+| `gitea-frontend`             | Yes      | `gitea`; Traefik after activation | HTTPS routing and Pocket ID OIDC through a Traefik alias |
+| `gitea-mirror-sync-egress`   | No       | `gitea-mirror-sync-proxy`         | Outbound to the job allowlist                            |
+| `gitea-mirror-sync-outbound` | Yes      | Job and `gitea-mirror-sync-proxy` | Job proxy traffic                                        |
+| `gitea-outbound`             | Yes      | `gitea`, `gitea-proxy`            | Gitea proxy traffic                                      |
+
+`gitea-init`, `gitea-bootstrap` and `gitea-db-backup` use `network_mode: none`.
+
+| Proxy                     | Allowlist                                          | Used for                                                                                 |
+| ------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `gitea-mirror-sync-proxy` | `api.github.com`                                   | Token identity check and owned-repository listing                                        |
+| `gitea-proxy`             | `github.com`, `github-cloud.githubusercontent.com` | Git smart-HTTP fetches and the LFS batch API; LFS object downloads (host **unverified**) |
+
+No LFS repository was tested. If an LFS mirror fails, identify the download
+host from Gitea's error before widening the allowlist through review; proxy
+access logging is disabled.
+
+```mermaid
+flowchart LR
+    User --> Traefik
+    Traefik -->|gitea-frontend| Gitea
+    Gitea -->|gitea-outbound| GP["gitea-proxy"]
+    GP --> GH["github.com"]
+    Sync["gitea-mirror-sync"] -->|gitea-backend| Gitea
+    Sync -->|gitea-mirror-sync-outbound| SP["gitea-mirror-sync-proxy"]
+    SP --> API["api.github.com"]
+    Gitea -.->|OIDC after activation| PID["Pocket ID via Traefik"]
+```
+
+### Authentication Model
+
+- **Outer layer:** `chain-auth@file` (Traefik Forward Auth) on the UI and API
+    router.
+- **Gitea sign-in:** Pocket ID OIDC, restricted to one Pocket ID group, plus a
+    local break-glass administrator. OIDC auto-registration is off and
+    `ACCOUNT_LINKING=login`: the first OIDC sign-in links to an existing local
+    account after entering its local credentials. Self-registration is off.
+- **Git clients:** personal access tokens over the git router only.
+- **`mirror-bot`:** local, non-admin account with a random password that is
+    never stored. Its API token has `write:repository`, `write:organization`
+    and `read:user` scopes and lives in `./data/mirror-sync/gitea-token`.
+
+Pocket ID is reached at `id.${DOMAINNAME}` without the proxy (`NO_PROXY`). The
+activation PR adds a Traefik network alias for that name on `gitea-frontend`,
+the same pattern as [PR #1145](https://github.com/DevSecNinja/truenas-apps/pull/1145)
+for Immich.
+
+## Mirror Discovery Job
+
+`gitea-mirror-sync` runs `config/mirror-sync/mirror_sync.py` (Python standard
+library only). It manages the set of mirrors; Gitea's `update_mirrors` cron
+checks every 10 minutes and fetches each mirror every hour. Output is logfmt
+and never contains tokens.
+
+### Scope
+
+- `GET /user/repos?affiliation=owner&visibility=all`, paginated, for
+    `GITHUB_OWNER=DevSecNinja`.
+- Includes private repositories, forks and archived repositories.
+- Excludes organization repositories. Fine-grained tokens cannot span
+    organizations.
+- Optional `GITEA_MIRROR_EXCLUDE`: comma-separated repository names, set in
+    `secret.sops.env`.
+- Target: Gitea organization `DevSecNinja`, created private if missing.
+
+New mirrors are private pull mirrors with a 1-hour interval, the wiki when
+GitHub reports one, and LFS enabled. Issues, pull requests, releases, labels
+and milestones are not migrated. Gitea stores the GitHub login and token with
+each mirror remote, so `./data` and every backup of it contain the token.
+
+### Schedule
+
+The job runs once per full `dccd.sh` deployment of the app. The documented
+TrueNAS cron forces a deployment every 15 minutes; confirm the real host cron.
+The job is idempotent and self-contained.
+
+Compose scheduled jobs are not used. Per
+[issue #1227](https://github.com/DevSecNinja/truenas-apps/issues/1227), they
+need Compose 5.8+ and Engine 29.10+ with the experimental jobs extension and a
+daemon restart, TrueNAS support is unverified, dccd skips jobs-only projects,
+and scheduled runs neither start dependencies nor fail a deployment. The job
+can move to a `jobs:` entry if #1227 is approved.
+
+### Lifecycle Handling
+
+Mirrors are matched by the immutable GitHub repository ID, stored as the Gitea
+topic `github-id-<id>`, so reruns never create duplicates.
+
+| Upstream change                         | Topics                                                    | Mirror action                                                                               |
+| --------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| New owned repository                    | `github-id-<id>`                                          | Created; at most 10 per run, the rest deferred to the next run                              |
+| Archived                                | `upstream-archived`                                       | Informational; keeps syncing                                                                |
+| Deleted, access revoked, or transferred | `upstream-missing`                                        | Paused (interval `0`), never deleted; resumes and loses the topic if it reappears           |
+| Listed in `GITEA_MIRROR_EXCLUDE`        | `mirror-excluded`                                         | Paused; resumes when removed from the list                                                  |
+| Renamed                                 | `upstream-renamed`, `github-renamed-<id>` on the old copy | Old mirror frozen; a new mirror is created under the new name                               |
+| Old name reused by another repository   | None                                                      | Not adopted onto the frozen copy; the job fails with a name collision for manual resolution |
+| Earlier migration failed                | `github-id-<id>` added                                    | The empty mirror (same original URL, no ID topic) is adopted; Gitea's next sync fills it    |
+
+The old copy of a renamed repository is frozen because its remote still points
+at the old URL, which GitHub redirects only until that name is reused.
+
+### Safety Guards
+
+- The token's GitHub login must equal `GITHUB_OWNER`.
+- Clone URLs must be `https://github.com/DevSecNinja/<name>` with a plain
+    repository name.
+- **Mass pause:** the job refuses to pause more than 3 mirrors when that is
+    more than half of the active ones, or any mirror when the listing is
+    empty. Set `GITEA_MIRROR_ALLOW_MASS_PAUSE=1` for one run to override.
+- **New mirror cap:** `GITEA_MIRROR_MAX_NEW_PER_RUN=10`.
+- **Token rotation:** the job stores a SHA-256 fingerprint in
+    `./data/mirror-sync/state.json`. When it changes, the job updates the
+    credentials of every managed mirror.
+
+### Failure and Staleness Signals
+
+The job exits non-zero on GitHub `401`, GitHub rate limiting, migration
+errors, credential update failures, name collisions, duplicate ID topics, and
+stale mirrors. It logs a warning when GitHub reports that the token expires
+within 30 days.
+
+A mirror is stale when its `mirror_last_sync_at` is older than 3× the interval
+plus 1 hour (4 hours by default; `GITEA_MIRROR_STALE_FACTOR` and
+`GITEA_MIRROR_STALE_GRACE`). In Gitea 28.4.0, `mirror_updated` advances even
+after a failed fetch; `mirror_last_sync_at` advances only on success.
+
+| When the job fails                        | Where it shows                                            |
+| ----------------------------------------- | --------------------------------------------------------- |
+| Before its first health check (about 2 s) | `docker compose up --wait` fails, so the deployment fails |
+| After its first health check              | Container logs only; Gatus once the heartbeat is wired    |
+
+`MIN_RUNTIME_SECONDS=6` keeps a fast success running past the first health
+check so `up --wait` accepts it. A successful deployment does not prove the
+job succeeded; check `docker logs gitea-mirror-sync` until the Gatus external
+endpoint (`Webhooks_gitea-mirror-sync`) is wired during activation. The
+`dccd.sh -B` backup check does not cover this job.
+
+### Manual Operations
+
+<!-- dprint-ignore -->
+!!! warning "Gated"
+    These commands apply only after activation. They follow the repository's
+    one-off `compose run` pattern but have not run on the TrueNAS host.
+
+Run from the service directory on `svlnas`:
+
+```sh
+cd /mnt/vm-pool/apps/services/gitea
+```
+
+| Task                             | Command or action                                                                                  |
+| -------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Run the job now                  | `sudo docker compose --project-name ix-gitea -f compose.yaml run --rm --no-deps gitea-mirror-sync` |
+| Force a credential refresh       | Same command with `-e GITEA_MIRROR_FORCE_CREDENTIAL_UPDATE=1` before the service name              |
+| Allow a reviewed mass pause once | Same command with `-e GITEA_MIRROR_ALLOW_MASS_PAUSE=1` before the service name                     |
+| Reissue the bot token            | `sudo rm data/mirror-sync/gitea-token`, then `dccd-app gitea`                                      |
+| Sync one mirror now              | Repository **Settings > Synchronize Now**, or `POST /api/v1/repos/DevSecNinja/<repo>/mirror-sync`  |
+| Delete a retired mirror          | Manual only, in repository **Settings**; the job never deletes                                     |
+
+Reissuing the bot token does not revoke the previous one; revoke it in Gitea
+once the new token works. Before deleting a paused `upstream-missing` mirror,
+confirm no other copy is needed: it may be the only remaining one.
+
+## GitHub Token Setup
+
+Create a fine-grained personal access token in GitHub under **Settings >
+Developer settings > Personal access tokens > Fine-grained tokens**:
+
+| Setting           | Value                                                       |
+| ----------------- | ----------------------------------------------------------- |
+| Resource owner    | `DevSecNinja`                                               |
+| Expiration        | Up to 366 days; record the date for rotation                |
+| Repository access | **All repositories**, so new repositories are included      |
+| Permissions       | Repository **Contents: Read-only**, **Metadata: Read-only** |
+
+Store it as `GITHUB_MIRROR_TOKEN`. After rotation, the next job run updates
+every managed mirror's credentials automatically.
+
+## Secrets
+
+`secret.sops.env` is decrypted to the ignored `.env` by dccd. The committed
+template contains sentinels; `gitea-init` refuses to start while any required
+value is empty, `GENERATE` or `CHANGE_ME`.
+
+| Variable               | Source                                          | Purpose                                          |
+| ---------------------- | ----------------------------------------------- | ------------------------------------------------ |
+| `DOMAINNAME`           | Owner, `CHANGE_ME` sentinel                     | `git.${DOMAINNAME}` and the Pocket ID host       |
+| `GITEA_MIRROR_EXCLUDE` | Optional                                        | Comma-separated repository names to pause        |
+| `GITEA_SECRET_KEY`     | Generated, 32 random bytes, `GENERATE` sentinel | Gitea `SECRET_KEY` for encrypting stored secrets |
+| `GITHUB_MIRROR_TOKEN`  | Owner, `CHANGE_ME` sentinel                     | Fine-grained GitHub token                        |
+
+Fill them with the SOPS workflow:
+
+```sh
+bash scripts/generate-sops-secrets.sh services/gitea/secret.sops.env GITEA_SECRET_KEY=32
+mise exec -- sops edit services/gitea/secret.sops.env
+```
+
+Gitea generates `INTERNAL_TOKEN` and the JWT secrets into `./data/etc/app.ini`
+on first start. Keep `GITEA_SECRET_KEY` and `app.ini` with every recovery
+point.
+
+Pulling `dhi.io/python` requires Docker Hub authentication. `dccd.sh` logs in
+to `dhi.io` automatically when DHI credentials are present on the host, as for
+the existing DHI images. Never commit registry credentials.
+
+## Mirroring Limits
+
+Gitea 28.4.0 forces issues, pull requests, labels, milestones, comments and
+releases off for mirrors (verified in the code). A mirror does **not**
+capture:
+
+- Issues, pull requests and reviews, or discussions
+- Release notes and assets (releases appear only as tags)
+- Actions artifacts and settings, or other GitHub metadata
+
+That scope remains with [issue #855](https://github.com/DevSecNinja/truenas-apps/issues/855).
+[Issue #226](https://github.com/DevSecNinja/truenas-apps/issues/226) is
+superseded by this design and was closed by the owner.
+
+Pull mirrors prune. Upstream force-pushes, branch and tag deletions and history
+rewrites reach the mirror at the next fetch (within 1 hour). Recovering
+overwritten history depends on ZFS snapshot retention, not on Gitea.
+
+## Persistent State
+
+Everything lives in the app dataset `vm-pool/apps/services/gitea` and has
+vm-pool 3-layer coverage. Treat `./data` and all backups as containing the
+GitHub token.
+
+| Path                                                              | Classification              | Recovery                                                                         |
+| ----------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------- |
+| `./backups/db-backup`                                             | AGE-encrypted SQLite dumps  | 48-hour local retention; also in ZFS snapshots, replica and Azure                |
+| `./data/etc/app.ini`                                              | Critical mutable file state | Holds generated `INTERNAL_TOKEN` and JWT secrets; restore from a ZFS snapshot    |
+| `./data/gitea/data/gitea.db`                                      | Database                    | `gitea-db-backup` dump plus ZFS snapshots                                        |
+| `./data/gitea/git/lfs`                                            | Critical mutable file state | Local copy of upstream LFS objects; history only through ZFS snapshots           |
+| `./data/gitea/git/repositories`                                   | Critical mutable file state | Local copy of upstream; history only through ZFS snapshots                       |
+| `./data/gitea/tmp`; sessions and queues under `./data/gitea/data` | Regeneratable               | Safe to lose while stopped                                                       |
+| `./data/mirror-sync`                                              | Regenerable token and state | Delete `gitea-token` and redeploy to reissue; `state.json` holds the fingerprint |
+
+## Database Backup
+
+| Property   | Configuration                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Image      | `docker.io/nfrastack/db-backup:5.1.0`, digest-pinned; Renovate allows 5.x only for this file                               |
+| Config     | `config/db-backup.yml`: job `db01`, SQLite source mounted read-only, zstd, SHA1, `within: 2880m` retention                 |
+| Encryption | AGE to `DB_BACKUP_AGE_RECIPIENT` from `services/shared/env/db-backup.env` (added by #1083); refuses to run without it      |
+| Identity   | Image-local `giteabackup` (`3136:3136`), created by `CONTAINER_INIT_PRE_COMMAND`                                           |
+| Isolation  | `network_mode: none`; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID`, `KILL` added; writable root for the init |
+| Execution  | `MODE=MANUAL`, one dump per deployment after Gitea is healthy                                                              |
+| Check      | `dccd.backup-jobs=01`: the fail-closed v5 checks in `dccd.sh -B` (one `db01` completion, AGE header and recipients)        |
+
+Gitea is the db-backup v5 pilot, replacing the on-hold Gatus pilot
+([#80](https://github.com/DevSecNinja/truenas-apps/issues/80)). See
+[Gitea v5 Pilot](../BACKUP.md#gitea-v5-pilot) and
+[Restore Gitea](../BACKUP.md#restore-gitea) for the recovery procedure.
+
+## Adoption Review 2026-12-12
+
+Trivy 0.76.0, database updated 2026-12-12 13:08 UTC, `linux/amd64`. Counts are
+raw HIGH/CRITICAL entries, not deduplicated findings.
+
+| Image                                   | Exact artifact                                                                                                                                                                 | Scan                                            | Maintenance flag                  | Decision                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------- |
+| `docker.io/gitea/gitea:28.4.0-rootless` | Index `sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a` (amd64 manifest `0a28ed70…`, arm64 `49d23f30…`, also riscv64); Alpine 3.24.4, built 2026-11-15 | 19 HIGH, 0 CRITICAL; fixable entries below      | **partial**, medium confidence    | **Blocked** pending owner sign-off or a re-scanned 28.5.0+                 |
+| `dhi.io/python:3.14-debian13`           | amd64 manifest `sha256:380cda12…`, arm64 `a11c48db…`; Python 3.14.11, OpenSSL 3.5.10, Debian 13.8, built 2026-12-12; tag-only pin                                              | 16 HIGH, none fixable                           | **well maintained** (DHI), medium | Does not block                                                             |
+| `docker.io/nfrastack/db-backup:5.1.0`   | `sha256:ba22f39d350e84a0f68cb7395b4ac813c0d1c1fbbb92dd5937050e45b84d7942`; Alpine 3.24.4                                                                                       | 9 HIGH fixable: BusyBox httpd, OpenSSL QUIC DoS | Not recorded                      | Not applicable (no network, no httpd); 5.1.2 scans clean, bump recommended |
+| `docker.io/library/busybox:1.38.0`      | Same pin as the Pocket ID init                                                                                                                                                 | Reused review                                   | Reused                            | Reused                                                                     |
+| `docker.io/ubuntu/squid:7.2-26.04_edge` | Same pin as the Immich proxies                                                                                                                                                 | Reused review                                   | Reused                            | Reused                                                                     |
+
+Gitea image findings and applicability:
+
+| Package and finding                                                       | Why it does not apply here                                                                                         |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| BusyBox, `busybox-binsh`, `ssl_client`: CVE-2026-140044                   | BusyBox httpd OpenRC service; no httpd or OpenRC runs                                                              |
+| `libcrypto3`, `libssl3`: CVE-2026-107494, CVE-2026-124709                 | OpenSSL QUIC DoS; git and curl egress uses a Squid `CONNECT` tunnel over TCP, no QUIC                              |
+| `libxml2`: CVE-2026-11979, -86138, -86139, -86140, -86142, -86143, -86144 | Pulled in by gettext for `envsubst` on trusted template input; `xmlcatalog` is not used                            |
+| `sqlite-libs`: CVE-2026-119373, -119374, -119379                          | FTS5 and session extension, pulled in by gnupg `keyboxd`; Gitea embeds its own SQLite and no signing is configured |
+| Go `klauspost/compress`: CVE-2026-116591                                  | zstd decoder panic DoS, fixed in 1.20.2; Gitea decodes zstd only in features not exposed here, packages disabled   |
+| Go `blakesmith/ar`: GHSA-8r27-mm5g-38ww (no fix)                          | Package registry only; packages are disabled                                                                       |
+
+Upstream Gitea uses Renovate (OSV vulnerability alerts, 5-day minimum release
+age), releases about every two weeks, and supports only the latest major in
+`SECURITY.md`. Stable tags are not rebuilt between releases, so Alpine fixes
+arrive with the next release (28.4.0 added `apk upgrade` at build time).
+
+**Decision:** the analysis finds no fixable finding applicable to this
+configuration. Under the
+[adoption gate](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership),
+the owner must sign off on that analysis or wait for 28.5.0+ and re-scan.
+Until then the service stays blocked.
+
+The DHI Python findings (expat, ncurses, SQLite FTS5/session, util-linux mount
+helpers through `libuuid`) have no fix; the job uses only `json`, `urllib` and
+`hashlib`. db-backup 5.1.0 is the version proven by
+`scripts/gha-backup-restore-test-v5.sh`
+([#1054](https://github.com/DevSecNinja/truenas-apps/issues/1054),
+[#1080](https://github.com/DevSecNinja/truenas-apps/issues/1080)); 5.1.2
+(2026-12-07) scans with 0 HIGH/CRITICAL. Accept Renovate's bump after
+re-running the v5 CI restore test.
+
+## Synthetic Test Evidence 2026-12-12
+
+Local rootless Podman 5.8.6 with Docker Compose v5.5.1, amd64. A test-only
+override added a synthetic upstream Gitea acting as the GitHub git host, a fake
+GitHub REST API, and local-network migration allowances for that upstream only.
+This is not host or deployment evidence.
+
+| Area             | Result                                                                                                                                                          |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hardened runtime | Gitea ran as `3136:3136`, read-only root, all capabilities dropped; data directories `3136:3136` mode `0700`; `up --wait` passed                                |
+| Bootstrap        | `mirror-bot` and scoped token created; rerun was a no-op                                                                                                        |
+| Initial import   | Public and private repositories mirrored as private pull mirrors with ID topics; refs matched upstream                                                          |
+| Incremental sync | New commit, branch and tag propagated                                                                                                                           |
+| Discovery        | New archived repository added with `upstream-archived`; rerun created none                                                                                      |
+| Missing upstream | Mirror paused and kept; resumed when the repository reappeared                                                                                                  |
+| Token rotation   | Job updated credentials on 3 mirrors; later commits synced                                                                                                      |
+| Staleness        | Failing mirror reported stale and the job exited `1`; restoring credentials recovered it                                                                        |
+| Backup           | One `db01` start and completion; one `.sql.zst.age` plus JSON sidecar, both `3136:3136` mode `0600`; refused without a recipient                                |
+| Restore          | Decrypted dump loaded into SQLite (`integrity_check` ok); restored Gitea showed repositories, topics and a sentinel; `git fsck` clean; post-restore sync worked |
+| Egress           | Direct egress failed; `github.com` allowed, other hosts denied; a real public GitHub mirror worked through the proxy; job proxy allowed only `api.github.com`   |
+
+Not covered: Git LFS download host, wiki sync, Traefik routing, Forward Auth
+and OIDC, TrueNAS provisioning, `dccd.sh -B` against this sidecar, and arm64.
+
+## Activation Gates
+
+All gates must be met before any rollout:
+
+1. **Backup recipient ([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)):**
+    the owner generates the AGE key (private key in 1Password), and a small PR
+    adds the public recipient as `DB_BACKUP_AGE_RECIPIENT` in
+    `services/shared/env/db-backup.env`.
+2. **Image sign-off:** the owner signs off on the
+    [Gitea image analysis](#adoption-review-2026-12-12), or a re-scanned
+    28.5.0+ clears it.
+3. **Secrets:** `GITEA_SECRET_KEY` generated; `DOMAINNAME` and
+    `GITHUB_MIRROR_TOKEN` filled (see [Secrets](#secrets)).
+4. **Reviewed activation PR:**
+    - Attach `gitea-frontend` to `services/traefik/compose.yaml` (service
+        network and external declaration).
+    - Add a Traefik network alias for `id.${DOMAINNAME}` on `gitea-frontend`;
+        merge after [PR #1145](https://github.com/DevSecNinja/truenas-apps/pull/1145).
+    - Add the DNS record `git.${DOMAINNAME}` to `${IP_SVLNAS}` in
+        `services/adguard/config/unbound/conf.d/a-records.conf`.
+    - Add a Gatus external endpoint for the job heartbeat and wire
+        `GATUS_URL` and `GATUS_MIRROR_TOKEN`; the job then also needs a route
+        to Gatus.
+    - Update `tests/gitea/compose-policy.bats`, which asserts that shared
+        Traefik is not attached to the candidate.
+5. **Pocket ID client:** create an OIDC client for Gitea in Pocket ID,
+    restricted to one group, with callback URL
+    `https://git.${DOMAINNAME}/user/oauth2/pocket-id/callback` (the path
+    follows the source name used in rollout step 6). Register it once in
+    Gitea during first-run setup.
+
+UID `3136` was verified free on `main` and open PRs on 2026-12-12 (`3134` is
+claimed by [PR #1142](https://github.com/DevSecNinja/truenas-apps/pull/1142)
+and [PR #954](https://github.com/DevSecNinja/truenas-apps/pull/954), `3135` by
+the in-progress Copilot host app). Recheck before provisioning.
+
+## Rollout After Activation
+
+<!-- dprint-ignore -->
+!!! danger "Not yet authorized"
+    Do not run these steps until every [activation gate](#activation-gates)
+    is met and the activation PR is merged.
+
+On `svlnas`, with aliases sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`.
+Once the activation PR is merged, Traefik requires the external
+`gitea-frontend` network, which only the Custom App creates. Coordinate
+scheduled dccd runs from step 1 until step 3 is done, as for the
+[Pocket ID handoff](pocket-id.md#controlled-post-merge-operator-handoff).
+
+1. Pull and decrypt with the app-scoped alias. The missing Custom App causes
+    an expected deployment skip on this pass.
+
+    ```sh
+    dccd-app gitea
+    ```
+
+2. Provision the registry account, group and child dataset:
+
+    ```sh
+    cd /mnt/vm-pool/apps
+    sudo bash scripts/truenas-prep-app.sh gitea
+    ```
+
+3. Create a **TrueNAS Custom App named `gitea`**:
+
+    ```yaml
+    include:
+        - /mnt/vm-pool/apps/services/gitea/compose.yaml
+    services: {}
+    ```
+
+4. Run the full deployment and backup check:
+
+    ```sh
+    dccd-all
+    ```
+
+    Confirm init and bootstrap exit `0`, Gitea is healthy, the job logs a
+    summary without errors, and the backup produced one `.age` artifact.
+
+5. Create the local break-glass administrator interactively. Gitea prints the
+    generated password once; replace it with a strong password at first
+    sign-in and store it in 1Password.
+
+    ```sh
+    sudo docker exec -it gitea gitea admin user create --admin --username <admin> --email <email> --random-password
+    ```
+
+6. Register the Pocket ID OIDC source once, interactively. The client secret
+    is visible in the process arguments while the command runs and lands in
+    shell history unless excluded; clear it from history afterwards.
+
+    ```sh
+    sudo docker exec -it gitea gitea admin auth add-oauth --name pocket-id --provider openidConnect --key <client-id> --secret <client-secret> --auto-discover-url https://id.<domain>/.well-known/openid-configuration
+    ```
+
+7. Sign in through Forward Auth and Pocket ID, link the OIDC account to the
+    local administrator, and verify that repositories are private, anonymous
+    git requests are rejected, and a token-authenticated clone works.
+8. Verify child-dataset snapshots, replication and Azure coverage, and run the
+    [restore drill](../BACKUP.md#restore-gitea) before relying on the mirrors.
+
+## Upgrade Notes
+
+- Every Gitea image update needs a manual exact-artifact review; Renovate
+    does not automerge any image in this stack.
+- Gitea migrates the database schema on start. Take a backup and confirm a
+    recent ZFS snapshot first; an image rollback does not undo migrations.
+- Re-run `tests/gitea/mirror-sync.bats` when the Gitea API version changes,
+    and re-check that `mirror_last_sync_at` still advances only on success.
+- Re-run the v5 CI restore test before accepting a db-backup update.

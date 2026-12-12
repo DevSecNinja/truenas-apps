@@ -1,0 +1,487 @@
+---
+# Blocked candidate: GitHub pull mirrors (#1007). Do not deploy until the
+# activation gates in README.md are met (#1083 backup recipient, image review).
+services:
+  # Validates required inputs, then prepares the private runtime roots for the
+  # svc-app-gitea identity. Never touches ./config (git-tracked).
+  gitea-init:
+    image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    container_name: gitea-init
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      DOMAINNAME: ${DOMAINNAME:-}
+      GITEA_SECRET_KEY: ${GITEA_SECRET_KEY:-}
+      GITHUB_MIRROR_TOKEN: ${GITHUB_MIRROR_TOKEN:-}
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Assign the runtime directories to svc-app-gitea.
+      - FOWNER # Tighten permissions after transferring ownership.
+      - DAC_OVERRIDE # Traverse the private directories on subsequent starts.
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        for name in DOMAINNAME GITEA_SECRET_KEY GITHUB_MIRROR_TOKEN; do
+          value="$(printenv "$${name}" || true)"
+          case "$${value}" in
+            ""|GENERATE|CHANGE_ME)
+              echo "ERROR: Gitea requires a populated $${name}" >&2
+              exit 1
+              ;;
+          esac
+        done
+        umask 077
+        for dir in /data /data/gitea /data/etc /data/mirror-sync; do
+          mkdir -p "$${dir}"
+          chown 3136:3136 "$${dir}"
+          chmod 700 "$${dir}"
+        done
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/data/gitea"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  gitea:
+    image: docker.io/gitea/gitea:28.4.0-rootless@sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a
+    container_name: gitea
+    depends_on:
+      gitea-init:
+        condition: service_completed_successfully
+      gitea-proxy:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "3136:3136" # svc-app-gitea; provision with truenas-prep-app.sh.
+    environment:
+      # The numeric UID has no passwd entry, so Gitea reports it as the user name.
+      USER: "3136"
+      GITEA____RUN_USER: "3136"
+      GITEA_TEMP: /var/lib/gitea/tmp
+      TMPDIR: /var/lib/gitea/tmp
+      # Git subprocesses and Gitea's HTTP client reach GitHub only via Squid.
+      HTTP_PROXY: http://gitea-proxy:3128
+      HTTPS_PROXY: http://gitea-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,id.${DOMAINNAME}
+      GITEA__server__DOMAIN: git.${DOMAINNAME}
+      GITEA__server__ROOT_URL: https://git.${DOMAINNAME}/
+      GITEA__server__HTTP_PORT: "3000"
+      GITEA__server__DISABLE_SSH: "true"
+      GITEA__server__START_SSH_SERVER: "false"
+      GITEA__server__LFS_START_SERVER: "true"
+      GITEA__server__OFFLINE_MODE: "true"
+      GITEA__server__LANDING_PAGE: login
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__database__SQLITE_JOURNAL_MODE: WAL
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__security__SECRET_KEY: ${GITEA_SECRET_KEY:-}
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      GITEA__service__REQUIRE_SIGNIN_VIEW: "true"
+      GITEA__service__DEFAULT_KEEP_EMAIL_PRIVATE: "true"
+      GITEA__service__ENABLE_NOTIFY_MAIL: "false"
+      GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION: "false"
+      GITEA__oauth2_client__ACCOUNT_LINKING: login
+      GITEA__openid__ENABLE_OPENID_SIGNIN: "false"
+      GITEA__openid__ENABLE_OPENID_SIGNUP: "false"
+      GITEA__session__COOKIE_SECURE: "true"
+      # Mirrors must never run workflows; packages are not used.
+      GITEA__actions__ENABLED: "false"
+      GITEA__packages__ENABLED: "false"
+      GITEA__repository__FORCE_PRIVATE: "true"
+      GITEA__repository__DEFAULT_PRIVATE: private
+      GITEA__repository__DISABLE_MIGRATIONS: "false"
+      GITEA__mirror__ENABLED: "true"
+      GITEA__mirror__DEFAULT_INTERVAL: 1h
+      GITEA__mirror__MIN_INTERVAL: 10m
+      GITEA__proxy__PROXY_ENABLED: "true"
+      GITEA__proxy__PROXY_URL: http://gitea-proxy:3128
+      GITEA__proxy__PROXY_HOSTS: github.com,*.github.com,*.githubusercontent.com
+      GITEA__indexer__REPO_INDEXER_ENABLED: "false"
+      GITEA__metrics__ENABLED: "false"
+      GITEA__api__ENABLE_SWAGGER: "false"
+      GITEA__other__SHOW_FOOTER_VERSION: "false"
+      GITEA__log__LEVEL: Info
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - gitea-frontend
+      - gitea-backend
+      - gitea-outbound
+    mem_limit: ${MEM_LIMIT:-1024m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/gitea:/var/lib/gitea
+      - ./data/etc:/etc/gitea
+    healthcheck:
+      test:
+        - "CMD"
+        - "curl"
+        - "-fsS"
+        - "-o"
+        - "/dev/null"
+        - "http://127.0.0.1:3000/api/healthz"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    labels:
+      # Homepage
+      - homepage.group=Productivity
+      - homepage.name=Gitea
+      - homepage.icon=gitea.svg
+      - homepage.href=https://git.${DOMAINNAME}
+      - homepage.description=GitHub Repository Mirrors
+      # Traefik (inert until the reviewed activation attaches gitea-frontend)
+      - "traefik.enable=true"
+      - "traefik.docker.network=gitea-frontend"
+      - "traefik.http.routers.gitea-rtr.rule=Host(`git.${DOMAINNAME}`)"
+      - "traefik.http.routers.gitea-rtr.entrypoints=https"
+      - "traefik.http.routers.gitea-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.gitea-rtr.service=gitea"
+      # Git clients cannot complete Forward Auth. Read-only smart-HTTP and LFS
+      # paths skip it; Gitea requires a personal access token on every request.
+      - "traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/(info/refs|git-upload-pack|info/lfs/objects/)`)"
+      - "traefik.http.routers.gitea-git-rtr.priority=100"
+      - "traefik.http.routers.gitea-git-rtr.entrypoints=https"
+      - "traefik.http.routers.gitea-git-rtr.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.gitea-git-rtr.service=gitea"
+      - "traefik.http.services.gitea.loadbalancer.server.port=3000"
+      # Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.gitea-monitor.rule=Host(`git.${DOMAINNAME}`) && Path(`/api/healthz`)"
+      - "traefik.http.routers.gitea-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.gitea-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.gitea-monitor.service=gitea"
+      # Gatus
+      - "gatus.url=http://172.30.100.6:8444/api/healthz"
+      - "gatus.headers.Host=git.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+
+  # Creates the local mirror-bot account and its scoped API token on first
+  # start. Uses the Gitea CLI against the shared data; no network access.
+  gitea-bootstrap:
+    image: docker.io/gitea/gitea:28.4.0-rootless@sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a
+    container_name: gitea-bootstrap
+    depends_on:
+      gitea:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "3136:3136" # svc-app-gitea
+    environment:
+      USER: "3136"
+      GITEA_TEMP: /var/lib/gitea/tmp
+      TMPDIR: /var/lib/gitea/tmp
+    entrypoint:
+      - bash
+      - -ec
+      - |-
+        umask 077
+        if ! gitea admin user list | awk 'NR > 1 { print $$2 }' | grep -qx mirror-bot; then
+          gitea admin user create --username mirror-bot --email mirror-bot@noreply.invalid \
+            --random-password --must-change-password=false >/dev/null
+          echo "created the mirror-bot account"
+        fi
+        if [ ! -s /state/gitea-token ]; then
+          gitea admin user generate-access-token --username mirror-bot \
+            --token-name "mirror-sync-$$(date +%Y%m%d%H%M%S)" \
+            --scopes write:repository,write:organization,read:user --raw >/state/gitea-token.tmp
+          mv /state/gitea-token.tmp /state/gitea-token
+          echo "issued a new mirror-bot API token"
+        fi
+    restart: "no"
+    network_mode: none
+    mem_limit: 256m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/gitea:/var/lib/gitea
+      - ./data/etc:/etc/gitea:ro
+      - ./data/mirror-sync:/state
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/state"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # Reconciles the set of pull mirrors with the GitHub repositories the owner
+  # owns, once per deployment (see README.md). Gitea's own cron fetches. A
+  # candidate for Compose scheduled jobs once #1227 approves them.
+  gitea-mirror-sync:
+    image: dhi.io/python:3.14-debian13
+    container_name: gitea-mirror-sync
+    depends_on:
+      gitea-bootstrap:
+        condition: service_completed_successfully
+      gitea-mirror-sync-proxy:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "3136:3136" # svc-app-gitea
+    environment:
+      GITHUB_MIRROR_TOKEN: ${GITHUB_MIRROR_TOKEN:-}
+      GITHUB_OWNER: DevSecNinja
+      GITEA_URL: http://gitea:3000
+      GITEA_TOKEN_FILE: /state/gitea-token
+      GITEA_MIRROR_ORG: DevSecNinja
+      GITEA_MIRROR_INTERVAL: 1h
+      GITEA_MIRROR_INCLUDE_FORKS: "true"
+      GITEA_MIRROR_INCLUDE_ARCHIVED: "true"
+      GITEA_MIRROR_EXCLUDE: ${GITEA_MIRROR_EXCLUDE:-}
+      GITEA_MIRROR_MAX_NEW_PER_RUN: "10"
+      STATE_DIR: /state
+      MIN_RUNTIME_SECONDS: "6"
+      HTTPS_PROXY: http://gitea-mirror-sync-proxy:3128
+      NO_PROXY: gitea,localhost,127.0.0.1
+      PYTHONDONTWRITEBYTECODE: "1"
+    command:
+      - "python3"
+      - "/app/mirror_sync.py"
+    restart: "no"
+    networks:
+      - gitea-backend
+      - gitea-mirror-sync-outbound
+    mem_limit: 256m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/mirror-sync:/app:ro
+      - ./data/mirror-sync:/state
+    healthcheck:
+      # Healthy while running; a fast success lingers past the first check
+      # (MIN_RUNTIME_SECONDS) so `up --wait` accepts it, while an early failure
+      # exits first and fails the deployment.
+      test:
+        - "CMD"
+        - "python3"
+        - "-c"
+        - "import os; os.stat('/state/gitea-token')"
+      interval: 2s
+      timeout: 5s
+      retries: 3
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # Per-service egress proxies: Gitea and the sync job sit only on internal
+  # networks and reach the internet solely through their own Squid allowlist.
+  gitea-proxy:
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    container_name: gitea-proxy
+    entrypoint:
+      - "/usr/sbin/squid-gnutls"
+    command:
+      - "-N"
+      - "-f"
+      - "/etc/squid/squid.conf"
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "65534:65534" # Stateless proxy; no host-owned persistent paths
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - gitea-outbound
+      - gitea-egress
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/squid/gitea.conf:/etc/squid/squid.conf:ro
+    healthcheck: &squid-healthcheck
+      test:
+        - "CMD"
+        - "perl"
+        - "-MIO::Socket::INET"
+        - "-e"
+        - >-
+          alarm 4;
+          my $$s = IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>3128,Proto=>"tcp",Timeout=>2) or die "proxy unavailable";
+          $$s->autoflush(1);
+          print $$s "GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+          my $$status = <$$s>;
+          exit(($$status // "") =~ m{^HTTP/1\.[01] 403 } ? 0 : 1);
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  gitea-mirror-sync-proxy:
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    container_name: gitea-mirror-sync-proxy
+    entrypoint:
+      - "/usr/sbin/squid-gnutls"
+    command:
+      - "-N"
+      - "-f"
+      - "/etc/squid/squid.conf"
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "65534:65534" # Stateless proxy; no host-owned persistent paths
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - gitea-mirror-sync-outbound
+      - gitea-mirror-sync-egress
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/squid/mirror-sync.conf:/etc/squid/squid.conf:ro
+    healthcheck: *squid-healthcheck
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # db-backup v5 pilot (#80): one AGE-encrypted SQLite dump per deployment.
+  # The supervisor starts as root and switches to the dedicated giteabackup
+  # identity; its root filesystem stays writable because the init rewrites
+  # system files. The source is read-only and the job has no network.
+  gitea-db-backup:
+    image: docker.io/nfrastack/db-backup:5.1.0@sha256:ba22f39d350e84a0f68cb7395b4ac813c0d1c1fbbb92dd5937050e45b84d7942
+    container_name: gitea-db-backup
+    depends_on:
+      gitea:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+      # Public AGE recipient(s); added by #1083. Missing means no backup.
+      - path: ../shared/env/db-backup.env
+        required: false
+    environment:
+      MODE: MANUAL
+      MANUAL_RUN_FOREVER: "FALSE"
+      SETUP_TYPE: MANUAL
+      CONTAINER_NAME: gitea-db-backup
+      DBBACKUP_USER: giteabackup
+      DBBACKUP_GROUP: giteabackup
+      CONTAINER_INIT_PRE_COMMAND: >-
+        case "$${DB_BACKUP_AGE_RECIPIENT:-}" in
+          age1*) ;;
+          *) echo "ERROR: DB_BACKUP_AGE_RECIPIENT is not configured" >&2; exit 1 ;;
+        esac;
+        if ! grep -q '^giteabackup:' /etc/group; then
+          addgroup -g 3136 giteabackup || exit 1;
+        fi;
+        if ! id giteabackup >/dev/null 2>&1; then
+          adduser -D -H -u 3136 -G giteabackup giteabackup || exit 1;
+        fi;
+        if [ "$$(id -u giteabackup)" != 3136 ] || [ "$$(id -g giteabackup)" != 3136 ]; then
+          echo "ERROR: Invalid Gitea backup identity" >&2; exit 1;
+        fi
+    labels:
+      - "dccd.backup-jobs=01"
+      - "config.sha256=${CONFIG_HASH:-}"
+    restart: "no"
+    network_mode: none
+    mem_limit: ${BACKUP_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Prepare private backup ownership.
+      - FOWNER # Tighten permissions on paths after ownership changes.
+      - DAC_OVERRIDE # Read the private app database and prepare backup output.
+      - SETUID # The supervisor switches the backup process to giteabackup.
+      - SETGID # The supervisor switches the backup process to the dedicated group.
+      - KILL # The supervisor must terminate processes running as another UID.
+    volumes:
+      - ./config/db-backup.yml:/config/db-backup.yml:ro
+      - ./data/gitea:/gitea-data:ro
+      - ./backups/db-backup:/backup
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-r"
+        - "/config/db-backup.yml"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  # Internal from the start: Traefik attaches at activation, but Gitea itself
+  # has no direct internet route (egress only through gitea-proxy).
+  gitea-frontend:
+    name: gitea-frontend
+    driver: bridge
+    internal: true
+  gitea-backend:
+    name: gitea-backend
+    driver: bridge
+    internal: true
+  gitea-outbound:
+    name: gitea-outbound
+    driver: bridge
+    internal: true
+  gitea-egress:
+    name: gitea-egress
+    driver: bridge
+  gitea-mirror-sync-outbound:
+    name: gitea-mirror-sync-outbound
+    driver: bridge
+    internal: true
+  gitea-mirror-sync-egress:
+    name: gitea-mirror-sync-egress
+    driver: bridge

@@ -1032,8 +1032,9 @@ database sidecars' 48-hour cleanup policy.
 
 The following stateful databases have application-consistent backup sidecars
 in their compose files today. Dawarich, Open Archiver, and Pocket ID use
-`docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
-`tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
+`docker.io/nfrastack/db-backup:4.9.2`; the Gitea candidate uses
+`docker.io/nfrastack/db-backup:5.1.0` as the [v5 pilot](#gitea-v5-pilot); the
+other stacks currently use `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
 point that a raw filesystem snapshot may not guarantee (especially for
 PostgreSQL WAL consistency). **Not every service with an embedded database has
@@ -1051,20 +1052,24 @@ deployment, or storage-layer recovery.
 
 The table describes configured coverage, not proof of deployment or that the
 latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
+Gitea is a blocked candidate, not deployed; its sidecar refuses to run until
+[#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083) adds the AGE
+recipient.
 
-| Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
-| -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
-| Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4    | GPG        | `services/bitwarden/backups/db-backup/`      |
-| Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2 | GPG        | `services/dawarich/backups/db-backup/`       |
-| Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4    | GPG        | `services/gatus/backups/db-backup/`          |
-| Home Assistant | SQLite                                              | `home-assistant-db-backup` | tiredofit v4    | GPG        | `services/home-assistant/backups/db-backup/` |
-| Immich         | PostgreSQL                                          | `immich-db-backup`         | tiredofit v4    | GPG        | `services/immich/backups/db-backup/`         |
-| Karakeep       | SQLite                                              | `karakeep-db-backup`       | tiredofit v4    | GPG        | `services/karakeep/backups/db-backup/`       |
-| Memos          | SQLite                                              | `memos-db-backup`          | tiredofit v4    | GPG        | `services/memos/backups/db-backup/`          |
-| Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02) | `open-archiver-db-backup`  | nfrastack 4.9.2 | GPG        | `services/open-archiver/backups/db-backup/`  |
-| Outline        | PostgreSQL                                          | `outline-db-backup`        | tiredofit v4    | GPG        | `services/outline/backups/db-backup/`        |
-| Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2 | GPG        | `services/pocket-id/backups/db-backup/`      |
-| Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
+| Service        | Database                                            | Backup sidecar             | Image family               | Encryption | Output path                                  |
+| -------------- | --------------------------------------------------- | -------------------------- | -------------------------- | ---------- | -------------------------------------------- |
+| Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4               | GPG        | `services/bitwarden/backups/db-backup/`      |
+| Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2            | GPG        | `services/dawarich/backups/db-backup/`       |
+| Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4               | GPG        | `services/gatus/backups/db-backup/`          |
+| Gitea          | SQLite                                              | `gitea-db-backup`          | nfrastack 5.1.0 (v5 pilot) | AGE        | `services/gitea/backups/db-backup/`          |
+| Home Assistant | SQLite                                              | `home-assistant-db-backup` | tiredofit v4               | GPG        | `services/home-assistant/backups/db-backup/` |
+| Immich         | PostgreSQL                                          | `immich-db-backup`         | tiredofit v4               | GPG        | `services/immich/backups/db-backup/`         |
+| Karakeep       | SQLite                                              | `karakeep-db-backup`       | tiredofit v4               | GPG        | `services/karakeep/backups/db-backup/`       |
+| Memos          | SQLite                                              | `memos-db-backup`          | tiredofit v4               | GPG        | `services/memos/backups/db-backup/`          |
+| Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02) | `open-archiver-db-backup`  | nfrastack 4.9.2            | GPG        | `services/open-archiver/backups/db-backup/`  |
+| Outline        | PostgreSQL                                          | `outline-db-backup`        | tiredofit v4               | GPG        | `services/outline/backups/db-backup/`        |
+| Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2            | GPG        | `services/pocket-id/backups/db-backup/`      |
+| Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4               | GPG        | `services/unifi/backups/db-backup/`          |
 
 ### Pocket ID Blocked-Candidate Coverage and Future Restore
 
@@ -1186,6 +1191,29 @@ The checker recognizes v5 records only in the fail-closed form described under
 [#1055](https://github.com/DevSecNinja/truenas-apps/pull/1055). Recognizing the
 log format alone does not establish encryption or recoverability, and does not
 approve a v5 migration.
+
+### Gitea v5 Pilot
+
+Gitea is the db-backup v5 pilot, replacing the on-hold Gatus pilot
+([#80](https://github.com/DevSecNinja/truenas-apps/issues/80)). It is a
+blocked candidate and has not run on the host.
+
+- A Renovate rule allows the 5.x line only for `services/gitea/compose.yaml`.
+    Every other stack keeps the v4 constraint above.
+- The Pocket ID backup-only exception does not apply.
+- 5.1.0 is the version proven by `scripts/gha-backup-restore-test-v5.sh`
+    ([#1054](https://github.com/DevSecNinja/truenas-apps/issues/1054),
+    [#1080](https://github.com/DevSecNinja/truenas-apps/issues/1080)). 5.1.2
+    scans clean; accept the bump after re-running that test.
+- `config/db-backup.yml` defines one job `db01`: SQLite source mounted
+    read-only, zstd, SHA1, AGE encryption to `DB_BACKUP_AGE_RECIPIENT` from
+    `services/shared/env/db-backup.env`, and `within: 2880m` retention.
+    Without a recipient the sidecar exits `1`.
+- `dccd.backup-jobs=01` opts into the fail-closed v5 checks under
+    [How They Run](#how-they-run).
+
+See the [Gitea service guide](services/gitea.md#database-backup) and
+[Restore Gitea](#restore-gitea).
 
 ### October 2026 Backup Incidents
 
@@ -1423,6 +1451,7 @@ TrueNAS host.
 
 For Open Archiver, use [Restore Open Archiver](#restore-open-archiver)
 instead of restoring only its SQL dump with this generic procedure.
+For Gitea's AGE-encrypted dumps, use [Restore Gitea](#restore-gitea).
 
 1. Locate the dump file (locally or download from Azure Blob — see [Layer 3 restore](#restore-from-azure-blob)):
 
@@ -1582,6 +1611,104 @@ for PostgreSQL, MongoDB, and SQLite every Saturday. Dawarich's
 nfrastack `4.9.2` compatibility image uses the same proven v4 GPG workflow; its
 runtime-produced dump has also been decrypted and restored into a fresh
 PostgreSQL database.
+
+---
+
+## Restore Gitea
+
+**Blocked candidate; not deployed.** This procedure passed only in the
+[synthetic test](services/gitea.md#synthetic-test-evidence-2026-12-12) with a
+throwaway AGE key. It has not run on the TrueNAS host.
+
+| Recovery input                       | Source                                                                                                                            |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| Database dump                        | `services/gitea/backups/db-backup/*.sql.zst.age` (48-hour local retention), or the same path in a snapshot, replica or Azure copy |
+| AGE identity                         | Private key in 1Password ([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)); never stored on the NAS              |
+| Repositories, LFS objects, `app.ini` | ZFS snapshot of `vm-pool/apps/services/gitea` closest to the dump                                                                 |
+| `GITEA_SECRET_KEY`                   | `services/gitea/secret.sops.env`                                                                                                  |
+
+Gitea pull mirrors prune. Upstream force-pushes, branch and tag deletions and
+history rewrites reach the mirror at the next fetch (within 1 hour). Recovering
+overwritten history depends on [Layer 1](#layer-1-zfs-periodic-snapshots)
+retention (about 3 months on vm-pool) and the replica, not on Gitea. Cloud
+Sync copies current state, not history. Mirrors also omit issues, pull
+requests and release assets; see
+[Mirroring Limits](services/gitea.md#mirroring-limits).
+
+Treat the decrypted SQL, the database, and every copy of `./data` as
+sensitive: repository remotes hold the GitHub token.
+
+1. Suspend scheduled dccd deployments and stop the `gitea` Custom App so no
+    process holds the database open.
+2. On a workstation with `age`, `zstd` and `sqlite3`, rebuild the database in
+    a private scratch directory outside the checkout:
+
+    | Variable   | Example                    | What to set                               |
+    | ---------- | -------------------------- | ----------------------------------------- |
+    | `DUMP`     | `./gitea-dump.sql.zst.age` | Selected dump file                        |
+    | `IDENTITY` | `./gitea-backup.key`       | AGE identity file exported from 1Password |
+    | `SCRATCH`  | `./gitea-restore`          | New empty directory                       |
+
+    ```sh
+    DUMP=./gitea-dump.sql.zst.age
+    IDENTITY=./gitea-backup.key
+    SCRATCH=./gitea-restore
+    umask 077
+    mkdir -p "${SCRATCH}"
+    age -d -i "${IDENTITY}" -o "${SCRATCH}/gitea.sql.zst" "${DUMP}"
+    zstd -d "${SCRATCH}/gitea.sql.zst" -o "${SCRATCH}/gitea.sql"
+    sqlite3 "${SCRATCH}/gitea.db" < "${SCRATCH}/gitea.sql"
+    sqlite3 "${SCRATCH}/gitea.db" "PRAGMA integrity_check;"
+    ```
+
+    Continue only if the check prints `ok`. Python's `sqlite3` module with
+    `executescript` is an alternative loader. Delete the identity copy when
+    done.
+3. Copy `gitea.db` to a private location on `svlnas`. Take a protective
+    snapshot, remove the stale WAL and SHM files, and install the database:
+
+    | Variable   | Example                       | What to set                         |
+    | ---------- | ----------------------------- | ----------------------------------- |
+    | `RESTORED` | `/tmp/gitea-restore/gitea.db` | Rebuilt database copied to the host |
+
+    ```sh
+    RESTORED=/tmp/gitea-restore/gitea.db
+    APP_DIR=/mnt/vm-pool/apps/services/gitea
+    DB_DIR="${APP_DIR}/data/gitea/data"
+    sudo zfs snapshot vm-pool/apps/services/gitea@pre-restore
+    sudo rm -f "${DB_DIR}/gitea.db-wal" "${DB_DIR}/gitea.db-shm"
+    sudo install -m 0600 -o 3136 -g 3136 "${RESTORED}" "${DB_DIR}/gitea.db"
+    ```
+
+4. If repositories, LFS objects or `app.ini` are damaged or missing, restore
+    them from the matching snapshot. Then reset ownership, because
+    `gitea-init` does not recurse. The block reuses `APP_DIR` from step 3.
+
+    | Variable   | Example                 | What to set                  |
+    | ---------- | ----------------------- | ---------------------------- |
+    | `SNAPSHOT` | `auto-2026-12-12_00-00` | Snapshot closest to the dump |
+
+    ```sh
+    SNAPSHOT=auto-2026-12-12_00-00
+    SNAP="${APP_DIR}/.zfs/snapshot/${SNAPSHOT}"
+    sudo rsync -a --delete "${SNAP}/data/gitea/git/" "${APP_DIR}/data/gitea/git/"
+    sudo cp -p "${SNAP}/data/etc/app.ini" "${APP_DIR}/data/etc/app.ini"
+    sudo chown -R 3136:3136 "${APP_DIR}/data/gitea" "${APP_DIR}/data/etc"
+    ```
+
+5. Start the app with `dccd-app gitea`, which also runs the discovery job and
+    a fresh backup.
+6. Verify: sign in and check the `DevSecNinja` organization's repositories
+    and topics (or list them through the API), run `git fsck` on a
+    representative repository, and trigger **Synchronize Now** on one mirror.
+
+    ```sh
+    sudo docker exec gitea git -C /var/lib/gitea/git/repositories/devsecninja/<repo>.git fsck
+    ```
+
+7. Check `docker logs gitea-mirror-sync` for errors, resume automation, and
+    confirm the next `dccd-all` backup check passes. Delete the scratch
+    plaintext and the `@pre-restore` snapshot once recovery is accepted.
 
 ---
 
@@ -1971,26 +2098,30 @@ sidecar for their primary database, but several also persist additional
 state on disk that the sidecar does **not** include in its dump (it only
 backs up the named database engine, not arbitrary files on the volume).
 
-| Service        | Persistent path                                      | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                     |
-| -------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bitwarden      | `./data/logs`                                        | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                  |
-| Dawarich       | `./data/public`, `./data/storage`                    | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.       |
-| Dawarich       | `./data/watched`                                     | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                       |
-| Dawarich       | `./data/redis`                                       | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                 |
-| Gatus          | `./data/sidecar-config`                              | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                     |
-| Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)   | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                               |
-| Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`) | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                   |
-| Immich         | `./data/model-cache`                                 | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                         |
-| Karakeep       | `./data/karakeep/assets`                             | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                          |
-| Karakeep       | `./data/meilisearch`                                 | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                            |
-| Memos          | — (none beyond the covered database)                 | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                      |
-| Open Archiver  | `./data/archive`                                     | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                        |
-| Open Archiver  | `./data/meilisearch`                                 | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                             |
-| Open Archiver  | `./data/scratch`                                     | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                           |
-| Open Archiver  | `./data/valkey`                                      | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                  |
-| Outline        | `./data/data` (`FILE_STORAGE=local`)                 | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                  |
-| Unifi          | `./data/config`                                      | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                     |
-| Unifi          | `./backups/autobackup`                               | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo. |
+| Service        | Persistent path                                                   | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                     |
+| -------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bitwarden      | `./data/logs`                                                     | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                  |
+| Dawarich       | `./data/public`, `./data/storage`                                 | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.       |
+| Dawarich       | `./data/watched`                                                  | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                       |
+| Dawarich       | `./data/redis`                                                    | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                 |
+| Gatus          | `./data/sidecar-config`                                           | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                     |
+| Gitea          | `./data/etc/app.ini`                                              | **Critical mutable file state** (generated `INTERNAL_TOKEN` and JWT secrets)                                                                 | vm-pool 3-layer; not deployed              | Not in `gitea-db-backup`. `SECRET_KEY` comes from SOPS.                                                                                                                                   |
+| Gitea          | `./data/gitea/git/repositories`, `./data/gitea/git/lfs`           | **Critical mutable file state** (local copy of upstream repositories and LFS objects; remotes hold the GitHub token)                         | vm-pool 3-layer; not deployed              | Not in the dump. Pull mirrors prune, so overwritten history survives only in ZFS snapshots; see [Restore Gitea](#restore-gitea).                                                          |
+| Gitea          | `./data/mirror-sync`                                              | Regeneratable (bot token and token fingerprint)                                                                                              | vm-pool 3-layer; not deployed              | Delete `gitea-token` and redeploy to reissue.                                                                                                                                             |
+| Gitea          | `./data/gitea/tmp`; sessions and queues under `./data/gitea/data` | Regeneratable cache                                                                                                                          | vm-pool 3-layer; not deployed              | Safe to lose while Gitea is stopped.                                                                                                                                                      |
+| Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                               |
+| Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)              | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                   |
+| Immich         | `./data/model-cache`                                              | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                         |
+| Karakeep       | `./data/karakeep/assets`                                          | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                          |
+| Karakeep       | `./data/meilisearch`                                              | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                            |
+| Memos          | — (none beyond the covered database)                              | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                      |
+| Open Archiver  | `./data/archive`                                                  | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                        |
+| Open Archiver  | `./data/meilisearch`                                              | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                             |
+| Open Archiver  | `./data/scratch`                                                  | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                           |
+| Open Archiver  | `./data/valkey`                                                   | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                  |
+| Outline        | `./data/data` (`FILE_STORAGE=local`)                              | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                  |
+| Unifi          | `./data/config`                                                   | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                     |
+| Unifi          | `./backups/autobackup`                                            | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo. |
 
 ### Inventory — Services With No Database Backup Sidecar
 
@@ -2123,17 +2254,18 @@ state beyond what is already covered above:
 
 These credentials must be stored securely outside the NAS (password manager) to enable full disaster recovery:
 
-| Secret                                        | Purpose                                                                              | Used by                                                             |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| Age private key (`age.key`)                   | Decrypts all `secret.sops.env` files                                                 | SOPS / `dccd.sh`                                                    |
-| Cloud Sync encryption password + salt         | Decrypts Azure Blob backups                                                          | rclone crypt / TrueNAS Cloud Sync                                   |
-| `DB_ENC_PASSPHRASE`                           | Decrypts database dump files                                                         | tiredofit v4 and nfrastack 4.9.2                                    |
-| `OPENCLAW_STORAGE_PASSPHRASE`                 | Decrypts OpenClaw backup archives in `./backups`                                     | OpenClaw native backup (pending operator rollout)                   |
-| Azure Storage credential                      | Authenticates to Azure Blob                                                          | TrueNAS Cloud Sync tasks                                            |
-| ZFS encryption passphrase                     | Unlocks `vm-pool/apps` dataset                                                       | TrueNAS (on boot or manual unlock)                                  |
-| Shared home dataset encryption key/passphrase | Unlocks the actual shared `homes` encryption root                                    | TrueNAS; not inherited from the `apps` sibling                      |
-| Personal identity and SSH recovery inventory  | Preserves UID/GID, home/share/ACL settings, dataset/user quotas, and access recovery | Secure operator inventory; client private keys backed up separately |
-| TrueNAS system config (`.tar` file)           | Restores TrueNAS host configuration                                                  | TrueNAS System → Manage Config                                      |
+| Secret                                        | Purpose                                                                              | Used by                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Age private key (`age.key`)                   | Decrypts all `secret.sops.env` files                                                 | SOPS / `dccd.sh`                                                                             |
+| Cloud Sync encryption password + salt         | Decrypts Azure Blob backups                                                          | rclone crypt / TrueNAS Cloud Sync                                                            |
+| `DB_ENC_PASSPHRASE`                           | Decrypts database dump files                                                         | tiredofit v4 and nfrastack 4.9.2                                                             |
+| db-backup AGE identity (private key)          | Decrypts nfrastack v5 `.age` database dumps                                          | Gitea v5 pilot; key pending [#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083) |
+| `OPENCLAW_STORAGE_PASSPHRASE`                 | Decrypts OpenClaw backup archives in `./backups`                                     | OpenClaw native backup (pending operator rollout)                                            |
+| Azure Storage credential                      | Authenticates to Azure Blob                                                          | TrueNAS Cloud Sync tasks                                                                     |
+| ZFS encryption passphrase                     | Unlocks `vm-pool/apps` dataset                                                       | TrueNAS (on boot or manual unlock)                                                           |
+| Shared home dataset encryption key/passphrase | Unlocks the actual shared `homes` encryption root                                    | TrueNAS; not inherited from the `apps` sibling                                               |
+| Personal identity and SSH recovery inventory  | Preserves UID/GID, home/share/ACL settings, dataset/user quotas, and access recovery | Secure operator inventory; client private keys backed up separately                          |
+| TrueNAS system config (`.tar` file)           | Restores TrueNAS host configuration                                                  | TrueNAS System → Manage Config                                                               |
 
 All secrets are stored in an **online password manager** (cloud-synced), ensuring they remain accessible during a total site loss — even if the NAS, local network, and all on-premises devices are unavailable. The password manager is accessible from any device with internet access (phone, borrowed laptop, etc.), breaking the circular dependency where encrypted backups require keys stored on the same hardware that failed.
 
