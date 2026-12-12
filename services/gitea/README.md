@@ -547,13 +547,14 @@ scheduled dccd runs from step 1 until step 3 is done, as for the
     sudo docker exec -it gitea gitea admin user create --admin --username <admin> --email <email> --random-password
     ```
 
-6. Register the Pocket ID OIDC source once, interactively. The client secret
-    is visible in the process arguments while the command runs and lands in
-    shell history unless excluded; clear it from history afterwards.
-
-    ```sh
-    sudo docker exec -it gitea gitea admin auth add-oauth --name pocket-id --provider openidConnect --key <client-id> --secret <client-secret> --auto-discover-url https://id.<domain>/.well-known/openid-configuration
-    ```
+6. Register the Pocket ID OIDC source once in the web UI, so the client secret
+    never appears in process arguments or shell history. Sign in as the local
+    administrator, open **Site Administration > Identity & Access >
+    Authentication Sources > Add Authentication Source**, and set:
+    authentication type **OAuth2**, name `pocket-id`, provider
+    **OpenID Connect**, the client ID and secret from Pocket ID (paste the
+    secret from 1Password), and the auto-discovery URL
+    `https://id.<domain>/.well-known/openid-configuration`.
 
 7. Sign in through Forward Auth and Pocket ID, link the OIDC account to the
     local administrator, and verify that repositories are private, anonymous

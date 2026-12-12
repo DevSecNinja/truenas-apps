@@ -1657,15 +1657,24 @@ sensitive: repository remotes hold the GitHub token.
     DUMP=./gitea-dump.sql.zst.age
     IDENTITY=./gitea-backup.key
     SCRATCH=./gitea-restore
-    umask 077
-    mkdir -p "${SCRATCH}"
-    age -d -i "${IDENTITY}" -o "${SCRATCH}/gitea.sql.zst" "${DUMP}"
-    zstd -d "${SCRATCH}/gitea.sql.zst" -o "${SCRATCH}/gitea.sql"
-    sqlite3 "${SCRATCH}/gitea.db" < "${SCRATCH}/gitea.sql"
-    sqlite3 "${SCRATCH}/gitea.db" "PRAGMA integrity_check;"
+    (
+        set -euo pipefail
+        umask 077
+        mkdir "${SCRATCH}"
+        age -d -i "${IDENTITY}" -o "${SCRATCH}/gitea.sql.zst" "${DUMP}"
+        zstd -d "${SCRATCH}/gitea.sql.zst" -o "${SCRATCH}/gitea.sql"
+        test -s "${SCRATCH}/gitea.sql"
+        sqlite3 -bail "${SCRATCH}/gitea.db" <"${SCRATCH}/gitea.sql"
+        test "$(sqlite3 "${SCRATCH}/gitea.db" "SELECT count(*) FROM repository;")" -gt 0
+        test "$(sqlite3 "${SCRATCH}/gitea.db" "PRAGMA integrity_check;")" = ok
+        echo "restore ok"
+    )
     ```
 
-    Continue only if the check prints `ok`. Python's `sqlite3` module with
+    The subshell stops at the first failed step, and `restore ok` prints only
+    when the dump decrypted, decompressed, loaded without errors into a new
+    database that contains repositories, and passed the integrity check.
+    Continue only after `restore ok`. Python's `sqlite3` module with
     `executescript` is an alternative loader. Delete the identity copy when
     done.
 3. Copy `gitea.db` to a private location on `svlnas`. Take a protective
