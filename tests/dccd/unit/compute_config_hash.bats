@@ -454,3 +454,43 @@ YAML
     assert_success
     assert_output ""
 }
+
+# ---------------------------------------------------------------------------
+# Comma-separated watch lists hash every listed path (e.g. a shared launcher
+# plus an app-specific policy directory).
+# ---------------------------------------------------------------------------
+@test "compute_config_hash: comma-separated list changes when any listed path changes" {
+    local app_dir
+    app_dir=$(_make_app_dir "multiwatch")
+    mkdir -p "${app_dir}/config/a" "${BASE_DIR}/services/shared/b"
+    echo "a=1" >"${app_dir}/config/a/a.conf"
+    echo "b=1" >"${BASE_DIR}/services/shared/b/b.conf"
+    local watch="../shared/b,config/a"
+
+    run compute_config_hash "${app_dir}" "${watch}"
+    assert_success
+    local base="${output}"
+    _assert_is_sha256 "${base}"
+
+    echo "a=2" >"${app_dir}/config/a/a.conf"
+    run compute_config_hash "${app_dir}" "${watch}"
+    [ "${output}" != "${base}" ]
+
+    echo "a=1" >"${app_dir}/config/a/a.conf"
+    echo "b=2" >"${BASE_DIR}/services/shared/b/b.conf"
+    run compute_config_hash "${app_dir}" "${watch}"
+    [ "${output}" != "${base}" ]
+}
+
+@test "compute_config_hash: single path hash is unchanged by multi-path support" {
+    local app_dir
+    app_dir=$(_make_app_dir "singlewatch")
+    mkdir -p "${app_dir}/config"
+    echo "k=v" >"${app_dir}/config/x.conf"
+    local expected
+    expected=$(find "${app_dir}/config" -type f | sort | xargs -r sha256sum | sha256sum | cut -d' ' -f1)
+
+    run compute_config_hash "${app_dir}" "config"
+    assert_success
+    assert_output "${expected}"
+}
