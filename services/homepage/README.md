@@ -34,6 +34,10 @@ With 20+ services running, you need a single entry point that shows what's avail
 
 Homepage's config files (`settings.yaml`, `services.yaml`, `widgets.yaml`, etc.) are git-tracked under `./config/` and mounted read-only. No init container is needed — config files are world-readable from the git checkout (`644`), so the non-root homepage process can read them without ownership changes.
 
+### Container Stats
+
+Container resource stats (CPU, memory, network RX/TX) are collapsed by default via `showStats: false` in `config/settings.yaml`. Click a card's status badge to expand or collapse its stats on demand. Status badges and site-monitor indicators are still shown. To expand a single service by default, add the `homepage.showStats=true` Docker label, which takes precedence over the global setting.
+
 ### Docker Socket Proxy
 
 Homepage never mounts the Docker socket directly. A dedicated socket proxy provides read-only container metadata access on the internal backend network.
