@@ -459,6 +459,7 @@ class Reconciler:
         self.github = github
         self.gitea = gitea
         self.report = Report()
+        self.attempts = 0
 
     def in_scope(self, repo: GitHubRepo) -> bool:
         if repo.name.lower() in self.cfg.exclude:
@@ -505,6 +506,14 @@ class Reconciler:
             by_id[gid] = repo
 
         self.guard_mass_pause(listed, excluded, by_id)
+        # Every managed mirror, active or frozen, must stay private on every
+        # run, independent of credential rotation or any later change.
+        for repo in local:
+            if repo.mirror and (repo.github_id() is not None or any(t.startswith(RENAMED_PREFIX) for t in repo.topics)):
+                try:
+                    self.ensure_private(repo)
+                except SyncError as exc:
+                    self.report.errors.append(f"{repo.name}: could not make private: {exc}")
         self.rotate_credentials(login, local)
 
         for gid in sorted(by_id):
@@ -606,6 +615,13 @@ class Reconciler:
             self.update(existing, gh)
             return
         clash = by_name.get(gh.name.lower())
+        if clash is not None and clash.mirror and not clash.incomplete and clash.github_id() is None and \
+                f"{RENAMED_PREFIX}{gh.id}" in clash.topics and \
+                normalize_clone_url(clash.original_url) == normalize_clone_url(gh.clone_url):
+            # A frozen copy of this same repository, with no active copy left
+            # (for example after a failed revival): resume it.
+            self.revive(clash, gh, login)
+            return
         if clash is not None:
             frozen = TOPIC_RENAMED in clash.topics or any(t.startswith(RENAMED_PREFIX) for t in clash.topics)
             same_upstream = clash.mirror and clash.github_id() is None and not frozen and \
@@ -626,9 +642,12 @@ class Reconciler:
                 self.adopt(clash, gh, login)
                 return
             raise SyncError("a different Gitea repository already uses this name")
-        if len(self.report.created) >= self.cfg.max_new:
+        # Budget attempts, not successes: a failed migration can still leave a
+        # repository behind, so failures must not bypass the cap.
+        if self.attempts >= self.cfg.max_new:
             self.report.deferred.append(gh.name)
             return
+        self.attempts += 1
         log("info", "creating mirror", repo=gh.name)
         self.gitea.migrate(gh, login)
         # Count the mirror as soon as it exists; a failed topic write is

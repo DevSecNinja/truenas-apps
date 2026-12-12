@@ -90,7 +90,7 @@ glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate
 
 # Gitea mirror tests run separately so they do not extend the shared bats timeout.
 [pre-commit.commands.gitea-tests]
-run = "TERM=${TERM:-dumb} timeout 120 mise exec -- bats tests/gitea"
+run = "TERM=${TERM:-dumb} timeout 240 mise exec -- bats tests/gitea"
 glob = ["services/gitea/**", "tests/gitea/**", "services/traefik/compose.yaml", "tests/setup_libs.sh"]
 
 [pre-commit.commands.workflow-pin-tests]

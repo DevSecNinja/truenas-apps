@@ -485,3 +485,40 @@ run_job() {
     assert_output --partial 'msg="mirror sync failed" error="GET /gh/user failed:'
     refute_output --partial "Traceback"
 }
+
+@test "mirror_sync: frozen and active managed mirrors are made private on every run" {
+    run_job
+    assert_success
+    mutate 'r = s["github"]["repos"][0]; r["name"] = "alpha-renamed"; r["clone_url"] = "https://github.test/DevSecNinja/alpha-renamed.git"'
+    run_job
+    assert_success
+    mutate 's["gitea"]["repos"]["alpha"]["private"] = False; s["gitea"]["repos"]["gamma"]["private"] = False'
+    run_job
+    assert_success
+    run query '(s["gitea"]["repos"]["alpha"]["private"], s["gitea"]["repos"]["gamma"]["private"], "upstream-renamed" in s["gitea"]["repos"]["alpha"]["topics"])'
+    assert_output "(True, True, True)"
+}
+
+@test "mirror_sync: a frozen mirror resumes when its repository returns and no active copy exists" {
+    run_job
+    assert_success
+    mutate 'r = s["github"]["repos"][0]; r["name"] = "alpha-renamed"; r["clone_url"] = "https://github.test/DevSecNinja/alpha-renamed.git"'
+    run_job
+    assert_success
+    mutate 's["gitea"]["repos"].pop("alpha-renamed"); r = s["github"]["repos"][0]; r["name"] = "alpha"; r["clone_url"] = "https://github.test/DevSecNinja/alpha.git"'
+    run_job
+    assert_success
+    assert_output --partial 'msg="upstream renamed back; resumed the earlier mirror" repo="alpha"'
+    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"])'
+    assert_output "(['github-id-101'], '1h0m0s')"
+}
+
+@test "mirror_sync: failed migrations consume the per-run creation budget" {
+    export GITEA_MIRROR_MAX_NEW_PER_RUN=1
+    mutate 's["gitea"]["fail_migrate"] = ["alpha", "beta", "gamma"]'
+    run_job
+    assert_failure
+    assert_output --partial "created=0 adopted=0 deferred=2"
+    run query 'len(s["gitea"]["migrations"])'
+    assert_output "1"
+}

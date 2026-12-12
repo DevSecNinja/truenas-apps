@@ -40,7 +40,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (30 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (33 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -229,11 +229,12 @@ at the old URL, which GitHub redirects only until that name is reused.
 - **Mass pause:** the job refuses to pause more than 3 mirrors when that is
     more than half of the active ones, or any mirror when the listing is
     empty. Set `GITEA_MIRROR_ALLOW_MASS_PAUSE=1` for one run to override.
-- **New mirror cap:** `GITEA_MIRROR_MAX_NEW_PER_RUN=10`. A mirror counts as
-    soon as Gitea creates it, even if a later step fails.
-- **Privacy:** `FORCE_PRIVATE` covers only new repositories, so the job makes
-    any managed, adopted, paused or credential-refreshed mirror private before
-    it changes anything else.
+- **New mirror cap:** `GITEA_MIRROR_MAX_NEW_PER_RUN=10` migration attempts per
+    run. Failed attempts count too, because a failed migration can leave a
+    repository behind.
+- **Privacy:** `FORCE_PRIVATE` covers only new repositories, so on every run
+    the job makes every managed mirror, active or frozen, private before it
+    changes anything else, and does the same before adopting a mirror.
 - **Token rotation:** the job stores a SHA-256 fingerprint in
     `./data/mirror-sync/state.json`. When it changes, or the file is missing
     or unreadable (for example after a restore), the job updates the
