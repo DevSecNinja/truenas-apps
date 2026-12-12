@@ -229,5 +229,12 @@
       automerge: false,
       addLabels: ["merge: manual"],
     },
+    {
+      description: "Require exact-artifact review for every Trek image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/trek/compose.yaml"],
+      automerge: false,
+      groupName: null,
+    },
   ],
 }

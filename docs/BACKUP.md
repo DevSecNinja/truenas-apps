@@ -1585,6 +1585,339 @@ PostgreSQL database.
 
 ---
 
+## TREK Candidate Coverage and Restore
+
+**Blocked candidate, not a covered production database.** TREK has no
+provisioned dataset or active backup schedule. All three services remain
+behind `trek-candidate`; profiles do not prevent explicitly targeted services
+from starting. Do not bypass the [activation gates](services/trek.md#activation-prerequisites).
+
+**2026-12-05 operator report:** Pocket ID is live, administrator claimed, and
+Pocket login works alongside Entra through TFA. Runtime was not independently
+verified and no production secrets were inspected. Provider readiness is no
+longer the blocker; dedicated TREK client issuance and native-auth/revocation
+acceptance remain unconfirmed. Pocket's backup exception expires **2026-12-21** and covers
+**Pocket ID only**. TREK's unsupported `4.9.2` backup-job risk is separately
+[accepted on 2026-11-22 until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22),
+only within that exact artifact/platform/job/privilege scope, with no automatic renewal.
+Owner @DevSecNinja must review by expiry; expiry removes exception clearance
+but does not automatically stop backups. Runtime/profiles and all other activation gates remain unchanged.
+The [coordinator-supplied image review](services/trek.md#shared-image-review-pocket-coordinator)
+is evidence, not that approval. Its November 21 review found that then-latest
+`5.0.11` lacks a hot-source transaction; do not treat it as a drop-in upgrade.
+Main's [v5 backup harness at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/scripts/gha-backup-restore-test-v5.sh)
+does not prove TREK-specific consistent v5 recovery or supersede the accepted
+exact `4.9.2` job. The [December 5 release review](services/trek.md#current-release-review-2026-12-05)
+identifies TREK `5.2.2` as latest, with advisory fixes and schema changes;
+pinned/tested `5.1.4` is unchanged and no longer supported under latest-only
+policy. No fresh image scan or `5.2.2` recovery was performed. Any replacement
+requires current exact-artifact inventory/scan, migration compatibility,
+full database/original-key/uploads recovery, and auth-revocation proof.
+
+| Property        | Candidate implementation                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Job / cadence   | `trek-db-backup`, pinned nfrastack `4.9.2`; deployment-triggered one-shot, no autonomous nightly timer                              |
+| Source          | `./data/app:/trek-data:ro`, database `/trek-data/travel.db`                                                                         |
+| Output          | `./backups/db-backup`; GPG-encrypted, ZSTD-compressed binary SQLite and SHA1 sidecar                                                |
+| Retention       | Wrapper-owned 2880 minutes (48 hours), pruned only after the new pair verifies; v4 `DEFAULT_CLEANUP_TIME` unset                     |
+| Verification    | Exactly one new nonempty matching pair, no extra new files; checksum/decrypt/decompress, `quick_check=ok`, `users`/`trips` presence |
+| Environment     | Shared timezone plus explicit backup settings/passphrase; no inherited per-app `.env` or application/OIDC secrets                   |
+| Not in the dump | Original encryption/JWT keys and `./data/uploads`; preserve a matching storage-layer recovery set                                   |
+
+The [wrapper](services/trek.md#backup) runs every stage within one shared
+90-second budget: each stage gets only the remaining time plus a 10-second
+KILL grace, so the worst case fits the 120-second DCCD backup check. It retains
+pipeline `pipefail`, private scratch cleanup, and stage-named errors; table
+presence alone is not a row-level recovery drill.
+New outputs are the paths absent from a pre-dump inventory of `/backup`, so
+mtimes cannot select a retained file. On any failure, including an early dump
+or discovery failure, a bounded scan deletes new files that are not an
+encrypted dump or its SHA1 sidecar; retained files are never touched and the
+original failure status is preserved. Before dumping, the wrapper refuses to run unless the
+local clock is newer than every retained timestamped dump name, so a repeated
+v4 timestamp (clock or DST rollback) fails closed instead of overwriting a
+verified pair.
+Only after every check passes does a bounded `prune` stage, inside the same
+budget, delete strictly named `sqlite3_travel_*` pairs older than 2880 minutes,
+never the new pair. A failed verification prunes nothing; a failed retention
+scan fails the run without deleting anything. This replaces v4 cleanup, which
+pruned before verification; @DevSecNinja must review it during exception review
+(no renewal or broadening implied).
+Checksum verification requires one lowercase SHA1 record naming the selected
+dump (two spaces for text mode or space plus `*` for binary mode), then hashes
+the selected dump directly. It does not trust a manifest path to select another
+file. PR #954 tightens checksum verification and adds the shared budget,
+inventory-based discovery, and failure cleanup above; no backup artifact, path,
+engine, network, or privileges change, and no new exception is granted. The
+exception's recorded `29c7e97` job and wrapper hash remain historical proof, not
+runtime validation of the revised wrapper.
+Persisted key files remain readable in the source mount: root plus `DAC_OVERRIDE`
+can read them, plaintext scratch and passphrase material, and modify outputs.
+Read-only source, no network and the short job do not eliminate exposure;
+GPG/SHA1 neither protects against a compromised backup container nor establishes output authenticity.
+
+After approved activation, the pre-SSO backup is only an initial baseline.
+The [conditional rollout](services/trek.md#conditional-rollout) requires a second
+`dccd-all` after bootstrap, administrator/policy configuration, and setup, with a
+new job `01` receipt and encrypted pair created after setup. Verify representative
+administrator/users/trips, original keys, and uploads from that coordinated
+recovery point before declaring setup complete. This is not permission to run
+the blocked candidate.
+
+**Evidence, not activation approval:** the recorded 2026-11-21 Linux AMD64
+run upgraded populated `5.1.0` to `5.1.4`, then used the original `4.9.2`
+`/init` and unchanged wrapper against read-only live database/WAL/SHM.
+The writer completed 417 transactions; the snapshot held coherent revision
+`211`. Full recovery of all 554 schema objects, original keys, AES-GCM data,
+uploads, pre-upgrade sessions, and direct-app authorization passed again
+after restored-app recreation. Each cycle produced one encrypted pair and
+the required receipts; under the previous v4 cleanup, 48-hour retention kept
+the 47-hour pair and removed the 49-hour pair (not yet rerun with
+wrapper-owned retention). See [dated evidence](services/trek.md#november-21-current-candidate)
+for ownership, hardening, cleanup, and the historical November 21 test results.
+
+The [immutable historical record](https://github.com/DevSecNinja/truenas-apps/blob/e37798bde88184534ec54d171e27f0ab1a25792b/services/trek/README.md)
+retains earlier proofs: the October 27 ARM64 timeout produced no encrypted
+output; October 28 mocks proved wrapper/signals, not real crypto; actual
+wrong-schema/sentinel rejection belongs only to the `5.0.0` run.
+Later AMD64 success disproves blanket read-only incompatibility, not those
+dated observations. None of these tests was rerun for this documentation.
+Keys/uploads stayed unchanged while the writer changed the database.
+Changing-upload coordination, actual provider/proxy/SSO, and target-host
+acceptance remain open. After approved activation, verify child snapshots,
+replicas, and off-site recovery before claiming coverage or an RPO.
+
+### Conditional TREK Restore
+
+<!-- dprint-ignore -->
+!!! danger "DO NOT EXECUTE until all activation and recovery gates clear"
+    This procedure is for an approved deployment and reviewed recovery image.
+    Do not start the blocked candidate or bypass its profiles to perform it.
+
+The v4 SQLite `.backup` operation produces a **binary SQLite database**, not
+SQL text. Do not feed the decrypted file to a SQL import command. Select a
+coordinated recovery point containing the dump, original `ENCRYPTION_KEY`,
+persisted encryption/JWT key material under `./data/app`, and matching
+`./data/uploads`. A dump alone is insufficient.
+
+Use **Bash on the approved recovery host**, as the deployment user, from
+`/mnt/vm-pool/apps`. Keep the selected recovery revision fixed: do not run
+`git pull`, `dccd`, its deployment aliases, or `dccd -D` (which still requires
+Git synchronization) during recovery. Run each step separately in the same
+Bash session; **stop on any failure and do not continue to restart**.
+
+1. Validate the selected dump in private scratch, never over live data.
+    `DUMP` is a placeholder for the selected absolute artifact path. The
+    backup pair is owned by `3134:3134` with mode `0600`, so `sudo install`
+    copies it, with its original basenames, into scratch owned by the
+    deployment user; every later check reads only those copies. Supply
+    the matching `DB_ENC_PASSPHRASE` at GPG's prompt, not in command history.
+
+    ```bash
+    set -euo pipefail
+    umask 077
+    cd /mnt/vm-pool/apps
+    RECOVERY_REVISION=$(git rev-parse HEAD)
+    DUMP=/path/to/selected.sqlite3.zst.gpg
+    [[ "${DUMP}" == /* ]]
+    sudo test -f "${DUMP}" -a -s "${DUMP}" -a -s "${DUMP}.sha1"
+    SCRATCH=$(mktemp -d /tmp/trek-restore.XXXXXX)
+    mkdir -m 700 "${SCRATCH}/gnupg"
+    COPY="${SCRATCH}/${DUMP##*/}"
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${COPY}"
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}.sha1" "${COPY}.sha1"
+    checksum="$(<"${COPY}.sha1")"
+    expected="${checksum:0:40}"
+    [[ "${expected}" =~ ^[a-f0-9]{40}$ &&
+        ( "${checksum}" == "${expected}  ${COPY##*/}" ||
+            "${checksum}" == "${expected} *${COPY##*/}" ) ]]
+    actual="$(sha1sum -- "${COPY}")"
+    [[ "${actual%% *}" == "${expected}" ]]
+    gpg --homedir "${SCRATCH}/gnupg" \
+        --output "${SCRATCH}/travel.db.zst" --decrypt "${COPY}"
+    zstd --decompress -o "${SCRATCH}/travel.db" "${SCRATCH}/travel.db.zst"
+    test "$(sqlite3 "${SCRATCH}/travel.db" 'PRAGMA integrity_check;')" = ok
+    sqlite3 "${SCRATCH}/travel.db" \
+        'SELECT count(*) FROM users; SELECT count(*) FROM trips;'
+    ```
+
+    Require integrity `ok` and expected user/trip counts; inspect representative
+    records privately against the selected recovery point. A sidecar naming an
+    older file must fail even if that older file still exists. SHA1 detects
+    accidental corruption, not authenticity.
+2. Pause scheduled/manual deployment and finish backup work. Stop the writer
+    and all other TREK containers, then take and verify a protective snapshot
+    of the current dataset, configuration, and original keys:
+
+    ```bash
+    set -euo pipefail
+    cd /mnt/vm-pool/apps
+    sudo docker compose --project-name ix-trek -f services/trek/compose.yaml down
+    ```
+
+    Do not restore over a live WAL or copy only the live `travel.db`.
+    Preserve the stopped database, WAL/SHM, keys, and uploads together.
+3. Restore the matching original `ENCRYPTION_KEY` through
+    [safe human review](CONTRIBUTING.md#safe-human-review), without generating
+    or rotating encryption/JWT keys or `DB_ENC_PASSPHRASE`. Preserve currently
+    issued `OIDC_CLIENT_ID`/`OIDC_CLIENT_SECRET`; do not replace them with the
+    historical pre-issuance empty values.
+
+    **Disclose before any secret operation:** the target, commands, existing
+    identity source, editor temporary plaintext, `${SCRATCH}/.env`, installation
+    into `services/trek/.env`, and cleanup. Use the
+    [existing 1Password/SOPS identity setup](CONTRIBUTING.md#recommended-age-key-setup-1password-cli),
+    or an already provisioned `SOPS_AGE_KEY_FILE`/standard Age identity when
+    1Password is unavailable. The deployment aliases use `${APPS_DIR}/age.key`;
+    direct SOPS needs that existing path configured explicitly if selected.
+    Do not generate an identity or invent a private vault reference.
+    For 1Password, disclose `op` authentication/account checks and any `op signin`;
+    authentication changes the CLI session and grants broader access. Disclose
+    SOPS-triggered `op read "<reference withheld>"` only as a redacted preview,
+    never a standalone command. Never print the key or evaluate the key command.
+    Configure only the selected key source, consistently for all commands.
+
+    Use the existing SOPS binary provisioned by `dccd.sh`, not an assumed
+    development-only `mise` installation on TrueNAS. The selected revision
+    currently caches SOPS at the path below; if unavailable, stop and establish
+    the correct already-provisioned executable with the operator. Exporting
+    `SOPS_BIN` also makes the repository validator use that same binary.
+    Perform the canonical identity preflight, discarding plaintext:
+
+    ```bash
+    set -euo pipefail
+    export SOPS_BIN=/mnt/vm-pool/apps/bin/sops-v3.13.3
+    test -x "${SOPS_BIN}"
+    "${SOPS_BIN}" decrypt --input-type dotenv --output-type dotenv \
+        services/trek/secret.sops.env >/dev/null
+    ```
+
+    Complete the editor workflow and metadata checks, reconciling original
+    recovery keys with issued OIDC values. Finalize the selected ciphertext
+    and leave it unchanged throughout the next block. Editing ciphertext
+    **does not update `.env`**. Materialize it directly, without deployment
+    or Git synchronization, as the deployment user (not with `sudo`):
+
+    ```bash
+    (
+        set -euo pipefail
+        umask 077
+        test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
+        test -d "${SCRATCH:?}"
+        test "$(stat -c '%a:%u' -- "${SCRATCH}")" = "700:$(id -u)"
+        ciphertext_before=$(sha256sum services/trek/secret.sops.env)
+        bash scripts/validate-sops-secrets.sh services/trek/secret.sops.env \
+            DOMAINNAME ENCRYPTION_KEY DB_ENC_PASSPHRASE OIDC_CLIENT_ID OIDC_CLIENT_SECRET
+        test ! -e "${SCRATCH}/.env"
+        test ! -L "${SCRATCH}/.env"
+        "${SOPS_BIN:?}" decrypt --input-type dotenv --output-type dotenv \
+            services/trek/secret.sops.env >"${SCRATCH}/.env"
+        test "$(sha256sum services/trek/secret.sops.env)" = "${ciphertext_before}"
+        test -s "${SCRATCH}/.env"
+        awk -F= '
+            /^(DOMAINNAME|ENCRYPTION_KEY|DB_ENC_PASSPHRASE|OIDC_CLIENT_ID|OIDC_CLIENT_SECRET)=/ {
+                value = substr($0, index($0, "=") + 1)
+                if (value == "") exit 1
+                if ($1 == "ENCRYPTION_KEY" &&
+                    (length(value) != 64 || value ~ /[^0-9a-fA-F]/)) exit 1
+            }
+        ' "${SCRATCH}/.env"
+        test ! -L services/trek/.env
+        install -m 600 -- "${SCRATCH}/.env" services/trek/.env
+        test -f services/trek/.env
+        test -s services/trek/.env
+        test -r services/trek/.env
+        test "$(stat -c '%a:%u' -- services/trek/.env)" = "600:$(id -u)"
+        cmp -s -- "${SCRATCH}/.env" services/trek/.env
+    )
+    ```
+
+    The validator decrypts **again** to check required names and unresolved
+    sentinels without printing values; disclose that additional read. The
+    scratch check rejects empty required values and malformed `ENCRYPTION_KEY`.
+    Neither proves that the original key matches the recovery set: confirm
+    that privately before proceeding. `cmp -s` verifies installed bytes without
+    printing them; metadata/readability checks require mode `0600` and deployment
+    user ownership. Stop on failure; resolve ownership with the operator rather
+    than broadening permissions. `.env` is gitignored. Never `source`, `eval`,
+    print, or use `docker compose config` to inspect plaintext secrets.
+4. Stage verified matching `data/app` key material and `data/uploads` under
+    `RECOVERY_SET` (an absolute-path placeholder below, outside the live and
+    rollback trees). Preserve the entire stopped tree at
+    `services/trek/backups/pre-restore/data`, beneath a private `0700` parent.
+    `services/**/backups/` is gitignored; never preserve sensitive state beside
+    the ignored `data/` or `backups/` directories.
+
+    Review the declared child dataset and actual mount layout first. This
+    directory-move procedure requires ordinary data directories on the same
+    filesystem as the preservation path. If a data path is a dataset/mountpoint,
+    or the move crosses filesystems, stop for an operator-reviewed ZFS/copy
+    recovery plan. Do not delete or unmount data to force it through.
+
+    ```bash
+    (
+        set -euo pipefail
+        RECOVERY_SET=/path/to/verified-matching-state
+        ROLLBACK=services/trek/backups/pre-restore
+        sudo test -d "${RECOVERY_SET}/data/app"
+        sudo test -d "${RECOVERY_SET}/data/uploads"
+        test -s "${SCRATCH:?}/travel.db"
+        sudo test -d services/trek/data
+        sudo test ! -L services/trek/data
+        sudo test ! -L services/trek/backups
+        sudo mkdir -p -- services/trek/backups
+        test "$(sudo stat -c %d -- services/trek/data)" = \
+            "$(sudo stat -c %d -- services/trek/backups)"
+        sudo mkdir -m 700 -- "${ROLLBACK}"
+        sudo mv -T -- services/trek/data "${ROLLBACK}/data"
+        sudo test -d "${ROLLBACK}/data"
+        sudo test ! -e services/trek/data
+        sudo cp -a -- "${RECOVERY_SET}/data" services/trek/data
+        sudo rm -f -- services/trek/data/app/travel.db-wal \
+            services/trek/data/app/travel.db-shm
+        sudo cp -- "${SCRATCH}/travel.db" services/trek/data/app/travel.db
+        sudo chown -R svc-app-trek:svc-app-trek \
+            services/trek/data/app services/trek/data/uploads
+        sudo chmod -R u=rwX,g=,o= services/trek/data/app services/trek/data/uploads
+        sudo chmod 700 services/trek/data
+        test "$(sudo sqlite3 services/trek/data/app/travel.db 'PRAGMA integrity_check;')" = ok
+        sudo sqlite3 services/trek/data/app/travel.db \
+            'SELECT count(*) FROM users; SELECT count(*) FROM trips;'
+    )
+    ```
+
+    `mkdir` refuses an existing preservation path, including a symlink; do not
+    overwrite or reuse it on retry. A failed move/copy must stop recovery,
+    not fall through to deletion or restart. Only the replacement tree's
+    WAL/SHM are removed; the rollback tree retains its database, WAL/SHM, keys,
+    and uploads together.
+5. Only after integrity `ok`, expected records, original keys, uploads, `.env`,
+    ownership, and the reviewed recovery image are verified, restart the
+    approved stack with the explicitly selected environment file:
+
+    ```bash
+    set -euo pipefail
+    test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
+    sudo docker compose --project-name ix-trek --env-file services/trek/.env \
+        -f services/trek/compose.yaml up -d
+    ```
+
+    Verify readiness, existing SSO users and administrator status, authorized
+    and denied trip access, and readable uploaded documents. Create and validate
+    a fresh encrypted backup before resuming deployment automation, without
+    changing the selected recovery revision. Remove private decrypted scratch
+    after validation, or after an aborted attempt once no longer needed.
+    Retain the protective snapshot and `services/trek/backups/pre-restore/data`
+    until recovery is accepted.
+
+This production procedure remains conditional guidance. The latest 2026-11-21
+synthetic full recovery succeeded, but did not exercise production storage
+recovery or live provider/proxy/SSO.
+[Image and runtime evidence](services/trek.md#image-evidence) does not authorize activation.
+Only the [scoped backup exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
+conditionally clears that backup risk until **2026-12-22**; app/init and all
+client, proxy, coherent-state recovery and operator gates remain open.
+
 ## Restore Open Archiver
 
 **Known security risk: production adoption is not yet approved.** A live
