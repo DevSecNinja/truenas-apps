@@ -252,6 +252,7 @@ class GiteaRepo:
     # Gitea omits mirror_interval when a migration failed before it created the
     # mirror row; such a repository cannot be repaired in place.
     incomplete: bool = False
+    private: bool = True
 
     def github_id(self) -> int | None:
         for topic in self.topics:
@@ -352,6 +353,7 @@ def to_gitea_repo(item: dict) -> GiteaRepo:
         created=parse_time(item.get("created_at")),
         original_url=str(item.get("original_url") or ""),
         incomplete=bool(item.get("mirror")) and bool(item.get("empty")) and not item.get("mirror_interval"),
+        private=item.get("private") is not False,
     )
 
 
@@ -612,8 +614,16 @@ class Reconciler:
             topics.add(TOPIC_ARCHIVED)
         return sorted(topics)
 
+    def ensure_private(self, repo: GiteaRepo) -> None:
+        # FORCE_PRIVATE covers only new repositories, so an existing public
+        # mirror must become private before it fetches anything new.
+        if not repo.private:
+            self.gitea.patch(repo.name, {"private": True})
+            log("warn", "made mirror private", repo=repo.name)
+
     def adopt(self, repo: GiteaRepo, gh: GitHubRepo, login: str) -> None:
-        # Its remote may still carry an older token, so refresh it first.
+        self.ensure_private(repo)
+        # Its remote may still carry an older token, so refresh it next.
         self.set_credentials(repo.name, login)
         self.report.credentials_updated += 1
         self.gitea.set_topics(repo.name, self.desired_topics(repo.topics, gh))
@@ -635,6 +645,7 @@ class Reconciler:
         log("warn", "upstream renamed; froze the old mirror", old=repo.name, new=gh.name)
 
     def update(self, repo: GiteaRepo, gh: GitHubRepo) -> None:
+        self.ensure_private(repo)
         topics = self.desired_topics(repo.topics, gh)
         if sorted(repo.topics) != topics:
             self.gitea.set_topics(repo.name, topics)

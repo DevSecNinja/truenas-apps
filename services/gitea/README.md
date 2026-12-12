@@ -40,7 +40,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (20 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (21 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -207,7 +207,7 @@ topic `github-id-<id>`, so reruns never create duplicates.
 | Renamed                                 | `upstream-renamed`, `github-renamed-<id>` on the old copy | Old mirror frozen; a new mirror is created under the new name                                                                       |
 | Old name reused by another repository   | None                                                      | Not adopted onto the frozen copy; the job fails with a name collision for manual resolution                                         |
 | Earlier migration failed                | None                                                      | Gitea can leave a repository without a mirror row; the job fails closed and never deletes it ([manual cleanup](#manual-operations)) |
-| Unmanaged mirror of the same upstream   | `github-id-<id>` added                                    | Adopted after its credentials are refreshed with the current token                                                                  |
+| Unmanaged mirror of the same upstream   | `github-id-<id>` added                                    | Made private if needed, then adopted after its credentials are refreshed with the current token                                     |
 
 The old copy of a renamed repository is frozen because its remote still points
 at the old URL, which GitHub redirects only until that name is reused.

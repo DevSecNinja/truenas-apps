@@ -193,13 +193,27 @@ run_job() {
     assert_output "0s"
 }
 
-@test "adopts an unmanaged mirror of the same upstream and refreshes its credentials" {
-    mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "mirror_interval": "8h0m0s", "original_url": "https://github.test/DevSecNinja/alpha", "topics": ["keep-me"], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}'
+@test "adopts an unmanaged mirror of the same upstream, making it private before refreshing credentials" {
+    mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "private": False, "mirror_interval": "8h0m0s", "original_url": "https://github.test/DevSecNinja/alpha", "topics": ["keep-me"], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}'
     run_job
     assert_success
     assert_output --partial "adopted=1"
-    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["credential_matches"])'
-    assert_output "(['github-id-101', 'keep-me'], '1h0m0s', True)"
+    assert_output --partial 'msg="made mirror private" repo="alpha"'
+    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["credential_matches"], s["gitea"]["repos"]["alpha"]["private"])'
+    assert_output "(['github-id-101', 'keep-me'], '1h0m0s', True, True)"
+    run query '[p[1] for p in s["gitea"]["patches"] if p[0] == "alpha"][:2]'
+    assert_output "[['private'], ['mirror_password', 'mirror_username']]"
+}
+
+@test "a managed mirror that became public is made private again" {
+    run_job
+    assert_success
+    mutate 's["gitea"]["repos"]["beta"]["private"] = False'
+    run_job
+    assert_success
+    assert_output --partial 'msg="made mirror private" repo="beta"'
+    run query 's["gitea"]["repos"]["beta"]["private"]'
+    assert_output "True"
 }
 
 @test "a token change refreshes the credentials of every managed mirror" {

@@ -156,6 +156,9 @@ class Handler(BaseHTTPRequestHandler):
                 return 204, None
             if sub == "" and method == "PATCH":
                 body = self.body()
+                gt.setdefault("patches", []).append([name, sorted(body)])
+                if "private" in body:
+                    repo["private"] = body["private"]
                 if "mirror_interval" in body:
                     value = body["mirror_interval"]
                     repo["mirror_interval"] = "0s" if value in ("0s", "0") else value.replace("1h", "1h0m0s")

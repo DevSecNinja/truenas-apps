@@ -1688,10 +1688,19 @@ sensitive: repository remotes hold the GitHub token.
     RESTORED=/tmp/gitea-restore/gitea.db
     APP_DIR=/mnt/vm-pool/apps/services/gitea
     DB_DIR="${APP_DIR}/data/gitea/data"
-    sudo zfs snapshot vm-pool/apps/services/gitea@pre-restore
-    sudo rm -f "${DB_DIR}/gitea.db-wal" "${DB_DIR}/gitea.db-shm"
-    sudo install -m 0600 -o 3136 -g 3136 "${RESTORED}" "${DB_DIR}/gitea.db"
+    (
+        set -euo pipefail
+        test -s "${RESTORED}"
+        sudo zfs snapshot vm-pool/apps/services/gitea@pre-restore
+        sudo zfs list -t snapshot vm-pool/apps/services/gitea@pre-restore >/dev/null
+        sudo rm -f "${DB_DIR}/gitea.db-wal" "${DB_DIR}/gitea.db-shm"
+        sudo install -m 0600 -o 3136 -g 3136 "${RESTORED}" "${DB_DIR}/gitea.db"
+        echo "database installed"
+    )
     ```
+
+    The subshell changes no database file unless the protective snapshot was
+    created and is listed. Continue only after `database installed`.
 
 4. If repositories, LFS objects or `app.ini` are damaged or missing, restore
     them from the matching snapshot. Then reset ownership, because
