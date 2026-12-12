@@ -178,4 +178,4 @@ jobs:
       # the local check. Re-run the content-silent structural check on every
       # tracked SOPS dotenv file; nothing is decrypted.
       - name: Reject plaintext in tracked SOPS dotenv files
-        run: git ls-files -z -- '*.sops.env' | xargs -0 --no-run-if-empty bash scripts/check-sops-encryption.sh
+        run: bash scripts/gha-check-sops-encryption.sh
