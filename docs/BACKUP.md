@@ -1922,16 +1922,33 @@ Bash session; **stop on any failure and do not continue to restart**.
     set -euo pipefail
     test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
     sudo docker compose --project-name ix-trek --env-file services/trek/.env \
-        -f services/trek/compose.yaml up -d
+        -f services/trek/compose.yaml up -d --wait trek
     ```
 
+    This starts only `trek-init` and `trek`. Do not start `trek-db-backup` yet:
+    a successful run prunes backup pairs older than 48 hours, which could delete
+    recovery points before this restore is accepted.
+
     Verify readiness, existing SSO users and administrator status, authorized
-    and denied trip access, and readable uploaded documents. Create and validate
-    a fresh encrypted backup before resuming deployment automation, without
-    changing the selected recovery revision. Remove private decrypted scratch
-    after validation, or after an aborted attempt once no longer needed.
-    Retain the protective snapshot and `services/trek/backups/pre-restore/data`
-    until recovery is accepted.
+    and denied trip access, and readable uploaded documents. After those checks
+    pass, preserve the existing backup pairs, then create a fresh encrypted
+    backup before resuming deployment automation, without changing the selected
+    recovery revision:
+
+    ```bash
+    set -euo pipefail
+    test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
+    sudo mkdir -- services/trek/backups/pre-restore/db-backup
+    sudo cp -a -- services/trek/backups/db-backup/. \
+        services/trek/backups/pre-restore/db-backup/
+    sudo docker compose --project-name ix-trek --env-file services/trek/.env \
+        -f services/trek/compose.yaml up -d trek-db-backup
+    ```
+
+    Remove private decrypted scratch after validation, or after an aborted
+    attempt once no longer needed.
+    Retain the protective snapshot, `services/trek/backups/pre-restore/data` and
+    `services/trek/backups/pre-restore/db-backup` until recovery is accepted.
 
 The 2026-11-21 synthetic full recovery against `5.1.4` succeeded, but did not
 exercise production storage recovery or live provider/proxy/SSO. A target-host
