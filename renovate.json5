@@ -227,10 +227,11 @@
     {
       // .python-version only selects the Python of the Cloudflare Pages
       // preview build. It follows the ubuntu-24.04 runner's Python 3.12 that
-      // builds production in docs.yml, so take patch releases only.
+      // builds production in docs.yml, so take patch releases only. The pyenv
+      // manager reads only .python-version and reports it as "python".
       description: "Keep the documentation preview Python on the 3.12 line",
       matchManagers: ["pyenv"],
-      matchFileNames: [".python-version"],
+      matchPackageNames: ["python"],
       allowedVersions: "<3.13",
     },
   ],
