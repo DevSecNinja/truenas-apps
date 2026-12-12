@@ -79,12 +79,7 @@ jobs:
           persist-credentials: false
 
       - name: Validate compose files
-        run: |
-          find . \( -name 'compose.yaml' -o -name 'compose.yml' -o -name 'docker-compose.yaml' -o -name 'docker-compose.yml' \) -print0 |
-            while IFS= read -r -d '' f; do
-              echo "Validating ${f}..."
-              docker compose -f "${f}" config --quiet
-            done
+        run: bash scripts/gha-validate-compose.sh
 
   dotenv-linter:
     name: dotenv-linter
@@ -107,9 +102,7 @@ jobs:
           version: 2026.10.13
 
       - name: Run dotenv-linter
-        # renovate: datasource=github-releases depName=dotenv-linter/dotenv-linter
-        run: find . -path "*/shared/env/*.env" -not -name "*.sops.env" -print0 | xargs -0 mise exec aqua:dotenv-linter/dotenv-linter@4.0.0
-          -- dotenv-linter check
+        run: bash scripts/gha-dotenv-lint.sh
 
   validate-manifests:
     # Keep this context stable: the main branch ruleset requires it by name.
@@ -139,27 +132,10 @@ jobs:
         run: mise exec -- check-jsonschema --schemafile truenas-apps.schema.json truenas-apps.json
 
       - name: Validate server app directories exist
-        run: |-
-          mise exec -- yq -r '.servers[].apps // [] | .[]' servers.yaml | sort -u | while IFS= read -r app; do
-            if [ ! -d "services/${app}" ]; then
-              echo "ERROR: App '${app}' in servers.yaml has no services/${app}/ directory"
-              exit 1
-            fi
-            if [ ! -f "services/${app}/compose.yaml" ]; then
-              echo "ERROR: App '${app}' in servers.yaml has no services/${app}/compose.yaml"
-              exit 1
-            fi
-          done
+        run: bash scripts/gha-validate-app-directories.sh servers
 
       - name: Validate TrueNAS app directories exist
-        run: |-
-          apps="$(jq -er '.apps | keys[]' truenas-apps.json)"
-          while IFS= read -r app; do
-            if [ ! -f "services/${app}/compose.yaml" ]; then
-              echo "ERROR: App '${app}' in truenas-apps.json has no services/${app}/compose.yaml"
-              exit 1
-            fi
-          done <<<"${apps}"
+        run: bash scripts/gha-validate-app-directories.sh truenas
 
   sops-encryption-structure:
     name: SOPS encryption structure

@@ -54,10 +54,7 @@ jobs:
           tags: open-archiver-test:local
 
       - name: Check non-root offline runtime artifacts
-        run: |-
-          docker run --rm --network none --read-only --cap-drop ALL \
-            --security-opt no-new-privileges --entrypoint node open-archiver-test:local \
-            -e 'const fs=require("fs"); if(process.getuid()!==3132) throw Error("Unexpected UID"); require("/app/packages/backend/node_modules/sqlite3"); for(const p of ["/usr/local/bin/open-archiver-start.mjs","/app/packages/backend/dist/database/migrate.js","/app/packages/backend/src/database/migrations/meta/_journal.json"]) fs.accessSync(p,fs.constants.R_OK);'
+        run: bash scripts/gha-open-archiver-runtime-check.sh open-archiver-test:local
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -100,11 +97,7 @@ jobs:
       - name: Verify published runtime artifacts
         env:
           IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
-        run: |-
-          docker run --rm --pull always --platform linux/amd64 --network none --read-only --cap-drop ALL \
-            --security-opt no-new-privileges --entrypoint node \
-            "ghcr.io/devsecninja/truenas-apps/open-archiver@${IMAGE_DIGEST}" \
-            -e 'const fs=require("fs"); if(process.getuid()!==3132) throw Error("Unexpected UID"); require("/app/packages/backend/node_modules/sqlite3"); for(const p of ["/usr/local/bin/open-archiver-start.mjs","/app/packages/backend/dist/database/migrate.js","/app/packages/backend/src/database/migrations/meta/_journal.json"]) fs.accessSync(p,fs.constants.R_OK);'
+        run: bash scripts/gha-open-archiver-runtime-check.sh --pull "ghcr.io/devsecninja/truenas-apps/open-archiver@${IMAGE_DIGEST}"
 
       - name: Record immutable deployment reference
         env:

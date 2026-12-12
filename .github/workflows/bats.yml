@@ -54,6 +54,7 @@ jobs:
         run: bash tests/setup_libs.sh
 
       - name: Run BATS tests
+        # lint: allow-inline-script reusable workflow planned for extraction to DevSecNinja/.github; keep it self-contained
         env:
           BATS_ARGS: ${{ inputs.bats-args }}
           CI: "true"
