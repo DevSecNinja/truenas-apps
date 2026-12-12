@@ -186,11 +186,20 @@ running gateway, `config` commands write `openclaw.json` directly.
 
 #### Offline provisioning
 
-Run on `svlnas` after `dccd-app openclaw` has decrypted `.env`. Substitute
-`<DOMAINNAME>` with the real base domain, `<EMAIL>` with your email exactly as
-the identity provider returns it (the same value for Entra ID and Pocket ID)
-and `<email-lowercase>` with its lowercase form (`allowUsers` is an exact,
-case-sensitive match, so both spellings are listed):
+Run on `svlnas` after `dccd-app openclaw` has decrypted `.env`.
+
+OpenClaw trims surrounding whitespace from the `X-Forwarded-User` header and
+then compares it with each `allowUsers` entry exactly (case-sensitive, no
+wildcards). To find the exact value, sign in and open
+`https://auth.<DOMAINNAME>/profile`, which shows the provider and email of the
+session. `/portals/main/profile` is equivalent, while the singular
+`/portal/main/profile` returns 404. `https://echo.<DOMAINNAME>` shows the exact
+`X-Forwarded-User` value that forward-auth sends.
+
+Substitute `<DOMAINNAME>` with the real base domain, `<EMAIL>` with your email
+exactly as the identity provider returns it (the same value for Entra ID and
+Pocket ID) and `<email-lowercase>` with its lowercase form. Both spellings are
+listed because the match is case-sensitive:
 
 ```sh
 cd /mnt/vm-pool/apps/services/openclaw
@@ -244,8 +253,23 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
 
     1. `dccd-app openclaw` to pull the changes and decrypt `.env`. OpenClaw
         may fail to start at this point; that is expected.
-    2. The [offline provisioning](#offline-provisioning) commands above.
-    3. The network migration and redeploy:
+    2. `dccd-app traefik-forward-auth` to apply the new `X-Forwarded-User`
+        header mapping. `dccd-app` only deploys the named app. Without this
+        step forward-auth keeps sending the provider user ID instead of the
+        email, and OpenClaw rejects the Control UI with
+        `trusted_proxy_user_not_allowed` ("Proxy authentication required").
+        Run and verify:
+
+        ```sh
+        dccd-app traefik-forward-auth
+        sudo grep -A1 'name: "X-Forwarded-User"' /mnt/vm-pool/apps/services/traefik-forward-auth/data/config.yaml
+        ```
+
+        The line after `- name: "X-Forwarded-User"` must be `claim: "email"`.
+        The rendered file contains secrets, so grep only these lines instead
+        of printing it.
+    3. The [offline provisioning](#offline-provisioning) commands above.
+    4. The network migration and redeploy:
 
         ```sh
         sudo docker network disconnect openclaw-frontend traefik
@@ -255,10 +279,17 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
         sudo docker inspect traefik --format '{{(index .NetworkSettings.Networks "openclaw-frontend").IPAddress}}'
         ```
 
+        If `dccd-app openclaw` cannot recreate `openclaw-frontend` after the
+        disconnect, follow
+        [`openclaw-frontend` cannot be recreated during the migration](#openclaw-frontend-cannot-be-recreated-during-the-migration).
+
     The last two commands must print `172.30.100.24/29` and `172.30.100.30`.
-    OpenClaw is unreachable through Traefik from step 1 until the Traefik
-    redeploy. Other Traefik routes keep working. A fresh install does not need
-    the network migration.
+    After signing in, `https://echo.<DOMAINNAME>` must show `X-Forwarded-User`
+    as your email, not a UUID, and the Control UI at
+    `https://openclaw.<DOMAINNAME>` must load without "Proxy authentication
+    required". OpenClaw is unreachable through Traefik from step 1 until the
+    Traefik redeploy. Other Traefik routes keep working. A fresh install does
+    not need the network migration.
 
 #### Verify the running gateway
 
@@ -299,7 +330,8 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
 
 3. Complete the onboarding in the Control UI.
 4. Sign out of forward-auth, sign in with the other provider, and confirm
-    that the same identity is accepted.
+    that the same identity is accepted. `https://auth.<DOMAINNAME>/profile`
+    shows which provider and email are active.
 
 #### Trusted-proxy authentication
 
@@ -312,7 +344,12 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
     gates in front of it are the Pocket ID OIDC client group restriction and the
     Entra enterprise-app assignment. No extra `?if=` condition is used on the
     middleware: Entra ID has no group claim here (only app roles), so a
-    uniform `Group()` condition does not work for both providers.
+    uniform `Group()` condition does not work for both providers. Each
+    `allowUsers` entry must equal the trimmed `X-Forwarded-User` value exactly
+    (case-sensitive, no wildcards). An empty or missing `allowUsers` admits
+    every user that forward-auth lets through, so keep it populated. For
+    `trusted_proxy_user_not_allowed`, see
+    [Control UI shows "Proxy authentication required"](#control-ui-shows-proxy-authentication-required-trusted_proxy_user_not_allowed).
 - **Spoofing**: `chain-auth` copies `X-Forwarded-User` only from the
     forward-auth response, replacing any client value. The mobile router
     (`chain-no-auth-mobile`) and the `openclaw-monitor` router strip the
@@ -893,6 +930,80 @@ Use this only if the script cannot run, for example when the host cannot decrypt
 Turn off Read-only in the Home Assistant MCP server settings. Then add single, specific `Hass*` tools to both `toolFilter.include` and the `home-assistant` agent allow list, and remove only those from the deny list. Keep the Expose list small.
 
 ## Troubleshooting
+
+### Control UI shows "Proxy authentication required" (`trusted_proxy_user_not_allowed`)
+
+Symptom: the Control UI at `https://openclaw.<DOMAINNAME>` shows "Proxy
+authentication required" and the `openclaw` log shows
+`authReason=trusted_proxy_user_not_allowed`.
+
+Cause: the `X-Forwarded-User` value that OpenClaw receives is not exactly in
+`allowUsers`. Check these causes in order:
+
+1. The `traefik-forward-auth` app was not redeployed after the header mapping
+    change, so it still sends the provider user ID (a UUID) instead of the
+    email. Run `dccd-app traefik-forward-auth` and verify the rendered config
+    as in step 2 of the migration warning in
+    [Offline provisioning](#offline-provisioning).
+2. The email differs in case or spelling from the `allowUsers` entries.
+    Correct the list with the [offline provisioning](#offline-provisioning)
+    commands. They stop the container first, and `dccd-app openclaw` starts it
+    again with the corrected list.
+
+To see the exact value in the browser, sign in and open
+`https://echo.<DOMAINNAME>`, which echoes the `X-Forwarded-User` header that
+forward-auth sends. `https://auth.<DOMAINNAME>/profile` shows the provider and
+email of the session.
+
+To see the value that reaches OpenClaw, capture it on `svlnas`. Traefik
+connects to OpenClaw over plain HTTP on port 18789 through the
+`openclaw-frontend` bridge, whose Linux interface name is `br-` plus the first
+12 characters of the network ID:
+
+```sh
+OC_BR="br-$(sudo docker network inspect -f '{{.Id}}' openclaw-frontend | cut -c1-12)"
+sudo timeout 30 tcpdump -i "$OC_BR" -l -A -s0 'tcp dst port 18789' 2>/dev/null | grep -aioE 'x-forwarded-(user|host|proto): .*' | sort | uniq -c | cat -A
+```
+
+Run it, then reload the Control UI within 30 seconds. The output lists only
+the `X-Forwarded-User`, `X-Forwarded-Host` and `X-Forwarded-Proto` lines with a
+count each, so cookies are not printed. `cat -A` makes hidden characters
+visible. Every header line ends in `^M$` (CRLF), which is normal. The output
+contains your email, so do not paste it into public issues.
+
+### `openclaw-frontend` cannot be recreated during the migration
+
+Symptom: after `sudo docker network disconnect openclaw-frontend traefik`,
+`dccd-app openclaw` still fails to recreate the `openclaw-frontend` network.
+
+Cause: an earlier failed deploy left the `openclaw` container exited and still
+referencing the old network, so Compose cannot recreate `openclaw-frontend`.
+`openclaw-init` uses `network_mode: none` and is never attached.
+
+Run the recovery on `svlnas`. First remove the container and list what is
+still attached to the network:
+
+```sh
+sudo docker rm openclaw
+sudo docker network inspect openclaw-frontend --format '{{range .Containers}}{{.Name}} {{end}}'
+```
+
+Removing the container loses no data. All state is in the `./data` bind mount,
+and Compose recreates the container on the next deploy. The `network inspect`
+command must print nothing. If it lists `traefik`, run the `network disconnect`
+command again. If it lists another container, stop it or disconnect it from
+the network first. Then remove the network and redeploy:
+
+```sh
+sudo docker network rm openclaw-frontend
+dccd-app openclaw
+dccd-app traefik
+sudo docker network inspect openclaw-frontend --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+sudo docker inspect traefik --format '{{(index .NetworkSettings.Networks "openclaw-frontend").IPAddress}}'
+```
+
+The last two commands must print `172.30.100.24/29` and `172.30.100.30`, as in
+the migration warning in [Offline provisioning](#offline-provisioning).
 
 ### `openclaw qr` fails with `Gateway is only bound to loopback`
 

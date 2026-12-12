@@ -151,7 +151,7 @@ These steps are manual and have not been run on a host. Complete them before the
 - Sign in with Entra ID. Access works as before.
 - Sign in with Pocket ID as a user in the allowed group. Access works.
 - Sign in with Pocket ID as a user outside the allowed group. Access is denied.
-- Open `https://auth.<DOMAINNAME>/portals/main/profile` after signing in to see the active session.
+- After signing in, open `https://auth.<DOMAINNAME>/profile` to see the provider, email and groups of the active session. The default `main` portal serves it, so `/portals/main/profile` is equivalent, while the singular `/portal/main/profile` returns 404.
 - Existing Entra sessions still work without a new login.
 - The Gatus entry for Traefik Forward Auth stays green.
 - The `traefik-forward-auth` container can reach `https://id.${DOMAINNAME}`. This needs the `id.${DOMAINNAME}` record in the UniFi gateway, because the container uses Docker's default DNS and does not query Unbound. If the Pocket ID callback fails, see [Troubleshooting](#troubleshooting). Also confirm the container still starts when Pocket ID is unavailable, which has not been tested.
