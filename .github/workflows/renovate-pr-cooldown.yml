@@ -6,8 +6,9 @@ name: Renovate PR cooldown
 # is the only one Renovate reads a release timestamp from. The shared presets
 # set those to minimumReleaseAgeBehaviour=timestamp-optional and mark their
 # branches `renovate/docker-gated-`. The reusable workflow posts a required
-# `pr-cooldown` status check that only turns green once the PR branch head
-# commit is >=14 days old; GitHub auto-merge then merges. Human and non-gated
+# `pr-cooldown` status check that only turns green once the PR has proposed
+# its current change for >=14 days (a rebase that keeps the same version does
+# not restart the clock); GitHub auto-merge then merges. Human and non-gated
 # PRs always get a passing status. See DevSecNinja/.github
 # docs/design-decisions/0005-pr-age-cooldown-for-untrusted-timestamps.md and
 # truenas-apps#115.
@@ -27,7 +28,7 @@ permissions:
 
 jobs:
   cooldown:
-    uses: DevSecNinja/.github/.github/workflows/renovate-pr-cooldown.yml@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+    uses: DevSecNinja/.github/.github/workflows/renovate-pr-cooldown.yml@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
     permissions:
       contents: read
       pull-requests: read

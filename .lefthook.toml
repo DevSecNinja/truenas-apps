@@ -88,6 +88,12 @@ glob = ["truenas-apps.json", "services/**/compose.yaml"]
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dccd/unit tests/sops-secrets/unit tests/immich tests/pocket-id tests/traefik-forward-auth tests/openclaw tests/copilot-host"
 glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate-sops-secrets.sh", "scripts/sops-common.sh", "services/karakeep/compose.yaml", "services/changedetection/compose.yaml", "services/open-archiver/compose.yaml", "services/immich/**", "services/pocket-id/**", "services/traefik-forward-auth/**", "services/openclaw/backup-check.sh", "scripts/openclaw-ha-token.sh", "scripts/openclaw-ha-agent-profile.sh", "services/openclaw/ha-agent/**", "scripts/lib/openclaw-ha-token.py", "tests/dccd/unit/**", "tests/dccd/helpers/**", "tests/sops-secrets/unit/**", "tests/sops-secrets/helpers/**", "tests/immich/**", "tests/pocket-id/**", "tests/traefik-forward-auth/**", "tests/openclaw/**", "services/copilot-host/config/**", "tests/copilot-host/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.workflow-pin-tests]
+# Fast offline guards: DevSecNinja/.github pins name a release tag and zizmor
+# configs carry no file:line ignores.
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/workflows"
+glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**"]
+
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]
