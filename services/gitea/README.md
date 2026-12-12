@@ -362,15 +362,15 @@ Everything lives in the app dataset `vm-pool/apps/services/gitea` and has
 vm-pool 3-layer coverage. Treat `./data` and all backups as containing the
 GitHub token.
 
-| Path                                                              | Classification              | Recovery                                                                         |
-| ----------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------- |
-| `./backups/db-backup`                                             | AGE-encrypted SQLite dumps  | 48-hour local retention; also in ZFS snapshots, replica and Azure                |
-| `./data/etc/app.ini`                                              | Critical mutable file state | Holds generated `INTERNAL_TOKEN` and JWT secrets; restore from a ZFS snapshot    |
-| `./data/gitea/data/gitea.db`                                      | Database                    | `gitea-db-backup` dump plus ZFS snapshots                                        |
-| `./data/gitea/git/lfs`                                            | Critical mutable file state | Local copy of upstream LFS objects; history only through ZFS snapshots           |
-| `./data/gitea/git/repositories`                                   | Critical mutable file state | Local copy of upstream; history only through ZFS snapshots                       |
-| `./data/gitea/tmp`; sessions and queues under `./data/gitea/data` | Regeneratable               | Safe to lose while stopped                                                       |
-| `./data/mirror-sync`                                              | Regenerable token and state | Delete `gitea-token` and redeploy to reissue; `state.json` holds the fingerprint |
+| Path                                                              | Classification              | Recovery                                                                                                          |
+| ----------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `./backups/db-backup`                                             | AGE-encrypted SQLite dumps  | 48-hour local retention; also in ZFS snapshots, replica and Azure                                                 |
+| `./data/etc/app.ini`                                              | Critical mutable file state | Holds generated `INTERNAL_TOKEN` and JWT secrets; restore from a ZFS snapshot                                     |
+| `./data/gitea/data/gitea.db`                                      | Database                    | `gitea-db-backup` dump plus ZFS snapshots                                                                         |
+| `./data/gitea/git/lfs`                                            | Critical mutable file state | Local copy of upstream LFS objects; history only through ZFS snapshots                                            |
+| `./data/gitea/git/repositories`                                   | Critical mutable file state | Local copy of upstream; history only through ZFS snapshots                                                        |
+| `./data/gitea/tmp`; sessions and queues under `./data/gitea/data` | Regeneratable               | Safe to lose while stopped                                                                                        |
+| `./data/mirror-sync`                                              | Regenerable token and state | Delete `gitea-token` and `state.json` after a database restore so the token is reissued and credentials refreshed |
 
 ## Database Backup
 

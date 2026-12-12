@@ -1709,9 +1709,22 @@ sensitive: repository remotes hold the GitHub token.
     sudo chown -R 3136:3136 "${APP_DIR}/data/gitea" "${APP_DIR}/data/etc"
     ```
 
-5. Start the app with `dccd-app gitea`, which also runs the discovery job and
+5. Reset the sync job's cached state, which is newer than the restored
+    database: the bot token file may name a token the restored database does
+    not know, and the fingerprint would skip the credential refresh the
+    restored mirrors need.
+
+    ```sh
+    sudo rm -f "${APP_DIR}/data/mirror-sync/gitea-token" "${APP_DIR}/data/mirror-sync/state.json"
+    ```
+
+    On the next start `gitea-bootstrap` issues a new bot token, and the job
+    treats the missing fingerprint as a change and refreshes every mirror's
+    credentials with the current GitHub token. Revoke the bot's older tokens
+    in Gitea afterwards.
+6. Start the app with `dccd-app gitea`, which also runs the discovery job and
     a fresh backup.
-6. Verify: sign in and check the `DevSecNinja` organization's repositories
+7. Verify: sign in and check the `DevSecNinja` organization's repositories
     and topics (or list them through the API), run `git fsck` on a
     representative repository, and trigger **Synchronize Now** on one mirror.
 
@@ -1719,9 +1732,10 @@ sensitive: repository remotes hold the GitHub token.
     sudo docker exec gitea git -C /var/lib/gitea/git/repositories/devsecninja/<repo>.git fsck
     ```
 
-7. Check `docker logs gitea-mirror-sync` for errors, resume automation, and
-    confirm the next `dccd-all` backup check passes. Delete the scratch
-    plaintext and the `@pre-restore` snapshot once recovery is accepted.
+8. Check `docker logs gitea-mirror-sync` for errors and a non-zero
+    `credentials_updated` count, resume automation, and confirm the next
+    `dccd-all` backup check passes. Delete the scratch plaintext and the
+    `@pre-restore` snapshot once recovery is accepted.
 
 ---
 
@@ -2120,7 +2134,7 @@ backs up the named database engine, not arbitrary files on the volume).
 | Gatus          | `./data/sidecar-config`                                           | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                     |
 | Gitea          | `./data/etc/app.ini`                                              | **Critical mutable file state** (generated `INTERNAL_TOKEN` and JWT secrets)                                                                 | vm-pool 3-layer; not deployed              | Not in `gitea-db-backup`. `SECRET_KEY` comes from SOPS.                                                                                                                                   |
 | Gitea          | `./data/gitea/git/repositories`, `./data/gitea/git/lfs`           | **Critical mutable file state** (local copy of upstream repositories and LFS objects; remotes hold the GitHub token)                         | vm-pool 3-layer; not deployed              | Not in the dump. Pull mirrors prune, so overwritten history survives only in ZFS snapshots; see [Restore Gitea](#restore-gitea).                                                          |
-| Gitea          | `./data/mirror-sync`                                              | Regeneratable (bot token and token fingerprint)                                                                                              | vm-pool 3-layer; not deployed              | Delete `gitea-token` and redeploy to reissue.                                                                                                                                             |
+| Gitea          | `./data/mirror-sync`                                              | Regeneratable (bot token and token fingerprint)                                                                                              | vm-pool 3-layer; not deployed              | Delete `gitea-token` and `state.json` after any database restore (see [Restore Gitea](#restore-gitea)).                                                                                   |
 | Gitea          | `./data/gitea/tmp`; sessions and queues under `./data/gitea/data` | Regeneratable cache                                                                                                                          | vm-pool 3-layer; not deployed              | Safe to lose while Gitea is stopped.                                                                                                                                                      |
 | Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                               |
 | Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)              | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                   |
