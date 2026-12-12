@@ -88,8 +88,8 @@ prerequisites are complete.
 [Gitea](services/gitea/README.md) is also a blocked candidate, not a running
 service. Do not provision its dataset or create its Custom App until the
 [activation gates](services/gitea/README.md#activation-gates) are met: the
-shared AGE backup recipient, owner sign-off on the image review, the SOPS
-secrets, and a separate reviewed activation PR.
+shared AGE backup recipient, the SOPS secrets, and a separate reviewed
+activation PR. The owner cleared the image review on 2026-12-12.
 
 [Pocket ID](services/pocket-id/README.md), introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), is a user-approved

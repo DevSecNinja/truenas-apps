@@ -14,10 +14,10 @@ Implemented under [issue #1007](https://github.com/DevSecNinja/truenas-apps/issu
 !!! danger "Do not deploy yet"
     The stack is blocked until every [activation gate](#activation-gates) is
     met: the shared AGE backup recipient
-    ([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)), owner
-    sign-off on the [Gitea image review](#adoption-review-2026-12-12) or a
-    re-scanned newer release, the SOPS secrets, and a separate reviewed
-    activation PR. The [rollout steps](#rollout-after-activation) are recorded
+    ([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)), the
+    SOPS secrets, and a separate reviewed activation PR. The owner cleared the
+    [Gitea image review](#adoption-review-2026-12-12) on 2026-12-12. The
+    [rollout steps](#rollout-after-activation) are recorded
     for later use only. Nothing here has run on the TrueNAS host.
 
 ## Why
@@ -76,7 +76,7 @@ All images except the DHI Python image are digest-pinned in Compose.
 | ------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `gitea`                   | `docker.io/gitea/gitea:28.4.0-rootless` | Web UI, API, pull mirrors, SQLite (WAL) database                                                     |
 | `gitea-bootstrap`         | Same Gitea image                        | One-shot CLI, no network: creates the local `mirror-bot` account and its scoped API token if missing |
-| `gitea-db-backup`         | `docker.io/nfrastack/db-backup:5.1.0`   | One-shot AGE-encrypted SQLite dump, no network; db-backup v5 pilot                                   |
+| `gitea-db-backup`         | `docker.io/nfrastack/db-backup:5.1.2`   | One-shot AGE-encrypted SQLite dump, no network; db-backup v5 pilot                                   |
 | `gitea-init`              | `docker.io/library/busybox:1.38.0`      | Validates required secrets, prepares `./data` roots; never touches `./config`                        |
 | `gitea-mirror-sync`       | `dhi.io/python:3.14-debian13`           | One-shot discovery and reconcile job                                                                 |
 | `gitea-mirror-sync-proxy` | `docker.io/ubuntu/squid:7.2-26.04_edge` | Egress allowlist for the job                                                                         |
@@ -352,7 +352,7 @@ GitHub token.
 
 | Property   | Configuration                                                                                                              |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Image      | `docker.io/nfrastack/db-backup:5.1.0`, digest-pinned; Renovate allows 5.x only for this file                               |
+| Image      | `docker.io/nfrastack/db-backup:5.1.2`, digest-pinned; Renovate allows 5.x only for this file                               |
 | Config     | `config/db-backup.yml`: job `db01`, SQLite source mounted read-only, zstd, SHA1, `within: 2880m` retention                 |
 | Encryption | AGE to `DB_BACKUP_AGE_RECIPIENT` from `services/shared/env/db-backup.env` (added by #1083); refuses to run without it      |
 | Identity   | Image-local `giteabackup` (`3136:3136`), created by `CONTAINER_INIT_PRE_COMMAND`                                           |
@@ -370,13 +370,13 @@ Gitea is the db-backup v5 pilot, replacing the on-hold Gatus pilot
 Trivy 0.76.0, database updated 2026-12-12 13:08 UTC, `linux/amd64`. Counts are
 raw HIGH/CRITICAL entries, not deduplicated findings.
 
-| Image                                   | Exact artifact                                                                                                                                                                 | Scan                                            | Maintenance flag                  | Decision                                                                   |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------- |
-| `docker.io/gitea/gitea:28.4.0-rootless` | Index `sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a` (amd64 manifest `0a28ed70…`, arm64 `49d23f30…`, also riscv64); Alpine 3.24.4, built 2026-11-15 | 19 HIGH, 0 CRITICAL; fixable entries below      | **partial**, medium confidence    | **Blocked** pending owner sign-off or a re-scanned 28.5.0+                 |
-| `dhi.io/python:3.14-debian13`           | amd64 manifest `sha256:380cda12…`, arm64 `a11c48db…`; Python 3.14.11, OpenSSL 3.5.10, Debian 13.8, built 2026-12-12; tag-only pin                                              | 16 HIGH, none fixable                           | **well maintained** (DHI), medium | Does not block                                                             |
-| `docker.io/nfrastack/db-backup:5.1.0`   | `sha256:ba22f39d350e84a0f68cb7395b4ac813c0d1c1fbbb92dd5937050e45b84d7942`; Alpine 3.24.4                                                                                       | 9 HIGH fixable: BusyBox httpd, OpenSSL QUIC DoS | Not recorded                      | Not applicable (no network, no httpd); 5.1.2 scans clean, bump recommended |
-| `docker.io/library/busybox:1.38.0`      | Same pin as the Pocket ID init                                                                                                                                                 | Reused review                                   | Reused                            | Reused                                                                     |
-| `docker.io/ubuntu/squid:7.2-26.04_edge` | Same pin as the Immich proxies                                                                                                                                                 | Reused review                                   | Reused                            | Reused                                                                     |
+| Image                                   | Exact artifact                                                                                                                                                                 | Scan                                       | Maintenance flag                  | Decision                                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ | --------------------------------- | --------------------------------------------------------------------------- |
+| `docker.io/gitea/gitea:28.4.0-rootless` | Index `sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a` (amd64 manifest `0a28ed70…`, arm64 `49d23f30…`, also riscv64); Alpine 3.24.4, built 2026-11-15 | 19 HIGH, 0 CRITICAL; fixable entries below | **partial**, medium confidence    | **Cleared by the owner 2026-12-12** for this exact digest and configuration |
+| `dhi.io/python:3.14-debian13`           | amd64 manifest `sha256:380cda12…`, arm64 `a11c48db…`; Python 3.14.11, OpenSSL 3.5.10, Debian 13.8, built 2026-12-12; tag-only pin                                              | 16 HIGH, none fixable                      | **well maintained** (DHI), medium | Does not block                                                              |
+| `docker.io/nfrastack/db-backup:5.1.2`   | `sha256:e168f1cdbee194465b694e38311ad87a993d00e739e9f59c06ae25ea92111bfa`; Alpine 3.24.4, published 2026-12-07                                                                 | 0 HIGH/CRITICAL                            | Not recorded                      | Does not block                                                              |
+| `docker.io/library/busybox:1.38.0`      | Same pin as the Pocket ID init                                                                                                                                                 | Reused review                              | Reused                            | Reused                                                                      |
+| `docker.io/ubuntu/squid:7.2-26.04_edge` | Same pin as the Immich proxies                                                                                                                                                 | Reused review                              | Reused                            | Reused                                                                      |
 
 Gitea image findings and applicability:
 
@@ -394,20 +394,22 @@ age), releases about every two weeks, and supports only the latest major in
 `SECURITY.md`. Stable tags are not rebuilt between releases, so Alpine fixes
 arrive with the next release (28.4.0 added `apk upgrade` at build time).
 
-**Decision:** the analysis finds no fixable finding applicable to this
-configuration. Under the
-[adoption gate](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership),
-the owner must sign off on that analysis or wait for 28.5.0+ and re-scan.
-Until then the service stays blocked.
+**Decision (owner, 2026-12-12): cleared.** The analysis above finds no fixable
+finding applicable to this configuration, and the owner accepted it under the
+[adoption gate](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership) for
+this exact digest and the configuration in `compose.yaml` (packages disabled,
+egress only through `gitea-proxy`, no signing). The clearance does not carry
+over to a new digest or a configuration change: re-scan and re-review every
+image update.
 
 The DHI Python findings (expat, ncurses, SQLite FTS5/session, util-linux mount
 helpers through `libuuid`) have no fix; the job uses only `json`, `urllib` and
-`hashlib`. db-backup 5.1.0 is the version proven by
-`scripts/gha-backup-restore-test-v5.sh`
+`hashlib`. db-backup 5.1.2 uses the same configuration shape as the 5.1.0 run
+proven by `scripts/gha-backup-restore-test-v5.sh`
 ([#1054](https://github.com/DevSecNinja/truenas-apps/issues/1054),
-[#1080](https://github.com/DevSecNinja/truenas-apps/issues/1080)); 5.1.2
-(2026-12-07) scans with 0 HIGH/CRITICAL. Accept Renovate's bump after
-re-running the v5 CI restore test.
+[#1080](https://github.com/DevSecNinja/truenas-apps/issues/1080)) and passed
+the synthetic backup/restore test below. Re-run that test before accepting a
+later v5 update.
 
 ## Synthetic Test Evidence 2026-12-12
 
@@ -416,19 +418,19 @@ override added a synthetic upstream Gitea acting as the GitHub git host, a fake
 GitHub REST API, and local-network migration allowances for that upstream only.
 This is not host or deployment evidence.
 
-| Area             | Result                                                                                                                                                          |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hardened runtime | Gitea ran as `3136:3136`, read-only root, all capabilities dropped; data directories `3136:3136` mode `0700`; `up --wait` passed                                |
-| Bootstrap        | `mirror-bot` and scoped token created; rerun was a no-op                                                                                                        |
-| Initial import   | Public and private repositories mirrored as private pull mirrors with ID topics; refs matched upstream                                                          |
-| Incremental sync | New commit, branch and tag propagated                                                                                                                           |
-| Discovery        | New archived repository added with `upstream-archived`; rerun created none                                                                                      |
-| Missing upstream | Mirror paused and kept; resumed when the repository reappeared                                                                                                  |
-| Token rotation   | Job updated credentials on 3 mirrors; later commits synced                                                                                                      |
-| Staleness        | Failing mirror reported stale and the job exited `1`; restoring credentials recovered it                                                                        |
-| Backup           | One `db01` start and completion; one `.sql.zst.age` plus JSON sidecar, both `3136:3136` mode `0600`; refused without a recipient                                |
-| Restore          | Decrypted dump loaded into SQLite (`integrity_check` ok); restored Gitea showed repositories, topics and a sentinel; `git fsck` clean; post-restore sync worked |
-| Egress           | Direct egress failed; `github.com` allowed, other hosts denied; a real public GitHub mirror worked through the proxy; job proxy allowed only `api.github.com`   |
+| Area             | Result                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Hardened runtime | Gitea ran as `3136:3136`, read-only root, all capabilities dropped; data directories `3136:3136` mode `0700`; `up --wait` passed                                                                 |
+| Bootstrap        | `mirror-bot` and scoped token created; rerun was a no-op                                                                                                                                         |
+| Initial import   | Public and private repositories mirrored as private pull mirrors with ID topics; refs matched upstream                                                                                           |
+| Incremental sync | New commit, branch and tag propagated                                                                                                                                                            |
+| Discovery        | New archived repository added with `upstream-archived`; rerun created none                                                                                                                       |
+| Missing upstream | Mirror paused and kept; resumed when the repository reappeared                                                                                                                                   |
+| Token rotation   | Job updated credentials on 3 mirrors; later commits synced                                                                                                                                       |
+| Staleness        | Failing mirror reported stale and the job exited `1`; restoring credentials recovered it                                                                                                         |
+| Backup           | One `db01` start and completion; one `.sql.zst.age` plus JSON sidecar, both `3136:3136` mode `0600`; refused without a recipient. Run with 5.1.0 first, then repeated on the pinned 5.1.2 digest |
+| Restore          | Decrypted dump loaded into SQLite (`integrity_check` ok); restored Gitea showed repositories, topics and a sentinel; `git fsck` clean; post-restore sync worked. Repeated with the 5.1.2 dump    |
+| Egress           | Direct egress failed; `github.com` allowed, other hosts denied; a real public GitHub mirror worked through the proxy; job proxy allowed only `api.github.com`                                    |
 
 Not covered: Git LFS download host, wiki sync, Traefik routing, Forward Auth
 and OIDC, TrueNAS provisioning, `dccd.sh -B` against this sidecar, and arm64.
@@ -441,9 +443,9 @@ All gates must be met before any rollout:
     the owner generates the AGE key (private key in 1Password), and a small PR
     adds the public recipient as `DB_BACKUP_AGE_RECIPIENT` in
     `services/shared/env/db-backup.env`.
-2. **Image sign-off:** the owner signs off on the
-    [Gitea image analysis](#adoption-review-2026-12-12), or a re-scanned
-    28.5.0+ clears it.
+2. **Image review:** cleared by the owner on 2026-12-12 for the pinned
+    [Gitea digest](#adoption-review-2026-12-12). A new digest needs a new
+    scan and review before rollout.
 3. **Secrets:** `GITEA_SECRET_KEY` generated; `DOMAINNAME` and
     `GITHUB_MIRROR_TOKEN` filled (see [Secrets](#secrets)).
 4. **Reviewed activation PR:**

@@ -1033,7 +1033,7 @@ database sidecars' 48-hour cleanup policy.
 The following stateful databases have application-consistent backup sidecars
 in their compose files today. Dawarich, Open Archiver, and Pocket ID use
 `docker.io/nfrastack/db-backup:4.9.2`; the Gitea candidate uses
-`docker.io/nfrastack/db-backup:5.1.0` as the [v5 pilot](#gitea-v5-pilot); the
+`docker.io/nfrastack/db-backup:5.1.2` as the [v5 pilot](#gitea-v5-pilot); the
 other stacks currently use `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
 point that a raw filesystem snapshot may not guarantee (especially for
@@ -1061,7 +1061,7 @@ recipient.
 | Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4               | GPG        | `services/bitwarden/backups/db-backup/`      |
 | Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2            | GPG        | `services/dawarich/backups/db-backup/`       |
 | Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4               | GPG        | `services/gatus/backups/db-backup/`          |
-| Gitea          | SQLite                                              | `gitea-db-backup`          | nfrastack 5.1.0 (v5 pilot) | AGE        | `services/gitea/backups/db-backup/`          |
+| Gitea          | SQLite                                              | `gitea-db-backup`          | nfrastack 5.1.2 (v5 pilot) | AGE        | `services/gitea/backups/db-backup/`          |
 | Home Assistant | SQLite                                              | `home-assistant-db-backup` | tiredofit v4               | GPG        | `services/home-assistant/backups/db-backup/` |
 | Immich         | PostgreSQL                                          | `immich-db-backup`         | tiredofit v4               | GPG        | `services/immich/backups/db-backup/`         |
 | Karakeep       | SQLite                                              | `karakeep-db-backup`       | tiredofit v4               | GPG        | `services/karakeep/backups/db-backup/`       |
@@ -1201,10 +1201,14 @@ blocked candidate and has not run on the host.
 - A Renovate rule allows the 5.x line only for `services/gitea/compose.yaml`.
     Every other stack keeps the v4 constraint above.
 - The Pocket ID backup-only exception does not apply.
-- 5.1.0 is the version proven by `scripts/gha-backup-restore-test-v5.sh`
+- 5.1.2 (`sha256:e168f1cdbee194465b694e38311ad87a993d00e739e9f59c06ae25ea92111bfa`)
+    is pinned. It uses the same configuration shape as the 5.1.0 run proven by
+    `scripts/gha-backup-restore-test-v5.sh`
     ([#1054](https://github.com/DevSecNinja/truenas-apps/issues/1054),
-    [#1080](https://github.com/DevSecNinja/truenas-apps/issues/1080)). 5.1.2
-    scans clean; accept the bump after re-running that test.
+    [#1080](https://github.com/DevSecNinja/truenas-apps/issues/1080)), scans
+    with no HIGH/CRITICAL findings, and passed the Gitea synthetic
+    backup/restore test on 2026-12-12. Re-run that test before accepting a
+    later v5 update.
 - `config/db-backup.yml` defines one job `db01`: SQLite source mounted
     read-only, zstd, SHA1, AGE encryption to `DB_BACKUP_AGE_RECIPIENT` from
     `services/shared/env/db-backup.env`, and `within: 2880m` retention.
