@@ -117,6 +117,7 @@ gitea_env() {
   [ "$(gitea_env gitea GITEA__server__START_SSH_SERVER)" = "false" ]
   [ "$(gitea_env gitea GITEA__service__DISABLE_REGISTRATION)" = "true" ]
   [ "$(gitea_env gitea GITEA__service__REQUIRE_SIGNIN_VIEW)" = "true" ]
+  [ "$(gitea_env gitea GITEA__service__ENABLE_BASIC_AUTHENTICATION)" = "false" ]
   [ "$(gitea_env gitea GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION)" = "false" ]
   [ "$(gitea_env gitea GITEA__oauth2_client__ACCOUNT_LINKING)" = "login" ]
   [ "$(gitea_env gitea GITEA__repository__FORCE_PRIVATE)" = "true" ]

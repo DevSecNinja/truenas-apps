@@ -61,8 +61,11 @@ skips it for read operations only, matched by method and path. Pushes
 (`git-receive-pack`), LFS uploads (`PUT`), LFS verification and `/api` do not
 match and stay behind Forward Auth. A local Traefik v3.6 check confirmed the
 read requests match and the write requests fall through.
-`REQUIRE_SIGNIN_VIEW` makes Gitea reject anonymous requests, so clone with a
-Gitea personal access token as the HTTP password. SSH is disabled.
+`REQUIRE_SIGNIN_VIEW` makes Gitea reject anonymous requests, and
+`ENABLE_BASIC_AUTHENTICATION=false` rejects account passwords over HTTP, so
+clone with a Gitea personal access token as the HTTP password. A local test
+on 28.4.0 confirmed: anonymous and password requests get `401`, a token
+clone works. SSH is disabled.
 
 Homepage lists Gitea under **Productivity**.
 

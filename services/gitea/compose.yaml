@@ -92,6 +92,8 @@ services:
       GITEA__security__SECRET_KEY: ${GITEA_SECRET_KEY:-}
       GITEA__service__DISABLE_REGISTRATION: "true"
       GITEA__service__REQUIRE_SIGNIN_VIEW: "true"
+      # Git over HTTPS accepts only tokens; account passwords work only in the UI.
+      GITEA__service__ENABLE_BASIC_AUTHENTICATION: "false"
       GITEA__service__DEFAULT_KEEP_EMAIL_PRIVATE: "true"
       GITEA__service__ENABLE_NOTIFY_MAIL: "false"
       GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION: "false"

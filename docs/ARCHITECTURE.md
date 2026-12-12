@@ -864,8 +864,9 @@ the routers are inert.
     `chain-no-auth@file` router matches only read operations by method and
     path: `GET`/`HEAD` on `info/refs` and LFS objects, `POST` on
     `git-upload-pack` and the LFS batch endpoint. Pushes, LFS uploads and
-    `/api` stay behind Forward Auth. `REQUIRE_SIGNIN_VIEW` makes Gitea require
-    a personal access token on every request.
+    `/api` stay behind Forward Auth. `REQUIRE_SIGNIN_VIEW` and
+    `ENABLE_BASIC_AUTHENTICATION=false` make Gitea require a personal access
+    token on every request; account passwords are not accepted over HTTP.
 - **UI and API:** `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in
     through Pocket ID OIDC with auto-registration off. Gitea reaches
     `id.${DOMAINNAME}` through a Traefik network alias on `gitea-frontend`
