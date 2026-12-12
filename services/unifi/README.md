@@ -71,11 +71,21 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 ## Upgrade Notes
 
+### Supported MongoDB Versions
+
+UniFi Network supports MongoDB 3.6.0 up to, but not including, 8.1.0. Ubiquiti's own `unifi` Debian package (10.6.101 and 10.6.109) depends on `mongodb-org-server (>= 3.6.0)` and `mongodb-org-server (<< 8.1.0)`. The [linuxserver documentation](https://github.com/linuxserver/docker-unifi-network-application#setting-up-your-external-database) lists MongoDB 3.6 to 7.0, plus 8.0 from UniFi 9.0.
+
+The current MongoDB 8.3.11 pin is out of support. The move back to 8.0 is tracked in [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248). Renovate caps the `mongo` image below 8.1, so the 8.3.11 pin no longer receives updates. Never bump the image past 8.0.x manually.
+
+### Major-Version Upgrades
+
 MongoDB does not support automatic major-version upgrades. Before upgrading to a new major version, set the feature compatibility version on the current release:
 
 ```sh
-export MONGO_VERSION=8.2  # Set to your CURRENT MongoDB major version
+export MONGO_VERSION=8.3  # Set to your CURRENT MongoDB major version
 docker compose exec unifi-db mongosh --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "'$MONGO_VERSION'" })'
 ```
 
 Then update the image tag and redeploy. Check the [MongoDB upgrade docs](https://www.mongodb.com/docs/manual/release-notes/) for breaking changes between major versions.
+
+Setting the feature compatibility version does not allow moving from a rapid release such as 8.3 back to 8.0. Use the dump-and-restore procedure in [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248) instead.

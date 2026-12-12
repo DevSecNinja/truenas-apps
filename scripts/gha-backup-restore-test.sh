@@ -48,8 +48,12 @@ set -euo pipefail
 # --- Image references (kept in sync with services/*/compose.yaml) ----------------
 # renovate: datasource=docker depName=docker.io/library/postgres
 POSTGRES_IMAGE="docker.io/library/postgres:18.3-alpine@sha256:4da1a4828be12604092fa55311276f08f9224a74a62dcb4708bd7439e2a03911"
+# UniFi Network supports MongoDB from 3.6 up to, but not including, 8.1 (see
+# services/unifi/README.md), and renovate.json5 caps this image below 8.1.
+# Deliberately not in sync with services/unifi/compose.yaml for now: that
+# unsupported 8.3 pin stays until the production downgrade in #1248.
 # renovate: datasource=docker depName=docker.io/library/mongo
-MONGO_IMAGE="docker.io/library/mongo:8.2.6@sha256:eea8506335198f8b359865b32004036310854a935fbd317083817c614152818f"
+MONGO_IMAGE="docker.io/library/mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908"
 # renovate: datasource=docker depName=docker.io/tiredofit/db-backup
 DB_BACKUP_IMAGE="docker.io/tiredofit/db-backup:4.1.100@sha256:78e3cb669ee9648c1a4ab7e8421c6e89d01b659bfa5963f7611a2347b2009eab"
 
@@ -118,14 +122,45 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Replace the test credentials with a placeholder in text read from stdin.
+# Bash pattern substitution with a quoted pattern matches literally, so no
+# character in the credentials needs escaping.
+redact_test_secrets() {
+    local line
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line//"${DB_PASS}"/[REDACTED]}"
+        line="${line//"${ENC_PASSPHRASE}"/[REDACTED]}"
+        printf '%s\n' "${line}"
+    done
+}
+
+# Print why a database container never passed its readiness check: the last
+# client output, the container state, and its most recent log lines.
+report_readiness_failure() {
+    local container="$1"
+    local last_output="$2"
+    log_error "Last readiness check output from ${container}:"
+    printf '%s\n' "${last_output:-<no output>}" | redact_test_secrets >&2
+    log_error "Container state of ${container}:"
+    docker inspect \
+        --format 'status={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}} restarting={{.State.Restarting}} started_at={{.State.StartedAt}} finished_at={{.State.FinishedAt}} error={{.State.Error}}' \
+        "${container}" 2>&1 | redact_test_secrets >&2 || true
+    log_error "Last 50 log lines of ${container}:"
+    docker logs --tail 50 "${container}" 2>&1 | redact_test_secrets >&2 || true
+}
+
 wait_for_postgres() {
     local container="$1"
     local attempts=0
     local max=30
+    local last_output=""
     log_info "Waiting for PostgreSQL in ${container} to become ready..."
-    until docker exec "${container}" pg_isready -U "${DB_USER}" -d "${DB_NAME}" >/dev/null 2>&1; do
+    until last_output="$(docker exec "${container}" pg_isready -U "${DB_USER}" -d "${DB_NAME}" 2>&1)"; do
         attempts=$((attempts + 1))
-        [ "${attempts}" -ge "${max}" ] && die "${container} did not become ready after ${max} attempts"
+        if [ "${attempts}" -ge "${max}" ]; then
+            report_readiness_failure "${container}" "${last_output}"
+            die "${container} did not become ready after ${max} attempts"
+        fi
         sleep 2
     done
     log_info "${container} is ready"
@@ -135,17 +170,21 @@ wait_for_mongo() {
     local container="$1"
     local attempts=0
     local max=30
+    local last_output=""
     log_info "Waiting for MongoDB in ${container} to become ready..."
     # mongosh is shipped in the official mongo image. Authenticate against the
     # admin DB to be sure user provisioning has finished, not just the daemon.
-    until docker exec "${container}" mongosh \
+    until last_output="$(docker exec "${container}" mongosh \
         --quiet \
         --username "${DB_USER}" \
         --password "${DB_PASS}" \
         --authenticationDatabase admin \
-        --eval "db.adminCommand('ping')" >/dev/null 2>&1; do
+        --eval "db.adminCommand('ping')" 2>&1)"; do
         attempts=$((attempts + 1))
-        [ "${attempts}" -ge "${max}" ] && die "${container} did not become ready after ${max} attempts"
+        if [ "${attempts}" -ge "${max}" ]; then
+            report_readiness_failure "${container}" "${last_output}"
+            die "${container} did not become ready after ${max} attempts"
+        fi
         sleep 2
     done
     log_info "${container} is ready"
