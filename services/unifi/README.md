@@ -77,7 +77,7 @@ UniFi Network supports MongoDB 3.6.0 up to, but not including, 8.1.0. Ubiquiti's
 
 Production `unifi-db` runs MongoDB 8.3 (currently 8.3.11) stably, but 8.3 is outside Ubiquiti's supported range. This makes UniFi Network upgrades riskier, because a future UniFi release could rely on behaviour that Ubiquiti only tests on supported MongoDB versions, so check the UniFi release notes before upgrading UniFi.
 
-Renovate allows only 8.3 patch releases for `services/unifi/compose.yaml` (no 8.4+ and no 9.x) until Ubiquiti's package allows a newer MongoDB, while the CI backup/restore test image stays on the supported 8.0 line. Moving back to 8.0 is a dump-and-restore migration tracked in [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248), recommended when convenient but not urgent. Never bump UniFi's MongoDB to 8.4+ or 9.x manually.
+Renovate allows only 8.3 patch releases for `services/unifi/compose.yaml` (no 8.4+ and no 9.x) until Ubiquiti's package allows a newer MongoDB, while the CI backup/restore test image stays on the supported 8.0 line. Moving back to 8.0 is optional and recommended when convenient, but not urgent. It can use MongoDB's documented [in-place standalone downgrade](https://www.mongodb.com/docs/v8.3/release-notes/8.3-downgrade-to-8.0-standalone/) or a dump-and-restore, both tracked in [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248). Never bump UniFi's MongoDB to 8.4+ or 9.x manually.
 
 ### Major-Version Upgrades
 
@@ -90,4 +90,4 @@ docker compose exec unifi-db mongosh --eval 'db.adminCommand({ setFeatureCompati
 
 Then update the image tag and redeploy. Check the [MongoDB upgrade docs](https://www.mongodb.com/docs/manual/release-notes/) for breaking changes between major versions.
 
-Setting the feature compatibility version does not allow moving from a rapid release such as 8.3 back to 8.0. Use the dump-and-restore procedure in [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248) instead.
+To go back from 8.3 to 8.0, follow MongoDB's [in-place standalone downgrade](https://www.mongodb.com/docs/v8.3/release-notes/8.3-downgrade-to-8.0-standalone/) rather than just changing the image tag: take a backup, remove the [8.3 backward-incompatible features](https://www.mongodb.com/docs/v8.3/release-notes/8.3-compatibility/), run `db.adminCommand({ setFeatureCompatibilityVersion: "8.0", confirm: true })` as a user with the root role, then switch the image to the latest 8.0 patch release and redeploy. Setting the feature compatibility version is a required step, not a guarantee, and it fails if any incompatible features remain. See [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248) for the full plan and the dump-and-restore alternative.

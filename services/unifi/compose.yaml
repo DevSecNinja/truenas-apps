@@ -6,9 +6,9 @@ services:
   #   docker compose exec unifi-db mongosh --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "'$MONGO_VERSION'" })'
   # UniFi Network supports MongoDB >= 3.6 and < 8.1. This 8.3 line runs stably
   # but is outside Ubiquiti's support, so UniFi upgrades carry more risk.
-  # renovate.json5 allows only 8.3 patch releases here (no 8.4+ or 9.x). An
-  # 8.3 data directory can't be opened by 8.0, so the optional move back to a
-  # supported version is a dump-and-restore migration tracked in #1248.
+  # renovate.json5 allows only 8.3 patch releases here (no 8.4+ or 9.x). The
+  # optional move back to a supported 8.0 release (MongoDB's documented
+  # in-place standalone downgrade, or dump-and-restore) is tracked in #1248.
   # MongoDB starts as root and uses gosu to switch to the mongodb user during
   # startup. cap_drop: ALL would break that privilege transition.
   unifi-db:
