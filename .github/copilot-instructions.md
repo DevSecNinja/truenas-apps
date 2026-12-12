@@ -277,7 +277,7 @@ Use the skill at `.github/skills/retire-docker-app/SKILL.md` as a checklist. Key
 - **Indent**: 2 spaces for YAML; 4 spaces for Markdown and shell scripts (`.editorconfig`).
 - **Line endings**: LF only, always end files with a newline.
 - **Shell scripts**: Must pass `shellcheck` with the extra checks in `.shellcheckrc` (variable braces, avoid-nullary-conditions, etc.). Format with `shfmt` (4-space indent).
-- **GitHub Actions**: All action refs must be pinned to full commit SHAs with a version comment. Must pass `actionlint` and `zizmor`.
+- **GitHub Actions**: All action refs must be pinned to full commit SHAs with a version comment. Must pass `actionlint` and `zizmor`. Pin `DevSecNinja/.github` refs to a release tag SHA with a `# vX.Y.Z` comment, never `# main`: zizmor's online `ref-version-mismatch` audit flags branch comments once the branch moves. Never add `file.yml:NN` ignores to a zizmor config; they drift when a workflow is edited. `tests/workflows/action_pins.bats` enforces both.
 - **checkov skips**: Use inline `# checkov:skip=CKV_xxx: reason` comments when a skip is justified.
 - **Secrets**: Never commit plaintext secrets. The `.env` files are gitignored. Only `secret.sops.env` (encrypted) is committed.
 - **`data/` and `backups/`**: These directories are gitignored — never try to read or create files there.
