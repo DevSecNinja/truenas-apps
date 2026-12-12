@@ -540,6 +540,7 @@ class Reconciler:
             failures = 0
             for repo in managed:
                 try:
+                    self.ensure_private(repo)
                     self.set_credentials(repo.name, login)
                     self.report.credentials_updated += 1
                 except SyncError as exc:
@@ -619,6 +620,7 @@ class Reconciler:
         # mirror must become private before it fetches anything new.
         if not repo.private:
             self.gitea.patch(repo.name, {"private": True})
+            repo.private = True
             log("warn", "made mirror private", repo=repo.name)
 
     def adopt(self, repo: GiteaRepo, gh: GitHubRepo, login: str) -> None:

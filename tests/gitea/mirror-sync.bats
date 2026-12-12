@@ -216,6 +216,18 @@ run_job() {
     assert_output "True"
 }
 
+@test "a credential refresh makes a public mirror private before giving it the new token" {
+    run_job
+    assert_success
+    mutate 's["gitea"]["repos"]["beta"]["private"] = False; s["gitea"]["patches"] = []'
+    rm -f "${WORK}/state/state.json"
+    run_job
+    assert_success
+    assert_output --partial "credentials_updated=3"
+    run query '[p[1] for p in s["gitea"]["patches"] if p[0] == "beta"][:2]'
+    assert_output "[['private'], ['mirror_password', 'mirror_username']]"
+}
+
 @test "a token change refreshes the credentials of every managed mirror" {
     run_job
     assert_success
