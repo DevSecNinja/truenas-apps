@@ -175,7 +175,9 @@ http:
         contentTypeNosniff: true
         browserXssFilter: true
         referrerPolicy: "same-origin"
-        permissionsPolicy: "camera 'none'; geolocation 'none'; microphone 'none'; payment 'none'; usb 'none'; vr 'none';"
+        # Standard Permissions-Policy syntax. TREK's client uses browser geolocation
+        # (useGeolocation), so it stays same-origin only.
+        permissionsPolicy: "camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
         customRequestHeaders:
           X-Forwarded-Proto: https
         customResponseHeaders:

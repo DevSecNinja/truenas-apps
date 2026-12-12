@@ -139,6 +139,8 @@ render_trek_compose() {
 	assert_output '63072000'
 	run yq -r "${headers}.forceSTSHeader" "${rules}/middlewares.yml"
 	assert_output 'true'
+	run yq -r "${headers}.permissionsPolicy" "${rules}/middlewares.yml"
+	assert_output 'camera=(), geolocation=(self), microphone=(), payment=(), usb=()'
 }
 
 @test "compose: the public Trek hostname router disables query-bearing access logs" {

@@ -62,7 +62,7 @@ exclude = ["**/*.sops.env"]
 stage_fixed = true
 
 [pre-commit.commands.sops-encryption-check]
-run = "bash scripts/check-sops-encryption.sh {staged_files}"
+run = "bash scripts/check-sops-encryption.sh --staged {staged_files}"
 glob = ["**/*.sops.env"]
 
 [pre-commit.commands.validate-servers-schema]

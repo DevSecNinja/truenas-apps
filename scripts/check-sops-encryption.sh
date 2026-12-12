@@ -4,9 +4,24 @@
 # ciphertext without decrypting the files.
 set -euo pipefail
 
+# --staged validates the index blobs instead of the working copies, so a
+# partially staged plaintext file cannot pass because its working copy is
+# already encrypted.
+staged=false
+if [[ "${1:-}" == --staged ]]; then
+    staged=true
+    shift
+fi
+
 if (($# == 0)); then
     printf '%s\n' 'ERROR: provide at least one encrypted dotenv file' >&2
     exit 1
+fi
+
+staged_dir=""
+if [[ "${staged}" == true ]]; then
+    staged_dir="$(mktemp -d)"
+    trap 'rm -rf "${staged_dir}"' EXIT
 fi
 
 enc_re='^ENC\[AES256_GCM,data:(([A-Za-z0-9+/]{4})+([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?|[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=),iv:[A-Za-z0-9+/]{43}=,tag:[A-Za-z0-9+/]{22}==,type:(str|int|float|bool|time|comment|bytes)\]$'
@@ -99,10 +114,18 @@ valid_pgp_armor() {
 for file in "$@"; do
     provider_fields=()
     provider_objects=()
-    if [[ ! -f "${file}" ]] ||
-        ! grep -q '^sops_mac=' "${file}" ||
-        ! grep -q '^sops_version=' "${file}" ||
-        ! grep -q '^sops_lastmodified=' "${file}"; then
+    source="${file}"
+    if [[ "${staged}" == true ]]; then
+        source="${staged_dir}/blob"
+        if ! git show ":${file}" >"${source}" 2>/dev/null; then
+            printf 'ERROR: %s is not in the index\n' "${file}" >&2
+            exit 1
+        fi
+    fi
+    if [[ ! -f "${source}" ]] ||
+        ! grep -q '^sops_mac=' "${source}" ||
+        ! grep -q '^sops_version=' "${source}" ||
+        ! grep -q '^sops_lastmodified=' "${source}"; then
         printf 'ERROR: %s is not SOPS-encrypted\n' "${file}" >&2
         exit 1
     fi
@@ -274,7 +297,7 @@ for file in "$@"; do
         fi
         printf 'ERROR: %s line %d (%s) has an unencrypted value\n' "${file}" "${line_number}" "${key}" >&2
         exit 1
-    done <"${file}"
+    done <"${source}"
     if ((${#provider_objects[@]} == 0)); then
         printf 'ERROR: %s has no SOPS key metadata\n' "${file}" >&2
         exit 1

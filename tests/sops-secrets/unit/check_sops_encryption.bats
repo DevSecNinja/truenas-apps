@@ -69,6 +69,31 @@ teardown() {
 	refute_output --partial 'synthetic-not-a-line-prefix'
 }
 
+@test "check_sops_encryption: --staged checks the index blob, not the working copy" {
+	command -v git || skip "git is required"
+	local repo="${TEST_ROOT}/repo"
+	git init --quiet "${repo}"
+	cp -- "${UNMARKED}" "${repo}/secret.sops.env"
+	git -C "${repo}" add secret.sops.env
+	cp -- "${MARKED}" "${repo}/secret.sops.env"
+
+	cd "${repo}"
+	run bash "${CHECK_SCRIPT}" secret.sops.env
+	assert_success
+	run bash "${CHECK_SCRIPT}" --staged secret.sops.env
+	assert_failure 1
+	assert_output "ERROR: secret.sops.env is not SOPS-encrypted"
+	refute_output --partial 'synthetic-content-must-not-appear'
+
+	git add secret.sops.env
+	run bash "${CHECK_SCRIPT}" --staged secret.sops.env
+	assert_success
+	assert_output ""
+	run bash "${CHECK_SCRIPT}" --staged missing.sops.env
+	assert_failure 1
+	assert_output "ERROR: missing.sops.env is not in the index"
+}
+
 @test "check_sops_encryption: a later invalid file fails after valid marked files" {
 	run bash "${CHECK_SCRIPT}" "${MARKED}" "${SPACED}" "${UNMARKED}"
 	assert_failure 1
