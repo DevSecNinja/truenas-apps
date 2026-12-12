@@ -26,9 +26,13 @@ setup() {
 }
 
 @test "DevSecNinja/.github SHA pins carry a release tag comment" {
-    local pins bad
-    pins="$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*DevSecNinja/\.github/[^@[:space:]]+@[0-9a-f]{40}' \
-        "${WORKFLOWS_DIR}"/*.yml || true)"
+    local pins bad workflows
+    shopt -s nullglob
+    workflows=("${WORKFLOWS_DIR}"/*.yml "${WORKFLOWS_DIR}"/*.yaml)
+    shopt -u nullglob
+    [ "${#workflows[@]}" -gt 0 ]
+    pins="$(grep -HnE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*DevSecNinja/\.github/[^@[:space:]]+@[0-9a-f]{40}' \
+        "${workflows[@]}" || true)"
     [ -n "${pins}" ]
     bad="$(grep -vE '@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$' <<<"${pins}" || true)"
     if [ -n "${bad}" ]; then

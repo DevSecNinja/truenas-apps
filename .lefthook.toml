@@ -92,7 +92,7 @@ glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate
 # Fast offline guards: DevSecNinja/.github pins name a release tag and zizmor
 # configs carry no file:line ignores.
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/workflows"
-glob = [".github/workflows/*.yml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**"]
+glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**"]
 
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
