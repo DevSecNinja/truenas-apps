@@ -255,20 +255,45 @@ run_job() {
     assert_output --partial "created=1 adopted=0 deferred=0"
 }
 
-@test "a failed migration is reported, and its empty leftover is replaced on the next run" {
+@test "a failed migration's leftover fails closed and is never deleted automatically" {
     mutate 's["gitea"]["fail_migrate"] = ["beta"]'
     run_job
     assert_failure
     assert_output --partial "beta: POST /api/v1/repos/migrate returned HTTP 422"
-    run query '(sorted(s["gitea"]["repos"]), "mirror_interval" in s["gitea"]["repos"]["beta"])'
-    assert_output "(['alpha', 'beta', 'gamma'], False)"
     mutate 's["gitea"]["fail_migrate"] = []'
+    run_job
+    assert_failure
+    assert_output --partial "beta: an incomplete migration is left behind; inspect it and delete it manually"
+    run query '(sorted(s["gitea"]["repos"]), "mirror_interval" in s["gitea"]["repos"]["beta"], [r for r in s["requests"] if r.startswith("DELETE")])'
+    assert_output "(['alpha', 'beta', 'gamma'], False, [])"
+    # After the operator removes the leftover, the next run migrates it again.
+    mutate 's["gitea"]["repos"].pop("beta")'
     run_job
     assert_success
     assert_output --partial "created=1 adopted=0"
-    assert_output --partial "replaced=1"
-    run query '(s["gitea"]["deleted"], s["gitea"]["repos"]["beta"]["topics"], s["gitea"]["repos"]["beta"]["mirror_interval"])'
-    assert_output "(['beta'], ['github-id-102'], '1h0m0s')"
+    run query 's["gitea"]["repos"]["beta"]["topics"]'
+    assert_output "['github-id-102']"
+}
+
+@test "a concurrent run skips while another holds the lock, and state writes leave no temp files" {
+    python3 -c 'import fcntl, sys, time; h = open(sys.argv[1], "a"); fcntl.flock(h, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(30)' \
+        "${WORK}/state/.lock" "${WORK}/locked" &
+    local holder=$!
+    for _ in $(seq 1 50); do
+        [ -e "${WORK}/locked" ] && break
+        sleep 0.1
+    done
+    run_job
+    kill "${holder}"
+    wait "${holder}" 2>/dev/null || true
+    assert_success
+    assert_output --partial "another mirror sync run holds the lock; skipping this run"
+    run query 'len(s["gitea"]["repos"])'
+    assert_output "0"
+    run_job
+    assert_success
+    run bash -c "ls -A '${WORK}/state' | LC_ALL=C sort | tr '\n' ' '"
+    assert_output ".lock gitea-token state.json "
 }
 
 @test "a leftover that is not empty or still has its mirror row is never deleted" {
@@ -276,7 +301,7 @@ run_job() {
     run_job
     assert_success
     assert_output --partial "adopted=1"
-    run query 's["gitea"].get("deleted", [])'
+    run query '[r for r in s["requests"] if r.startswith("DELETE")]'
     assert_output "[]"
 }
 

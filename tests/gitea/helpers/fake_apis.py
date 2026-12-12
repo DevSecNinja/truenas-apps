@@ -61,7 +61,6 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = lambda self: self.handle_any("POST")  # noqa: E731
     do_PATCH = lambda self: self.handle_any("PATCH")  # noqa: E731
     do_PUT = lambda self: self.handle_any("PUT")  # noqa: E731
-    do_DELETE = lambda self: self.handle_any("DELETE")  # noqa: E731
 
     def route(self, state, method):
         url = urlsplit(self.path)
@@ -152,10 +151,6 @@ class Handler(BaseHTTPRequestHandler):
             if name not in repos:
                 return 404, {"message": "not found"}
             repo = repos[name]
-            if sub == "" and method == "DELETE":
-                gt.setdefault("deleted", []).append(name)
-                del repos[name]
-                return 204, None
             if sub == "topics" and method == "PUT":
                 repo["topics"] = self.body()["topics"]
                 return 204, None

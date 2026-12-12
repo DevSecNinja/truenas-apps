@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -424,9 +425,6 @@ class Gitea:
     def patch(self, name: str, body: dict) -> None:
         self.http.request("PATCH", f"{self.repo_path}/{quote(name)}", body)
 
-    def delete(self, name: str) -> None:
-        self.http.request("DELETE", f"{self.repo_path}/{quote(name)}")
-
     def set_topics(self, name: str, topics: list[str]) -> None:
         self.http.request("PUT", f"{self.repo_path}/{quote(name)}/topics", {"topics": sorted(set(topics))})
 
@@ -435,7 +433,6 @@ class Gitea:
 class Report:
     created: list[str] = field(default_factory=list)
     adopted: list[str] = field(default_factory=list)
-    replaced: list[str] = field(default_factory=list)
     deferred: list[str] = field(default_factory=list)
     paused: list[str] = field(default_factory=list)
     resumed: list[str] = field(default_factory=list)
@@ -551,8 +548,9 @@ class Reconciler:
             if managed:
                 log("info", "mirror credentials updated", mirrors=self.report.credentials_updated)
         if previous != fingerprint:
-            tmp = f"{state_path}.tmp"
-            with open(tmp, "w", encoding="utf-8") as handle:
+            # A unique temporary file keeps a concurrent writer from renaming ours.
+            fd, tmp = tempfile.mkstemp(dir=self.cfg.state_dir, prefix=".state-", suffix=".json")
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump({"token_fingerprint": fingerprint}, handle)
             os.replace(tmp, state_path)
 
@@ -588,16 +586,16 @@ class Reconciler:
             same_upstream = clash.mirror and clash.github_id() is None and not frozen and \
                 normalize_clone_url(clash.original_url) == normalize_clone_url(gh.clone_url)
             if same_upstream and clash.incomplete:
-                # A failed migration left an empty repository without a mirror
-                # row. It holds no data, so replace it with a fresh migration.
-                log("warn", "replacing an incomplete migration", repo=clash.name)
-                self.gitea.delete(clash.name)
-                self.report.replaced.append(clash.name)
-            elif same_upstream:
+                # A failed migration leaves a repository without a mirror row.
+                # It may still hold cloned history (for example after an LFS
+                # failure), so never delete it automatically: fail closed and
+                # leave the inspection and cleanup to the operator (README).
+                raise SyncError("an incomplete migration is left behind; inspect it and delete it manually "
+                                "(see the Gitea README), then rerun")
+            if same_upstream:
                 self.adopt(clash, gh, login)
                 return
-            else:
-                raise SyncError("a different Gitea repository already uses this name")
+            raise SyncError("a different Gitea repository already uses this name")
         if len(self.report.created) >= self.cfg.max_new:
             self.report.deferred.append(gh.name)
             return
@@ -684,16 +682,37 @@ def main() -> int:
     return code
 
 
+def acquire_lock(state_dir: str):
+    """Serialize runs (deployment-started and manual) through a lock file."""
+    import fcntl
+
+    handle = open(os.path.join(state_dir, ".lock"), "a", encoding="utf-8")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    return handle
+
+
 def run(started: float) -> int:
     cfg: Config | None = None
+    lock = None
     try:
         cfg = load_config()
+        lock = acquire_lock(cfg.state_dir)
+        if lock is None:
+            log("warn", "another mirror sync run holds the lock; skipping this run")
+            return 0
         report = Reconciler(cfg, GitHub(cfg), Gitea(cfg)).run()
     except SyncError as exc:
         log("error", "mirror sync failed", error=str(exc))
         if cfg is not None:
             push_gatus(cfg, False, str(exc), time.monotonic() - started)
         return 1
+    finally:
+        if lock is not None:
+            lock.close()
 
     for name in report.stale:
         log("error", "stale mirror", repo=name)
@@ -703,8 +722,8 @@ def run(started: float) -> int:
         log("warn", "new mirrors deferred to the next run", count=len(report.deferred))
     log("info", "mirror sync summary", created=len(report.created), adopted=len(report.adopted),
         deferred=len(report.deferred), paused=len(report.paused), resumed=len(report.resumed),
-        renamed=len(report.renamed), replaced=len(report.replaced), stale=len(report.stale),
-        errors=len(report.errors), credentials_updated=report.credentials_updated)
+        renamed=len(report.renamed), stale=len(report.stale), errors=len(report.errors),
+        credentials_updated=report.credentials_updated)
     failed = bool(report.stale or report.errors)
     summary = f"{len(report.errors)} error(s), {len(report.stale)} stale mirror(s)" if failed else ""
     push_gatus(cfg, not failed, summary, time.monotonic() - started)
