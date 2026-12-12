@@ -8,6 +8,7 @@ on:
     paths:
       - docs/**
       - mkdocs.yml
+      - requirements-docs.txt
       - .github/workflows/docs.yml
   pull_request:
     branches:
@@ -15,6 +16,7 @@ on:
     paths:
       - docs/**
       - mkdocs.yml
+      - requirements-docs.txt
       - .github/workflows/docs.yml
 
 concurrency:
@@ -40,7 +42,8 @@ jobs:
           persist-credentials: false
 
       - name: Install MkDocs Material
-        run: pip install mkdocs-material
+        # The same pinned version as the Cloudflare Pages previews and .mise.toml.
+        run: pip install --requirement requirements-docs.txt
 
       - name: Build docs
         run: mkdocs build --strict

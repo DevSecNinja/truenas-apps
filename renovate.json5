@@ -214,5 +214,24 @@
       automerge: false,
       addLabels: ["merge: manual"],
     },
+    {
+      // requirements-docs.txt pins MkDocs Material for production (docs.yml)
+      // and the Cloudflare Pages preview build; .mise.toml pins it for local
+      // and pre-commit builds. Both are the same PyPI package, so one PR
+      // keeps them equal.
+      description: "Update MkDocs Material in .mise.toml and requirements-docs.txt together",
+      matchDatasources: ["pypi"],
+      matchPackageNames: ["mkdocs-material"],
+      groupName: "mkdocs-material",
+    },
+    {
+      // .python-version only selects the Python of the Cloudflare Pages
+      // preview build. It follows the ubuntu-24.04 runner's Python 3.12 that
+      // builds production in docs.yml, so take patch releases only.
+      description: "Keep the documentation preview Python on the 3.12 line",
+      matchManagers: ["pyenv"],
+      matchFileNames: [".python-version"],
+      allowedVersions: "<3.13",
+    },
   ],
 }

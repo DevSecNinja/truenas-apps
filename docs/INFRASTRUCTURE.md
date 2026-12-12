@@ -1778,6 +1778,112 @@ Each remote server (Azure VMs) is managed by Ansible-pull which:
 3. Places the server's Age private key at `<base_dir>/age.key`
 4. Sets up a cron job running `dccd.sh -S <server>` at the desired interval
 
+## Documentation Preview Hosting
+
+Production documentation is built and deployed by `.github/workflows/docs.yml` and served by GitHub Pages at [homelab.devsecninja.com](https://homelab.devsecninja.com/). Pull request previews use the native Git integration of Cloudflare Pages. The Cloudflare project only produces preview deployments, apart from one initial build of `main` (see [Operator Notes](#operator-notes)).
+
+<!-- dprint-ignore -->
+!!! warning "Not configured yet"
+    No Cloudflare Pages project and no GitHub App installation exist yet, so no previews are built. The repository files below are in place, but none of the [owner setup](#owner-setup) steps has been done.
+
+### What Lives Where
+
+`<project>` stands for the Pages project name that the owner chooses in step 3 of the [owner setup](#owner-setup).
+
+| Item                    | Where                                              | Notes                                                                |
+| ----------------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
+| Production docs         | GitHub Pages at `https://homelab.devsecninja.com/` | Built and deployed by `.github/workflows/docs.yml`.                  |
+| Preview docs            | Cloudflare Pages under `<project>.pages.dev`       | Built by Cloudflare from same-repository branches.                   |
+| `requirements-docs.txt` | Repository root                                    | Pins `mkdocs-material==9.8.2` for the production and preview builds. |
+| `.python-version`       | Repository root                                    | Selects Python `3.12.16` for the preview build.                      |
+| `renovate.json5`        | Repository root                                    | Renovate rules for both pins.                                        |
+| `mkdocs.yml`            | Repository root                                    | Shared by both builds. Unchanged.                                    |
+
+- `requirements-docs.txt` is the single pin for MkDocs Material. `docs.yml` installs from it, so production and previews build with the same release, and `"pipx:mkdocs-material"` in `.mise.toml` carries the same version for local and pre-commit builds. A Renovate rule groups the PyPI package `mkdocs-material`, so one PR updates both files. A change to `requirements-docs.txt` on `main` triggers `docs.yml`, so a version bump redeploys production.
+- The pin covers MkDocs Material only. Its dependencies, such as MkDocs and pymdown-extensions, resolve when each build installs, within the ranges MkDocs Material declares.
+- `.python-version` contains `3.12.16`. Cloudflare's build image reads it to select the Python version. Any version is supported; the v3 image's preinstalled default is 3.13.3. Python 3.12 is the version on the `ubuntu-24.04` runner that builds production in `docs.yml`, and a Renovate rule limits updates to 3.12 patch releases. mise and `uv tool` installs do not read `.python-version`, so local and CI tooling is unaffected.
+- `mkdocs.yml` is intentionally unchanged, and `site_url` stays `https://homelab.devsecninja.com/`. A test build confirmed that navigation, stylesheets, scripts and search use relative URLs on every page, so browsing a preview stays on the preview. Only `<link rel="canonical">` and `sitemap.xml` use `site_url`, and four links written in page content point at production directly. Every preview deployment sends `X-Robots-Tag: noindex`, so a canonical link that points at production is acceptable and is the right signal for duplicate content.
+- None of these files are under `docs/`. Pinning the version production already installed leaves the production site unchanged.
+
+### Owner Setup
+
+None of these steps has been done yet. Complete them in order.
+
+1. Merge the pull request that adds `requirements-docs.txt` and `.python-version` first. Creating the Cloudflare project builds `main` once immediately, and that build needs `requirements-docs.txt`.
+2. Install the [Cloudflare Workers and Pages](https://github.com/apps/cloudflare-workers-and-pages) GitHub App on the `DevSecNinja` account. Set **Repository access** to **Only select repositories** and select only `DevSecNinja/truenas-apps`. Cloudflare also asks each person to authorize the app once for their own GitHub user. Installing and authorizing are separate steps: see [installed apps](https://github.com/settings/installations) and [authorized apps](https://github.com/settings/apps/authorizations).
+3. In the Cloudflare dashboard, open **Workers & Pages** > **Create application**, continue to **Pages**, choose **Import an existing Git repository**, select `DevSecNinja/truenas-apps` and select **Begin setup**. Enter these settings:
+    - **Project name**: your choice, for example `truenas-apps-docs`. It becomes `<project>.pages.dev`. Cloudflare may add a suffix if the name is taken; use the subdomain the dashboard reports.
+    - **Production branch**: `main`
+    - **Framework preset**: None
+    - **Build command**: `python -m pip install --requirement requirements-docs.txt && python -m mkdocs build --strict`
+    - **Build output directory**: `site`
+    - **Root directory**: leave empty (repository root)
+    - **Environment variables**: none
+4. Select **Save and Deploy**. This first build publishes `main` once at `https://<project>.pages.dev`: a public copy of the already public production docs, whose canonical links point to `homelab.devsecninja.com`.
+5. Under **Settings** > **Build** > **Build system version**, confirm **Version 3**.
+6. Under **Settings** > **Build** > **Branch control**:
+    - **Production branch**: `main`. Turn off **Enable automatic production branch deployments**. Later pushes to `main` then never update `<project>.pages.dev`.
+    - **Preview branch**: **Custom branches**. Include `*`. Exclude `renovate/*` and `dependabot/*`. Cloudflare evaluates excludes first, then includes.
+7. Under **Settings** > **Build** > **Build watch paths**, set Include to `docs/*`, `mkdocs.yml`, `*/README.md`, `requirements-docs.txt` and `.python-version`. Leave Exclude empty.
+    - `*` matches any characters, including `/`.
+    - Cloudflare supports a wildcard only at the start or end of a rule, so `services/*/README.md` cannot be written.
+    - `*/README.md` covers the service READMEs that `docs/services/*.md` symlink to. It also matches other nested READMEs, which costs an occasional extra build and is harmless.
+8. Leave **Settings** > **Variables and Secrets** empty. Do not add secrets, environment variables or bindings (KV, D1, R2, Durable Objects, service bindings). Build settings such as a Python version override are the only acceptable variables, and none is needed.
+9. Do not add a custom domain.
+10. Optional: under **Settings** > **General**, select **Enable access policy**. Preview deployments (`<hash>.<project>.pages.dev` and branch aliases) then sit behind Cloudflare Access, limited by default to members of the Cloudflare account. Access policies can widen that. The policy does not protect `<project>.pages.dev`. Reviewers need to sign in to open the preview link in the pull request.
+
+### Security Model
+
+The preview build runs code from the pushed branch. Its `mkdocs.yml` can load plugins and Python hooks, its `requirements-docs.txt` can name any package, and its content is published. Anyone who can push a branch to this repository can therefore run code in Cloudflare's build container and publish arbitrary content on the preview origin. That includes a `functions/` directory at the repository root, which Pages deploys as Pages Functions, and `_headers`, `_redirects` or `_worker.js` files placed in `docs/`: MkDocs copies them into `site/`, and Pages would deploy a `_worker.js` as a Pages Function.
+
+This is why the project must hold no secrets, no environment variables beyond build settings, no bindings and no custom domain, and why previews live only on `pages.dev`. Other controls:
+
+- **Forks**: pull requests from forks get no preview, so outside contributors cannot trigger builds.
+- **GitHub App scope**: the app is installed on this one repository only. It reads repository contents and writes check runs, deployments and pull request comments.
+- **Dependency branches**: `renovate/*` and `dependabot/*` branches are excluded, so dependency bumps never build.
+
+### Operator Notes
+
+- **Initial deployment**: `https://<project>.pages.dev` keeps the copy of `main` from setup step 4. With automatic production branch deployments turned off, later pushes to `main` never update it. The optional access policy does not cover it.
+- **Preview URLs**: each build gets an immutable `https://<hash>.<project>.pages.dev` URL and updates the branch alias `https://<branch>.<project>.pages.dev`. For contributor-facing behavior (PR comment, per-push watch paths, skip prefix, older branches), see [Contributing: Documentation Previews](CONTRIBUTING.md#documentation-previews).
+- **Retention**: previews are not deleted when a pull request closes. Cloudflare deletes deployments older than 30 days unless they are among the project's 100 most recent. The dashboard can delete a deployment earlier, except the latest deployment of a branch.
+- **Indexing**: every preview response carries `X-Robots-Tag: noindex`. Check with `curl -I https://<hash>.<project>.pages.dev`.
+
+Free plan limits that apply:
+
+| Limit            | Value         |
+| ---------------- | ------------- |
+| Builds per month | 500           |
+| Builds at a time | 1 per account |
+| Build timeout    | 20 minutes    |
+| Files per site   | 20,000        |
+| Size per file    | 25 MiB        |
+
+The current site is about 93 files and 6.5 MB.
+
+### First Live Verification
+
+Run these checks after setup. None has been done yet.
+
+| Check                                                           | Status       |
+| --------------------------------------------------------------- | ------------ |
+| Cloudflare check run and PR comment appear on the first docs PR | Not yet done |
+| The build log shows Python 3.12.16 and `mkdocs-material` 9.8.2  | Not yet done |
+| The preview renders pages, navigation and search                | Not yet done |
+| `curl -I` on a preview URL shows `x-robots-tag: noindex`        | Not yet done |
+| A push that only changes a non-watched file does not build      | Not yet done |
+| A `renovate/*` branch does not build                            | Not yet done |
+| A later push to `main` does not update `<project>.pages.dev`    | Not yet done |
+| `https://homelab.devsecninja.com/` is unchanged                 | Not yet done |
+
+### Rollback
+
+- **Pause previews**: set **Preview branch** to **None** under **Settings** > **Build** > **Branch control**.
+- **Remove previews**: delete the Pages project.
+- **Revoke access**: remove `DevSecNinja/truenas-apps` from the GitHub App's repository access, or uninstall the app.
+
+Without the project, `.python-version` and the Renovate rule for it are unused and harmless. Keep `requirements-docs.txt`: `docs.yml` installs from it.
+
 ## Retiring an App
 
 Retirement is the inverse of adding an app. Use the skill at `.github/skills/retire-docker-app/SKILL.md` for the full checklist — it covers removing compose files, Traefik networks/middleware, DNS records, documentation entries, and post-merge host cleanup.
