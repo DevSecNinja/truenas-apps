@@ -31,12 +31,12 @@ RUN set -eu; \
 
 FROM scratch
 
-ARG COPILOT_VERSION=1.0.125
+# No version label: the cli stage's Renovate-managed FROM tag is the only
+# source of the CLI version (`copilot --version` reports it at runtime).
 LABEL org.opencontainers.image.source="https://github.com/DevSecNinja/truenas-apps" \
       org.opencontainers.image.title="Copilot CLI environment host" \
       org.opencontainers.image.description="Minimal non-root GitHub Copilot CLI host for truenas-apps copilot-host" \
-      org.opencontainers.image.licenses="NOASSERTION" \
-      org.opencontainers.image.version="${COPILOT_VERSION}"
+      org.opencontainers.image.licenses="NOASSERTION"
 
 COPY --from=rootfs /rootfs/ /
 COPY --from=cli /usr/local/bin/copilot /usr/local/bin/copilot
