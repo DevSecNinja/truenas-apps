@@ -30,6 +30,19 @@ portals:
     # With more than one provider, users see a provider chooser before signing in.
     # Access for Pocket ID users is restricted in Pocket ID itself: the OIDC client
     # must be limited to an allowed user group (see services/pocket-id/README.md).
+    #
+    # Setting `headers` replaces the built-in defaults, so all three are listed.
+    # X-Forwarded-User carries the email claim: Entra ID and Pocket ID return the same
+    # value for the same person, so apps that trust it (OpenClaw trusted-proxy auth) see
+    # one identity regardless of the provider. Only claims present in both ID tokens
+    # may be used here.
+    headers:
+      - name: "X-Forwarded-User"
+        claim: "email"
+      - name: "X-Forwarded-Displayname"
+        claim: "name"
+      - name: "X-Authenticated-User"
+        claim: "sub"
     providers:
       - microsoftEntraID:
           tenantID: "${AZURE_TENANT_ID}"

@@ -1,0 +1,48 @@
+---
+# CI failure issue caller that repo-steward adds to every repo without one
+# (rule baseline/required-file#ci-failure-issue, policy/baseline.toml
+# [[files]]). It runs DevSecNinja/.github's reusable ci-failure-issue.yml when
+# any other workflow completes on the default branch: a failure opens (or
+# comments on) one `ci-failure` issue per workflow, a pass closes it (public
+# repos; repo-steward's `steward ci-issues` closes private repos' recovered
+# issues, since their job skips green runs to save minutes). Pull request runs
+# are ignored. `**` watches every workflow; the `!` pattern, which must match
+# `name:` below, keeps this caller from watching itself. The job must grant
+# everything the reusable workflow requests, or every run ends in
+# startup_failure (DevSecNinja/.github#654). Renovate keeps the pin current.
+# steward's file.add fills in the repo's default branch under `branches:`.
+name: CI failure issue
+
+on:
+  # Safe: nothing from the triggering run is checked out, downloaded or
+  # executed; only its event metadata is read, through env:.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows:
+      - "**"
+      - "!CI failure issue"
+    types:
+      - completed
+    branches:
+      - main
+
+permissions: {}
+
+# One run at a time per watched workflow, so two failures can't open two issues.
+# With the default `queue: single`, a newly queued run replaces the pending one,
+# even when that one handles the watched workflow's newest run (runs can finish
+# out of order, and cancelled runs queue too). That failure is then reported on
+# the workflow's next failing run; a dropped recovery is closed by the next
+# green run or by `steward ci-issues`. `queue: max` would keep every run, but
+# actionlint rejects the key (rhysd/actionlint#657); tracked in
+# DevSecNinja/repo-steward#407.
+concurrency:
+  group: ci-failure-issue-${{ github.event.workflow_run.workflow_id }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    uses: DevSecNinja/.github/.github/workflows/ci-failure-issue.yml@7f47ce5a0a00e8c36357e547fd66e5dac102f072 # v5.3.0
+    permissions:
+      actions: read
+      contents: read
+      issues: write

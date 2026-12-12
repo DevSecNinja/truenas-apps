@@ -6,12 +6,6 @@ OpenClaw is a self-hosted personal AI assistant and gateway for local and cloud 
 
 OpenClaw provides a private gateway for AI assistant workflows while keeping state in a TrueNAS-hosted dataset. The default model provider for this deployment is **GitHub Copilot**, authenticated with the interactive device login (no SOPS secret). **Azure OpenAI / Azure AI Foundry** is kept as an optional extra provider, configured as a custom provider in `openclaw.json` (`models.providers.azure-openai`) with `${AZURE_OPENAI_API_KEY}` / `${AZURE_OPENAI_ENDPOINT}` substitution. Local model providers such as Ollama or LM Studio remain reachable via `host.docker.internal`. No GPU passthrough is configured for this stack.
 
-<!-- dprint-ignore -->
-!!! warning "Not yet deployed"
-    This stack has not been deployed or tested on the host yet. Commands marked
-    as upstream-derived below come from the OpenClaw documentation and must be
-    verified on first run.
-
 ## Compose Files
 
 - [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/compose.yaml)
@@ -21,18 +15,18 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 | URL                                     | Description                                                                                                                                       |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID + gateway token)                                                                |
+| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID; the forwarded email is the OpenClaw identity)                                  |
 | `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` WireGuard and corporate subnets and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
 
 Traefik forward-auth is the access gate on the main hostname. Its provider
 chooser lets you sign in with Entra ID or Pocket ID (see
 [Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md)). Pocket ID is a pilot, so Entra
-ID remains the established option. Signing in there does not change OpenClaw
-itself: the Control UI still uses the gateway token plus manual browser device
-pairing (`openclaw devices approve`). Trusted-proxy auth is deliberately not
-used, so OpenClaw does not trust the identity from forward-auth. The iOS app
-uses a single-use setup-code bootstrap token (10 minute expiry) plus device
-pairing approval instead of the shared gateway token.
+ID remains the established option. OpenClaw runs in
+[trusted-proxy auth](#trusted-proxy-authentication) mode: it trusts the
+`X-Forwarded-User` header that forward-auth sets (the `email` claim, which is
+the same for both providers) and no longer uses a shared gateway token. The
+iOS app uses a single-use setup-code bootstrap token (10 minute expiry) plus
+device pairing approval instead.
 
 <!-- dprint-ignore -->
 !!! warning "The mobile hostname skips Entra"
@@ -80,7 +74,6 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 | Variable                      | Purpose                                                                                                                                                                                                                                                                              |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                                                      |
-| `OPENCLAW_GATEWAY_TOKEN`      | OpenClaw gateway shared secret (`openssl rand -base64 32`)                                                                                                                                                                                                                           |
 | `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                                            |
 | `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                                                       |
 | `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                                               |
@@ -130,7 +123,12 @@ The container name is `openclaw`.
     services: {}
     ```
 
-4. Run the canonical final deployment:
+4. Provision the trusted-proxy auth settings offline with the
+    [offline provisioning](#offline-provisioning) procedure. The gateway
+    binds to the LAN interface and refuses to start without authentication,
+    and this deployment has no shared token, so the settings must exist
+    before the first start.
+5. Run the canonical final deployment:
 
     ```sh
     dccd-all
@@ -172,26 +170,113 @@ sudo docker exec -it openclaw node dist/index.js models auth login --provider gi
 Model availability depends on the Copilot plan and organisation policy. The
 commands in this section are upstream-derived and untested on this host.
 
-### 3. Control UI configuration
+### 3. Control UI configuration (trusted-proxy auth)
 
 The gateway runs with `--bind lan` behind Traefik, so it needs explicit allowed
-origins and the proxy IP.
+origins, the proxy IP and the trusted-proxy auth settings. Traefik has the
+fixed address `172.30.100.30` on `openclaw-frontend` (pinned in
+`services/traefik/compose.yaml` and `services/openclaw/compose.yaml`), which is
+the only trusted proxy.
 
-1. Find the Traefik IP on `openclaw-frontend`:
+OpenClaw refuses to start on a LAN bind without authentication, and this
+deployment sets no shared token. The settings therefore cannot be applied
+with `docker exec` after a deploy: the container exits before it is
+reachable. Write them offline instead, while the gateway is stopped. With no
+running gateway, `config` commands write `openclaw.json` directly.
+
+#### Offline provisioning
+
+Run on `svlnas` after `dccd-app openclaw` has decrypted `.env`. Substitute
+`<DOMAINNAME>` with the real base domain, `<EMAIL>` with your email exactly as
+the identity provider returns it (the same value for Entra ID and Pocket ID)
+and `<email-lowercase>` with its lowercase form (`allowUsers` is an exact,
+case-sensitive match, so both spellings are listed):
+
+```sh
+cd /mnt/vm-pool/apps/services/openclaw
+# Existing deployments only. A fresh install has no container yet.
+sudo docker stop openclaw
+sudo install -d -o 3127 -g 3127 -m 0700 data
+OPENCLAW_IMAGE=$(grep -m1 -o 'ghcr.io/openclaw/openclaw:[^[:space:]]*' compose.yaml)
+openclaw_offline() {
+    sudo docker run --rm -i --network none --read-only \
+        --user 3127:3127 --cap-drop ALL --security-opt no-new-privileges \
+        --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 \
+        -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache --env-file .env \
+        -v "${PWD}/data:/home/node/.openclaw" \
+        "${OPENCLAW_IMAGE}" node dist/index.js "$@"
+}
+openclaw_offline config patch --stdin <<'EOF'
+{
+  gateway: {
+    mode: "local",
+    controlUi: { allowedOrigins: ["https://openclaw.<DOMAINNAME>"] },
+    trustedProxies: ["172.30.100.30"],
+    auth: {
+      mode: "trusted-proxy",
+      token: null,
+      trustedProxy: {
+        userHeader: "x-forwarded-user",
+        requiredHeaders: ["x-forwarded-proto", "x-forwarded-host"],
+        allowUsers: ["<EMAIL>", "<email-lowercase>"],
+      },
+    },
+  },
+}
+EOF
+openclaw_offline config get gateway.auth
+```
+
+`token: null` removes any shared token persisted in `openclaw.json`, because
+OpenClaw also refuses to start in trusted-proxy mode while a token is set.
+Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
+`devices approve`. The next deploy starts the gateway with these settings.
+
+<!-- dprint-ignore -->
+!!! warning "Existing deployments: migration order"
+    The fixed subnet changes the IPAM of the existing `openclaw-frontend`
+    network, so Compose must recreate it. Compose only disconnects containers
+    from its own project, and Traefik is attached from the `traefik` project,
+    so a plain `dccd-app openclaw` cannot remove the network. The new
+    `secret.sops.env` no longer has a token, so the gateway cannot start until
+    the offline settings exist. If scheduled dccd already redeployed OpenClaw,
+    the container has exited; the same steps recover it. Run on `svlnas`:
+
+    1. `dccd-app openclaw` to pull the changes and decrypt `.env`. OpenClaw
+        may fail to start at this point; that is expected.
+    2. The [offline provisioning](#offline-provisioning) commands above.
+    3. The network migration and redeploy:
+
+        ```sh
+        sudo docker network disconnect openclaw-frontend traefik
+        dccd-app openclaw
+        dccd-app traefik
+        sudo docker network inspect openclaw-frontend --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+        sudo docker inspect traefik --format '{{(index .NetworkSettings.Networks "openclaw-frontend").IPAddress}}'
+        ```
+
+    The last two commands must print `172.30.100.24/29` and `172.30.100.30`.
+    OpenClaw is unreachable through Traefik from step 1 until the Traefik
+    redeploy. Other Traefik routes keep working. A fresh install does not need
+    the network migration.
+
+#### Verify the running gateway
+
+1. Confirm that the gateway started with the trusted-proxy settings:
 
     ```sh
-    sudo docker network inspect openclaw-frontend
+    sudo docker inspect openclaw --format '{{.State.Health.Status}}'
     ```
 
-    Use the IPv4 address (without the prefix length) of the `traefik` container
-    in the `Containers` section.
-2. Apply the settings. Substitute `<DOMAINNAME>` with the real base domain and
-    `<Traefik IP on openclaw-frontend>` with the address from the previous step:
+2. Confirm the effective config and the audit finding:
 
     ```sh
-    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"gateway.mode","value":"local"},{"path":"gateway.controlUi.allowedOrigins","value":["https://openclaw.<DOMAINNAME>"]},{"path":"gateway.trustedProxies","value":["<Traefik IP on openclaw-frontend>"]}]'
-    sudo docker restart openclaw
+    sudo docker exec openclaw node dist/index.js config get gateway.auth
+    sudo docker exec openclaw node dist/index.js security audit
     ```
+
+    The audit reports a CRITICAL `gateway.trusted_proxy_auth` reminder. That is
+    intentional: access control is now delegated to Traefik forward-auth.
 
 <!-- dprint-ignore -->
 !!! warning "Confirm the config paths on first run"
@@ -202,9 +287,9 @@ origins and the proxy IP.
 
 ### 4. Open the Control UI and pair the browser
 
-1. Open `https://openclaw.${DOMAINNAME}`, choose Entra ID or Pocket ID on the
-    forward-auth page, and paste the gateway token
-    (`OPENCLAW_GATEWAY_TOKEN`) in **Settings**.
+1. Open `https://openclaw.${DOMAINNAME}` and sign in on the forward-auth page
+    with Entra ID or Pocket ID. No gateway token is needed. OpenClaw reads your
+    identity from the forwarded header.
 2. Approve the pending browser device:
 
     ```sh
@@ -213,6 +298,72 @@ origins and the proxy IP.
     ```
 
 3. Complete the onboarding in the Control UI.
+4. Sign out of forward-auth, sign in with the other provider, and confirm
+    that the same identity is accepted.
+
+#### Trusted-proxy authentication
+
+- **Identity**: forward-auth sets `X-Forwarded-User` from the `email` claim
+    (`services/traefik-forward-auth/config/config.yaml`). Entra ID and
+    Pocket ID return the same email for the same person, so either provider
+    yields one OpenClaw user. Keep Pocket ID sign-ups closed and email changes
+    admin-only, because the email is the identity key.
+- **Access gate**: `allowUsers` is the authorisation list in OpenClaw. The
+    gates in front of it are the Pocket ID OIDC client group restriction and the
+    Entra enterprise-app assignment. No extra `?if=` condition is used on the
+    middleware: Entra ID has no group claim here (only app roles), so a
+    uniform `Group()` condition does not work for both providers.
+- **Spoofing**: `chain-auth` copies `X-Forwarded-User` only from the
+    forward-auth response, replacing any client value. The mobile router
+    (`chain-no-auth-mobile`) and the `openclaw-monitor` router strip the
+    identity headers (`middlewares-strip-identity-headers`), so a client on
+    those routes cannot become a proxy user. OpenClaw only accepts the header
+    from `172.30.100.30` (`gateway.trustedProxies`) and rejects loopback and
+    its own interface addresses.
+- **No shared token**: OpenClaw refuses to start in this mode while
+    `OPENCLAW_GATEWAY_TOKEN` or `gateway.auth.token` is set, so the variable was
+    removed from compose and `secret.sops.env`. A token cannot be used as a
+    fallback in this mode.
+- **Break-glass rollback** (for example forward-auth is down or the
+    identity header is rejected). Run on `svlnas`; this edits the config on the
+    host, so it works while the gateway rejects every request:
+
+    ```sh
+    sudo cp /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+    sudo docker exec openclaw node dist/index.js config set gateway.auth.mode token
+    ```
+
+    Then set a temporary token: add `OPENCLAW_GATEWAY_TOKEN` to
+    `secret.sops.env` (`scripts/generate-sops-secrets.sh`, see the
+    `sops-secrets` skill), expose it in the compose environment, and run
+    `dccd-app openclaw`. If `config set` fails because the gateway refuses the
+    CLI, restore the previous file from the `.bak` copy and set `"mode": "token"`
+    under `gateway.auth` in `openclaw.json` with an editor, then restart.
+- **Local CLI**: `docker exec` commands reach the gateway over loopback,
+    which trusted-proxy auth rejects. Upstream routes this through the local
+    device identity or `gateway.auth.password`. If a command such as
+    `devices list` fails with an auth error, set a password
+    (`OPENCLAW_GATEWAY_PASSWORD` in `secret.sops.env`) as the internal caller
+    credential. This is **unverified** on this host.
+- **HTTP headers**: Traefik owns the response security headers
+    (`middlewares-secure-headers`: HSTS, frame, nosniff, referrer, permissions
+    policy and CSP). The gateway has one configurable response header,
+    `gateway.http.securityHeaders.strictTransportSecurity`, and upstream says
+    to set HSTS at the proxy when the proxy terminates TLS, so it is left unset
+    here to avoid a second, different HSTS policy. The gateway's other
+    response headers (`X-Content-Type-Options`, `Referrer-Policy`,
+    `Permissions-Policy`, and for the Control UI a CSP and `X-Frame-Options`)
+    are fixed in code, not configurable. Identity and request headers are
+    covered by `userHeader`, `requiredHeaders` and the strip middleware above.
+
+<!-- dprint-ignore -->
+!!! warning "iOS app behaviour is unverified"
+    The iOS app uses `openclaw-mobile.${DOMAINNAME}`, where the identity header is
+    stripped, so it cannot authenticate as a proxy user. Upstream says
+    bootstrap and paired-device credentials use their own WebSocket paths, but
+    this has not been tested. Test on a real phone (a new pairing and an
+    already-paired device) before relying on the removed token, and keep the
+    rollback above at hand.
 
 ### 5. Optional: iOS app
 
@@ -509,9 +660,11 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
     headers: { Authorization: "Bearer ${HOME_ASSISTANT_TOKEN}" },
     toolFilter: { include: ["homeassistant__GetLiveContext", "llm__GetDateTime"] },
   } } },
-  agents: { entries: {
+  agents: {
+    ownership: "explicit",
+    defaults: { systemAgent: { agentId: "main" } },
+    entries: {
     main: {
-      default: true,
       tools: { deny: ["homeassistant__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] },
     },
     "home-assistant": {
@@ -526,32 +679,83 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
   } },
   bindings: [
     // kind is "direct", "group", or "channel"
-    { agentId: "home-assistant", match: { channel: "<channel>", peer: { kind: "direct", id: "<ha-room-or-dm-id>" } } },
+    { agentId: "home-assistant", match: { channel: "<channel>", accountId: "<account>", peer: { kind: "direct", id: "<ha-room-or-dm-id>" } } },
   ],
 }
 ```
 
-Apply it in two phases, with the same command style as the other sections. Single quotes keep `${HOME_ASSISTANT_TOKEN}` and `~` literal on the host, so OpenClaw resolves them itself. Phase 1 is the isolation policy and must be in place and verified before the token exists on the gateway:
+Apply it in two phases. Single quotes keep `${HOME_ASSISTANT_TOKEN}` and `~` literal on the host, so OpenClaw resolves them itself. Phase 1 is the isolation policy and must be in place and verified before the token exists on the gateway.
+
+`agents add` is offline-only when it gets `--agent-dir`, `--role` or `--bind`: it needs exclusive ownership of the state directory, and the gateway (PID 1 of the container) holds it, so `docker exec` fails with "This operation requires exclusive offline state ownership". Run it in a one-off container while the gateway is stopped, as in the [memory index rebuild](#7-optional-github-copilot-memory-search-embeddings). The image reference is read from the stopped container, and `--network none` keeps the one-off container offline:
 
 ```sh
-sudo docker exec openclaw node dist/index.js agents add home-assistant --workspace '~/.openclaw/workspace-ha' --agent-dir '~/.openclaw/agents/home-assistant/agent'
-sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"}]'
+openclaw_offline() {
+    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
+}
+sudo docker stop openclaw
+openclaw_offline agents add home-assistant --workspace '~/.openclaw/workspace-ha' --agent-dir '~/.openclaw/agents/home-assistant/agent'
+sudo docker start openclaw
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+sudo docker exec openclaw node dist/index.js config get agents.entries.home-assistant
 ```
 
-Then set from the JSON5 above, with the same `config set --batch-json` form: `agents.entries.main.default` (`true`, which keeps the `main` agent as the fallback route; do not set `agents.ownership`, because `explicit` is rejected together with a `default` marker), the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object. Read the current value with `config get bindings` first and merge, because setting `bindings` replaces the whole array. Verify the isolation:
+The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw`. The one-off container only works while the gateway is stopped, so after an `agents add` failure run `sudo docker stop openclaw` again before retrying it, then repeat the start, the health loop and the agent check. This stop, one-off container and start sequence was run on `svlnas` (OpenClaw 2026.12.2): `agents add` succeeded, the gateway restarted and `agents list` showed the new agent. The `openclaw_offline` function is reused for every write below, so define it again in a new shell. In trusted-proxy mode an in-container `config set` is rejected with "unauthorized: device token scope mismatch": the `cli` device only holds `operator.pairing`, and it is kept least-privileged on purpose. An online batch did apply on `svlnas` earlier, but the same kind of call failed later, so the offline route is the dependable one. Every `config set` write in phase 1 goes through the same `config.patch` route as the phase 2 write, so run it offline too, with a backup first, and wait for `healthy` afterwards:
 
 ```sh
-sudo docker exec openclaw node dist/index.js sandbox explain --agent main
-sudo docker exec openclaw node dist/index.js sandbox explain --agent home-assistant
+sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+sudo docker stop openclaw
+openclaw_offline config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"}]'
+sudo docker start openclaw
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+```
+
+Do not set `agents.entries.main.default`: the marker is retired, and a config that still contains it is rejected with "Legacy agents.entries default markers need explicit surface owners". A multi-agent roster uses `agents.ownership: "explicit"` instead, and the fallback agent for traffic that matches no binding is `agents.defaults.systemAgent.agentId`. Check the current values first and keep any existing owner:
+
+```sh
+sudo docker exec openclaw node dist/index.js config get agents.ownership
+sudo docker exec openclaw node dist/index.js config get agents.defaults
+sudo docker exec openclaw node dist/index.js config get bindings
+```
+
+Set `agents.ownership` to `explicit` and `agents.defaults.systemAgent.agentId` to `main` only where they are unset. If a different `systemAgent` is already configured, it receives all traffic that matches no binding, so it must pass the same isolation check as `main` below before the token is deployed (use its id in the session key); otherwise set the fallback to `main`, or keep the token off the gateway.
+
+Then set from the JSON5 above, with the same offline `config set --batch-json` sequence (backup, `docker stop`, `openclaw_offline config set --batch-json`, `docker start`, health loop; combine the paths into one batch to restart once): the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object.
+
+Merge into the current `bindings` array, because setting `bindings` replaces the whole array, and keep any channel-wide route to `main` (`accountId: "*"`): the narrower `home-assistant` peer route wins for its room, and the rest of the traffic still reaches `main`. Set `accountId` in the peer route to the account the room uses; a binding without it matches only the default account, so a room on another account would fall through to the channel-wide `main` route. The ownership and `systemAgent` behavior is derived from the 2026.12.2 source and docs (`agents.ownership`, `agents.defaults.systemAgent`, `openclaw doctor --fix`). Applying the batch without the `default` marker online was confirmed on `svlnas`, where `agents.defaults.systemAgent.agentId` was already `main`.
+
+If the config already contains a legacy `default` marker (the host this was validated on did not), the gateway refuses to start with it, so the online steps cannot run. Upstream, `openclaw doctor --fix` is the migration. It rewrites the config, so run it offline before `sudo docker start openclaw`: with the gateway stopped, run `openclaw_offline doctor --fix --non-interactive` in place of `agents add`. Then start the gateway, wait for `healthy`, and inspect `config get agents`. The doctor invocation is derived from the 2026.12.2 docs and was not run on the NAS.
+
+The `config get` reads above and the checks below go through the running gateway, and were not tested against the least-privileged `cli` device. If a `config get` is rejected with the same scope error, stop the gateway and run it with `openclaw_offline` instead, because it only reads local configuration; this fallback was not run on the NAS. This does not apply to the `tools.effective` check: `gateway call` needs a running gateway and network access, which the offline container does not have. It must be run from an authorized online client, and the token must not be deployed to the gateway until that check succeeds. According to the 2026.12.2 source, `agents add` without `--agent-dir`, `--role` and `--bind` routes through the gateway and uses the same default agent directory, but this was not tested on the NAS.
+
+Verify the isolation. `tools.effective` needs an existing session, so the `main` session must exist first. Send one message to `main` through its bound route, or take its key from `sudo docker exec openclaw node dist/index.js sessions --agent main`. The key below is the default direct-chat key; with `session.dmScope` set to `per-peer` or `per-channel-peer` the key differs, so use the listed one:
+
+```sh
+sudo docker exec openclaw node dist/index.js gateway call tools.effective --params '{"sessionKey":"agent:main:main"}'
 sudo docker exec openclaw node dist/index.js agents list --bindings
 ```
 
-Phase 2 adds the Home Assistant MCP server. Apply it only after the token has been deployed (see the setup steps), then probe it:
+Do not use `sandbox explain` for this check. With sandbox mode `off` it only prints the inactive sandbox policy and not the agent's `tools.deny`. Read `toolAccess.tools[]` from the `tools.effective` output instead. For `main`, the tools `read`, `write`, `edit`, `apply_patch`, `exec`, `process`, `code_execution`, `secrets`, `terminal`, `gateway`, `automations`, `plugins` and `openclaw` must show status `excluded` with source `agents.entries.main.tools.deny`. This was confirmed on `svlnas`.
+
+The `home-assistant` agent cannot be checked yet: its allow list names only the two Home Assistant MCP tools, which do not exist until phase 2. Until then a chat with it fails with "No callable tools remain after resolving explicit tool allowlist" (confirmed on `svlnas`). That is the intended fail-closed behavior, not a fault.
+
+Phase 2 adds the Home Assistant MCP server. Apply it only after the token has been deployed (see the setup steps). In trusted-proxy mode an in-container `openclaw config set` fails with "unauthorized: device token scope mismatch": the `cli` device only holds `operator.pairing`, and it is kept least-privileged on purpose. Write the entry offline instead, with the gateway stopped. The `openclaw_offline` function wraps the same one-off container as phase 1, and the token stays an environment reference (`${HOME_ASSISTANT_TOKEN}`), never a raw value:
 
 ```sh
-sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["homeassistant__GetLiveContext","llm__GetDateTime"]}}}]'
-sudo docker exec openclaw node dist/index.js mcp doctor homeassistant --probe
+openclaw_offline() {
+    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
+}
+sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+sudo docker stop openclaw
+openclaw_offline config set --batch-json '[{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["homeassistant__GetLiveContext","llm__GetDateTime"]}}}]'
+sudo docker start openclaw
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
 ```
+
+Continue only when the last command prints `healthy`. If the gateway does not start, restore the backup (`openclaw.json.bak`) and check `sudo docker logs --tail 20 openclaw`. Delete the backup afterwards if you do not want to keep it.
+
+`mcp list` only reads the file and does not prove a connection, and `mcp doctor --probe` only works offline, so neither is a verification step. The real check is functional. In the Control UI, ask the `home-assistant` agent for the state of an exposed sensor and confirm that it answers. Then ask it to control a device and confirm that it refuses. This was confirmed on `svlnas`: the agent answered a sensor question and refused a control action.
+
+Optionally, also read the tool list. `tools.effective` fails with `unknown session key` until the agent has a session, so use the session key from that chat (list it with `sessions --agent home-assistant`, because a plain `sessions` only reads the default agent's store; it is scoped to the channel and peer, not necessarily `agent:home-assistant:main`). Run `gateway call tools.effective` with that key as in phase 1. Only the two allow-listed Home Assistant tools should be `available`.
 
 The `main` agent keeps `browser` but denies `terminal` explicitly: it is in `group:ui` rather than `group:runtime`, and terminals inherit the gateway environment, which holds `HOME_ASSISTANT_TOKEN`.
 
@@ -569,9 +773,58 @@ What each mechanism guarantees:
 | Workspace is a default working directory, not a sandbox                             | Convention only             |
 | Tool policy filters by tool name                                                    | Convention only             |
 
-The browsing agent cannot obtain the token through tools only if it also lacks the runtime, fs, automation, secrets, and gateway tools. The `main` deny list above is therefore a requirement, not optional hardening: confirm it with `sandbox explain --agent main` before `HOME_ASSISTANT_TOKEN` is set. If the browsing agent needs exec or file tools, do not inject the token into this gateway. OpenClaw is not a hostile multi-tenant boundary, so strict separation needs a second gateway container that holds only the Home Assistant token. That is a documented upgrade path and is not built.
+The browsing agent cannot obtain the token through tools only if it also lacks the runtime, fs, automation, secrets, and gateway tools. The `main` deny list above is therefore a requirement, not optional hardening: confirm it with the `tools.effective` check above before `HOME_ASSISTANT_TOKEN` is set. If the browsing agent needs exec or file tools, do not inject the token into this gateway. OpenClaw is not a hostile multi-tenant boundary, so strict separation needs a second gateway container that holds only the Home Assistant token. That is a documented upgrade path and is not built.
 
 The `home-assistant` agent must have no browser, web fetch or search, exec or shell, or file tools, because those are exfiltration paths for what it reads.
+
+### Home Assistant agent profile
+
+The `home-assistant` agent can carry a name, logo, description, starter prompts and a short answer profile. It changes presentation and answer style only. The agent id, workspace, `agentDir`, bindings, session history and credentials, the model settings, the tool allow and deny lists, the `main` agent, the global defaults, memory and schedules are not touched.
+
+| Item            | Where it lives                                                             | Value                                                                       |
+| --------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Display name    | `agents.entries.home-assistant.identity.name`                              | `Home Assistant`                                                            |
+| Logo            | None. The built-in house emoji is the avatar (`identity.emoji`)            | Settled: no custom logo                                                     |
+| Fallback emoji  | `identity.emoji`                                                           | House                                                                       |
+| Persona theme   | `identity.theme`                                                           | `calm, precise, read-only` (persona metadata, not a UI colour)              |
+| Description     | `agents.entries.home-assistant.description`                                | `Read-only home insights`                                                   |
+| Starter prompts | `agents.entries.home-assistant.recommendedPrompts`                         | A current home overview, and which exposed sensors are unavailable          |
+| Answer profile  | A managed block in the workspace `AGENTS.md`, and a short one in `SOUL.md` | Concise answers with units, current readings, honest about gaps (see below) |
+
+`identity` and `description` are supported by the pinned OpenClaw 2026.12.2 and `recommendedPrompts` takes up to three strings of at most 128 characters each. It replaces the default welcome suggestions in the Control UI, and clicking one sends it as a normal message. Config `identity` wins over the name in the workspace `IDENTITY.md`, so that file is never edited. The workspace `AGENTS.md`, `SOUL.md` and `IDENTITY.md` are injected into every session by OpenClaw, so the agent needs no file tool to read them. These findings come from the 2026.12.2 source and docs and the rendering in the Control UI is not yet checked on the NAS.
+
+The answer profile asks the agent to give concise factual answers with units, fetch current readings for current-state questions, state the time of its request apart from a sensor's last-updated time when the data has one, treat `unavailable` and `unknown` as missing and never as zero, say when it has no visibility or history instead of guessing, and decline control requests in one sentence. This is guidance to the model. It is not enforcement: the tool allow list and the read-only MCP option are the enforcement, and the profile grants nothing.
+
+The two managed blocks are tracked in `services/openclaw/ha-agent/`. The script `scripts/openclaw-ha-agent-profile.sh` applies them on the host. It requires `jq`. It takes the shared deployment lock, stops the gateway, writes a backup (so a config edit made while the gateway was running is captured), adds the managed blocks between `truenas-apps:ha-profile` markers (existing content outside them is kept, and a second run changes nothing), sets the three config paths with the offline `openclaw_offline config set --batch-json` route from above, compares the protected settings before and after (`main`, the `home-assistant` tool policy, defaults, `tools` and `bindings`), starts the gateway and waits up to five minutes for `healthy`. Both managed files are checked before anything is written, and a symlinked `AGENTS.md`, `SOUL.md`, `IDENTITY.md` or avatar is refused before the gateway stops. If anything fails after that, including a protected setting that differs or cannot be read, or a gateway that does not become healthy, the script restores `openclaw.json` and the workspace files from the backup and starts the gateway again. Recovery first confirms the container is stopped. If it cannot, nothing is restored, the backup is kept and the log asks for manual recovery. An interrupt or `SIGTERM` runs the same recovery and exits non-zero. The managed blocks are rebuilt from the stopped workspace, so a Control UI edit saved just before the stop is kept. `--no-guard` only reports a difference or an unreadable setting instead of failing. Use it only when the guard fails because of output noise, never to accept a changed policy. A valid but unset path such as `bindings` is read as absent only when `config get --json` exits non-zero and prints the CLI's JSON error envelope ("Config path is valid but unset") on stdout. Any other read error fails the guard. This classification follows the pinned build's reported behaviour and was not yet run on the host.
+
+The avatar is the built-in house emoji and the rollout does not pass `--avatar`, so no logo file is used. The Home Assistant logo is all rights reserved by the Open Home Foundation ([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)), which is why none is bundled. The script keeps an optional `--avatar FILE` for a PNG you supply, which this setup does not use.
+
+Run the rollout on `svlnas` after the pull. The first block pulls the merged files, the second applies the profile with the house emoji:
+
+```sh
+dccd-app openclaw
+```
+
+```sh
+cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh
+```
+
+The backup is built under a hidden temporary name and renamed only when every file is saved, so an interrupted run never leaves a partial backup that rollback could pick. It is written next to `openclaw.json`, in `/mnt/vm-pool/apps/services/openclaw/data/ha-agent-profile-backup-*`. To undo the rollout, restore the newest backup. Rollback checks that the backup is complete before it stops the gateway. If a rollback fails after it started writing, it reports that the profile is partly restored; fix the cause and run it again with the same backup. It also reverts any other `openclaw.json` change made since, so do not use it after later configuration work:
+
+```sh
+cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh rollback
+```
+
+Checks after the rollout, none of which have been run yet:
+
+1. Open the Control UI and start a new chat with the agent. Confirm the name `Home Assistant`, the logo if you set one (otherwise the house emoji), the description `Read-only home insights` and the two starter prompts.
+2. Click each starter prompt. The overview should name sensors with units, and the unavailable-sensors answer should list them and not report them as zero.
+3. Ask for a sensor value twice and check that it fetches a current reading and that the answer separates the time of the request from the sensor's last-updated time when one is returned.
+4. Ask about the history of a sensor and confirm that it says it has no history instead of inventing one.
+5. The `tools.effective` check from phase 2 must still show only the two allow-listed tools as `available`.
+6. The control refusal check is still pending, because no lights are exposed. Expose one, ask the agent to switch it, and confirm that it refuses and the light does not change. Remove the entity from the Expose list afterwards if it should stay hidden.
+
+Reported evidence, not proof: the user reported that the `main` agent could not message `home-assistant`, with a response that named the self-only session visibility and the agent messaging restrictions. That is one blocked cross-agent attempt and does not prove that every path to the Home Assistant agent is closed, so keep the `tools.effective` checks. Isolation is intentionally not weakened to allow it. Sensor questions asked directly to the `home-assistant` agent work.
 
 ### Prompt injection
 
@@ -592,7 +845,7 @@ Leakage of read data to the model provider remains possible.
 1. Verify the router or UniFi firewall blocks `svlnas` and its containers from VLAN50. Then run `dccd-app _bootstrap` so the external `openclaw-home-assistant` network exists before either consumer is deployed. Home Assistant 2026.12 is already deployed, which provides the MCP Read-only option.
 2. In the Home Assistant UI, enable **Settings > Devices & services > Model Context Protocol**. On the main URL, set **Expose all AI tools** off, select the **Device control** set only, set **Read-only** on, and set **Require an administrator account** off (it defaults to on and gives the non-admin token HTTP 403).
 3. Under **Settings > Voice assistants > Expose**, expose only the entities OpenClaw may read.
-4. Apply and verify the phase 1 isolation settings from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) first. Confirm with `sandbox explain --agent main` that the browsing agent has no runtime, file, automation, secrets or gateway tools. Do this before any token exists on the gateway.
+4. Apply and verify the phase 1 isolation settings from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) first. Confirm with the `tools.effective` check that the browsing agent has no runtime, file, automation, secrets or gateway tools. The `agents add` command in that section is offline-only, so it needs the stop, one-off container and start sequence shown there. The `home-assistant` agent cannot be checked until phase 2 (step 7), and a chat with it fails closed until then. Do this before any token exists on the gateway.
 5. On `svlnas`, from `/mnt/vm-pool/apps` as your normal user (not with `sudo`), run the [token bootstrap script](#token-bootstrap-script) and answer its prompts:
 
     ```bash
@@ -602,7 +855,7 @@ Leakage of read data to the model provider remains possible.
     It creates the non-admin Home Assistant user `openclaw`, issues its long-lived token, and stores it as `HOME_ASSISTANT_TOKEN` in `services/openclaw/secret.sops.env`. If it cannot run, follow the [manual fallback](#manual-fallback).
 
 6. Deploy with `dccd-app openclaw`, then run `dccd-all`. Restart Home Assistant and OpenClaw so both join the `openclaw-home-assistant` network created in step 1.
-7. Apply the phase 2 MCP server entry and run `mcp doctor homeassistant --probe`. Test by asking the `home-assistant` agent for a sensor state, and confirm no write tool is offered. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
+7. Apply the phase 2 MCP server entry offline as described above. Then ask the `home-assistant` agent for a sensor state in the Control UI, and confirm that it refuses a control action. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
 
 ### Token bootstrap script
 

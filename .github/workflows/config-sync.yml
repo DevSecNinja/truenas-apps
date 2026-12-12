@@ -6,9 +6,9 @@ on:
     - cron: "0 0 * * 1"
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
+# No workflow-level grant: the sync job below asks for what it needs
+# (zizmor excessive-permissions, DevSecNinja/repo-steward T332).
+permissions: {}
 
 jobs:
   sync:
