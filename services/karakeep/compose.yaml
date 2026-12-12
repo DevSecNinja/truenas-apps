@@ -3,6 +3,10 @@ x-karakeep-environment: &karakeep-environment
   API_URL: http://karakeep:3000
   BROWSER_WEB_URL: http://karakeep-chrome:9222
   CRAWLER_HEADLESS_BROWSER: "true"
+  # Worker-side fetches (crawl preflight, RSS, webhooks, yt-dlp, monolith) use
+  # the dedicated public-only proxy. Do not set CRAWLER_NO_PROXY.
+  CRAWLER_HTTP_PROXY: http://karakeep-browser-proxy:3128
+  CRAWLER_HTTPS_PROXY: http://karakeep-browser-proxy:3128
   DATA_DIR: /data
   DB_WAL_MODE: "true"
   DISABLE_NEW_RELEASE_CHECK: "true"
@@ -12,6 +16,8 @@ x-karakeep-environment: &karakeep-environment
   NEXTAUTH_SECRET: ${KARAKEEP_NEXTAUTH_SECRET}
   NEXTAUTH_URL: https://karakeep.${DOMAINNAME}
   OPENAI_API_KEY: ${KARAKEEP_OPENAI_API_KEY:-}
+  # Only used when an API key is set; this listener accepts api.openai.com only.
+  OPENAI_PROXY_URL: http://karakeep-browser-proxy:3129
   USING_LEGACY_SEPARATE_CONTAINERS: "true"
 
 services:
@@ -97,7 +103,7 @@ services:
         max_attempts: 3
         window: 120s
     networks:
-      - karakeep-frontend
+      - karakeep-ingress
       - karakeep-backend
       - karakeep-browser
     mem_limit: ${MEM_LIMIT:-1024m}
@@ -131,7 +137,7 @@ services:
       - homepage.description=Bookmark Manager
       # Traefik
       - "traefik.enable=true"
-      - "traefik.docker.network=karakeep-frontend"
+      - "traefik.docker.network=karakeep-ingress"
       ## HTTP Routers
       - "traefik.http.routers.karakeep-rtr.rule=Host(`karakeep.${DOMAINNAME}`)"
       - "traefik.http.routers.karakeep-rtr.entrypoints=https"
@@ -197,7 +203,6 @@ services:
         window: 120s
     stop_grace_period: 60s
     networks:
-      - karakeep-frontend # Outbound access for crawling and optional AI inference
       - karakeep-backend
       - karakeep-browser
     mem_limit: ${WORKERS_MEM_LIMIT:-2048m}
@@ -442,9 +447,13 @@ services:
       start_period: 15s
 
 networks:
-  karakeep-frontend:
-    name: karakeep-frontend
+  # Internal Traefik-facing network. It replaces the former non-internal
+  # karakeep-frontend because Docker cannot change an existing network to
+  # internal in place while Traefik, another Compose project, is attached.
+  karakeep-ingress:
+    name: karakeep-ingress
     driver: bridge
+    internal: true # All app egress goes through karakeep-browser-proxy
   karakeep-backend:
     name: karakeep-backend
     internal: true

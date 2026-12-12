@@ -144,15 +144,15 @@ starting the server.
 
 ### Services
 
-| Container                | Role                                                                  |
-| ------------------------ | --------------------------------------------------------------------- |
-| `karakeep`               | Web UI and API on the internal container port `3000`                  |
-| `karakeep-browser-proxy` | Stateless Squid proxy; filters browser HTTP(S) to public websites     |
-| `karakeep-chrome`        | DHI browser with a mandatory Chromium version floor                   |
-| `karakeep-db-backup`     | One-shot encrypted SQLite backup sidecar                              |
-| `karakeep-init`          | Validates required settings and assigns runtime directory ownership   |
-| `karakeep-meilisearch`   | Full-text search engine on the internal port `7700`                   |
-| `karakeep-workers`       | Background crawling, asset processing, indexing, and optional AI work |
+| Container                | Role                                                                   |
+| ------------------------ | ---------------------------------------------------------------------- |
+| `karakeep`               | Web UI and API on the internal container port `3000`                   |
+| `karakeep-browser-proxy` | Stateless Squid proxy; filters browser and app HTTP(S) to public sites |
+| `karakeep-chrome`        | DHI browser with a mandatory Chromium version floor                    |
+| `karakeep-db-backup`     | One-shot encrypted SQLite backup sidecar                               |
+| `karakeep-init`          | Validates required settings and assigns runtime directory ownership    |
+| `karakeep-meilisearch`   | Full-text search engine on the internal port `7700`                    |
+| `karakeep-workers`       | Background crawling, asset processing, indexing, and optional AI work  |
 
 ### Browser Rendering and Screenshots
 
@@ -209,7 +209,7 @@ for private/reserved IPv4, native IPv6, and transition-address filtering.
 
 The proxy runs as `65534:65534`, with a read-only root, `cap_drop: ALL`,
 `no-new-privileges`, a 100-PID limit, and only `/tmp` as writable scratch.
-It has no published ports, persistent state, disk cache, or URL access log.
+It has no published ports, persistent state, or disk cache.
 Its bundled Perl health check requires an HTTP `403` for a loopback
 destination. Both services use `config.watch=../shared/config/browser`
 and `config.sha256` so the launcher and policy are watched together.
@@ -218,6 +218,53 @@ or host dependency is required.
 
 Internal-site crawling is intentionally unsupported. Do not add `DIRECT`
 fallbacks, proxy bypass rules, or extra Chrome egress networks to restore it.
+
+##### Proxy Audit Log
+
+The proxy logs every allowed and denied request to its container log, without
+URL paths, query strings, or bodies. Loopback health checks are excluded.
+Alloy collects container logs, so destination hostnames reach the central log
+store. See the
+[audit log reference](../ARCHITECTURE.md#browser-egress-policy-public-websites-only).
+
+```sh
+sudo docker logs karakeep-browser-proxy
+```
+
+```text
+client=10.89.0.1 method=CONNECT dest=example.com:443 status=403 result=TCP_DENIED/HIER_NONE
+```
+
+Fields are the client IP, request method, destination `host:port`, HTTP status,
+and Squid result code. Use it to diagnose a blocked host: `TCP_DENIED` with
+status `403` means the policy refused that destination.
+
+#### Application Fetch Egress
+
+The same proxy also carries the web and worker plain fetch paths. These
+settings are in the shared Compose environment block:
+
+| Variable              | Value                                | Purpose                                                                                    |
+| --------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `CRAWLER_HTTP_PROXY`  | `http://karakeep-browser-proxy:3128` | Crawler, RSS, webhooks, link preview, favicon, `yt-dlp`, and `monolith` HTTP requests      |
+| `CRAWLER_HTTPS_PROXY` | `http://karakeep-browser-proxy:3128` | Same paths for HTTPS requests                                                              |
+| `CRAWLER_NO_PROXY`    | Not set                              | Must stay unset so no destination skips the proxy                                          |
+| `OPENAI_PROXY_URL`    | `http://karakeep-browser-proxy:3129` | AI inference calls; used only when `KARAKEEP_OPENAI_API_KEY` is set and harmless otherwise |
+
+These paths use the same public-only policy as the browser. No global
+`HTTP_PROXY` or `HTTPS_PROXY` is set, so Meilisearch, the app's own API URL,
+and the Chrome CDP endpoint stay direct.
+
+The AI listener on port `3129` admits only `api.openai.com`; the public-only
+rules still apply on top. The ACL matches by hostname only (`dstdomain -n`, no
+reverse DNS lookup), so literal IP destinations never match on this listener.
+
+<!-- dprint-ignore -->
+!!! note "AI provider limitation"
+    Ollama and custom `OPENAI_BASE_URL` endpoints are not supported through
+    this proxy. Karakeep has no proxy support for Ollama, and the `3129`
+    listener denies any host other than `api.openai.com`. Do not widen the
+    listener or add bypass rules to enable them.
 
 #### Browser Threat Model
 
@@ -249,8 +296,8 @@ destination checks rather than relying only on app-side validation before
 browser resolution. This targets redirect/subresource SSRF; it is not a
 blanket guarantee against every DNS-rebinding or native-code attack;
 complete DNS-rebinding protection has not been established. The
-web/worker plain HTTP path and optional AI calls retain their own egress and
-are not forced through this browser proxy. Review the upstream
+web/worker plain HTTP path and optional OpenAI calls also use the proxy; see
+[Application Fetch Egress](#application-fetch-egress). Review the upstream
 [security considerations](https://docs.karakeep.app/administration/security-considerations/)
 and the
 [source revision reviewed for this deployment](https://github.com/karakeep-app/karakeep/tree/a1a887d5a0c311aacfbe13fcc080b1ddef5b8175)
@@ -302,6 +349,10 @@ workflows. No version exception is active. See
 - The stateless browser proxy uses `65534:65534`, distinct from DHI.
     It has a read-only root, dropped capabilities, and bounded resources.
     Chrome waits for its denial-check health probe.
+- The proxy serves a second listener on port `3129` that admits only
+    `api.openai.com` for optional AI calls, matched by hostname only (no reverse
+    DNS), so literal IP destinations never match; the public-only rules still
+    apply.
 - Only the web container is routed through Traefik. Meilisearch remains on the
     internal backend network. Chrome is internal-browser-network-only; only the
     browser proxy joins the browser egress bridge.
@@ -327,7 +378,28 @@ workflows. No version exception is active. See
 | `karakeep-backend`        | Web, workers, and Meilisearch; internal application and search traffic       |
 | `karakeep-browser`        | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic |
 | `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites        |
-| `karakeep-frontend`       | Web and workers; Traefik access plus outbound crawling and optional AI calls |
+| `karakeep-ingress`        | Web and Traefik; `internal: true`, so Traefik reaches the web service only   |
+
+Workers reach the web service on `karakeep-backend` and do not join
+`karakeep-ingress`. All app egress goes through `karakeep-browser-proxy`.
+The name deviates from the `<app>-frontend` convention, following
+[`immich-ingress`](immich.md#migrating-to-immich-ingress).
+
+### Migrating to karakeep-ingress
+
+The Traefik-facing network was the non-internal `karakeep-frontend` and is now
+the internal `karakeep-ingress`. Docker cannot change an existing network to
+internal in place while Traefik, another Compose project, is attached to it;
+Compose would try to remove and recreate it and fail.
+
+`dccd-all` deploys Karakeep (creating `karakeep-ingress`) before Traefik.
+Traefik cannot route to Karakeep during the short window until Traefik
+redeploys. After Traefik is redeployed, `karakeep-frontend` has no members
+left; remove the orphan:
+
+```sh
+sudo docker network rm karakeep-frontend
+```
 
 ## Secrets
 
@@ -427,7 +499,7 @@ provisioning the mobile proxy token.
     and secret decryption still complete.
 
     **Do not start with `dccd-all`.** Traefik references the
-    `karakeep-frontend` network before it exists; the Karakeep Custom App must
+    `karakeep-ingress` network before it exists; the Karakeep Custom App must
     create that network first.
 2. From the updated TrueNAS checkout, provision the Karakeep host
     prerequisites:

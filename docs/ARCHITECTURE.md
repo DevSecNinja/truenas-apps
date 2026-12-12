@@ -624,6 +624,8 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
 
 Immich's Traefik-facing network is named `immich-ingress` instead of `immich-frontend`, and it is `internal: true`. Traefik declares it as an external network and `immich-server` sets `traefik.docker.network=immich-ingress`. The name deviates from the `<app>-frontend` convention because Docker cannot change an existing network to internal in place while Traefik, another Compose project, is attached; Compose would try to remove and recreate the network and fail. See the [Immich network and egress model](#immich-network-and-egress-model).
 
+Karakeep follows the same precedent: its Traefik-facing network is the internal `karakeep-ingress` instead of `karakeep-frontend`, for the same reason. See the [Karakeep network and access model](#karakeep-network-and-access-model).
+
 ### Browser Egress Policy (Public Websites Only)
 
 **Current decision: browser execution enabled with the version floor enforced.** Both
@@ -697,9 +699,8 @@ and mount `services/shared/config/browser/squid.conf` read-only at
 Chrome joins only its app's internal browser network. Only the Squid proxy
 joins both that control network and the existing browser-egress bridge.
 Chrome has no direct internet route, published port, or frontend membership.
-The proxy also has no published port or frontend membership. App clients
-retain their existing networks; this policy does not filter non-browser
-Basic HTTP paths or optional AI calls.
+The proxy also has no published port or frontend membership. Application
+fetch paths use the proxy as described after the control table below.
 
 | Control                  | Configuration                                                                                                                                 |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -711,12 +712,62 @@ Basic HTTP paths or optional AI calls.
 | IPv6 transitions         | IPv4-mapped addresses checked against IPv4 policy; NAT64 and 6to4 excluded by eligibility/deny rules                                          |
 | Request checks           | `host_verify_strict on`; cache-manager access denied                                                                                          |
 | Proxy runtime            | Explicit `65534:65534`, read-only root, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, `/tmp` tmpfs only |
-| State and logs           | No disk cache or persistent state; access/store logs disabled; diagnostics to stderr; pinger disabled                                         |
+| State and logs           | No disk cache or persistent state; audit log to stdout (see below); store log disabled; diagnostics to stderr; pinger disabled                |
 | Readiness                | Bundled Perl sends a loopback-destination HTTP request and requires `403`, not just an open socket                                            |
 
 Chrome depends on a healthy proxy, and both applications depend on healthy
 Chrome. The denial probe tests one policy path, not every destination rule
 or browser workflow.
+
+**Audit Log.** The shared `squid.conf` writes one line per request to the
+container log (`stdio:/dev/stdout`), so no log file exists in the read-only
+non-root container. Both allowed and denied requests are logged. Loopback
+clients, which includes the container health check, are excluded.
+
+| Field    | Squid format code | Content                               |
+| -------- | ----------------- | ------------------------------------- |
+| `client` | `%>a`             | Client IP address                     |
+| `method` | `%>rm`            | Request method, for example `CONNECT` |
+| `dest`   | `%>rd:%>rP`       | Destination host and port             |
+| `status` | `%>Hs`            | HTTP status returned to the client    |
+| `result` | `%Ss/%Sh`         | Squid result code and hierarchy code  |
+
+Only these fields are recorded. The URL path, query string, and bodies are
+never logged. A denied `CONNECT` looks like this:
+
+```text
+client=10.89.0.1 method=CONNECT dest=example.com:443 status=403 result=TCP_DENIED/HIER_NONE
+```
+
+Read the log with `docker logs karakeep-browser-proxy` or
+`docker logs changedetection-browser-proxy`. It is the first place to check
+when a host is blocked: a `TCP_DENIED` result with status `403` shows the
+proxy refused the destination. Only these two proxies mount the shared file.
+The Immich proxies use their own per-service configs and are unchanged.
+
+Container logs are collected by the [Alloy](services/alloy.md) log pipeline,
+so the destination hostnames in this audit log reach the central log store
+along with other container output.
+
+**Application Fetch Egress.** The same proxies also carry plain app fetches:
+
+| App                | Proxy configuration                                                                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| changedetection.io | `HTTP_PROXY`/`HTTPS_PROXY` to `http://changedetection-browser-proxy:3128`; `NO_PROXY` keeps the Playwright CDP endpoint and loopback direct    |
+| Karakeep           | `CRAWLER_HTTP_PROXY`/`CRAWLER_HTTPS_PROXY` to `http://karakeep-browser-proxy:3128`; `CRAWLER_NO_PROXY` must not be set; no global `HTTP_PROXY` |
+| Karakeep AI        | `OPENAI_PROXY_URL` to `http://karakeep-browser-proxy:3129`, a second listener that admits only `api.openai.com`; public-only rules still apply |
+
+The shared `squid.conf` defines both listeners, so the port `3129` listener
+also exists, unused, on the changedetection.io proxy. The AI listener is used
+only when `KARAKEEP_OPENAI_API_KEY` is set. It matches the destination by
+hostname only (`dstdomain -n`, no reverse DNS lookup), so literal IP
+destinations never match on the `3129` listener.
+
+<!-- dprint-ignore -->
+!!! note "AI provider limitation"
+    Ollama and custom `OPENAI_BASE_URL` endpoints are not supported through
+    the Karakeep proxy. Karakeep has no proxy support for Ollama, and the
+    `3129` listener denies any host other than `api.openai.com`.
 
 Immich reuses the same Squid image, runtime hardening, destination deny rules,
 and health check for two non-browser proxies, but with a fixed host allowlist
@@ -797,7 +848,7 @@ Compose; no profile activation is required.
 | -------------------------------- | ---------------------------------------------------------------------------------------- |
 | `changedetection-browser`        | App, dedicated Chrome, and browser proxy; internal, IPv4-only CDP and HTTP proxy traffic |
 | `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites                    |
-| `changedetection-frontend`       | App and Traefik; HTTPS UI/API routing and app outbound traffic                           |
+| `changedetection-frontend`       | App and Traefik; HTTPS UI/API routing and direct egress for non-HTTP(S) notifications    |
 
 Traefik routes `https://changedetection.${DOMAINNAME}` to the app's fixed
 internal port `5000` through `chain-auth@file`. The entire UI and API use this
@@ -840,6 +891,17 @@ migrated; explicitly select the browser fetcher where wanted. DHI browser-step
 and visual-selector integration remain pending validation.
 The [public-website-only policy and residual risks](#browser-egress-policy-public-websites-only)
 apply to this stack; arbitrary per-watch proxy overrides are not covered.
+
+The app's requests-based fetcher and notification handlers that use HTTP(S)
+(Apprise custom, JSON, and webhook handlers, via `requests`) honor the global
+`HTTP_PROXY`/`HTTPS_PROXY`, so they use `changedetection-browser-proxy`.
+Public HTTPS notification targets work; LAN HTTP(S) webhook targets are denied
+by the public-only proxy. `NO_PROXY=172.30.100.22,localhost,127.0.0.1` only
+excludes the Playwright CDP endpoint and loopback. Only non-HTTP(S)
+notification transports (for example SMTP) still egress directly, which is why
+`changedetection-frontend` is intentionally not `internal: true`. A LAN webhook
+target needs a policy decision rather than a workaround. Per-watch proxy
+overrides and `extra_proxies` remain outside the policy.
 
 Operational setup and file-state backup limitations are documented in the
 [changedetection.io service guide](services/changedetection.md).
@@ -911,11 +973,15 @@ migration) are in the [Immich service documentation](services/immich.md#egress-c
 
 ### Karakeep Network and Access Model
 
-Karakeep uses `karakeep-frontend` for Traefik access to the web container and
-outbound worker crawling and optional AI calls. The internal
+Karakeep uses `karakeep-ingress` only for Traefik access to the web container.
+The network is `internal: true`; Traefik still reaches the web service, and all
+app egress goes through `karakeep-browser-proxy`. The internal
 `karakeep-backend` network carries communication between the web, worker, and
-Meilisearch containers. Meilisearch is backend-only; only the web container is
-exposed through Traefik.
+Meilisearch containers, including worker access to the web service. Workers do
+not join `karakeep-ingress`. Meilisearch is backend-only; only the web
+container is exposed through Traefik. The name deviates from the
+`<app>-frontend` convention, see the
+[naming exception](#exception-immich-ingress).
 
 `CRAWLER_HEADLESS_BROWSER=true` and
 `BROWSER_WEB_URL=http://karakeep-chrome:9222` enable browser crawling.
@@ -926,7 +992,7 @@ The web service depends on healthy Chrome; Chrome and Squid have no profiles.
 | `karakeep-backend`        | Web, workers, and Meilisearch; internal application and search traffic       |
 | `karakeep-browser`        | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic |
 | `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites        |
-| `karakeep-frontend`       | Web and workers; Traefik access and their outbound traffic                   |
+| `karakeep-ingress`        | Web and Traefik; `internal: true`, Traefik access only                       |
 
 The `karakeep-browser` control network is IPv4-only, matching the
 shared launcher's CDP relay. IPv4-only control is not an SSRF mitigation.
@@ -954,8 +1020,9 @@ validated DNS result. The browser HTTP(S) path adds Squid checks rather
 than relying only on app-side validation before browser resolution. The
 [public-website-only policy](#browser-egress-policy-public-websites-only)
 targets redirect/subresource SSRF without claiming complete DNS-rebinding or
-native-code compromise containment. Plain HTTP crawling and optional AI calls
-retain their existing app egress, outside this browser proxy.
+native-code compromise containment. Plain HTTP crawling and optional OpenAI
+calls also use the dedicated proxy; see
+[Application Fetch Egress](#browser-egress-policy-public-websites-only).
 Review the upstream
 [security considerations](https://docs.karakeep.app/administration/security-considerations/)
 and

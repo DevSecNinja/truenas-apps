@@ -82,7 +82,7 @@ services:
       metube-frontend:
       memos-frontend:
       immich-ingress:
-      karakeep-frontend:
+      karakeep-ingress:
       dozzle-frontend:
       tubesync-frontend:
       drawio-frontend:
@@ -259,8 +259,9 @@ networks:
   immich-ingress:
     name: immich-ingress
     external: true
-  karakeep-frontend:
-    name: karakeep-frontend
+  # Internal like immich-ingress; replaces the former karakeep-frontend.
+  karakeep-ingress:
+    name: karakeep-ingress
     external: true
   dozzle-frontend:
     name: dozzle-frontend
