@@ -190,6 +190,25 @@
       addLabels: ["merge: manual"],
     },
     {
+      // services/copilot-host/image builds on the Wolfi base's rolling
+      // `latest` tag. Digest bumps only rebuild and publish a candidate image
+      // in CI (tests, Trivy gate, signed provenance); deployment still needs
+      // a reviewed Compose pin. cgr.dev has no release timestamps, so undo the
+      // shared docker-gated cooldown (as the first-seen ledger rule does), or
+      // near-daily base digests would restart the soak forever.
+      description: "Auto-merge Wolfi base digest bumps for the copilot-host image build",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["cgr.dev/chainguard/wolfi-base"],
+      matchUpdateTypes: ["digest"],
+      enabled: true,
+      automerge: true,
+      minimumReleaseAge: "0",
+      minimumReleaseAgeBehaviour: "timestamp-optional",
+      additionalBranchPrefix: "",
+      rebaseWhen: "auto",
+      groupName: null,
+    },
+    {
       // The ledger records when each tag was first seen, so the shared 14-day
       // minimumReleaseAge soaks these images natively and proposes the newest
       // version that is at least 14 days old, pinned to the ledger's digest.

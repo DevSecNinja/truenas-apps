@@ -1,0 +1,177 @@
+---
+name: Copilot Host Image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - services/copilot-host/image/**
+      - services/copilot-host/config/**
+      - tests/copilot-host/**
+      - .github/workflows/copilot-host-image.yml
+  pull_request:
+    paths:
+      - services/copilot-host/image/**
+      - services/copilot-host/config/**
+      - services/copilot-host/compose.yaml
+      - tests/copilot-host/**
+      - .github/workflows/copilot-host-image.yml
+  # Wolfi packages resolve at build time: a weekly build and scan catches new
+  # fixable findings between CLI and base-digest updates.
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main; zizmor: ignore[ref-version-mismatch] Renovate tracks this branch pin.
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read pinned CLI source
+        id: cli
+        run: |-
+          ref="$(awk '$1 == "FROM" && $2 ~ /^ghcr\.io\/github\/copilot-cli:/ { print $2; exit }' services/copilot-host/image/Dockerfile)"
+          version="${ref#ghcr.io/github/copilot-cli:}"
+          version="${version%%@*}"
+          case "${ref}" in
+            *@sha256:*) ;;
+            *) echo "::error::The CLI source image must be digest-pinned"; exit 1 ;;
+          esac
+          printf 'ref=%s\nversion=%s\n' "${ref}" "${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify upstream CLI image provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLI_REF: ${{ steps.cli.outputs.ref }}
+        run: gh attestation verify "oci://${CLI_REF}" --repo github/copilot-cli --signer-workflow github/copilot-cli/.github/workflows/publish-container.yml
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/copilot-host/image
+          platforms: linux/amd64
+          load: true
+          tags: copilot-host-test:local
+
+      - name: Smoke test non-root read-only runtime
+        env:
+          CLI_VERSION: ${{ steps.cli.outputs.version }}
+        run: bash tests/copilot-host/image-smoke.sh copilot-host-test:local "${CLI_VERSION}"
+
+      - name: Install Trivy
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install: true
+          install_args: trivy
+          cache: false # No shared tool cache in a job that builds or publishes images.
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.10.13
+
+      - name: Block fixable HIGH and CRITICAL findings
+        run: |-
+          "$(mise which trivy)" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore.yaml --exit-code 1 copilot-host-test:local
+
+  publish:
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && github.ref == 'refs/heads/main'
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # Mint the OIDC token for the Sigstore signing certificate.
+      attestations: write # Store the build-provenance attestation for this repo.
+      artifact-metadata: write # Record the image storage record for push-to-registry.
+    steps:
+      - name: Harden runner
+        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main; zizmor: ignore[ref-version-mismatch] Renovate tracks this branch pin.
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish candidate image
+        id: publish
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/copilot-host/image
+          platforms: linux/amd64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ghcr.io/devsecninja/truenas-apps/copilot-host:${{ github.sha }}
+
+      - name: Install Trivy
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install: true
+          install_args: trivy
+          cache: false # No shared tool cache in a job that builds or publishes images.
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.10.13
+
+      # The publish build resolves Wolfi packages again, so gate the exact
+      # pushed digest before attesting it. A digest that fails this or the smoke test stays unattested.
+      - name: Block fixable HIGH and CRITICAL findings in the pushed digest
+        env:
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |-
+          "$(mise which trivy)" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore.yaml --exit-code 1 "ghcr.io/devsecninja/truenas-apps/copilot-host@${IMAGE_DIGEST}"
+
+      - name: Smoke test published image
+        env:
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |-
+          image="ghcr.io/devsecninja/truenas-apps/copilot-host@${IMAGE_DIGEST}"
+          docker pull --platform linux/amd64 "${image}"
+          bash tests/copilot-host/image-smoke.sh "${image}"
+      # BuildKit's provenance and SBOM above are unsigned. This signed attestation
+      # proves the digest was built by this workflow. Verify a pin with:
+      #   gh attestation verify oci://ghcr.io/devsecninja/truenas-apps/copilot-host@<digest> \
+      #     --repo DevSecNinja/truenas-apps \
+      #     --signer-workflow DevSecNinja/truenas-apps/.github/workflows/copilot-host-image.yml
+      - name: Attest image build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/devsecninja/truenas-apps/copilot-host
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+
+      - name: Record immutable deployment reference
+        env:
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: printf 'Image to review and pin (no automatic deployment):\n\nghcr.io/devsecninja/truenas-apps/copilot-host:%s@%s\n'
+          "${GITHUB_SHA}" "${IMAGE_DIGEST}" >> "${GITHUB_STEP_SUMMARY}"

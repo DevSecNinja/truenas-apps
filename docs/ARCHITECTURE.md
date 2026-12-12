@@ -147,6 +147,17 @@ not replace upstream dependency maintenance. Without an acceptable upstream
 artifact or approved exception, retain the integration as a **blocked
 candidate**, not a deployable service; gate any documented rollout commands.
 
+**Exception: `copilot-host` image layer.** The repository owns the image
+layer for the [Copilot host](services/copilot-host.md#upstream-remediation-exception):
+base selection, package set and rebuild cadence. It still patches or forks no
+dependency. The CLI binary is upstream's unmodified, attested artifact, and
+the OS packages come unmodified from Wolfi. The official image's Debian base
+carried fixable HIGH findings and extra tooling, and the owner chose to own a
+minimal composition. The repository must keep the base digest, CLI version
+and weekly scans current, and every published digest still needs the
+exact-artifact review above. Revisit if upstream ships an equally minimal,
+clean image.
+
 ## Image Selection: Docker Hardened Images
 
 DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/traefik/compose.yaml`.
@@ -855,8 +866,9 @@ Operational setup and file-state backup limitations are documented in the
 
 ### Copilot Host Network and Access Model
 
-**Activation-blocked candidate.** The pinned Copilot CLI image has known
-fixable HIGH findings; see the
+**Activation-blocked candidate.** Activation waits on a Compose pin of the
+first published [repo-built image](services/copilot-host.md#image), the
+owner-chosen VLAN 70 address and MAC, and the firewall rules below; see the
 [image adoption review](services/copilot-host.md#image-adoption-review-2026-12-12).
 
 `copilot-host` joins **only** the `_bootstrap`-owned `arr-egress` macvlan on

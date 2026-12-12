@@ -332,7 +332,8 @@ Neither uses the TrueNAS app allocation.
 
 The `svc-app-copilot-host` account has UID `3135`, primary group
 `svc-app-copilot-host` (GID `3135`), and no shared-purpose group memberships.
-`copilot-host` runs as `3135:3135` instead of the image default UID `10001`;
+`copilot-host` runs as `3135:3135` through Compose `user:`, which is also the
+repo-built image's default user;
 `copilot-host-init` runs as root and assigns `./data/home` and
 `./data/workspace` to it. Registry key `copilot-host` sets
 `admin_group_member=false`. UID `3134` was skipped because open PRs

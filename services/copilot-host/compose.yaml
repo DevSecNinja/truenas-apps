@@ -55,6 +55,8 @@ services:
       retries: 3
 
   copilot-host:
+    # Interim pin: switch to the repo-built ghcr.io/devsecninja/truenas-apps/copilot-host
+    # digest (services/copilot-host/image) once its first attested build is published.
     image: ghcr.io/github/copilot-cli:1.0.125@sha256:86952952c43e7971d3be7af9fae1356b50b6bb506b740af2737e53704274145f
     container_name: copilot-host
     hostname: copilot-host
