@@ -75,7 +75,9 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 UniFi Network supports MongoDB 3.6.0 up to, but not including, 8.1.0. Ubiquiti's own `unifi` Debian package (10.6.101 and 10.6.109) depends on `mongodb-org-server (>= 3.6.0)` and `mongodb-org-server (<< 8.1.0)`. The [linuxserver documentation](https://github.com/linuxserver/docker-unifi-network-application#setting-up-your-external-database) lists MongoDB 3.6 to 7.0, plus 8.0 from UniFi 9.0.
 
-The current MongoDB 8.3.11 pin is out of support. The move back to 8.0 is tracked in [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248). Renovate caps the `mongo` image below 8.1, so the 8.3.11 pin no longer receives updates. Never bump the image past 8.0.x manually.
+Production `unifi-db` runs MongoDB 8.3 (currently 8.3.11) stably, but 8.3 is outside Ubiquiti's supported range. This makes UniFi Network upgrades riskier, because a future UniFi release could rely on behaviour that Ubiquiti only tests on supported MongoDB versions, so check the UniFi release notes before upgrading UniFi.
+
+Renovate allows only 8.3 patch releases for `services/unifi/compose.yaml` (no 8.4+ and no 9.x) until Ubiquiti's package allows a newer MongoDB, while the CI backup/restore test image stays on the supported 8.0 line. Moving back to 8.0 is a dump-and-restore migration tracked in [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248), recommended when convenient but not urgent. Never bump UniFi's MongoDB to 8.4+ or 9.x manually.
 
 ### Major-Version Upgrades
 

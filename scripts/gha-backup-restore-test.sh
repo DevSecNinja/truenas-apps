@@ -50,8 +50,8 @@ set -euo pipefail
 POSTGRES_IMAGE="docker.io/library/postgres:18.3-alpine@sha256:4da1a4828be12604092fa55311276f08f9224a74a62dcb4708bd7439e2a03911"
 # UniFi Network supports MongoDB from 3.6 up to, but not including, 8.1 (see
 # services/unifi/README.md), and renovate.json5 caps this image below 8.1.
-# Deliberately not in sync with services/unifi/compose.yaml for now: that
-# unsupported 8.3 pin stays until the production downgrade in #1248.
+# Deliberately not in sync with services/unifi/compose.yaml: production stays
+# on 8.3 patch releases unless the optional move to 8.0 in #1248 is done.
 # renovate: datasource=docker depName=docker.io/library/mongo
 MONGO_IMAGE="docker.io/library/mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908"
 # renovate: datasource=docker depName=docker.io/tiredofit/db-backup
