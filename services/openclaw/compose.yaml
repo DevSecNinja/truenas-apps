@@ -86,6 +86,7 @@ services:
         window: 120s
     networks:
       - openclaw-frontend
+      - openclaw-signal
       - openclaw-home-assistant
     # 4 GiB: backup staging (SQLite snapshots plus the archive) lands on the /tmp tmpfs,
     # which counts against this limit; the state dir is about 1.6 GiB.
@@ -156,6 +157,148 @@ services:
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
+  # Signal channel bridge. Sidecars: init, signal-cli REST API, allowlisting egress proxy.
+  # Only openclaw reaches the bridge, on the internal openclaw-signal network.
+  openclaw-signal-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: openclaw-signal-init
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to chown the Signal state to 3127:3127 (svc-app-openclaw)
+      - DAC_OVERRIDE # signal-cli creates its directories 0700; UID 0 needs this to traverse them on repeat deployments
+      - FOWNER # Required to chmod directories owned by 3127
+    read_only: true
+    command:
+      - "sh"
+      - "-c"
+      - |-
+        chown -Rv 3127:3127 /signal-data && chmod 0700 /signal-data
+    volumes:
+      - ./signal/data:/signal-data
+
+  # bbernhard/signal-cli-rest-api in json-rpc mode, the mode OpenClaw's `container`
+  # transport requires (REST send plus WebSocket receive). The identity keys and
+  # account database live in ./signal/data, deliberately outside ./data so the
+  # gateway and its backup archives never see them.
+  openclaw-signal:
+    image: docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9
+    container_name: openclaw-signal
+    depends_on:
+      openclaw-signal-init:
+        condition: service_completed_successfully
+      openclaw-signal-egress:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "3127:3127" # svc-app-openclaw
+    environment:
+      - MODE=json-rpc
+      - PORT=8080
+      # signal-cli reaches the Signal servers only through the allowlisting proxy
+      - JAVA_OPTS=-Dhttps.proxyHost=openclaw-signal-egress -Dhttps.proxyPort=3128 -Dhttp.proxyHost=openclaw-signal-egress
+        -Dhttp.proxyPort=3128
+      - SIGNAL_CLI_CHOWN_ON_STARTUP=false
+      # Untrusted inbound content: do not fetch attachments, stories, avatars or stickers
+      - JSON_RPC_IGNORE_ATTACHMENTS=true
+      - JSON_RPC_IGNORE_STORIES=true
+      - JSON_RPC_IGNORE_AVATARS=true
+      - JSON_RPC_IGNORE_STICKERS=true
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - openclaw-signal
+      - openclaw-signal-egress-control
+    mem_limit: ${SIGNAL_MEM_LIMIT:-1024m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      # exec: the JVM extracts and loads libsignal's native library from here, and
+      # s6-overlay runs its runtime scripts from /tmp/s6-runtime
+      - /tmp:exec,uid=3127,gid=3127,mode=0700
+    volumes:
+      - ./signal/data:/home/.local/share/signal-cli
+    healthcheck:
+      test:
+        - "CMD"
+        - "curl"
+        - "--fail"
+        - "--silent"
+        - "--max-time"
+        - "4"
+        - "--output"
+        - "/dev/null"
+        # /v1/accounts goes through the signal-cli daemon; /v1/health only answers from the REST wrapper
+        - "http://127.0.0.1:8080/v1/accounts"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  openclaw-signal-egress:
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    container_name: openclaw-signal-egress
+    entrypoint:
+      - "/usr/sbin/squid-gnutls"
+    command:
+      - "-N"
+      - "-f"
+      - "/etc/squid/squid.conf"
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "65534:65534" # Stateless proxy; no host-owned persistent paths
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - openclaw-signal-egress-control
+      - openclaw-signal-egress
+    mem_limit: 256m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/signal-squid.conf:/etc/squid/squid.conf:ro
+    healthcheck:
+      test:
+        - "CMD"
+        - "perl"
+        - "-MIO::Socket::INET"
+        - "-e"
+        - >-
+          alarm 4;
+          my $$s = IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>3128,Proto=>"tcp",Timeout=>2) or die "proxy unavailable";
+          $$s->autoflush(1);
+          print $$s "GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+          my $$status = <$$s>;
+          exit(($$status // "") =~ m{^HTTP/1\.[01] 403 } ? 0 : 1);
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
+
 networks:
   openclaw-frontend:
     name: openclaw-frontend
@@ -167,6 +310,18 @@ networks:
       config:
         - subnet: 172.30.100.24/29
           ip_range: 172.30.100.24/30
+  # OpenClaw <-> signal-cli REST API only. No other service may join.
+  openclaw-signal:
+    name: openclaw-signal
+    internal: true
+  # signal-cli <-> egress proxy. No route to the internet.
+  openclaw-signal-egress-control:
+    name: openclaw-signal-egress-control
+    internal: true
+  # Routed side of the egress proxy; only the proxy joins.
+  openclaw-signal-egress:
+    name: openclaw-signal-egress
+    driver: bridge
   openclaw-home-assistant:
     name: openclaw-home-assistant
     external: true

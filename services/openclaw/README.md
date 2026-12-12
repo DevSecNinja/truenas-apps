@@ -1233,6 +1233,426 @@ not application-consistent. SQLite recovers from its WAL after a crash.
 4. If a Copilot request fails afterwards, run the
     [device login](#2-github-copilot-login-default-provider) again.
 
+## Signal Channel
+
+OpenClaw can send and receive Signal direct messages through a signal-cli REST
+API sidecar. The OpenClaw side is the `@openclaw/signal` plugin with the
+`container` transport, which talks to
+[bbernhard/signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api)
+over REST (`/v2/send`) and a WebSocket (`/v1/receive/{account}`). No adapter is
+needed.
+
+<!-- dprint-ignore -->
+!!! warning "Not yet deployed: owner-approved image exception"
+    This channel is implemented in Compose but has not been deployed or tested
+    on the host. The Signal image has known fixable findings, so the adoption
+    gate in
+    [Architecture](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership)
+    is cleared only by a time-limited, owner-approved exception: see
+    [Signal sidecar image review](#signal-sidecar-image-review).
+
+### Signal Purpose and Architecture
+
+```mermaid
+flowchart LR
+    OC[openclaw] -->|openclaw-signal, REST and WebSocket 8080| SC[openclaw-signal]
+    SC -->|openclaw-signal-egress-control, HTTP proxy 3128| SQ[openclaw-signal-egress]
+    SQ -->|openclaw-signal-egress, CONNECT 443 to .signal.org only| SIG[Signal servers]
+```
+
+| Container                | Role                                                                                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openclaw-signal-init`   | One-shot busybox init with `network_mode: none`. Chowns `./signal/data` to `3127:3127` and sets mode `0700`. Never touches `./data` or `./config` |
+| `openclaw-signal`        | signal-cli REST API in `MODE=json-rpc`, runs as `3127:3127`, read-only root, `/tmp` tmpfs with `exec`, no published ports, no Traefik labels      |
+| `openclaw-signal-egress` | Squid allowlist proxy. Allows only `CONNECT` to `.signal.org` on port `443`, denies private ranges and everything else, no cache                  |
+
+| Network                          | Type            | Members                                     |
+| -------------------------------- | --------------- | ------------------------------------------- |
+| `openclaw-signal`                | internal        | `openclaw` and `openclaw-signal` only       |
+| `openclaw-signal-egress-control` | internal        | `openclaw-signal`, `openclaw-signal-egress` |
+| `openclaw-signal-egress`         | bridge (routed) | `openclaw-signal-egress` only               |
+
+signal-cli reaches Signal only through the proxy, which is set with
+`-Dhttps.proxyHost` and `-Dhttps.proxyPort` in `JAVA_OPTS`. The sidecar ignores
+attachments, stories, avatars, and stickers (`JSON_RPC_IGNORE_*`). The design
+reuses the existing Squid pattern from the browser stacks; the only new thing
+is a per-service domain allowlist instead of the public-websites-only policy.
+See [Architecture](../ARCHITECTURE.md#per-service-squid-allowlist-variant-messaging-bridges).
+
+| Host path       | Container path                  | Purpose                                                                                                                   |
+| --------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `./signal/data` | `/home/.local/share/signal-cli` | signal-cli account state. Outside `./data` on purpose, so the gateway never reads it and gateway backups never include it |
+
+The identity is shared with the gateway (`svc-app-openclaw`), so there is no new
+UID, dataset, `truenas-apps.json` entry, or `servers.yaml` entry. See
+[Infrastructure](../INFRASTRUCTURE.md#openclaw-signal-sidecar-identity-networks-and-storage).
+A change to `config/signal-squid.conf` recreates the proxy on the next deploy
+through its `config.sha256` label.
+
+### Signal Image and Mode Rationale
+
+| Choice                           | Reason                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bbernhard/signal-cli-rest-api`  | Selected by the owner. It works directly with the plugin's `container` transport, so no adapter or image switch is needed                   |
+| `MODE=json-rpc`                  | The `container` transport needs it (`normal` mode breaks receive). It keeps the JVM signal-cli process alive for the WebSocket receive path |
+| Not `json-rpc-native`            | The GraalVM variant is less proven                                                                                                          |
+| Not `managed-native`             | OpenClaw would have to spawn signal-cli, but the gateway image has no signal-cli and a read-only root                                       |
+| Sidecars in the OpenClaw project | One compose project, so the internal network is defined in the same file and no `_bootstrap` ordering or new TrueNAS app is needed          |
+
+### Signal Number Model
+
+| Option                             | Pros                                                                                                                                                     | Cons                                                                                                                                                                   |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dedicated bot number (recommended) | You message the bot from your own Signal and it answers. Personal identity and history stay separate. The bot is revocable without touching your account | Needs a second number that can receive SMS or voice (VoIP numbers are often rejected). Registering a number that already has Signal on a phone deactivates it there    |
+| Link as a secondary device         | No second number                                                                                                                                         | OpenClaw ignores its own account's messages (loop protection), so you cannot message the bot from your own number. The agent can reach everything your account can see |
+
+The setup below uses the dedicated number. Linking works through
+`/v1/qrcodelink` on the same REST API, but it is not covered by these steps.
+
+### Signal One-Time Setup
+
+You run these steps yourself on `svlnas`. No number, captcha token,
+verification code, or key is committed to Git or stored in `secret.sops.env`.
+The aliases must already be sourced, as in
+[First-Run Setup](#first-run-setup). Container names are `openclaw` and
+`openclaw-signal`. These variables are used below:
+
+| Variable                | Format                         | What to set                                                 |
+| ----------------------- | ------------------------------ | ----------------------------------------------------------- |
+| `SIGNAL_NUMBER`         | E.164, country code first      | The dedicated bot number                                    |
+| `SIGNAL_OWNER_NUMBER`   | E.164, country code first      | Your own number, the only sender allowed to message the bot |
+| `SIGNAL_CAPTCHA`        | Starts with `signalcaptcha://` | Token from Signal's captcha page, valid for a short time    |
+| `SIGNAL_CODE`           | Digits                         | The SMS or voice code sent to the bot number                |
+| `SIGNAL_PLUGIN_VERSION` | Exact version string           | The published `@openclaw/signal` version to pin             |
+
+1. Deploy after the image review gate is resolved, then confirm the sidecars are healthy.
+
+    ```sh
+    dccd-app openclaw
+    sudo docker ps --filter name=openclaw --format '{{.Names}} {{.Status}}'
+    ```
+
+2. Read the values into shell variables without echoing them. Type each value and press Enter.
+
+    ```sh
+    read -rs SIGNAL_NUMBER
+    read -rs SIGNAL_OWNER_NUMBER
+    read -rs SIGNAL_CAPTCHA
+    ```
+
+3. Register the bot number. The REST port is not published, so the request runs inside the container.
+
+    ```sh
+    sudo docker exec openclaw-signal curl --silent --fail --show-error -X POST -H 'Content-Type: application/json' --data "{\"captcha\":\"${SIGNAL_CAPTCHA}\"}" "http://127.0.0.1:8080/v1/register/${SIGNAL_NUMBER}"
+    ```
+
+4. Enter the code you receive and verify.
+
+    ```sh
+    read -rs SIGNAL_CODE
+    sudo docker exec openclaw-signal curl --silent --fail --show-error -X POST "http://127.0.0.1:8080/v1/register/${SIGNAL_NUMBER}/verify/${SIGNAL_CODE}"
+    unset SIGNAL_CAPTCHA SIGNAL_CODE
+    ```
+
+    The values are visible in the host process list for the duration of each `curl` call.
+
+5. Install the plugin at an exact version. Look up the current published `@openclaw/signal` version, enter it, and install it.
+
+    ```sh
+    read -r SIGNAL_PLUGIN_VERSION
+    sudo docker exec openclaw node dist/index.js plugins install "@openclaw/signal@${SIGNAL_PLUGIN_VERSION}"
+    ```
+
+6. Inspect the current plugin allowlist, agent roster, and bindings. The later steps add to these and must not replace them.
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config get plugins.allow
+    sudo docker exec openclaw node dist/index.js config get agents
+    sudo docker exec openclaw node dist/index.js config get bindings
+    sudo docker exec openclaw node dist/index.js plugins list
+    ```
+
+7. Only if `plugins.allow` printed a list: add `signal` to it. Enter the printed IDs plus `signal` as one JSON array on one line. Setting only `signal` would disable the other plugins, such as the model provider and `device-pair`. If it is unset, skip this step.
+
+    ```sh
+    read -r PLUGINS_ALLOW_JSON
+    sudo docker exec openclaw node dist/index.js config set --batch-json "[{\"path\":\"plugins.allow\",\"value\":${PLUGINS_ALLOW_JSON}}]"
+    unset PLUGINS_ALLOW_JSON
+    ```
+
+8. Only if `agents` printed nothing (a fresh install that relies on the implicit `main` agent): make `main` an explicit agent and the owner of unbound requests before adding a second agent. A roster with several agents is rejected without `agents.ownership`, and `signal` alone would become the default agent. If a roster already exists, skip this step and keep it as it is.
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config set --batch-json '[{"path":"agents.ownership","value":"explicit"},{"path":"agents.entries.main","value":{}},{"path":"agents.defaults.systemAgent.agentId","value":"main"}]'
+    ```
+
+9. Apply the channel configuration. It is stored in `./data`, not in Git. Enter the full `bindings` array on one line first: the existing bindings from step 6 plus the Signal binding, for example `[{"match":{"channel":"signal"},"agentId":"signal"}]` when there are none.
+
+    ```sh
+    read -r SIGNAL_BINDINGS_JSON
+    SIGNAL_BATCH=$(cat << EOF
+    [
+    {"path":"channels.signal","value":{"enabled":true,"account":"${SIGNAL_NUMBER}","transport":{"kind":"container","url":"http://openclaw-signal:8080"},"dmPolicy":"allowlist","allowFrom":["${SIGNAL_OWNER_NUMBER}"],"groupPolicy":"disabled","ignoreAttachments":true,"configWrites":false,"sendReadReceipts":false}},
+    {"path":"session.dmScope","value":"per-channel-peer"},
+    {"path":"tools.message.crossContext.allowAcrossProviders","value":false},
+    {"path":"agents.entries.signal.tools","value":{"profile":"messaging","deny":["group:automation","group:runtime","group:fs","gateway","cron","sessions_spawn","sessions_send","sessions_create"]}},
+    {"path":"bindings","value":${SIGNAL_BINDINGS_JSON}}
+    ]
+    EOF
+    )
+    sudo docker exec openclaw node dist/index.js config set --batch-json "${SIGNAL_BATCH}"
+    unset SIGNAL_BATCH SIGNAL_BINDINGS_JSON
+    ```
+
+10. Validate, probe, and audit. Check that the audit reports no agent roster finding and that `main` is still the agent for requests that no binding matches.
+
+    ```sh
+    sudo docker exec openclaw node dist/index.js config validate
+    sudo docker exec openclaw node dist/index.js channels status --probe
+    sudo docker exec openclaw node dist/index.js security audit
+    ```
+
+11. Send a direct message to the bot number from your own number and confirm the reply. Then clear the remaining variables.
+
+    ```sh
+    unset SIGNAL_NUMBER SIGNAL_OWNER_NUMBER SIGNAL_PLUGIN_VERSION
+    ```
+
+The exact key placement in step 9 is taken from the OpenClaw documentation and
+has not been confirmed. Treat `config validate` and `security audit` as
+authoritative and adjust the paths they reject.
+
+### Signal Access Policy
+
+| Setting                                           | Value              | Effect                                           |
+| ------------------------------------------------- | ------------------ | ------------------------------------------------ |
+| `channels.signal.dmPolicy`                        | `allowlist`        | Only numbers in `allowFrom` can reach the agent  |
+| `channels.signal.groupPolicy`                     | `disabled`         | Group messages are ignored                       |
+| `channels.signal.ignoreAttachments`               | `true`             | Attachments are not processed                    |
+| `channels.signal.configWrites`                    | `false`            | Chat messages cannot change configuration        |
+| `channels.signal.sendReadReceipts`                | `false`            | No read receipts are sent                        |
+| `session.dmScope`                                 | `per-channel-peer` | Each sender on each channel gets its own session |
+| `tools.message.crossContext.allowAcrossProviders` | `false`            | The Signal agent cannot send to other channels   |
+
+Pairing is the alternative to the allowlist: set `dmPolicy` to `pairing` and
+approve each sender in OpenClaw. The allowlist is the default because it needs
+no approval flow on a channel that anyone can message. For one allowlist shared
+across several channels, OpenClaw documents `accessGroups` (reference an entry
+as `accessGroup:<name>`).
+
+### Signal Prompt Injection and Tool Policy
+
+Inbound Signal messages are untrusted input and can carry prompt injection,
+even from an allowlisted number if that account is compromised. OpenClaw has
+one trust boundary per gateway, so per-sender tool policy (`toolsBySender`) is
+defense in depth, not isolation. The control that matters is what the
+Signal-triggered agent can use.
+
+A dedicated `signal` agent is bound to the channel with
+`bindings: [{match: {channel: "signal"}, agentId: "signal"}]` and uses the
+`messaging` tool profile with these denials:
+
+| Denied                                               | What the Signal agent cannot do            |
+| ---------------------------------------------------- | ------------------------------------------ |
+| `group:automation`                                   | Create or manage automations               |
+| `group:runtime`                                      | Run commands or processes                  |
+| `group:fs`                                           | Read or write files                        |
+| `gateway`                                            | Inspect or change gateway configuration    |
+| `cron`                                               | Schedule jobs                              |
+| `sessions_spawn`, `sessions_send`, `sessions_create` | Start sessions or send into other sessions |
+
+What has not been checked against the pinned OpenClaw version is the effective
+tool list of the `messaging` profile, so confirm it with `security audit`.
+
+### Signal Operations
+
+| Task                 | How                                                                                                                                                                                                                                             |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Image upgrades       | Renovate bumps the pinned digests of `openclaw-signal` and `openclaw-signal-egress`. Squid moves together with the Karakeep and changedetection.io proxies. Review release notes and rerun the probe                                            |
+| Plugin upgrades      | Not covered by Renovate. Reinstall `@openclaw/signal` at a new exact version, then run `channels status --probe` and `security audit`                                                                                                           |
+| Logs                 | `sudo docker logs --tail 100 openclaw-signal`. Proxy access logging is disabled in `config/signal-squid.conf`, so denied hosts show up as connection errors in the `openclaw-signal` log                                                        |
+| Health               | `openclaw-signal` requests `/v1/accounts` every 30 seconds, which reaches the signal-cli daemon (`/v1/health` only confirms the REST wrapper). The proxy checks that a loopback request is denied with `403`. No Gatus or Homepage entry exists |
+| Squid policy changes | Edit `config/signal-squid.conf`. The proxy is recreated on the next deploy                                                                                                                                                                      |
+
+### Signal State Backup and Restore
+
+`./signal/data` holds the account SQLite database, the message cache, and the
+account JSON with secret keys. It is critical mutable file state and contains
+key material.
+
+<!-- dprint-ignore -->
+!!! note "Reviewed exception: ZFS snapshots only, no sidecar"
+    There is no `openclaw-signal-db-backup` sidecar. A SQLite dump alone cannot
+    restore a Signal account, because the identity keys live in the account
+    JSON beside the database. Coverage is the `vm-pool` ZFS snapshots,
+    replication, and off-site layers for the dataset. The snapshots and the
+    replica are crash-consistent only. The Azure copy reads live files without
+    a snapshot, so it can capture the database and its WAL at different times
+    and is not a reliable recovery point. All copies contain secret keys, so
+    treat them as sensitive. The OpenClaw native archive in `./backups` does not include
+    this path. No synthetic restore has been run.
+
+Restore:
+
+1. Pause the scheduled `dccd` deployment and wait for any running deployment
+    to finish.
+2. Stop the sidecar with `sudo docker stop openclaw-signal`.
+3. Move the current `services/openclaw/signal/data` aside, then restore the
+    complete directory from a snapshot of `vm-pool/apps/services/openclaw`
+    into a clean destination (see [Backup](../BACKUP.md#selective-file-restore)).
+    Do not copy over the existing directory, so no leftover WAL remains.
+4. Run `dccd-app openclaw` to restart it, then re-enable the schedule. The
+    init container reapplies ownership and mode `0700`.
+5. If the keys are lost, register or link the account again. Contacts then see
+    a new safety number.
+
+See [Backup](../BACKUP.md#openclaw-signal-state-exception) for the inventory
+entry.
+
+### Signal Sidecar Image Review
+
+Review date: 2026-12-06. Format follows
+[Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance).
+
+#### bbernhard/signal-cli-rest-api
+
+| Item              | Result                                                                                                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reference         | `docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9` (index digest)                                                                                                            |
+| Platforms         | amd64 `2636c9bf...`, arm64 `85abd4a5...`, arm/v7 `d0577a5d...`                                                                                                                                                                                    |
+| Contents          | Published 2026-11-21. Bundles signal-cli 0.14.10 on Debian 13.7 with OpenJDK 25. Rootless since 0.101 (`USER signal-api`, s6-overlay, `S6_READ_ONLY_ROOT=1`)                                                                                      |
+| Maintenance flag  | **partial**                                                                                                                                                                                                                                       |
+| Confidence        | Medium. Active releases are evidenced by the 2026-11-21 publication. The delivery of dependency fixes into the image is not: the scan below shows fixes available upstream that this build lacks                                                  |
+| Alternatives      | No DHI or Chainguard equivalent exists. The image is a user-mandated choice                                                                                                                                                                       |
+| Security advisory | Upstream advisory status for this release was not verified                                                                                                                                                                                        |
+| Trivy             | Trivy 0.76 on this exact digest, HIGH and CRITICAL, fixed only, run 2026-12-06: 69 raw entries (21 distinct advisories), counted per affected package or binary (below). No separate SBOM was reviewed; the package inventory comes from the scan |
+
+| Component                                                                                    | Findings         | Fixed in            |
+| -------------------------------------------------------------------------------------------- | ---------------- | ------------------- |
+| Debian `libgssapi-krb5-2`, `libk5crypto3`, `libkrb5-3`, `libkrb5support0`                    | 14 each          | Debian point update |
+| Debian `libssl3t64`, `openssl`, `openssl-provider-legacy`                                    | 2 each           | Debian point update |
+| Debian `libzstd1`, `zlib1g`                                                                  | 1 each           | Debian point update |
+| Java `com.squareup.wire:wire-runtime-jvm` 6.0.0-alpha02                                      | 1                | 6.3.0               |
+| Go `golang.org/x/net` v0.57.0 in `usr/bin/signal-cli-rest-api` and `usr/bin/jsonrpc2-helper` | 2 in each binary | 0.62.0 and 0.60.0   |
+
+The scan used the Trivy vulnerability database updated 2026-12-05 13:13 UTC.
+Advisory IDs are deliberately not copied into this public record. The table
+above summarizes the accepted baseline by package, but the exception applies
+to exact findings (advisory ID, package or binary, installed version), not to
+counts. The owner keeps the exact finding list in a private archive outside
+this repository and compares scans by those identities. A later scan of the
+same digest with a newer database can list more entries, and any finding that
+is not in the private archive, or that is for a package or binary not in the
+table, is a new finding that this exception does not cover until the owner
+reviews it.
+
+All findings have fixes available upstream (Debian point updates or dependency
+bumps) that this image build has not picked up.
+
+Reachability assessment, from package purpose and this deployment, not from a
+runtime test:
+
+- krb5/GSSAPI, the OpenSSL QUIC and legacy provider paths, zlib gzip handling,
+    and `x/net/html` are not used by signal-cli or the REST wrapper here.
+- The REST port is reachable only on the internal `openclaw-signal` network,
+    and egress is limited to `.signal.org`.
+- `wire-runtime` is the one dependency on the Signal protobuf path. It is the
+    item to watch.
+
+##### Reviewed exception for the current digest
+
+The adoption gate is cleared for this one digest by an explicit exception, as
+required by
+[Adoption Gate and Remediation Ownership](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
+
+| Item                  | Record                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Approved by           | Repository owner (@DevSecNinja), 2026-12-06                                                                                                                                                                                                                                                                                                                                                                                             |
+| Image and platform    | `docker.io/bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9`, scanned on linux/amd64 (the TrueNAS host). arm64 was not scanned and is not covered                                                                                                                                                                                                                            |
+| Findings covered      | All 69 raw fixable HIGH entries in the table above (64 Debian, 1 Java, 4 Go; 21 distinct advisories), from the 2026-12-06 scan of that exact digest. Nothing else: a new digest, a new finding, or a CRITICAL finding is not covered                                                                                                                                                                                                    |
+| Applicability         | See the reachability assessment above. It is an analysis, not a runtime test, and `wire-runtime-jvm` on the Signal protobuf path is not ruled out                                                                                                                                                                                                                                                                                       |
+| Scope                 | `openclaw-signal` in this stack only                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Mitigations           | No published ports, no Traefik exposure, internal-only `openclaw-signal` network, egress only through the `.signal.org` CONNECT allowlist, read-only root, non-root user, all capabilities dropped, attachments ignored                                                                                                                                                                                                                 |
+| Residual risk         | A flaw in the Signal protobuf or Go HTTP paths could be reached by hostile messages from Signal servers or by a compromised proxy path. Impact is limited to the sidecar and the Signal account state                                                                                                                                                                                                                                   |
+| Upstream tracking     | Remediation belongs upstream: the next bbernhard release or rebuild. Each new digest is reviewed again through Renovate, and at the review date and on every digest change the owner runs a HIGH-inclusive scan (`trivy image --image-src remote --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed` against the pinned digest) and compares the finding identities with the private baseline archive, not only the table counts |
+| Expiry and exit       | Review by 2027-01-05. Exit: a digest without the fixable HIGH findings, after which this exception is removed. If none exists, the owner renews it explicitly or the sidecar is disabled                                                                                                                                                                                                                                                |
+| Suppression mechanism | None. `.trivyignore.yaml` is not used: it is for findings without an upstream fix, and the weekly scan only reports CRITICAL, so it does not show these HIGH findings. This record and the HIGH-inclusive review scan above are the exception and its control                                                                                                                                                                           |
+
+#### Egress proxy image (Squid)
+
+| Item         | Result                                                                                                                                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reference    | `docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`, the same image Karakeep and changedetection.io already run                                     |
+| Decision     | Keep it. It is already pulled on the host by two other stacks (no extra image, shared layers), digest-pinned, multi-arch (amd64, arm64), and runs as `65534` with a read-only root and all capabilities dropped |
+| Trivy        | 0 OS findings on Ubuntu 26.04. 4 HIGH (fixed) in the bundled `usr/bin/pebble` Go binary (Go stdlib v1.26.7)                                                                                                     |
+| Reachability | `pebble` is the Canonical process supervisor. It is not used, because the entrypoint is overridden to `/usr/sbin/squid-gnutls`, so the findings are not reachable                                               |
+| Renovate     | Docker Hub image, so release timestamps and the `minimumReleaseAge` gating apply. A newer `7.2-26.04_edge` digest was published 2026-12-05; Renovate moves all Squid users together                             |
+
+Alternatives evaluated on 2026-12-06:
+
+| Alternative                      | Result                                                                                                                                                                                                                                                                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cgr.dev/chainguard/squid-proxy` | Distroless, about 16 MB, amd64 and arm64, user `squid`, config at `/etc/squid.conf`. Not adoptable: the registry denies anonymous pulls (token request returns `FORBIDDEN`) and free Starter access covers only a few images by organization, so dccd cannot pull it without paid or org-scoped access |
+| Docker Hardened Images catalog   | No Squid image. It has envoy, haproxy, nginx, and caddy, but none is a purpose-built allowlisting forward `CONNECT` proxy. Envoy's dynamic forward proxy would need a large bespoke config                                                                                                             |
+| Alpine or community Squid builds | Fail the dependency-provenance rule: community-maintained with no evidenced maintenance                                                                                                                                                                                                                |
+
+#### Init image (busybox)
+
+`docker.io/library/busybox:1.38.0` pinned by digest is the repository-wide init
+image and is already pulled by other stacks. `dhi.io/busybox` 1.37 (debian13,
+amd64 and arm64, nonroot by default) was evaluated and not adopted:
+
+- The init needs root for `chown`.
+- DHI adoption must start tag-only and be verified multi-arch under
+    [Architecture](../ARCHITECTURE.md#image-selection-docker-hardened-images).
+- It would add a second busybox image to the host with no reduction in attack
+    surface, because the container runs for a second with `network_mode: none`
+    and no ports.
+- A DHI shell init could not be tested locally.
+
+Revisit if the repository migrates all init containers.
+
+### Future Messaging Channels
+
+Telegram, WhatsApp, Discord, and other channels are not implemented. The reusable
+pattern (bridge per channel, per-bridge egress allowlist, separate state path,
+pinned plugin, restricted agent, strict allowlist) is described under
+[Messaging Channels](../ARCHITECTURE.md#messaging-channels).
+
+### Signal Channel Unverified Items
+
+Nothing in the Signal channel has run end to end. These items are untested:
+
+- **libsignal through the proxy**: that the libsignal WebSocket works through an
+    HTTP `CONNECT` proxy with only `.signal.org` allowed. The full host list is
+    unconfirmed. signal-cli's built-in hosts are chat, cdn, cdn2, cdn3, storage,
+    cdsi, and svr2 under `signal.org`. Connection errors in the
+    `openclaw-signal` log are the way to find a missing host.
+- **Read-only root with a non-root override**: that image 0.102 starts with
+    `user: 3127:3127`, a read-only root, and `/tmp` as an `exec` tmpfs. The JVM
+    loads libsignal's native library and s6 runs its scripts from `/tmp`, so the
+    `exec` option is required.
+- **Registration in json-rpc mode**: that `/v1/register`, `/v1/register/.../verify`,
+    and `/v1/qrcodelink` work in `json-rpc` mode without a temporary mode
+    switch.
+- **OpenClaw configuration**: the exact key placement (`agents.entries` versus
+    another path, `tools` deny syntax), whether appending `signal` to an
+    existing `plugins.allow` list leaves the bundled `device-pair` plugin and
+    the model provider working (compare `plugins list` before and after), and
+    whether plugin install works
+    under the read-only OpenClaw root with state in `./data`.
+- **s6 runtime path**: that the image starts with a read-only root and only
+    `/tmp` writable, relying on the upstream `S6_RUNTIME_PATH=/tmp/s6-runtime`
+    (the first start shows whether s6 also needs a writable `/run`).
+- **Agent roster**: that `main` still handles unbound requests after step 8
+    (`agents.ownership: explicit` with a `main` entry and
+    `agents.defaults.systemAgent`), checked with `security audit`.
+- **Upstream security status**: the upstream advisory status for the pinned
+    release and the Trivy findings covered by the image exception.
+- **Round trip**: a live end-to-end message from the allowlisted number and the
+    reply, which needs a real number and registration.
+- **Restore**: no synthetic restore of `./signal/data` has been run.
+
 ## Upgrade Notes
 
 - Image updates are managed by Renovate. Review the upstream release notes before deploying major changes.
