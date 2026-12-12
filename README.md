@@ -57,7 +57,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Mosquitto](https://mosquitto.org/)                                                           | MQTT broker for IoT device communication                                                                            |
 | [Open Archiver](https://hub.docker.com/r/logiclabshq/open-archiver)                           | Encrypted email archive with search/OCR — **blocked candidate; adoption approval and reviewed activation required** |
 | [OpenClaw](https://github.com/openclaw/openclaw)                                              | Self-hosted personal AI assistant and gateway                                                                       |
-| [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                |
+| [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD and Pocket ID authentication                                                  |
 | [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                              |
 | [Pocket ID](services/pocket-id/README.md)                                                     | Passkey OIDC provider alongside Entra — **controlled post-merge pilot; not deployed as of 2026-11-22**              |
 | [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                          |
@@ -95,9 +95,12 @@ The [local-pilot choice](services/pocket-id/README.md#local-pilot-bootstrap-deci
 accepts first-admin claim risk without a technical restriction: immediately
 claim and verify the intended admin; isolate an unexpectedly claimed instance.
 Independent key recovery and real routing/passkey/client acceptance are still
-required. Entra and existing integrations remain unchanged, except that
+required. Entra and other existing integrations remain unchanged, except that
 [Traefik Forward Auth](services/pocket-id/README.md#traefik-forward-auth-oidc-client)
-now offers Pocket ID as a second login option on svlnas.
+now offers Pocket ID as a second login option on svlnas, and that
+[Immich](services/pocket-id/README.md#immich-oidc-client) and
+[Outline](services/pocket-id/README.md#outline-oidc-client) have Pocket ID clients
+(Immich replaces Entra as its single OAuth provider; Outline offers both).
 
 The unused arr stack (Bazarr, Lidarr, Prowlarr, qBittorrent, Radarr, SABnzbd,
 Sonarr, and Spottarr) was retired from the repository on **2026-10-25**.
