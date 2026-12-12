@@ -121,7 +121,7 @@ services:
   # Public-only browser with a fail-closed Chromium version guard.
   changedetection-chrome:
     # Initial DHI adoption is tag-only; Renovate adds the multi-arch digest.
-    image: dhi.io/playwright:1.63.0-debian13@sha256:67839cf946e4a8eacbb8cb059f8b3c284b4824752bac460110bca76b7f790681
+    image: dhi.io/playwright:1.66.0-debian13@sha256:cc2ca93713b9b60ea4de15f34fe1b7cccd9124a371acafbc93cbb556bbfbe9ae
     container_name: changedetection-chrome
     init: true
     entrypoint:
