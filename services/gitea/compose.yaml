@@ -163,9 +163,12 @@ services:
       - "traefik.http.routers.gitea-rtr.entrypoints=https"
       - "traefik.http.routers.gitea-rtr.middlewares=chain-auth@file"
       - "traefik.http.routers.gitea-rtr.service=gitea"
-      # Git clients cannot complete Forward Auth. Read-only smart-HTTP and LFS
-      # paths skip it; Gitea requires a personal access token on every request.
-      - "traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/(info/refs|git-upload-pack|info/lfs/objects/)`)"
+      # Git clients cannot complete Forward Auth. Only read operations skip it:
+      # GET/HEAD ref discovery and LFS downloads, and POST fetch negotiation and
+      # LFS batch. Pushes and LFS uploads (PUT) stay behind Forward Auth, and
+      # Gitea requires a personal access token on every request.
+      - "traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) && (((Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/(info/refs|info/lfs/objects/[0-9a-f]{64}(/[^/]+)?)$`))
+        || (Method(`POST`) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/(git-upload-pack|info/lfs/objects/batch)$`)))"
       - "traefik.http.routers.gitea-git-rtr.priority=100"
       - "traefik.http.routers.gitea-git-rtr.entrypoints=https"
       - "traefik.http.routers.gitea-git-rtr.middlewares=chain-no-auth@file"

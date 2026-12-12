@@ -61,6 +61,7 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = lambda self: self.handle_any("POST")  # noqa: E731
     do_PATCH = lambda self: self.handle_any("PATCH")  # noqa: E731
     do_PUT = lambda self: self.handle_any("PUT")  # noqa: E731
+    do_DELETE = lambda self: self.handle_any("DELETE")  # noqa: E731
 
     def route(self, state, method):
         url = urlsplit(self.path)
@@ -128,9 +129,10 @@ class Handler(BaseHTTPRequestHandler):
                                                    | {"auth_password_matches": body.get("auth_password") ==
                                                       state["github"]["token"]})
             if body["repo_name"] in gt.get("fail_migrate", []):
-                # Like Gitea 28.4.0, a failed mirror migration leaves an empty mirror behind.
+                # Like Gitea 28.4.0, a failed clone leaves an empty repository
+                # flagged as a mirror but without a mirror row (no interval).
                 repos[body["repo_name"]] = {
-                    "name": body["repo_name"], "mirror": True, "private": True, "mirror_interval": "8h0m0s",
+                    "name": body["repo_name"], "mirror": True, "private": True, "empty": True,
                     "original_url": body["clone_addr"], "topics": [], "created_at": now(),
                 }
                 return 422, {"message": "Authentication failed: synthetic"}
@@ -150,6 +152,10 @@ class Handler(BaseHTTPRequestHandler):
             if name not in repos:
                 return 404, {"message": "not found"}
             repo = repos[name]
+            if sub == "" and method == "DELETE":
+                gt.setdefault("deleted", []).append(name)
+                del repos[name]
+                return 204, None
             if sub == "topics" and method == "PUT":
                 repo["topics"] = self.body()["topics"]
                 return 204, None

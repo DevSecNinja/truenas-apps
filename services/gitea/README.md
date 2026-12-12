@@ -40,7 +40,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (17 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (19 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -50,15 +50,17 @@ test workflow and the Lefthook bats hook.
 All routes are inert until the activation PR attaches Traefik to
 `gitea-frontend`.
 
-| Route                                                                     | Router                         | Authentication                                                                | Purpose                   |
-| ------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------- | ------------------------- |
-| `https://git.${DOMAINNAME}`                                               | `gitea-rtr`                    | `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in                  | Web UI and API            |
-| `/<owner>/<repo>[.git]/info/refs`, `git-upload-pack`, `info/lfs/objects/` | `gitea-git-rtr` (priority 100) | `chain-no-auth@file`; Gitea requires a personal access token on every request | Read-only clone and fetch |
-| `/api/healthz` on the `monitoring` entrypoint                             | `gitea-monitor`                | `chain-no-auth@file`, internal monitoring entrypoint only                     | Gatus health check        |
+| Route                                                                                                                              | Router                         | Authentication                                                                | Purpose                   |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------- | ------------------------- |
+| `https://git.${DOMAINNAME}`                                                                                                        | `gitea-rtr`                    | `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in                  | Web UI and API            |
+| `GET`/`HEAD` `/<owner>/<repo>[.git]/info/refs` and `info/lfs/objects/<oid>`; `POST` `git-upload-pack` and `info/lfs/objects/batch` | `gitea-git-rtr` (priority 100) | `chain-no-auth@file`; Gitea requires a personal access token on every request | Read-only clone and fetch |
+| `/api/healthz` on the `monitoring` entrypoint                                                                                      | `gitea-monitor`                | `chain-no-auth@file`, internal monitoring entrypoint only                     | Gatus health check        |
 
 Git clients cannot complete a Forward Auth browser login, so the git router
-skips it for the smart-HTTP read paths only. It does not match
-`git-receive-pack` or `/api`; those stay behind Forward Auth.
+skips it for read operations only, matched by method and path. Pushes
+(`git-receive-pack`), LFS uploads (`PUT`), LFS verification and `/api` do not
+match and stay behind Forward Auth. A local Traefik v3.6 check confirmed the
+read requests match and the write requests fall through.
 `REQUIRE_SIGNIN_VIEW` makes Gitea reject anonymous requests, so clone with a
 Gitea personal access token as the HTTP password. SSH is disabled.
 
@@ -196,15 +198,16 @@ can move to a `jobs:` entry if #1227 is approved.
 Mirrors are matched by the immutable GitHub repository ID, stored as the Gitea
 topic `github-id-<id>`, so reruns never create duplicates.
 
-| Upstream change                         | Topics                                                    | Mirror action                                                                               |
-| --------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| New owned repository                    | `github-id-<id>`                                          | Created; at most 10 per run, the rest deferred to the next run                              |
-| Archived                                | `upstream-archived`                                       | Informational; keeps syncing                                                                |
-| Deleted, access revoked, or transferred | `upstream-missing`                                        | Paused (interval `0`), never deleted; resumes and loses the topic if it reappears           |
-| Listed in `GITEA_MIRROR_EXCLUDE`        | `mirror-excluded`                                         | Paused; resumes when removed from the list                                                  |
-| Renamed                                 | `upstream-renamed`, `github-renamed-<id>` on the old copy | Old mirror frozen; a new mirror is created under the new name                               |
-| Old name reused by another repository   | None                                                      | Not adopted onto the frozen copy; the job fails with a name collision for manual resolution |
-| Earlier migration failed                | `github-id-<id>` added                                    | The empty mirror (same original URL, no ID topic) is adopted; Gitea's next sync fills it    |
+| Upstream change                         | Topics                                                    | Mirror action                                                                                                                          |
+| --------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| New owned repository                    | `github-id-<id>`                                          | Created; at most 10 per run, the rest deferred to the next run                                                                         |
+| Archived                                | `upstream-archived`                                       | Informational; keeps syncing                                                                                                           |
+| Deleted, access revoked, or transferred | `upstream-missing`                                        | Paused (interval `0`), never deleted; resumes and loses the topic if it reappears                                                      |
+| Listed in `GITEA_MIRROR_EXCLUDE`        | `mirror-excluded`                                         | Paused; resumes when removed from the list                                                                                             |
+| Renamed                                 | `upstream-renamed`, `github-renamed-<id>` on the old copy | Old mirror frozen; a new mirror is created under the new name                                                                          |
+| Old name reused by another repository   | None                                                      | Not adopted onto the frozen copy; the job fails with a name collision for manual resolution                                            |
+| Earlier migration failed                | `github-id-<id>` added                                    | Gitea leaves an empty repository without a mirror row; the job deletes only that empty leftover (same original URL) and migrates again |
+| Unmanaged mirror of the same upstream   | `github-id-<id>` added                                    | Adopted after its credentials are refreshed with the current token                                                                     |
 
 The old copy of a renamed repository is frozen because its remote still points
 at the old URL, which GitHub redirects only until that name is reused.
@@ -219,8 +222,9 @@ at the old URL, which GitHub redirects only until that name is reused.
     empty. Set `GITEA_MIRROR_ALLOW_MASS_PAUSE=1` for one run to override.
 - **New mirror cap:** `GITEA_MIRROR_MAX_NEW_PER_RUN=10`.
 - **Token rotation:** the job stores a SHA-256 fingerprint in
-    `./data/mirror-sync/state.json`. When it changes, the job updates the
-    credentials of every managed mirror.
+    `./data/mirror-sync/state.json`. When it changes, or the file is missing
+    or unreadable (for example after a restore), the job updates the
+    credentials of every managed mirror before recording the fingerprint.
 
 ### Failure and Staleness Signals
 

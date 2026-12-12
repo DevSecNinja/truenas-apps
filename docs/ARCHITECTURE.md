@@ -861,10 +861,11 @@ the routers are inert.
     special-use destinations are denied. Init, bootstrap and backup have no
     network.
 - **Git router:** git clients cannot complete Forward Auth, so a priority-100
-    `chain-no-auth@file` router matches only the smart-HTTP read paths
-    (`info/refs`, `git-upload-pack`, `info/lfs/objects/`). It does not match
-    `git-receive-pack` or `/api`. `REQUIRE_SIGNIN_VIEW` makes Gitea require a
-    personal access token on every request.
+    `chain-no-auth@file` router matches only read operations by method and
+    path: `GET`/`HEAD` on `info/refs` and LFS objects, `POST` on
+    `git-upload-pack` and the LFS batch endpoint. Pushes, LFS uploads and
+    `/api` stay behind Forward Auth. `REQUIRE_SIGNIN_VIEW` makes Gitea require
+    a personal access token on every request.
 - **UI and API:** `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in
     through Pocket ID OIDC with auto-registration off. Gitea reaches
     `id.${DOMAINNAME}` through a Traefik network alias on `gitea-frontend`

@@ -248,6 +248,9 @@ class GiteaRepo:
     updated: datetime | None
     created: datetime | None
     original_url: str
+    # Gitea omits mirror_interval when a migration failed before it created the
+    # mirror row; such a repository cannot be repaired in place.
+    incomplete: bool = False
 
     def github_id(self) -> int | None:
         for topic in self.topics:
@@ -347,6 +350,7 @@ def to_gitea_repo(item: dict) -> GiteaRepo:
         updated=parse_time(item.get("mirror_last_sync_at")),
         created=parse_time(item.get("created_at")),
         original_url=str(item.get("original_url") or ""),
+        incomplete=bool(item.get("mirror")) and bool(item.get("empty")) and not item.get("mirror_interval"),
     )
 
 
@@ -420,6 +424,9 @@ class Gitea:
     def patch(self, name: str, body: dict) -> None:
         self.http.request("PATCH", f"{self.repo_path}/{quote(name)}", body)
 
+    def delete(self, name: str) -> None:
+        self.http.request("DELETE", f"{self.repo_path}/{quote(name)}")
+
     def set_topics(self, name: str, topics: list[str]) -> None:
         self.http.request("PUT", f"{self.repo_path}/{quote(name)}/topics", {"topics": sorted(set(topics))})
 
@@ -428,6 +435,7 @@ class Gitea:
 class Report:
     created: list[str] = field(default_factory=list)
     adopted: list[str] = field(default_factory=list)
+    replaced: list[str] = field(default_factory=list)
     deferred: list[str] = field(default_factory=list)
     paused: list[str] = field(default_factory=list)
     resumed: list[str] = field(default_factory=list)
@@ -524,26 +532,32 @@ class Reconciler:
                 previous = json.load(handle).get("token_fingerprint")
         except (OSError, ValueError, AttributeError):
             previous = None
-        rotate = self.cfg.force_credentials or (previous is not None and previous != fingerprint)
+        # An unknown fingerprint (first run, lost or corrupt state) also refreshes,
+        # so restored mirrors never stay on an older token.
+        rotate = self.cfg.force_credentials or previous != fingerprint
         if rotate:
-            managed = [r for r in local if r.mirror and (
+            managed = [r for r in local if r.mirror and not r.incomplete and (
                 r.github_id() is not None or any(t.startswith(RENAMED_PREFIX) for t in r.topics))]
             failures = 0
             for repo in managed:
                 try:
-                    self.gitea.patch(repo.name, {"mirror_username": login, "mirror_password": self.cfg.github_token})
+                    self.set_credentials(repo.name, login)
                     self.report.credentials_updated += 1
                 except SyncError as exc:
                     failures += 1
                     self.report.errors.append(f"{repo.name}: credential update failed: {exc}")
             if failures:
                 return
-            log("info", "mirror credentials updated", mirrors=self.report.credentials_updated)
+            if managed:
+                log("info", "mirror credentials updated", mirrors=self.report.credentials_updated)
         if previous != fingerprint:
             tmp = f"{state_path}.tmp"
             with open(tmp, "w", encoding="utf-8") as handle:
                 json.dump({"token_fingerprint": fingerprint}, handle)
             os.replace(tmp, state_path)
+
+    def set_credentials(self, name: str, login: str) -> None:
+        self.gitea.patch(name, {"mirror_username": login, "mirror_password": self.cfg.github_token})
 
     def pause(self, repo: GiteaRepo, reason: str) -> None:
         topics = set(repo.topics)
@@ -571,11 +585,19 @@ class Reconciler:
         clash = by_name.get(gh.name.lower())
         if clash is not None:
             frozen = TOPIC_RENAMED in clash.topics or any(t.startswith(RENAMED_PREFIX) for t in clash.topics)
-            if clash.mirror and clash.github_id() is None and not frozen and \
-                    normalize_clone_url(clash.original_url) == normalize_clone_url(gh.clone_url):
-                self.adopt(clash, gh)
+            same_upstream = clash.mirror and clash.github_id() is None and not frozen and \
+                normalize_clone_url(clash.original_url) == normalize_clone_url(gh.clone_url)
+            if same_upstream and clash.incomplete:
+                # A failed migration left an empty repository without a mirror
+                # row. It holds no data, so replace it with a fresh migration.
+                log("warn", "replacing an incomplete migration", repo=clash.name)
+                self.gitea.delete(clash.name)
+                self.report.replaced.append(clash.name)
+            elif same_upstream:
+                self.adopt(clash, gh, login)
                 return
-            raise SyncError("a different Gitea repository already uses this name")
+            else:
+                raise SyncError("a different Gitea repository already uses this name")
         if len(self.report.created) >= self.cfg.max_new:
             self.report.deferred.append(gh.name)
             return
@@ -592,7 +614,10 @@ class Reconciler:
             topics.add(TOPIC_ARCHIVED)
         return sorted(topics)
 
-    def adopt(self, repo: GiteaRepo, gh: GitHubRepo) -> None:
+    def adopt(self, repo: GiteaRepo, gh: GitHubRepo, login: str) -> None:
+        # Its remote may still carry an older token, so refresh it first.
+        self.set_credentials(repo.name, login)
+        self.report.credentials_updated += 1
         self.gitea.set_topics(repo.name, self.desired_topics(repo.topics, gh))
         if repo.interval != self.cfg.interval_seconds:
             self.gitea.patch(repo.name, {"mirror_interval": self.cfg.interval})
@@ -678,8 +703,8 @@ def run(started: float) -> int:
         log("warn", "new mirrors deferred to the next run", count=len(report.deferred))
     log("info", "mirror sync summary", created=len(report.created), adopted=len(report.adopted),
         deferred=len(report.deferred), paused=len(report.paused), resumed=len(report.resumed),
-        renamed=len(report.renamed), stale=len(report.stale), errors=len(report.errors),
-        credentials_updated=report.credentials_updated)
+        renamed=len(report.renamed), replaced=len(report.replaced), stale=len(report.stale),
+        errors=len(report.errors), credentials_updated=report.credentials_updated)
     failed = bool(report.stale or report.errors)
     summary = f"{len(report.errors)} error(s), {len(report.stale)} stale mirror(s)" if failed else ""
     push_gatus(cfg, not failed, summary, time.monotonic() - started)

@@ -133,12 +133,14 @@ gitea_env() {
   [ "${output}" = "gitea-init,gitea-mirror-sync" ]
 }
 
-@test "only read-only smart-HTTP and LFS paths skip Forward Auth" {
+@test "only read-only git operations skip Forward Auth" {
   run yq -r '.services.gitea.labels[] | select(test("routers.gitea-rtr.middlewares"))' "${COMPOSE}"
   [ "${output}" = "traefik.http.routers.gitea-rtr.middlewares=chain-auth@file" ]
   run yq -r '.services.gitea.labels[] | select(test("routers.gitea-git-rtr.rule"))' "${COMPOSE}"
-  [[ "${output}" == *"info/refs|git-upload-pack|info/lfs/objects/"* ]]
+  [[ "${output}" == *'(Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/[^/]+/[^/]+(\.git)?/(info/refs|info/lfs/objects/[0-9a-f]{64}(/[^/]+)?)$`)'* ]]
+  [[ "${output}" == *'Method(`POST`) && PathRegexp(`^/[^/]+/[^/]+(\.git)?/(git-upload-pack|info/lfs/objects/batch)$`)'* ]]
   [[ "${output}" != *"receive-pack"* ]]
+  [[ "${output}" != *"PUT"* ]]
   [[ "${output}" != *"/api"* ]]
 }
 

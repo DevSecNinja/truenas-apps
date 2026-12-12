@@ -193,13 +193,13 @@ run_job() {
     assert_output "0s"
 }
 
-@test "adopts an unmanaged mirror of the same upstream instead of failing" {
+@test "adopts an unmanaged mirror of the same upstream and refreshes its credentials" {
     mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "mirror_interval": "8h0m0s", "original_url": "https://github.test/DevSecNinja/alpha", "topics": ["keep-me"], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}'
     run_job
     assert_success
     assert_output --partial "adopted=1"
-    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"])'
-    assert_output "(['github-id-101', 'keep-me'], '1h0m0s')"
+    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["credential_matches"])'
+    assert_output "(['github-id-101', 'keep-me'], '1h0m0s', True)"
 }
 
 @test "a token change refreshes the credentials of every managed mirror" {
@@ -216,6 +216,21 @@ run_job() {
     run query 'all(r["credential_matches"] and r["mirror_username"] == "DevSecNinja" for r in s["gitea"]["repos"].values())'
     assert_output "True"
     run python3 "${JOB}"
+    assert_output --partial "credentials_updated=0"
+}
+
+@test "lost or corrupt job state refreshes every managed mirror's credentials" {
+    run_job
+    assert_success
+    printf 'not json' >"${WORK}/state/state.json"
+    run_job
+    assert_success
+    assert_output --partial "credentials_updated=3"
+    rm -f "${WORK}/state/state.json"
+    run_job
+    assert_success
+    assert_output --partial "credentials_updated=3"
+    run_job
     assert_output --partial "credentials_updated=0"
 }
 
@@ -240,19 +255,29 @@ run_job() {
     assert_output --partial "created=1 adopted=0 deferred=0"
 }
 
-@test "a failed migration is reported, and its leftover empty mirror is adopted on the next run" {
+@test "a failed migration is reported, and its empty leftover is replaced on the next run" {
     mutate 's["gitea"]["fail_migrate"] = ["beta"]'
     run_job
     assert_failure
     assert_output --partial "beta: POST /api/v1/repos/migrate returned HTTP 422"
-    run query '(sorted(s["gitea"]["repos"]), s["gitea"]["repos"]["beta"]["topics"])'
-    assert_output "(['alpha', 'beta', 'gamma'], [])"
+    run query '(sorted(s["gitea"]["repos"]), "mirror_interval" in s["gitea"]["repos"]["beta"])'
+    assert_output "(['alpha', 'beta', 'gamma'], False)"
     mutate 's["gitea"]["fail_migrate"] = []'
     run_job
     assert_success
+    assert_output --partial "created=1 adopted=0"
+    assert_output --partial "replaced=1"
+    run query '(s["gitea"]["deleted"], s["gitea"]["repos"]["beta"]["topics"], s["gitea"]["repos"]["beta"]["mirror_interval"])'
+    assert_output "(['beta'], ['github-id-102'], '1h0m0s')"
+}
+
+@test "a leftover that is not empty or still has its mirror row is never deleted" {
+    mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "empty": False, "original_url": "https://github.test/DevSecNinja/alpha", "topics": [], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}'
+    run_job
+    assert_success
     assert_output --partial "adopted=1"
-    run query '(s["gitea"]["repos"]["beta"]["topics"], s["gitea"]["repos"]["beta"]["mirror_interval"])'
-    assert_output "(['github-id-102'], '1h0m0s')"
+    run query 's["gitea"].get("deleted", [])'
+    assert_output "[]"
 }
 
 @test "GitHub authentication failures and rate limits fail with a clear message" {
