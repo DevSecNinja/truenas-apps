@@ -249,19 +249,3 @@ run_backup_identity() {
     IDENTITY_EXISTS="${1}" IDENTITY_UID="${2}" IDENTITY_GID="${3}" \
     "${REAL_SH}" -ec "${TREK_IDENTITY_COMMAND//\$\$/\$}"
 }
-
-assert_no_trek_yaml() {
-  assert_file_exists "${1}"
-  # Recursive descent including mapping keys, ignoring YAML comments.
-  run yq -r '... | select(tag == "!!str") |
-    select(test("(?i)(^|[^a-z0-9])trek([^a-z0-9]|$)"))' "${1}"
-  assert_success
-  assert_output ""
-}
-
-active_trek_conf() {
-  # Only Unbound .conf files, never env/secret files.
-  local active
-  active="$(sed 's/#.*$//' "${1}")" || return
-  grep -niE '(^|[^a-z0-9])trek([^a-z0-9]|$)' <<<"${active}"
-}

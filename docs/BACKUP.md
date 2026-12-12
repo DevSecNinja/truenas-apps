@@ -1585,36 +1585,35 @@ PostgreSQL database.
 
 ---
 
-## TREK Candidate Coverage and Restore
+## TREK Coverage and Restore
 
-**Blocked candidate, not a covered production database.** TREK has no
-provisioned dataset or active backup schedule. All three services remain
-behind `trek-candidate`; profiles do not prevent explicitly targeted services
-from starting. Do not bypass the [activation gates](services/trek.md#activation-prerequisites).
+**Active as of 2026-12-12, pending first deployment.** TREK has no Compose
+profile; registry key `trek` declares its dataset, which
+[post-merge deployment](services/trek.md#post-merge-deployment) provisions.
+Backups are deployment-triggered; production coverage starts with the first
+post-setup backup.
 
-**2026-12-05 operator report:** Pocket ID is live, administrator claimed, and
-Pocket login works alongside Entra through TFA. Runtime was not independently
-verified and no production secrets were inspected. Provider readiness is no
-longer the blocker; dedicated TREK client issuance and native-auth/revocation
-acceptance remain unconfirmed. Pocket's backup exception expires **2026-12-21** and covers
-**Pocket ID only**. TREK's unsupported `4.9.2` backup-job risk is separately
+The owner created the dedicated TREK Pocket ID client on 2026-12-12; live
+sign-in checks are optional post-deploy checks. Pocket's backup exception
+expires **2026-12-21** and covers **Pocket ID only**. TREK's unsupported `4.9.2`
+backup-job risk is separately
 [accepted on 2026-11-22 until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22),
 only within that exact artifact/platform/job/privilege scope, with no automatic renewal.
 Owner @DevSecNinja must review by expiry; expiry removes exception clearance
-but does not automatically stop backups. Runtime/profiles and all other activation gates remain unchanged.
+but does not automatically stop backups. Deploying after 2026-12-22 without
+a renewed or replacement exception runs the job outside an accepted exception.
+The app image change to `5.3.0` also triggers the exception's immediate-review
+clause, because the job now backs up a `5.3.0` database.
 The [coordinator-supplied image review](services/trek.md#shared-image-review-pocket-coordinator)
 is evidence, not that approval. Its November 21 review found that then-latest
 `5.0.11` lacks a hot-source transaction; do not treat it as a drop-in upgrade.
 Main's [v5 backup harness at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/scripts/gha-backup-restore-test-v5.sh)
 does not prove TREK-specific consistent v5 recovery or supersede the accepted
-exact `4.9.2` job. The [December 5 release review](services/trek.md#current-release-review-2026-12-05)
-identifies TREK `5.2.2` as latest, with advisory fixes and schema changes;
-pinned/tested `5.1.4` is unchanged and no longer supported under latest-only
-policy. No fresh image scan or `5.2.2` recovery was performed. Any replacement
-requires current exact-artifact inventory/scan, migration compatibility,
-full database/original-key/uploads recovery, and auth-revocation proof.
+exact `4.9.2` job. The [adopted release review](services/trek.md#adopted-release-530-2026-12-12)
+records TREK `5.3.0`; `5.2.0` migrates the database on first start and `5.2.2`
+adds two columns, so a pre-`5.3.0` backup is migrated when restored into `5.3.0`.
 
-| Property        | Candidate implementation                                                                                                            |
+| Property        | Implementation                                                                                                                      |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Job / cadence   | `trek-db-backup`, pinned nfrastack `4.9.2`; deployment-triggered one-shot, no autonomous nightly timer                              |
 | Source          | `./data/app:/trek-data:ro`, database `/trek-data/travel.db`                                                                         |
@@ -1656,15 +1655,14 @@ can read them, plaintext scratch and passphrase material, and modify outputs.
 Read-only source, no network and the short job do not eliminate exposure;
 GPG/SHA1 neither protects against a compromised backup container nor establishes output authenticity.
 
-After approved activation, the pre-SSO backup is only an initial baseline.
-The [conditional rollout](services/trek.md#conditional-rollout) requires a second
+The pre-SSO backup from the first deployment is only an initial baseline.
+[Post-merge step 6](services/trek.md#post-merge-deployment) requires a second
 `dccd-all` after bootstrap, administrator/policy configuration, and setup, with a
 new job `01` receipt and encrypted pair created after setup. Verify representative
 administrator/users/trips, original keys, and uploads from that coordinated
-recovery point before declaring setup complete. This is not permission to run
-the blocked candidate.
+recovery point before declaring setup complete.
 
-**Evidence, not activation approval:** the recorded 2026-11-21 Linux AMD64
+**Historical `5.1.4` evidence:** the recorded 2026-11-21 Linux AMD64
 run upgraded populated `5.1.0` to `5.1.4`, then used the original `4.9.2`
 `/init` and unchanged wrapper against read-only live database/WAL/SHM.
 The writer completed 417 transactions; the snapshot held coherent revision
@@ -1673,8 +1671,10 @@ uploads, pre-upgrade sessions, and direct-app authorization passed again
 after restored-app recreation. Each cycle produced one encrypted pair and
 the required receipts; under the previous v4 cleanup, 48-hour retention kept
 the 47-hour pair and removed the 49-hour pair (not yet rerun with
-wrapper-owned retention). See [dated evidence](services/trek.md#november-21-current-candidate)
+wrapper-owned retention). See [dated evidence](services/trek.md#november-21-candidate-514)
 for ownership, hardening, cleanup, and the historical November 21 test results.
+A synthetic `5.1.4` → `5.3.0` run is recorded under the
+[December 12 synthetic evidence](services/trek.md#december-12-530-upgrade-synthetic).
 
 The [immutable historical record](https://github.com/DevSecNinja/truenas-apps/blob/e37798bde88184534ec54d171e27f0ab1a25792b/services/trek/README.md)
 retains earlier proofs: the October 27 ARM64 timeout produced no encrypted
@@ -1684,15 +1684,16 @@ Later AMD64 success disproves blanket read-only incompatibility, not those
 dated observations. None of these tests was rerun for this documentation.
 Keys/uploads stayed unchanged while the writer changed the database.
 Changing-upload coordination, actual provider/proxy/SSO, and target-host
-acceptance remain open. After approved activation, verify child snapshots,
-replicas, and off-site recovery before claiming coverage or an RPO.
+recovery remain [post-merge checks](services/trek.md#post-merge-checks). After
+deployment, verify child snapshots, replicas, and off-site recovery before
+claiming coverage or an RPO.
 
-### Conditional TREK Restore
+### TREK Restore Procedure
 
 <!-- dprint-ignore -->
-!!! danger "DO NOT EXECUTE until all activation and recovery gates clear"
-    This procedure is for an approved deployment and reviewed recovery image.
-    Do not start the blocked candidate or bypass its profiles to perform it.
+!!! warning "Coordinated recovery only"
+    Use this procedure on the deployed `trek` app with a reviewed recovery
+    image. Restore the database, original keys, and uploads as one set.
 
 The v4 SQLite `.backup` operation produces a **binary SQLite database**, not
 SQL text. Do not feed the decrypted file to a SQL import command. Select a
@@ -1910,13 +1911,12 @@ Bash session; **stop on any failure and do not continue to restart**.
     Retain the protective snapshot and `services/trek/backups/pre-restore/data`
     until recovery is accepted.
 
-This production procedure remains conditional guidance. The latest 2026-11-21
-synthetic full recovery succeeded, but did not exercise production storage
-recovery or live provider/proxy/SSO.
-[Image and runtime evidence](services/trek.md#image-evidence) does not authorize activation.
+The 2026-11-21 synthetic full recovery against `5.1.4` succeeded, but did not
+exercise production storage recovery or live provider/proxy/SSO. A target-host
+coordinated recovery check is a [post-merge check](services/trek.md#post-merge-checks).
 Only the [scoped backup exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
-conditionally clears that backup risk until **2026-12-22**; app/init and all
-client, proxy, coherent-state recovery and operator gates remain open.
+conditionally clears that backup risk until **2026-12-22**, and the `5.3.0`
+app image change requires its immediate owner review.
 
 ## Restore Open Archiver
 

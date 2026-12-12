@@ -1,12 +1,8 @@
 ---
-# Candidate only: dedicated TREK OIDC credentials, app/init adoption and
-# target-host acceptance must clear before removing profiles or wiring ingress.
 services:
   trek-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: trek-init
-    profiles:
-      - trek-candidate
     env_file:
       - path: .env
         required: false
@@ -66,10 +62,8 @@ services:
 
   trek:
     # Upstream's Debian slim variant includes the Kitinerary document parser.
-    image: docker.io/mauriceboe/trek:5.1.4@sha256:991ff5aa53244b25d5a8ea40361dc286cfc8211638044eabe12b9926729db5cc
+    image: docker.io/mauriceboe/trek:5.3.0@sha256:f65ad939cf6edc8528b5648bd065e554b252fc23a0664494fb891ecddceccf7d
     container_name: trek
-    profiles:
-      - trek-candidate
     depends_on:
       trek-init:
         condition: service_completed_successfully
@@ -101,8 +95,9 @@ services:
       OIDC_SCOPE: openid email profile
       OIDC_USERNAME_CLAIM: preferred_username
       LOG_LEVEL: info
-    # 5.1.4 logs rate-limited paths verbatim, including live invite tokens,
-    # and Alloy exports container logs unredacted; discard them like Pocket ID.
+    # TREK logs request paths verbatim, including live invite tokens (reviewed
+    # in 5.1.4; no 5.2/5.3 fix noted), and Alloy exports container logs
+    # unredacted; discard them like Pocket ID.
     logging:
       driver: none
     restart: on-failure:3
@@ -149,10 +144,11 @@ services:
       - "traefik.http.routers.trek-rtr.observability.accesslogs=false"
       - "traefik.http.routers.trek-rtr.service=trek"
       - "traefik.http.services.trek.loadbalancer.server.port=3000"
-      # 5.1.4 lets the first anonymous password registrant become admin even
-      # with OIDC_ONLY=true. Deny native registration (Express routes are
-      # case-insensitive and ignore a trailing slash); SSO provisioning uses
-      # the OIDC callback. 192.0.2.1 (TEST-NET-1) never matches a client.
+      # Defence in depth: <=5.2.2 let the first anonymous password registrant
+      # become admin even with OIDC_ONLY=true (GHSA-g6cr-f6rq-3vcv, fixed in
+      # 5.3.0). Deny native registration (Express routes are case-insensitive
+      # and ignore a trailing slash); SSO provisioning uses the OIDC callback.
+      # 192.0.2.1 (TEST-NET-1) never matches a client.
       - "traefik.http.routers.trek-register-deny.rule=Host(`trek.${DOMAINNAME}`) && PathRegexp(`(?i)^/api/auth/register/*$`)"
       - "traefik.http.routers.trek-register-deny.entrypoints=https"
       - "traefik.http.routers.trek-register-deny.priority=200"
@@ -170,12 +166,10 @@ services:
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
   # v4's writable-root s6 risk is accepted only for this exact job/artifact
-  # through 2026-12-22 (README). That exception does not approve activation.
+  # through 2026-12-22 (README); the owner must review it by that date.
   trek-db-backup:
     image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
     container_name: trek-db-backup
-    profiles:
-      - trek-candidate
     depends_on:
       trek:
         condition: service_healthy

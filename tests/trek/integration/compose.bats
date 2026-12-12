@@ -28,10 +28,9 @@ teardown() {
 	trek_teardown
 }
 
-@test "compose: every candidate service requires the trek-candidate profile" {
+@test "compose: all three services deploy by default without a profile gate" {
 	assert_compose_value '.services | keys | sort | join(",")' 'trek,trek-db-backup,trek-init'
-	assert_compose_value '.services[] | .profiles | join(",")' \
-		$'trek-candidate\ntrek-candidate\ntrek-candidate'
+	assert_compose_value '[.services[] | select(has("profiles"))] | length' '0'
 }
 
 @test "compose: no candidate service publishes ports or uses host networking" {
@@ -246,7 +245,7 @@ teardown() {
 		--project-directory "${app_directory}" \
 		--project-name "trek-boundary-${BATS_TEST_NUMBER}-$$" \
 		--env-file "${app_directory}/.env" \
-		-f "${app_directory}/compose.yaml" --profile trek-candidate config --format json
+		-f "${app_directory}/compose.yaml" config --format json
 	assert_success
 	local document="${output}"
 	run node -e '
@@ -379,40 +378,31 @@ teardown() {
 	assert_output 'ERROR: Invalid TREK backup identity'
 }
 
-@test "compose_activation: shared Traefik has no active candidate network or static route" {
-	local file paths
-	assert_file_exists "${TREK_REPO_ROOT}/services/traefik/compose.yaml"
-	run "${REAL_FIND}" "${TREK_REPO_ROOT}/services/traefik" \
-		-type f \( -name '*.yaml' -o -name '*.yml' \) ! -name 'compose.trek.yaml'
+@test "compose_activation: shared Traefik attaches the external trek-frontend network" {
+	local traefik="${TREK_REPO_ROOT}/services/traefik/compose.yaml"
+	run yq -r '.services.traefik.networks | has("trek-frontend")' "${traefik}"
 	assert_success
-	refute_output ""
-	paths="${output}"
-	while IFS= read -r file; do
-		assert_no_trek_yaml "${file}"
-	done <<<"${paths}"
+	assert_output true
+	run yq -r '.networks."trek-frontend" | [.name, .external] | join(",")' "${traefik}"
+	assert_success
+	assert_output 'trek-frontend,true'
+	assert_file_not_exists "${TREK_REPO_ROOT}/services/traefik/compose.trek.yaml"
 }
 
-@test "compose_activation: tracked DNS configuration has no active TREK record" {
-	local file paths
-	assert_no_trek_yaml "${TREK_REPO_ROOT}/services/adguard/config/conf/AdGuardHome.yaml"
-	assert_dir_exists "${TREK_REPO_ROOT}/services/adguard/config/unbound"
-	run "${REAL_FIND}" "${TREK_REPO_ROOT}/services/adguard/config/unbound" \
-		-type f -name '*.conf'
+@test "compose_activation: Unbound resolves only trek.DOMAINNAME to svlnas" {
+	run grep -hiE '(^|[^a-z0-9])trek([^a-z0-9]|$)' \
+		"${TREK_REPO_ROOT}/services/adguard/config/unbound/conf.d/a-records.conf"
 	assert_success
-	refute_output ""
-	paths="${output}"
-	while IFS= read -r file; do
-		assert_file_exists "${file}"
-		run active_trek_conf "${file}"
-		assert_failure 1
-		assert_output ""
-	done <<<"${paths}"
+	assert_output '    local-data: "trek.${DOMAINNAME} A ${IP_SVLNAS}"'
 }
 
-@test "compose_activation: deployment and host-account registries do not adopt the candidate" {
-	run yq -r '.apps | has("trek")' "${TREK_REPO_ROOT}/truenas-apps.json"
+@test "compose_activation: TrueNAS registry enrolls the reserved TREK identity only" {
+	run yq -o=json -I=0 '.apps.trek' "${TREK_REPO_ROOT}/truenas-apps.json"
 	assert_success
-	assert_output false
+	assert_output '{"account_name":"svc-app-trek","account_id":3134,"admin_group_member":false}'
+	run yq -r '[.apps[] | select(.account_id == 3134)] | length' "${TREK_REPO_ROOT}/truenas-apps.json"
+	assert_success
+	assert_output 1
 	run yq -r '.servers[].apps // [] | .[] | select(. == "trek")' "${TREK_REPO_ROOT}/servers.yaml"
 	assert_success
 	assert_output ""
