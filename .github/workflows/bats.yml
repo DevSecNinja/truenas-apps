@@ -23,6 +23,21 @@ on:
         required: false
         type: string
         default: "BATS Test Results"
+      shell-under-test:
+        description: "Shell used by a shell-specific test suite"
+        required: false
+        type: string
+        default: bash
+      shell-version:
+        description: "Exact apt package version of the shell under test; required for zsh and fish"
+        required: false
+        type: string
+        default: ""
+      artifact-name:
+        description: "Name of the uploaded test results artifact"
+        required: false
+        type: string
+        default: bats-test-results
 
 permissions:
   contents: read
@@ -53,10 +68,33 @@ jobs:
       - name: Install BATS helper libraries
         run: bash tests/setup_libs.sh
 
+      - name: Install shell under test
+        env:
+          SHELL_UNDER_TEST: ${{ inputs.shell-under-test }}
+          SHELL_VERSION: ${{ inputs.shell-version }}
+        run: |
+          case "${SHELL_UNDER_TEST}" in
+            bash) ;;
+            zsh|fish)
+              if [ -z "${SHELL_VERSION}" ]; then
+                echo "shell-version is required for ${SHELL_UNDER_TEST}" >&2
+                exit 2
+              fi
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends \
+                "${SHELL_UNDER_TEST}=${SHELL_VERSION}" "${SHELL_UNDER_TEST}-common=${SHELL_VERSION}"
+              ;;
+            *)
+              echo "Unsupported shell: ${SHELL_UNDER_TEST}" >&2
+              exit 2
+              ;;
+          esac
+
       - name: Run BATS tests
         env:
           BATS_ARGS: ${{ inputs.bats-args }}
           CI: "true"
+          SHELL_UNDER_TEST: ${{ inputs.shell-under-test }}
           TEST_DIRS: ${{ inputs.test-dirs }}
         run: |
           # shellcheck disable=SC2086
@@ -78,6 +116,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: bats-test-results
+          name: ${{ inputs.artifact-name }}
           path: report.xml
           retention-days: 30
