@@ -1195,7 +1195,7 @@ Request flow:
 
 ```mermaid
 flowchart LR
-    User --> Proxy["Traefik: chain-no-auth"]
+    User --> Proxy["Traefik: chain-no-auth-trek"]
     Proxy --> App["TREK: native OIDC + authorization"]
     App <-->|OIDC| ID["Pocket ID: dedicated client"]
 ```
@@ -1214,7 +1214,9 @@ Entra-only. TFA's confidential client uses `POCKET_ID_CLIENT_*` and
 `https://auth.${DOMAINNAME}/oauth2/callback`. TREK uses independent
 `OIDC_CLIENT_*` credentials and its own callback above. Do not reuse TFA's
 client or add `chain-auth`: it does not establish native TREK identity and
-may cause two logins. Retain `chain-no-auth` and `OIDC_ONLY=true`.
+may cause two logins. Retain `chain-no-auth-trek` and `OIDC_ONLY=true`. That
+chain uses `middlewares-trek-secure-headers`, which matches the shared secure
+headers but leaves TREK's own CSP in place so its map tile and routing hosts load.
 
 `trek-monitor` restricts `monitoring` requests to the TREK Host and
 exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets

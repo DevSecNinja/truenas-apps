@@ -8,6 +8,7 @@ on:
     paths:
       - services/open-archiver/image/**
       - tests/open-archiver/**
+      - scripts/gha-open-archiver-runtime-check.sh
       - .github/workflows/open-archiver-image.yml
   pull_request:
     paths:
@@ -16,6 +17,7 @@ on:
       - services/traefik/compose*.yaml
       - services/traefik/config/rules/**
       - tests/open-archiver/**
+      - scripts/gha-open-archiver-runtime-check.sh
       - .github/workflows/open-archiver-image.yml
 
 concurrency:

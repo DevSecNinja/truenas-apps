@@ -145,7 +145,8 @@ services:
       - "traefik.http.routers.trek-rtr.rule=Host(`trek.${DOMAINNAME}`)"
       - "traefik.http.routers.trek-rtr.entrypoints=https"
       # TREK authenticates with Pocket ID; no Entra forward-auth dependency.
-      - "traefik.http.routers.trek-rtr.middlewares=chain-no-auth@file"
+      # chain-no-auth-trek keeps TREK's own CSP so map tiles are not blocked.
+      - "traefik.http.routers.trek-rtr.middlewares=chain-no-auth-trek@file"
       # Rejected OIDC callbacks/invitations must not enter query-bearing proxy logs.
       - "traefik.http.routers.trek-rtr.observability.accesslogs=false"
       - "traefik.http.routers.trek-rtr.service=trek"

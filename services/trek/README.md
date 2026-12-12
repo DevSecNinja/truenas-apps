@@ -42,7 +42,7 @@ TREK settings as configured in Compose:
 | Client                       | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects |
 | TREK scopes / username claim | `openid email profile` / `preferred_username`                                                       |
 | Authentication               | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping                             |
-| Proxy                        | HTTPS, `chain-no-auth@file`; no Forward Auth on TREK                                                |
+| Proxy                        | HTTPS, `chain-no-auth-trek@file` (rate limit and shared headers, TREK's own CSP); no Forward Auth   |
 
 The [svlnas TFA template at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/services/traefik-forward-auth/config/config.yaml)
 offers Entra and Pocket in default portal `main`;
@@ -56,7 +56,11 @@ These are separate confidential clients:
 
 Do not reuse the TFA client or add `chain-auth`: Forward Auth does not establish
 a native TREK identity and may cause two logins. Keep `OIDC_ONLY=true` and
-`chain-no-auth@file`.
+`chain-no-auth-trek@file`. That chain is `chain-no-auth` with
+`middlewares-trek-secure-headers`, which keeps the shared HSTS, frame, sniffing,
+referrer and permissions headers but does not replace TREK's own CSP. The shared
+`connect-src 'self'` would block the tile, geocoding, routing and weather hosts
+listed in TREK's helmet policy, so maps would not load.
 
 Per the upstream [v5 wiki](https://github.com/liketrek/TREK/wiki), **the first SSO user becomes administrator**.
 Restrict client assignment to that bootstrap user before first login. Choose TREK's invitation/SSO
@@ -227,6 +231,11 @@ This is an operational choice, not a merge blocker.
     sudo bash scripts/truenas-prep-app.sh trek
     ```
 
+    Before step 3, confirm in Pocket ID that the TREK client's allowed group
+    contains **only** the bootstrap administrator. Step 3 starts TREK, and a
+    scheduled DCCD run can expose it through Traefik at any time after that; the
+    first SSO user becomes TREK administrator.
+
 3. In the TrueNAS UI, create a Custom App named **`trek`** with:
 
     ```yaml
@@ -250,9 +259,9 @@ This is an operational choice, not a merge blocker.
     [December 12 synthetic evidence](#december-12-530-upgrade-synthetic).
 
 5. First run in TREK:
-    - Confirm the TREK client's allowed group in Pocket ID contains only the
-        bootstrap administrator. The first SSO sign-in at `https://trek.${DOMAINNAME}`
-        must be that user; it becomes TREK administrator.
+    - Re-check that the TREK client's allowed group in Pocket ID still contains
+        only the bootstrap administrator (set before step 3). The first SSO sign-in
+        at `https://trek.${DOMAINNAME}` must be that user; it becomes TREK administrator.
     - Set the invitation, SSO auto-provisioning, and add-on (Journeys, Places)
         policy before widening the allowed group. Keep `TREK_SERVICES: "off"`.
     - Optional: in Pocket ID, set the TREK client's back-channel logout URL to
@@ -458,11 +467,46 @@ password, and invitations skipped the registration policy), and update
 DOMPurify, cross-spawn, and ws. The six advisories in the
 [2026-12-05 review](#release-review-2026-12-05) are all fixed in `5.3.0`.
 
-Limits: the scan used `--ignore-unfixed`, and no reachability review of unfixed
-or raw findings was done. The libxml2 parser findings recorded for `5.1.4` in the
-[November 21 scan](#november-21-artifact-scan) have not been re-reviewed for `5.3.0`.
-The owner's "Image is cleared." statement (2026-12-12) predates the version change;
-the evidence for `5.3.0` is this scan.
+Limits of that scan: it used `--ignore-unfixed`. The unfiltered review below
+covers the raw findings.
+
+#### Unfiltered 5.3.0 Review (2026-12-12)
+
+Trivy `0.76.0` (DB `UpdatedAt=2026-12-12T13:08:19Z`), `--scanners vuln
+--list-all-pkgs --platform linux/amd64`, no severity or `--ignore-unfixed`
+filter, against the pinned index digest. Trivy resolved image ID
+`sha256:5a5a9738590d06966d54d65836b93a33f50066000341ebbf4c637ab9c6cfa156`
+(Debian 13.8).
+
+| Inventory        | Packages | Findings | HIGH/CRITICAL                                    | Fixable HIGH/CRITICAL |
+| ---------------- | -------- | -------- | ------------------------------------------------ | --------------------- |
+| Debian OS        | 264      | 562      | 89 entries, 35 unique CVEs (1 CRITICAL, 88 HIGH) | 0                     |
+| npm (`node-pkg`) | 498      | 1        | 0                                                | 0                     |
+| Go binaries      | 4        | 2        | 0                                                | 0                     |
+
+Every HIGH/CRITICAL entry is a Debian package with no fixed version (`affected`,
+or `fix_deferred` for Perl CVE-2026-9538). They span util-linux, GnuPG, Qt 6,
+libexpat, libsqlite3, libcurl, libxml2, ncurses, wget and others.
+
+**Parser applicability.** `libxml2=2.12.7+dfsg+really2.9.14-2.1+deb13u3` carries
+CRITICAL [CVE-2026-6653](https://security-tracker.debian.org/tracker/CVE-2026-6653)
+and HIGH CVE-2026-74860 and CVE-2026-86138/86140/86142/86143/86144, all unfixed
+in Debian. Its expected consumer is the bundled Kitinerary extractor, which parses
+booking documents (with Qt and libtiff) that a **signed-in** user uploads. With
+`OIDC_ONLY=true`, only Pocket ID users allowed onto the TREK client can reach it.
+The process runs as `3134:3134` with a read-only root, no capabilities,
+`no-new-privileges`, PID and memory limits, and only the TREK frontend network.
+These controls limit impact; they do not make the parser safe, and reachability
+was not exercised.
+
+**Adoption decision.** Under the
+[adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership), only
+known _fixable_ relevant HIGH/CRITICAL findings block adoption, and none exist in
+this artifact. The unfixed findings, including the libxml2 parser exposure, are
+accepted with the mitigations above. Remediation stays upstream (Debian security
+updates rebuilt into a TREK image); Renovate proposes each new TREK digest for
+manual review. The owner's "Image is cleared." statement (2026-12-12) predates the
+version change; this review is the `5.3.0` evidence.
 
 | Image        | Maintenance / confidence | Notes                                                                                                         |
 | ------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------- |

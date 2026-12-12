@@ -249,6 +249,20 @@ seed_retention_pairs() {
 	assert_backup_cleaned
 }
 
+@test "backup: a removed leftover recreated at the same path counts as new output" {
+	# Upstream writes a valid pair plus plaintext at the removed leftover's path.
+	export BACKUP_SCENARIO=plaintext
+	cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"
+	run_backup
+	assert_failure 1
+	assert_output --partial 'removed leftover unencrypted output sqlite3_travel_current.sqlite3'
+	assert_output --partial 'unexpected output files; inspect for incomplete or unencrypted backups'
+	assert_output --partial 'removed new unexpected output sqlite3_travel_current.sqlite3'
+	refute_output --partial 'TREK encrypted backup verified:'
+	assert_no_backup_plaintext
+	assert_backup_cleaned
+}
+
 @test "backup: refuses to dump when leftover plaintext cannot be removed" {
 	export BACKUP_SCENARIO=cleanup-rm-failure
 	cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"

@@ -113,9 +113,32 @@ render_trek_compose() {
 @test "compose: candidate routing does not reintroduce shared forward authentication" {
 	assert_compose_value '.services.trek.labels[] |
     select(test("^traefik.http.routers.trek-rtr.middlewares="))' \
-		'traefik.http.routers.trek-rtr.middlewares=chain-no-auth@file'
+		'traefik.http.routers.trek-rtr.middlewares=chain-no-auth-trek@file'
 	assert_compose_value '[... | select(tag == "!!str") |
     select(test("traefik-forward-auth|chain-auth@file"))] | length' '0'
+}
+
+@test "compose: the TREK header chain keeps the app CSP and the shared protections" {
+	local rules="${TREK_REPO_ROOT}/services/traefik/config/rules"
+	run yq -r '.http.middlewares."chain-no-auth-trek".chain.middlewares | join(",")' \
+		"${rules}/middlewares-chains.yml"
+	assert_success
+	assert_output 'middlewares-rate-limit,middlewares-trek-secure-headers'
+	# No CSP override: TREK's helmet policy lists the map hosts it needs.
+	local headers='.http.middlewares."middlewares-trek-secure-headers".headers'
+	run yq -r "${headers} | has(\"contentSecurityPolicy\")" "${rules}/middlewares.yml"
+	assert_output 'false'
+	run yq -r "${headers}.customResponseHeaders | keys | .[]" "${rules}/middlewares.yml"
+	assert_success
+	refute_output --regexp '(^|[[:space:]])[Cc]ontent-[Ss]ecurity-[Pp]olicy'
+	run yq -r "${headers}.customFrameOptionsValue" "${rules}/middlewares.yml"
+	assert_output 'DENY'
+	run yq -r "${headers}.contentTypeNosniff" "${rules}/middlewares.yml"
+	assert_output 'true'
+	run yq -r "${headers}.stsSeconds" "${rules}/middlewares.yml"
+	assert_output '63072000'
+	run yq -r "${headers}.forceSTSHeader" "${rules}/middlewares.yml"
+	assert_output 'true'
 }
 
 @test "compose: the public Trek hostname router disables query-bearing access logs" {

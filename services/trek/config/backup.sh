@@ -67,7 +67,7 @@ cleanup() {
             fi
         done <"${work}/outputs"
     fi
-    if ! rm -f -- "${work}/before" "${work}/after" "${work}/outputs" "${work}/expired" "${work}/prune.sh" "${work}/restored.sqlite3"; then
+    if ! rm -f -- "${work}/before" "${work}/retained" "${work}/after" "${work}/outputs" "${work}/expired" "${work}/prune.sh" "${work}/restored.sqlite3"; then
         printf '%s\n' 'ERROR: TREK backup: scratch file cleanup failed' >&2
         cleanup_failed=1
     fi
@@ -96,15 +96,21 @@ inventory_complete=1
 
 # A previous run whose failure cleanup could not delete its plaintext output
 # left it here as a "pre-existing" file. Remove such leftovers before dumping,
-# and refuse to run beside any other unexpected file.
+# and refuse to run beside any other unexpected file. Removed paths leave the
+# baseline, so a recreated file at the same path still counts as new output.
+: >"${work}/retained"
 while IFS= read -r output; do
-    [[ "${output}" =~ /sqlite3_travel_[^/]+\.sqlite3\.zst\.gpg(\.sha1)?$ ]] && continue
+    if [[ "${output}" =~ /sqlite3_travel_[^/]+\.sqlite3\.zst\.gpg(\.sha1)?$ ]]; then
+        printf '%s\n' "${output}" >>"${work}/retained"
+        continue
+    fi
     [[ "${output}" =~ /sqlite3_travel_[^/]+$ ]] ||
         fail "unexpected file ${output##*/} in the backup directory; inspect and remove it"
     rm -f -- "${output}" ||
         fail "could not remove leftover unencrypted output ${output##*/}"
     printf 'ERROR: TREK backup: removed leftover unencrypted output %s\n' "${output##*/}" >&2
 done <"${work}/before"
+mv -f -- "${work}/retained" "${work}/before"
 
 # v4 names each pair sqlite3_travel_<local %Y%m%d-%H%M%S> and moves it over any
 # same-named file, so a repeated timestamp would replace a retained backup

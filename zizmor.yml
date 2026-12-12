@@ -5,7 +5,7 @@ rules:
     # comments parseable; zizmor's version-comment span cannot hold an ignore.
     ignore:
       - backup-restore-test.yml:26
-      - backup-restore-test.yml:59
+      - backup-restore-test.yml:56
       - bats-e2e.yml:45
       - bats.yml:40
       - image-security.yml:36
@@ -14,9 +14,9 @@ rules:
       - image-security.yml:133
       - labeler.yml:15
       - lint.yml:74
-      - lint.yml:95
-      - lint.yml:121
-      - lint.yml:170
+      - lint.yml:90
+      - lint.yml:114
+      - lint.yml:146
       - release-please.yml:61
       - release-please.yml:64
       - test.yml:26

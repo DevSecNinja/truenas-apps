@@ -289,6 +289,7 @@ test("workflow: only main pushes and ordinary pull requests trigger candidate im
         "services/open-archiver/image/**",
         "tests/open-archiver/**",
         ".github/workflows/open-archiver-image.yml",
+        "scripts/gha-open-archiver-runtime-check.sh",
     ];
     assert.deepEqual(
         items(entry(push, "paths").body).map(scalar).sort(), [...publishPaths].sort(),
