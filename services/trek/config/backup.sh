@@ -8,9 +8,11 @@ fail() {
     exit 1
 }
 
-# The whole run, plus one stage's KILL grace, must finish inside DCCD's
-# default 120-second backup check (scripts/dccd.sh WAIT_TIMEOUT).
-budget_seconds=90
+# The stages share 70 seconds plus one stage's 10-second KILL grace; the
+# failure cleanup scan reserves another 30 (20 + 10 grace). The worst case of
+# 110 seconds fits DCCD's default 120-second backup check (scripts/dccd.sh
+# WAIT_TIMEOUT).
+budget_seconds=70
 deadline=$((SECONDS + budget_seconds))
 
 run_stage() {
@@ -37,7 +39,7 @@ esac
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/trek-backup.XXXXXX")"
 cleanup() {
-    local status=$? output
+    local status=$? output cleanup_failed=0
     local -A retained=()
     if ((status != 0)) && [[ -n "${inventory_complete:-}" && ! -f "${work}/outputs" ]]; then
         # A dump or discovery failure exits before new outputs are listed.
@@ -67,13 +69,20 @@ cleanup() {
     fi
     if ! rm -f -- "${work}/before" "${work}/after" "${work}/outputs" "${work}/expired" "${work}/prune.sh" "${work}/restored.sqlite3"; then
         printf '%s\n' 'ERROR: TREK backup: scratch file cleanup failed' >&2
+        cleanup_failed=1
     fi
     # GnuPG owns files beneath this private, per-run temporary directory.
     if ! rm -rf -- "${work}/gnupg"; then
         printf '%s\n' 'ERROR: TREK backup: GnuPG scratch cleanup failed' >&2
+        cleanup_failed=1
     fi
     if ! rmdir -- "${work}"; then
         printf '%s\n' 'ERROR: TREK backup: temporary directory cleanup failed' >&2
+        cleanup_failed=1
+    fi
+    # Keep an earlier failure status; otherwise a cleanup failure fails the run.
+    if ((status == 0 && cleanup_failed)); then
+        exit 1
     fi
     return "${status}"
 }
@@ -84,6 +93,18 @@ trap 'printf "ERROR: TREK backup or verification command failed\n" >&2' ERR
 # be mistaken for this run's output.
 run_stage inventory find /backup -type f -print >"${work}/before"
 inventory_complete=1
+
+# A previous run whose failure cleanup could not delete its plaintext output
+# left it here as a "pre-existing" file. Remove such leftovers before dumping,
+# and refuse to run beside any other unexpected file.
+while IFS= read -r output; do
+    [[ "${output}" =~ /sqlite3_travel_[^/]+\.sqlite3\.zst\.gpg(\.sha1)?$ ]] && continue
+    [[ "${output}" =~ /sqlite3_travel_[^/]+$ ]] ||
+        fail "unexpected file ${output##*/} in the backup directory; inspect and remove it"
+    rm -f -- "${output}" ||
+        fail "could not remove leftover unencrypted output ${output##*/}"
+    printf 'ERROR: TREK backup: removed leftover unencrypted output %s\n' "${output##*/}" >&2
+done <"${work}/before"
 
 # v4 names each pair sqlite3_travel_<local %Y%m%d-%H%M%S> and moves it over any
 # same-named file, so a repeated timestamp would replace a retained backup
@@ -156,20 +177,35 @@ integrity="$(run_stage integrity sqlite3 "${work}/restored.sqlite3" 'PRAGMA quic
 tables="$(run_stage schema sqlite3 "${work}/restored.sqlite3" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('users','trips');")"
 [[ "${tables}" == "2" ]] ||
     fail "restored database is missing TREK tables"
+# Never report success while decrypted verification scratch remains.
+rm -rf -- "${work}/restored.sqlite3" "${work}/gnupg" ||
+    fail "verification scratch cleanup failed"
 
 # v4 cleanup is disabled because it prunes before this verification. Expire
 # timestamped pairs only now, so a failed run never deletes the last verified
-# recovery point.
+# recovery point. A dump and its sidecar expire together: keep both while
+# either is still inside the retention window.
 run_stage prune-scan find /backup -type f -name 'sqlite3_travel_*' -mmin +2880 -print0 >"${work}/expired"
 cat >"${work}/prune.sh" <<'PRUNE'
 #!/usr/bin/env bash
 set -euo pipefail
+declare -A expired=()
 while IFS= read -r -d '' output; do
-    [[ "${output}" != "${2}" && "${output}" != "${2}.sha1" &&
-        "${output}" =~ /sqlite3_travel_[0-9]{8}-[0-9]{6}\.sqlite3\.zst\.gpg(\.sha1)?$ ]] ||
-        continue
-    rm -f -- "${output}"
+    expired["${output}"]=1
 done <"${1}"
+for output in "${!expired[@]}"; do
+    [[ "${output}" =~ /sqlite3_travel_[0-9]{8}-[0-9]{6}\.sqlite3\.zst\.gpg(\.sha1)?$ ]] ||
+        continue
+    base="${output%.sha1}"
+    [[ "${base}" != "${2}" ]] || continue
+    if [[ "${output}" == "${base}" ]]; then
+        partner="${base}.sha1"
+    else
+        partner="${base}"
+    fi
+    [[ -n "${expired["${partner}"]+x}" || ! -e "${partner}" ]] || continue
+    rm -f -- "${output}"
+done
 PRUNE
 run_stage prune "${BASH}" "${work}/prune.sh" "${work}/expired" "${dump}"
 

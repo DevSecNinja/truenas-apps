@@ -17,9 +17,39 @@ base64_re='^([A-Za-z0-9+/]{4})+([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$'
 meta_re='^sops_(version|mac|lastmodified|unencrypted_suffix|encrypted_suffix|unencrypted_regex|encrypted_regex|unencrypted_comment_regex|encrypted_comment_regex|mac_only_encrypted|shamir_threshold)$'
 provider_re='^sops_(age|pgp|kms|gcp_kms|hckms|azure_kv|hc_vault)__list_[0-9]+__map_([a-z_]+)$'
 group_provider_re='^sops_key_groups__list_[0-9]+__map_(age|pgp|kms|gcp_kms|hckms|azure_kv|hc_vault)__list_[0-9]+__map_([a-z_]+)$'
-context_re='^sops_kms__list_[0-9]+__map_context__map_[^=]+$'
-group_context_re='^sops_key_groups__list_[0-9]+__map_kms__list_[0-9]+__map_context__map_[^=]+$'
+# SOPS keeps KMS encryption-context names verbatim (for example project-name).
+context_re='^sops_kms__list_[0-9]+__map_context__map_[A-Za-z0-9_.:/@+-]+$'
+group_context_re='^sops_key_groups__list_[0-9]+__map_kms__list_[0-9]+__map_context__map_[A-Za-z0-9_.:/@+-]+$'
 declare -A provider_fields=() provider_objects=()
+
+# Trivy skips SOPS files, so free-form metadata gets a content-silent bound:
+# printable, short, no assignment, and no token-like alphanumeric run.
+free_form_ok() {
+    local value="$1" max="$2"
+    ((${#value} <= max)) &&
+        [[ "${value}" =~ ^[[:graph:]]*$ && "${value}" != *=* &&
+            ! "${value}" =~ [A-Za-z0-9]{24} ]]
+}
+
+valid_provider_field() {
+    local field="$1" value="$2"
+    case "${field}" in
+    age:recipient) [[ "${value}" =~ ^age1([a-z0-9]+1)?[02-9ac-hj-np-z]{58,}$ ]] ;;
+    pgp:fp) [[ "${value}" =~ ^([A-Fa-f0-9]{16}|[A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]] ;;
+    *:created_at) [[ "${value}" =~ ${timestamp_re} ]] ;;
+    kms:arn) [[ "${value}" =~ ^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:(key|alias)/[A-Za-z0-9/_-]+$ ]] ;;
+    kms:role) [[ -z "${value}" || "${value}" =~ ^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+,.@/_-]+$ ]] ;;
+    kms:aws_profile | kms:context) free_form_ok "${value}" 128 ;;
+    gcp_kms:resource_id) [[ "${value}" =~ ^projects/[A-Za-z0-9_.-]+/locations/[A-Za-z0-9_-]+/keyRings/[A-Za-z0-9_-]+/cryptoKeys/[A-Za-z0-9_-]+$ ]] ;;
+    hckms:key_id) [[ "${value}" =~ ^[A-Za-z0-9_-]+:[A-Fa-f0-9-]{36}$ ]] ;;
+    azure_kv:vault_url) [[ "${value}" =~ ^https://[A-Za-z0-9.-]+/?$ ]] ;;
+    azure_kv:name) [[ "${value}" =~ ^[A-Za-z0-9-]{1,127}$ ]] ;;
+    azure_kv:version) [[ "${value}" =~ ^[A-Za-z0-9]{0,64}$ ]] ;;
+    hc_vault:vault_address) [[ "${value}" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]] ;;
+    hc_vault:engine_path | hc_vault:key_name) [[ "${value}" =~ ^[A-Za-z0-9_./-]{1,128}$ ]] && free_form_ok "${value}" 128 ;;
+    *) return 1 ;;
+    esac
+}
 
 valid_age_armor() {
     local value="$1" payload line index
@@ -92,7 +122,8 @@ for file in "$@"; do
         fi
         key="${line%%=*}"
         value="${line#*=}"
-        if [[ "${line}" != *=* || ! "${key}" =~ ${key_re} ]]; then
+        if [[ "${line}" != *=* ]] || [[ ! "${key}" =~ ${key_re} &&
+            ! "${key}" =~ ${context_re} && ! "${key}" =~ ${group_context_re} ]]; then
             printf 'ERROR: %s line %d is not a dotenv assignment\n' "${file}" "${line_number}" >&2
             exit 1
         fi
@@ -136,10 +167,15 @@ for file in "$@"; do
             ;;
         esac
         if [[ "${key}" =~ ${meta_re} ]]; then
-            if [[ -z "${value}" ]]; then
-                printf 'ERROR: %s line %d (%s) has empty metadata\n' "${file}" "${line_number}" "${key}" >&2
+            case "${key}" in
+            sops_unencrypted_suffix | sops_encrypted_suffix)
+                [[ "${value}" =~ ^[A-Za-z0-9_.-]{1,64}$ ]] && free_form_ok "${value}" 64
+                ;;
+            *) [[ -n "${value}" ]] && free_form_ok "${value}" 256 ;;
+            esac || {
+                printf 'ERROR: %s line %d (%s) has invalid metadata\n' "${file}" "${line_number}" "${key}" >&2
                 exit 1
-            fi
+            }
             continue
         fi
 
@@ -181,6 +217,13 @@ for file in "$@"; do
             fi
             provider_objects["${object}"]="${provider}"
             provider_fields["${object}:${field}"]=1
+            if [[ "${field}" != enc ]]; then
+                valid_provider_field "${provider}:${field}" "${value}" ||
+                    {
+                        printf 'ERROR: %s line %d (%s) has invalid SOPS metadata\n' "${file}" "${line_number}" "${key}" >&2
+                        exit 1
+                    }
+            fi
             if [[ "${field}" == enc ]]; then
                 case "${provider}" in
                 age)

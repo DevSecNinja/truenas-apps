@@ -140,9 +140,14 @@ assert_stage_rejected() {
 trek_tree_setup_file() {
   trek_setup_file || return 1
   if ((BASH_VERSINFO[0] < 4)); then
-    printf '%s\n' 'Process-tree fixtures require Bash 4+ for BASHPID.' >&2
+    printf '%s\n' 'TREK backup tests require Bash 4+ (associative arrays, BASHPID).' >&2
     return 1
   fi
+}
+
+# Only the slow-prune and process-tree tests run real GNU timeout; mock-only
+# backup tests stay runnable with BusyBox or no timeout at all.
+trek_require_real_timeout() {
   local version
   REAL_TIMEOUT="$(command -v timeout)" || return 1
   version="$("${REAL_TIMEOUT}" --version)" || return 1

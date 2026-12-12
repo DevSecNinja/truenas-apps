@@ -95,7 +95,7 @@ the `trek` Custom App exists.
 They share `tz.env`, `no-new-privileges=true`, and PID limit `100`.
 Memory: init `64m`, app `${MEM_LIMIT:-1024m}`, backup `${BACKUP_MEM_LIMIT:-512m}`.
 Init recursively chowns `./data/app` and `./data/uploads` under `/data` to the
-[dedicated PUID/PGID](https://homelab.devsecninja.com/INFRASTRUCTURE/#trek-identity), applies `u=rwX,g=,o=`,
+[dedicated PUID/PGID](../INFRASTRUCTURE.md#trek-identity), applies `u=rwX,g=,o=`,
 and sets `/data` to `0700`; never `./config`. The app uses direct `user:`, not PUID/PGID variables.
 Backup pre-init verifies image-local `trekbackup` with the same identity; s6 manages output ownership.
 Its writable root and added `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID`, and `KILL`
@@ -178,6 +178,11 @@ Status is from the owner's handoff; no secrets were read or decrypted for this d
 | `OIDC_CLIENT_SECRET` | Secret for that client, created by the owner on 2026-12-12; stored through SOPS in `d929d554`              |
 
 Init rejects missing, empty, `GENERATE`, or `CHANGE_ME` values and malformed `ENCRYPTION_KEY`.
+It does not load `.env`; it receives only the interpolated `DOMAINNAME`, `ENCRYPTION_KEY`,
+`DB_ENC_PASSPHRASE`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` values that Compose passes
+to the app and backup, plus shared `tz.env`. A value exported in the operator's shell overrides
+`.env` during interpolation, so init checks it exactly as the app receives it and rejects a
+shell-exported placeholder too. Unrelated keys such as JWT material are not visible to init.
 Backup loads only shared timezone via `env_file`; explicit `DEFAULT_ENCRYPT_PASSPHRASE`
 receives `DB_ENC_PASSPHRASE`. It does not inherit `.env`, raw `DB_ENC_PASSPHRASE`, domain,
 OIDC secrets, or application/JWT keys as environment variables. Its source mount still contains
@@ -189,9 +194,19 @@ persisted key files; environment minimization is not file isolation.
 
 Run these steps on `svlnas` after PR #954 merges, with the aliases from
 `/mnt/vm-pool/apps/scripts/aliases.sh` sourced. They follow the
-[brand-new Custom App rollout](https://homelab.devsecninja.com/INFRASTRUCTURE/#brand-new-custom-app-rollout).
+[brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout).
 Without a Compose profile, raw Compose or generic dccd outside TrueNAS mode
 would start TREK before its dataset exists; use only the sequence below.
+
+Between merge and rollout, the scheduled DCCD cron job (forced, `-f`) pulls the
+merge and redeploys Traefik, which now references the external `trek-frontend`
+network. That network exists only after the TREK Custom App starts. DCCD skips
+the not-yet-created TREK app and records a Traefik deploy failure ("declared as
+external, but could not be found") without stopping other apps. Compose aborts
+before recreating Traefik, and the running Traefik keeps serving. To avoid
+repeated failure alerts, either pause the scheduled DCCD job before merging and
+resume it after step 4 (`dccd-all`), or run steps 1-4 promptly after merging.
+This is an operational choice, not a merge blocker.
 
 1. Pull and decrypt, limited to TREK:
 
@@ -257,7 +272,7 @@ would start TREK before its dataset exists; use only the sequence below.
     Require a new job `01` zero-exit receipt (`Backup 01`), the wrapper
     verification success message, and a new encrypted dump/SHA1 pair created
     **after setup**. Then verify recovery from that point per
-    [TREK coverage and restore](https://homelab.devsecninja.com/BACKUP/#trek-coverage-and-restore):
+    [TREK coverage and restore](../BACKUP.md#trek-coverage-and-restore):
     administrator, users, trips, original keys, and uploads.
 
 7. @DevSecNinja reviews the [TREK backup exception](#temporary-backup-risk-exception-2026-11-22)
@@ -293,26 +308,47 @@ Before the dump, the wrapper refuses to run unless the current local timestamp i
 than every retained `sqlite3_travel_<YYYYMMDD-HHMMSS>` name. v4 moves a new pair over any
 same-named file, so a clock or DST rollback fails closed (for example during the repeated
 autumn DST hour) instead of replacing a verified backup with an unverified one.
+Right after the pre-dump inventory, the wrapper deletes any pre-existing `sqlite3_travel_*`
+file that is not an encrypted dump (`sqlite3_travel_*.sqlite3.zst.gpg`) or its `.sha1` sidecar,
+such as a plaintext `.sqlite3` or `.sqlite3.zst` left by an earlier run whose failure cleanup
+could not delete it, and logs "removed leftover unencrypted output". If that deletion fails, the
+run fails before dumping. Any other unexpected pre-existing file in `/backup` makes the run refuse
+to dump until an operator inspects and removes it. A run never succeeds beside a leftover plaintext dump.
 If a run fails at any stage, including an early dump or discovery failure, a bounded scan
 deletes any new output that is not an encrypted dump or its SHA1 sidecar; older retained
 backups are never touched and the original failure status is preserved.
 Retention is wrapper-owned: `DEFAULT_CLEANUP_TIME` is unset, disabling v4's pre-verification cleanup.
-Only after the new pair passes every check does a bounded `prune` stage delete files older than
-2880 minutes (48 hours) named `sqlite3_travel_YYYYMMDD-HHMMSS.sqlite3.zst.gpg(.sha1)`, never the
-new pair. A failed verification leaves retained pairs untouched; a failed retention scan fails the run
-without deleting anything.
+Only after the new pair passes every check does a bounded `prune` stage delete expired
+`sqlite3_travel_YYYYMMDD-HHMMSS.sqlite3.zst.gpg(.sha1)` files, never the new pair. A dump and its
+SHA1 sidecar expire as a pair: both are deleted only when both are older than 2880 minutes
+(48 hours), and both are kept if either is still inside the window. An expired file whose partner
+no longer exists is deleted. A failed verification leaves retained pairs untouched; a failed
+retention scan fails the run without deleting anything.
+After verification succeeds, the wrapper deletes the decrypted verification copy (`restored.sqlite3`)
+and its private GnuPG home before printing the success message; if that deletion fails, the run fails.
+If exit cleanup of scratch fails after an otherwise successful run, the run also exits nonzero;
+an earlier failure status is preserved.
 The sidecar must contain one lowercase SHA1 record naming the selected dump
 (two spaces for text mode, or space plus `*` for binary mode). Verification hashes
 that selected dump directly with `sha1sum --`; it never follows a manifest path
 to another, possibly older file.
 All inventory/dump/discovery/checksum/decrypt/decompress/integrity/schema/prune stages share one
-90-second budget: each runs under `timeout --signal=TERM --kill-after=10s <remaining>s`, and the
-run fails once the budget is spent. The worst case (about 100 seconds) fits inside the default
-120-second DCCD backup check (`WAIT_TIMEOUT`).
+70-second budget: each runs under `timeout --signal=TERM --kill-after=10s <remaining>s`, and the
+run fails once the budget is spent. The failure-cleanup scan reserves another 30 seconds
+(20-second timeout plus 10-second KILL grace). The worst case (about 110 seconds) fits inside
+the default 120-second DCCD backup check (`WAIT_TIMEOUT`).
 Pipeline `pipefail`, private `umask 077` scratch, and exit cleanup remain; only upstream
 invocation uses `umask 022` for root-created scratch compatibility. Table presence is not
-a row-level restore drill. [Recovery](https://homelab.devsecninja.com/BACKUP/#trek-coverage-and-restore)
+a row-level restore drill. [Recovery](../BACKUP.md#trek-coverage-and-restore)
 also requires original keys and uploads.
+
+**Database size:** the backup sidecar's `/tmp` is an in-memory tmpfs that counts against
+`BACKUP_MEM_LIMIT` (default `512m`). During the dump, v4 writes its temporary SQLite copy and
+compressed file under `/tmp`; during verification the wrapper writes the full uncompressed
+restored database there. Keep `travel.db` under about 200 MiB at the default limit. For a larger
+database, raise `BACKUP_MEM_LIMIT` to at least 2.5 times the database size plus 100 MiB.
+Exceeding the limit fails the run (OOM kill or write error), and DCCD reports the failed backup;
+an unverified backup is never reported as successful.
 
 ### Live Linux Backup and Recovery Evidence
 
@@ -553,8 +589,10 @@ at `29c7e97a8686ef886e5dd2c73c2676b42e098ffd`; recorded wrapper SHA256
 `6b59bb8de430c5de31fb016ccd048a734522f60db7f421242c0d7f29d9d0d42b`.
 
 PR #954 tightens checksum verification to bind the record to the selected dump
-and hash that dump directly. It also adds a shared 90-second stage budget,
-inventory-based discovery, and failure cleanup of new unencrypted outputs.
+and hash that dump directly. It also adds a shared 70-second stage budget,
+inventory-based discovery, failure cleanup of new unencrypted outputs, pre-dump
+removal of leftover unencrypted outputs, pair-wise retention expiry, and deletion
+of decrypted verification scratch before the success message.
 These wrapper changes alter no backup artifact, path, engine, network, or
 privileges and grant no new exception.
 The commit/hash above remain the historical proof, not the revised wrapper's
@@ -576,11 +614,12 @@ This changed retention behavior does not renew, extend, or broaden the exception
 - Only shared `tz.env` plus explicit backup settings/GPG passphrase; no inherited
     app `.env`, `ENCRYPTION_KEY`, JWT or OIDC credentials in the environment.
     Persisted key files remain in the source mount; read-only is not confidentiality.
-- Preserve [all wrapper checks](#backup): one shared 90-second budget, each stage
-    bounded by the remaining time plus a 10-second KILL grace; one new pair by
+- Preserve [all wrapper checks](#backup): one shared 70-second budget, each stage
+    bounded by the remaining time plus a 10-second KILL grace; pre-dump removal of
+    leftover unencrypted outputs; one new pair by
     path inventory, no extra new files, checksum, decrypt/decompress, `quick_check`,
-    `users`/`trips`, failure cleanup of new unencrypted outputs, post-verification retention
-    prune, private scratch and cleanup.
+    `users`/`trips`, failure cleanup of new unencrypted outputs, scratch cleanup before
+    the success message, pair-wise post-verification retention prune, private scratch and cleanup.
     Keep `config.watch=config`, `config.sha256=${CONFIG_HASH:-}`, `dccd.backup-jobs=01`.
 
 **Dated evidence, not new execution:** reuse the [November 21 results](#november-21-candidate-514),
@@ -633,7 +672,7 @@ job outside an accepted exception. See [post-merge step 7](#post-merge-deploymen
 Every app/init/backup update, including digest-only changes, requires manual exact-artifact review.
 The scoped Renovate rule for `services/trek/compose.yaml` sets `automerge: false`, `groupName: null`.
 After approval, preserve coordinated recovery points and repeat OIDC/permissions/backup/restore
-checks under the [adoption policy](https://homelab.devsecninja.com/ARCHITECTURE/#adoption-gate-and-remediation-ownership).
+checks under the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
 
 - [v5.3.0](https://github.com/liketrek/TREK/releases/tag/v5.3.0): back up before
     updating. Browser writes need a trusted origin; `APP_URL` and `ALLOWED_ORIGINS`

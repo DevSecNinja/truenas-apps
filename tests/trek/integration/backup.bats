@@ -63,6 +63,28 @@ seed_retention_pairs() {
 	assert_backup_cleaned
 }
 
+@test "backup: expires a dump and its SHA1 sidecar only as a pair" {
+	local dump_only="${BACKUP_ROOT}/sqlite3_travel_20200103-000000.sqlite3.zst.gpg"
+	local sidecar_only="${BACKUP_ROOT}/sqlite3_travel_20200104-000000.sqlite3.zst.gpg"
+	local orphan="${BACKUP_ROOT}/sqlite3_travel_20200105-000000.sqlite3.zst.gpg.sha1"
+	cp "${FIXTURE_DIR}/dump.txt" "${dump_only}"
+	cp "${FIXTURE_DIR}/retained-sidecar.txt" "${dump_only}.sha1"
+	"${REAL_TOUCH}" -t 202001010000 "${dump_only}"
+	cp "${FIXTURE_DIR}/dump.txt" "${sidecar_only}"
+	cp "${FIXTURE_DIR}/retained-sidecar.txt" "${sidecar_only}.sha1"
+	"${REAL_TOUCH}" -t 202001010000 "${sidecar_only}.sha1"
+	cp "${FIXTURE_DIR}/retained-sidecar.txt" "${orphan}"
+	"${REAL_TOUCH}" -t 202001010000 "${orphan}"
+	run_backup
+	assert_success
+	assert_file_exists "${dump_only}"
+	assert_file_exists "${dump_only}.sha1"
+	assert_file_exists "${sidecar_only}"
+	assert_file_exists "${sidecar_only}.sha1"
+	assert_file_not_exists "${orphan}"
+	assert_backup_cleaned
+}
+
 @test "backup: a failed verification never prunes the last verified recovery point" {
 	seed_retention_pairs
 	export BACKUP_SCENARIO=checksum-failure
@@ -87,6 +109,7 @@ seed_retention_pairs() {
 }
 
 @test "backup: slow retention deletion is stopped by the shared deadline" {
+	trek_require_real_timeout
 	seed_retention_pairs
 	export BACKUP_SCENARIO=slow-prune
 	run_backup
@@ -119,14 +142,14 @@ seed_retention_pairs() {
 	local dump_limit discovery_limit
 	dump_limit="$(basename "${MOCK_LOG}"/deadline-dump/limit-*)"
 	discovery_limit="$(basename "${MOCK_LOG}"/deadline-discovery/limit-*)"
-	assert test "${dump_limit#limit-}" -le 90
+	assert test "${dump_limit#limit-}" -le 70
 	assert test "${discovery_limit#limit-}" -le $((${dump_limit#limit-} - 2))
 }
 
 @test "backup: rejects a run that exhausts its shared time budget" {
 	# Isolated copy with a 2-second budget; the 3-second dump always exhausts it.
 	local short="${TEST_ROOT}/backup-short-budget.sh"
-	sed 's/^budget_seconds=90$/budget_seconds=2/' "${TREK_BACKUP}" >"${short}"
+	sed 's/^budget_seconds=70$/budget_seconds=2/' "${TREK_BACKUP}" >"${short}"
 	run grep -c '^budget_seconds=2$' "${short}"
 	assert_output 1
 	export BACKUP_SCENARIO=slow-dump TREK_BACKUP="${short}"
@@ -212,6 +235,51 @@ seed_retention_pairs() {
 	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg"
 	assert_file_exists "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3.zst.gpg.sha1"
 	assert_not_called sha1sum
+}
+
+@test "backup: a later run removes plaintext that an earlier failed cleanup left behind" {
+	cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_earlier.sqlite3"
+	cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_earlier.sqlite3.zst"
+	run_backup
+	assert_success
+	assert_output --partial 'removed leftover unencrypted output sqlite3_travel_earlier.sqlite3'
+	assert_output --partial 'removed leftover unencrypted output sqlite3_travel_earlier.sqlite3.zst'
+	assert_line 'TREK encrypted backup verified: SHA1, GPG, ZSTD, SQLite integrity and schema.'
+	assert_no_backup_plaintext
+	assert_backup_cleaned
+}
+
+@test "backup: refuses to dump when leftover plaintext cannot be removed" {
+	export BACKUP_SCENARIO=cleanup-rm-failure
+	cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"
+	run_backup
+	assert_failure 1
+	assert_output --partial 'could not remove leftover unencrypted output sqlite3_travel_current.sqlite3'
+	refute_output --partial 'TREK encrypted backup verified:'
+	assert_called rm-output-failure
+	assert_not_called backup01-now
+	assert_dir_not_exists "${MOCK_LOG}/deadline-dump"
+	assert_backup_cleaned
+}
+
+@test "backup: refuses to dump beside an unexpected pre-existing file" {
+	cp "${FIXTURE_DIR}/dump.txt" "${BACKUP_ROOT}/partial.tmp"
+	run_backup
+	assert_failure 1
+	assert_output --partial 'unexpected file partial.tmp in the backup directory; inspect and remove it'
+	assert_not_called backup01-now
+	assert_file_exists "${BACKUP_ROOT}/partial.tmp"
+	assert_backup_cleaned
+}
+
+@test "backup: reports failure instead of success when verification scratch cannot be removed" {
+	export BACKUP_SCENARIO=scratch-rm-failure
+	run_backup
+	assert_failure 1
+	assert_output --partial 'ERROR: TREK backup: verification scratch cleanup failed'
+	refute_output --partial 'TREK encrypted backup verified:'
+	assert_called rm-scratch-failure
+	assert_dir_not_exists "${MOCK_LOG}/deadline-prune-scan"
 }
 
 @test "backup: propagates timeout status and cleans temporary files without starting verification" {
@@ -605,11 +673,11 @@ run_deadline_mock() {
 	local variant
 	for variant in signal grace duration foreground missing; do
 		case "${variant}" in
-		signal) header=(--signal=KILL --kill-after=10s 90s) ;;
-		grace) header=(--signal=TERM --kill-after=11s 90s) ;;
-		duration) header=(--signal=TERM --kill-after=10s 91s) ;;
-		foreground) header=(--foreground --signal=TERM --kill-after=10s 90s) ;;
-		missing) header=(--signal=TERM 90s) ;;
+		signal) header=(--signal=KILL --kill-after=10s 70s) ;;
+		grace) header=(--signal=TERM --kill-after=11s 70s) ;;
+		duration) header=(--signal=TERM --kill-after=10s 71s) ;;
+		foreground) header=(--foreground --signal=TERM --kill-after=10s 70s) ;;
+		missing) header=(--signal=TERM 70s) ;;
 		*) return 97 ;;
 		esac
 		run_deadline_mock "${header[@]}" backup01-now now
@@ -620,14 +688,14 @@ run_deadline_mock() {
 }
 
 @test "timeout_mock: rejects unknown commands extra arguments and unapproved SQLite queries" {
-	run_deadline_mock --signal=TERM --kill-after=10s 90s sh -c 'exit 0'
+	run_deadline_mock --signal=TERM --kill-after=10s 70s sh -c 'exit 0'
 	assert_failure 97
-	run_deadline_mock --signal=TERM --kill-after=10s 90s backup01-now now extra
+	run_deadline_mock --signal=TERM --kill-after=10s 70s backup01-now now extra
 	assert_failure 97
-	run_deadline_mock --signal=TERM --kill-after=10s 90s sqlite3 \
+	run_deadline_mock --signal=TERM --kill-after=10s 70s sqlite3 \
 		"${WORK_ROOT}/trek-backup.synthetic/restored.sqlite3" 'PRAGMA integrity_check;'
 	assert_failure 97
-	run_deadline_mock --signal=TERM --kill-after=10s 90s sqlite3 \
+	run_deadline_mock --signal=TERM --kill-after=10s 70s sqlite3 \
 		"${WORK_ROOT}/trek-backup.synthetic/restored.sqlite3" 'SELECT 2;'
 	assert_failure 97
 	assert_not_called backup01-now
@@ -641,13 +709,13 @@ run_deadline_mock() {
 	cp "${TREK_BACKUP}" "${prior}"
 	sed -i \
 		-e '/^run_stage() {$/,/^}$/d' \
-		-e 's/run_stage dump /timeout --signal=TERM --kill-after=10s 90s /' \
+		-e 's/run_stage dump /timeout --signal=TERM --kill-after=10s 70s /' \
 		-e 's/run_stage \(inventory\|discovery\|checksum\|decrypt\|decompress\|integrity\|schema\|prune-scan\|prune\) //' \
 		"${prior}"
 	run grep -c run_stage "${prior}"
 	assert_failure 1
 	assert_output 0
-	run grep -c 'timeout --signal=TERM --kill-after=10s 90s backup01-now now' "${prior}"
+	run grep -c 'timeout --signal=TERM --kill-after=10s 70s backup01-now now' "${prior}"
 	assert_success
 	assert_output 1
 
@@ -666,6 +734,7 @@ run_deadline_mock() {
 }
 
 @test "run_stage: real timeout sends TERM to the monitored parent and spawned cooperative child" {
+	trek_require_real_timeout
 	# Real GNU timeout, synthetic find and children only. No runtime/image test.
 	export BACKUP_SCENARIO=tree-cooperative
 	local started="${SECONDS}" elapsed
@@ -682,6 +751,7 @@ run_deadline_mock() {
 }
 
 @test "run_stage: real timeout escalates to KILL for a TERM-ignoring parent and spawned child" {
+	trek_require_real_timeout
 	export BACKUP_SCENARIO=tree-ignoring
 	local started="${SECONDS}" elapsed
 	run_backup

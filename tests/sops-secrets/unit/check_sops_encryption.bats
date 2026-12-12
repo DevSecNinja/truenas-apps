@@ -22,7 +22,7 @@ setup() {
 		'' \
 		'#' \
 		'sops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nbW9jaw==\n-----END AGE ENCRYPTED FILE-----\n' \
-		'sops_age__list_0__map_recipient=age1example' \
+		'sops_age__list_0__map_recipient=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq' \
 		'sops_lastmodified=2026-01-01T00:00:00Z' \
 		'sops_mac=ENC[AES256_GCM,data:bW9jaw==,iv:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,tag:AAAAAAAAAAAAAAAAAAAAAA==,type:str]' \
 		'sops_version=3.13.3' >"${MARKED}"
@@ -167,11 +167,49 @@ teardown() {
 	assert_output ""
 }
 
+@test "check_sops_encryption: accepts hyphenated KMS context names in direct and grouped metadata" {
+	local kms="${TEST_ROOT}/hyphen-kms.env" prefix
+	for prefix in sops_kms__list_0 sops_key_groups__list_0__map_kms__list_0; do
+		write_with_lines "${kms}" \
+			"${prefix}__map_arn=arn:aws:kms:us-west-2:107501996527:key/612d5f0p-p1l3-45e6-aca6-a5b005693a48" \
+			"${prefix}__map_created_at=2026-01-01T00:00:00Z" \
+			"${prefix}__map_context__map_project-name=synthetic" \
+			"${prefix}__map_context__map_git-repo=truenas-apps" \
+			"${prefix}__map_enc=c29tZS1jaXBoZXI="
+		run bash "${CHECK_SCRIPT}" "${kms}"
+		assert_success
+		assert_output ""
+	done
+}
+
+@test "check_sops_encryption: plaintext in fixed-format and free-form metadata fails silently" {
+	local leaked="${TEST_ROOT}/metadata.env" line
+	for line in \
+		'sops_unencrypted_suffix=API_TOKEN=synthetic-plaintext' \
+		'sops_encrypted_regex=syntheticplaintexttokenvalue123' \
+		'sops_age__list_0__map_recipient=API_TOKEN=synthetic-plaintext' \
+		'sops_age__list_0__map_recipient=age1synthetic-plaintext' \
+		'sops_kms__list_0__map_context__map_project=API_TOKEN=synthetic-plaintext' \
+		'sops_kms__list_0__map_context__map_project=syntheticplaintexttokenvalue123'; do
+		write_with_line "${leaked}" "${line}"
+		run bash "${CHECK_SCRIPT}" "${leaked}"
+		assert_failure 1
+		assert_output --regexp "^ERROR: ${leaked} line 1 \(${line%%=*}\) has invalid (SOPS )?metadata$"
+		refute_output --partial 'synthetic-plaintext'
+		refute_output --partial 'syntheticplaintexttoken'
+	done
+
+	write_with_line "${leaked}" 'sops_unencrypted_suffix=_unencrypted'
+	run bash "${CHECK_SCRIPT}" "${leaked}"
+	assert_success
+	assert_output ""
+}
+
 @test "check_sops_encryption: rejects plaintext in Age and PGP armor bodies and headers" {
 	local leaked="${TEST_ROOT}/bad-armor.env"
 	write_with_lines "${leaked}" \
 		'sops_age__list_1__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nAPI_TOKEN=synthetic-plaintext\n-----END AGE ENCRYPTED FILE-----\n' \
-		'sops_age__list_1__map_recipient=age1example'
+		'sops_age__list_1__map_recipient=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'
 	run bash "${CHECK_SCRIPT}" "${leaked}"
 	assert_failure 1
 	assert_output --partial 'has invalid provider ciphertext'

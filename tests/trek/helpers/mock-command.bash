@@ -12,11 +12,11 @@ bad_call() {
 # Shared by simulated timeout and its real-timeout mode. Validate before
 # injecting a failure or accelerating anything; never accept arbitrary commands.
 trek_validate_deadline() {
-  # The wrapper passes its remaining 90-second budget, never more.
+  # The wrapper passes its remaining 70-second budget, never more.
   [[ $# -ge 4 && "$1" == --signal=TERM && "$2" == --kill-after=10s &&
     "$3" =~ ^([1-9][0-9]?)s$ ]] || bad_call
   deadline_seconds="${BASH_REMATCH[1]}"
-  ((deadline_seconds <= 90)) || bad_call
+  ((deadline_seconds <= 70)) || bad_call
   shift 3
   case "$1" in
   backup01-now)
@@ -143,7 +143,14 @@ init:chown)
   ;;
 init:chmod)
   case "$*" in
-  '-R u=rwX,g=,o= /data/app /data/uploads' | '700 /data') exit 0 ;;
+  '-R u=rwX,g=,o= /data/app /data/uploads')
+    "${REAL_TOUCH}" "${MOCK_LOG}/chmod-recursive"
+    exit 0
+    ;;
+  '700 /data')
+    "${REAL_TOUCH}" "${MOCK_LOG}/chmod-data-root"
+    exit 0
+    ;;
   *) bad_call ;;
   esac
   ;;
@@ -244,6 +251,10 @@ find)
   exec "${REAL_FIND}" "${BACKUP_ROOT}" "$@"
   ;;
 rm)
+  if [[ "${BACKUP_SCENARIO}" == scratch-rm-failure && "$*" == *"/restored.sqlite3"* ]]; then
+    "${REAL_TOUCH}" "${MOCK_LOG}/rm-scratch-failure"
+    exit 43
+  fi
   if [[ "${BACKUP_SCENARIO}" == cleanup-rm-failure &&
     "$*" == *"${BACKUP_ROOT}/sqlite3_travel_current.sqlite3"* ]]; then
     "${REAL_TOUCH}" "${MOCK_LOG}/rm-output-failure"

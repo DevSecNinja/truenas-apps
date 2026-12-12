@@ -8,9 +8,22 @@ setup_file() {
 	trek_setup_file || return 1
 	yq --version || return 1
 	command -v node || return 1
-	TREK_COMPOSE_CLI="$(command -v docker-cli-plugin-docker-compose)" || return 1
-	"${TREK_COMPOSE_CLI}" version || return 1
-	export TREK_COMPOSE_CLI
+	# Same provider fallback as tests/pocket-id/pilot-config.bats; config only, no daemon.
+	TREK_COMPOSE_SUBCOMMAND=""
+	if TREK_COMPOSE_CLI="$(command -v docker-cli-plugin-docker-compose)" &&
+		"${TREK_COMPOSE_CLI}" version >/dev/null 2>&1; then
+		:
+	elif TREK_COMPOSE_CLI="$(command -v docker-compose)" &&
+		"${TREK_COMPOSE_CLI}" version >/dev/null 2>&1; then
+		:
+	elif TREK_COMPOSE_CLI="$(command -v docker)" &&
+		"${TREK_COMPOSE_CLI}" compose version >/dev/null 2>&1; then
+		TREK_COMPOSE_SUBCOMMAND=compose
+	else
+		printf 'Required working Compose provider missing: docker-cli-plugin-docker-compose, docker-compose or docker compose\n' >&2
+		return 1
+	fi
+	export TREK_COMPOSE_CLI TREK_COMPOSE_SUBCOMMAND
 	TREK_INIT_COMMAND="$(yq -r '.services."trek-init".command[2]' \
 		"${TREK_REPO_ROOT}/services/trek/compose.yaml")" || return 1
 	TREK_IDENTITY_COMMAND="$(yq -r '.services."trek-db-backup".environment.CONTAINER_INIT_PRE_COMMAND' \
@@ -26,6 +39,39 @@ setup() {
 
 teardown() {
 	trek_teardown
+}
+
+# Copy only tracked compose/timezone files, write a synthetic .env, and render
+# it for real from that isolated copy. Extra NAME=value arguments emulate
+# variables exported in the operator's shell.
+render_trek_compose() {
+	local app_directory="${TEST_ROOT}/services/trek"
+	local shared_directory="${TEST_ROOT}/services/shared/env"
+	mkdir -p "${app_directory}" "${shared_directory}"
+	cp -- "${TREK_COMPOSE}" "${app_directory}/compose.yaml"
+	cp -- "${TREK_REPO_ROOT}/services/shared/env/tz.env" "${shared_directory}/tz.env"
+	touch "${app_directory}/.env"
+	# Existing yq dotenv writer: all fixture values are synthetic and distinct.
+	yq -i -p=yaml -o=props '{
+		"DOMAINNAME": "synthetic-trek.invalid",
+		"ENCRYPTION_KEY": "0000000000000000000000000000000000000000000000000000000000000000",
+		"OIDC_CLIENT_ID": "synthetic-trek-client-id",
+		"OIDC_CLIENT_SECRET": "synthetic-trek-client-secret",
+		"JWT_SECRET": "synthetic-trek-jwt-secret",
+		"DB_ENC_PASSPHRASE": "synthetic-trek-gpg-passphrase"
+	}' "${app_directory}/.env" || return 1
+	TREK_FIXTURE="$(yq -p=props -o=json '.' "${app_directory}/.env")" || return 1
+	TREK_TIMEZONE="$(yq -p=props -o=yaml -r '.TZ' "${shared_directory}/tz.env")" || return 1
+	# No inherited credentials, COMPOSE_* selection, production directory or daemon.
+	cd "${app_directory}" || return 1
+	run env -i PATH="${ORIGINAL_PATH}" HOME="${TEST_ROOT}" TMPDIR="${WORK_ROOT}" \
+		LC_ALL=C COMPOSE_DISABLE_ENV_FILE=true "$@" "${TREK_COMPOSE_CLI}" \
+		${TREK_COMPOSE_SUBCOMMAND:+"${TREK_COMPOSE_SUBCOMMAND}"} \
+		--ansi never --progress quiet \
+		--project-directory "${app_directory}" \
+		--project-name "trek-boundary-${BATS_TEST_NUMBER}-$$" \
+		--env-file "${app_directory}/.env" \
+		-f "${app_directory}/compose.yaml" config --format json
 }
 
 @test "compose: all three services deploy by default without a profile gate" {
@@ -209,53 +255,20 @@ teardown() {
 }
 
 @test "compose: rendered backup receives only its explicit encryption secret, not the app env file" {
-	local app_directory="${TEST_ROOT}/services/trek"
-	local shared_directory="${TEST_ROOT}/services/shared/env"
-	mkdir -p "${app_directory}" "${shared_directory}"
-	# Copy only these tracked files, never a checkout .env or secret.sops.env.
-	cp -- "${TREK_COMPOSE}" "${app_directory}/compose.yaml"
-	cp -- "${TREK_REPO_ROOT}/services/shared/env/tz.env" "${shared_directory}/tz.env"
-	assert_file_exists "${app_directory}/compose.yaml"
-	assert_file_exists "${shared_directory}/tz.env"
-	touch "${app_directory}/.env"
-	# Existing yq dotenv writer: all fixture values are synthetic and distinct.
-	run yq -i -p=yaml -o=props '{
-		"DOMAINNAME": "synthetic-trek.invalid",
-		"ENCRYPTION_KEY": "0000000000000000000000000000000000000000000000000000000000000000",
-		"OIDC_CLIENT_ID": "synthetic-trek-client-id",
-		"OIDC_CLIENT_SECRET": "synthetic-trek-client-secret",
-		"JWT_SECRET": "synthetic-trek-jwt-secret",
-		"DB_ENC_PASSPHRASE": "synthetic-trek-gpg-passphrase"
-	}' "${app_directory}/.env"
-	assert_success
-	assert_file_exists "${app_directory}/.env"
-	run yq -p=props -o=json '.' "${app_directory}/.env"
-	assert_success
-	local fixture="${output}"
-	run yq -p=props -o=yaml -r '.TZ' "${shared_directory}/tz.env"
-	assert_success
-	local timezone="${output}"
-
-	# Resolve env_file for real, from the isolated copy only. No inherited
-	# credentials, COMPOSE_* selection, production working directory or daemon.
-	cd "${app_directory}" || return 1
-	run env -i PATH="${ORIGINAL_PATH}" HOME="${TEST_ROOT}" TMPDIR="${WORK_ROOT}" \
-		LC_ALL=C COMPOSE_DISABLE_ENV_FILE=true "${TREK_COMPOSE_CLI}" \
-		--ansi never --progress quiet \
-		--project-directory "${app_directory}" \
-		--project-name "trek-boundary-${BATS_TEST_NUMBER}-$$" \
-		--env-file "${app_directory}/.env" \
-		-f "${app_directory}/compose.yaml" config --format json
+	render_trek_compose
 	assert_success
 	local document="${output}"
 	run node -e '
 		const assert = require("node:assert/strict");
 		const fixture = JSON.parse(process.argv[1]);
 		const { services } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-		// Positive control: init really loaded .env, including unrelated JWT.
-		for (const [key, value] of Object.entries(fixture)) {
-			assert.equal(services["trek-init"].environment[key], value, `init must load ${key}`);
+		// Init checks the same interpolated values the app and backup receive,
+		// and nothing else from .env (no unrelated JWT key).
+		const init = services["trek-init"].environment;
+		for (const key of ["DOMAINNAME", "ENCRYPTION_KEY", "DB_ENC_PASSPHRASE", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"]) {
+			assert.equal(init[key], fixture[key], `init must check ${key}`);
 		}
+		assert.equal(Object.hasOwn(init, "JWT_SECRET"), false, "init must not load the whole .env");
 		const app = services.trek.environment;
 		assert.equal(app.ENCRYPTION_KEY, fixture.ENCRYPTION_KEY);
 		assert.equal(app.OIDC_CLIENT_SECRET, fixture.OIDC_CLIENT_SECRET);
@@ -271,11 +284,27 @@ teardown() {
 			assert.equal(remainder.includes(value), false, `backup must not leak ${key} under another name`);
 		}
 		console.log("true");
-	' "${fixture}" "${timezone}" <<<"${document}"
+	' "${TREK_FIXTURE}" "${TREK_TIMEZONE}" <<<"${document}"
 	assert_success
 	assert_output true
-	assert_dir_not_exists "${app_directory}/data"
-	assert_dir_not_exists "${app_directory}/backups"
+	assert_dir_not_exists "${TEST_ROOT}/services/trek/data"
+	assert_dir_not_exists "${TEST_ROOT}/services/trek/backups"
+}
+
+@test "compose: a shell-exported placeholder reaches init exactly as it reaches the app" {
+	render_trek_compose OIDC_CLIENT_SECRET=CHANGE_ME
+	assert_success
+	run node -e '
+		const { services } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+		console.log(services["trek-init"].environment.OIDC_CLIENT_SECRET,
+			services.trek.environment.OIDC_CLIENT_SECRET);
+	' <<<"${output}"
+	assert_success
+	assert_output 'CHANGE_ME CHANGE_ME'
+	run_trek_init OIDC_CLIENT_SECRET CHANGE_ME
+	assert_failure 1
+	assert_output 'ERROR: TREK requires a populated OIDC_CLIENT_SECRET'
+	assert_init_untouched
 }
 
 @test "compose_renovate: every Trek image update including digests requires ungrouped manual review" {
@@ -313,7 +342,23 @@ teardown() {
 	assert_output ""
 	assert_called mkdir
 	assert_called chown
-	assert_called chmod
+	assert_called chmod-recursive
+	assert_called chmod-data-root
+}
+
+@test "trek_init: malformed ENCRYPTION_KEY values fail before touching runtime paths" {
+	local zeros63 value
+	zeros63="$(printf '0%.0s' {1..63})"
+	run_trek_init ENCRYPTION_KEY "g${zeros63}"
+	assert_failure 1
+	assert_output 'ERROR: TREK ENCRYPTION_KEY must be hexadecimal'
+	assert_init_untouched
+	for value in "${zeros63}" "${zeros63}00"; do
+		run_trek_init ENCRYPTION_KEY "${value}"
+		assert_failure 1
+		assert_output 'ERROR: TREK ENCRYPTION_KEY must contain exactly 32 bytes'
+		assert_init_untouched
+	done
 }
 
 @test "trek_init: missing OIDC client ID fails before touching runtime paths" {

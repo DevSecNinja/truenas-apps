@@ -3,9 +3,15 @@ services:
   trek-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: trek-init
+    # Validate exactly the interpolated values Compose passes to the app and
+    # backup (a shell export overrides .env), not a separate env_file read.
+    environment:
+      DOMAINNAME: ${DOMAINNAME:-}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      DB_ENC_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
     env_file:
-      - path: .env
-        required: false
       - path: ../shared/env/tz.env
     restart: "no"
     network_mode: none
