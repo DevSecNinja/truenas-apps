@@ -23,5 +23,6 @@ servers:
       - adguard
       - alloy
       # - cloudflared  # Temporarily disabled — no services to tunnel after hadiscover retirement
+      - host-status
       - traefik
       - traefik-forward-auth

@@ -159,6 +159,34 @@ endpoints:
       - "[CERTIFICATE_EXPIRATION] > 48h"
       - "[RESPONSE_TIME] < 1000"
 
+  - name: svlazext status - HTTP
+    <<: *defaults
+    url: "https://status-ext.${DOMAINNAME}/cgi-bin/status"
+    group: External
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].status == ok"
+      - "[BODY].age_seconds < 300"
+      - "[BODY].containers_unhealthy == 0"
+      - "[CERTIFICATE_EXPIRATION] > 48h"
+      - "[RESPONSE_TIME] < 2000"
+
+  # Host update state from the same endpoint. Alerts by email only, with a high
+  # failure threshold so a normal unattended-upgrades window does not notify.
+  - name: svlazext updates - HTTP
+    <<: *defaults
+    url: "https://status-ext.${DOMAINNAME}/cgi-bin/status"
+    group: External
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].reboot_required == false"
+      - "[BODY].pending_security_upgrades == 0"
+    alerts:
+      - type: email
+        description: "svlazext has pending security updates or needs a reboot"
+        failure-threshold: 1440
+        send-on-resolved: true
+
   - name: Bing - HTTP
     <<: *defaults
     url: "https://bing.com/"
