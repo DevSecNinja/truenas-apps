@@ -30,7 +30,7 @@ jobs:
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.10.13"
+      mise-version: "2026.11.14"
       # A failing linter fails the run, not only gitleaks.
       lint-fail-on-error: true
       # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
@@ -73,7 +73,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@d67c8a3a02d5afa3a14ac6323b2a34205ea96bfc # main
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,7 +94,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@d67c8a3a02d5afa3a14ac6323b2a34205ea96bfc # main
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,7 +106,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.11.14
 
       - name: Run dotenv-linter
         # renovate: datasource=github-releases depName=dotenv-linter/dotenv-linter
@@ -120,7 +120,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@d67c8a3a02d5afa3a14ac6323b2a34205ea96bfc # main
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,7 +132,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.11.14
 
       - name: Validate servers.yaml schema
         run: mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml
