@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   assign:
-    uses: DevSecNinja/.github/.github/workflows/assign-issue-to-codeowners.yml@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+    uses: DevSecNinja/.github/.github/workflows/assign-issue-to-codeowners.yml@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
     with:
       issue-number: ${{ inputs.issue-number || 0 }}
     permissions:
