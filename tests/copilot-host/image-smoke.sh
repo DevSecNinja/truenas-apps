@@ -57,6 +57,16 @@ else
     fail "--environment-host was not rejected as renamed"
 fi
 
+# Runs before any marker exists in the fresh home volume.
+# shellcheck disable=SC2016 # Expanded inside the container.
+guard_output="$(run_image --entrypoint /bin/sh "${image}" -c \
+    'rm -f "${HOME}/.copilot-host-bootstrapped"; sh /opt/copilot-host/host.sh serve; echo "rc=$?"' 2>&1 || true)"
+if grep -q 'Not bootstrapped' <<<"${guard_output}" && grep -q '^rc=78$' <<<"${guard_output}"; then
+    pass "serve without bootstrap exits 78 before starting the CLI"
+else
+    fail "missing-bootstrap guard: ${guard_output}"
+fi
+
 # shellcheck disable=SC2016 # Expanded inside the container.
 host_output="$(run_image --entrypoint /bin/sh "${image}" -c \
     'echo x > "${HOME}/.copilot-host-bootstrapped"; sh /opt/copilot-host/host.sh serve; echo "rc=$?"' 2>&1 || true)"
@@ -64,12 +74,6 @@ if grep -q 'Not authenticated' <<<"${host_output}" && grep -q '^rc=1$' <<<"${hos
     pass "host flags parse; unauthenticated start fails fast"
 else
     fail "host start did not fail on authentication: ${host_output}"
-fi
-
-if run_image --entrypoint /bin/sh "${image}" /opt/copilot-host/host.sh serve >/dev/null 2>&1; then
-    fail "serve without bootstrap succeeded"
-else
-    pass "serve without bootstrap exits non-zero"
 fi
 
 # shellcheck disable=SC2016 # Expanded inside the container.
