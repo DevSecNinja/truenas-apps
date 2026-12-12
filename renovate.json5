@@ -178,6 +178,18 @@
       groupName: null,
     },
     {
+      // The host runs agent sessions with a persisted GitHub login. Every
+      // update needs an exact-artifact scan and a host-flag recheck before
+      // merge. Stable tags only: Docker versioning treats the -N prerelease
+      // suffix as a different compatibility, so 1.0.126-0 is never proposed.
+      description: "Require exact-artifact review for every Copilot CLI host image update",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["ghcr.io/github/copilot-cli"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
       // The ledger records when each tag was first seen, so the shared 14-day
       // minimumReleaseAge soaks these images natively and proposes the newest
       // version that is at least 14 days old, pinned to the ledger's digest.

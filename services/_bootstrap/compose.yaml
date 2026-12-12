@@ -8,7 +8,8 @@
 # Currently bootstraps:
 #   - archive-pool/content: media + downloads directory tree
 #     (single dataset; no child datasets — required for hardlinks/atomic moves)
-#   - arr-egress: shared macvlan network for arr stack internet egress
+#   - arr-egress: shared VLAN 70 macvlan for isolated internet egress
+#     (historical name; consumed by arr-egress-init and copilot-host)
 #   - arr-stack-backend: internal bridge network for arr app inter-communication
 #   - dawarich-backend: internal network shared by Dawarich and Alloy
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant

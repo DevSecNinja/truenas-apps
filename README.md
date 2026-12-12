@@ -39,6 +39,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/)                         | Self-hosted password manager (SQLite-backed, single container)                                                      |
 | [changedetection.io](https://changedetection.io/)                                             | Website change monitoring with browser fetching and notifications                                                   |
 | [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network                                                      |
+| [Copilot environment host](services/copilot-host/README.md)                                   | Private custom environment host for new Copilot sessions; **activation gated**                                      |
 | [Dawarich](https://dawarich.app/)                                                             | Self-hosted location history and GPS tracking                                                                       |
 | [Dozzle](https://dozzle.dev/)                                                                 | Real-time container log viewer                                                                                      |
 | [Draw.io](https://www.drawio.com/)                                                            | Flowchart and diagram maker                                                                                         |
@@ -143,6 +144,7 @@ vm-pool/apps/services/adguard
 vm-pool/apps/services/alloy
 vm-pool/apps/services/bitwarden
 vm-pool/apps/services/changedetection
+vm-pool/apps/services/copilot-host
 vm-pool/apps/services/dawarich
 vm-pool/apps/services/dozzle
 vm-pool/apps/services/drawio

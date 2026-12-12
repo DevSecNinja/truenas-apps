@@ -273,6 +273,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard              | `adguard-unbound-init`      | `./data/unbound` (generated template output)                                                                                                                                                                                                                                       |
 | alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                             |
 | changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                    |
+| copilot-host         | `copilot-host-init`         | `docker.io/library/busybox:1.38.0`; validates `EGRESS_IP`/`EGRESS_MAC`, then non-recursively sets `./data/home` and `./data/workspace` → UID/GID `3135:3135`, mode `0700`; never `./config`; activation-blocked candidate                                                          |
 | dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                  |
 | dozzle               | `dozzle-init`               | `./data`                                                                                                                                                                                                                                                                           |
 | frigate              | `frigate-init`              | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                           |
@@ -300,6 +301,12 @@ network and retains only `CHOWN`, `FOWNER`, and `DAC_OVERRIDE` for ownership,
 permission tightening, and traversal of private paths on repeat deployments.
 It only changes `./data`, never `./config`. The app uses a direct `user:`
 identity rather than PUID/PGID environment variables.
+
+`copilot-host-init` runs without a network and retains only `CHOWN` and
+`FOWNER`. It fails closed unless `EGRESS_IP` is a dotted IPv4 address and
+`EGRESS_MAC` a lowercase MAC, so Docker never assigns a dynamic VLAN 70
+address. Only then does it set the two `./data` roots; it never changes
+`./config`. The host uses a direct `user:` identity.
 
 `dawarich-init` uses `docker.io/library/busybox:1.38.0`. Its container mount
 targets are `/public`, `/storage`, `/watched`, `/app-tmp`, `/sidekiq-tmp`, and
@@ -548,7 +555,9 @@ with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_SUBNET}`, `${EGRESS_GATEWAY}`, and the required DNS/internet
 connectivity. Despite its name, this init container also creates networks
 needed by active Dawarich, IoT, and OpenClaw services; it is not part of the
-retirement.
+retirement. Besides `arr-egress-init`, the only `arr-egress` consumer is now
+the activation-blocked [Copilot host](#copilot-host-network-and-access-model),
+which keeps the historical network name.
 
 **Plex remains active** with its existing frontend network, authentication
 policy, monitoring, and read-only media mount. `_bootstrap`'s `content-init` still prepares the
@@ -843,6 +852,46 @@ apply to this stack; arbitrary per-watch proxy overrides are not covered.
 
 Operational setup and file-state backup limitations are documented in the
 [changedetection.io service guide](services/changedetection.md).
+
+### Copilot Host Network and Access Model
+
+**Activation-blocked candidate.** The pinned Copilot CLI image has known
+fixable HIGH findings; see the
+[image adoption review](services/copilot-host.md#image-adoption-review-2026-12-12).
+
+`copilot-host` joins **only** the `_bootstrap`-owned `arr-egress` macvlan on
+VLAN 70 (the VPN VLAN), with a static `${EGRESS_IP}` and `${EGRESS_MAC}`. Its
+default route is the VLAN 70 egress gateway. It has no bridge network,
+published port, Traefik route, Docker socket or host share. The host
+registers with GitHub through `host.start`; no inbound route is configured.
+
+```mermaid
+flowchart LR
+    Host[copilot-host] -->|arr-egress macvlan| GW[VLAN 70 egress gateway]
+    GW --> FW{VLAN 70 firewall}
+    FW -->|"allow DNS, HTTPS"| GitHub[GitHub and internet]
+    FW -.->|"must deny"| LAN[LAN and management]
+```
+
+| Boundary                        | Control                                                                                  |
+| ------------------------------- | ---------------------------------------------------------------------------------------- |
+| svlnas via the VLAN 70 parent   | macvlan bridge mode drops child to parent traffic; no host-side shim exists in this repo |
+| Other containers and Traefik    | No shared network                                                                        |
+| LAN, management and other VLANs | VLAN 70 router/firewall only; not verifiable from the repository                         |
+| DNS                             | Docker's embedded resolver forwards to svlnas's upstream resolvers; firewall-dependent   |
+
+<!-- dprint-ignore -->
+!!! warning "Router firewall rules are a prerequisite"
+    Traffic to the svlnas LAN IP, TrueNAS UI, SSH, SMB/NFS and other VLANs
+    leaves through the VLAN 70 gateway and is blocked only by inter-VLAN
+    firewall rules. Allow DNS and HTTPS out and deny RFC1918, LAN and
+    management destinations before activation. `arr-egress-init` proves the
+    public egress IP differs from home, not that LAN is blocked.
+
+The network keeps its historical `arr-` name; renaming it would touch
+`_bootstrap`, its SOPS configuration and the retirement references, so it is
+a separate change. Address rules, bootstrap and verification are in the
+[Copilot host service guide](services/copilot-host.md#network-placement-and-isolation).
 
 ### Immich Network and Egress Model
 
@@ -1590,9 +1639,9 @@ Secrets are encrypted with [SOPS](https://github.com/getsops/sops) + [Age](https
 
 Reusable env files live in `services/shared/env/` and are referenced via relative paths in `env_file` blocks. They are committed to Git because they contain no secrets.
 
-| File     | Purpose                    | When to include                                                                                                                                      |
-| -------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tz.env` | Sets `TZ=Europe/Amsterdam` | Every container, including changedetection app, init, Chrome, and browser proxy; all eight Open Archiver containers; Pocket ID app, init, and backup |
+| File     | Purpose                    | When to include                                                                                                                                                                 |
+| -------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tz.env` | Sets `TZ=Europe/Amsterdam` | Every container, including changedetection app, init, Chrome, and browser proxy; Copilot host app and init; all eight Open Archiver containers; Pocket ID app, init, and backup |
 
 UID and GID values are **not** stored in shared env files or in `secret.sops.env`. They are hardcoded directly in each service's `compose.yaml` (in the `user:` directive and init container commands) so they are visible, auditable, and not treated as secrets. See [Infrastructure § UID/GID Allocation](INFRASTRUCTURE.md#uidgid-allocation) for the full allocation table.
 

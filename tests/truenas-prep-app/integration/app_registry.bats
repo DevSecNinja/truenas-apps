@@ -15,13 +15,14 @@ teardown() {
   prep_common_teardown
 }
 
-@test "load_app_config: loads exactly the 19 approved simple-model accounts" {
+@test "load_app_config: loads exactly the 20 approved simple-model accounts" {
   local row app account_id admin_group_member
   local -a cases=(
     "adguard|3101|false"
     "alloy|3125|false"
     "bitwarden|3126|false"
     "changedetection|3131|false"
+    "copilot-host|3135|false"
     "dawarich|3128|true"
     "dozzle|3109|false"
     "drawio|3119|false"

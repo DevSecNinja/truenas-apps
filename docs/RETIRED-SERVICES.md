@@ -101,6 +101,8 @@ steps on TrueNAS, not actions already performed by this documentation change.
     and creates networks needed by active Dawarich, IoT, and OpenClaw services;
     `content-init` still prepares the shared media tree. See the
     [retained bootstrap requirements](ARCHITECTURE.md#retired-arr-stack).
+    The activation-blocked [Copilot host](services/copilot-host.md) candidate
+    now attaches to `arr-egress` with its own static VLAN 70 address.
 
 ### Automatic Cleanup Alternative
 
