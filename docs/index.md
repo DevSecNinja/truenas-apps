@@ -57,6 +57,7 @@ The setup follows
 | [Open Archiver](https://hub.docker.com/r/logiclabshq/open-archiver)                           | Encrypted email archive with search/OCR — **blocked candidate; adoption approval and reviewed activation required** |
 | [OpenClaw](https://github.com/openclaw/openclaw)                                              | Self-hosted personal AI assistant and gateway                                                                       |
 | [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                |
+| [Paperless-ngx](https://docs.paperless-ngx.com/)                                              | Document archive with Dutch OCR, Office and e-mail parsing, and Pocket ID sign-in                                   |
 | [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                              |
 | [Pocket ID](services/pocket-id.md)                                                            | Passkey OIDC provider alongside Entra — **controlled post-merge pilot; not deployed as of 2026-11-22**              |
 | [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                          |
@@ -180,6 +181,7 @@ vm-pool/apps/services/mosquitto
 vm-pool/apps/services/open-archiver
 vm-pool/apps/services/openclaw
 vm-pool/apps/services/outline
+vm-pool/apps/services/paperless
 vm-pool/apps/services/plex
 vm-pool/apps/services/pocket-id
 vm-pool/apps/services/sqlite-web

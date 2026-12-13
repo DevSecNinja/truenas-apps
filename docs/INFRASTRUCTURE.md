@@ -304,6 +304,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes |
 | 3127    | `svc-app-openclaw`        | openclaw, openclaw-init                                                                                                       | No                                                      |
 | 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                      |
+| 3138    | `svc-app-paperless`       | paperless, paperless-db-backup process; paperless-init ownership target                                                       | No                                                      |
 | 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                     |
 | 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                        |
 | 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                           |
@@ -394,6 +395,26 @@ account. Backup's pre-init creates and checks image-local `trekbackup` using
 the same identity, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
 Keep administrative recovery elevated, not enabled by broader group
 access.
+
+#### Paperless-ngx Identity
+
+Registry key `paperless` declares the account below (`account_id: 3138`,
+`admin_group_member: false`). `truenas-prep-app.sh paperless` provisions it
+during the [rollout](services/paperless.md#rollout-after-merge).
+
+| Username            | UID  | Primary group       | Primary GID | Shared memberships                                                 | Services using the identity                                                          |
+| ------------------- | ---- | ------------------- | ----------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `svc-app-paperless` | 3138 | `svc-app-paperless` | 3138        | None on the host; containers run with GID 3203 `private-documents` | `paperless`, `paperless-db-backup` backup process, `paperless-init` ownership target |
+
+The preparation helper always creates the matching `svc-app-paperless` group
+as the primary group. The app container gets GID 3203 (`private-documents`)
+from its Compose `user: "3138:3203"`, the same private-storage model as
+Immich, so the `private-documents` group is a manual owner step; see
+[Private Storage: Access Model](#private-storage-access-model). Init and the
+backup supervisor start as root. Backup's pre-init creates and checks the
+image-local `paperlessbackup` user with UID and primary GID 3138, selected by
+`DBBACKUP_USER`/`DBBACKUP_GROUP`. PostgreSQL uses image identity `70:70` and
+Tika uses `35002:35002`; neither needs a TrueNAS account.
 
 #### Pocket ID Candidate Identity Reservation
 
@@ -518,11 +539,11 @@ These groups have no matching user account. They grant cross-service access to s
 changedetection.io, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
-| GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
-| ---- | ------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------ |
-| 3200 | `media`             | Read/write access to media datasets; retain retired memberships separately | MeTube (UID 3107), Plex (UID 911), TubeSync (UID 3118) |
-| 3202 | `private-photos`    | Access to private photos (Immich upload dir)                               | Immich (UID 3106)                                      |
-| 3203 | `private-documents` | Access to private documents (reserved)                                     | —                                                      |
+| GID  | Group               | Purpose                                                                    | Active services using as primary group                       |
+| ---- | ------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| 3200 | `media`             | Read/write access to media datasets; retain retired memberships separately | MeTube (UID 3107), Plex (UID 911), TubeSync (UID 3118)       |
+| 3202 | `private-photos`    | Access to private photos (Immich upload dir)                               | Immich (UID 3106)                                            |
+| 3203 | `private-documents` | Access to private documents (Paperless-ngx documents and consume inbox)    | Paperless-ngx (UID 3138, container GID), scanner SMB account |
 
 ### Plex Exception
 
@@ -1300,6 +1321,25 @@ Verify child snapshots, replication, off-site inclusion and recovery before
 claiming storage-layer coverage; neither provisioning nor production recovery
 is established as of 2026-11-22.
 
+### Paperless-ngx Storage
+
+Registry key `paperless` declares `vm-pool/apps/services/paperless`;
+`truenas-prep-app.sh paperless` creates it during the
+[rollout](services/paperless.md#rollout-after-merge). Document files live on
+the archive pool, outside the app dataset.
+
+| Path                                                    | Role                                                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `./backups/db-backup`                                   | GPG/ZSTD PostgreSQL dumps and SHA1 sidecars; deployment-triggered, 48-hour retention |
+| `./data/app`                                            | Search index and classifier; regeneratable                                           |
+| `./data/postgres`                                       | PostgreSQL data directory, `70:70`                                                   |
+| `/mnt/archive-pool/private/documents/paperless`         | Originals, archive PDFs, thumbnails; `3138:3203`, mode `2750`                        |
+| `/mnt/archive-pool/private/documents/paperless-consume` | Consume inbox and scanner SMB share; `3138:3203`, mode `2770`                        |
+
+`paperless-init` sets ownership and modes on these directory roots only, not
+recursively, and never touches `./config`. Recover the database and documents
+together with [Restore Paperless-ngx](BACKUP.md#restore-paperless-ngx).
+
 ## Media Access
 
 > **Troubleshooting:** If a container cannot read or write media files, see [TROUBLESHOOTING.md § Permissions](TROUBLESHOOTING.md#permissions).
@@ -1456,10 +1496,10 @@ Access isolation is enforced at two layers:
 
 Each private data category has its own group. Services only receive the group for their specific category:
 
-| GID  | Group               | Subdirectory                              | Service           |
-| ---- | ------------------- | ----------------------------------------- | ----------------- |
-| 3202 | `private-photos`    | `/mnt/archive-pool/private/photos/immich` | Immich (UID 3106) |
-| 3203 | `private-documents` | `/mnt/archive-pool/private/documents/...` | Reserved          |
+| GID  | Group               | Subdirectory                                                                                             | Service                  |
+| ---- | ------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------ |
+| 3202 | `private-photos`    | `/mnt/archive-pool/private/photos/immich`                                                                | Immich (UID 3106)        |
+| 3203 | `private-documents` | `/mnt/archive-pool/private/documents/paperless`, `/mnt/archive-pool/private/documents/paperless-consume` | Paperless-ngx (UID 3138) |
 
 `truenas_admin` is added as an auxiliary group member of each group, granting admin access to each category's subdirectory after the init container sets ownership.
 
@@ -1469,6 +1509,8 @@ On the TrueNAS host, create or confirm:
 
 - A `private-photos` group (GID 3202), with `truenas_admin` as an auxiliary member
 - A `svc-app-immich` user (UID 3106) with primary group `private-photos` (GID 3202)
+- A `private-documents` group (GID 3203), with `truenas_admin` as an auxiliary member. `svc-app-paperless` (UID 3138) keeps its registry primary group; the container sets GID 3203 through `user:`
+- The directories `/mnt/archive-pool/private/documents/paperless` and `/mnt/archive-pool/private/documents/paperless-consume`; `paperless-init` sets their owner and modes
 
 On the parent private dataset (`/mnt/archive-pool/private`), using the TrueNAS **Unix Permissions Editor**:
 
@@ -1482,6 +1524,18 @@ On the parent private dataset (`/mnt/archive-pool/private`), using the TrueNAS *
 
 No NFSv4 ACLs are needed on the parent dataset. Subdirectory permissions are managed entirely by init containers.
 
+The optional Paperless-ngx scanner SMB share is the one exception. Samba needs
+execute (traverse) permission on every parent of a share path, so the scanner
+account (member of `private-documents` only) needs
+`/mnt/archive-pool/private/documents` set to `truenas_admin:private-documents`
+mode `0710` and one traverse-only ACL entry for `private-documents` on the
+dataset root (execute only, no read, no inheritance); the root keeps mode
+`770`. First verify that no sibling such as `/mnt/archive-pool/private/photos`
+grants anything to "other" (`stat -c '%a %U:%G %n'`), because traverse access
+lets members reach any path they can name. Without this change, Paperless-ngx
+accepts web uploads only. See the
+[scanner share steps](services/paperless.md#scanner-share-owner-host-steps).
+
 The init container chowns the service-specific subdirectory to the service UID:GID on every deploy. This is the single recovery point that restores access after any host-level permission reset.
 
 ### Container Configuration
@@ -1494,7 +1548,7 @@ user: "3106:3202" # svc-app-immich:private-photos
 
 ### Adding a New Private-Data Service
 
-1. Allocate the next GID from the `private-documents` row (3203+) in the Shared Purpose Groups table
+1. Allocate the next free GID after `private-documents` (3204+) and add it to the Shared Purpose Groups table
 2. Create the group on TrueNAS with that GID, add `truenas_admin` as auxiliary member
 3. Create the service account user with its UID and the new group as primary
 4. Add an init container that chowns the service's specific subdirectory under `/mnt/archive-pool/private/`

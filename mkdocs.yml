@@ -95,6 +95,7 @@ nav:
       - Open Archiver: services/open-archiver.md
       - OpenClaw: services/openclaw.md
       - Outline: services/outline.md
+      - Paperless-ngx: services/paperless.md
       - Plex: services/plex.md
       - Pocket ID: services/pocket-id.md
       - SQLite Web: services/sqlite-web.md

@@ -75,6 +75,11 @@
       "account_id": 3120,
       "admin_group_member": false
     },
+    "paperless": {
+      "account_name": "svc-app-paperless",
+      "account_id": 3138,
+      "admin_group_member": false
+    },
     "pocket-id": {
       "account_name": "svc-app-pocket-id",
       "account_id": 3133,
