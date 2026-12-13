@@ -504,8 +504,10 @@ was not exercised.
 known _fixable_ relevant HIGH/CRITICAL findings block adoption, and none exist in
 this artifact. The unfixed findings, including the libxml2 parser exposure, are
 accepted with the mitigations above. Remediation stays upstream (Debian security
-updates rebuilt into a TREK image); Renovate proposes each new TREK digest for
-manual review. The owner's "Image is cleared." statement (2026-12-12) predates the
+updates rebuilt into a TREK image). Renovate proposes new TREK versions for manual
+review; like every other stack, a same-tag rebuild opens no PR, because the shared
+preset disables digest-only updates (repo-wide evaluation: [#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270)). The owner's
+"Image is cleared." statement (2026-12-12) predates the
 version change; this review is the `5.3.0` evidence.
 
 | Image        | Maintenance / confidence | Notes                                                                                                         |
@@ -713,7 +715,9 @@ job outside an accepted exception. See [post-merge step 7](#post-merge-deploymen
 
 ## Upgrade Notes
 
-Every app/init/backup update, including digest-only changes, requires manual exact-artifact review.
+Every app/init/backup update Renovate proposes, including digest changes that come with a
+version bump, requires manual exact-artifact review. Same-tag rebuilds are not proposed: the
+shared preset disables digest-only updates repo-wide (evaluation: [#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270)).
 The scoped Renovate rule for `services/trek/compose.yaml` sets `automerge: false`, `groupName: null`.
 After approval, preserve coordinated recovery points and repeat OIDC/permissions/backup/restore
 checks under the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
