@@ -215,6 +215,17 @@
       addLabels: ["merge: manual"],
     },
     {
+      // The shared preset disables digest-only updates. Re-enable them here so
+      // a rebuilt TREK, BusyBox or backup image under the same tag still opens
+      // a PR; Docker Hub supplies timestamps, so the shared soak still applies.
+      description: "Require exact-artifact review for every Trek image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/trek/compose.yaml"],
+      enabled: true,
+      automerge: false,
+      groupName: null,
+    },
+    {
       // requirements-docs.txt pins MkDocs Material for production (docs.yml)
       // and the Cloudflare Pages preview build; .mise.toml pins it for local
       // and pre-commit builds. Both are the same PyPI package, so one PR

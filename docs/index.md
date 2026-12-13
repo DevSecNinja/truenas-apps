@@ -62,6 +62,7 @@ The setup follows
 | [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                          |
 | [Traefik](https://traefik.io/)                                                                | Reverse proxy with automatic SSL via Cloudflare DNS                                                                 |
 | [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID (pilot)                                                      |
+| [TREK](services/trek.md)                                                                      | Collaborative travel planner with native Pocket ID OIDC; **active, first deployment pending**                       |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                        |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                    |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                  |
@@ -103,6 +104,27 @@ groups, and ownership IDs are retained for a possible restart. See
 [Retired Services](RETIRED-SERVICES.md#arr-stack-retirement)
 for the operator handoff and restoration procedure; production teardown still
 requires operator verification.
+
+## TREK
+
+[TREK](services/trek.md) ([#948](https://github.com/DevSecNinja/truenas-apps/issues/948))
+is a travel planner that signs users in through a dedicated Pocket ID client.
+**As of 2026-12-12**, TREK `5.3.0` is an active app pending its first
+deployment: it has no Compose profile, registry key `trek` declares its
+account and dataset, and its DNS record and Traefik `trek-frontend` attachment
+are in place. The adopted image had no fixable HIGH/CRITICAL findings in a
+Trivy scan on 2026-12-12; see the
+[adopted release review](services/trek.md#adopted-release-530-2026-12-12).
+Follow the [post-merge deployment](services/trek.md#post-merge-deployment)
+steps: `dccd-app trek`, preparation, Custom App creation, then `dccd-all`.
+TREK sets `TREK_SERVICES: "off"` to avoid automatic enrollment in upstream
+hosted map services; no community-sharing consent is granted.
+TREK's separate [backup-only exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
+expires **2026-12-22** with no automatic renewal. The owner must review it
+by that date, and immediately because the app image changed to `5.3.0`.
+Pocket's backup exception (**2026-12-21**) applies only to Pocket ID. On
+2026-11-22 and 2026-12-05 the operator reported Pocket ID live in production
+(not independently verified); the Pocket ID status above is historical.
 
 ## Personal Home Folders
 
@@ -163,6 +185,7 @@ vm-pool/apps/services/pocket-id
 vm-pool/apps/services/sqlite-web
 vm-pool/apps/services/traefik
 vm-pool/apps/services/traefik-forward-auth
+vm-pool/apps/services/trek
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
 vm-pool/apps/services/wmbusmeters
