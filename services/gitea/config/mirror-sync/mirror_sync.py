@@ -533,6 +533,12 @@ class Reconciler:
                         self.report.errors.append(f"{repo.name}: pause failed: {pause_exc}")
                 continue
             repo.topics = topics
+            # The interrupted migration or adoption may not have stored the
+            # current credentials; forget the fingerprint so this run's
+            # rotation refreshes every managed mirror, and retries until it can.
+            state = self.load_state()
+            state.pop("token_fingerprint", None)
+            self.save_state(state)
             self.set_pending(name, None)
             log("info", "recovered mirror identity", repo=repo.name)
 

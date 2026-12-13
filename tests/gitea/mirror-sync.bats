@@ -516,6 +516,22 @@ run_job() {
     assert_output "('0s', ['github-renamed-101', 'upstream-renamed'], ['github-id-101'])"
 }
 
+@test "mirror_sync: a failed adoption credential update is retried after the ID is recovered" {
+    mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "mirror_interval": "8h0m0s", "original_url": "https://github.test/DevSecNinja/alpha", "topics": [], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}; s["gitea"]["fail_credentials"] = ["alpha"]'
+    run_job
+    assert_failure
+    assert_output --partial "alpha: "
+    mutate 's["gitea"]["fail_credentials"] = []'
+    run_job
+    assert_success
+    assert_output --partial 'msg="recovered mirror identity" repo="alpha"'
+    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"].get("credential_matches"))'
+    assert_output "(['github-id-101'], True)"
+    run_job
+    assert_success
+    assert_output --partial "credentials_updated=0"
+}
+
 @test "mirror_sync: invalid staleness settings are rejected" {
     export GITEA_MIRROR_STALE_FACTOR=nan
     run_job
