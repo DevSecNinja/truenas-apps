@@ -11,9 +11,10 @@ setup() {
 
 # Prints every mdi-/si- icon line in the given files that lacks a
 # `# generic-icon: <reason>` comment. Covers compose labels in list
-# (homepage.icon=) and map (homepage.icon:) form and services.yaml icon: keys.
+# (homepage.icon=) and map (homepage.icon:) form and services.yaml icon: keys,
+# with or without quoted keys and values.
 find_unexplained_generic_icons() {
-    local icon_re="(homepage\\.icon[=:]|^[[:space:]]*(-[[:space:]]+)?icon:)[[:space:]]*[\"']?(mdi|si)-"
+    local icon_re="(homepage\\.icon[\"']?[=:]|^[[:space:]]*(-[[:space:]]+)?[\"']?icon[\"']?:)[[:space:]]*[\"']?(mdi|si)-"
     local reason_re="#[[:space:]]*generic-icon:[[:space:]]*[^[:space:]]"
     grep -HnE "${icon_re}" "$@" | grep -vE "${reason_re}" || true
 }
@@ -38,12 +39,17 @@ find_unexplained_generic_icons() {
       - homepage.icon=mdi-robot-outline
       - homepage.icon=si-outline # Simple Icons brand glyph
       homepage.icon: "mdi-gauge-#ffffff"
+      - "homepage.icon=mdi-robot-outline"
+      "homepage.icon": mdi-gauge
+      'homepage.icon': si-outline
     - App:
         icon: si-github
+        "icon": si-github
+    - 'icon': mdi-clock-outline
 EOF
     run find_unexplained_generic_icons "${fixture}"
     [ "${status}" -eq 0 ]
-    [ "${#lines[@]}" -eq 4 ]
+    [ "${#lines[@]}" -eq 9 ]
 }
 
 @test "project logos and explained generic icons pass" {
@@ -55,8 +61,10 @@ EOF
       - homepage.icon=https://example.com/icon.png
       - homepage.icon=mdi-test-tube-#ffffff # generic-icon: upstream has no logo
       homepage.icon: mdi-gauge #generic-icon: no project logo
+      "homepage.icon": sh-mosquitto
     - App:
         icon: si-github # generic-icon: external bookmark
+        "icon": "mdi-gauge" # generic-icon: no project logo
 EOF
     run find_unexplained_generic_icons "${fixture}"
     [ "${status}" -eq 0 ]
