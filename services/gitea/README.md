@@ -41,7 +41,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (37 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (38 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -286,7 +286,7 @@ topic `github-id-<id>`, so reruns never create duplicates.
 | Renamed back to an earlier name         | `github-id-<id>` restored on the frozen copy              | The frozen copy of the same repository ID and URL resumes; the other copy is frozen                                                                                                                                                                         |
 | Old name reused by another repository   | None                                                      | Not adopted onto the frozen copy; the job fails with a name collision for manual resolution                                                                                                                                                                 |
 | Earlier migration failed                | None                                                      | Gitea can leave a repository without a mirror row. Within twice `GITEA_MIGRATE_TIMEOUT` (1 hour) of its creation it may still be cloning, so the job defers it; after that the job fails closed and never deletes it ([manual cleanup](#manual-operations)) |
-| Unmanaged mirror of the same upstream   | `github-id-<id>` added                                    | Made private if needed, then adopted after its credentials are refreshed with the current token                                                                                                                                                             |
+| Unmanaged mirror of the same upstream   | `github-id-<id>` added                                    | Adopted only when the GitHub repository is older than the mirror: made private if needed, then adopted after its credentials are refreshed with the current token. Otherwise paused, and the job fails for [manual verification](#manual-operations)        |
 
 The old copy of a renamed repository is frozen because its remote still points
 at the old URL, which GitHub redirects only until that name is reused.
@@ -375,6 +375,7 @@ cd /mnt/vm-pool/apps/services/gitea
 | Sync one mirror now              | Repository **Settings > Synchronize Now**, or `POST /api/v1/repos/DevSecNinja/<repo>/mirror-sync`  |
 | Delete a retired mirror          | Manual only, in repository **Settings**; the job never deletes                                     |
 | Clear an incomplete migration    | See below; the job fails until it is resolved                                                      |
+| Verify a paused unmanaged mirror | See below; the job fails until it is resolved                                                      |
 
 Reissuing the bot token does not revoke the previous one; revoke it in Gitea
 once the new token works. Before deleting a paused `upstream-missing` mirror,
@@ -399,6 +400,23 @@ it and fails with "an incomplete migration is left behind". To resolve it:
     by deleting it while GitHub still has the repository.
 3. Delete the repository in its **Settings**, then run the job again; it
     creates a fresh mirror.
+
+**Verify a paused unmanaged mirror.** The job adopts an unmanaged mirror of
+the same upstream URL only when the GitHub repository was created before the
+mirror. Otherwise the mirror may belong to an earlier repository that used the
+same name, so the job pauses it and fails with "an unmanaged mirror with this
+name may belong to an earlier repository". To resolve it:
+
+1. Compare the mirror's history with the GitHub repository, for example the
+    earliest commit:
+    `sudo docker exec gitea git -C /var/lib/gitea/git/repositories/devsecninja/<repo>.git rev-list --max-parents=0 --all`.
+2. If it is the same repository, add the topic `github-id-<id>` with the
+    GitHub repository ID in Gitea (repository topics in the UI, or the
+    topics API). The next run manages and resumes it.
+3. If it belongs to an earlier repository, rename it in Gitea (for example
+    with a suffix) and keep it paused, so the job can create a fresh mirror
+    under the name. Delete it only after confirming that ZFS snapshots hold
+    its history.
 
 ## GitHub Token Setup
 

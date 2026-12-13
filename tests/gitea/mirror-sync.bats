@@ -58,7 +58,8 @@ import json, sys
 def repo(i, name, **kw):
     item = {"id": i, "name": name, "owner": {"login": kw.pop("owner", "DevSecNinja")},
             "clone_url": f"https://github.test/DevSecNinja/{name}.git", "archived": False,
-            "fork": False, "has_wiki": True, "description": f"{name} description"}
+            "fork": False, "has_wiki": True, "description": f"{name} description",
+            "created_at": "2020-01-01T00:00:00Z"}
     item.update(kw)
     return item
 state = {
@@ -530,6 +531,21 @@ run_job() {
     run_job
     assert_success
     assert_output --partial "credentials_updated=0"
+}
+
+@test "mirror_sync: an unmanaged mirror older than the GitHub repository using its name is paused, not adopted" {
+    # Lost job state after a failed ID write: only the creation dates show
+    # that the mirror belongs to an earlier repository.
+    mutate 's["gitea"]["fail_topics"] = ["alpha"]'
+    run_job
+    assert_failure
+    rm -f "${WORK}/state/state.json"
+    mutate 's["gitea"]["fail_topics"] = []; r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"; s["github"]["repos"].append({"id": 555, "name": "alpha", "owner": {"login": "DevSecNinja"}, "clone_url": "https://github.test/DevSecNinja/alpha.git", "created_at": "2099-01-01T00:00:00Z"})'
+    run_job
+    assert_failure
+    assert_output --partial "alpha: an unmanaged mirror with this name may belong to an earlier repository"
+    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["topics"])'
+    assert_output "('0s', [])"
 }
 
 @test "mirror_sync: invalid staleness settings are rejected" {

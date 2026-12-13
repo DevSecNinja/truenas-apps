@@ -246,6 +246,7 @@ class GitHubRepo:
     fork: bool
     has_wiki: bool
     description: str
+    created: datetime | None = None
 
 
 @dataclass
@@ -338,6 +339,7 @@ class GitHub:
                     fork=bool(item.get("fork")),
                     has_wiki=bool(item.get("has_wiki")),
                     description=str(item.get("description") or "")[:2048],
+                    created=parse_time(item.get("created_at")),
                 ))
             path = next_link(resp.headers.get("link", ""))
         return repos
@@ -716,6 +718,15 @@ class Reconciler:
                 raise SyncError("an incomplete migration is left behind; inspect it and delete it manually "
                                 "(see the Gitea README), then rerun")
             if same_upstream:
+                # A repository that reuses an earlier name is created after
+                # the mirror of the original existed. Adopt only a mirror
+                # created after its GitHub repository; otherwise pause it so
+                # a pruning fetch cannot replace its history, and fail closed.
+                if gh.created is None or clash.created is None or gh.created > clash.created:
+                    if clash.interval != 0:
+                        self.gitea.patch(clash.name, {"mirror_interval": "0s"})
+                    raise SyncError("an unmanaged mirror with this name may belong to an earlier repository; "
+                                    "it is paused for manual verification (see the Gitea README)")
                 self.adopt(clash, gh, login)
                 return
             raise SyncError("a different Gitea repository already uses this name")
