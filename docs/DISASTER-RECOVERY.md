@@ -329,9 +329,9 @@ This also installs SOPS if not already present. At this stage no apps are create
 
 In the TrueNAS UI, create a Custom App (YAML) for each service. Create
 `_bootstrap` first: it owns shared external networks, including the internal
-`dawarich-backend` network that Alloy and Dawarich require on a fresh
-deployment. Each entry uses the `include` directive to point at the compose
-file:
+`dawarich-backend` and `warehouse-backend` networks that Alloy, Dawarich, and
+the warehouse require on a fresh deployment. Each entry uses the `include`
+directive to point at the compose file:
 
 ```yaml
 include:

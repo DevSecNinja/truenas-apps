@@ -103,5 +103,6 @@ nav:
       - TREK: services/trek.md
       - TubeSync: services/tubesync.md
       - Unifi: services/unifi.md
+      - Warehouse: services/warehouse.md
       - wmbusmeters: services/wmbusmeters.md
   - Retired Services: RETIRED-SERVICES.md

@@ -1,0 +1,216 @@
+---
+# Personal data warehouse: one PostgreSQL database with a schema per source
+# (TripIt, Untappd, later more). This layer holds the database, its backup and
+# its metrics only. Loaders, read-only roles and the workstation route are
+# added in follow-up changes; until then nothing outside warehouse-backend can
+# reach the database.
+
+services:
+  warehouse-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: warehouse-init
+    # Validate exactly the interpolated values Compose passes to the stack.
+    environment:
+      POSTGRES_ADMIN_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-}
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
+      DW_EXPORTER_PASSWORD: ${DW_EXPORTER_PASSWORD:-}
+      DB_ENC_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
+    env_file:
+      - path: ../shared/env/tz.env
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Assign the database directory to the image's postgres identity.
+      - FOWNER # Set modes on paths after transferring ownership.
+      - DAC_OVERRIDE # Traverse the private data directory on repeat starts.
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        for name in POSTGRES_ADMIN_PASSWORD WAREHOUSE_DB_PASSWORD DW_EXPORTER_PASSWORD \
+          DB_ENC_PASSPHRASE; do
+          value="$(printenv "$${name}" || true)"
+          case "$${value}" in
+            ""|GENERATE|CHANGE_ME)
+              echo "ERROR: the warehouse requires a populated $${name}" >&2
+              exit 1
+              ;;
+          esac
+        done
+        umask 077
+        mkdir -p /data/postgres
+        chown 70:70 /data/postgres
+        chmod 700 /data /data/postgres
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/data/postgres"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # The upstream Alpine entrypoint runs the role-bootstrap hook on first
+  # initialisation. `postgres` stays a local-only superuser; the `warehouse`
+  # owner role and the exporter role are created by config/initdb.
+  warehouse-db:
+    image: docker.io/library/postgres:18.7-alpine3.25@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    container_name: warehouse-db
+    depends_on:
+      warehouse-init:
+        condition: service_completed_successfully
+    user: "70:70"
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      POSTGRES_DB: warehouse
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-}
+      POSTGRES_INITDB_ARGS: --data-checksums --auth-host=scram-sha-256
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
+      DW_EXPORTER_PASSWORD: ${DW_EXPORTER_PASSWORD:-}
+    restart: on-failure:3
+    networks:
+      - warehouse-backend
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+    pids_limit: 100
+    shm_size: 128mb
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+      - ./config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro
+    healthcheck:
+      # Probe through the owner role so a missing bootstrap fails the deploy.
+      test:
+        - CMD-SHELL
+        - PGPASSWORD="$${WAREHOUSE_DB_PASSWORD}" psql -h 127.0.0.1 -U warehouse -d warehouse -tAc 'SELECT 1' | grep -qx 1
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Approved one-shot s6 exception (same as Paperless-ngx): /init rewrites
+  # system configuration. Runs once per deployment and exits.
+  warehouse-db-backup:
+    image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+    container_name: warehouse-db-backup
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - "backup01-now"
+      - "now"
+    labels:
+      - "dccd.backup-jobs=01"
+    environment:
+      DBBACKUP_USER: warehousebackup
+      DBBACKUP_GROUP: warehousebackup
+      # This compatibility image ignores the legacy USER_DBBACKUP variables.
+      CONTAINER_INIT_PRE_COMMAND: >-
+        if ! grep -q '^warehousebackup:' /etc/group; then
+          addgroup -g 3139 warehousebackup || exit 1;
+        fi;
+        if ! id warehousebackup >/dev/null 2>&1; then
+          adduser -D -H -u 3139 -G warehousebackup warehousebackup || exit 1;
+        fi;
+        if [ "$(id -u warehousebackup)" != 3139 ] || [ "$(id -g warehousebackup)" != 3139 ]; then
+          echo "ERROR: Invalid warehouse backup identity" >&2; exit 1;
+        fi
+      CONTAINER_NAME: warehouse-db-backup
+      CONTAINER_ENABLE_MONITORING: "FALSE"
+      CONTAINER_ENABLE_SCHEDULING: "FALSE"
+      CHECK_NEW_VERSION: "FALSE"
+      STATS_ENABLED: "FALSE"
+      MODE: MANUAL
+      MANUAL_RUN_FOREVER: "FALSE"
+      ENABLE_NOTIFICATIONS: "FALSE"
+      DEFAULT_CHECKSUM: SHA1
+      DEFAULT_COMPRESSION: ZSTD
+      DEFAULT_CLEANUP_TIME: "2880"
+      DEFAULT_ENCRYPT: "TRUE"
+      DEFAULT_ENCRYPT_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
+      DB01_TYPE: pgsql
+      DB01_HOST: warehouse-db
+      DB01_NAME: warehouse
+      DB01_USER: warehouse
+      DB01_PORT: "5432"
+      DB01_PASS: ${WAREHOUSE_DB_PASSWORD:-}
+    restart: "no"
+    networks:
+      - warehouse-backend
+    mem_limit: ${BACKUP_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # s6 assigns backup output to the backup identity.
+      - DAC_OVERRIDE # s6 prepares paths with private existing ownership.
+      - FOWNER # s6 adjusts permissions after changing ownership.
+      - SETUID # Drop from the s6 root supervisor to the backup user.
+      - SETGID # Drop from the s6 root supervisor to the backup group.
+    read_only: false
+    volumes:
+      - ./backups/db-backup:/backup
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "test -d /backup"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # postgres_exporter for Alloy, connecting as the pg_monitor-only dw_exporter
+  # role. The image is FROM scratch (no shell or probe tools), so liveness is
+  # monitored through Alloy's `up{job="postgres_warehouse"}` like Outline.
+  warehouse-db-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
+    container_name: warehouse-db-exporter
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      DATA_SOURCE_NAME: postgresql://dw_exporter:${DW_EXPORTER_PASSWORD:-}@warehouse-db:5432/warehouse?sslmode=disable
+    command:
+      - --config.file=/dev/null
+      - --web.disable-exporter-metrics
+    user: "65534:65534" # nobody:nogroup
+    restart: on-failure:3
+    networks:
+      - warehouse-backend
+    mem_limit: ${DB_EXPORTER_MEM_LIMIT:-128m}
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    healthcheck:
+      disable: true
+
+networks:
+  warehouse-backend:
+    name: warehouse-backend
+    external: true # Created by _bootstrap before Alloy and the warehouse deploy

@@ -310,6 +310,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                   |
 | 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                      |
 | 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                      |
+| 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                             | Read-only SQL init hook (`./config`); no runtime writes |
 | 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                        |
 
 † The `outlinewiki/outline` image does not support PUID/PGID — it runs as the
@@ -394,6 +395,24 @@ account. Backup's pre-init creates and checks image-local `trekbackup` using
 the same identity, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
 Keep administrative recovery elevated, not enabled by broader group
 access.
+
+#### Warehouse Identity
+
+Registry key `warehouse` declares the account below (`account_id: 3139`,
+`admin_group_member: false`). `truenas-prep-app.sh warehouse` provisions it
+during the [rollout after merge](services/warehouse.md#rollout-after-merge);
+host provisioning is pending.
+
+| App       | Username            | UID  | Primary group       | Primary GID | Shared memberships | Services using the identity          |
+| --------- | ------------------- | ---- | ------------------- | ----------- | ------------------ | ------------------------------------ |
+| Warehouse | `svc-app-warehouse` | 3139 | `svc-app-warehouse` | 3139        | None               | `warehouse-db-backup` backup process |
+
+The backup supervisor starts as root. Its idempotent
+`CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `warehousebackup`
+with this UID and primary GID, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
+PostgreSQL uses image identity `70:70`, which `warehouse-init` assigns to
+`./data/postgres`; the exporter runs as `65534:65534`. Neither needs a TrueNAS
+account.
 
 #### Pocket ID Candidate Identity Reservation
 
@@ -515,7 +534,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
+changedetection.io, Open Archiver, Pocket ID, TREK, and Warehouse use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -546,11 +565,11 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **20 app stacks** using the existing dedicated
+The registry currently declares **21 app stacks** using the existing dedicated
 account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `unifi`, and
-`wmbusmeters`.
+`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `unifi`,
+`warehouse`, and `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
 Pocket ID is helper-supported for its controlled post-merge pilot; use its
@@ -1299,6 +1318,25 @@ with the original `ENCRYPTION_KEY` and independent `DB_ENC_PASSPHRASE` recovery.
 Verify child snapshots, replication, off-site inclusion and recovery before
 claiming storage-layer coverage; neither provisioning nor production recovery
 is established as of 2026-11-22.
+
+### Warehouse Storage
+
+Registry key `warehouse` declares `vm-pool/apps/services/warehouse`, listed in
+the setup dataset list; `truenas-prep-app.sh warehouse` creates it during the
+[rollout after merge](services/warehouse.md#rollout-after-merge). No
+shared-purpose group or SMB access is needed.
+
+| Path                                     | Classification and protection                                                                                         |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `./backups/db-backup`                    | GPG-encrypted, ZSTD-compressed `pg_dump` output with SHA1 sidecars; deployment-triggered, 48-hour retention           |
+| `./config/initdb/10-warehouse-roles.sql` | Git-tracked role bootstrap mounted read-only; never chowned                                                           |
+| `./data/postgres`                        | PostgreSQL data directory and source of truth for history; owned by `70:70`, mode `0700`, created by `warehouse-init` |
+
+`warehouse-init` creates only `./data/postgres` and sets `./data` and
+`./data/postgres` to mode `0700`; it does not recurse into existing data. The
+backup image manages its output ownership separately. Storage-layer backup
+coverage of the child dataset still needs verification after deployment. See
+[Restore Warehouse](BACKUP.md#restore-warehouse).
 
 ## Media Access
 

@@ -87,6 +87,7 @@ services:
       - dawarich-backend
       - immich-backend
       - outline-backend
+      - warehouse-backend
     mem_limit: ${MEM_LIMIT:-512m}
     pids_limit: 200
     security_opt:
@@ -225,4 +226,7 @@ networks:
     external: true
   outline-backend:
     name: outline-backend
+    external: true
+  warehouse-backend:
+    name: warehouse-backend
     external: true

@@ -12,6 +12,7 @@
 #   - arr-stack-backend: internal bridge network for arr app inter-communication
 #   - dawarich-backend: internal network shared by Dawarich and Alloy
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
+#   - warehouse-backend: internal network shared by the warehouse stack and Alloy
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -112,6 +113,7 @@ services:
       dawarich-backend:
       iot-backend:
       openclaw-home-assistant:
+      warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -147,3 +149,7 @@ networks:
     name: openclaw-home-assistant
     driver: bridge
     internal: true # Internal only — read-only OpenClaw to the svlnas Home Assistant. No route to any other network (never VLAN50 or the production HA)
+  warehouse-backend:
+    name: warehouse-backend
+    driver: bridge
+    internal: true # Internal only: warehouse database, backup, exporter and Alloy metrics
