@@ -14,6 +14,10 @@ services:
     env_file:
       - path: .env # Decrypted from secret.sops.env — provides OAuth credentials and DOMAINNAME
         required: false
+    environment:
+      # Validate the same interpolated values used in the Traefik labels.
+      IMMICH_MOBILE_PROXY_HEADER: ${IMMICH_MOBILE_PROXY_HEADER:-X-Immich-Proxy-Token}
+      IMMICH_MOBILE_PROXY_TOKEN: ${IMMICH_MOBILE_PROXY_TOKEN:-}
     restart: "no"
     network_mode: none
     mem_limit: 64m
@@ -30,7 +34,10 @@ services:
     command:
       - "sh"
       - "-c"
-      - "chown 3106:3202 /usr/src/app/upload /model-cache 2>/dev/null || true && /templates/envsubst.sh"
+      - >-
+        sh /templates/mobile-proxy-check.sh &&
+        { chown 3106:3202 /usr/src/app/upload /model-cache 2>/dev/null || true; } &&
+        /templates/envsubst.sh
     volumes:
       - /mnt/archive-pool/private/photos/immich:/usr/src/app/upload
       - ./data/model-cache:/model-cache
@@ -132,10 +139,26 @@ services:
       ## HTTP Services
       - "traefik.http.routers.immich-rtr.service=immich"
       - "traefik.http.services.immich.loadbalancer.server.port=2283"
-      ## Mobile app endpoint — bypasses Traefik forward-auth (mobile uses Bearer tokens, not browser sessions)
-      - "traefik.http.routers.immich-mobile-rtr.rule=Host(`photos-mobile.${DOMAINNAME}`)"
-      - "traefik.http.routers.immich-mobile-rtr.middlewares=chain-no-auth-immich@file"
+      ## A missing token makes the two conditions mutually exclusive. Traefik
+      ## rejects empty matcher arguments; DISABLED is too short to be a token.
+      - >-
+        traefik.http.routers.immich-mobile-rtr.rule=Host(`photos-mobile.${DOMAINNAME}`) &&
+        Header(`${IMMICH_MOBILE_PROXY_HEADER:-X-Immich-Proxy-Token}`, `${IMMICH_MOBILE_PROXY_TOKEN:-DISABLED}`) &&
+        !Header(`${IMMICH_MOBILE_PROXY_HEADER:-X-Immich-Proxy-Token}`, `DISABLED`)
+      - "traefik.http.routers.immich-mobile-rtr.entrypoints=https"
+      - "traefik.http.routers.immich-mobile-rtr.priority=100"
+      - "traefik.http.routers.immich-mobile-rtr.middlewares=immich-mobile-strip,chain-no-auth-immich@file"
       - "traefik.http.routers.immich-mobile-rtr.service=immich"
+      - "traefik.http.middlewares.immich-mobile-strip.headers.customrequestheaders.${IMMICH_MOBILE_PROXY_HEADER:-X-Immich-Proxy-Token}="
+      ## The system browser cannot send the app header. Relay only the registered
+      ## OAuth callback at Traefik; this router has no path to the Immich backend.
+      - "traefik.http.routers.immich-mobile-callback.rule=Host(`photos-mobile.${DOMAINNAME}`) && Method(`GET`) && Path(`/api/oauth/mobile-redirect`)"
+      - "traefik.http.routers.immich-mobile-callback.entrypoints=https"
+      - "traefik.http.routers.immich-mobile-callback.priority=110"
+      - "traefik.http.routers.immich-mobile-callback.middlewares=chain-no-auth-immich@file,immich-mobile-redirect"
+      - "traefik.http.routers.immich-mobile-callback.service=noop@internal"
+      - 'traefik.http.middlewares.immich-mobile-redirect.redirectregex.regex=^https://[^/]+/api/oauth/mobile-redirect(\?.*)?$$'
+      - "traefik.http.middlewares.immich-mobile-redirect.redirectregex.replacement=app.immich:///oauth-callback$${1}"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.immich-monitor.rule=Host(`photos.${DOMAINNAME}`)"
       - "traefik.http.routers.immich-monitor.entrypoints=monitoring"
