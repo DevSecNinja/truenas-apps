@@ -1553,7 +1553,7 @@ flowchart LR
 
 - **Producer**: a root cron job (`/etc/cron.d/host-status`) runs `scripts/host-status-producer.sh` every minute. It needs the Docker CLI and `apt-get`, which is why it runs on the host and not in the container.
 - **Container**: a hardened busybox `httpd` (UID `3134`, read-only root, all capabilities dropped, no Docker socket) serves the file through a CGI that adds `status`, `age_seconds`, and `timestamp`. There is no init container; `./data` is mounted read-only and the producer writes it world-readable.
-- **Access**: `status-ext.${DOMAINNAME}` on the svlazext Traefik, `GET` and `HEAD` only, gated by a shared header secret (`X-Status-Token` matched against `STATUS_TOKEN`, the outer gate) plus an `ipallowlist` middleware using `STATUS_ALLOWED_CIDR` (the home IP as seen by svlazext). A middleware removes the header before the request reaches the backend. It uses `chain-no-auth@file` because Gatus cannot do forward-auth.
+- **Access**: `status-ext.${DOMAINNAME}` on the svlazext Traefik, `GET` and `HEAD` only, gated by a shared header secret (`X-Status-Token` matched against `STATUS_TOKEN`, the outer gate) plus an `ipAllowList` middleware (`host-status-allow@file`) that `scripts/host-status-allowlist.sh` generates every five minutes from the `STATUS_ALLOWED_HOSTNAME` secret (public IPs only, 24-hour grace, then fail closed). A middleware removes the header before the request reaches the backend. It uses `chain-no-auth@file` because Gatus cannot do forward-auth.
 - **Consumer**: the svlnas Gatus polls it with the `svlazext status - HTTP` and `svlazext updates - HTTP` endpoints.
 
 See [Host Status](services/host-status.md) for setup and the response fields.

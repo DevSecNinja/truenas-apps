@@ -16,6 +16,7 @@ Host Status is a read-only HTTP endpoint that reports the health of `svlazext`, 
 - `services/host-status/compose.yaml`
 - CGI script: `services/host-status/config/www/cgi-bin/status`
 - Producer script: `scripts/host-status-producer.sh`
+- Allowlist resolver: `scripts/host-status-allowlist.sh`
 
 ## Access
 
@@ -38,7 +39,7 @@ flowchart LR
 - **User/Group**: `3134:3134` (`svc-app-host-status`)
 - **Networks**: `host-status-frontend` (Traefik-facing)
 - **Reverse proxy**: Traefik on svlazext at `status-ext.${DOMAINNAME}`, router restricted to `GET` and `HEAD`
-- **Middlewares**: `host-status-allow` (`ipallowlist` using `${STATUS_ALLOWED_CIDR}`), `host-status-strip` (removes `X-Status-Token` before the backend), then `chain-no-auth@file`. Gatus cannot complete an OAuth flow, so the outer gate is a header secret: the router only matches requests with `X-Status-Token` equal to `${STATUS_TOKEN}`. Requests without it get `404`. The allowlist and GET/HEAD restriction are extra layers.
+- **Middlewares**: `host-status-allow@file` (`ipAllowList` generated from the `STATUS_ALLOWED_HOSTNAME` secret, see [Dynamic home IP allowlist](#dynamic-home-ip-allowlist)), `host-status-strip` (removes `X-Status-Token` before the backend), then `chain-no-auth@file`. Gatus cannot complete an OAuth flow, so the outer gate is a header secret: the router only matches requests with `X-Status-Token` equal to `${STATUS_TOKEN}`. Requests without it get `404`. The allowlist and GET/HEAD restriction are extra layers.
 - **Hardening**: `read_only: true`, `cap_drop: ALL`, `no-new-privileges`, `mem_limit` 32m, `pids_limit` 100, no init container
 - **Volumes**: `./config/www` and `./data`, both mounted read-only
 - **Deployed on**: svlazext only (listed in `servers.yaml`), never on svlnas
@@ -78,21 +79,21 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 - `DOMAINNAME`: base domain for Traefik routing
 - `STATUS_TOKEN`: shared secret Gatus sends in the `X-Status-Token` header. Use the same value in the Gatus `secret.sops.env`.
-- `STATUS_ALLOWED_CIDR`: source range allowed through `host-status-allow`, set to the home public IP as seen by svlazext (for example a `/32`)
+- `STATUS_ALLOWED_HOSTNAME`: DNS name that resolves to the home public IP. `scripts/host-status-allowlist.sh` turns it into the Traefik allowlist. Never put the name in plaintext in the repo, logs or PR.
 
 <!-- dprint-ignore -->
-!!! warning "Keep the allowlist current"
-    If the home IP changes, update `STATUS_ALLOWED_CIDR` and redeploy. Gatus then receives `403` and the `svlazext status - HTTP` endpoint alerts.
+!!! note "Home IP changes are automatic"
+    The allowlist follows the DNS record within a few minutes. If the record cannot be resolved for more than 24 hours, the allowlist fails closed and the `svlazext status - HTTP` endpoint alerts. See below.
 
 ## First-Run Setup
 
 This app does not use a TrueNAS dataset or a TrueNAS Custom App. It is deployed on svlazext by the `-S` server mode of `dccd.sh`.
 
 1. Create the `svc-app-host-status` group and user (GID/UID per [INFRASTRUCTURE.md](../INFRASTRUCTURE.md)) on svlazext. The container only needs read access to `./config/www` and `./data`.
-2. Create `secret.sops.env` with `DOMAINNAME`, `STATUS_ALLOWED_CIDR` and `STATUS_TOKEN`, encrypted for the `svlazext` age key, and add the same `STATUS_TOKEN` value to `services/gatus/secret.sops.env`. On the owner workstation, run one `Invoke-SopsOp` line per file with the same value:
+2. Create `secret.sops.env` with `DOMAINNAME`, `STATUS_ALLOWED_HOSTNAME` and `STATUS_TOKEN`, encrypted for the `svlazext` age key, and add the same `STATUS_TOKEN` value to `services/gatus/secret.sops.env`. On the owner workstation, run one `Invoke-SopsOp` line per file with the same value:
 
     ```powershell
-    Invoke-SopsOp -File services/host-status/secret.sops.env -Variable DOMAINNAME,STATUS_ALLOWED_CIDR,STATUS_TOKEN
+    Invoke-SopsOp -File services/host-status/secret.sops.env -Variable DOMAINNAME,STATUS_ALLOWED_HOSTNAME,STATUS_TOKEN
     Invoke-SopsOp -File services/gatus/secret.sops.env -Variable STATUS_TOKEN
     ```
 
@@ -102,18 +103,20 @@ This app does not use a TrueNAS dataset or a TrueNAS Custom App. It is deployed 
     bash /opt/apps/scripts/dccd.sh -d /opt/apps -S svlazext -k /opt/apps/age.key -x shared -f
     ```
 
-4. Install the producer cron job as root on svlazext:
+4. Install the producer and allowlist cron jobs as root on svlazext:
 
     ```sh
     sudo tee /etc/cron.d/host-status >/dev/null <<'EOF'
     * * * * * root /opt/apps/scripts/host-status-producer.sh
+    */5 * * * * root /opt/apps/scripts/host-status-allowlist.sh
     EOF
     sudo chmod 0644 /etc/cron.d/host-status
     ```
 
-5. Run the producer once and verify the output:
+5. Run both scripts once and verify the output:
 
     ```sh
+    sudo /opt/apps/scripts/host-status-allowlist.sh
     sudo /opt/apps/scripts/host-status-producer.sh
     curl -s https://status-ext.${DOMAINNAME}/cgi-bin/status
     ```
@@ -121,6 +124,17 @@ This app does not use a TrueNAS dataset or a TrueNAS Custom App. It is deployed 
     Run the `curl` from the allowlisted home network. Expect `"status":"ok"` and a small `age_seconds`.
 
 Do not use `dccd-app` for this app. It is TrueNAS-specific and does not apply to svlazext.
+
+## Dynamic home IP allowlist
+
+Traefik's `ipAllowList` cannot take DNS names, so a root cron job (`*/5`) runs `scripts/host-status-allowlist.sh`. It resolves `STATUS_ALLOWED_HOSTNAME` (read from the decrypted `.env`) and writes `services/traefik/config/rules/host-status-allow.yml`, a gitignored file that the svlazext Traefik file provider hot-reloads.
+
+- **Resolver**: Cloudflare DNS-over-HTTPS at `https://1.1.1.1/dns-query` (A and AAAA). It does not depend on the host or LAN resolver, and TLS authenticates the answer. The hostname is sent to Cloudflare.
+- **Validation**: only global public unicast addresses are accepted. Private, loopback, link-local, CGNAT, documentation, multicast and reserved answers are dropped.
+- **Writes**: atomic (temp file plus rename), only when the address set changes. The log line is `allowlist updated` and never contains the hostname or IP.
+- **Failure handling**: on lookup failure the last known good value stays for 24 hours (`GRACE_SECONDS`). After that the allowlist fails closed with the unroutable sentinel `192.0.2.1/32`. Until the file first exists, the router is disabled (`404`). It never fails open.
+- **State**: `/var/lib/host-status-allowlist` (root only).
+- The `X-Status-Token` header gate stays the primary gate in every case.
 
 ## Gatus
 
