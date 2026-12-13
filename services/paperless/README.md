@@ -40,14 +40,12 @@ confirmed there is nothing to import.
 
 ## Compose Files
 
-- [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/paperless/compose.yaml)
-- [image/Dockerfile](https://github.com/DevSecNinja/truenas-apps/blob/main/services/paperless/image/Dockerfile)
-- [paperless-image.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/.github/workflows/paperless-image.yml)
-- [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/paperless/secret.sops.env)
+- `services/paperless/compose.yaml`: init, app, database, broker, parsers, and backup.
+- `services/paperless/image/Dockerfile`: the derived image with Dutch OCR.
+- `.github/workflows/paperless-image.yml`: builds, tests, and publishes that image.
+- `services/paperless/secret.sops.env`: encrypted secrets.
 - `services/traefik/compose.yaml`: joins the external `paperless-frontend` network.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `paperless.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
-
-These source links target the repository's default branch.
 
 ## Architecture
 
