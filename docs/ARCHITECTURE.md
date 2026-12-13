@@ -1361,8 +1361,14 @@ subnets are compensating controls, not outer gates.
 `scripts/check-outer-gates.mjs` (Node and yq; development and CI only, not the
 TrueNAS host) reads every Traefik router in two places:
 
-- **Compose labels** in `services/*/compose*.yaml`. Label prefixes match
-    case-insensitively, as in Traefik. A service with `traefik.enable=true` and
+- **Compose labels** in every Compose file dccd deploys: the base files
+    `compose.yaml`, `compose.yml`, `docker-compose.yaml`, and
+    `docker-compose.yml`, plus `compose.<server>.yaml` overrides, under
+    `services/*/`. Label prefixes match
+    case-insensitively, as in Traefik. Label-defined middlewares are collected
+    only from services with `traefik.enable=true`, because Traefik ignores
+    disabled containers; a disabled sidecar cannot add Forward Auth to an
+    enabled service's middleware. A service with `traefik.enable=true` and
     no HTTP router fails, because Traefik would create an ungated default
     router, unless it is genuinely TCP or UDP only: it has a TCP or UDP router
     and no `traefik.http.services` or `traefik.http.middlewares` labels.
@@ -1380,8 +1386,8 @@ TrueNAS host) reads every Traefik router in two places:
     or router name defined in more than one rules file fails, because Traefik
     keeps the first definition.
 
-A `compose.<server>.yaml` (or `.yml`) override of a base `compose.yaml` or
-`compose.yml` is evaluated on top of its base with Compose
+A `compose.<server>.yaml` (or `.yml`) override is evaluated on top of each base
+file in its directory, because dccd applies it to each, with Compose
 merge semantics: `labels: !override` replaces the base labels and
 `labels: !reset` clears them. Every effective router is re-evaluated in the
 override's context. A router the override inherits is reported under the
@@ -1389,13 +1395,15 @@ override file only when the override changes its outcome, for example a
 middleware-only override that swaps Forward Auth out; otherwise it stays the
 base file's responsibility. Matcher names in rules resolve case-insensitively,
 as in Traefik (`host(...)` counts as `Host`), and hosts are compared in lower
-case. The checker recognises three outer gates:
+case. Double-quoted strings decode only `\"` and `\\`; any other Go escape
+(`\u`, `\x`, octal) makes the rule unreadable, which fails closed. The checker
+recognises three outer gates:
 
 - **Forward Auth:** a router middleware, followed through `@file` chains and
     label-defined chains, has `forwardAuth`; for example `chain-auth@file` or a
     `chain-auth-*@file` variant.
 - **Header secret:** the checker parses the rule, including backtick and
-    double-quoted string literals with escapes, and requires a
+    double-quoted string literals, and requires a
     ``Header(`Name`, `${VAR}`)`` matcher in every alternative. Neither a
     top-level `||` nor a parenthesis inside a quoted string can bypass it.
     `VAR` must have an encrypted value (`ENC[AES256_GCM,...]`) in the SOPS
@@ -1409,14 +1417,15 @@ case. The checker recognises three outer gates:
     option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
     non-empty `caFiles`. It counts only when every alternative of the rule
     names a `Host`, and on each TLS entrypoint every TLS router for those hosts
-    uses the same TLS options. A router is TLS on an entrypoint when it has its
+    uses the same TLS options; otherwise Traefik falls back to the default TLS
+    options, which ask for no certificate. A router is TLS on an entrypoint when it has its
     own `tls` or `tls.*` settings or the entrypoint sets `http.tls`; a router
     without entrypoints joins all of them. Plaintext routers for the same host,
     such as a monitoring router, do not conflict. The host map covers every
     deployment context: each Compose file merged onto its base, plus
     file-provider routers, so an override that only changes `tls.options` is
-    caught. Otherwise Traefik falls back to the default TLS options, which ask
-    for no certificate.
+    caught. If any rule anywhere is unreadable, no mTLS gate is trusted,
+    because that rule might name the same host.
 
 A router needs no gate when all its entrypoints are internal, its service is
 `noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
@@ -1425,9 +1434,10 @@ hard-coding them. An entrypoint is internal only when both hold:
 
 - its `http.middlewares` in `services/traefik/config/traefik.yml` include a
     file-provider `ipAllowList`;
-- its port is not published in the `ports:` of any
-    `services/traefik/compose*.yaml` or `compose*.yml`; published port ranges
-    such as `8440-8450:8440-8450/tcp` are expanded before the comparison.
+- its port is not published in the `ports:` of any Traefik Compose file (the
+    same base filenames and overrides as above, under `services/traefik/`);
+    published port ranges such as `8440-8450:8440-8450/tcp` are expanded
+    before the comparison.
 
 Today that yields `monitoring` (`:8444`) and `metrics` (`:8082`). A router
 without `entrypoints` stays client-facing. If the static configuration is
@@ -1485,7 +1495,8 @@ Every other router without a gate must be listed under `exceptions` in
     in the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
     `mise exec -- node scripts/check-outer-gates.mjs` when any of these change:
-    `services/**/compose*.yaml` or `compose*.yml`,
+    `services/**/compose*.yaml` or `compose*.yml`, the matching
+    `docker-compose*` files,
     `services/**/secret*.sops.env`, `services/traefik/config/traefik.yml`,
     anything under `services/traefik/config/rules/` (`rules/**`), the
     registry, the checker, or `tests/outer-gate/`. CI runs the BATS suite

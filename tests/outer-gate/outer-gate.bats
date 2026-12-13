@@ -43,7 +43,7 @@ write_app() {
     shift
     mkdir -p "${FIXTURE}/services/${app}"
     {
-        printf -- '---\nservices:\n  %s:\n    image: example.invalid/app\n    labels:\n' "${app}"
+        printf -- "---\nservices:\n  %s:\n    image: example.invalid/app\n    labels:\n      - 'traefik.enable=true'\n" "${app}"
         for label in "$@"; do
             printf "      - '%s'\n" "${label}"
         done
@@ -364,6 +364,16 @@ EOF
     echo "${output}"
     [ "${status}" -eq 0 ]
 
+    # A rule the checker cannot decode (a Go escape) may name the same host.
+    write_app escaped \
+        'traefik.http.routers.escaped-rtr.rule=Host("cert\u002eexample")' \
+        'traefik.http.routers.escaped-rtr.entrypoints=https' \
+        'traefik.http.routers.escaped-rtr.middlewares=chain-auth@file'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/cert/compose.yaml#cert-rtr: no outer gate"* ]]
+    rm -r "${FIXTURE}/services/escaped"
+
     # A second TLS router for the same host (matcher alias and case included)
     # with the default options makes Traefik fall back to them.
     write_app other \
@@ -402,4 +412,29 @@ EOF
     check_fixture
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"providers.docker.exposedByDefault must be false"* ]]
+}
+
+@test "outer gate: legacy Compose filenames and disabled services' middlewares are handled like dccd and Traefik" {
+    mkdir -p "${FIXTURE}/services/legacy"
+    printf -- "---\nservices:\n  legacy:\n    labels:\n      - 'traefik.enable=true'\n      - 'traefik.http.routers.legacy-rtr.rule=Host(\`legacy.example\`)'\n" \
+        >"${FIXTURE}/services/legacy/docker-compose.yaml"
+    mkdir -p "${FIXTURE}/services/pool"
+    cat >"${FIXTURE}/services/pool/compose.yaml" <<'EOF'
+---
+services:
+  web:
+    labels:
+      - 'traefik.enable=true'
+      - 'traefik.http.routers.pool-rtr.rule=Host(`pool.example`)'
+      - 'traefik.http.routers.pool-rtr.middlewares=gate'
+      - 'traefik.http.middlewares.gate.headers.customrequestheaders.X-Test=1'
+  sidecar:
+    labels:
+      - 'traefik.enable=false'
+      - 'traefik.http.middlewares.gate.forwardauth.address=http://auth.invalid'
+EOF
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/legacy/docker-compose.yaml#legacy-rtr: no outer gate"* ]]
+    [[ "${output}" == *"services/pool/compose.yaml#pool-rtr: no outer gate"* ]]
 }

@@ -37,6 +37,8 @@ const RULES_DIR = "services/traefik/config/rules";
 const STATIC_CONFIG = "services/traefik/config/traefik.yml";
 const TRAEFIK_DIR = "services/traefik";
 const SERVER_COMPOSE = /^compose\.(?!ya?ml$)([a-z0-9-]+)\.ya?ml$/;
+// Base Compose filenames dccd discovers and deploys.
+const BASE_COMPOSE_NAMES = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function parseArgs(argv) {
@@ -191,7 +193,7 @@ function publishedTraefikPorts(root) {
     ports.unknown = false;
     const directory = join(root, TRAEFIK_DIR);
     if (!existsSync(directory)) return ports;
-    for (const name of readdirSync(directory).filter((file) => /^compose(\.[a-z0-9-]+)?\.ya?ml$/.test(file))) {
+    for (const name of readdirSync(directory).filter(isComposeFile)) {
         for (const service of Object.values(readYaml(join(directory, name)).services ?? {})) {
             for (const port of service?.ports ?? []) {
                 const target = typeof port === "object" ? String(port?.target) : containerPort(port);
@@ -273,7 +275,7 @@ function hasClientCertificate(router, context) {
     // host disagree, so every router for each of this router's hosts must use
     // the same options, and every alternative must name a host.
     const tree = parseRuleOrNull(router.rule);
-    if (!tree || !requiresMatcher(tree, named("Host"))) return false;
+    if (!tree || context.hostTlsOptions.unreadable || !requiresMatcher(tree, named("Host"))) return false;
     const entrypoints = tlsEntrypointsOf(router, context.file.staticEntrypoints);
     return entrypoints.length > 0 && entrypoints.every((entrypoint) =>
         hostsOf(tree).every((host) => (context.hostTlsOptions.get(`${entrypoint} ${host}`) ?? new Set()).size === 1)
@@ -312,7 +314,11 @@ function readLiteral(text, at) {
         const character = text[index];
         if (character === quote) return { value, next: index + 1 };
         if (quote === '"' && character === "\\") {
-            value += text[++index] ?? "";
+            // Only \" and \\ are decoded; other Go escapes (\u, \x, octal)
+            // make the rule unreadable, which fails closed.
+            const escaped = text[++index];
+            if (escaped !== '"' && escaped !== "\\") throw new Error("unsupported escape in rule");
+            value += escaped;
             continue;
         }
         value += character;
@@ -464,16 +470,31 @@ function classifyRouter(router, context) {
     return "ungated";
 }
 
+const isComposeFile = (name) => BASE_COMPOSE_NAMES.includes(name) || SERVER_COMPOSE.test(name);
+
 function composeFiles(root) {
     const services = join(root, "services");
     const files = [];
     for (const app of readdirSync(services, { withFileTypes: true })) {
         if (!app.isDirectory()) continue;
         for (const name of readdirSync(join(services, app.name))) {
-            if (/^compose(\.[a-z0-9-]+)?\.ya?ml$/.test(name)) files.push(join(services, app.name, name));
+            if (isComposeFile(name)) files.push(join(services, app.name, name));
         }
     }
     return files.sort();
+}
+
+// The base files a Compose file deploys on top of: dccd deploys every base
+// file in a directory and applies a server override to each of them. A base
+// file, or an override without a base, stands alone ([null]).
+function basesOf(path) {
+    if (!SERVER_COMPOSE.test(path.split(/[\\/]/).pop())) return [null];
+    const bases = BASE_COMPOSE_NAMES.map((name) => join(dirname(path), name)).filter(existsSync);
+    return bases.length > 0 ? bases : [null];
+}
+
+function isEnabled(labels) {
+    return [...labels].some(([key, value]) => /^traefik\.enable$/i.test(key) && /^true$/i.test(value.trim()));
 }
 
 // Applies Compose merge semantics for an override: `labels: !override`
@@ -490,7 +511,8 @@ function effectiveLabels(base, own) {
 }
 
 function contextFor(file, internal, effective, path) {
-    const allLabels = new Map([...effective.values()].flatMap((labels) => [...labels]));
+    // Traefik ignores disabled containers, including their middleware labels.
+    const allLabels = new Map([...effective.values()].filter(isEnabled).flatMap((labels) => [...labels]));
     return {
         file,
         internal,
@@ -512,12 +534,9 @@ function inspectRouters(root, file, internal, singleConsumer) {
         const shared = sharedOf(router);
         if (shared.length > 0 && !isScopedInternalRule(router.rule)) unscoped.push({ ...location, entrypoints: shared });
     };
-    for (const path of composeFiles(root)) {
+    for (const [path, basePath] of composeFiles(root).flatMap((path) => basesOf(path).map((base) => [path, base]))) {
         const relativePath = relative(root, path).split("\\").join("/");
-        // compose.<server>.ya?ml overrides the base compose.yaml or compose.yml.
-        const isServerFile = SERVER_COMPOSE.test(path.split(/[\\/]/).pop());
-        const basePath = ["compose.yaml", "compose.yml"].map((name) => join(dirname(path), name)).find(existsSync);
-        const isOverride = isServerFile && basePath !== undefined;
+        const isOverride = basePath !== null;
         const own = serviceLabelsOf(path);
         const base = isOverride ? serviceLabelsOf(basePath) : new Map();
         const effective = effectiveLabels(base, own);
@@ -550,7 +569,8 @@ function inspectRouters(root, file, internal, singleConsumer) {
     for (const { file: rulesFile, router, definition } of file.routers) {
         check({ file: rulesFile, router }, definition, fileContext);
     }
-    return { ungated, unscoped, failures };
+    const unique = (items) => [...new Map(items.map((item) => [`${item.file}#${item.router}`, item])).values()];
+    return { ungated: unique(ungated), unscoped: unique(unscoped), failures: [...new Set(failures)] };
 }
 function validateRegistry(registry, internal) {
     const failures = [];
@@ -625,6 +645,8 @@ function hostTlsOptions(root, file) {
     const map = new Map();
     const add = (router) => {
         const tree = parseRuleOrNull(router.rule);
+        // A rule the checker cannot read may name any host, so no mTLS gate is trusted.
+        if (!tree) map.unreadable = true;
         for (const entrypoint of tlsEntrypointsOf(router, file.staticEntrypoints)) {
             for (const host of tree ? hostsOf(tree) : []) {
                 const key = `${entrypoint} ${host}`;
@@ -633,10 +655,8 @@ function hostTlsOptions(root, file) {
             }
         }
     };
-    for (const path of composeFiles(root)) {
-        const basePath = ["compose.yaml", "compose.yml"].map((name) => join(dirname(path), name)).find(existsSync);
-        const isOverride = SERVER_COMPOSE.test(path.split(/[\\/]/).pop()) && basePath !== undefined;
-        const effective = effectiveLabels(isOverride ? serviceLabelsOf(basePath) : new Map(), serviceLabelsOf(path));
+    for (const [path, basePath] of composeFiles(root).flatMap((path) => basesOf(path).map((base) => [path, base]))) {
+        const effective = effectiveLabels(basePath ? serviceLabelsOf(basePath) : new Map(), serviceLabelsOf(path));
         for (const labels of effective.values()) {
             for (const router of routersOf(labels).values()) add(router);
         }

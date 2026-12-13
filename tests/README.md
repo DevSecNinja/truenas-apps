@@ -173,7 +173,7 @@ the first real run.
 
 ### Outer-gate tests (`tests/outer-gate/`)
 
-`tests/outer-gate/outer-gate.bats` holds 15 offline tests for
+`tests/outer-gate/outer-gate.bats` holds 16 offline tests for
 `scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
 against the repository; the others write synthetic compose fixtures, Traefik
 rules, and SOPS secret files to a temporary directory and check that:
@@ -207,16 +207,21 @@ rules, and SOPS secret files to a temporary directory and check that:
   file and a middleware name duplicated in a `.YAML` rules file fail;
 - header secrets follow dccd's secret-file selection: an override cannot borrow
   a variable from `secret.sops.env` when `secret.<server>.sops.env` exists, and
-  a base `compose.yaml` needs the variable encrypted in every
+  a base Compose file needs the variable encrypted in every
   `secret*.sops.env` in its directory;
 - a middleware-only override that swaps Forward Auth out of an inherited router
   is reported under the override file, not the base file, for both a
   `compose.yaml` and a `compose.yml` base;
 - a client certificate gates a router when a plaintext monitoring router shares
-  its host, but not once a second TLS router for the same host uses the default
-  TLS options (also when that router writes the host as `host("CERT.example")`)
-  or an override changes only that router's `tls.options`;
-- the Docker provider fails when `exposedByDefault` is `true` or missing.
+  its host, but not once any rule is unreadable (a Go escape such as
+  `Host("cert\u002eexample")`), a second TLS router for the same host uses the
+  default TLS options (also when that router writes the host as
+  `host("CERT.example")`), or an override changes only that router's
+  `tls.options`;
+- the Docker provider fails when `exposedByDefault` is `true` or missing;
+- a router in a `docker-compose.yaml` file is inspected, and a disabled
+  sidecar's `forwardauth` middleware labels do not gate an enabled service's
+  router.
 
 ```sh
 mise exec -- bats tests/outer-gate
