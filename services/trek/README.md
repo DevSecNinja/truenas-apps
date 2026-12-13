@@ -27,10 +27,10 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 - `services/trek/compose.yaml`: init, app, and backup.
 - `services/trek/config/backup.sh`: fail-closed backup verifier.
-- `services/traefik/compose.yaml`: joins the external `trek-frontend` and `trek-dawarich` networks.
+- `services/traefik/compose.yaml`: joins the external `trek-frontend` and `api-trek` networks.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `trek.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
-- `services/_bootstrap/compose.yaml`: owns the internal `trek-dawarich` network ([Dawarich integration](#dawarich-integration)).
-- `services/dawarich/compose.yaml`: `dawarich-trek-rtr` router labels for the TREK integration.
+- `services/_bootstrap/compose.yaml`: owns the internal `api-trek` network ([Dawarich integration](#dawarich-integration)).
+- `services/dawarich/compose.yaml`: `dawarich-api-trek` router labels for the TREK integration.
 
 ## Access
 
@@ -108,7 +108,7 @@ Its writable root and added `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID
 are covered only by the [scoped backup exception](#temporary-backup-risk-exception-2026-11-22)
 until **2026-12-22**; no broader privilege approval is granted.
 
-Only the app joins `trek-frontend` and the internal `trek-dawarich` network; no host port is
+Only the app joins `trek-frontend` and the internal `api-trek` network; no host port is
 published. Readiness is `/api/health/ready` on container port `3000`. Shared Traefik joins
 both as external networks.
 `TREK_SERVICES: "off"` prevents automatic hosted-map enrollment, not egress.
@@ -162,8 +162,9 @@ provider, production TLS, or a real identity provider; it is historical `5.1.4` 
 ### Dawarich Integration
 
 TREK `5.3.0` has a built-in, read-only Dawarich add-on. Users point it at
-`http://dawarich-api:8446` (TREK appends `/api/v1`), a TREK-only Traefik
-entrypoint, rather than at Dawarich directly:
+`http://dawarich.internal-api:8446` (TREK appends `/api/v1`), the
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) on Traefik,
+rather than at Dawarich directly:
 
 - Dawarich sets `APPLICATION_PROTOCOL=https`, which enables Rails `force_ssl`.
     Plain HTTP requests without `X-Forwarded-Proto: https` get a `301` redirect,
@@ -174,23 +175,23 @@ entrypoint, rather than at Dawarich directly:
 
 ```mermaid
 flowchart LR
-    TREK["trek"] -->|"trek-dawarich network"| EP["Traefik :8446 + ipAllowList"]
-    EP --> RTR["dawarich-trek-rtr: GET, six paths"]
+    TREK["trek"] -->|"api-trek network"| EP["Traefik :8446 internal-api + ipAllowList"]
+    EP --> RTR["dawarich-api-trek: ClientIP, GET, six paths"]
     RTR -->|"Host rewrite + X-Forwarded-Proto"| DW["dawarich: API key required"]
 ```
 
-| Layer                      | Control                                                                                                                                                                                            |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `trek-dawarich` network    | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it                                                             |
-| Traefik entrypoint         | `trek-dawarich` on `:8446`, not published; entrypoint-level `trek-dawarich-ipallowlist@file` allows only the network's subnet. Traefik has static address `172.30.100.38` and alias `dawarich-api` |
-| Router `dawarich-trek-rtr` | ``Host(`dawarich-api`)``, `GET` only, six exact paths (below), on the `trek-dawarich` entrypoint only                                                                                              |
-| Middlewares                | `chain-no-auth-dawarich-trek@file` (rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-trek-host`, which rewrites `Host` and `X-Forwarded-Host`           |
-| Dawarich                   | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                                            |
+| Layer                      | Control                                                                                                                                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api-trek` network         | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it                                                                |
+| Traefik entrypoint         | `internal-api` on `:8446`, not published; entrypoint-level `internal-api-ipallowlist@file` allows only consumer subnets. Traefik has static address `172.30.100.38` and alias `dawarich.internal-api` |
+| Router `dawarich-api-trek` | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, six exact paths (below), on the `internal-api` entrypoint only                                                       |
+| Middlewares                | `chain-internal-api-dawarich@file` (rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-internal-api-host`, which rewrites `Host` and `X-Forwarded-Host`      |
+| Dawarich                   | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                                               |
 
 Allowed paths: `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`,
 `/api/v1/points`, `/api/v1/countries/visited_cities`, and `/api/v1/locations`.
 See [Dawarich: TREK integration](dawarich.md#trek-integration) and
-[Architecture](../ARCHITECTURE.md#exception-trek-dawarich).
+[Architecture](../ARCHITECTURE.md#internal-api-gateway).
 
 <!-- dprint-ignore -->
 !!! warning "`ALLOW_INTERNAL_NETWORK` is a global switch"
@@ -379,7 +380,7 @@ Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
 ### Dawarich Integration Setup
 
 No secrets, DNS records, or datasets are needed. Traefik and TREK reference
-`trek-dawarich` as an external network, so it must exist before either
+`api-trek` as an external network, so it must exist before either
 redeploys. With the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced:
 
 1. Create the network:
@@ -403,11 +404,19 @@ Then, in the TREK UI:
 1. **Admin → Addons**: enable the Dawarich add-on (Integration section).
 2. In Dawarich (`https://dawarich.${DOMAINNAME}`), open **Account** and copy the API key.
 3. In TREK, **Settings → Integrations → Dawarich**: set the instance address to
-    `http://dawarich-api:8446`, paste the API key, and leave insecure TLS off.
+    `http://dawarich.internal-api:8446`, paste the API key, and leave insecure TLS off.
 4. Press **Test connection**; it should report Dawarich `1.16.0`.
 
 TREK records an audit event when a user saves a private-address Dawarich URL;
 that is expected.
+
+#### Monitoring the connection
+
+The `dawarich-api-trek` router logs denied or failed calls (for example `401`
+for a wrong API key) in Traefik's logs, and counts successful calls in
+Traefik's Prometheus metrics in Grafana Cloud. TREK sends the API key as an
+`Authorization: Bearer` header, which is never logged. See
+[Internal API observability](../ARCHITECTURE.md#internal-api-observability).
 
 ## Backup
 
@@ -598,7 +607,7 @@ booking documents (with Qt and libtiff) that a **signed-in** user uploads. With
 `OIDC_ONLY=true`, only Pocket ID users allowed onto the TREK client can reach it.
 The process runs as `3134:3134` with a read-only root, no capabilities,
 `no-new-privileges`, PID and memory limits, and only the TREK frontend network
-(the internal `trek-dawarich` network was added later for the
+(the internal `api-trek` network was added later for the
 [Dawarich integration](#dawarich-integration)). These controls limit impact; they do not make the parser safe, and reachability
 was not exercised.
 

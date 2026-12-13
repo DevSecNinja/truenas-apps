@@ -228,14 +228,15 @@ services:
       - "traefik.http.routers.dawarich-monitor.entrypoints=monitoring"
       - "traefik.http.routers.dawarich-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.dawarich-monitor.service=dawarich"
-      ## TREK integration (internal trek-dawarich entrypoint only). TREK reaches
-      ## Traefik at http://dawarich-api:8446 over the internal trek-dawarich
-      ## network; the entrypoint allowlists that subnet. GET on exactly the six
-      ## read-only paths TREK 5.3 calls; Dawarich still requires the API key.
-      ## Rewrite Host and X-Forwarded-Host so Rails host authorization sees the
-      ## public name and APPLICATION_HOSTS stays unchanged.
+      ## Internal API gateway: TREK -> Dawarich (docs/ARCHITECTURE.md,
+      ## Internal API gateway). TREK calls http://dawarich.internal-api:8446
+      ## over its api-trek network. GET on exactly the six read-only paths
+      ## TREK 5.3 calls; Dawarich still requires the user's API key. The Host
+      ## rewrite lets Rails host authorization see the public name, so
+      ## APPLICATION_HOSTS stays unchanged.
       - >-
-        traefik.http.routers.dawarich-trek-rtr.rule=Host(`dawarich-api`) &&
+        traefik.http.routers.dawarich-api-trek.rule=Host(`dawarich.internal-api`) &&
+        ClientIP(`172.30.100.32/29`) &&
         Method(`GET`) &&
         (Path(`/api/v1/users/me`) ||
         Path(`/api/v1/visits`) ||
@@ -243,11 +244,13 @@ services:
         Path(`/api/v1/points`) ||
         Path(`/api/v1/countries/visited_cities`) ||
         Path(`/api/v1/locations`))
-      - "traefik.http.routers.dawarich-trek-rtr.entrypoints=trek-dawarich"
-      - "traefik.http.routers.dawarich-trek-rtr.middlewares=chain-no-auth-dawarich-trek@file,dawarich-trek-host"
-      - "traefik.http.routers.dawarich-trek-rtr.service=dawarich"
-      - "traefik.http.middlewares.dawarich-trek-host.headers.customrequestheaders.Host=dawarich.${DOMAINNAME}"
-      - "traefik.http.middlewares.dawarich-trek-host.headers.customrequestheaders.X-Forwarded-Host=dawarich.${DOMAINNAME}"
+      - "traefik.http.routers.dawarich-api-trek.entrypoints=internal-api"
+      - "traefik.http.routers.dawarich-api-trek.middlewares=chain-internal-api-dawarich@file,dawarich-internal-api-host"
+      - "traefik.http.routers.dawarich-api-trek.service=dawarich"
+      - "traefik.http.routers.dawarich-api-trek.observability.accesslogs=true"
+      - "traefik.http.routers.dawarich-api-trek.observability.metrics=true"
+      - "traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders.Host=dawarich.${DOMAINNAME}"
+      - "traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders.X-Forwarded-Host=dawarich.${DOMAINNAME}"
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/api/v1/health"
       - "gatus.headers.Host=dawarich.${DOMAINNAME}"

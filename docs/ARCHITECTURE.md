@@ -546,8 +546,8 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `arr-egress`, `arr-stack-backend`,
-`dawarich-backend`, `iot-backend`, `openclaw-home-assistant`, and `trek-dawarich`
+On full deployment, `_bootstrap` still creates `api-trek`, `arr-egress`,
+`arr-stack-backend`, `dawarich-backend`, `iot-backend`, and `openclaw-home-assistant`
 through `arr-egress-init`, which attaches to all six networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
@@ -627,37 +627,150 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
     and its containers cannot reach VLAN50 before setting
     `HOME_ASSISTANT_TOKEN`.
 
-### Exception: trek-dawarich
+### Internal API gateway
 
-TREK and Traefik share the external `trek-dawarich` internal bridge so TREK's
-read-only Dawarich add-on can reach Dawarich through a TREK-only Traefik
-entrypoint at `http://dawarich-api:8446`. A direct network to Dawarich does not
-work: `APPLICATION_PROTOCOL=https` enables Rails `force_ssl`, which redirects
-plain HTTP requests that lack `X-Forwarded-Proto: https`, and TREK cannot add
-that header. Rails host authorization also accepts only `APPLICATION_HOSTS`
-(`dawarich.${DOMAINNAME}`), and the public Dawarich route is behind Forward
-Auth, which TREK cannot complete. See [TREK: Dawarich integration](services/trek.md#dawarich-integration).
+The Internal API gateway lets internal services call allowlisted provider API
+paths through Traefik without the browser Forward Auth hop. Consumers call
+`http://<provider>.internal-api:8446`. The provider's own API authentication
+(for example an API key) still applies to every request.
+
+Dawarich is the motivating example. A direct network from TREK to Dawarich does
+not work: `APPLICATION_PROTOCOL=https` enables Rails `force_ssl`, which
+redirects plain HTTP requests that lack `X-Forwarded-Proto: https`, and TREK
+cannot add that header. Rails host authorization also accepts only
+`APPLICATION_HOSTS` (`dawarich.${DOMAINNAME}`), and the public Dawarich route is
+behind Forward Auth, which TREK cannot complete. See
+[TREK: Dawarich integration](services/trek.md#dawarich-integration).
 
 ```mermaid
 flowchart LR
-    TREK["trek"] -->|"trek-dawarich"| EP["Traefik :8446 + ipAllowList"]
-    EP --> RTR["dawarich-trek-rtr: GET, six paths"]
+    TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
+    EP --> RTR["dawarich-api-trek: ClientIP, GET, six paths"]
     RTR -->|"dawarich-frontend"| DW["dawarich: API key"]
 ```
 
-| Property      | Value                                                                                                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Owner         | `_bootstrap`, attached to `arr-egress-init` so the network exists before its consumers (the same pattern as `iot-backend`)                                                     |
-| Members       | `trek` and `traefik` only. Dawarich does not join it                                                                                                                           |
-| Type          | `internal: true` bridge, fixed subnet `172.30.100.32/29`, dynamic range `172.30.100.32/30`. Traefik's static address `172.30.100.38` (alias `dawarich-api`) is outside it      |
-| Entrypoint    | `trek-dawarich` on `:8446`, not published, with entrypoint-level `trek-dawarich-ipallowlist@file`                                                                              |
-| Router        | `dawarich-trek-rtr`: ``Host(`dawarich-api`)``, `GET` only, six exact read-only `/api/v1` paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))           |
-| Headers       | `chain-no-auth-dawarich-trek@file` adds `X-Forwarded-Proto: https`; `dawarich-trek-host` rewrites `Host` and `X-Forwarded-Host` to `dawarich.${DOMAINNAME}`                    |
-| App auth      | Each request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                         |
-| Other routers | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `trek-dawarich` does not, so routers that declare no entrypoint never attach to `:8446`                     |
-| TREK egress   | `ALLOW_INTERNAL_NETWORK: "true"` is a global TREK switch with no per-host allowlist; accepted while TREK has only the administrator user. Loopback and link-local stay blocked |
+#### Internal API layered controls
 
-Deploy `_bootstrap` before Traefik and TREK; both reference the network as external.
+| Layer                | Control                                                                                                                                                   |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Port                 | `internal-api` listens on `:8446` and is not published to the host                                                                                        |
+| Network              | One `internal: true` `api-<consumer>` bridge per consumer, owned by `_bootstrap` and joined only by the consumer and Traefik. Providers do not join it    |
+| Entrypoint allowlist | `internal-api-ipallowlist@file` admits the union of all consumer subnets and is the single list of consumers                                              |
+| Router source pin    | Each router matches `ClientIP` on its consumer's subnet, so another consumer admitted by the entrypoint cannot use this pair's router                     |
+| Host                 | Each router matches ``Host(`<provider>.internal-api`)``; Traefik carries that alias on each consumer network allowed to reach the provider                |
+| Method and path      | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default                                                                       |
+| Middlewares          | `chain-internal-api-<provider>@file` (rate limit and provider headers) and, when the app checks `Host`, `<provider>-internal-api-host`                    |
+| App auth             | The provider still authenticates each request; the gateway never replaces its API keys                                                                    |
+| Not a default        | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `internal-api` does not, so routers that declare no entrypoint never attach to `:8446` |
+
+#### Internal API naming conventions
+
+| Object                         | Pattern                         | TREK to Dawarich              |
+| ------------------------------ | ------------------------------- | ----------------------------- |
+| Entrypoint                     | `internal-api` (`:8446`)        | `internal-api`                |
+| Consumer network               | `api-<consumer>`                | `api-trek`                    |
+| Traefik alias and router Host  | `<provider>.internal-api`       | `dawarich.internal-api`       |
+| Router                         | `<provider>-api-<consumer>`     | `dawarich-api-trek`           |
+| Chain                          | `chain-internal-api-<provider>` | `chain-internal-api-dawarich` |
+| Host rewrite header middleware | `<provider>-internal-api-host`  | `dawarich-internal-api-host`  |
+
+#### Internal API subnet ranges
+
+Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
+In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
+static block base + 6 address, outside the dynamic range.
+
+| Block              | Dynamic `ip_range` | Traefik address | Network    | Status    |
+| ------------------ | ------------------ | --------------- | ---------- | --------- |
+| `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek` | Allocated |
+| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` |            | Free      |
+| `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` |            | Free      |
+| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` |            | Free      |
+
+#### Internal API observability
+
+Routers on `internal-api` set `observability.accesslogs=true` and
+`observability.metrics=true`. Do not copy `observability.accesslogs=false` from
+TREK's browser router.
+
+- **Access logs:** Traefik's global access log keeps only `400-599` responses
+    (`accessLog.filters.statusCodes`). Denied and failed calls, for example
+    `401` for a wrong key or `404` for an off-list path, method or consumer,
+    are logged with source IP, method and path, plus the router name when a
+    router matched (`401` lines show `dawarich-api-trek@docker`; unmatched
+    `404` lines show `-`).
+- **Metrics:** successful calls are not access-logged. They are counted in
+    `traefik_router_requests_total{router="dawarich-api-trek@docker"}` and
+    `traefik_entrypoint_requests_total{entrypoint="internal-api"}`, which Alloy
+    scrapes to Grafana Cloud.
+- **Headers:** `accessLog.fields.headers` keeps only `User-Agent` and
+    `Content-Type` and drops `Authorization`. Traefik drops all unlisted headers
+    by default, so API keys sent as headers are never logged.
+- **Query strings:** the logged path includes the query string, so consumers
+    must send keys in headers. TREK sends `Authorization: Bearer`.
+
+Where to look: Traefik container logs (`docker logs traefik`, also forwarded by
+Alloy to Grafana Cloud Loki) filtered on `dawarich-api-trek` or on sources from
+the `api-*` subnets, and the Grafana metrics for the router.
+
+#### Adding an internal API consumer
+
+1. Allocate the next free `/29` from
+    [Internal API subnet ranges](#internal-api-subnet-ranges).
+2. In `services/_bootstrap/compose.yaml`, add `api-<consumer>` as an
+    `internal: true` bridge with `ipam.config` `subnet` and `ip_range`, and
+    attach it to `arr-egress-init` like the other networks.
+3. In `services/traefik/compose.yaml`, add the network to Traefik with
+    `ipv4_address` base + 6 and the `<provider>.internal-api` aliases the
+    consumer needs, and declare it `external: true`.
+4. Add the subnet to `internal-api-ipallowlist` in
+    `services/traefik/config/rules/middlewares.yml`.
+5. Attach the consumer service to `api-<consumer>` and declare the network
+    external in its compose file.
+6. Update the subnet range table and the
+    [current pairs](#internal-api-current-pairs) table, and add BATS assertions.
+7. Roll out with `dccd-app _bootstrap` before Traefik redeploys (Traefik fails
+    to start if an external network does not exist yet), then `dccd-all`.
+
+#### Adding an internal API provider or pair
+
+1. Add router `<provider>-api-<consumer>` on entrypoint `internal-api` with
+    `ClientIP` on the consumer's subnet, ``Host(`<provider>.internal-api`)``,
+    and an explicit `Method` plus `Path` or `PathPrefix` allowlist.
+2. Add `chain-internal-api-<provider>` to
+    `services/traefik/config/rules/middlewares-chains.yml`.
+3. Add a `<provider>-internal-api-host` header middleware if the app checks
+    `Host`.
+4. Add the alias `<provider>.internal-api` to Traefik on each consumer network
+    that may reach the provider.
+5. Set `observability.accesslogs=true` and `observability.metrics=true` on the
+    router.
+6. Confirm the provider still requires app-level authentication on every
+    allowed path.
+7. Prove allowed and denied requests with a disposable Traefik test.
+
+Every router on `internal-api` must meet these requirements. They are checked
+in CI once the outer-gate check from pull request #1280
+(`scripts/check-outer-gates.mjs`) lands.
+
+#### Internal API current pairs
+
+| Consumer | Provider | Router              | Allowed                                                                                  | Consumer URL                        | Purpose                    |
+| -------- | -------- | ------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
+| TREK     | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
+
+TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
+per-host allowlist. It is accepted while TREK has only the administrator user;
+loopback and link-local addresses stay blocked.
+
+#### Internal API migration candidates
+
+Not migrated yet; each needs its own review:
+
+- OpenClaw to Home Assistant, currently the internal
+    [`openclaw-home-assistant`](#exception-openclaw-home-assistant) network.
+- Karakeep API access for internal clients.
+- TREK's MCP endpoint for OpenClaw's machine client.
 
 ### Exception: immich-ingress
 
@@ -1212,11 +1325,11 @@ Unbound resolves `trek.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik joins
 the external `trek-frontend` network, and registry key `trek` declares the
 account and dataset. No service has a Compose profile.
 
-| Component        | Access and isolation                                                                                                                                                                                                   |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `trek`           | `trek-frontend` and internal `trek-dawarich` ([Dawarich integration](#exception-trek-dawarich)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only |
-| `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22)           |
-| `trek-init`      | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                            |
+| Component        | Access and isolation                                                                                                                                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trek`           | `trek-frontend` and internal `api-trek` ([Internal API gateway](#internal-api-gateway)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only |
+| `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22)   |
+| `trek-init`      | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                    |
 
 TREK explicitly sets `TREK_SERVICES: "off"` to opt out of upstream's
 default automatic enrollment in upstream hosted map services. The tested app
@@ -1435,9 +1548,9 @@ Third-party clients may send API keys in query strings. Because query strings
 can be recorded in proxy access logs, access to those logs must be restricted
 and exposed keys must be rotated.
 
-A separate `dawarich-trek-rtr` router serves TREK's read-only add-on on the
-internal `trek-dawarich` entrypoint only, so it does not affect the routing
-above. See [Exception: trek-dawarich](#exception-trek-dawarich).
+A separate `dawarich-api-trek` router serves TREK's read-only add-on on the
+internal `internal-api` entrypoint only, so it does not affect the routing
+above. See [Internal API gateway](#internal-api-gateway).
 
 ### Cloudflare Tunnel through Traefik
 
@@ -1532,23 +1645,24 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 **Subnets and entrypoints in use:**
 
-| Entrypoint      | Port | Source range allowed                 | Purpose                            |
-| --------------- | ---- | ------------------------------------ | ---------------------------------- |
-| `monitoring`    | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks      |
-| `metrics`       | 8082 | `alloy-frontend` (`172.30.100.8/29`) | Alloy Prometheus scrape of Traefik |
-| `trek-dawarich` | 8446 | `trek-dawarich` (`172.30.100.32/29`) | TREK read-only Dawarich API        |
+| Entrypoint     | Port | Source range allowed                           | Purpose                                       |
+| -------------- | ---- | ---------------------------------------------- | --------------------------------------------- |
+| `monitoring`   | 8444 | `gatus-frontend` (`172.30.100.0/29`)           | Gatus auth-free health checks                 |
+| `metrics`      | 8082 | `alloy-frontend` (`172.30.100.8/29`)           | Alloy Prometheus scrape of Traefik            |
+| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`) | [Internal API gateway](#internal-api-gateway) |
 
 **Configuration locations (keep in sync when changing the subnet):**
 
-| File                                            | What to update                                                 |
-| ----------------------------------------------- | -------------------------------------------------------------- |
-| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`               |
-| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`                  |
-| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`            |
-| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port                 |
-| `services/_bootstrap/compose.yaml`              | `trek-dawarich` network `ipam.config[0].subnet` and `ip_range` |
-| `services/traefik/compose.yaml`                 | Traefik `trek-dawarich` `ipv4_address` (`172.30.100.38`)       |
-| `services/traefik/config/rules/middlewares.yml` | `trek-dawarich-ipallowlist.ipAllowList.sourceRange`            |
+| File                                            | What to update                                            |
+| ----------------------------------------------- | --------------------------------------------------------- |
+| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`          |
+| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`             |
+| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`       |
+| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port            |
+| `services/_bootstrap/compose.yaml`              | `api-trek` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)       |
+| `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`        |
+| `services/dawarich/compose.yaml`                | `dawarich-api-trek` router `ClientIP` matcher             |
 
 ## Docker Socket Proxy
 

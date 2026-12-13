@@ -12,8 +12,8 @@
 #   - arr-stack-backend: internal bridge network for arr app inter-communication
 #   - dawarich-backend: internal network shared by Dawarich and Alloy
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
-#   - trek-dawarich: internal network shared only by TREK and Traefik's
-#     TREK-only Dawarich API entrypoint
+#   - api-trek: internal network shared only by TREK and Traefik's
+#     internal-api entrypoint (Internal API gateway consumer network)
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -114,7 +114,7 @@ services:
       dawarich-backend:
       iot-backend:
       openclaw-home-assistant:
-      trek-dawarich:
+      api-trek:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -150,12 +150,15 @@ networks:
     name: openclaw-home-assistant
     driver: bridge
     internal: true # Internal only — read-only OpenClaw to the svlnas Home Assistant. No route to any other network (never VLAN50 or the production HA)
-  # TREK reaches Dawarich only through Traefik's trek-dawarich entrypoint
-  # (:8446). The fixed subnet backs that entrypoint's ipAllowList
-  # (trek-dawarich-ipallowlist in traefik/config/rules/middlewares.yml).
-  # Traefik's static address 172.30.100.38 sits outside the dynamic range.
-  trek-dawarich:
-    name: trek-dawarich
+  # Internal API gateway consumer network for TREK (docs/ARCHITECTURE.md,
+  # Internal API gateway). One api-<consumer> network per consumer, each a
+  # /29 from the reserved 172.30.100.32/27 block. TREK reaches provider APIs
+  # only through Traefik's internal-api entrypoint (:8446); the subnet is
+  # listed in internal-api-ipallowlist (traefik/config/rules/middlewares.yml)
+  # and in each <provider>-api-trek router's ClientIP matcher. Traefik's
+  # static address 172.30.100.38 sits outside the dynamic range.
+  api-trek:
+    name: api-trek
     driver: bridge
     internal: true
     ipam:

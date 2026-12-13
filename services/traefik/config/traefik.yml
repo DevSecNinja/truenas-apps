@@ -9,8 +9,8 @@ global:
   sendAnonymousUsage: false
 
 # Routers that declare no entrypoints attach to every asDefault entrypoint.
-# The four public/internal entrypoints below keep that behavior; trek-dawarich
-# is deliberately not a default so only its explicit router is served there.
+# The four public/internal entrypoints below keep that behavior; internal-api
+# is deliberately not a default so only its explicit routers are served there.
 entryPoints:
   http:
     address: ":80"
@@ -53,16 +53,20 @@ entryPoints:
     http:
       middlewares:
         - metrics-ipallowlist@file
-  # Internal-only entrypoint for TREK's read-only Dawarich integration. Not
-  # published to the host; only reachable over the internal trek-dawarich
-  # network, which only TREK and Traefik join. An entrypoint-level ipAllowList
-  # restricts access to that subnet (172.30.100.32/29). Dawarich forces HTTPS
-  # and TREK cannot send X-Forwarded-Proto, so this hop adds it instead.
-  trek-dawarich:
+  # Internal API gateway (docs/ARCHITECTURE.md, Internal API gateway). Lets
+  # internal consumers call allowlisted provider API paths without the
+  # browser Forward Auth hop. Not published to the host; reachable only over
+  # the internal api-<consumer> networks, and an entrypoint-level ipAllowList
+  # admits only those subnets. Every router here is named
+  # <provider>-api-<consumer> and pins ClientIP, a <provider>.internal-api
+  # host, and an explicit method and path allowlist. Access logs and metrics
+  # stay on (the global accessLog drops all request headers except the
+  # listed safe ones, so API keys are never logged).
+  internal-api:
     address: ":8446"
     http:
       middlewares:
-        - trek-dawarich-ipallowlist@file
+        - internal-api-ipallowlist@file
 
 metrics:
   prometheus:

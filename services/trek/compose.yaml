@@ -102,7 +102,7 @@ services:
       OIDC_USERNAME_CLAIM: preferred_username
       # Global switch: lets the strict outbound guard reach private addresses
       # for every user integration (Dawarich, Immich, AirTrail, webhooks...).
-      # Needed for http://dawarich-api:8446. TREK has no per-host allowlist;
+      # Needed for http://dawarich.internal-api:8446. TREK has no per-host allowlist;
       # acceptable while the only TREK user is the admin. Loopback and
       # link-local/metadata addresses stay blocked.
       ALLOW_INTERNAL_NETWORK: "true"
@@ -115,7 +115,7 @@ services:
     restart: on-failure:3
     networks:
       - trek-frontend
-      - trek-dawarich # Internal; reaches only Traefik's TREK-only Dawarich API entrypoint
+      - api-trek # Internal; reaches only Traefik's internal-api entrypoint (Internal API gateway)
     mem_limit: ${MEM_LIMIT:-1024m}
     pids_limit: 100
     security_opt:
@@ -267,6 +267,6 @@ networks:
     name: trek-frontend
     driver: bridge
   # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist).
-  trek-dawarich:
-    name: trek-dawarich
+  api-trek:
+    name: api-trek
     external: true

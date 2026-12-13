@@ -59,11 +59,13 @@ http:
           - "middlewares-rate-limit"
           - "middlewares-dawarich-secure-headers"
           - "middlewares-forward-auth"
-    # TREK's Dawarich integration on the internal trek-dawarich entrypoint.
+    # Internal API gateway chain for Dawarich as a provider (internal-api
+    # entrypoint only; one chain-internal-api-<provider> per provider).
     # Dawarich authenticates every request with the user's API key; the
     # Dawarich headers middleware supplies X-Forwarded-Proto: https so Rails'
-    # force_ssl does not redirect. The router adds the Host rewrite.
-    chain-no-auth-dawarich-trek:
+    # force_ssl does not redirect. Each router adds the provider's Host
+    # rewrite (<provider>-internal-api-host).
+    chain-internal-api-dawarich:
       chain:
         middlewares:
           - "middlewares-rate-limit"
