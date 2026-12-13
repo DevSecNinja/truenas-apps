@@ -69,7 +69,7 @@ The `main` portal sets `headers` explicitly, which replaces the built-in default
 
 ### Served Domains
 
-Both config templates set `server.domains` with one entry for `${DOMAINNAME}`. Traefik Forward Auth only issues and accepts session cookies for a request host that equals this domain or is a subdomain of it. Requests for any other host get no session and are refused. Without a configured domain it would trust any request host. Every Traefik router in this repository uses a `*.${DOMAINNAME}` host, so all protected apps are covered.
+Both config templates set `server.domains` with one entry for `${DOMAINNAME}`. For DNS hostnames, Traefik Forward Auth only issues and accepts session cookies when the request host equals this domain or is a subdomain of it. Requests for any other hostname get no session and are refused. Without a configured domain it would trust any request hostname. IP-literal hosts are handled separately: Traefik Forward Auth accepts them with a host-only cookie before it checks `server.domains`. For those, the boundary is Traefik routing. Every Traefik router in this repository matches an explicit `Host` under `${DOMAINNAME}`, so a request addressed to an IP literal reaches no app.
 
 `authHost` is the OAuth redirect host and must be the domain or a subdomain of it. It is built from `AUTH_SUBDOMAIN`, so each server has its own:
 
