@@ -36,6 +36,7 @@ teardown() {
     "outline|3120|false"
     "pocket-id|3133|false"
     "traefik|3100|false"
+    "trek|3134|false"
     "unifi|3108|false"
     "wmbusmeters|3123|false"
   )

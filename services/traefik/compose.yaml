@@ -81,6 +81,7 @@ services:
       pocket-id-frontend:
       metube-frontend:
       memos-frontend:
+      trek-frontend:
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -252,6 +253,9 @@ networks:
     external: true
   memos-frontend:
     name: memos-frontend
+    external: true
+  trek-frontend:
+    name: trek-frontend
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to

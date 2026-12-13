@@ -163,6 +163,36 @@ http:
           Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
             'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https: wss:; worker-src
             'self' blob:; frame-ancestors 'none'"
+    # Standalone TREK headers middleware. Same protections as
+    # middlewares-secure-headers, but no Content-Security-Policy override:
+    # TREK's helmet CSP already lists the tile, geocoding, routing and weather
+    # hosts its maps fetch (server/src/middleware/globalMiddleware.ts), and the
+    # shared connect-src 'self' would block them.
+    middlewares-trek-secure-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "OPTIONS"
+          - "PUT"
+        accessControlMaxAge: 100
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        customFrameOptionsValue: "DENY"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "same-origin"
+        # Standard Permissions-Policy syntax. TREK's client uses browser geolocation
+        # (useGeolocation), so it stays same-origin only.
+        permissionsPolicy: "camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+        customResponseHeaders:
+          X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
+          server: ""
     # Standalone Bitwarden-specific headers middleware — replaces middlewares-secure-headers
     # for Bitwarden Lite. The Bitwarden web vault needs:
     #   - connect-src: api.pwnedpasswords.com (HIBP password-strength check),
