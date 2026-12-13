@@ -91,9 +91,13 @@
       allowedVersions: "/^5\\./",
     },
     {
+      // The shared preset disables digest-only updates. Re-enable them so a
+      // rebuilt image under the same tag (e.g. dhi.io/python:3.14-debian13)
+      // still opens a PR; every update keeps the manual artifact review.
       description: "Require exact-artifact review for every Gitea image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/gitea/compose.yaml"],
+      enabled: true,
       automerge: false,
       groupName: null,
     },

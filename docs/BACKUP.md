@@ -1638,9 +1638,10 @@ throwaway AGE key. It has not run on the TrueNAS host.
 Gitea pull mirrors prune. Upstream force-pushes, branch and tag deletions and
 history rewrites reach the mirror at the next fetch (within 1 hour). Recovering
 overwritten history depends on [Layer 1](#layer-1-zfs-periodic-snapshots)
-retention (about 3 months on vm-pool) and the replica, not on Gitea. Cloud
-Sync copies current state, not history. Mirrors also omit issues, pull
-requests and release assets; see
+retention (about 3 months on vm-pool) and the replica, not on Gitea. A
+restored mirror prunes that history again at its next sync, so step 5
+extracts it before mirroring resumes. Cloud Sync copies current state, not
+history. Mirrors also omit issues, pull requests and release assets; see
 [Mirroring Limits](services/gitea.md#mirroring-limits).
 
 Treat the decrypted SQL, the database, and every copy of `./data` as
@@ -1717,12 +1718,56 @@ sensitive: repository remotes hold the GitHub token.
     ```sh
     SNAPSHOT=auto-2026-12-12_00-00
     SNAP="${APP_DIR}/.zfs/snapshot/${SNAPSHOT}"
-    sudo rsync -a --delete "${SNAP}/data/gitea/git/" "${APP_DIR}/data/gitea/git/"
-    sudo cp -p "${SNAP}/data/etc/app.ini" "${APP_DIR}/data/etc/app.ini"
-    sudo chown -R 3136:3136 "${APP_DIR}/data/gitea" "${APP_DIR}/data/etc"
+    (
+        set -euo pipefail
+        sudo test -d "${SNAP}/data/gitea/git/repositories"
+        sudo test -s "${SNAP}/data/etc/app.ini"
+        sudo rsync -a --delete "${SNAP}/data/gitea/git/" "${APP_DIR}/data/gitea/git/"
+        sudo cp -p "${SNAP}/data/etc/app.ini" "${APP_DIR}/data/etc/app.ini"
+        sudo chown -R 3136:3136 "${APP_DIR}/data/gitea" "${APP_DIR}/data/etc"
+        echo "repositories restored"
+    )
     ```
 
-5. Reset the sync job's cached state, which is newer than the restored
+    Continue only after `repositories restored`.
+
+5. If the goal is to recover history that upstream deleted or rewrote,
+    extract it from the snapshot into a separate, disconnected repository
+    before starting the app. The live mirror prunes those refs again at its
+    next sync, so the recovery repository, not the Gitea mirror, is the
+    durable copy. Keep `RECOVERY` outside `services/gitea`, in a private
+    directory the sync never touches, and on snapshot-covered storage if the
+    copy must be kept. The block reuses `SNAP` from step 4; set it as in
+    step 4 if you skipped that step. Repeat for each affected repository.
+
+    | Variable   | Example                               | What to set                                                                 |
+    | ---------- | ------------------------------------- | --------------------------------------------------------------------------- |
+    | `REPO`     | `devsecninja/<repo>`                  | Lowercase owner and repository name; Gitea stores repositories in lowercase |
+    | `RECOVERY` | `/mnt/vm-pool/<private-recovery-dir>` | Private directory outside `services/gitea`                                  |
+
+    ```sh
+    REPO=devsecninja/<repo>
+    RECOVERY=/mnt/vm-pool/<private-recovery-dir>
+    SNAP_REPO="${SNAP}/data/gitea/git/repositories/${REPO}.git"
+    (
+        set -euo pipefail
+        sudo test -d "${SNAP_REPO}"
+        sudo install -d -m 0700 "${RECOVERY}"
+        sudo git -c safe.directory="${SNAP_REPO}" clone --mirror "${SNAP_REPO}" "${RECOVERY}/${REPO##*/}.git"
+        sudo git -C "${RECOVERY}/${REPO##*/}.git" config --remove-section remote.origin
+        sudo git -C "${RECOVERY}/${REPO##*/}.git" fsck --no-progress
+        echo "history extracted"
+    )
+    ```
+
+    The `safe.directory` override is needed because the snapshot repository
+    is owned by UID 3136; without it git refuses with "dubious ownership".
+    The clone has no remote afterwards, so it holds no GitHub token. A local
+    VM test on 2026-12-13 against a bare repository owned by UID 3136 with an
+    extra branch copied every ref, passed `fsck`, and left no remote.
+    Continue only after `history extracted`.
+
+6. Reset the sync job's cached state, which is newer than the restored
     database: the bot token file may name a token the restored database does
     not know, and the fingerprint would skip the credential refresh the
     restored mirrors need.
@@ -1735,9 +1780,9 @@ sensitive: repository remotes hold the GitHub token.
     treats the missing fingerprint as a change and refreshes every mirror's
     credentials with the current GitHub token. Revoke the bot's older tokens
     in Gitea afterwards.
-6. Start the app with `dccd-app gitea`, which also runs the discovery job and
+7. Start the app with `dccd-app gitea`, which also runs the discovery job and
     a fresh backup.
-7. Verify: sign in and check the `DevSecNinja` organization's repositories
+8. Verify: sign in and check the `DevSecNinja` organization's repositories
     and topics (or list them through the API), run `git fsck` on a
     representative repository, and trigger **Synchronize Now** on one mirror.
 
@@ -1745,7 +1790,7 @@ sensitive: repository remotes hold the GitHub token.
     sudo docker exec gitea git -C /var/lib/gitea/git/repositories/devsecninja/<repo>.git fsck
     ```
 
-8. Check `docker logs gitea-mirror-sync` for errors and a non-zero
+9. Check `docker logs gitea-mirror-sync` for errors and a non-zero
     `credentials_updated` count, resume automation, and confirm the next
     `dccd-all` backup check passes. Delete the scratch plaintext and the
     `@pre-restore` snapshot once recovery is accepted.
