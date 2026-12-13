@@ -65,7 +65,7 @@ ${REPO_ROOT}/services/traefik/compose.yaml"
   local prefix='traefik.http.routers.karakeep-api-openclaw.'
   run yq -r ".services.karakeep.labels[] | select(test(\"^${prefix}rule=\"))" "${KARAKEEP}"
   assert_success
-  assert_output "${prefix}rule=Host(\`karakeep.internal-api\`) && ClientIP(\`172.30.100.40/29\`) && Method(\`GET\`) && (Path(\`/api/v1/bookmarks/search\`) || PathRegexp(\`^/api/v1/bookmarks/[A-Za-z0-9_-]+\$\`))"
+  assert_output "${prefix}rule=Host(\`karakeep.internal-api\`) && ClientIP(\`172.30.100.40/29\`) && Method(\`GET\`) && (Path(\`/api/v1/bookmarks/search\`) || (PathRegexp(\`^/api/v1/bookmarks/[a-z0-9]+\$\`) && !Path(\`/api/v1/bookmarks/check-url\`)))"
   run yq -r ".services.karakeep.labels[] | select(test(\"^${prefix}(entrypoints|middlewares|service|observability)\"))" "${KARAKEEP}"
   assert_output "${prefix}entrypoints=internal-api
 ${prefix}middlewares=chain-internal-api-karakeep@file

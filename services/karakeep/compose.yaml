@@ -171,12 +171,14 @@ services:
       ## http://karakeep.internal-api:8446 over its api-openclaw network. GET on
       ## exactly the two paths that @karakeep/mcp's search-bookmarks and
       ## get-bookmark tools call; Karakeep still requires the bookmarks:read key.
+      ## Bookmark IDs are cuid2 (lowercase letters and digits); check-url is the
+      ## only other single-segment GET route and is excluded explicitly.
       - >-
         traefik.http.routers.karakeep-api-openclaw.rule=Host(`karakeep.internal-api`) &&
         ClientIP(`172.30.100.40/29`) &&
         Method(`GET`) &&
         (Path(`/api/v1/bookmarks/search`) ||
-        PathRegexp(`^/api/v1/bookmarks/[A-Za-z0-9_-]+$`))
+        (PathRegexp(`^/api/v1/bookmarks/[a-z0-9]+$`) && !Path(`/api/v1/bookmarks/check-url`)))
       - "traefik.http.routers.karakeep-api-openclaw.entrypoints=internal-api"
       - "traefik.http.routers.karakeep-api-openclaw.middlewares=chain-internal-api-karakeep@file"
       - "traefik.http.routers.karakeep-api-openclaw.service=karakeep-svc"
