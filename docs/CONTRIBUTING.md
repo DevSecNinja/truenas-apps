@@ -397,6 +397,58 @@ runs generate-once replacement through an offline fake `op`, decrypts and verifi
 reruns the helper to prove no-op idempotency. Failure paths prove the encrypted SHA-256 is unchanged
 and leave no generated temporary files. CI never uses a production Age key.
 
+### Tool provenance verification
+
+`.mise.toml` sets
+[`locked_verify_provenance = true`](https://mise.jdx.dev/configuration/settings.html#locked_verify_provenance).
+By default mise trusts a `mise.lock` entry once its checksum matches. With this setting, every
+`mise install` also re-verifies the provenance the lockfile records: local installs, the Lefthook
+launcher, and CI's `jdx/mise-action`, including the DevSecNinja/.github reusable workflows that
+read this repository's `.mise.toml`. Verification runs only when a tool is installed; tools that
+are already installed are not re-checked.
+
+| Verification                 | Tools                                                                                                                                         |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub artifact attestations | actionlint, age, dprint, lefthook, zizmor                                                                                                     |
+| cosign                       | docker-compose, trivy, yq                                                                                                                     |
+| SLSA                         | sops                                                                                                                                          |
+| Checksum only                | bats, cocogitto, crane (`aqua:google/go-containerregistry`), dotenv-linter, git-cliff, gitleaks, node, pipx, shellcheck, shfmt, task, yamlfmt |
+| Not locked                   | `pipx:` tools (check-jsonschema, checkov, mkdocs-material, yamllint)                                                                          |
+
+Checksum-only tools have no upstream provenance that mise can verify, or their aqua recipe does not
+declare it. yamlfmt signs its checksums with a legacy cosign setup that mise does not execute, and
+the crane recipe declares SLSA provenance only for older versions. The `pipx:` tools are PyPI
+packages pinned by version only; they have no lock artifact and mise verifies no provenance for
+them.
+
+The sops aqua recipe declares SLSA provenance without naming the expected signer, so `.mise.toml`
+sets the
+[`slsa_signer_identity` and `slsa_signer_issuer`](https://mise.jdx.dev/dev-tools/backends/aqua.html#slsa-signer-identity-and-slsa-signer-issuer)
+tool options on sops. The values come from the Fulcio certificate in the v3.13.3 release's
+`sops-v3.13.3.intoto.jsonl`. If a later release is built by a different `slsa-github-generator`
+tag, its install fails closed. Check the new release's provenance certificate (for example with
+`openssl x509 -noout -ext subjectAltName` on the certificate inside the bundle) before updating
+the identity.
+
+[`tests/mise/lock_provenance.bats`](https://github.com/DevSecNinja/truenas-apps/blob/main/tests/mise/lock_provenance.bats)
+guards the lockfile. CI runs it in "Unit & Integration Tests", and the `mise-lock-tests` pre-commit
+command runs it when `.mise.toml`, `mise.lock` or `tests/mise/**` change. It fails when:
+
+- a locked tool lacks provenance on any platform and is not listed in its `CHECKSUM_ONLY` array
+- a listed tool starts recording provenance (remove it from the list)
+- a listed tool is no longer in the lockfile
+
+`pipx:` tools are exempt. mise itself refuses to write a lock entry that downgrades recorded
+provenance.
+
+When adding a tool, run `mise lock` (or let Renovate do it) and check the new entry. If it has no
+`provenance` and upstream publishes nothing verifiable, add it to `CHECKSUM_ONLY` and to the table
+above.
+
+Treat a verification failure on install as a real signal. Do not disable the setting or remove
+provenance from `mise.lock`. Check the release, the aqua recipe and the mise version, and report
+recipe problems to [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry).
+
 ### Writing tests
 
 See [tests/README.md](https://github.com/DevSecNinja/truenas-apps/blob/main/tests/README.md) for

@@ -94,6 +94,12 @@ glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/workflows"
 glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**"]
 
+[pre-commit.commands.mise-lock-tests]
+# Fast offline guard: every locked tool records provenance or is listed as
+# checksum-only.
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/mise"
+glob = [".mise.toml", "mise.lock", "tests/mise/**"]
+
 [pre-commit.commands.homepage-icon-tests]
 # Fast offline guard: generic mdi-/si- Homepage icons need a generic-icon reason.
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/homepage"
