@@ -110,7 +110,7 @@ services:
     labels:
       - homepage.group=Infrastructure
       - homepage.name=Pocket ID
-      - homepage.icon=pocket-id.svg
+      - homepage.icon=sh-pocket-id-light
       - homepage.href=https://id.${DOMAINNAME}
       - homepage.description=Independent Passkey Identity Provider
       - "traefik.enable=true"

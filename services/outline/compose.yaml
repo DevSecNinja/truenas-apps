@@ -111,7 +111,7 @@ services:
       # Homepage
       - homepage.group=Productivity
       - homepage.name=Outline
-      - homepage.icon=si-outline
+      - homepage.icon=sh-outline-light
       - homepage.href=https://docs.${DOMAINNAME}
       - homepage.description=Documentation
       # Traefik
