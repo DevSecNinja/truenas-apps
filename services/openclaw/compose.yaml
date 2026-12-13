@@ -61,6 +61,9 @@ services:
           mv "$${old}" "$${dest}" # Recover from an interrupted swap
         fi
         if [ -f "$${dest}/$${entry}" ] && [ "$$(cat "$${dest}/.installed" 2>/dev/null)" = "$${want}" ]; then
+          if [ -f /mcp/.karakeep.failed ] || [ -f /mcp/.karakeep.retry ]; then
+            echo "WARNING: an earlier Karakeep MCP install failed. Run 'sudo docker restart openclaw' once so the gateway starts the current Karakeep MCP server." >&2
+          fi
           rm -f /mcp/.karakeep.failed /mcp/.karakeep.retry
           echo "Karakeep MCP install is current"
           exit 0
