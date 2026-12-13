@@ -307,6 +307,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                     |
 | 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                        |
 | 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                           |
+| 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                   |
 | 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                      |
 | 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                      |
 | 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                        |
@@ -375,6 +376,24 @@ PostgreSQL uses image identity `70:70`, Valkey uses `999:1000`, and Tika uses
 `35002:35002`, as declared in Compose. These do not require additional TrueNAS
 service accounts. Use elevated operator access for recovery; do not broaden
 private data permissions or grant shared media/document group access.
+
+#### TREK Identity
+
+Registry key `trek` declares the account below (`account_id: 3134`,
+`admin_group_member: false`), separate from Pocket ID's identity.
+`truenas-prep-app.sh trek` provisions it during the
+[post-merge deployment](services/trek.md#post-merge-deployment); host
+provisioning was pending as of 2026-12-12.
+
+| App  | Username       | UID  | Primary group  | Primary GID | Shared memberships | Services using the identity                                           |
+| ---- | -------------- | ---- | -------------- | ----------- | ------------------ | --------------------------------------------------------------------- |
+| TREK | `svc-app-trek` | 3134 | `svc-app-trek` | 3134        | None               | `trek`, `trek-db-backup` backup process, `trek-init` ownership target |
+
+Init and the backup supervisor start as root; they do not run as the host
+account. Backup's pre-init creates and checks image-local `trekbackup` using
+the same identity, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
+Keep administrative recovery elevated, not enabled by broader group
+access.
 
 #### Pocket ID Candidate Identity Reservation
 
@@ -496,7 +515,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, and Pocket ID use only their dedicated primary groups; they require no
+changedetection.io, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -527,10 +546,10 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **19 app stacks** using the existing dedicated
+The registry currently declares **20 app stacks** using the existing dedicated
 account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `unifi`, and
+`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `unifi`, and
 `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
@@ -543,6 +562,10 @@ primary GID from the registry. `admin_group_member` is `false` for every
 enrolled app except Dawarich, whose existing administrative-access requirement
 remains enabled. Enrollment does not change Compose runtime identities or
 make every container use the host account.
+
+TREK was added to the registry on 2026-12-12 when it was activated; follow its
+[post-merge deployment](services/trek.md#post-merge-deployment) for the
+app-first sequence.
 
 A registry key identifies an app stack under `services/`, not an individual
 init, browser, database, or backup container. Outline is enrolled because its
@@ -1219,6 +1242,42 @@ backup. Follow [Restore Open Archiver](BACKUP.md#restore-open-archiver) for a
 quiesced checkpoint, matching queue recovery, and preservation of the original
 encryption keys. Do not export these private paths through shared media or SMB
 datasets.
+
+### TREK Storage
+
+Registry key `trek` declares `vm-pool/apps/services/trek`, listed in the
+setup dataset list; `truenas-prep-app.sh trek` creates it during the
+[post-merge deployment](services/trek.md#post-merge-deployment). Storage-layer
+backup coverage still needs verification after deployment.
+
+| Path                  | Role                                                                                                                                                                                            |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `./backups/db-backup` | GPG/ZSTD binary SQLite and SHA1 sidecars; deployment-triggered, 48-hour retention; `5.1.4` synthetic live-WAL backup, full recovery, and retention verified 2026-11-21, not production coverage |
+| `./config`            | Read-only Git-tracked backup wrapper; never chowned by init                                                                                                                                     |
+| `./data/app`          | SQLite `travel.db`, WAL/SHM, and persisted encryption/JWT key material                                                                                                                          |
+| `./data/uploads`      | Private travel documents, separate from the database dump                                                                                                                                       |
+
+`trek-init` recursively assigns both data children to the
+[dedicated identity](#trek-identity), applies `u=rwX,g=,o=`, and
+restricts `./data` to mode `0700`. The backup image manages its output
+ownership separately. Do not share these paths through media groups or SMB.
+The [2026-11-21 Linux AMD64 evidence](services/trek.md#november-21-candidate-514)
+verified full synthetic recovery of all 554 schema objects, original keys,
+encrypted values, uploads, and pre-upgrade sessions, repeated after recreation,
+against the superseded `5.1.4`.
+Read-only live-WAL backup, output ownership/mode `0600`, 48-hour
+retention, and test-resource cleanup passed. Keys/uploads were unchanged
+while the writer changed database records; this is not a coordinated backup
+of changing uploads.
+Target-host coordinated recovery and a real-container retention drill are
+[post-merge checks](services/trek.md#post-merge-checks) for the adopted `5.3.0`;
+see the [December 12 synthetic evidence](services/trek.md#december-12-530-upgrade-synthetic).
+Main's v5 backup harness does not prove TREK-specific consistent recovery
+with a replacement backup image.
+After deployment, verify recursive snapshots, replication, and
+off-site recovery for the actual child dataset before claiming protection.
+Restore the database, original keys, and uploads as one consistent set; see
+[TREK coverage and restore](BACKUP.md#trek-coverage-and-restore).
 
 ### Pocket ID Dataset
 
