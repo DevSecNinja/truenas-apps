@@ -168,9 +168,13 @@ Paperless signs users in only through Pocket ID:
 
 `PAPERLESS_DISABLE_REGULAR_LOGIN` only hides the login form. A higher-priority
 router, `paperless-local-login-deny` (priority `200`), returns `403` for
-`/admin/login/` and `/api/token/`. It uses the same TEST-NET deny allowlist
-pattern as TREK's register deny. A staff user with an OIDC session can still
-reach `/admin/`.
+`/admin/login/`, `/api/token/`, `/accounts/password/…`, the browser and
+social signup pages, and the headless (`/api/auth/headless/…`) signup and
+password endpoints. Signup needs this proxy block: on a fresh database
+Paperless opens signup regardless of the signup settings and makes the first
+account a superuser. The router uses the same TEST-NET deny allowlist pattern
+as TREK's register deny. A staff user with an OIDC session can still reach
+`/admin/`.
 
 Access logs are off on the browser router because OIDC callbacks carry
 authorization codes in the query string.
@@ -485,12 +489,13 @@ sign-in was not part of that test.
     documents are visible to every user. In **Workflows**, add a trigger
     **Consumption Started** for all sources and an **Assignment** action that
     sets the owner to your user.
-2. Check that the local-credential paths are denied through Traefik. Both
-    commands must print `403`:
+2. Check that the local-credential and signup paths are denied through
+    Traefik. Every command must print `403`:
 
     ```sh
-    curl -s -o /dev/null -w '%{http_code}\n' "https://paperless.${DOMAINNAME}/admin/login/"
-    curl -s -o /dev/null -w '%{http_code}\n' "https://paperless.${DOMAINNAME}/api/token/"
+    for path in admin/login/ api/token/ accounts/signup/ accounts/password/reset/ api/auth/headless/browser/v1/auth/signup; do
+        curl -s -o /dev/null -w "%{http_code} /${path}\n" "https://paperless.${DOMAINNAME}/${path}"
+    done
     ```
 
 3. Check the Homepage tile and the Gatus endpoint.

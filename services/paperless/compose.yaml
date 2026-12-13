@@ -172,12 +172,16 @@ services:
       - "traefik.http.routers.paperless-rtr.service=paperless"
       - "traefik.http.services.paperless.loadbalancer.server.port=8000"
       # PAPERLESS_DISABLE_REGULAR_LOGIN only hides the form. Deny the
-      # remaining local-credential entry points (Django admin login and API
-      # token issuance); a staff OIDC session still reaches /admin/.
+      # remaining local-credential entry points (Django admin login, API
+      # token issuance, password reset) and every signup path, browser and
+      # headless: Paperless opens signup on a fresh database regardless of
+      # the signup settings. A staff OIDC session still reaches /admin/.
       # 192.0.2.1 (TEST-NET-1) never matches a client.
       - >-
         traefik.http.routers.paperless-local-login-deny.rule=Host(`paperless.${DOMAINNAME}`) &&
-        (PathRegexp(`(?i)^/admin/login/?$`) || PathRegexp(`(?i)^/api/token/?$`))
+        (PathRegexp(`(?i)^/admin/login/?$`) || PathRegexp(`(?i)^/api/token/?$`) ||
+        PathRegexp(`(?i)^/accounts/(social/)?signup/?$`) || PathRegexp(`(?i)^/accounts/password/`) ||
+        PathRegexp(`(?i)^/api/auth/headless/[^/]+/v1/auth/(signup|password/)`))
       - "traefik.http.routers.paperless-local-login-deny.entrypoints=https"
       - "traefik.http.routers.paperless-local-login-deny.priority=200"
       - "traefik.http.routers.paperless-local-login-deny.middlewares=paperless-deny-all"

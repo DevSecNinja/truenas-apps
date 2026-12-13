@@ -236,13 +236,6 @@
       addLabels: ["merge: manual"],
     },
     {
-      description: "Require exact-artifact review for every Trek image update",
-      matchDatasources: ["docker"],
-      matchFileNames: ["services/trek/compose.yaml"],
-      automerge: false,
-      groupName: null,
-    },
-    {
       description: "Require exact-artifact review for every Paperless-ngx image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/paperless/compose.yaml"],
@@ -255,6 +248,13 @@
       description: "Require review for the Paperless-ngx base image of the derived build",
       matchDatasources: ["docker"],
       matchPackageNames: ["ghcr.io/paperless-ngx/paperless-ngx"],
+      automerge: false,
+      groupName: null,
+    },
+    {
+      description: "Require exact-artifact review for every Trek image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/trek/compose.yaml"],
       automerge: false,
       groupName: null,
     },

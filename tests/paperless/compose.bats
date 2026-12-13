@@ -79,16 +79,34 @@ q() {
     grep -qx 'traefik.http.routers.paperless-monitor.entrypoints=monitoring' <<<"${labels}"
 }
 
-@test "local-credential paths are denied ahead of the browser router" {
+@test "local-credential and signup paths are denied ahead of the browser router" {
     local labels rule
     labels="$(q '.services.paperless.labels[]')"
     rule="$(grep '^traefik.http.routers.paperless-local-login-deny.rule=' <<<"${labels}")"
-    grep -qF '^/admin/login/?$' <<<"${rule}"
-    grep -qF '^/api/token/?$' <<<"${rule}"
     grep -qx 'traefik.http.routers.paperless-local-login-deny.entrypoints=https' <<<"${labels}"
     grep -qx 'traefik.http.routers.paperless-local-login-deny.priority=200' <<<"${labels}"
     grep -qx 'traefik.http.routers.paperless-local-login-deny.middlewares=paperless-deny-all' <<<"${labels}"
     grep -qx 'traefik.http.middlewares.paperless-deny-all.ipallowlist.sourcerange=192.0.2.1/32' <<<"${labels}"
+    # Evaluate the PathRegexp alternatives (RE2-compatible subset) against
+    # paths that must be denied and paths the app and OIDC flow still need.
+    run node -e '
+        const rule = process.argv[1];
+        const res = [...rule.matchAll(/PathRegexp\(`([^`]+)`\)/g)].map(([, p]) =>
+            new RegExp(p.replace(/^\(\?i\)/, ""), "i"));
+        const denied = (path) => res.some((re) => re.test(path));
+        const mustDeny = ["/admin/login/", "/ADMIN/LOGIN", "/api/token/", "/accounts/signup/",
+            "/accounts/social/signup/", "/accounts/password/reset/",
+            "/api/auth/headless/browser/v1/auth/signup", "/api/auth/headless/app/v1/auth/password/request"];
+        const mustAllow = ["/", "/accounts/login/", "/accounts/oidc/pocket-id/login/",
+            "/accounts/oidc/pocket-id/login/callback/", "/admin/", "/api/documents/", "/api/tokens/"];
+        const bad = [...mustDeny.filter((p) => !denied(p)).map((p) => "not denied: " + p),
+            ...mustAllow.filter(denied).map((p) => "wrongly denied: " + p)];
+        if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
+    ' "${rule}"
+    [ "${status}" -eq 0 ] || {
+        echo "${output}"
+        return 1
+    }
 }
 
 @test "data services and parsers never join the routable frontend network" {

@@ -1199,7 +1199,10 @@ with `chain-auth@file` as the outer gate and native Pocket ID OIDC inside
 (django-allauth, `provider_id` `pocket-id`, PKCE). Regular login and all
 signups are off. `PAPERLESS_DISABLE_REGULAR_LOGIN` only hides the form, so the
 priority-200 `paperless-local-login-deny` router returns `403` for
-`/admin/login/` and `/api/token/` through a TEST-NET-only IP allowlist. The
+`/admin/login/`, `/api/token/`, password reset, and every browser, social and
+headless signup path through a TEST-NET-only IP allowlist. Paperless opens
+signup on a fresh database regardless of its settings, so this block must be
+in place before the first owner bootstrap. The
 browser router disables its access logs because OIDC callbacks carry codes in
 the query string. There is no mobile route.
 
