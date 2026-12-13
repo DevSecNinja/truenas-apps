@@ -566,6 +566,15 @@ class Reconciler:
         self.gitea.ensure_org()
         local = self.gitea.list_repos()
         self.recover_pending(local)
+        # Every managed mirror, active or frozen, must stay private on every
+        # run, before any guard can stop it and independent of credential
+        # rotation or any later change.
+        for repo in local:
+            if repo.mirror and (repo.github_id() is not None or any(t.startswith(RENAMED_PREFIX) for t in repo.topics)):
+                try:
+                    self.ensure_private(repo)
+                except SyncError as exc:
+                    self.report.errors.append(f"{repo.name}: could not make private: {exc}")
         excluded = {r.id for r in upstream if not self.in_scope(r)}
         listed = {r.id for r in upstream}
         wanted = {r.id: r for r in upstream if r.id not in excluded and self.valid(r)}
@@ -581,14 +590,6 @@ class Reconciler:
             by_id[gid] = repo
 
         self.guard_mass_pause(listed, excluded, by_id)
-        # Every managed mirror, active or frozen, must stay private on every
-        # run, independent of credential rotation or any later change.
-        for repo in local:
-            if repo.mirror and (repo.github_id() is not None or any(t.startswith(RENAMED_PREFIX) for t in repo.topics)):
-                try:
-                    self.ensure_private(repo)
-                except SyncError as exc:
-                    self.report.errors.append(f"{repo.name}: could not make private: {exc}")
         self.rotate_credentials(login, local)
 
         for gid in sorted(by_id):
@@ -754,11 +755,14 @@ class Reconciler:
             log("warn", "made mirror private", repo=repo.name)
 
     def adopt(self, repo: GiteaRepo, gh: GitHubRepo, login: str) -> None:
+        # As for a new mirror, record the ID before the topic write can fail.
+        self.set_pending(repo.name, gh.id)
         self.ensure_private(repo)
         # Its remote may still carry an older token, so refresh it next.
         self.set_credentials(repo.name, login)
         self.report.credentials_updated += 1
         self.gitea.set_topics(repo.name, self.desired_topics(repo.topics, gh))
+        self.set_pending(repo.name, None)
         if repo.interval != self.cfg.interval_seconds:
             self.gitea.patch(repo.name, {"mirror_interval": self.cfg.interval})
         self.report.adopted.append(repo.name)

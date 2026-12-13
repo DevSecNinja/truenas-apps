@@ -41,7 +41,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (35 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (36 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -299,8 +299,11 @@ at the old URL, which GitHub redirects only until that name is reused.
     repository behind.
 - **Privacy:** `FORCE_PRIVATE` covers only new repositories, so on every run
     the job makes every managed mirror, active or frozen, private before it
-    changes anything else, and does the same before adopting a mirror.
-- **Identity before migration:** before each migration the job records
+    changes anything else, and does the same before adopting a mirror. The
+    privacy pass runs before the mass-pause guard, so a refused mass pause
+    never stops a mirror from being made private.
+- **Identity before migration or adoption:** before each migration, and
+    before adopting an existing unmanaged mirror, the job records
     `<name> -> GitHub ID` under `pending_ids` in `./data/mirror-sync/state.json`
     and clears it once the `github-id-<id>` topic is written. If that write
     failed, the next run writes the recorded ID back before any rename or
