@@ -1605,12 +1605,23 @@ nobody can log in or decrypt a vault.
 
 Bitwarden has `admin_group_member=false` and its `./data` tree belongs to
 `svc-app-bitwarden` (`3126:3126`), so the file operations below need `sudo`.
+Run them from `/mnt/vm-pool/apps` on `svlnas` with
+`/mnt/vm-pool/apps/scripts/aliases.sh` sourced. TrueNAS runs the app as the
+Compose project `ix-bitwarden`; the `dccd-down` and `dccd-app` aliases use
+that project name, so a plain `docker compose -f ... down` would leave the
+live vault running.
 
-1. Stop the stack so nothing holds `vault.db` or its WAL open:
+1. Pause the scheduled DCCD cron job in the TrueNAS UI and wait until no
+    deployment is running (`pgrep -af dccd.sh` prints nothing). A scheduled
+    run would otherwise redeploy `main` and reopen or back up a half-restored
+    vault. Then stop the app so nothing holds `vault.db` or its WAL open:
 
     ```sh
-    docker compose -f services/bitwarden/compose.yaml down
+    dccd-down bitwarden
+    sudo docker ps --filter name=bitwarden --format '{{.Names}} {{.Status}}'
     ```
+
+    The second command must print nothing.
 
 2. Preserve the current state. Take a ZFS snapshot of the dataset (or copy
     `services/bitwarden/data` aside). This is the rollback point:
@@ -1665,17 +1676,18 @@ Bitwarden has `admin_group_member=false` and its `./data` tree belongs to
     sudo chown -R 3126:3126 services/bitwarden/data
     ```
 
-6. Start the stack after `integrity_check` returns `ok`:
+6. Start the app after `integrity_check` returns `ok`:
 
     ```sh
-    docker compose -f services/bitwarden/compose.yaml up -d
+    dccd-app bitwarden
     ```
 
 7. Log in to the web vault as an existing user and open an item. This is the
     only meaningful check: a healthy container and a passing
     `integrity_check` do not show that the key ring matches the dump. If
-    login fails, stop the stack and check the key ring before changing
-    anything else.
+    login fails, stop the app with `dccd-down bitwarden` and check the key
+    ring before changing anything else. Re-enable the DCCD cron job only
+    after the login and item check succeed.
 
 ---
 

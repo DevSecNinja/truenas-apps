@@ -186,7 +186,7 @@ Both paths were exercised in the synthetic test below.
 
 - **Configuration only** (the vault works but something else is wrong): merge a revert PR of this change, then run `dccd-app bitwarden`. The previous root-start entrypoint re-chowns `./data` to `3126:3126` itself, and data written under the rootless configuration stays readable.
 - **Data damaged:** this discards vault changes made after the snapshot.
-    1. Merge the revert PR first, so the scheduled DCCD run does not redeploy the rootless configuration, and pause the DCCD cron job in the TrueNAS UI until the restore is finished.
+    1. Merge the revert PR first, so the scheduled DCCD run does not redeploy the rootless configuration. Pause the DCCD cron job in the TrueNAS UI until the restore is finished, and wait until `pgrep -af dccd.sh` prints nothing.
     2. Stop the app and restore `./data` from the pre-change snapshot (replace `<snapshot>` with the name from step 2 above):
 
         ```sh
