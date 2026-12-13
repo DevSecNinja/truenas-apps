@@ -1,0 +1,135 @@
+---
+# Traefik routers without an outer gate. Policy and approval rules:
+# docs/ARCHITECTURE.md#outer-gate-policy. scripts/check-outer-gates.mjs
+# fails when a router on a client entrypoint has no Forward Auth, header
+# secret or client certificate and is not listed here, or when an entry is
+# stale, expired, or approved by anyone other than the owner.
+#
+# status:
+#   approved              The owner approved it personally. Requires
+#                         approved_by (owner handle), approved_on and
+#                         review_by. Only the owner fills in these fields.
+#   pending-owner-review  Existed before the policy (recorded on or before
+#                         2026-12-13) and still awaits the owner's decision.
+#                         New routes cannot use this status.
+#
+# Keep reasons and controls generic: this repository is public.
+exceptions:
+  - file: services/bitwarden/compose.yaml
+    router: bitwarden-rtr
+    status: pending-owner-review
+    reason: Native clients and browser extensions authenticate to the API directly and cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - Application login
+      - The admin path has its own Forward Auth router
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/dawarich/compose.yaml
+    router: dawarich-ingest-rtr
+    status: pending-owner-review
+    reason: Third-party location trackers post points with an API key and cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - POST only, to three exact ingestion paths
+      - Dawarich API key required by the application
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/gatus/compose.yaml
+    router: gatus-rtr
+    status: pending-owner-review
+    reason: Browser route recorded before the policy; owner decision pending.
+    compensating_controls:
+      - Read-only status page
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/home-assistant/compose.yaml
+    router: home-assistant-rtr
+    status: pending-owner-review
+    reason: The Companion app uses Home Assistant's own OAuth flow, which a Forward Auth redirect would break.
+    compensating_controls:
+      - Application login with multi-factor authentication and long-lived tokens
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/homepage/compose.yaml
+    router: homepage-rtr
+    status: pending-owner-review
+    reason: Browser route recorded before the policy; owner decision pending.
+    compensating_controls:
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/immich/compose.yaml
+    router: immich-mobile-rtr
+    status: pending-owner-review
+    reason: Separate mobile hostname for the native app, which cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - Application login
+      - Rate limiting and Immich security headers
+      - A header-secret gate is proposed in a separate pull request
+    recorded: 2026-12-13
+  - file: services/openclaw/compose.yaml
+    router: openclaw-mobile-rtr
+    status: pending-owner-review
+    reason: Separate mobile hostname for the native app, which cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - Source address allowlist for the home and VPN networks
+      - Application device pairing and identity-header stripping
+      - A header-secret gate is proposed in a separate pull request
+    recorded: 2026-12-13
+  - file: services/plex/compose.yaml
+    router: plex-rtr
+    status: pending-owner-review
+    reason: Plex clients authenticate through the vendor's account service and cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - Application login through the vendor account service
+      - Rate limiting and Plex security headers
+    recorded: 2026-12-13
+  - file: services/pocket-id/compose.yaml
+    router: pocket-id-rtr
+    status: pending-owner-review
+    reason: The identity provider must be reachable before any user can sign in, including through Forward Auth.
+    compensating_controls:
+      - Passkey sign-in at the identity provider
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/traefik-forward-auth/compose.svlazext.yaml
+    router: traefik-forward-auth-rtr
+    status: pending-owner-review
+    reason: The Forward Auth callback endpoint cannot sit behind itself.
+    compensating_controls:
+      - Serves only the sign-in redirect and callback
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/traefik-forward-auth/compose.yaml
+    router: traefik-forward-auth-rtr
+    status: pending-owner-review
+    reason: The Forward Auth callback endpoint cannot sit behind itself.
+    compensating_controls:
+      - Serves only the sign-in redirect and callback
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/trek/compose.yaml
+    router: trek-mcp-rtr
+    status: pending-owner-review
+    reason: OpenClaw's MCP client completes TREK's OAuth flow and calls MCP as a machine client, which cannot pass Forward
+      Auth.
+    compensating_controls:
+      - Matches only OpenClaw's source range on its own Docker network
+      - Exact MCP, OAuth client and discovery paths and methods; everything else falls through to Forward Auth
+      - TREK OAuth bearer tokens with user consent and read-only scopes
+      - Rate limiting and TREK security headers
+    recorded: 2026-12-13
+  - file: services/unifi/compose.yaml
+    router: unifi-guest-rtr
+    status: pending-owner-review
+    reason: The guest portal must be reachable by guests before they sign in.
+    compensating_controls:
+      - Guest portal only
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/unifi/compose.yaml
+    router: unifi-rtr
+    status: pending-owner-review
+    reason: The controller relies on its own login.
+    compensating_controls:
+      - Application login
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13

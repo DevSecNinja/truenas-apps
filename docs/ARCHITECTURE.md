@@ -1165,9 +1165,9 @@ alone are not a coordinated archive backup.
 
 ### TREK Network and Access Model
 
-[TREK](services/trek.md) `5.3.0` is active as of **2026-12-12** and pending
-its first deployment through the
-[post-merge steps](services/trek.md#post-merge-deployment). The owner created
+[TREK](services/trek.md) `5.3.0` is active as of **2026-12-12** and deployed
+on svlnas; see the [post-merge steps](services/trek.md#post-merge-deployment)
+and the [outer-gate rollout](services/trek.md#outer-gate-rollout-2026-12-13). The owner created
 the dedicated confidential Pocket ID client on 2026-12-12. Live sign-in checks
 are optional post-deploy checks (user decision 2026-12-12). Pocket's backup
 exception expires 2026-12-21 and does not cover TREK.
@@ -1182,7 +1182,7 @@ account and dataset. No service has a Compose profile.
 
 | Component        | Access and isolation                                                                                                                                                                                         |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `trek`           | `trek-frontend`; no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only                                                                       |
+| `trek`           | `trek-frontend`; no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; Forward Auth outer gate, then native Pocket ID OIDC                                              |
 | `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22) |
 | `trek-init`      | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                  |
 
@@ -1195,15 +1195,18 @@ Request flow:
 
 ```mermaid
 flowchart LR
-    User --> Proxy["Traefik: chain-no-auth-trek"]
-    Proxy --> App["TREK: native OIDC + authorization"]
-    App <-->|OIDC| ID["Pocket ID: dedicated client"]
+    Browser --> Gate["Traefik trek-rtr: chain-auth-trek"]
+    Gate <-->|forwardAuth| TFA["Traefik Forward Auth"]
+    Gate --> App["TREK: native OIDC + authorization"]
+    App <-->|OIDC| ID["Pocket ID: dedicated TREK client"]
+    OpenClaw["OpenClaw source range"] --> MCP["Traefik trek-mcp-rtr: chain-no-auth-trek"]
+    MCP --> App
 ```
 
 Use issuer `https://id.${DOMAINNAME}`, exact callback
 `https://trek.${DOMAINNAME}/api/auth/oidc/callback`, a confidential dedicated
 client, scopes `openid email profile`, and username claim `preferred_username`.
-No Forward Auth or inferred admin-group mapping applies. Restrict Pocket ID
+No inferred admin-group mapping applies. Restrict Pocket ID
 client assignment to a separate group containing only the bootstrap administrator.
 The first SSO user becomes TREK administrator per the upstream v5 wiki.
 Then set TREK's invitation/SSO auto-provisioning policy before widening access.
@@ -1213,10 +1216,34 @@ offers Entra and Pocket in svlnas default portal `main`; svlazext remains
 Entra-only. TFA's confidential client uses `POCKET_ID_CLIENT_*` and
 `https://auth.${DOMAINNAME}/oauth2/callback`. TREK uses independent
 `OIDC_CLIENT_*` credentials and its own callback above. Do not reuse TFA's
-client or add `chain-auth`: it does not establish native TREK identity and
-may cause two logins. Retain `chain-no-auth-trek` and `OIDC_ONLY=true`. That
-chain uses `middlewares-trek-secure-headers`, which matches the shared secure
-headers but leaves TREK's own CSP in place so its map tile and routing hosts load.
+client: Forward Auth does not establish a native TREK identity.
+
+Since 2026-12-13, under the [outer-gate policy](#outer-gate-policy), `trek-rtr`
+(the whole `trek.${DOMAINNAME}` host) uses `chain-auth-trek@file`:
+`middlewares-rate-limit`, `middlewares-trek-secure-headers`, and
+`middlewares-forward-auth`. TREK keeps `OIDC_ONLY=true` and its native Pocket
+ID sign-in inside that gate, so users sign in twice; with an active Pocket ID
+session the second sign-in is usually quick. This supersedes the 2026-12-12
+guidance to keep `chain-no-auth-trek` on the public router. Both TREK chains use
+`middlewares-trek-secure-headers`, which matches the shared secure headers but
+leaves TREK's own CSP in place so its map tile and routing hosts load.
+
+`trek-mcp-rtr` (priority 100, `chain-no-auth-trek@file`) is a machine path for
+OpenClaw's MCP client, for the integration in open PR #1276. It matches only when
+``ClientIP(`172.30.100.26/31`)`` (OpenClaw's dynamic range on
+`openclaw-frontend`; Traefik's static `.30` is outside it) and only for exact
+MCP, OAuth client, and discovery paths and methods. `ClientIP` uses the TCP
+source address, not `X-Forwarded-For`. Every other request, including the
+browser consent step, falls through to `trek-rtr`. Any future container on
+`openclaw-frontend` would share that source range. The route is a
+`pending-owner-review` exception; see the
+[MCP router details](services/trek.md#openclaw-mcp-router).
+
+The official TREK mobile app loads the web UI in a WebView and cannot add a
+header secret, and a separate mobile hostname would break TREK's SSO. Forward
+Auth therefore blocks it (fail closed). A
+[pending exception request](services/trek.md#mobile-app-access) with options
+awaits the owner's decision; nothing is approved.
 
 `trek-monitor` restricts `monitoring` requests to the TREK Host and
 exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
@@ -1225,16 +1252,20 @@ exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
 `monitoring-ipallowlist@file` (`172.30.100.0/29`) and unpublished port remain
 unchanged; this is not a general UI/API bypass.
 
-Public `trek-rtr` disables only its own access logs with
+`trek-rtr` and `trek-mcp-rtr` disable only their own access logs with
 `observability.accesslogs=false`: shared Traefik's `400-599` access logs retain
 query strings, and Alloy forwards them without redaction. App redaction cannot
 protect rejected OIDC `code` or invitation `token` values at the proxy.
-TREK therefore loses public-router access diagnostics, not app `LOG_LEVEL=info`,
+TREK therefore loses HTTPS-router access diagnostics, not app `LOG_LEVEL=info`,
 health checks, metrics, or backup receipts; other routers are unchanged.
 The monitoring entrypoint already disables access logs. The
 [November 22 synthetic proxy fixture](services/trek.md#november-22-proxy-fixture)
 against `5.1.4` is reported successful; full Docker-provider, production TLS, and real
-native TREK OIDC sign-in were not tested before merge.
+native TREK OIDC sign-in were not tested before merge. The
+[December 13 outer-gate fixture](services/trek.md#december-13-outer-gate-fixture)
+ran the current TREK labels and chains with stub Forward Auth and backend
+services on official Traefik `3.7.19`; all 28 routing probes passed. It is
+synthetic: real TREK, Forward Auth, Pocket ID, and the iOS app were not tested.
 
 Without a Compose profile, raw Compose or generic dccd outside TrueNAS mode
 would start TREK; use the [post-merge steps](services/trek.md#post-merge-deployment).
@@ -1308,6 +1339,86 @@ Entra and existing integrations remain unchanged, except that
 [Traefik Forward Auth](services/traefik-forward-auth.md#identity-providers)
 now offers Pocket ID as a second login provider on svlnas (see
 [Forward Auth login flow](#forward-auth-login-providers)).
+
+### Outer-Gate Policy
+
+Since **2026-12-13**, every Traefik router on a client entrypoint has an outer
+gate in front of the app's own login. Owner direction: Traefik Forward Auth is
+the outer gate for browsers, with native Pocket ID OIDC inside it wherever the
+app supports it. Native clients that cannot pass Forward Auth use a header
+secret or a client certificate instead. Source IP allowlists of home or VPN
+subnets are compensating controls, not outer gates.
+
+`scripts/check-outer-gates.mjs` (Node and yq; development and CI only, not the
+TrueNAS host) reads every router label in `services/*/compose*.yaml`. A
+`compose.<server>.yaml` override is checked on top of its base, only for the
+routers it declares. It recognises three outer gates:
+
+- **Forward Auth:** a router middleware, followed through `@file` chains and
+    label-defined chains, has `forwardAuth`; for example `chain-auth@file` or a
+    `chain-auth-*@file` variant.
+- **Header secret:** the rule has the exact shape
+    ``Host(`...`) && Header(`Name`, `${SECRET_VAR}`)``, optionally followed by
+    ` && (...)` as one parenthesised group, so no top-level alternative can
+    bypass the header. The value is a variable from the service's SOPS
+    `secret.sops.env`, never a literal.
+- **Client certificate (mTLS):** `tls.options=<name>@file`, where that TLS
+    option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
+    non-empty `caFiles`.
+
+A router needs no gate when all its entrypoints are internal (`monitoring`,
+`metrics`), its service is `noop@internal` (redirect only), or it uses a
+deny-all IP allowlist (TEST-NET-1 `192.0.2.0/24` only). Every other router
+without a gate must be listed in `services/traefik/outer-gate-exceptions.yaml`:
+
+| Field                                     | Content                                                                  |
+| ----------------------------------------- | ------------------------------------------------------------------------ |
+| `file`, `router`                          | Compose file and router name                                             |
+| `status`                                  | `approved` or `pending-owner-review`                                     |
+| `reason`                                  | Why the route has no outer gate, in generic wording (the repo is public) |
+| `compensating_controls`                   | List of controls in place                                                |
+| `recorded`                                | Date the entry was recorded                                              |
+| `approved_by`, `approved_on`, `review_by` | Approved entries only                                                    |
+
+- **Approval:** only @DevSecNinja approves an exception, personally. The entry
+    records `approved_by: DevSecNinja`, the approval date, and a later review
+    date. Agents never set `approved` or fill in these fields; they ask the
+    owner. A new route without an outer gate needs the owner's approval in the
+    same PR, before merge.
+- **Review expiry:** once `review_by` has passed, the check fails in CI and
+    pre-commit until the owner reviews the entry again. This is intentional.
+- **Pending entries:** `pending-owner-review` is only valid for routes recorded
+    on or before 2026-12-13, when the policy started. The checker rejects later
+    pending entries.
+- **Other failures:** duplicate entries, missing fields, and stale entries whose
+    router is now gated or removed. Remove a stale entry in the same PR.
+- **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
+    `mise exec -- node scripts/check-outer-gates.mjs` when compose files,
+    Traefik rules, the registry, or the checker change. CI runs the BATS suite
+    `tests/outer-gate/`, which checks the repository and synthetic fixtures.
+
+Routes awaiting owner review. None is approved yet:
+
+| Router                     | Service                                    | Reason                                                          |
+| -------------------------- | ------------------------------------------ | --------------------------------------------------------------- |
+| `bitwarden-rtr`            | Bitwarden Lite                             | Native clients and browser extensions use the API directly      |
+| `dawarich-ingest-rtr`      | Dawarich                                   | Third-party location trackers post with an API key              |
+| `gatus-rtr`                | Gatus                                      | Browser route; owner decision pending                           |
+| `home-assistant-rtr`       | Home Assistant                             | The Companion app uses the app's own OAuth flow                 |
+| `homepage-rtr`             | Homepage                                   | Browser route; owner decision pending                           |
+| `immich-mobile-rtr`        | Immich                                     | Native app; header-secret gate proposed in PR #1191             |
+| `openclaw-mobile-rtr`      | OpenClaw                                   | Native app; header-secret gate proposed in PR #1183             |
+| `plex-rtr`                 | Plex                                       | Clients sign in through the vendor's account service            |
+| `pocket-id-rtr`            | Pocket ID                                  | Must be reachable before any sign-in                            |
+| `traefik-forward-auth-rtr` | Traefik Forward Auth (svlnas and svlazext) | The sign-in callback cannot sit behind itself                   |
+| `trek-mcp-rtr`             | TREK                                       | [OpenClaw machine client](services/trek.md#openclaw-mcp-router) |
+| `unifi-guest-rtr`          | Unifi                                      | Guest portal must be reachable before sign-in                   |
+| `unifi-rtr`                | Unifi                                      | Relies on the application's own login                           |
+
+When PR #1191 or #1183 merges with its header-secret gate, the matching entry
+becomes stale and is removed in that PR. The TREK mobile app is a separate
+[pending exception request](services/trek.md#mobile-app-access), not a registry
+entry: Forward Auth blocks it until the owner decides.
 
 ### Forward Auth Login Providers
 

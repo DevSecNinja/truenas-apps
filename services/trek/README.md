@@ -11,17 +11,18 @@ not merge blockers.
 
 ## Status History
 
-| Date       | Record                                                                                                                                                                                                                                                               |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-11-22 | Pocket ID PR #949 merged at `eafb883`; the operator reported Pocket ID in production with first-admin passkey setup and a post-setup backup (not independently verified). @DevSecNinja accepted the [TREK backup risk](#temporary-backup-risk-exception-2026-11-22). |
-| 2026-12-05 | The operator reported Pocket ID live alongside Entra through traefik-forward-auth. The user decided to keep `5.1.4` in this PR and upgrade later; superseded on 2026-12-12.                                                                                          |
-| 2026-12-12 | @DevSecNinja: "Image is cleared." (image gate, recorded before the version change). The owner created the dedicated TREK Pocket ID client and stored its credentials through SOPS (`d929d554`).                                                                      |
-| 2026-12-12 | The user chose `5.3.0` over `5.2.2` after a scan ([adopted release](#adopted-release-530-2026-12-12)), asked to activate TREK in this PR and make it mergeable, and stated "No need to test sign in." Live sign-in checks are optional post-deploy checks.           |
+| Date       | Record                                                                                                                                                                                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 2026-11-22 | Pocket ID PR #949 merged at `eafb883`; the operator reported Pocket ID in production with first-admin passkey setup and a post-setup backup (not independently verified). @DevSecNinja accepted the [TREK backup risk](#temporary-backup-risk-exception-2026-11-22).                                                                                               |
+| 2026-12-05 | The operator reported Pocket ID live alongside Entra through traefik-forward-auth. The user decided to keep `5.1.4` in this PR and upgrade later; superseded on 2026-12-12.                                                                                                                                                                                        |
+| 2026-12-12 | @DevSecNinja: "Image is cleared." (image gate, recorded before the version change). The owner created the dedicated TREK Pocket ID client and stored its credentials through SOPS (`d929d554`).                                                                                                                                                                    |
+| 2026-12-12 | The user chose `5.3.0` over `5.2.2` after a scan ([adopted release](#adopted-release-530-2026-12-12)), asked to activate TREK in this PR and make it mergeable, and stated "No need to test sign in." Live sign-in checks are optional post-deploy checks.                                                                                                         |
+| 2026-12-13 | @DevSecNinja reported that the official iOS app connected without a header secret or client certificate and asked for an outer gate, with exceptions only by personal approval. `trek-rtr` moved behind Forward Auth; the mobile app is blocked pending the [owner's decision](#mobile-app-access); `trek-mcp-rtr` was added for [OpenClaw](#openclaw-mcp-router). |
 
 ## Why
 
-Keep trip planning and uploaded travel documents on TrueNAS, using native
-Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
+Keep trip planning and uploaded travel documents on TrueNAS, behind Traefik
+Forward Auth as the outer gate with TREK's native Pocket ID OIDC inside it.
 
 ## Compose Files
 
@@ -34,15 +35,15 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 TREK settings as configured in Compose:
 
-| Setting                      | Value                                                                                               |
-| ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| Application                  | `https://trek.${DOMAINNAME}`                                                                        |
-| Issuer / discovery           | `https://id.${DOMAINNAME}` / `https://id.${DOMAINNAME}/.well-known/openid-configuration`            |
-| Exact callback               | `https://trek.${DOMAINNAME}/api/auth/oidc/callback`                                                 |
-| Client                       | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects |
-| TREK scopes / username claim | `openid email profile` / `preferred_username`                                                       |
-| Authentication               | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping                             |
-| Proxy                        | HTTPS, `chain-no-auth-trek@file` (rate limit and shared headers, TREK's own CSP); no Forward Auth   |
+| Setting                      | Value                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Application                  | `https://trek.${DOMAINNAME}`                                                                                                          |
+| Issuer / discovery           | `https://id.${DOMAINNAME}` / `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                              |
+| Exact callback               | `https://trek.${DOMAINNAME}/api/auth/oidc/callback`                                                                                   |
+| Client                       | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects                                   |
+| TREK scopes / username claim | `openid email profile` / `preferred_username`                                                                                         |
+| Authentication               | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping                                                               |
+| Proxy                        | HTTPS, `chain-auth-trek@file` (rate limit, shared headers with TREK's own CSP, Forward Auth); OpenClaw's MCP path uses `trek-mcp-rtr` |
 
 The [svlnas TFA template at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/services/traefik-forward-auth/config/config.yaml)
 offers Entra and Pocket in default portal `main`;
@@ -54,10 +55,17 @@ These are separate confidential clients:
 | TREK native OIDC     | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET`           | `https://trek.${DOMAINNAME}/api/auth/oidc/callback` |
 | Traefik Forward Auth | `POCKET_ID_CLIENT_ID` / `POCKET_ID_CLIENT_SECRET` | `https://auth.${DOMAINNAME}/oauth2/callback`        |
 
-Do not reuse the TFA client or add `chain-auth`: Forward Auth does not establish
-a native TREK identity and may cause two logins. Keep `OIDC_ONLY=true` and
-`chain-no-auth-trek@file`. That chain is `chain-no-auth` with
-`middlewares-trek-secure-headers`, which keeps the shared HSTS, frame, sniffing,
+Do not reuse the TFA client: Forward Auth does not establish a native TREK
+identity. Since 2026-12-13, under the
+[outer-gate policy](../ARCHITECTURE.md#outer-gate-policy), `trek-rtr` covers the
+whole host with `chain-auth-trek@file`: `middlewares-rate-limit`,
+`middlewares-trek-secure-headers`, and `middlewares-forward-auth`. TREK keeps
+`OIDC_ONLY=true` and its own Pocket ID sign-in inside that gate, so users sign
+in twice: Forward Auth first, then TREK's Pocket ID login, which is usually
+quick with an active Pocket ID session. This supersedes the 2026-12-12 guidance
+to keep `chain-no-auth-trek@file` on the public router; that chain now serves
+only [`trek-mcp-rtr`](#openclaw-mcp-router).
+`middlewares-trek-secure-headers` keeps the shared HSTS, frame, sniffing,
 referrer and permissions headers but does not replace TREK's own CSP. The shared
 `connect-src 'self'` would block the tile, geocoding, routing and weather hosts
 listed in TREK's helmet policy, so maps would not load.
@@ -77,6 +85,80 @@ returns `403` for any case or trailing-slash variant of that path, so native
 password and invitation registration is unavailable; SSO users are provisioned
 through the OIDC callback instead. Verify the denial through the real Traefik
 route against the empty database during [post-merge deployment](#post-merge-deployment).
+
+### Mobile App Access
+
+**Pending exception request, not approved.** As of 2026-12-13, Forward Auth
+blocks the official mobile app (fail closed) until @DevSecNinja decides.
+
+Findings from upstream first-party sources at tag `v5.3.0` (commit
+`b97d3b49042e5c031209817565166ecee6ff2e6d`; upstream moved from
+`mauriceboe/TREK` to `liketrek/TREK`):
+
+- **App type:** the iOS and Android app "TREK Travel Planner" is a Capacitor
+    wrapper that loads the server's web UI in a WebView
+    ([Native-Apps.md](https://github.com/liketrek/TREK/blob/v5.3.0/wiki/Native-Apps.md)).
+- **Header secret:** not possible. "Behind a sign-in proxy" states that header
+    or service-token rules without a sign-in page cannot work: "The app cannot
+    add headers to the requests the TREK interface makes." The Karakeep and
+    Dawarich header-secret pattern does not apply.
+- **Client certificate:** supported through a per-device `.p12` imported into
+    the app ("Client certificates (mTLS)"). The app does not use
+    system-installed certificates.
+- **SSO:** sign-in runs in the system browser (Safari or Custom Tabs), starting
+    at `${server}/api/auth/native/start`. TREK binds the `trek_oidc_state` state
+    cookie and the exchange to the browser on the `APP_URL` host and derives the
+    redirect URI from `APP_URL`
+    ([`oidc.controller.ts`](https://github.com/liketrek/TREK/blob/v5.3.0/server/src/nest/oidc/oidc.controller.ts)).
+    A separate mobile hostname would fail with `invalid_state`, so the dedicated
+    mobile hostname used for Immich and OpenClaw does not work for TREK.
+- **In-app proxy sign-in:** the app has a "Sign in to …" mode for proxies with
+    a sign-in page, but only the sign-in host seen during the address check
+    opens inside the app. Other hosts, such as the identity providers behind the
+    Forward Auth provider chooser, open in the system browser, and passkeys do
+    not work in embedded WebViews. Untested; likely does not work with this
+    Forward Auth setup.
+
+Options for the owner:
+
+| Option                             | Change                                                                                                                                | Notes                                                                                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. mTLS on the whole TREK host     | Traefik TLS option with `clientAuth.caFiles` from the owner's own CA and `RequireAndVerifyClientCert`; a per-device `.p12` in the app | A recognised outer gate, so no exception is needed, but a design change: it replaces Forward Auth on that host, and every browser and device needs its own certificate |
+| B. In-app proxy sign-in            | Try the app's "Sign in to …" mode against Forward Auth                                                                                | Untested; likely fails for the reasons above                                                                                                                           |
+| C. Exception without an outer gate | Remove the outer gate for the app                                                                                                     | Means reopening the whole TREK host, because a separate hostname breaks SSO. Not recommended                                                                           |
+
+Only the owner can approve an exception; it would be recorded in
+`services/traefik/outer-gate-exceptions.yaml` per the
+[outer-gate policy](../ARCHITECTURE.md#outer-gate-policy). Until then the app
+stays blocked and browsers remain the supported client.
+
+### OpenClaw MCP Router
+
+`trek-mcp-rtr` is a machine path for the OpenClaw-to-TREK read-only MCP
+integration in open PR #1276, which pins `trek.${DOMAINNAME}` to Traefik's
+`openclaw-frontend` address `172.30.100.30` with `extra_hosts`.
+
+| Setting      | Value                                                                                                                                                                            |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Router       | Priority `100`, `chain-no-auth-trek@file` (rate limit and TREK headers), access logs off                                                                                         |
+| Source       | ``ClientIP(`172.30.100.26/31`)``: OpenClaw's dynamic range on `openclaw-frontend` (`172.30.100.24/29`, `ip_range` `.24/30`, gateway `.25`); Traefik's static `.30` is outside it |
+| MCP          | `/mcp` or `/mcp/...` with `GET`, `POST`, or `DELETE`                                                                                                                             |
+| OAuth client | `POST` to `/oauth/register`, `/oauth/token`, or `/oauth/revoke`                                                                                                                  |
+| Discovery    | `GET` under `/.well-known/oauth-`                                                                                                                                                |
+
+- Every other request from OpenClaw, and every request from any other source,
+    falls through to `trek-rtr` and Forward Auth.
+- The browser consent step (`/oauth/authorize`, then the SPA's
+    `/oauth/consent`, then `/api/oauth/authorize`) stays behind Forward Auth.
+    With PR #1276, `mcp login trek` opens the consent URL in the browser, which
+    passes Forward Auth first.
+- `ClientIP` matches the TCP source address, not `X-Forwarded-For`.
+- Any future container on `openclaw-frontend` would share that source range.
+- The route has no outer gate and is recorded as `pending-owner-review` in
+    `services/traefik/outer-gate-exceptions.yaml`. Compensating controls: the
+    source range, exact paths and methods, TREK OAuth bearer tokens with user
+    consent and read-only scopes, rate limiting, and TREK security headers. It
+    is not approved.
 
 ## Architecture
 
@@ -113,17 +195,20 @@ No community-sharing consent or add-on enablement is granted.
 
 ### Proxy Health and Log Privacy
 
+- `trek-rtr` uses `chain-auth-trek@file` (Forward Auth outer gate);
+    `chain-no-auth-trek@file` serves only the source-restricted
+    [`trek-mcp-rtr`](#openclaw-mcp-router).
 - `trek-monitor` matches only ``Host(`trek.${DOMAINNAME}`)`` and
     ``Path(`/api/health/ready`)`` on `monitoring`, with `chain-no-auth@file`.
     Gatus uses `http://172.30.100.6:8444/api/health/ready`, the
     `Host: trek.${DOMAINNAME}` header, and `client.ignore-redirect=true`.
     The existing entrypoint-level `monitoring-ipallowlist@file` restricts sources
     to `172.30.100.0/29`; port `8444` remains unpublished.
-- Public `trek-rtr` sets `observability.accesslogs=false`. Shared Traefik logs
+- `trek-rtr` and `trek-mcp-rtr` set `observability.accesslogs=false`. Shared Traefik logs
     `400-599` responses with query strings, and Alloy forwards those logs without
     redaction. Rejected OIDC callbacks or invitations could otherwise expose
     `code` or `token`; app-level redaction cannot protect proxy logs.
-- Only TREK's public router loses those proxy access diagnostics; other routers
+- Only TREK's two HTTPS app routers lose those proxy access diagnostics; other routers
     and shared logging are unchanged. The monitoring entrypoint already disables
     access logs.
 - The `trek` container uses `logging: driver: none`, like Pocket ID. The
@@ -139,6 +224,28 @@ No community-sharing consent or add-on enablement is granted.
 
 Native TREK OIDC sign-in was not live-tested before merge (user decision
 2026-12-12); the logging change is not a claim of blanket log privacy.
+
+#### December 13 Outer-Gate Fixture
+
+**Recorded 2026-12-13 synthetic results; not production acceptance.**
+Official `docker.io/library/traefik:v3.7.19` (not the pinned DHI image) on
+Podman used a file-provider translation of the actual TREK labels plus the
+repository's `middlewares.yml` and `middlewares-chains.yml`. A stub backend
+stood in for TREK, and a stub Forward Auth service returned `302` to an auth URL
+unless a test session header was present. Networks mirrored `openclaw-frontend`
+(`172.30.100.24/29`, Traefik `.30`) and the Gatus network (`172.30.100.0/29`,
+Traefik `.6`). All 28 probes passed.
+
+| Source                                 | Results                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| LAN client                             | `GET /` → `302` (auth); with the test session → `200` from the stub backend. App probe `GET /api/health/features` → `302` with and without an arbitrary header. `POST /api/auth/native/exchange` → `302`. `POST /mcp`, discovery, and `POST /oauth/token` → `302`. `POST /api/auth/register` → `403` even after Forward Auth; `GET /API/Auth/Register/` → `403`. `POST /mcp` with spoofed `X-Forwarded-For` and `X-Real-Ip` of OpenClaw → `302` |
+| OpenClaw source `.26`                  | `POST`, `GET`, and `DELETE /mcp`, `GET /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-authorization-server`, and `POST` to `/oauth/register`, `/oauth/token`, and `/oauth/revoke` → `200`. `GET /oauth/authorize` → `302`. `PUT /mcp`, `POST /mcpx`, `GET /oauth/token`, and `GET /api/trips` → `302`                                                                                                                      |
+| Other `openclaw-frontend` source `.28` | `POST /mcp` → `302`                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Monitoring                             | Gatus source → `200` on `/api/health/ready`; LAN source → `403`                                                                                                                                                                                                                                                                                                                                                                                 |
+
+Not tested: real TREK, real Traefik Forward Auth or Pocket ID, the real iOS app,
+the Docker provider, production TLS, and the DHI Traefik image. The BATS suites
+`tests/outer-gate` (6 tests) and `tests/trek/integration/compose.bats` passed in WSL.
 
 #### November 22 Proxy Fixture
 
@@ -306,6 +413,30 @@ These items are tracked after merge; none blocks merging PR #954.
 
 Pocket ID's separate backup exception (**2026-12-21**) covers Pocket ID only.
 Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
+
+### Outer-Gate Rollout (2026-12-13)
+
+TREK is already deployed on `svlnas`. After the outer-gate change merges, run
+this on `svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`
+sourced. The PR #954 steps above are unchanged.
+
+1. Deploy all apps:
+
+    ```sh
+    dccd-all
+    ```
+
+    Traefik hot-reloads the file rules, and Compose recreates the `trek`
+    container with the new labels.
+
+2. Verify:
+    - A browser at `https://trek.${DOMAINNAME}` gets the Forward Auth provider
+        chooser first, then TREK's Pocket ID sign-in.
+    - The iOS app is refused; it reports that a sign-in page protects the
+        server. See [Mobile App Access](#mobile-app-access).
+    - An anonymous `POST /api/auth/register` still returns `403`.
+
+No new secret is needed: TREK has no header secret.
 
 ## Backup
 

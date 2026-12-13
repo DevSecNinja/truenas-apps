@@ -75,7 +75,7 @@ Create `services/<app>/compose.yaml` following all compose conventions:
 - **Networks**: Create an `<app>-frontend` network. Define it as `external: true` in the compose file.
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: Reference `../shared/env/tz.env` for timezone.
-- **Traefik labels**: Use the appropriate middleware chain (`chain-auth@file`, `chain-no-auth@file`, etc.). Add a no-auth router only when the app cannot support OAuth/SSO (e.g. mobile-only apps). Do **not** add Gatus bypass routers — Gatus uses its own monitoring configuration.
+- **Traefik labels**: Use the appropriate middleware chain (`chain-auth@file`, `chain-no-auth@file`, etc.). Every router on a client entrypoint needs an outer gate: Forward Auth for browsers, with native Pocket ID OIDC inside it where the app supports it. For native clients that cannot pass Forward Auth, prefer a header-secret router (secret from SOPS) or mTLS. Otherwise the owner must approve an exception in `services/traefik/outer-gate-exceptions.yaml` before merge; ask the owner rather than adding one, and never set `approved` or the approval fields yourself (see `docs/ARCHITECTURE.md#outer-gate-policy`). Do **not** add Gatus bypass routers — Gatus uses its own monitoring configuration.
 - **Persistent paths**: Identify every writable volume this service needs. Step 3 requires classifying each one (database, critical mutable file state, regeneratable cache, or external data) and adding backup coverage for any embedded database.
 
 Determine the correct PUID/PGID model for this app (media consumer, media producer, photos, or general — see INFRASTRUCTURE.md). If a new shared PGID group is needed, create the corresponding env file in `services/shared/env/`.

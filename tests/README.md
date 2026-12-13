@@ -171,6 +171,29 @@ The mocks validate the command sequence only. The `midclt` `app.delete`, `user.d
 `group.delete` payloads have not been confirmed on a real TrueNAS host, so use `--dry-run` first on
 the first real run.
 
+### Outer-gate tests (`tests/outer-gate/`)
+
+`tests/outer-gate/outer-gate.bats` holds six offline tests for
+`scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
+against the repository; the others write synthetic compose fixtures to a
+temporary directory and check that:
+
+- a no-auth router without an exception fails;
+- Forward Auth, header-secret, deny-all, `noop@internal`, and internal-entrypoint
+  routers need no exception;
+- a header secret that a top-level alternative can bypass, or a literal header
+  value, is not a gate;
+- an approval needs `DevSecNinja`, dates, and an unexpired review;
+- a new route cannot be `pending-owner-review`, and a stale exception fails.
+
+```sh
+mise exec -- bats tests/outer-gate
+```
+
+CI runs the suite from `.github/workflows/test.yml`. The Lefthook pre-commit
+command `outer-gate-check` runs the checker directly. See the
+[Outer-Gate Policy](../docs/ARCHITECTURE.md#outer-gate-policy).
+
 ### E2E tests (`tests/dccd/e2e/`)
 
 End-to-end tests use **real Docker containers** — no mocks. They create temporary compose stacks,
