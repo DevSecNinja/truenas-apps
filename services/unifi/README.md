@@ -71,11 +71,23 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 ## Upgrade Notes
 
+### Supported MongoDB Versions
+
+UniFi Network supports MongoDB 3.6.0 up to, but not including, 8.1.0. Ubiquiti's own `unifi` Debian package (10.6.101 and 10.6.109) depends on `mongodb-org-server (>= 3.6.0)` and `mongodb-org-server (<< 8.1.0)`. The [linuxserver documentation](https://github.com/linuxserver/docker-unifi-network-application#setting-up-your-external-database) lists MongoDB 3.6 to 7.0, plus 8.0 from UniFi 9.0.
+
+Production `unifi-db` runs MongoDB 8.3 (currently 8.3.11) stably, but 8.3 is outside Ubiquiti's supported range. This makes UniFi Network upgrades riskier, because a future UniFi release could rely on behaviour that Ubiquiti only tests on supported MongoDB versions, so check the UniFi release notes before upgrading UniFi.
+
+Renovate allows only 8.3 patch releases for `services/unifi/compose.yaml` (no 8.4+ and no 9.x) until Ubiquiti's package allows a newer MongoDB, while the CI backup/restore test image stays on the supported 8.0 line. Moving back to 8.0 is optional and recommended when convenient, but not urgent. It can use MongoDB's documented [in-place standalone downgrade](https://www.mongodb.com/docs/v8.3/release-notes/8.3-downgrade-to-8.0-standalone/) or a dump-and-restore, both tracked in [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248). Never bump UniFi's MongoDB to 8.4+ or 9.x manually.
+
+### Major-Version Upgrades
+
 MongoDB does not support automatic major-version upgrades. Before upgrading to a new major version, set the feature compatibility version on the current release:
 
 ```sh
-export MONGO_VERSION=8.2  # Set to your CURRENT MongoDB major version
+export MONGO_VERSION=8.3  # Set to your CURRENT MongoDB major version
 docker compose exec unifi-db mongosh --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "'$MONGO_VERSION'" })'
 ```
 
 Then update the image tag and redeploy. Check the [MongoDB upgrade docs](https://www.mongodb.com/docs/manual/release-notes/) for breaking changes between major versions.
+
+To go back from 8.3 to 8.0, follow MongoDB's [in-place standalone downgrade](https://www.mongodb.com/docs/v8.3/release-notes/8.3-downgrade-to-8.0-standalone/) rather than just changing the image tag: take a backup, remove the [8.3 backward-incompatible features](https://www.mongodb.com/docs/v8.3/release-notes/8.3-compatibility/), run `db.adminCommand({ setFeatureCompatibilityVersion: "8.0", confirm: true })` as a user with the root role, then switch the image to the latest 8.0 patch release and redeploy. Setting the feature compatibility version is a required step, not a guarantee: it can fail if incompatible features remain, and it doesn't detect all of them (views using 8.3-only expressions only fail when read after the downgrade), so check and remove them first. See [#1248](https://github.com/DevSecNinja/truenas-apps/issues/1248) for the full plan and the dump-and-restore alternative.
