@@ -1456,8 +1456,8 @@ recognises three outer gates:
     names a `Host`, and on each TLS entrypoint every TLS router for those hosts
     uses the same TLS options; otherwise Traefik falls back to the default TLS
     options, which ask for no certificate. A router is TLS on an entrypoint when it has its
-    own `tls` or `tls.*` settings or the entrypoint sets `http.tls`; a router
-    without entrypoints joins all of them. Plaintext routers for the same host,
+    own `tls` or `tls.*` settings or the entrypoint sets `http.tls`, checked
+    on the router's effective entrypoints (see below). Plaintext routers for the same host,
     such as a monitoring router, do not conflict. The host map covers every
     deployment context: each Compose file merged onto its base, plus
     file-provider routers, so an override that only changes `tls.options` is
@@ -1483,7 +1483,11 @@ hard-coding them. An entrypoint is internal only when both hold:
     before the comparison.
 
 Today that yields `monitoring` (`:8444`) and `metrics` (`:8082`). A router
-without `entrypoints` stays client-facing. If the static configuration is
+without `entrypoints` joins its effective entrypoints, as Traefik does: those
+marked `asDefault: true` in `traefik.yml`, or all entrypoints when none is
+marked. The internal classification, the shared-internal scoping rule below,
+and the mTLS check all use these effective entrypoints, so a `Host`-only router
+cannot skip scoping on a default internal entrypoint. If the static configuration is
 missing, nothing is internal (fail closed). A published port target that is not
 a literal port or range, such as `8444:${MONITOR_PORT:-8444}`, fails the check,
 and then no entrypoint is treated as internal.

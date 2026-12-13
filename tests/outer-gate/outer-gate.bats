@@ -23,7 +23,7 @@ setup() {
 write_traefik_static() {
     local middleware="${2:-monitoring-ipallowlist@file}" middlewares="      {}"
     [ "${middleware}" = none ] || middlewares="      middlewares:"$'\n'"        - ${middleware}"
-    printf -- '---\nentryPoints:\n  http:\n    address: ":80"\n  https:\n    address: ":443"\n    http:\n      tls: {}\n  shared:\n    address: ":8446"\n    http:\n      middlewares:\n        - monitoring-ipallowlist@file\n  internal:\n    address: "%s"\n    http:\n%s\nproviders:\n  docker:\n    exposedByDefault: %s\n' \
+    printf -- '---\nentryPoints:\n  http:\n    address: ":80"\n    asDefault: true\n  https:\n    address: ":443"\n    asDefault: true\n    http:\n      tls: {}\n  shared:\n    address: ":8446"\n    http:\n      middlewares:\n        - monitoring-ipallowlist@file\n  internal:\n    address: "%s"\n    http:\n%s\nproviders:\n  docker:\n    exposedByDefault: %s\n' \
         "$1" "${middlewares}" "${EXPOSED_BY_DEFAULT:-false}" >"${FIXTURE}/services/traefik/config/traefik.yml"
 }
 
@@ -524,4 +524,33 @@ EOF
     check_fixture
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"Outer-gate check failed:"*"cannot resolve extends"* ]]
+}
+
+@test "outer gate: implicit default entrypoints are scoped, and same-file extends resolves" {
+    sed -i 's/^  shared:$/  shared:\n    asDefault: true/' \
+        "${FIXTURE}/services/traefik/config/traefik.yml"
+    write_app implicit \
+        'traefik.http.routers.implicit-rtr.rule=Host(`implicit.example`)' \
+        'traefik.http.routers.implicit-rtr.middlewares=chain-auth@file'
+    mkdir -p "${FIXTURE}/services/samefile"
+    cat >"${FIXTURE}/services/samefile/compose.yaml" <<'EOF'
+---
+services:
+  base:
+    image: example.invalid/app
+    labels:
+      - 'traefik.http.routers.same-rtr.rule=Host(`same.example`)'
+      - 'traefik.http.routers.same-rtr.entrypoints=https'
+      - 'traefik.http.routers.same-rtr.middlewares=chain-auth@file'
+  web:
+    extends:
+      service: base
+    labels:
+      - 'traefik.enable=true'
+EOF
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"#implicit-rtr: routers on internal entrypoint shared must match ClientIP, Method and Path"* ]]
+    [[ "${output}" != *"cannot resolve extends"* ]]
+    [[ "${output}" != *"same-rtr"* ]]
 }

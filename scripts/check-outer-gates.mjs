@@ -57,12 +57,18 @@ function parseArgs(argv) {
     return options;
 }
 
+const yamlCache = new Map();
+
 function readYaml(file, expression = ".") {
-    const output = execFileSync("yq", ["-o=json", expression, file], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-    });
-    return JSON.parse(output) ?? {};
+    const key = `${file}\u0000${expression}`;
+    if (!yamlCache.has(key)) {
+        const output = execFileSync("yq", ["-o=json", expression, file], {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+        });
+        yamlCache.set(key, JSON.parse(output) ?? {});
+    }
+    return structuredClone(yamlCache.get(key));
 }
 
 function toLabelMap(raw) {
@@ -80,23 +86,27 @@ function toLabelMap(raw) {
 // (resolved recursively) underneath, and the YAML tags on the service and
 // on `labels` (`!override`, `!reset`). An `extends` that cannot be resolved
 // throws, which fails the whole check.
-function serviceLabelsOf(path, seen = new Set()) {
+function serviceLabelsOf(path) {
     const services = readYaml(path).services ?? {};
     const labelTags = readYaml(path, "(.services // {}) | map_values(.labels | tag)");
     const serviceTags = readYaml(path, "(.services // {}) | map_values(tag)");
-    return new Map(Object.entries(services).map(([name, service]) => {
-        let labels = toLabelMap(service?.labels);
-        const parent = typeof service?.extends === "string" ? { service: service.extends } : service?.extends;
-        if (parent) {
-            const parentPath = parent.file ? resolve(dirname(path), parent.file) : path;
-            const id = `${parentPath}#${parent.service}`;
-            if (seen.has(id) || !existsSync(parentPath)) throw new Error(`${path}: cannot resolve extends ${id}`);
-            const inherited = serviceLabelsOf(parentPath, new Set([...seen, `${path}#${name}`, id])).get(parent.service);
-            if (!inherited) throw new Error(`${path}: cannot resolve extends ${id}`);
-            labels = new Map([...inherited.labels, ...labels]);
-        }
-        return [name, { labels, tag: labelTags[name], serviceTag: serviceTags[name] }];
-    }));
+    return new Map(Object.keys(services).map((name) => [
+        name,
+        { labels: resolvedLabels(path, name, new Set([`${path}#${name}`])), tag: labelTags[name], serviceTag: serviceTags[name] },
+    ]));
+}
+
+// One service's labels with its `extends` chain resolved underneath.
+function resolvedLabels(path, name, seen) {
+    const service = (readYaml(path).services ?? {})[name];
+    if (!service) throw new Error(`${path}: cannot resolve extends ${path}#${name}`);
+    const labels = toLabelMap(service.labels);
+    const parent = typeof service.extends === "string" ? { service: service.extends } : service.extends;
+    if (!parent) return labels;
+    const parentPath = parent.file ? resolve(dirname(path), parent.file) : path;
+    const id = `${parentPath}#${parent.service}`;
+    if (seen.has(id) || !existsSync(parentPath)) throw new Error(`${path}: cannot resolve extends ${id}`);
+    return new Map([...resolvedLabels(parentPath, parent.service, new Set([...seen, id])), ...labels]);
 }
 
 function routersOf(labels) {
@@ -300,7 +310,7 @@ function hasClientCertificate(router, context) {
     // the same options, and every alternative must name a host.
     const tree = parseRuleOrNull(router.rule);
     if (!tree || context.hostTlsOptions.unreadable || !requiresMatcher(tree, named("Host"))) return false;
-    const entrypoints = tlsEntrypointsOf(router, context.file.staticEntrypoints);
+    const entrypoints = tlsEntrypointsOf(router);
     return entrypoints.length > 0 && entrypoints.every((entrypoint) =>
         hostsOf(tree).every((host) => {
             const options = new Set(
@@ -340,9 +350,8 @@ function mayBeSameHost(a, b) {
 
 // Entrypoints on which a router terminates TLS: its own TLS settings, or the
 // entrypoint's default `http.tls`. Without entrypoints it joins all of them.
-function tlsEntrypointsOf(router, staticEntrypoints) {
-    const declared = entrypointsOf(router);
-    const entrypoints = declared.length > 0 ? declared : Object.keys(staticEntrypoints);
+function tlsEntrypointsOf(router) {
+    const entrypoints = entrypointsOf(router);
     const routerTls = Object.entries(router).some(([key, value]) =>
         key === "tls" ? /^true$/i.test(String(value).trim()) : key.startsWith("tls.") && value !== undefined
     );
@@ -511,8 +520,16 @@ function encryptedSecretsFor(path) {
     if (sets.length === 0) return new Set();
     return new Set([...sets[0]].filter((variable) => sets.every((set) => set.has(variable))));
 }
+// Static entrypoints from traefik.yml, set once in main().
+let staticEntrypoints = {};
+
+// The entrypoints a router actually joins: its own list, or else the
+// `asDefault` entrypoints, or else all of them (Traefik's behaviour).
 function entrypointsOf(router) {
-    return (router.entrypoints ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+    const declared = (router.entrypoints ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+    if (declared.length > 0) return declared;
+    const defaults = Object.keys(staticEntrypoints).filter((name) => staticEntrypoints[name]?.asDefault === true);
+    return defaults.length > 0 ? defaults : Object.keys(staticEntrypoints);
 }
 
 function classifyRouter(router, context) {
@@ -709,7 +726,7 @@ function hostTlsOptions(root, file) {
         const tree = parseRuleOrNull(router.rule);
         // A rule the checker cannot read may name any host, so no mTLS gate is trusted.
         if (!tree) map.unreadable = true;
-        for (const entrypoint of tlsEntrypointsOf(router, file.staticEntrypoints)) {
+        for (const entrypoint of tlsEntrypointsOf(router)) {
             if (!map.has(entrypoint)) map.set(entrypoint, []);
             for (const host of tree ? hostsOf(tree) : []) {
                 map.get(entrypoint).push({ host, options: router["tls.options"] ?? "default" });
@@ -733,7 +750,7 @@ function main() {
     const file = loadFileProvider(options.root);
     const staticPath = join(options.root, STATIC_CONFIG);
     const staticConfig = existsSync(staticPath) ? readYaml(staticPath) : {};
-    file.staticEntrypoints = staticConfig.entryPoints ?? {};
+    staticEntrypoints = staticConfig.entryPoints ?? {};
     // Unlabelled containers would get ungated default routers otherwise.
     const providers = staticConfig.providers ?? {};
     if (Object.hasOwn(providers, "docker") && providers.docker?.exposedByDefault !== false) {
