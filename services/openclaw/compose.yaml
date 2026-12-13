@@ -61,10 +61,16 @@ services:
           mv "$${old}" "$${dest}" # Recover from an interrupted swap
         fi
         if [ -f "$${dest}/$${entry}" ] && [ "$$(cat "$${dest}/.installed" 2>/dev/null)" = "$${want}" ]; then
+          rm -f /mcp/.karakeep.failed /mcp/.karakeep.retry
           echo "Karakeep MCP install is current"
           exit 0
         fi
         rm -rf "$${stage}" "$${old}"
+        # Cleared only after a successful install. A failed install still starts the
+        # gateway on the previous install with the new config hash, so the gateway is
+        # not recreated by a later successful retry and needs one manual restart.
+        if [ -f /mcp/.karakeep.failed ]; then mv /mcp/.karakeep.failed /mcp/.karakeep.retry; fi
+        touch /mcp/.karakeep.failed
         mkdir -p "$${stage}"
         cp "$${src}/package.json" "$${src}/package-lock.json" "$${src}/.npmrc" "$${stage}/"
         cd "$${stage}"
@@ -80,6 +86,10 @@ services:
         fi
         rm -rf "$${old}"
         echo "Karakeep MCP installed from the lockfile"
+        if [ -f /mcp/.karakeep.retry ]; then
+          echo "WARNING: this install follows a failed one. Run 'sudo docker restart openclaw' once so the gateway starts the new Karakeep MCP server." >&2
+        fi
+        rm -f /mcp/.karakeep.failed /mcp/.karakeep.retry
     environment:
       - HOME=/tmp
       - npm_config_cache=/tmp/.npm
