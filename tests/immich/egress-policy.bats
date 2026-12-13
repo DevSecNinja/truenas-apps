@@ -61,7 +61,7 @@ setup() {
   run yq -r '.services["immich-server"].environment[]' "${IMMICH_COMPOSE}"
   [[ "${output}" == *"NODE_USE_ENV_PROXY=1"* ]]
   [[ "${output}" == *"HTTPS_PROXY=http://immich-server-proxy:3128"* ]]
-  [[ "${output}" == *"NO_PROXY=localhost,127.0.0.1,immich-machine-learning"* ]]
+  [[ "${output}" == *"NO_PROXY=localhost,127.0.0.1,immich-machine-learning,id.\${DOMAINNAME}"* ]]
   run yq -r '.services["immich-machine-learning"].environment[]' "${IMMICH_COMPOSE}"
   [[ "${output}" == *"HTTPS_PROXY=http://immich-ml-proxy:3128"* ]]
   [[ "${output}" == *"NO_PROXY=localhost,127.0.0.1"* ]]

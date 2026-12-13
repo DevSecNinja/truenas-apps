@@ -76,7 +76,9 @@ services:
       - NODE_USE_ENV_PROXY=1
       - HTTP_PROXY=http://immich-server-proxy:3128
       - HTTPS_PROXY=http://immich-server-proxy:3128
-      - NO_PROXY=localhost,127.0.0.1,immich-machine-learning
+      # The Pocket ID issuer resolves to Traefik on immich-ingress (network alias),
+      # so it bypasses the proxy, which blocks private destinations.
+      - NO_PROXY=localhost,127.0.0.1,immich-machine-learning,id.${DOMAINNAME}
     user: "3106:3202" # svc-app-immich:private-photos
     deploy:
       update_config:

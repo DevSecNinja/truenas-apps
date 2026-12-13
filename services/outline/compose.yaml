@@ -63,6 +63,16 @@ services:
       - AZURE_CLIENT_SECRET=${OUTLINE_AZURE_CLIENT_SECRET}
       - AZURE_RESOURCE_APP_ID=${OUTLINE_AZURE_RESOURCE_APP_ID}
       - AZURE_TENANT_ID=${OUTLINE_AZURE_TENANT_ID}
+      ## Pocket ID (generic OIDC plugin, runs next to Azure). Empty client credentials keep the plugin disabled.
+      ## Existing users are matched by verified email (Pocket ID must send email_verified=true).
+      ## Manual endpoints avoid a boot-time discovery request, so a Pocket ID outage cannot stop Outline.
+      - OIDC_CLIENT_ID=${OUTLINE_POCKET_ID_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OUTLINE_POCKET_ID_CLIENT_SECRET:-}
+      - OIDC_AUTH_URI=https://id.${DOMAINNAME}/authorize
+      - OIDC_TOKEN_URI=https://id.${DOMAINNAME}/api/oidc/token
+      - OIDC_USERINFO_URI=https://id.${DOMAINNAME}/api/oidc/userinfo
+      - OIDC_DISPLAY_NAME=Pocket ID
+      - OIDC_SCOPES=openid profile email
       ## Database
       - DATABASE_URL=postgresql://outline:${OUTLINE_DB_PASSWORD}@outline-db:5432/outline?connect_timeout=300
       - PGSSLMODE=disable
