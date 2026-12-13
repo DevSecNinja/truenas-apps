@@ -54,19 +54,11 @@ jobs:
         run: bash tests/setup_libs.sh
 
       - name: Run BATS tests
-        # lint: allow-inline-script reusable workflow planned for extraction to DevSecNinja/.github; keep it self-contained
         env:
           BATS_ARGS: ${{ inputs.bats-args }}
           CI: "true"
           TEST_DIRS: ${{ inputs.test-dirs }}
-        run: |
-          # shellcheck disable=SC2086
-          mise exec -- bats \
-            --formatter tap \
-            --report-formatter junit \
-            --output . \
-            ${BATS_ARGS} \
-            ${TEST_DIRS}
+        run: bash scripts/gha-run-bats.sh
 
       - name: Publish test results
         uses: DevSecNinja/.github/actions/test-report@5452dbd33d61b4fc58b1780f57e0b60ff131be75 # v4.10.0
