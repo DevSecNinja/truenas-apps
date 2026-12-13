@@ -70,6 +70,10 @@ services:
       - IMMICH_TRUSTED_PROXIES=172.16.0.0/12
       # Config file path inside the container (processed by immich-config-init from config/immich.yaml)
       - IMMICH_CONFIG_FILE=/config/immich.yaml
+      # Immich's maintained security headers (CSP, COOP/CORP, frame options) from the
+      # bundled server/helmet.json. Traefik's middlewares-immich-secure-headers no longer
+      # sets a CSP, so this one reaches the browser.
+      - IMMICH_HELMET_FILE=true
       # No direct internet route: outbound HTTP(S) goes through the allowlisted
       # immich-server-proxy (OAuth provider only). Node only honors the proxy
       # variables for fetch/http when NODE_USE_ENV_PROXY is set.
@@ -147,6 +151,66 @@ services:
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
       # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # Post-rollout database schema check. Starts once immich-server is healthy (its
+  # startup migrations have run) and runs `immich-admin schema-check` via
+  # config/schema-check.sh. On success it stays up as a healthy status holder; on
+  # pending or deleted migrations, schema drift, or a database error it exits
+  # non-zero, so `docker compose up --wait` and dccd.sh report the Immich deploy
+  # as failed. `restart: true` re-runs the check whenever immich-server is
+  # recreated, which covers every image upgrade. The command only reads the database.
+  immich-schema-check:
+    image: ghcr.io/immich-app/immich-server:v3.2.4@sha256:d317916b28090c33eb36b308464ea391f8b7df1d850fcfea227a39ec879718c2
+    container_name: immich-schema-check
+    depends_on:
+      immich-server:
+        condition: service_healthy
+        restart: true
+    entrypoint:
+      - "/bin/sh"
+      - "/schema-check.sh"
+    init: true # Forwards SIGTERM to the idle `sleep` so the container stops promptly
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - DB_HOSTNAME=immich-db
+      - DB_USERNAME=immich
+      - DB_DATABASE_NAME=immich
+      - DB_PASSWORD=${IMMICH_DB_PASSWORD}
+      # The CLI module also opens a BullMQ connection; without these it resolves
+      # the default host `redis` and can crash before printing the report.
+      - REDIS_HOSTNAME=immich-redis
+      - REDIS_PASSWORD=${IMMICH_REDIS_PASSWORD}
+      - NO_COLOR=true
+    user: "65534:65534" # No file access needed; talks to Postgres and Valkey only
+    restart: "no"
+    networks:
+      - immich-backend
+    mem_limit: ${SCHEMA_CHECK_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/schema-check.sh:/schema-check.sh:ro
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-f"
+        - "/tmp/immich-schema-check.ok"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    labels:
       - "config.sha256=${CONFIG_HASH:-}"
 
   # Immich machine learning is a standard Python application (not s6-overlay).

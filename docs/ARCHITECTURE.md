@@ -886,17 +886,17 @@ internal networks. Each reaches the internet solely through its own Squid
 sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host
 allowlist and denies private and special-use destinations. The proxies are
 per-service and deliberately not shared, so each allowlist stays minimal.
-The database, Redis, exporter, and backup containers remain on
+The database, Redis, exporter, backup, and schema check containers remain on
 `immich-backend` only.
 
-| Network                  | Members and access                                                                                 |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `immich-backend`         | Server, ML, Redis, Postgres, exporter, backup, and Alloy; internal app, cache, ML, metrics traffic |
-| `immich-ingress`         | Server and Traefik; internal HTTPS routing, see [naming exception](#exception-immich-ingress)      |
-| `immich-ml-egress`       | `immich-ml-proxy` only; outbound connections to allowlisted model hosts                            |
-| `immich-ml-outbound`     | ML and `immich-ml-proxy`; internal HTTP proxy traffic                                              |
-| `immich-server-egress`   | `immich-server-proxy` only; outbound connections to allowlisted Entra ID hosts                     |
-| `immich-server-outbound` | Server and `immich-server-proxy`; internal HTTP proxy traffic                                      |
+| Network                  | Members and access                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `immich-backend`         | Server, ML, Redis, Postgres, exporter, backup, schema check, and Alloy; internal app, cache, ML, metrics traffic |
+| `immich-ingress`         | Server and Traefik; internal HTTPS routing, see [naming exception](#exception-immich-ingress)                    |
+| `immich-ml-egress`       | `immich-ml-proxy` only; outbound connections to allowlisted model hosts                                          |
+| `immich-ml-outbound`     | ML and `immich-ml-proxy`; internal HTTP proxy traffic                                                            |
+| `immich-server-egress`   | `immich-server-proxy` only; outbound connections to allowlisted Entra ID hosts                                   |
+| `immich-server-outbound` | Server and `immich-server-proxy`; internal HTTP proxy traffic                                                    |
 
 | Proxy                 | Allowlist                                          | Purpose                                                     |
 | --------------------- | -------------------------------------------------- | ----------------------------------------------------------- |
