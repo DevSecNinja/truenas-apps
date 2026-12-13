@@ -58,7 +58,7 @@ services:
       # Homepage
       - homepage.group=Media
       - homepage.name=TubeSync
-      - homepage.icon=sh-tubesync
+      - homepage.icon=sh-tubesync-light
       - homepage.href=https://tubesync.${DOMAINNAME}
       - homepage.description=YouTube Library
       # Traefik

@@ -78,6 +78,34 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
 - Volumes mounted `:ro` wherever the container only reads
 - **`./config` volumes must always be mounted `:ro`** — config files are git-tracked and must never be modified by a container at runtime. If a service needs to write config at runtime, copy the file from `./config` to `./data` in an init container and mount the `./data` copy read-write (see the gatus pattern). Any exception requires explicit approval and a comment in the compose file explaining why
 
+## Homepage Dashboard Icons
+
+Homepage (dark theme, slate colour) builds service tiles from each service's `homepage.icon=` Docker label and from `icon:` keys in `services/homepage/config/services.yaml`. Every tile uses the project's official logo, looked up in this order:
+
+1. [selfh.st icons](https://selfh.st/icons/): `sh-<name>`, served from `https://cdn.jsdelivr.net/gh/selfhst/icons@main/png/<name>.png`
+2. [homarr-labs dashboard-icons](https://github.com/homarr-labs/dashboard-icons): `<name>.svg` or `<name>.png` (bare `<name>` also loads the PNG), served from `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/<ext>/<name>.<ext>`
+3. The project's own repository or site: an absolute URL pinned to an immutable commit (`https://cdn.jsdelivr.net/gh/<owner>/<repo>@<full-commit-sha>/<path>`), with a comment above the label stating where the file comes from
+
+**Key rules:**
+
+- Pick the variant that reads well on the dark theme. When the default logo is black or very dark, use the light/white variant (e.g. `sh-pocket-id-light`). Check the actual file: the `-light`/`-dark` suffixes are not consistent across catalogues (selfh.st `-light` files are white, while dashboard-icons `cloudflared-light.svg` is black).
+- Confirm the exact URL Homepage will load returns HTTP 200, e.g. `curl -sfo /dev/null -w '%{http_code}' <url>`.
+- Use a generic `mdi-`/`si-` glyph only when the project has no logo, and state the reason on the same line with a `# generic-icon: <reason>` comment.
+- `tests/homepage/icons.bats` enforces the generic-icon rule in the `homepage-icon-tests` lefthook pre-commit command and in the Tests workflow. It fails on any `mdi-`/`si-` icon in `services/*/compose*.yaml` or `services/homepage/config/services.yaml` without a same-line reason. There are no line-number allowlists.
+- Bookmarks in `services/homepage/config/bookmarks.yaml` (external links such as GitHub and crontab.guru) are out of scope of the rule and the test.
+
+```yaml
+labels:
+  # Project logo: selfh.st light variant for the dark theme
+  - homepage.icon=sh-pocket-id-light
+  # Project logo: neither catalogue carries it; official add-on icon, pinned to a commit
+  - homepage.icon=https://cdn.jsdelivr.net/gh/wmbusmeters/wmbusmeters-ha-addon@28a3ce89a7832a58249570357e95cdd80ba59922/wmbusmeters-ha-addon/icon.png
+  # Generic fallback: reason on the same line
+  - homepage.icon=mdi-test-tube-#ffffff # generic-icon: mendhak/http-https-echo has no project logo
+```
+
+The snippet shows three alternatives side by side; each service sets exactly one `homepage.icon` label.
+
 ## Image Selection: Upstream Dependency Maintenance
 
 **Security goal:** every container we import has effective upstream maintenance

@@ -125,7 +125,7 @@ services:
       # Homepage
       - homepage.group=Productivity
       - homepage.name=OpenClaw
-      - homepage.icon=mdi-robot-outline
+      - homepage.icon=sh-openclaw
       - homepage.href=https://openclaw.${DOMAINNAME}
       - homepage.description=Personal AI Assistant
       # Traefik

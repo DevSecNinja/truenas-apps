@@ -204,7 +204,7 @@ services:
     labels:
       - homepage.group=Productivity
       - homepage.name=Open Archiver
-      - homepage.icon=open-archiver
+      - homepage.icon=sh-open-archiver
       - homepage.href=https://open-archiver.${DOMAINNAME}
       - homepage.description=Encrypted Email Archive
       - "traefik.enable=true"

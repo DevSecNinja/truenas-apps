@@ -113,6 +113,27 @@
       enabled: false,
     },
     {
+      // Ubiquiti's own unifi Debian package (10.6.x) depends on
+      // mongodb-org-server >= 3.6.0 and < 8.1.0. The backup/restore test
+      // exercises that supported line.
+      description: "Keep the MongoDB backup/restore test image within UniFi Network's supported range",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/library/mongo"],
+      matchFileNames: ["scripts/gha-backup-restore-test.sh"],
+      allowedVersions: "<8.1",
+    },
+    {
+      // Production UniFi runs stably on MongoDB 8.3, which is outside
+      // Ubiquiti's supported range (< 8.1). Keep receiving 8.3 patch releases,
+      // but block 8.4+ and 9.x until Ubiquiti's package allows them. An
+      // optional move back to 8.0 is tracked in #1248; update this rule then.
+      description: "Limit UniFi's MongoDB to patch releases of its current 8.3 line",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/library/mongo"],
+      matchFileNames: ["services/unifi/compose.yaml"],
+      allowedVersions: "/^8\\.3\\.\\d+$/",
+    },
+    {
       // Startup upgrades are non-atomic. Review release compatibility and
       // take a snapshot before merging a database-format-changing update.
       description: "Require operator review for Meilisearch version upgrades",
@@ -236,13 +257,9 @@
       addLabels: ["merge: manual"],
     },
     {
-      // The shared preset disables digest-only updates. Re-enable them here so
-      // a rebuilt TREK, BusyBox or backup image under the same tag still opens
-      // a PR; Docker Hub supplies timestamps, so the shared soak still applies.
       description: "Require exact-artifact review for every Trek image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/trek/compose.yaml"],
-      enabled: true,
       automerge: false,
       groupName: null,
     },
