@@ -1,7 +1,7 @@
 ---
 x-paperless: &paperless-image
   # Upstream 3.6.0 plus Tesseract Dutch data, built by paperless-image.yml.
-  image: ghcr.io/paperless-ngx/paperless-ngx:3.6.0@sha256:1b19c2776eac9188d3ce2dde9795ef97260c190ba8ad5abf77a3f8a74e2125d0
+  image: ghcr.io/devsecninja/truenas-apps/paperless-ngx:dacd2900966c71770e7434a1dba4d16653ad9e91@sha256:401aecf9b744b21e5c26cd274db6accf2af19e5f3a1eac7387d875b8d5d26bfd
 
 services:
   paperless-init:

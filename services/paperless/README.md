@@ -138,8 +138,9 @@ rootless mode even outside this Compose file. The
 - builds and tests the image on pull requests, running `tesseract --list-langs`
     as `3138:3203` with no network and a read-only root;
 - publishes `ghcr.io/devsecninja/truenas-apps/paperless-ngx:<commit-sha>` with
-    SBOM and provenance on pushes to `main` (and, during this PR only, on the
-    feature branch to bootstrap the first pin, as Open Archiver did);
+    SBOM and provenance on pushes to `main`. The first pin was bootstrapped
+    from the feature branch, as Open Archiver did, and that trigger was then
+    removed;
 - writes the immutable `tag@digest` reference to the workflow summary. It
     never changes Compose.
 
@@ -309,9 +310,10 @@ storage layers. Follow
 ### Synthetic Restore Evidence
 
 Run on 2026-12-13 in a disposable rootless Podman 5.8.6 stack (Compose
-5.5.1). It used this Compose file with the locally built derived image, a
-public Redis 8.10 image in place of DHI, and synthetic secrets and documents
-only. Everything was removed afterwards.
+5.5.1). It used this Compose file with a local build of the same Dockerfile
+(before the `USER` and `HEALTHCHECK` metadata lines were added; Compose sets
+both anyway), a public Redis 8.10 image in place of DHI, and synthetic
+secrets and documents only. Everything was removed afterwards.
 
 - The stack reached healthy in about 64 seconds. `paperless` ran with all 21
     processes as `3138:3203` on a read-only root, with no added capabilities.
@@ -344,7 +346,39 @@ routes, the DHI Redis image, the scanner SMB share, and TrueNAS itself.
 | Redis (DHI)         | Docker Hardened Image, already adopted in this repository                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Adopted                                 |
 | nfrastack/db-backup | `4.9.2`; the same reviewed compatibility exception as Open Archiver                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Reviewed exception                      |
 
-The exact-digest vulnerability scan of the derived image is recorded in the PR.
+## Adoption Status: Blocked Candidate (2026-12-13)
+
+Trivy (HIGH and CRITICAL only, `linux/amd64`) scanned the pinned, published
+image `ghcr.io/devsecninja/truenas-apps/paperless-ngx@sha256:401aecf9…`, whose
+base is `ghcr.io/paperless-ngx/paperless-ngx:3.6.0@sha256:1b19c277…`. It found
+findings that already have fixed versions available:
+
+| Area                       | Packages                                          | Fixed in                 | Applicability                                                                                                                                                                                 |
+| -------------------------- | ------------------------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Python (upstream lockfile) | Django 5.2.19 (one CRITICAL, one HIGH)            | Django 5.2.20            | One advisory targets GeoDjango, which Paperless does not use. The other concerns specific ORM lookups; signed-in users could possibly reach it, so treat it as relevant until shown otherwise |
+| Python (upstream lockfile) | urllib3, msgpack, setuptools                      | Newer upstream releases  | Low: no proxy is configured, no installer runs at runtime, and the broker is private                                                                                                          |
+| Debian base                | FFmpeg libraries (one CRITICAL), libdbus, libzstd | Newer `deb13u1` packages | Low: Paperless does not process video, and there is no message bus in the container                                                                                                           |
+
+The remaining findings have no fixed version yet. Upstream `dev` still pins
+Django 5.2.19 as of this review.
+
+Under the
+[adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership),
+known fixable relevant HIGH/CRITICAL findings block rollout. Remediation stays
+upstream: this repository does not patch Python dependencies or run a
+distribution upgrade in the derived image. Two ways to clear the gate:
+
+1. **Wait for upstream.** Once a Paperless-ngx release ships Django 5.2.20 or
+    later, Renovate bumps the Dockerfile base, the workflow rebuilds (which
+    also picks up current Debian packages), and the owner pins the new digest
+    and re-runs the scan.
+2. **Owner-approved exception.** The owner approves a narrow, expiring
+    exception for this exact digest. It would rest on: the single signed-in
+    user, Forward Auth in front of Pocket ID, and no machine or mobile
+    routes. An agent never fills in the approval.
+
+Until one of these happens, **do not merge or roll out**. Merging adds the
+`paperless-frontend` network to Traefik, which forces the rollout below.
 
 ## Homepage and Gatus
 
@@ -355,6 +389,9 @@ The exact-digest vulnerability scan of the derived image is recorded in the PR.
     within 2 seconds.
 
 ## First-Run Setup
+
+> **Do not execute** these steps until the
+> [adoption gate](#adoption-status-blocked-candidate-2026-12-13) is cleared.
 
 Run the TrueNAS steps on `svlnas` with the aliases from
 `/mnt/vm-pool/apps/scripts/aliases.sh` sourced. They follow the
