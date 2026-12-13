@@ -121,12 +121,14 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
   # --- Page on a failed docs build or production deploy on main (Phase 3 of #15) ---
+  # Pull request runs never page, including the `closed` run of a merged PR,
+  # whose github.ref is the base branch.
   notify-irm:
     name: Notify Grafana IRM
     needs:
       - build
       - pages
-    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

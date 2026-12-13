@@ -462,7 +462,7 @@ In the URLs below, `<subdomain>` is the pages.dev subdomain of the Cloudflare Pa
 - The workflow posts one pull request comment, "Preview deployed", with the preview URL. It updates the same comment on each push.
 - Each deployment gets an immutable URL, `https://<hash>.<subdomain>.pages.dev`. The branch alias `https://<branch>.<subdomain>.pages.dev` follows the latest deployment of the branch. The alias uses the branch name in lowercase, with non-alphanumeric characters replaced by hyphens: `fix/api` becomes `fix-api`.
 - Every preview deployment sends `X-Robots-Tag: noindex`.
-- The workflow deletes the branch's preview deployments when the pull request closes.
+- When the pull request closes, the workflow deletes the branch's preview deployments that appear on the first page of Cloudflare's deployment list. Older ones stay until Cloudflare's retention removes them ([DevSecNinja/.github#755](https://github.com/DevSecNinja/.github/issues/755)).
 - Merging a pull request that changes a watched path deploys production.
 
 ### When no preview is built
