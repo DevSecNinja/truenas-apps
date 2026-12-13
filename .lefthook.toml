@@ -94,6 +94,11 @@ glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/workflows"
 glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**"]
 
+[pre-commit.commands.homepage-icon-tests]
+# Fast offline guard: generic mdi-/si- Homepage icons need a generic-icon reason.
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/homepage"
+glob = ["services/*/compose*.yaml", "services/homepage/config/services.yaml", "tests/homepage/**"]
+
 [pre-commit.commands.renovate-policy-tests]
 # Fast offline guard: digest-only updates stay limited to the allowlisted publishers.
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/renovate"
