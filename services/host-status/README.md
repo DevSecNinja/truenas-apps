@@ -38,7 +38,7 @@ flowchart LR
 - **User/Group**: `3134:3134` (`svc-app-host-status`)
 - **Networks**: `host-status-frontend` (Traefik-facing)
 - **Reverse proxy**: Traefik on svlazext at `status-ext.${DOMAINNAME}`, router restricted to `GET` and `HEAD`
-- **Middlewares**: `host-status-allow` (`ipallowlist` using `${STATUS_ALLOWED_CIDR}`), then `chain-no-auth@file`. Gatus cannot complete an OAuth flow, so access control relies on the allowlist.
+- **Middlewares**: `host-status-allow` (`ipallowlist` using `${STATUS_ALLOWED_CIDR}`), `host-status-strip` (removes `X-Status-Token` before the backend), then `chain-no-auth@file`. Gatus cannot complete an OAuth flow, so the outer gate is a header secret: the router only matches requests with `X-Status-Token` equal to `${STATUS_TOKEN}`. Requests without it get `404`. The allowlist and GET/HEAD restriction are extra layers.
 - **Hardening**: `read_only: true`, `cap_drop: ALL`, `no-new-privileges`, `mem_limit` 32m, `pids_limit` 100, no init container
 - **Volumes**: `./config/www` and `./data`, both mounted read-only
 - **Deployed on**: svlazext only (listed in `servers.yaml`), never on svlnas
@@ -77,6 +77,7 @@ One-shot init containers that exit with code `0` do not count as problems. Pendi
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
 - `DOMAINNAME`: base domain for Traefik routing
+- `STATUS_TOKEN`: shared secret Gatus sends in the `X-Status-Token` header. Use the same value in the Gatus `secret.sops.env`.
 - `STATUS_ALLOWED_CIDR`: source range allowed through `host-status-allow`, set to the home public IP as seen by svlazext (for example a `/32`)
 
 <!-- dprint-ignore -->
@@ -88,7 +89,13 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 This app does not use a TrueNAS dataset or a TrueNAS Custom App. It is deployed on svlazext by the `-S` server mode of `dccd.sh`.
 
 1. Create the `svc-app-host-status` group and user (GID/UID per [INFRASTRUCTURE.md](../INFRASTRUCTURE.md)) on svlazext. The container only needs read access to `./config/www` and `./data`.
-2. Create `secret.sops.env` with `DOMAINNAME` and `STATUS_ALLOWED_CIDR`, encrypted for the `svlazext` age key.
+2. Create `secret.sops.env` with `DOMAINNAME`, `STATUS_ALLOWED_CIDR` and `STATUS_TOKEN`, encrypted for the `svlazext` age key, and add the same `STATUS_TOKEN` value to `services/gatus/secret.sops.env`. On the owner workstation, run one `Invoke-SopsOp` line per file with the same value:
+
+    ```powershell
+    Invoke-SopsOp -File services/host-status/secret.sops.env -Variable DOMAINNAME,STATUS_ALLOWED_CIDR,STATUS_TOKEN
+    Invoke-SopsOp -File services/gatus/secret.sops.env -Variable STATUS_TOKEN
+    ```
+
 3. Deploy the stack on svlazext:
 
     ```sh

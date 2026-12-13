@@ -163,6 +163,8 @@ endpoints:
     <<: *defaults
     url: "https://status-ext.${DOMAINNAME}/cgi-bin/status"
     group: External
+    headers:
+      X-Status-Token: "${STATUS_TOKEN}"
     conditions:
       - "[STATUS] == 200"
       - "[BODY].status == ok"
@@ -177,6 +179,8 @@ endpoints:
     <<: *defaults
     url: "https://status-ext.${DOMAINNAME}/cgi-bin/status"
     group: External
+    headers:
+      X-Status-Token: "${STATUS_TOKEN}"
     conditions:
       - "[STATUS] == 200"
       - "[BODY].reboot_required == false"

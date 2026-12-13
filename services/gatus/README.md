@@ -66,6 +66,7 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 - `DOMAINNAME` — base domain for Traefik routing
 - `GATUS_DB_PASSWORD` — PostgreSQL password
+- `STATUS_TOKEN` — shared header secret for the svlazext status endpoints; must equal `STATUS_TOKEN` in `services/host-status/secret.sops.env`
 - `DB_ENC_PASSPHRASE` — encryption passphrase for database backups
 - `NOTIFICATIONS_EMAIL_*` — SMTP settings for alert emails
 

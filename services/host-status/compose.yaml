@@ -46,11 +46,14 @@ services:
       - "traefik.enable=true"
       - "traefik.docker.network=host-status-frontend"
       ## HTTP Routers
-      - "traefik.http.routers.host-status-rtr.rule=Host(`status-ext.${DOMAINNAME}`) && (Method(`GET`) || Method(`HEAD`))"
+      - "traefik.http.routers.host-status-rtr.rule=Host(`status-ext.${DOMAINNAME}`) && (Method(`GET`) || Method(`HEAD`)) &&
+        Header(`X-Status-Token`, `${STATUS_TOKEN}`)"
       - "traefik.http.routers.host-status-rtr.entrypoints=https"
       ## Middlewares — only the home IP may read it; rate limit and headers via the chain
       - "traefik.http.middlewares.host-status-allow.ipallowlist.sourcerange=${STATUS_ALLOWED_CIDR}"
-      - "traefik.http.routers.host-status-rtr.middlewares=host-status-allow,chain-no-auth@file"
+      # Drop the shared header so it never reaches the backend.
+      - "traefik.http.middlewares.host-status-strip.headers.customrequestheaders.X-Status-Token="
+      - "traefik.http.routers.host-status-rtr.middlewares=host-status-allow,host-status-strip,chain-no-auth@file"
       ## HTTP Services
       - "traefik.http.routers.host-status-rtr.service=host-status"
       - "traefik.http.services.host-status.loadbalancer.server.port=8080"
