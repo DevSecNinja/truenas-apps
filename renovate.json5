@@ -236,13 +236,6 @@
       addLabels: ["merge: manual"],
     },
     {
-      description: "Require exact-artifact review for every Trek image update",
-      matchDatasources: ["docker"],
-      matchFileNames: ["services/trek/compose.yaml"],
-      automerge: false,
-      groupName: null,
-    },
-    {
       // The weekly batch (shared groups.json5) also takes the `min_version`
       // pin in .mise.toml, a custom.regex dependency named jdx/mise. Renovate
       // hands every updated dependency of .mise.toml to `mise lock`, which
@@ -251,7 +244,7 @@
       // tools ("not in the lockfile"). A branch with only jdx/mise has no
       // mise-manager update, so Renovate never runs `mise lock` for it.
       description: "Update the mise version pin on its own branch, apart from the mise tools",
-      matchDepNames: ["jdx/mise"],
+      matchPackageNames: ["jdx/mise"],
       groupName: "mise",
     },
     {
@@ -278,6 +271,13 @@
         "docker.io/outlinewiki/outline",
       ],
       matchUpdateTypes: ["minor", "patch"],
+      groupName: null,
+    },
+    {
+      description: "Require exact-artifact review for every Trek image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/trek/compose.yaml"],
+      automerge: false,
       groupName: null,
     },
   ],

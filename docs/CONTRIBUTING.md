@@ -197,7 +197,7 @@ Digest-only updates are **disabled by the shared preset** to reduce PR noise and
 
 ### Grouping exceptions
 
-The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Three local rules at the end of `renovate.json5` take updates out of the batch:
+The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Three local rules near the end of `renovate.json5`, just before the Trek review rule that must stay last, take updates out of the batch:
 
 - **`mise` group:** `jdx/mise` only, which covers the `min_version` pin in `.mise.toml` and the workflow `version:` / `mise-version:` pins (all `custom.regex`).
 - **`mise tools` group (slug `mise-tools`):** minor and patch updates from the `mise` manager, together with `mise.lock`. A broken tool release or lock update blocks only this branch, not the image updates in the weekly batch.

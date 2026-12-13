@@ -51,6 +51,16 @@ function controlRules(packageName, field, fileName, rules = renovate.packageRule
     assert.ok(typeof packageName === "string" && literal.test(packageName), `${field}: review literal package context`);
     return rules.filter((rule) => {
         if (!Object.hasOwn(rule, field)) return false;
+        if (Object.hasOwn(rule, "matchManagers")) {
+            assert.ok(
+                Array.isArray(rule.matchManagers) && rule.matchManagers.length > 0
+                    && rule.matchManagers.every((name) => typeof name === "string" && /^[a-z0-9][a-z0-9.-]*$/.test(name)),
+                `${field}: review non-literal manager matcher`,
+            );
+            // Compose images come from the docker-compose manager, so a rule
+            // limited to other managers is provably unrelated.
+            if (!rule.matchManagers.includes("docker-compose")) return false;
+        }
         if (Object.hasOwn(rule, "matchFileNames")) {
             assert.ok(
                 Array.isArray(rule.matchFileNames) && rule.matchFileNames.length > 0
@@ -247,6 +257,19 @@ test("renovate_compatibility: only provably unrelated literal files bypass fail-
     assert.deepEqual(controlRules(packageName, "automerge", fileName, [
         { ...fileRule, matchPackageNames: ["docker.io/getmeili/meilisearch"] },
     ]), []);
+    assert.deepEqual(controlRules(packageName, "automerge", fileName, [
+        { matchManagers: ["mise"], automerge: true },
+    ]), []);
+    assert.throws(
+        () => controlRules(packageName, "automerge", fileName, [{ matchManagers: ["docker-compose"], automerge: true }]),
+        /review global override/,
+    );
+    for (const matchManagers of [[], null, "mise", ["/.*/"], ["!mise"], [""]]) {
+        assert.throws(
+            () => controlRules(packageName, "automerge", fileName, [{ matchManagers, automerge: true }]),
+            /review non-literal manager matcher/,
+        );
+    }
 
     for (const matchFileNames of [
         [], null, fileName, [""], [123],
