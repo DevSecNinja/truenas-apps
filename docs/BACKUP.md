@@ -1031,7 +1031,7 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. Dawarich, Open Archiver, Pocket ID, and TREK use
+in their compose files today. Dawarich, Open Archiver, Paperless-ngx, Pocket ID, and TREK use
 `docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
 `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
@@ -1052,7 +1052,8 @@ deployment, or storage-layer recovery.
 The table describes configured coverage, not proof of deployment or that the
 latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
 TREK's sidecar is configured for post-merge deployment; its evidence is synthetic,
-and host coverage is not yet verified.
+and host coverage is not yet verified. Paperless-ngx's sidecar is configured
+for post-merge deployment; host coverage is not yet verified.
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
@@ -1065,6 +1066,7 @@ and host coverage is not yet verified.
 | Memos          | SQLite                                              | `memos-db-backup`          | tiredofit v4    | GPG        | `services/memos/backups/db-backup/`          |
 | Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02) | `open-archiver-db-backup`  | nfrastack 4.9.2 | GPG        | `services/open-archiver/backups/db-backup/`  |
 | Outline        | PostgreSQL                                          | `outline-db-backup`        | tiredofit v4    | GPG        | `services/outline/backups/db-backup/`        |
+| Paperless-ngx  | PostgreSQL                                          | `paperless-db-backup`      | nfrastack 4.9.2 | GPG        | `services/paperless/backups/db-backup/`      |
 | Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2 | GPG        | `services/pocket-id/backups/db-backup/`      |
 | TREK           | SQLite                                              | `trek-db-backup`           | nfrastack 4.9.2 | GPG        | `services/trek/backups/db-backup/`           |
 | Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
@@ -1424,8 +1426,10 @@ TrueNAS host.
 
 ### Restore a Database Dump
 
-For Open Archiver, use [Restore Open Archiver](#restore-open-archiver)
-instead of restoring only its SQL dump with this generic procedure.
+For Open Archiver and Paperless-ngx, use
+[Restore Open Archiver](#restore-open-archiver) and
+[Restore Paperless-ngx](#restore-paperless-ngx) instead of restoring only
+their SQL dumps with this generic procedure.
 
 1. Locate the dump file (locally or download from Azure Blob — see [Layer 3 restore](#restore-from-azure-blob)):
 
@@ -2213,6 +2217,115 @@ alone do not perform these steps.
 
 ---
 
+## Restore Paperless-ngx
+
+Paperless-ngx keeps its metadata in PostgreSQL and its document files on the
+archive pool. Recover both: the
+[db-backup dump](services/paperless.md#database-backup) for the database, and
+the archive-pool snapshot or Cloud Sync Task B copy for
+`/mnt/archive-pool/private/documents/paperless`. The dump and the document
+snapshot are not taken at the same instant; the sanity checker in the last
+step reports any mismatch.
+
+Run the steps on `svlnas` as the deployment user. Do not run `dccd` or its
+aliases during recovery. Supply `DB_ENC_PASSPHRASE` at GPG's prompt, not in
+command history.
+
+| Variable   | Example                                                                     | What to set                                           |
+| ---------- | --------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `DUMP`     | `/mnt/vm-pool/apps/services/paperless/backups/db-backup/<file>.sql.zst.gpg` | Absolute path of the selected dump                    |
+| `SNAPSHOT` | `auto-2026-12-13_00-00`                                                     | Snapshot of the private dataset nearest the dump time |
+
+1. Stop the stack, then take a protective snapshot of
+    `vm-pool/apps/services/paperless` and of the archive-pool private dataset:
+
+    ```sh
+    cd /mnt/vm-pool/apps/services/paperless
+    sudo docker compose --project-name ix-paperless -f compose.yaml down
+    ```
+
+2. Copy, verify, decrypt, and decompress the dump in private scratch:
+
+    ```sh
+    umask 077
+    DUMP=/path/to/selected.sql.zst.gpg
+    SCRATCH=$(mktemp -d /tmp/paperless-restore.XXXXXX)
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${SCRATCH}/paperless.sql.zst.gpg"
+    sudo cat "${DUMP}.sha1"
+    sha1sum "${SCRATCH}/paperless.sql.zst.gpg"
+    gpg --homedir "${SCRATCH}" --output "${SCRATCH}/paperless.sql.zst" --decrypt "${SCRATCH}/paperless.sql.zst.gpg"
+    zstd --decompress -o "${SCRATCH}/paperless.sql" "${SCRATCH}/paperless.sql.zst"
+    ```
+
+    The first field of the sidecar must match the computed hash. SHA1 detects
+    accidental corruption, not tampering. Keep the scratch copy until recovery
+    is verified: the backup run at the next start prunes dumps older than
+    48 hours.
+
+3. Move the database directory aside and start an empty PostgreSQL only.
+    `paperless-init` runs first and prepares the new directory:
+
+    ```sh
+    cd /mnt/vm-pool/apps/services/paperless
+    sudo mv data/postgres "data/postgres.pre-restore.$(date +%Y%m%d%H%M%S)"
+    sudo docker compose --project-name ix-paperless -f compose.yaml up -d paperless-db
+    ```
+
+    Wait until `paperless-db` is healthy. Do not start `paperless` yet: it runs
+    migrations at startup and would create a schema before the restore.
+
+4. Restore the SQL into the fresh `paperless` database:
+
+    ```sh
+    sudo docker exec -i paperless-db psql -v ON_ERROR_STOP=1 -U paperless -d paperless < "${SCRATCH}/paperless.sql"
+    ```
+
+5. Restore the document files from the recovery point nearest the dump time.
+    From a local snapshot (list them with
+    `ls /mnt/archive-pool/private/.zfs/snapshot/`; if `documents` is a child
+    dataset, use its own `.zfs/snapshot`):
+
+    ```sh
+    SNAPSHOT=auto-2026-12-13_00-00
+    sudo mv /mnt/archive-pool/private/documents/paperless "/mnt/archive-pool/private/documents/paperless.pre-restore.$(date +%Y%m%d%H%M%S)"
+    sudo rsync -aHAX "/mnt/archive-pool/private/.zfs/snapshot/${SNAPSHOT}/documents/paperless/" /mnt/archive-pool/private/documents/paperless/
+    ```
+
+    `rsync -aHAX` keeps the `3138:3203` ownership. For an off-site recovery,
+    copy the same tree from Task B as described in
+    [Restore from Azure Blob](#restore-from-azure-blob).
+
+6. Start the stack and rebuild the derived state:
+
+    ```sh
+    cd /mnt/vm-pool/apps/services/paperless
+    sudo docker compose --project-name ix-paperless -f compose.yaml up -d
+    sudo docker exec -it paperless python3 manage.py document_index reindex
+    sudo docker exec -it paperless python3 manage.py document_create_classifier
+    sudo docker exec -it paperless python3 manage.py document_sanity_checker
+    ```
+
+    The sanity checker lists missing originals, checksum mismatches, and
+    orphaned files. Documents added after the snapshot show up as missing
+    files; files added after the dump show up as orphans. Re-upload or remove
+    them as needed.
+
+7. Sign in through Forward Auth and Pocket ID and open recent documents.
+    Then remove the scratch directory (`rm -rf "${SCRATCH}"`) and, once the
+    restore is verified, the `.pre-restore` directories.
+
+### Paperless-ngx Synthetic Restore Evidence
+
+On 2026-12-13, a disposable rootless Podman stack ran this Compose file with
+synthetic secrets and documents. `paperless-db-backup` exited 0. Its newest
+dump decrypted with `DB_ENC_PASSPHRASE`, decompressed with ZSTD and restored
+into a scratch PostgreSQL 18.7 with both seeded documents and the Pocket ID
+account link intact. Document-file restore, the sanity checker and a host
+deployment were not exercised. Details are in the
+[service README](services/paperless.md#synthetic-restore-evidence).
+
+---
+
 ## Restore changedetection.io file state
 
 changedetection.io persists **critical mutable file state**, not SQLite or
@@ -2396,6 +2509,9 @@ backs up the named database engine, not arbitrary files on the volume).
 | Open Archiver  | `./data/scratch`                                                                              | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                                     |
 | Open Archiver  | `./data/valkey`                                                                               | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                            |
 | Outline        | `./data/data` (`FILE_STORAGE=local`)                                                          | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                            |
+| Paperless-ngx  | `/mnt/archive-pool/private/documents/paperless`                                               | External/private data (originals, archive PDFs, thumbnails)                                                                                  | **archive-pool (private)**                 | Not included in `paperless-db-backup`. Restore from the snapshot or Task B copy nearest the dump; see [Restore Paperless-ngx](#restore-paperless-ngx).                                              |
+| Paperless-ngx  | `/mnt/archive-pool/private/documents/paperless-consume`                                       | Transient inbox                                                                                                                              | archive-pool (private)                     | Files leave after consumption; anything left is consumed again at startup.                                                                                                                          |
+| Paperless-ngx  | `./data/app`                                                                                  | Regeneratable cache (search index and classifier)                                                                                            | vm-pool 3-layer                            | Rebuild with `document_index reindex` and `document_create_classifier`.                                                                                                                             |
 | TREK           | `./data/app` (key material beside `travel.db`, such as the original JWT/encryption key files) | **Critical mutable file state** (persisted keys)                                                                                             | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore the original keys with the database from the same [coordinated recovery point](#trek-coverage-and-restore); do not rotate `ENCRYPTION_KEY`. |
 | TREK           | `./data/uploads`                                                                              | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK)                                                      | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database.                                                     |
 | Unifi          | `./data/config`                                                                               | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                               |

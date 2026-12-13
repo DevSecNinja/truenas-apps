@@ -93,6 +93,7 @@ services:
       outline-frontend:
       openclaw-frontend:
         ipv4_address: 172.30.100.30
+      paperless-frontend:
       sqlite-web-frontend:
       bitwarden-frontend:
     security_opt:
@@ -286,6 +287,9 @@ networks:
     external: true
   openclaw-frontend:
     name: openclaw-frontend
+    external: true
+  paperless-frontend:
+    name: paperless-frontend
     external: true
   esphome-frontend:
     name: esphome-frontend

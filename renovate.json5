@@ -283,5 +283,21 @@
       automerge: false,
       groupName: null,
     },
+    {
+      description: "Require exact-artifact review for every Paperless-ngx image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/paperless/compose.yaml"],
+      automerge: false,
+      groupName: null,
+    },
+    {
+      // A base bump rebuilds the derived image on main; the owner then pins
+      // its new digest in services/paperless/compose.yaml.
+      description: "Require review for the Paperless-ngx base image of the derived build",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["ghcr.io/paperless-ngx/paperless-ngx"],
+      automerge: false,
+      groupName: null,
+    },
   ],
 }

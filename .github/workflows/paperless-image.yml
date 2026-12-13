@@ -1,0 +1,107 @@
+---
+name: Paperless Image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - services/paperless/image/**
+      - .github/workflows/paperless-image.yml
+  pull_request:
+    paths:
+      - services/paperless/image/**
+      - .github/workflows/paperless-image.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/paperless/image
+          platforms: linux/amd64
+          load: true
+          tags: paperless-test:local
+
+      - name: Check OCR languages as the service identity
+        run: |
+          langs="$(docker run --rm --network none --read-only --user 3138:3203 \
+            --entrypoint tesseract paperless-test:local --list-langs 2>/dev/null)"
+          printf '%s\n' "${langs}"
+          for lang in nld eng deu; do
+            grep -qx "${lang}" <<<"${langs}" || { echo "Missing OCR language: ${lang}" >&2; exit 1; }
+          done
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Harden runner
+        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish candidate image
+        id: publish
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/paperless/image
+          platforms: linux/amd64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ghcr.io/devsecninja/truenas-apps/paperless-ngx:${{ github.sha }}
+
+      - name: Verify published OCR languages
+        env:
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          langs="$(docker run --rm --network none --read-only --user 3138:3203 \
+            --entrypoint tesseract "ghcr.io/devsecninja/truenas-apps/paperless-ngx@${IMAGE_DIGEST}" --list-langs 2>/dev/null)"
+          grep -qx nld <<<"${langs}"
+
+      - name: Record immutable deployment reference
+        env:
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: printf 'Image to review and pin (no automatic deployment):\n\nghcr.io/devsecninja/truenas-apps/paperless-ngx:%s@%s\n'
+          "${GITHUB_SHA}" "${IMAGE_DIGEST}" >> "${GITHUB_STEP_SUMMARY}"
