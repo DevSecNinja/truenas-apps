@@ -173,6 +173,23 @@ services:
       - "traefik.http.routers.trek-monitor.entrypoints=monitoring"
       - "traefik.http.routers.trek-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.trek-monitor.service=trek"
+      # Internal API gateway: TREK exporter -> TREK (docs/ARCHITECTURE.md,
+      # Internal API gateway). The exporter calls http://trek.internal-api:8446
+      # over its api-trek-export network. GET only, on exactly the read-only
+      # Public API v1 paths it uses; TREK still requires the read-only API key.
+      - >-
+        traefik.http.routers.trek-api-trek-export.rule=Host(`trek.internal-api`) &&
+        ClientIP(`172.30.100.48/29`) &&
+        Method(`GET`) &&
+        (Path(`/api/v1/trips`) ||
+        PathRegexp(`^/api/v1/trips/[0-9]+$`) ||
+        Path(`/api/v1/bucket-list`) ||
+        Path(`/api/v1/stats`))
+      - "traefik.http.routers.trek-api-trek-export.entrypoints=internal-api"
+      - "traefik.http.routers.trek-api-trek-export.middlewares=chain-internal-api-trek@file"
+      - "traefik.http.routers.trek-api-trek-export.service=trek"
+      - "traefik.http.routers.trek-api-trek-export.observability.accesslogs=true"
+      - "traefik.http.routers.trek-api-trek-export.observability.metrics=true"
       - "gatus.url=http://172.30.100.6:8444/api/health/ready"
       - "gatus.headers.Host=trek.${DOMAINNAME}"
       - 'gatus.client={"ignore-redirect": true}'

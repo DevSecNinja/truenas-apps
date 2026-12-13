@@ -27,6 +27,7 @@ http:
       ipAllowList:
         sourceRange:
           - "172.30.100.32/29" # api-trek
+          - "172.30.100.48/29" # api-trek-export
     # Restricts mobile app endpoints (routers that skip forward-auth because the
     # native app cannot complete the browser redirect) to the WireGuard VPN
     # and corporate subnets. This list is the single place to add more LAN or VPN subnets

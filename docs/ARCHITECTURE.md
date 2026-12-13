@@ -149,7 +149,7 @@ candidate**, not a deployable service; gate any documented rollout commands.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/traefik/compose.yaml`.
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/traefik/compose.yaml`, `services/trek-export/compose.yaml` (python).
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
@@ -293,6 +293,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | traefik              | `traefik-init`              | `./data/acme`                                                                                                                                                                                                                                                                      |
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
+| trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
 
 `trek-init` rejects empty or sentinel-valued required secrets, including both
@@ -546,15 +547,15 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `api-trek`, `arr-egress`,
+On full deployment, `_bootstrap` still creates `api-trek`, `api-trek-export`, `arr-egress`,
 `arr-stack-backend`, `dawarich-backend`, `iot-backend`, and `openclaw-home-assistant`
-through `arr-egress-init`, which attaches to all six networks. Its egress validation
+through `arr-egress-init`, which attaches to all seven networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
 `${EGRESS_SUBNET}`, `${EGRESS_GATEWAY}`, and the required DNS/internet
 connectivity. Despite its name, this init container also creates networks
-needed by active Dawarich, IoT, OpenClaw, and TREK services; it is not part of the
+needed by active Dawarich, IoT, OpenClaw, TREK, and TREK exporter services; it is not part of the
 retirement.
 
 **Plex remains active** with its existing frontend network, authentication
@@ -642,11 +643,18 @@ cannot add that header. Rails host authorization also accepts only
 behind Forward Auth, which TREK cannot complete. See
 [TREK: Dawarich integration](services/trek.md#dawarich-integration).
 
+The TREK exporter is a second consumer, with TREK as provider: router
+`trek-api-trek-export` and chain `chain-internal-api-trek`. See
+[TREK exporter: network and router](services/trek-export.md#network-and-router).
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
     EP --> RTR["dawarich-api-trek: ClientIP, GET, six paths"]
     RTR -->|"dawarich-frontend"| DW["dawarich: API key"]
+    EXP["trek-export"] -->|"api-trek-export"| EP
+    EP --> RTR2["trek-api-trek-export: ClientIP, GET, four paths"]
+    RTR2 -->|"trek-frontend"| TK["trek: API key"]
 ```
 
 #### Internal API layered controls
@@ -680,12 +688,12 @@ Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
-| Block              | Dynamic `ip_range` | Traefik address | Network    | Status    |
-| ------------------ | ------------------ | --------------- | ---------- | --------- |
-| `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek` | Allocated |
-| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` |            | Free      |
-| `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` |            | Free      |
-| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` |            | Free      |
+| Block              | Dynamic `ip_range` | Traefik address | Network           | Status    |
+| ------------------ | ------------------ | --------------- | ----------------- | --------- |
+| `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek`        | Allocated |
+| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` |                   | Free      |
+| `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
+| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` |                   | Free      |
 
 #### Internal API observability
 
@@ -755,9 +763,10 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer | Provider | Router              | Allowed                                                                                  | Consumer URL                        | Purpose                    |
-| -------- | -------- | ------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
-| TREK     | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
+| Consumer      | Provider | Router                 | Allowed                                                                                         | Consumer URL                        | Purpose                    |
+| ------------- | -------- | ---------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
+| TREK          | Dawarich | `dawarich-api-trek`    | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))        | `http://dawarich.internal-api:8446` | Read-only location history |
+| TREK exporter | TREK     | `trek-api-trek-export` | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router)) | `http://trek.internal-api:8446`     | Read-only trip export      |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -1325,11 +1334,13 @@ Unbound resolves `trek.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik joins
 the external `trek-frontend` network, and registry key `trek` declares the
 account and dataset. No service has a Compose profile.
 
-| Component        | Access and isolation                                                                                                                                                                                           |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `trek`           | `trek-frontend` and internal `api-trek` ([Internal API gateway](#internal-api-gateway)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only |
-| `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22)   |
-| `trek-init`      | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                    |
+| Component          | Access and isolation                                                                                                                                                                                                              |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trek`             | `trek-frontend` and internal `api-trek` ([Internal API gateway](#internal-api-gateway)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only                    |
+| `trek-db-backup`   | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22)                      |
+| `trek-export`      | Internal `api-trek-export` only ([Internal API gateway](#internal-api-gateway)); reaches TREK only through router `trek-api-trek-export`; no host ports; direct `3137:3137`, read-only root, dropped capabilities, private `/tmp` |
+| `trek-export-init` | No network; validates `TREK_API_KEY`, then prepares only `./data/export` and `./data/state` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                |
+| `trek-init`        | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                                       |
 
 TREK explicitly sets `TREK_SERVICES: "off"` to opt out of upstream's
 default automatic enrollment in upstream hosted map services. The tested app
@@ -1653,16 +1664,19 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 **Configuration locations (keep in sync when changing the subnet):**
 
-| File                                            | What to update                                            |
-| ----------------------------------------------- | --------------------------------------------------------- |
-| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`          |
-| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`             |
-| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`       |
-| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port            |
-| `services/_bootstrap/compose.yaml`              | `api-trek` network `ipam.config[0].subnet` and `ip_range` |
-| `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)       |
-| `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`        |
-| `services/dawarich/compose.yaml`                | `dawarich-api-trek` router `ClientIP` matcher             |
+| File                                            | What to update                                                   |
+| ----------------------------------------------- | ---------------------------------------------------------------- |
+| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`                 |
+| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`                    |
+| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`              |
+| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port                   |
+| `services/_bootstrap/compose.yaml`              | `api-trek` network `ipam.config[0].subnet` and `ip_range`        |
+| `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)              |
+| `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`               |
+| `services/dawarich/compose.yaml`                | `dawarich-api-trek` router `ClientIP` matcher                    |
+| `services/_bootstrap/compose.yaml`              | `api-trek-export` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml`                 | Traefik `api-trek-export` `ipv4_address` (`172.30.100.54`)       |
+| `services/trek/compose.yaml`                    | `trek-api-trek-export` router `ClientIP` matcher                 |
 
 ## Docker Socket Proxy
 
