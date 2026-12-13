@@ -30,9 +30,9 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 - **Automatic TLS**: Wildcard certificate for `*.${DOMAINNAME}` via Cloudflare DNS challenge (`dns-cloudflare` resolver)
 - **Docker provider**: Auto-discovers services from Docker labels via socket proxy
 - **Per-service networks**: Each service gets its own frontend network — containers can only talk to Traefik, not to each other
+- **Header alias filtering**: The global default `global.aliasHeadersStrategy: delete` covers every entrypoint, including the implicit `traefik` entrypoint and any added later. It removes request headers whose names contain a character other than a letter, digit or dash before routing. Backends that normalize header names therefore cannot read a client-supplied alias of a header that middlewares set or strip (such as the forward-auth identity headers). An entrypoint that sets its own `http.aliasHeadersStrategy` overrides the default, so do not set one to `keep`.
 - **Monitoring entrypoint**: Port 8444 with IP allowlist restricted to the `gatus-frontend` subnet for auth-free health checks
 - **Metrics entrypoint**: Port 8082 with IP allowlist restricted to the `alloy-frontend` subnet — Prometheus scrape target for Alloy (per-router / per-service / per-entrypoint labels enabled)
-- **Header alias filtering**: The global default `global.aliasHeadersStrategy: delete` covers every entrypoint, including the implicit `traefik` entrypoint and any added later. It removes request headers whose names contain a character other than a letter, digit or dash before routing. Backends that normalize header names therefore cannot read a client-supplied alias of a header that middlewares set or strip (such as the forward-auth identity headers). An entrypoint that sets its own `http.aliasHeadersStrategy` overrides the default, so do not set one to `keep`.
 
 ### Services
 
