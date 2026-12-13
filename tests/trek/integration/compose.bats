@@ -355,6 +355,11 @@ render_trek_compose() {
 		assert.equal(rule.automerge, false, "every image update needs manual review");
 		assert.equal(rule.groupName, null, "image updates must not inherit grouping");
 		assert.equal(rules.indexOf(rule), rules.length - 1, "keep Trek review last to prevent local overrides");
+		// The shared preset disables digest-only updates; this rule must re-enable them.
+		assert.equal(rule.enabled, true, "re-enable inherited disabled digest updates");
+		assert.equal(rule.matchUpdateTypes, undefined, "cover digest and version updates");
+		assert.equal(rule.automerge, false);
+		assert.equal(rule.groupName, null);
 		console.log("true");
 	' "${TREK_REPO_ROOT}/renovate.json5"
 	assert_success

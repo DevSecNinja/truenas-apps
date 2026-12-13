@@ -7,7 +7,11 @@ DOTENV_LINTER_VERSION="4.0.0"
 
 cd "$(git rev-parse --show-toplevel)"
 
-mapfile -d '' -t files < <(find . -path '*/shared/env/*.env' -not -name '*.sops.env' -print0)
+list="$(mktemp)"
+trap 'rm -f -- "${list}"' EXIT
+# Capture first: a failed discovery must stop the job, not yield a short list.
+find . -path '*/shared/env/*.env' -not -name '*.sops.env' -print0 >"${list}"
+mapfile -d '' -t files <"${list}"
 if ((${#files[@]} == 0)); then
     printf '%s\n' 'No shared env files found'
     exit 0

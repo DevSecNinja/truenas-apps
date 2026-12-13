@@ -1736,32 +1736,41 @@ Bash session; **stop on any failure and do not continue to restart**.
     deployment user; every later check reads only those copies. Supply
     the matching `DB_ENC_PASSPHRASE` at GPG's prompt, not in command history.
 
+    Session variables (`RECOVERY_REVISION`, `SCRATCH`) are set at the top level
+    so later steps can use them. Every block runs its checks in a
+    `( set -euo pipefail … )` subshell: a failed check ends that block with a
+    nonzero status but keeps the session, its variables, and the scratch path
+    available for cleanup. Stop at the first failing block.
+
     ```bash
-    set -euo pipefail
     umask 077
     cd /mnt/vm-pool/apps
     RECOVERY_REVISION=$(git rev-parse HEAD)
     DUMP=/path/to/selected.sqlite3.zst.gpg
-    [[ "${DUMP}" == /* ]]
-    sudo test -f "${DUMP}" -a -s "${DUMP}" -a -s "${DUMP}.sha1"
     SCRATCH=$(mktemp -d /tmp/trek-restore.XXXXXX)
-    mkdir -m 700 "${SCRATCH}/gnupg"
-    COPY="${SCRATCH}/${DUMP##*/}"
-    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${COPY}"
-    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}.sha1" "${COPY}.sha1"
-    checksum="$(<"${COPY}.sha1")"
-    expected="${checksum:0:40}"
-    [[ "${expected}" =~ ^[a-f0-9]{40}$ &&
-        ( "${checksum}" == "${expected}  ${COPY##*/}" ||
-            "${checksum}" == "${expected} *${COPY##*/}" ) ]]
-    actual="$(sha1sum -- "${COPY}")"
-    [[ "${actual%% *}" == "${expected}" ]]
-    gpg --homedir "${SCRATCH}/gnupg" \
-        --output "${SCRATCH}/travel.db.zst" --decrypt "${COPY}"
-    zstd --decompress -o "${SCRATCH}/travel.db" "${SCRATCH}/travel.db.zst"
-    test "$(sqlite3 "${SCRATCH}/travel.db" 'PRAGMA integrity_check;')" = ok
-    sqlite3 "${SCRATCH}/travel.db" \
-        'SELECT count(*) FROM users; SELECT count(*) FROM trips;'
+    (
+        set -euo pipefail
+        [[ "${RECOVERY_REVISION}" =~ ^[0-9a-f]{40}$ && -d "${SCRATCH}" ]]
+        [[ "${DUMP}" == /* ]]
+        sudo test -f "${DUMP}" -a -s "${DUMP}" -a -s "${DUMP}.sha1"
+        mkdir -m 700 "${SCRATCH}/gnupg"
+        COPY="${SCRATCH}/${DUMP##*/}"
+        sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${COPY}"
+        sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}.sha1" "${COPY}.sha1"
+        checksum="$(<"${COPY}.sha1")"
+        expected="${checksum:0:40}"
+        [[ "${expected}" =~ ^[a-f0-9]{40}$ &&
+            ( "${checksum}" == "${expected}  ${COPY##*/}" ||
+                "${checksum}" == "${expected} *${COPY##*/}" ) ]]
+        actual="$(sha1sum -- "${COPY}")"
+        [[ "${actual%% *}" == "${expected}" ]]
+        gpg --homedir "${SCRATCH}/gnupg" \
+            --output "${SCRATCH}/travel.db.zst" --decrypt "${COPY}"
+        zstd --decompress -o "${SCRATCH}/travel.db" "${SCRATCH}/travel.db.zst"
+        test "$(sqlite3 "${SCRATCH}/travel.db" 'PRAGMA integrity_check;')" = ok
+        sqlite3 "${SCRATCH}/travel.db" \
+            'SELECT count(*) FROM users; SELECT count(*) FROM trips;'
+    )
     ```
 
     Require integrity `ok` and expected user/trip counts; inspect representative
@@ -1773,9 +1782,11 @@ Bash session; **stop on any failure and do not continue to restart**.
     of the current dataset, configuration, and original keys:
 
     ```bash
-    set -euo pipefail
     cd /mnt/vm-pool/apps
-    sudo docker compose --project-name ix-trek -f services/trek/compose.yaml down
+    (
+        set -euo pipefail
+        sudo docker compose --project-name ix-trek -f services/trek/compose.yaml down
+    )
     ```
 
     Do not restore over a live WAL or copy only the live `travel.db`.
@@ -1808,11 +1819,13 @@ Bash session; **stop on any failure and do not continue to restart**.
     Perform the canonical identity preflight, discarding plaintext:
 
     ```bash
-    set -euo pipefail
     export SOPS_BIN=/mnt/vm-pool/apps/bin/sops-v3.13.3
-    test -x "${SOPS_BIN}"
-    "${SOPS_BIN}" decrypt --input-type dotenv --output-type dotenv \
-        services/trek/secret.sops.env >/dev/null
+    (
+        set -euo pipefail
+        test -x "${SOPS_BIN}"
+        "${SOPS_BIN}" decrypt --input-type dotenv --output-type dotenv \
+            services/trek/secret.sops.env >/dev/null
+    )
     ```
 
     Complete the editor workflow and metadata checks, reconciling original
@@ -1919,10 +1932,12 @@ Bash session; **stop on any failure and do not continue to restart**.
     approved stack with the explicitly selected environment file:
 
     ```bash
-    set -euo pipefail
-    test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
-    sudo docker compose --project-name ix-trek --env-file services/trek/.env \
-        -f services/trek/compose.yaml up -d --wait trek
+    (
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
+        sudo docker compose --project-name ix-trek --env-file services/trek/.env \
+            -f services/trek/compose.yaml up -d --wait trek
+    )
     ```
 
     This starts only `trek-init` and `trek`. Do not start `trek-db-backup` yet:
@@ -1936,25 +1951,27 @@ Bash session; **stop on any failure and do not continue to restart**.
     recovery revision:
 
     ```bash
-    set -euo pipefail
-    test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
-    sudo mkdir -- services/trek/backups/pre-restore/db-backup
-    sudo cp -a -- services/trek/backups/db-backup/. \
-        services/trek/backups/pre-restore/db-backup/
-    BEFORE="$(sudo find services/trek/backups/db-backup -type f -name 'sqlite3_travel_*' | sort)"
-    sudo docker compose --project-name ix-trek --env-file services/trek/.env \
-        -f services/trek/compose.yaml up -d --no-deps --force-recreate trek-db-backup
-    test "$(sudo timeout 300 docker wait trek-db-backup)" = 0
-    LOGS="$(sudo docker logs trek-db-backup 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
-    test "$(grep -cE 'Backup 01 routines finish time: .+ with exit code 0([[:space:]]|$)' <<<"${LOGS}")" = 1
-    if grep -qE 'routines finish time: .+ with exit code (-|[1-9])|reported errors' <<<"${LOGS}"; then
-        exit 1
-    fi
-    test "$(grep -cF 'TREK encrypted backup verified: SHA1, GPG, ZSTD, SQLite integrity and schema.' <<<"${LOGS}")" = 1
-    AFTER="$(sudo find services/trek/backups/db-backup -type f -name 'sqlite3_travel_*' | sort)"
-    NEW="$(comm -13 <(printf '%s\n' "${BEFORE}") <(printf '%s\n' "${AFTER}"))"
-    test "$(grep -cE '\.sqlite3\.zst\.gpg$' <<<"${NEW}")" = 1
-    test "$(grep -cE '\.sqlite3\.zst\.gpg\.sha1$' <<<"${NEW}")" = 1
+    (
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
+        sudo mkdir -- services/trek/backups/pre-restore/db-backup
+        sudo cp -a -- services/trek/backups/db-backup/. \
+            services/trek/backups/pre-restore/db-backup/
+        BEFORE="$(sudo find services/trek/backups/db-backup -type f -name 'sqlite3_travel_*' | sort)"
+        sudo docker compose --project-name ix-trek --env-file services/trek/.env \
+            -f services/trek/compose.yaml up -d --no-deps --force-recreate trek-db-backup
+        test "$(sudo timeout 300 docker wait trek-db-backup)" = 0
+        LOGS="$(sudo docker logs trek-db-backup 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+        test "$(grep -cE 'Backup 01 routines finish time: .+ with exit code 0([[:space:]]|$)' <<<"${LOGS}")" = 1
+        if grep -qE 'routines finish time: .+ with exit code (-|[1-9])|reported errors' <<<"${LOGS}"; then
+            exit 1
+        fi
+        test "$(grep -cF 'TREK encrypted backup verified: SHA1, GPG, ZSTD, SQLite integrity and schema.' <<<"${LOGS}")" = 1
+        AFTER="$(sudo find services/trek/backups/db-backup -type f -name 'sqlite3_travel_*' | sort)"
+        NEW="$(comm -13 <(printf '%s\n' "${BEFORE}") <(printf '%s\n' "${AFTER}"))"
+        test "$(grep -cE '\.sqlite3\.zst\.gpg$' <<<"${NEW}")" = 1
+        test "$(grep -cE '\.sqlite3\.zst\.gpg\.sha1$' <<<"${NEW}")" = 1
+    )
     ```
 
     `--force-recreate` gives the job a fresh log, so earlier runs cannot satisfy
