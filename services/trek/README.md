@@ -398,15 +398,16 @@ has no effect. An empty value counts as unset and leaves the field to the dialog
     unless `MAIL_INGEST_ADDRESS_TEMPLATE` sets it, and press **Test connection**.
     Values set by environment variables win over the dialog.
 
-5. In **Settings → Integrations → Booking mails**, copy your personal address and
-    add a forwarding rule in your mail account for booking senders (airlines,
-    hotels, booking sites). Treat the address like a password; **New address**
-    replaces it. Gmail forwarding confirmation codes appear under
-    **Pending bookings**.
+5. In **Settings → Integrations → Booking mails**, decide on **Add on its own**
+    before forwarding anything. TREK 5.3.0 turns it on for every user who has
+    never changed it, so bookings that pass every check are added to trips
+    automatically, with Undo available for 7 days. To review each booking first,
+    switch it off; bookings then wait under **Pending bookings**.
 
-6. Optional: turn on **Add on its own** so bookings that pass every check are
-    added automatically, with Undo available for 7 days. Otherwise they wait
-    under **Pending bookings**.
+6. On the same page, copy your personal address and add a forwarding rule in
+    your mail account for booking senders (airlines, hotels, booking sites).
+    Treat the address like a password; **New address** replaces it. Gmail
+    forwarding confirmation codes appear under **Pending bookings**.
 
 ### Mailbox Data and Limits
 
