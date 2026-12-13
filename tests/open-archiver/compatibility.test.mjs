@@ -242,6 +242,51 @@ test("renovate_compatibility: the same Pocket packages in another file do not in
     }
 });
 
+test("renovate_compatibility: split rules move their updates off the weekly batch branch", () => {
+    // The shared groups.json5 batch rule sets groupName and groupSlug.
+    // Renovate's applyPackageRules replaces the slug with the slugified
+    // groupName when a later rule sets only groupName, and names a group
+    // branch after the slug. groupName null leaves no group branch at all.
+    const batch = { groupName: "all non-major dependencies", groupSlug: "all-non-major" };
+    const branchGroup = (rule) => {
+        const effective = { ...batch };
+        if (Object.hasOwn(rule, "groupName") && rule.groupName && !Object.hasOwn(rule, "groupSlug")) {
+            effective.groupSlug = rule.groupName.toLowerCase().replaceAll(/\s+/g, "-");
+        }
+        for (const key of ["groupName", "groupSlug"]) {
+            if (Object.hasOwn(rule, key)) effective[key] = rule[key];
+        }
+        return effective.groupName ? effective.groupSlug : null;
+    };
+    const only = (predicate, label) => {
+        const matches = renovate.packageRules.filter(predicate);
+        assert.equal(matches.length, 1, `expected exactly one ${label} rule`);
+        return matches[0];
+    };
+
+    const mise = only((rule) => rule.matchPackageNames?.includes("jdx/mise"), "jdx/mise");
+    assert.deepEqual(mise.matchPackageNames, ["jdx/mise"]);
+    assert.equal(branchGroup(mise), "mise");
+
+    const tools = only((rule) => rule.matchManagers?.includes("mise"), "mise tools");
+    assert.deepEqual(tools.matchManagers, ["mise"], "jdx/mise (custom.regex) must stay out of the tools branch");
+    assert.deepEqual(tools.matchUpdateTypes, ["minor", "patch"]);
+    assert.equal(branchGroup(tools), "mise-tools");
+
+    for (const [app, packageName] of [
+        ["changedetection", "docker.io/dgtlmoon/changedetection.io"],
+        ["dawarich", "docker.io/freikin/dawarich"],
+        ["dozzle", "docker.io/amir20/dozzle"],
+        ["outline", "docker.io/outlinewiki/outline"],
+    ]) {
+        const fileName = `services/${app}/compose.yaml`;
+        assert.ok(composePackages(fileName).includes(packageName), `${fileName}: expected ${packageName}`);
+        const rule = controlRule(packageName, "groupName", fileName);
+        assert.deepEqual(rule.matchUpdateTypes, ["minor", "patch"]);
+        assert.equal(branchGroup(rule), null, `${packageName} must get its own PR`);
+    }
+});
+
 test("renovate_compatibility: only provably unrelated literal files bypass fail-closed selector checks", () => {
     const fileName = "services/pocket-id/compose.yaml";
     const packageName = "docker.io/library/busybox";

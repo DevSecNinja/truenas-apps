@@ -243,9 +243,12 @@
       // keeps the old versions and every CI job fails to install the bumped
       // tools ("not in the lockfile"). A branch with only jdx/mise has no
       // mise-manager update, so Renovate never runs `mise lock` for it.
+      // Renovate already derives the slug from a later groupName; setting
+      // it explicitly keeps the branch name independent of that behaviour.
       description: "Update the mise version pin on its own branch, apart from the mise tools",
       matchPackageNames: ["jdx/mise"],
       groupName: "mise",
+      groupSlug: "mise",
     },
     {
       // A broken tool release or lock file update then only blocks this
