@@ -1394,13 +1394,17 @@ TrueNAS host) reads every Traefik router in two places:
     `docker-compose.yml`, plus `compose.<server>.yaml` overrides, under
     `services/*/`. Compose `extends` is resolved recursively, from the same
     file or another file such as `config/*.yml`, with the inherited labels
-    underneath the service's own; an `extends` that cannot be resolved fails
-    the whole check. Label prefixes match
+    underneath the service's own; `labels: !reset` or `labels: !override` at
+    any step drops what that step would inherit. An `extends` that cannot be
+    resolved fails the whole check. A Compose file with a top-level `include`
+    fails too; inline the services or extend them. Label prefixes match
     case-insensitively, as in Traefik. `traefik.enable` is parsed as Traefik
     does (Go `ParseBool`): `1`, `t`, `T`, `TRUE`, `true`, and `True` mean
     true; `0`, `f`, `F`, `FALSE`, `false`, and `False` mean false. Any other
     value, such as an interpolation like `${TRAEFIK_ENABLED:-true}`, fails as
-    not a literal boolean. Label-defined middlewares are collected
+    not a literal boolean. Because `exposedByDefault` is `false`, Traefik
+    ignores services that are not enabled, so the checker skips their routers,
+    both for gates and for the mTLS host map. Label-defined middlewares are collected
     only from enabled services, because Traefik ignores
     disabled containers; a disabled sidecar cannot add Forward Auth to an
     enabled service's middleware. An enabled service with
@@ -1539,8 +1543,8 @@ Every other router without a gate must be listed under `exceptions` in
     a default router; a `traefik.enable` value that is not a literal boolean;
     `exposedByDefault` missing or `true`; a `.toml` or
     duplicate definition in the rules
-    directory; a non-literal published Traefik port; and an `extends` that
-    cannot be resolved. Remove a stale entry
+    directory; a non-literal published Traefik port; an `extends` that
+    cannot be resolved; and a top-level `include`. Remove a stale entry
     in the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
     `mise exec -- node scripts/check-outer-gates.mjs` when any of these change:

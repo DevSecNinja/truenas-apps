@@ -173,7 +173,7 @@ the first real run.
 
 ### Outer-gate tests (`tests/outer-gate/`)
 
-`tests/outer-gate/outer-gate.bats` holds 18 offline tests for
+`tests/outer-gate/outer-gate.bats` holds 19 offline tests for
 `scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
 against the repository; the others write synthetic compose fixtures, Traefik
 rules, and SOPS secret files to a temporary directory and check that:
@@ -232,7 +232,10 @@ rules, and SOPS secret files to a temporary directory and check that:
   `svc: !override` that drops Forward Auth is reported under the override file;
 - a router without `entrypoints` on an internal entrypoint marked
   `asDefault: true` must still match `ClientIP`, `Method`, and a path matcher,
-  and a same-file `extends: {service: base}` resolves and keeps the base gate.
+  and a same-file `extends: {service: base}` resolves and keeps the base gate;
+- a top-level `include` fails, a `labels: !reset []` in an intermediate
+  `extends` template drops the Forward Auth it would inherit, and a router on a
+  service with `traefik.enable=false` is not inspected.
 
 ```sh
 mise exec -- bats tests/outer-gate

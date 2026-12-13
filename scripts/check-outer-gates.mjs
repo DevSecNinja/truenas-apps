@@ -87,6 +87,10 @@ function toLabelMap(raw) {
 // on `labels` (`!override`, `!reset`). An `extends` that cannot be resolved
 // throws, which fails the whole check.
 function serviceLabelsOf(path) {
+    // Compose `include` pulls in services this check would not see.
+    if (readYaml(path, "has(\"include\")") === true) {
+        throw new Error(`${path}: top-level include is not supported; inline the services or extend them`);
+    }
     const services = readYaml(path).services ?? {};
     const labelTags = readYaml(path, "(.services // {}) | map_values(.labels | tag)");
     const serviceTags = readYaml(path, "(.services // {}) | map_values(tag)");
@@ -103,6 +107,9 @@ function resolvedLabels(path, name, seen) {
     const labels = toLabelMap(service.labels);
     const parent = typeof service.extends === "string" ? { service: service.extends } : service.extends;
     if (!parent) return labels;
+    // `labels: !reset` or `!override` at any step drops what it would inherit.
+    const tag = readYaml(path, "(.services // {}) | map_values(.labels | tag)")[name];
+    if (tag === "!reset" || tag === "!override") return labels;
     const parentPath = parent.file ? resolve(dirname(path), parent.file) : path;
     const id = `${parentPath}#${parent.service}`;
     if (seen.has(id) || !existsSync(parentPath)) throw new Error(`${path}: cannot resolve extends ${id}`);
@@ -623,6 +630,8 @@ function inspectRouters(root, file, internal, singleConsumer) {
             if (own.has(service) && enableValue(labels) === "invalid") {
                 failures.push(`${relativePath}: service ${service} sets traefik.enable to a value that is not a literal boolean`);
             }
+            // Traefik ignores disabled containers (exposedByDefault is false).
+            if (!isEnabled(labels)) continue;
             if (own.has(service) && hasDefaultRouter(labels)) {
                 failures.push(`${relativePath}: service ${service} enables Traefik without an HTTP router, so Traefik creates an ungated default router; declare its routers explicitly`);
             }
@@ -735,7 +744,7 @@ function hostTlsOptions(root, file) {
     };
     for (const [path, basePath] of composeFiles(root).flatMap((path) => basesOf(path).map((base) => [path, base]))) {
         const effective = effectiveLabels(basePath ? serviceLabelsOf(basePath) : new Map(), serviceLabelsOf(path));
-        for (const labels of effective.values()) {
+        for (const labels of [...effective.values()].filter(isEnabled)) {
             for (const router of routersOf(labels).values()) add(router);
         }
     }

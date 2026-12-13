@@ -139,6 +139,7 @@ check_fixture() {
 services:
   svc:
     labels: !override
+      - 'traefik.enable=true'
       - 'traefik.http.routers.svc-rtr.rule=Host(`svc-srv.example`)'
 EOF
     check_fixture
@@ -312,7 +313,7 @@ EOF
     # The server file replaces the base file, so an override cannot borrow the base secret.
     mkdir -p "${FIXTURE}/services/shadow"
     printf -- '---\nservices:\n  shadow:\n    image: example.invalid/app\n' >"${FIXTURE}/services/shadow/compose.yaml"
-    printf -- "---\nservices:\n  shadow:\n    labels:\n      - 'traefik.http.routers.shadow-rtr.rule=%s'\n" "${header}" \
+    printf -- "---\nservices:\n  shadow:\n    labels:\n      - 'traefik.enable=true'\n      - 'traefik.http.routers.shadow-rtr.rule=%s'\n" "${header}" \
         >"${FIXTURE}/services/shadow/compose.srv.yaml"
     write_secrets shadow "HDR_TOKEN=${encrypted}"
     printf '%s\n' "OTHER=${encrypted}" 'sops_version=3.13.3' >"${FIXTURE}/services/shadow/secret.srv.sops.env"
@@ -553,4 +554,40 @@ EOF
     [[ "${output}" == *"#implicit-rtr: routers on internal entrypoint shared must match ClientIP, Method and Path"* ]]
     [[ "${output}" != *"cannot resolve extends"* ]]
     [[ "${output}" != *"same-rtr"* ]]
+}
+
+@test "outer gate: include is rejected, extends tags apply at each step, and disabled services are skipped" {
+    mkdir -p "${FIXTURE}/services/tmpl/config"
+    cat >"${FIXTURE}/services/tmpl/config/base.yml" <<'EOF'
+---
+services:
+  gated:
+    labels:
+      - 'traefik.http.routers.tmpl-rtr.middlewares=chain-auth@file'
+  blank:
+    extends:
+      service: gated
+    labels: !reset []
+EOF
+    cat >"${FIXTURE}/services/tmpl/compose.yaml" <<'EOF'
+---
+services:
+  web:
+    extends:
+      file: ./config/base.yml
+      service: blank
+    labels:
+      - 'traefik.enable=true'
+      - 'traefik.http.routers.tmpl-rtr.rule=Host(`tmpl.example`)'
+EOF
+    write_app off 'traefik.enable=false' 'traefik.http.routers.off-rtr.rule=Host(`off.example`)'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/tmpl/compose.yaml#tmpl-rtr: no outer gate"* ]]
+    [[ "${output}" != *"off-rtr"* ]]
+
+    printf -- '---\ninclude:\n  - config/base.yml\nservices: {}\n' >"${FIXTURE}/services/tmpl/compose.yaml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"top-level include is not supported"* ]]
 }
