@@ -9,7 +9,7 @@ The lab needs trend-based visibility (per-container CPU/memory over weeks, host 
 Alloy collapses what previously required several agents into a single process:
 
 - **Host metrics** via `prometheus.exporter.unix` (the embedded `node_exporter` library — `/proc`, `/sys`, and the rootfs are bind-mounted from the host). Series are labelled `job=integrations/node_exporter` and `instance=$HOSTNAME_OVERRIDE` to match Grafana Cloud's "Linux Server" integration, whose dashboards and alerts query `node_*` series with that exact `job` and use `instance` as the per-host variable. The static `host` label is retained alongside for in-house dashboards.
-- **Container logs** via `loki.source.docker`, with a `discovery.docker` step that auto-discovers running containers and promotes compose project/service labels. Reaches the Docker socket through a read-only LinuxServer socket-proxy. A `loki.process` stage drops entries older than 167h before they reach Loki to stay inside Grafana Cloud Free's 7-day ingest window — this is what keeps a post-restart backfill of long-lived containers (immich-db-backup, matter-server) from getting whole batches rejected with HTTP 400.
+- **Container logs** via `loki.source.docker`, with a `discovery.docker` step that auto-discovers running containers and promotes compose project/service labels. Reaches the Docker socket through a read-only LinuxServer socket-proxy. The proxy sets `ALLOW_LOGS=1` because socket-proxy 3.4.3+ denies `/containers/{id}/logs` without it, even with `CONTAINERS=1`; without that flag `loki.source.docker` discovers containers but cannot tail their logs. A `loki.process` stage drops entries older than 167h before they reach Loki to stay inside Grafana Cloud Free's 7-day ingest window — this is what keeps a post-restart backfill of long-lived containers (immich-db-backup, matter-server) from getting whole batches rejected with HTTP 400.
 - **Traefik metrics** via `prometheus.scrape "traefik"`, targeting the local Traefik instance at `traefik:8082/metrics` over the shared `alloy-frontend` Docker network (60s interval, `host` and `job=traefik` labels added via relabeling). Per-router, per-service, and per-entrypoint label cardinality is enabled on the Traefik side. The `:8082` entrypoint is internal-only and gated by an `ipAllowList` restricted to the pinned `alloy-frontend` subnet (`172.30.100.8/29`) — see [Architecture § Alloy Metrics Scrape Entrypoint](../ARCHITECTURE.md#alloy-metrics-scrape-entrypoint).
 - **Dawarich Postgres** via `prometheus.scrape "postgres_dawarich"`, targeting `dawarich-db-exporter:9187` over the `dawarich-backend` Docker network (60s interval, `host` and `job=postgres_dawarich` labels added via relabeling). The exporter sidecar lives in `services/dawarich/compose.yaml` and reuses Dawarich's `DAWARICH_DB_PASSWORD`; Alloy does not scrape Dawarich's disabled Rails exporter. Scoped to svlnas (dropped on svlazext via `compose.svlazext.yaml`).
 - **Immich Postgres** via `prometheus.scrape "postgres_immich"`, targeting `immich-db-exporter:9187` over the `immich-backend` Docker network (60s interval, `host` and `job=postgres_immich` labels added via relabeling). The exporter sidecar lives in `services/immich/compose.yaml` and reuses Immich's `IMMICH_DB_PASSWORD` — no DB credentials are added to Alloy's `secret.sops.env`. Scoped to svlnas (dropped on svlazext via `compose.svlazext.yaml`).
@@ -51,11 +51,11 @@ deployment without depending on the Dawarich stack to create it.
 
 ### Services
 
-| Container            | Role                                                                                                    |
-| -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `alloy-init`         | One-shot init: chowns `./data` to `3125:3125` so the Alloy WAL + queue path is writable                 |
-| `alloy`              | Telemetry collector — reads host `/proc`/`/sys`/rootfs, polls Docker stats, tails container logs        |
-| `alloy-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `POST=0`) |
+| Container            | Role                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `alloy-init`         | One-shot init: chowns `./data` to `3125:3125` so the Alloy WAL + queue path is writable                                                                      |
+| `alloy`              | Telemetry collector — reads host `/proc`/`/sys`/rootfs, polls Docker stats, tails container logs                                                             |
+| `alloy-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `PING=1`, `VERSION=1`, `ALLOW_LOGS=1`, `POST=0`) |
 
 ### Volumes
 
@@ -127,6 +127,10 @@ It is **not a secret** and lives in the compose file rather than `secret.sops.en
 8. **Verify** in Grafana Cloud Explore:
     - Metrics: `up{job="alloy",host="svlnas"} == 1`
     - Logs: `{host="svlnas", job="docker"}`
+
+9. **Verify container log tailing** (also after any socket-proxy upgrade):
+    - `docker logs alloy` shows no `loki.source.docker` errors about fetching or tailing logs (for example `403` or `Forbidden`).
+    - Grafana Cloud Explore shows fresh container log lines when querying by compose service label, for example `{host="svlnas", compose_service="dozzle"}`.
 
 ## Privacy Notes
 
