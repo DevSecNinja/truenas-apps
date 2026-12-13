@@ -236,21 +236,22 @@
       addLabels: ["merge: manual"],
     },
     {
-      // requirements-docs.txt pins MkDocs Material for production (docs.yml)
-      // and the Cloudflare Pages preview build; .mise.toml pins it for local
-      // and pre-commit builds. Both are the same PyPI package, so one PR
-      // keeps them equal.
+      // requirements-docs.txt pins MkDocs Material for the docs.yml build that
+      // Cloudflare Pages deploys (production and previews); .mise.toml pins it
+      // for local and pre-commit builds. Both are the same PyPI package, so one
+      // PR keeps them equal.
       description: "Update MkDocs Material in .mise.toml and requirements-docs.txt together",
       matchDatasources: ["pypi"],
       matchPackageNames: ["mkdocs-material"],
       groupName: "mkdocs-material",
     },
     {
-      // .python-version only selects the Python of the Cloudflare Pages
-      // preview build. It follows the ubuntu-24.04 runner's Python 3.12 that
-      // builds production in docs.yml, so take patch releases only. The pyenv
-      // manager reads only .python-version and reports it as "python".
-      description: "Keep the documentation preview Python on the 3.12 line",
+      // .python-version selects the Python (actions/setup-python) of the
+      // docs.yml build that Cloudflare Pages deploys. Take patch releases only:
+      // moving to a newer Python minor is a deliberate change made by raising
+      // this cap. The pyenv manager reads only .python-version and reports it
+      // as "python".
+      description: "Keep the documentation build Python on the 3.12 line",
       matchManagers: ["pyenv"],
       matchPackageNames: ["python"],
       allowedVersions: "<3.13",

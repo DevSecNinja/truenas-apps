@@ -448,38 +448,37 @@ Because MkDocs resolves links relative to `docs/services/` (the symlink location
 
 ## Documentation Previews
 
-Once set up, pushes that change the documentation get a preview build on Cloudflare Pages. Production documentation stays on GitHub Pages at [homelab.devsecninja.com](https://homelab.devsecninja.com/).
+`.github/workflows/docs.yml` runs `mkdocs build --strict` on every pull request to `main` that changes a watched path: `docs/**`, `mkdocs.yml`, `services/*/README.md`, `requirements-docs.txt`, `.python-version` or `.github/workflows/docs.yml`. It deploys production from `main` to [homelab.devsecninja.com](https://homelab.devsecninja.com/) through Cloudflare Pages, and gives same-repository pull requests a preview.
 
 <!-- dprint-ignore -->
 !!! note "Not active yet"
-    The Cloudflare Pages project has not been set up yet, so no previews are built today. Setup status, security model and limits are in [Infrastructure: Documentation Preview Hosting](INFRASTRUCTURE.md#documentation-preview-hosting).
+    Until the owner finishes [Infrastructure: Documentation Hosting](INFRASTRUCTURE.md#documentation-hosting), no previews are built and homelab.devsecninja.com shows the last GitHub Pages deployment.
 
-In the URLs below, `<project>` is the Cloudflare Pages project name, which the owner has not chosen yet.
+In the URLs below, `<subdomain>` is the pages.dev subdomain of the Cloudflare Pages project `homelab-docs`. When that name is taken, Cloudflare may assign a collision-safe subdomain such as `homelab-docs-xyz`.
 
 ### When a preview is built
 
-- A push to a branch in this repository builds a preview when it changes a watched path: `docs/*`, `mkdocs.yml`, `*/README.md`, `requirements-docs.txt` or `.python-version`.
-- Each build gets an immutable URL, `https://<hash>.<project>.pages.dev`, and updates the branch alias `https://<branch>.<project>.pages.dev`. The alias uses the branch name in lowercase, with non-alphanumeric characters replaced by hyphens: `fix/api` becomes `fix-api`.
-- On a pull request, the Cloudflare app posts the preview URL in a comment and reports a check run.
-- Watch paths are evaluated per push, not per pull request. A push that changes no watched path is skipped and shows no Cloudflare check run. The alias keeps pointing to the last preview.
-- Watch paths do not apply to a push with zero changed files, 3000 or more changed files, or 20 or more commits. Cloudflare always builds those.
-- Every preview response carries `X-Robots-Tag: noindex`.
-- Previews are not deleted when the pull request closes. Cloudflare deletes deployments older than 30 days unless they are among the project's 100 most recent.
+- A pull request from a branch in this repository gets a preview when it changes a watched path. Each push to the pull request updates the preview.
+- The workflow posts one pull request comment, "Preview deployed", with the preview URL. It updates the same comment on each push.
+- Each deployment gets an immutable URL, `https://<hash>.<subdomain>.pages.dev`. The branch alias `https://<branch>.<subdomain>.pages.dev` follows the latest deployment of the branch. The alias uses the branch name in lowercase, with non-alphanumeric characters replaced by hyphens: `fix/api` becomes `fix-api`.
+- Every preview deployment sends `X-Robots-Tag: noindex`.
+- The workflow deletes the branch's preview deployments when the pull request closes.
+- Merging a pull request that changes a watched path deploys production.
 
 ### When no preview is built
 
-- Pull requests from forks. Cloudflare does not build them.
-- `renovate/*` and `dependabot/*` branches. They are excluded, so dependency bumps never build.
-- Pushes that change no watched path.
-- Commits whose message starts with `[CF-Pages-Skip]`. Cloudflare also honors `[skip ci]`-style prefixes, but those skip GitHub Actions too.
+- Pull requests from forks. They receive no repository secrets. They still get the build check.
+- Renovate and Dependabot pull requests. The workflow matches on the pull request author and on the actor, so a human pressing **Update branch** on a Renovate pull request still gets no preview. These pull requests still get the build check.
+- Pull requests that change no watched path. The workflow does not run.
+- Runs without the Cloudflare secrets. The run skips the preview with a notice.
 
 ### Branches created before previews
 
-A branch created before `requirements-docs.txt` reached `main` does not contain that file, so its preview build fails at the install step. Update the branch from `main` with a merge, for example with GitHub's **Update branch** button, never with a force-push. The merge push adds the new files, which are watched paths, so it triggers a build.
+A `pull_request` run builds the merge of the branch with `main`, using the `docs.yml` from `main`. An existing pull request therefore gets a preview on its next push after this setup reaches `main`. The branch does not need `requirements-docs.txt`. A pull request with merge conflicts gets no run at all. Resolve the conflicts by merging `main` into the branch. Never force-push.
 
 ### Building locally
 
-`requirements-docs.txt` pins the MkDocs Material version that production and previews install, and `.mise.toml` pins the same version for local builds. Run the strict build that CI and previews use:
+`requirements-docs.txt` pins the MkDocs Material version that CI and the Cloudflare deploys build with, and `.mise.toml` pins the same version for local builds. Run the same strict build locally:
 
 ```sh
 mise exec -- mkdocs build --strict

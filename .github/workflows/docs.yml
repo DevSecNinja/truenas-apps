@@ -8,28 +8,49 @@ on:
     paths:
       - docs/**
       - mkdocs.yml
+      - services/*/README.md
       - requirements-docs.txt
+      - .python-version
       - .github/workflows/docs.yml
   pull_request:
     branches:
       - main
+    # `closed` lets the central workflow delete the PR's preview deployments.
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
     paths:
       - docs/**
       - mkdocs.yml
+      - services/*/README.md
       - requirements-docs.txt
+      - .python-version
       - .github/workflows/docs.yml
+  workflow_dispatch:
 
+# A newer push to a PR cancels its running run, except the `closed` run that
+# cleans up previews. Runs on main are never cancelled.
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
 
 permissions:
   contents: read
 
 jobs:
+  # The central Pages workflow sets up only Node and Go, so the site is built
+  # here with the pinned Python and handed over as an artifact (central ADR
+  # 0006). MkDocs, its plugins and hooks run only in this read-only job; the
+  # central deploy jobs install nothing and only upload the artifact.
   build:
     name: Build docs
+    if: ${{ github.event_name != 'pull_request' || github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
@@ -41,45 +62,70 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
       - name: Install MkDocs Material
-        # The same pinned version as the Cloudflare Pages previews and .mise.toml.
-        run: pip install --requirement requirements-docs.txt
+        run: python -m pip install --requirement requirements-docs.txt
 
       - name: Build docs
-        run: mkdocs build --strict
+        run: python -m mkdocs build --strict
 
-      - name: Upload Pages artifact
-        if: github.event_name == 'push'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - name: Upload site
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: site/
+          name: docs-site
+          path: site
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
-  deploy:
-    name: Deploy to GitHub Pages
-    runs-on: ubuntu-24.04
-    needs: build
-    if: github.event_name == 'push'
+  # Deploys main to production (homelab.devsecninja.com) and same-repository
+  # PRs to previews; Renovate, Dependabot and fork PRs get no preview. See
+  # docs/INFRASTRUCTURE.md, Documentation Hosting.
+  pages:
+    name: Cloudflare Pages
+    needs:
+      - build
+    if: >-
+      ${{ !cancelled() && (needs.build.result == 'success' ||
+      (github.event_name == 'pull_request' && github.event.action == 'closed')) }}
+    uses: DevSecNinja/.github/.github/workflows/pages.yml@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
     permissions:
-      pages: write
+      contents: read
+      deployments: write # Record the Cloudflare production and preview deployments.
+      issues: write # Create or update the preview link comment.
+      pull-requests: write # Create or update the preview link comment.
+      # Unused because github-pages is false, but the central workflow's
+      # GitHub Pages job declares them, and GitHub checks nested-job
+      # permissions before that job is skipped.
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Harden runner
-        # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+      pages: write
+    with:
+      # renovate: datasource=npm depName=wrangler
+      wrangler-version: "4.173.1"
+      github-pages: false
+      # The site arrives prebuilt; the `npm ci` default would need Node.
+      install-command: ""
+      artifact-name: docs-site
+      artifact-path: site
+      cloudflare-project-name: homelab-docs
+      # Production only outside PRs, so fork PRs without the secrets stay green.
+      cloudflare-production: ${{ github.event_name != 'pull_request' }}
+      cloudflare-custom-domain: ${{ github.event_name != 'pull_request' && 'homelab.devsecninja.com' || '' }}
+      cloudflare-preview: true
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
-  # --- Page on main-branch docs-build/deploy failure (Phase 3 of #15) ---
+  # --- Page on a failed docs build or production deploy on main (Phase 3 of #15) ---
   notify-irm:
     name: Notify Grafana IRM
     needs:
       - build
-      - deploy
+      - pages
     if: ${{ always() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:

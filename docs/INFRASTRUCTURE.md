@@ -1837,111 +1837,124 @@ Each remote server (Azure VMs) is managed by Ansible-pull which:
 3. Places the server's Age private key at `<base_dir>/age.key`
 4. Sets up a cron job running `dccd.sh -S <server>` at the desired interval
 
-## Documentation Preview Hosting
+## Documentation Hosting
 
-Production documentation is built and deployed by `.github/workflows/docs.yml` and served by GitHub Pages at [homelab.devsecninja.com](https://homelab.devsecninja.com/). Pull request previews use the native Git integration of Cloudflare Pages. The Cloudflare project only produces preview deployments, apart from one initial build of `main` (see [Operator Notes](#operator-notes)).
+`.github/workflows/docs.yml` builds the MkDocs site and deploys it to Cloudflare Pages through the central reusable workflow `DevSecNinja/.github/.github/workflows/pages.yml`, pinned to a release commit that Renovate updates. The same central workflow deploys DevSecNinja's other sites: brew-book, v60-brew-guide, wazzup and net-worth-calculator. One Cloudflare Pages project, `homelab-docs`, serves production from `main` at [homelab.devsecninja.com](https://homelab.devsecninja.com/) and `<subdomain>.pages.dev`, and previews for same-repository pull requests. There is no Cloudflare GitHub App and no dashboard Git integration. GitHub Pages is being retired for these docs.
 
 <!-- dprint-ignore -->
 !!! warning "Not configured yet"
-    No Cloudflare Pages project and no GitHub App installation exist yet, so no previews are built. The repository files below are in place, but none of the [owner setup](#owner-setup) steps has been done.
+    The Cloudflare repository secrets and the `homelab-docs` project do not exist yet, and none of the [cutover](#cutover) steps has been done. Until the DNS switch, homelab.devsecninja.com keeps serving the last GitHub Pages deployment. Do not merge the `docs.yml` change before the secrets exist: every docs run on `main` would fail and page Grafana IRM.
 
 ### What Lives Where
 
-`<project>` stands for the Pages project name that the owner chooses in step 3 of the [owner setup](#owner-setup).
+| Item                         | Where                                   | Notes                                                                        |
+| ---------------------------- | --------------------------------------- | ---------------------------------------------------------------------------- |
+| Production docs              | Cloudflare Pages project `homelab-docs` | Deployed from `main` to homelab.devsecninja.com and `<subdomain>.pages.dev`. |
+| Preview docs                 | Cloudflare Pages project `homelab-docs` | Same-repository pull requests only.                                          |
+| `.github/workflows/docs.yml` | Repository                              | Triggers, build job, deploy job and Grafana IRM paging.                      |
+| `requirements-docs.txt`      | Repository root                         | Pins `mkdocs-material==9.8.2` for the build job.                             |
+| `.python-version`            | Repository root                         | Selects Python `3.12.16` for the build job.                                  |
+| `renovate.json5`             | Repository root                         | Groups `mkdocs-material` updates. Keeps Python on 3.12 patch releases.       |
+| `mkdocs.yml`                 | Repository root                         | Unchanged. `site_url` stays `https://homelab.devsecninja.com/`.              |
+| Cloudflare secrets           | Repository secrets                      | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Not created yet.         |
 
-| Item                    | Where                                              | Notes                                                                |
-| ----------------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
-| Production docs         | GitHub Pages at `https://homelab.devsecninja.com/` | Built and deployed by `.github/workflows/docs.yml`.                  |
-| Preview docs            | Cloudflare Pages under `<project>.pages.dev`       | Built by Cloudflare from same-repository branches.                   |
-| `requirements-docs.txt` | Repository root                                    | Pins `mkdocs-material==9.8.2` for the production and preview builds. |
-| `.python-version`       | Repository root                                    | Selects Python `3.12.16` for the preview build.                      |
-| `renovate.json5`        | Repository root                                    | Renovate rules for both pins.                                        |
-| `mkdocs.yml`            | Repository root                                    | Shared by both builds. Unchanged.                                    |
+- **Triggers**: `docs.yml` runs on pushes to `main` and on pull requests to `main` (opened, synchronize, reopened and closed) that change a watched path: `docs/**`, `mkdocs.yml`, `services/*/README.md`, `requirements-docs.txt`, `.python-version` or `.github/workflows/docs.yml`. It can also be run manually (`workflow_dispatch`).
+- **Build job**: `build` ("Build docs") has `contents: read` only, no secrets, and a checkout without persisted credentials. It installs Python from `.python-version` with `actions/setup-python`, runs `python -m pip install --requirement requirements-docs.txt`, then `python -m mkdocs build --strict`. It uploads `site/` as the artifact `docs-site`, kept for one day. This job is the strict build check on every pull request.
+- **Deploy job**: `pages` ("Cloudflare Pages") calls the central workflow with `artifact-name: docs-site`. The central workflow's deploy jobs download that artifact and upload it with Wrangler (`wrangler pages deploy`). They install and build nothing. The Wrangler version is pinned in `docs.yml` and updated by Renovate. `homelab-docs` is a Direct Upload project. The central workflow creates it on the first deploy, with production branch `main`.
+- **Why the build is in `docs.yml`**: the central workflow sets up only Node and Go. Its documented answer for other toolchains is to build in the caller's own job and hand over an artifact: central ADR 0006, and "Deploying a prebuilt artifact" in `docs/architecture.md` of `DevSecNinja/.github`.
+- **Single pin**: `requirements-docs.txt` is the single pin for MkDocs Material. `"pipx:mkdocs-material"` in `.mise.toml` carries the same version for local and pre-commit builds. A Renovate rule groups the PyPI package `mkdocs-material`, so one PR updates both files. The pin covers MkDocs Material only. Its dependencies, such as MkDocs and pymdown-extensions, resolve at install time within the ranges MkDocs Material declares.
+- **Python pin**: `.python-version` contains `3.12.16` and is read by `actions/setup-python` in the build job. A Renovate rule (pyenv manager) takes 3.12 patch releases only. Moving to a newer Python minor is a deliberate change made by raising that rule's cap. mise and `uv tool` installs do not read `.python-version`, so local tooling is unaffected.
+- **One build**: the pull request check and the deployed site come from the same artifact. Previews and production deploy exactly what the check built.
+- **`site_url`**: `mkdocs.yml` is unchanged, and `site_url` stays `https://homelab.devsecninja.com/`. Canonical links and `sitemap.xml` are therefore correct for production. On previews, navigation, stylesheets, scripts and search use relative URLs (a test build confirmed this), so browsing stays on the preview. Only `<link rel="canonical">`, `sitemap.xml` and four links written in page content point at production. Cloudflare sends `X-Robots-Tag: noindex` on every preview deployment and never on production, so a canonical link pointing at production is the right signal.
+- **`docs/CNAME` removed**: GitHub ignores a `CNAME` file for Pages sites deployed by GitHub Actions; the custom domain lives in the repository's Pages settings. Cloudflare Pages uses the domain registered on the project.
+- **Managed DNS stays off**: `cloudflare-manage-dns` is not enabled, and the workflow never touches DNS for this site. Before the cutover, `homelab.devsecninja.com` is a DNS-only (not proxied) CNAME to `devsecninja.github.io` with a TTL of 300 seconds, in the Cloudflare zone `devsecninja.com`. The central workflow's DNS option (central ADR 0009) only creates a record when none exists, and fails without changing anything when another record exists. With the current CNAME to GitHub, the first production run would fail. The option would also need Zone Read and DNS Edit permissions on the whole zone. The owner changes the record once by hand instead, following the central ADR 0008 flow: verify the pages.dev site, register the domain, switch DNS and keep the old host as rollback.
+- **`<subdomain>`**: the placeholder for the project's pages.dev subdomain. When the name `homelab-docs` is taken, Cloudflare may assign a collision-safe subdomain such as `homelab-docs-xyz.pages.dev`. The real subdomain is reported as the DNS target in the "Cloudflare Pages custom domain" summary of the "Register Cloudflare production domain" job.
 
-- `requirements-docs.txt` is the single pin for MkDocs Material. `docs.yml` installs from it, so production and previews build with the same release, and `"pipx:mkdocs-material"` in `.mise.toml` carries the same version for local and pre-commit builds. A Renovate rule groups the PyPI package `mkdocs-material`, so one PR updates both files. A change to `requirements-docs.txt` on `main` triggers `docs.yml`, so a version bump redeploys production.
-- The pin covers MkDocs Material only. Its dependencies, such as MkDocs and pymdown-extensions, resolve when each build installs, within the ranges MkDocs Material declares.
-- `.python-version` contains `3.12.16`. Cloudflare's build image reads it to select the Python version. Any version is supported; the v3 image's preinstalled default is 3.13.3. Python 3.12 is the version on the `ubuntu-24.04` runner that builds production in `docs.yml`, and a Renovate rule limits updates to 3.12 patch releases. mise and `uv tool` installs do not read `.python-version`, so local and CI tooling is unaffected.
-- `mkdocs.yml` is intentionally unchanged, and `site_url` stays `https://homelab.devsecninja.com/`. A test build confirmed that navigation, stylesheets, scripts and search use relative URLs on every page, so browsing a preview stays on the preview. Only `<link rel="canonical">` and `sitemap.xml` use `site_url`, and four links written in page content point at production directly. Every preview deployment sends `X-Robots-Tag: noindex`, so a canonical link that points at production is acceptable and is the right signal for duplicate content.
-- None of these files are under `docs/`. Pinning the version production already installed leaves the production site unchanged.
+### Cutover
 
-### Owner Setup
+The owner completes these steps in order. None has been done yet.
 
-None of these steps has been done yet. Complete them in order.
+A GitHub Pages deployment stays online until it is unpublished, replaced by a new deployment, or Pages is disabled. After the merge in step 4, nothing deploys to GitHub Pages anymore, so homelab.devsecninja.com keeps serving the last GitHub Pages deployment until the DNS switch in step 7.
 
-1. Merge the pull request that adds `requirements-docs.txt` and `.python-version` first. Creating the Cloudflare project builds `main` once immediately, and that build needs `requirements-docs.txt`.
-2. Install the [Cloudflare Workers and Pages](https://github.com/apps/cloudflare-workers-and-pages) GitHub App on the `DevSecNinja` account. Set **Repository access** to **Only select repositories** and select only `DevSecNinja/truenas-apps`. Cloudflare also asks each person to authorize the app once for their own GitHub user. Installing and authorizing are separate steps: see [installed apps](https://github.com/settings/installations) and [authorized apps](https://github.com/settings/apps/authorizations).
-3. In the Cloudflare dashboard, open **Workers & Pages** > **Create application**, continue to **Pages**, choose **Import an existing Git repository**, select `DevSecNinja/truenas-apps` and select **Begin setup**. Enter these settings:
-    - **Project name**: your choice, for example `truenas-apps-docs`. It becomes `<project>.pages.dev`. Cloudflare may add a suffix if the name is taken; use the subdomain the dashboard reports.
-    - **Production branch**: `main`
-    - **Framework preset**: None
-    - **Build command**: `python -m pip install --requirement requirements-docs.txt && python -m mkdocs build --strict`
-    - **Build output directory**: `site`
-    - **Root directory**: leave empty (repository root)
-    - **Environment variables**: none
-4. Select **Save and Deploy**. This first build publishes `main` once at `https://<project>.pages.dev`: a public copy of the already public production docs, whose canonical links point to `homelab.devsecninja.com`.
-5. Under **Settings** > **Build** > **Build system version**, confirm **Version 3**.
-6. Under **Settings** > **Build** > **Branch control**:
-    - **Production branch**: `main`. Turn off **Enable automatic production branch deployments**. Later pushes to `main` then never update `<project>.pages.dev`.
-    - **Preview branch**: **Custom branches**. Include `*`. Exclude `renovate/*` and `dependabot/*`. Cloudflare evaluates excludes first, then includes.
-7. Under **Settings** > **Build** > **Build watch paths**, set Include to `docs/*`, `mkdocs.yml`, `*/README.md`, `requirements-docs.txt` and `.python-version`. Leave Exclude empty.
-    - `*` matches any characters, including `/`.
-    - Cloudflare supports a wildcard only at the start or end of a rule, so `services/*/README.md` cannot be written.
-    - `*/README.md` covers the service READMEs that `docs/services/*.md` symlink to. It also matches other nested READMEs, which costs an occasional extra build and is harmless.
-8. Leave **Settings** > **Variables and Secrets** empty. Do not add secrets, environment variables or bindings (KV, D1, R2, Durable Objects, service bindings). Build settings such as a Python version override are the only acceptable variables, and none is needed.
-9. Do not add a custom domain.
-10. Optional: under **Settings** > **General**, select **Enable access policy**. Preview deployments (`<hash>.<project>.pages.dev` and branch aliases) then sit behind Cloudflare Access, limited by default to members of the Cloudflare account. Access policies can widen that. The policy does not protect `<project>.pages.dev`. Reviewers need to sign in to open the preview link in the pull request.
+1. Create the API token. In the Cloudflare dashboard, open **My Profile** > **API Tokens** > **Create Token** > **Create Custom Token**. Grant only **Account** > **Cloudflare Pages** > **Edit**, limited to the one account. The other DevSecNinja sites use the same two secret names. Their token may be reused only if its scope is exactly Account > Cloudflare Pages > Edit on this account; otherwise create a dedicated token.
+    - **Check**: the token lists Account > Cloudflare Pages > Edit on this account and nothing else.
+2. Add the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` before merging. Use **Settings** > **Secrets and variables** > **Actions** > **New repository secret**, or run `gh secret set CLOUDFLARE_API_TOKEN --repo DevSecNinja/truenas-apps`, which prompts for the value, and the same command for `CLOUDFLARE_ACCOUNT_ID`.
+    - **Check**: both secrets are listed under **Settings** > **Secrets and variables** > **Actions**.
+3. Re-run the Docs workflow on the open pull request that adds this setup, or push to it.
+    - **Check**: the run creates the `homelab-docs` project and posts the "Preview deployed" comment. The preview renders pages, navigation and search. `curl -I` on the preview URL shows `x-robots-tag: noindex`.
+4. Merge the pull request. GitHub Pages keeps serving its last deployment, so removing the GitHub Pages deploy before the DNS switch causes no downtime. Docs merged between this step and step 7 appear only on `<subdomain>.pages.dev`.
+    - **Check**: the Docs run on `main` is green. The build log shows Python 3.12.16 and `mkdocs-material` 9.8.2. The "Cloudflare Pages custom domain" summary shows the DNS target `<subdomain>.pages.dev`, DNS action `unmanaged` and status `pending` or `initializing`, because DNS still points at GitHub. Note the DNS target for step 7.
+5. Open `https://<subdomain>.pages.dev/`.
+    - **Check**: pages, navigation and search work. `curl -I` shows no `x-robots-tag: noindex`.
+6. In the zone `devsecninja.com` > **DNS** > **Records**, look for a CAA record. There was none when this was written.
+    - **Check**: there is still no CAA record, or the CAA records allow `letsencrypt.org`, `pki.goog` and `ssl.com`.
+7. Switch DNS. In the Cloudflare dashboard, open the zone `devsecninja.com` > **DNS** > **Records** and edit the existing `homelab` CNAME. Do not delete and recreate it. Set the target to `<subdomain>.pages.dev` from step 4 and the proxy status to **Proxied**. The domain was registered in step 4, which avoids the 522 errors Cloudflare documents for a CNAME created before the domain is associated with the project. Resolvers that cached the old answer keep reaching GitHub Pages, which still serves the site, for up to the 300-second TTL.
+    - **Check right away**: **Workers & Pages** > **homelab-docs** > **Custom domains** shows `homelab.devsecninja.com` as **Active**. A manual run of the Docs workflow on `main` also reports the status. Until the domain is active, requests that reach Cloudflare can fail. If it stays pending, point the record back to `devsecninja.github.io` (DNS only) and investigate. GitHub Pages is still serving.
+8. Verify [homelab.devsecninja.com](https://homelab.devsecninja.com/).
+    - **Check**: the HTTPS certificate is valid. `curl -I` shows `server: cloudflare` and no `x-robots-tag: noindex`. The content matches `main`. The Gatus check `homelab docs - HTTP` stays green.
+9. Only now disable GitHub Pages. Under the repository's **Settings** > **Pages**, unpublish and disable the site, or run `gh api --method DELETE repos/DevSecNinja/truenas-apps/pages`. Optionally delete the `github-pages` environment under **Settings** > **Environments**. Doing this before step 8 passes would leave nothing behind the old record. If `devsecninja.com` is a verified domain in GitHub's Pages settings, keep it verified: that stops other accounts from claiming its subdomains.
+    - **Check**: homelab.devsecninja.com still loads, and the Gatus check stays green.
+10. Optional:
+    - **Preview access policy**: in the `homelab-docs` project, open **Settings** > **General** and select **Enable access policy**. Preview deployments then sit behind Cloudflare Access, limited to account members by default. The policy does not protect `<subdomain>.pages.dev` or the custom domain. Reviewers must sign in to open the preview link. **Check**: a preview link asks you to sign in.
+    - **Bulk Redirect**: add an account-level Bulk Redirect from `<subdomain>.pages.dev` to homelab.devsecninja.com, so the production alias does not serve a duplicate. Canonical links already point at the custom domain. **Check**: `<subdomain>.pages.dev` redirects to homelab.devsecninja.com.
 
 ### Security Model
 
-The preview build runs code from the pushed branch. Its `mkdocs.yml` can load plugins and Python hooks, its `requirements-docs.txt` can name any package, and its content is published. Anyone who can push a branch to this repository can therefore run code in Cloudflare's build container and publish arbitrary content on the preview origin. That includes a `functions/` directory at the repository root, which Pages deploys as Pages Functions, and `_headers`, `_redirects` or `_worker.js` files placed in `docs/`: MkDocs copies them into `site/`, and Pages would deploy a `_worker.js` as a Pages Function.
+- **Branch code**: `mkdocs.yml` plugins and hooks, and packages named in `requirements-docs.txt`, run only in the `build` job. That job has `contents: read`, no secrets, and a checkout without persisted credentials.
+- **Deploy jobs**: the central workflow's deploy jobs download the `docs-site` artifact and upload it with Wrangler. They install and build nothing, so MkDocs, its plugins and hooks never run in a job that holds the Cloudflare token. These jobs do check out the branch, and Wrangler reads some of its files: a root `functions/` directory (see below) and a Wrangler configuration file (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`), which can declare bindings and variables for the deployment.
+- **Token scope**: the token holds only Account > Cloudflare Pages > Edit on one account, with no zone or DNS permissions. Pages Edit is account-scoped: it can change every Pages project in that account, not only `homelab-docs`. A same-repository branch can also change `docs.yml` itself, and anyone with write access to the repository can use repository secrets that way. The real boundary is write access to the repository, not the job split, so keep the token limited to Pages.
+- **Forks**: repository secrets reach only same-repository runs. Fork pull requests get none. They still get the build check, but no preview.
+- **Dependency pull requests**: Renovate and Dependabot pull requests get no preview. The central workflow matches on the pull request author and on the actor, so a human pressing **Update branch** on a Renovate pull request still gets none.
 
-This is why the project must hold no secrets, no environment variables beyond build settings, no bindings and no custom domain, and why previews live only on `pages.dev`. Other controls:
+Whatever ends up in `site/` is published. That includes `_headers`, `_redirects` and `_worker.js` files placed in `docs/`, which MkDocs copies into `site/`. Wrangler also deploys a `functions/` directory at the repository root as Pages Functions. A preview therefore publishes branch content and could run branch Functions. It does that only on pages.dev, which is on the Public Suffix List, so a preview cannot set cookies for devsecninja.com. Only reviewed merges to `main` reach the custom domain.
 
-- **Forks**: pull requests from forks get no preview, so outside contributors cannot trigger builds.
-- **GitHub App scope**: the app is installed on this one repository only. It reads repository contents and writes check runs, deployments and pull request comments.
-- **Dependency branches**: `renovate/*` and `dependabot/*` branches are excluded, so dependency bumps never build.
+The `homelab-docs` project must hold no bindings, environment variables or secrets, and the repository must not contain a `functions/` directory or a Wrangler configuration file. Review pull requests that add either. Cloudflare has no access to the repository: there is no Cloudflare GitHub App and no dashboard Git integration.
 
 ### Operator Notes
 
-- **Initial deployment**: `https://<project>.pages.dev` keeps the copy of `main` from setup step 4. With automatic production branch deployments turned off, later pushes to `main` never update it. The optional access policy does not cover it.
-- **Preview URLs**: each build gets an immutable `https://<hash>.<project>.pages.dev` URL and updates the branch alias `https://<branch>.<project>.pages.dev`. For contributor-facing behavior (PR comment, per-push watch paths, skip prefix, older branches), see [Contributing: Documentation Previews](CONTRIBUTING.md#documentation-previews).
-- **Retention**: previews are not deleted when a pull request closes. Cloudflare deletes deployments older than 30 days unless they are among the project's 100 most recent. The dashboard can delete a deployment earlier, except the latest deployment of a branch.
-- **Indexing**: every preview response carries `X-Robots-Tag: noindex`. Check with `curl -I https://<hash>.<project>.pages.dev`.
+- **Production updates**: each push to `main` that changes a watched path, and each manual run on `main`, deploys production. After every successful production deploy, the central workflow registers `homelab.devsecninja.com` on the project and reports the DNS target, DNS action and domain status. Registration is idempotent: an existing pending, initializing or active domain is reused.
+- **Failed runs**: a failed build or deploy leaves the previous production deployment live.
+- **Paging**: on `main` (push or manual run), the `notify-irm` job ("Notify Grafana IRM") pages Grafana IRM when `build` or `pages` fails or is cancelled. That covers a failed strict build, a failed upload and a failed domain registration. A missing `CLOUDFLARE_ACCOUNT_ID` or `CLOUDFLARE_API_TOKEN` fails the production deploy instead of skipping it, which also pages. Preview runs without the secrets skip with a notice. Every production deploy step runs inside `docs.yml`, so a separate Cloudflare deployment-failure notification is not needed.
+- **Serving**: the Gatus check `homelab docs - HTTP` (`services/gatus/config/config.yaml`) expects status 200, a body containing "TrueNAS Home Lab Apps", a certificate valid for more than 48 hours and a response under 1000 ms.
+- **Preview URLs**: each deployment gets an immutable `https://<hash>.<subdomain>.pages.dev`. The branch alias `https://<branch>.<subdomain>.pages.dev` follows the latest deployment of that branch. For contributor-facing behavior, see [Contributing: Documentation Previews](CONTRIBUTING.md#documentation-previews).
+- **Retention**: the central workflow deletes a branch's preview deployments when its pull request closes. Cloudflare also deletes deployments older than 30 days, unless they are among the project's 100 most recent or are the current production deployment.
+- **Indexing**: Cloudflare sends `X-Robots-Tag: noindex` on every preview deployment and never on production. Check with `curl -I`.
 
-Free plan limits that apply:
+Cloudflare limits that still apply. The file limits are those of the Free plan.
 
-| Limit            | Value         |
-| ---------------- | ------------- |
-| Builds per month | 500           |
-| Builds at a time | 1 per account |
-| Build timeout    | 20 minutes    |
-| Files per site   | 20,000        |
-| Size per file    | 25 MiB        |
+| Limit                | Value                                                                     |
+| -------------------- | ------------------------------------------------------------------------- |
+| Files per site       | 20,000                                                                    |
+| Size per file        | 25 MiB                                                                    |
+| Deployment retention | 30 days, except the 100 most recent and the current production deployment |
 
-The current site is about 93 files and 6.5 MB.
+Cloudflare's build limits (builds per month, concurrent builds, build timeout) do not apply: GitHub Actions builds the site, and nothing builds on Cloudflare. The current site is about 93 files and 7.0 MB.
 
 ### First Live Verification
 
-Run these checks after setup. None has been done yet.
+Run these checks during and after the [cutover](#cutover). None has been done yet.
 
-| Check                                                           | Status       |
-| --------------------------------------------------------------- | ------------ |
-| Cloudflare check run and PR comment appear on the first docs PR | Not yet done |
-| The build log shows Python 3.12.16 and `mkdocs-material` 9.8.2  | Not yet done |
-| The preview renders pages, navigation and search                | Not yet done |
-| `curl -I` on a preview URL shows `x-robots-tag: noindex`        | Not yet done |
-| A push that only changes a non-watched file does not build      | Not yet done |
-| A `renovate/*` branch does not build                            | Not yet done |
-| A later push to `main` does not update `<project>.pages.dev`    | Not yet done |
-| `https://homelab.devsecninja.com/` is unchanged                 | Not yet done |
+| Check                                                                                                    | Status       |
+| -------------------------------------------------------------------------------------------------------- | ------------ |
+| A same-repository docs PR gets the preview comment, and the preview renders pages, navigation and search | Not yet done |
+| `curl -I` on a preview shows `x-robots-tag: noindex`                                                     | Not yet done |
+| The build log shows Python 3.12.16 and `mkdocs-material` 9.8.2                                           | Not yet done |
+| The first production run registers the custom domain and reports the pages.dev target                    | Not yet done |
+| `<subdomain>.pages.dev` renders                                                                          | Not yet done |
+| homelab.devsecninja.com is served by Cloudflare with a valid certificate and no noindex                  | Not yet done |
+| A push to `main` that changes a watched path updates production                                          | Not yet done |
+| Closing a pull request deletes its preview deployments                                                   | Not yet done |
+| A Renovate pull request runs the build check but gets no preview                                         | Not yet done |
+| The Gatus check `homelab docs - HTTP` stays green                                                        | Not yet done |
+| GitHub Pages is disabled                                                                                 | Not yet done |
 
 ### Rollback
 
-- **Pause previews**: set **Preview branch** to **None** under **Settings** > **Build** > **Branch control**.
-- **Remove previews**: delete the Pages project.
-- **Revoke access**: remove `DevSecNinja/truenas-apps` from the GitHub App's repository access, or uninstall the app.
-
-Without the project, `.python-version` and the Renovate rule for it are unused and harmless. Keep `requirements-docs.txt`: `docs.yml` installs from it.
+- **Bad production deployment**: in **Workers & Pages** > **homelab-docs** > **Deployments**, open the three-dot menu on a previous production deployment and select **Rollback to this deployment**. Preview deployments are not rollback targets. Reverting the commit on `main` also works.
+- **Pause previews**: set `cloudflare-preview: false` in `docs.yml` through a pull request.
+- **Back to GitHub Pages before step 9**: point the `homelab` CNAME back to `devsecninja.github.io`, DNS only. GitHub Pages is still serving.
+- **Back to GitHub Pages after step 9**: point the CNAME back as above. Also restore `docs.yml` from the commit before this change, which deploys to GitHub Pages and no longer registers the custom domain on Cloudflare, and re-enable GitHub Pages with source **GitHub Actions** and custom domain `homelab.devsecninja.com`. Then remove the custom domain from the `homelab-docs` project. Pointing the DNS record away from Pages and back later makes the custom domain inactive until it re-validates.
+- **Revoke access**: delete the API token in Cloudflare and the two repository secrets. Docs runs on `main` then fail and page Grafana IRM until `docs.yml` is changed.
 
 ## Retiring an App
 
