@@ -173,7 +173,7 @@ the first real run.
 
 ### Outer-gate tests (`tests/outer-gate/`)
 
-`tests/outer-gate/outer-gate.bats` holds 16 offline tests for
+`tests/outer-gate/outer-gate.bats` holds 17 offline tests for
 `scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
 against the repository; the others write synthetic compose fixtures, Traefik
 rules, and SOPS secret files to a temporary directory and check that:
@@ -220,12 +220,16 @@ rules, and SOPS secret files to a temporary directory and check that:
   `Host("cert\u002eexample")`), a second TLS router for the same host uses the
   default TLS options (also when that router writes the host as
   `host("CERT.example")` or `!!Host(...)`), two routers spell the same host as
-  `vars.${DOMAIN}` and `vars.$DOMAIN`, or an override changes only that
-  router's `tls.options`;
+  `vars.${DOMAIN}` and `vars.$DOMAIN`, two hosts with crossing variables such
+  as `cross.${DOMAIN}` and `${PREFIX}.example` may match, or an override
+  changes only that router's `tls.options`;
 - the Docker provider fails when `exposedByDefault` is `true` or missing;
 - a router in a `docker-compose.yaml` file is inspected, and a disabled
   sidecar's `forwardauth` middleware labels do not gate an enabled service's
-  router.
+  router;
+- labels inherited through `extends` from `config/base.yml` are inspected, an
+  `extends` that cannot be resolved fails the whole check, and a service-level
+  `svc: !override` that drops Forward Auth is reported under the override file.
 
 ```sh
 mise exec -- bats tests/outer-gate

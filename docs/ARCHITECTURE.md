@@ -1364,7 +1364,10 @@ TrueNAS host) reads every Traefik router in two places:
 - **Compose labels** in every Compose file dccd deploys: the base files
     `compose.yaml`, `compose.yml`, `docker-compose.yaml`, and
     `docker-compose.yml`, plus `compose.<server>.yaml` overrides, under
-    `services/*/`. Label prefixes match
+    `services/*/`. Compose `extends` is resolved recursively, from the same
+    file or another file such as `config/*.yml`, with the inherited labels
+    underneath the service's own; an `extends` that cannot be resolved fails
+    the whole check. Label prefixes match
     case-insensitively, as in Traefik. `traefik.enable` is parsed as Traefik
     does (Go `ParseBool`): `1`, `t`, `T`, `TRUE`, `true`, and `True` mean
     true; `0`, `f`, `F`, `FALSE`, `false`, and `False` mean false. Any other
@@ -1394,7 +1397,8 @@ TrueNAS host) reads every Traefik router in two places:
 A `compose.<server>.yaml` (or `.yml`) override is evaluated on top of each base
 file in its directory, because dccd applies it to each, with Compose
 merge semantics: `labels: !override` replaces the base labels and
-`labels: !reset` clears them. Every effective router is re-evaluated in the
+`labels: !reset` clears them; at service level, `<service>: !override` replaces
+the whole service, labels included, and `<service>: !reset` removes it. Every effective router is re-evaluated in the
 override's context. A router the override inherits is reported under the
 override file only when the override changes its outcome, for example a
 middleware-only override that swaps Forward Auth out; otherwise it stays the
@@ -1432,10 +1436,11 @@ recognises three outer gates:
     caught. If any rule anywhere is unreadable, no mTLS gate is trusted,
     because that rule might name the same host. Hosts under negation count
     too, so `!!Host(...)` conflicts. Compose interpolation in hosts is not
-    resolved: a variable (`${NAME}`, `$NAME`, `${NAME:-x}`) may stand for any
-    text, and two hosts count as possibly the same unless their literal parts
-    rule it out, so `cert.${DOMAIN}` and `cert.$DOMAIN` conflict. All of this
-    fails closed.
+    resolved: each variable (`${NAME}`, `$NAME`, `${NAME:-x}`) is a wildcard,
+    and two hosts count as possibly the same when any string matches both
+    patterns. Only literal parts can prove two hosts different, so
+    `cert.${DOMAIN}` and `cert.$DOMAIN` conflict, and so do
+    `cross.${DOMAIN}` and `${PREFIX}.example`. All of this fails closed.
 
 A router needs no gate when all its entrypoints are internal, its service is
 `noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
@@ -1502,13 +1507,13 @@ Every other router without a gate must be listed under `exceptions` in
     a default router; a `traefik.enable` value that is not a literal boolean;
     `exposedByDefault` missing or `true`; a `.toml` or
     duplicate definition in the rules
-    directory; and a non-literal published Traefik port. Remove a stale entry
+    directory; a non-literal published Traefik port; and an `extends` that
+    cannot be resolved. Remove a stale entry
     in the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
     `mise exec -- node scripts/check-outer-gates.mjs` when any of these change:
-    `services/**/compose*.yaml` or `compose*.yml`, the matching
-    `docker-compose*` files,
-    `services/**/secret*.sops.env`, `services/traefik/config/traefik.yml`,
+    any `.yaml` or `.yml` file under `services/` (each can be a Compose file,
+    an `extends` target, or Traefik config), `services/**/secret*.sops.env`,
     anything under `services/traefik/config/rules/` (`rules/**`), the
     registry, the checker, or `tests/outer-gate/`. CI runs the BATS suite
     `tests/outer-gate/`, which checks the repository and synthetic fixtures.

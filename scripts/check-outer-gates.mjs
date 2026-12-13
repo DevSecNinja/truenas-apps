@@ -76,14 +76,27 @@ function toLabelMap(raw) {
     return new Map(entries);
 }
 
-// Per-service labels with the YAML tag on `labels` (`!override`, `!reset`).
-function serviceLabelsOf(path) {
+// Per-service labels, with labels inherited through Compose `extends`
+// (resolved recursively) underneath, and the YAML tags on the service and
+// on `labels` (`!override`, `!reset`). An `extends` that cannot be resolved
+// throws, which fails the whole check.
+function serviceLabelsOf(path, seen = new Set()) {
     const services = readYaml(path).services ?? {};
-    const tags = readYaml(path, "(.services // {}) | map_values(.labels | tag)");
-    return new Map(Object.entries(services).map(([name, service]) => [
-        name,
-        { labels: toLabelMap(service?.labels), tag: tags[name] },
-    ]));
+    const labelTags = readYaml(path, "(.services // {}) | map_values(.labels | tag)");
+    const serviceTags = readYaml(path, "(.services // {}) | map_values(tag)");
+    return new Map(Object.entries(services).map(([name, service]) => {
+        let labels = toLabelMap(service?.labels);
+        const parent = typeof service?.extends === "string" ? { service: service.extends } : service?.extends;
+        if (parent) {
+            const parentPath = parent.file ? resolve(dirname(path), parent.file) : path;
+            const id = `${parentPath}#${parent.service}`;
+            if (seen.has(id) || !existsSync(parentPath)) throw new Error(`${path}: cannot resolve extends ${id}`);
+            const inherited = serviceLabelsOf(parentPath, new Set([...seen, `${path}#${name}`, id])).get(parent.service);
+            if (!inherited) throw new Error(`${path}: cannot resolve extends ${id}`);
+            labels = new Map([...inherited.labels, ...labels]);
+        }
+        return [name, { labels, tag: labelTags[name], serviceTag: serviceTags[name] }];
+    }));
 }
 
 function routersOf(labels) {
@@ -300,18 +313,29 @@ function hasClientCertificate(router, context) {
     );
 }
 
-// Compose interpolation is not resolved here, so a variable (`${NAME}`,
-// `$NAME`, `${NAME:-x}`) may stand for any text. Two hosts may be the same
-// unless their literal parts rule it out.
-function hostPattern(host) {
-    const parts = host.split(/\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/);
-    return new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
-}
+// Compose interpolation is not resolved here, so each variable (`${NAME}`,
+// `$NAME`, `${NAME:-x}`) is a wildcard for any text. Two hosts may be the
+// same when some string matches both patterns; only their literal parts can
+// prove them different.
+const WILDCARD = "\u0000";
 
 function mayBeSameHost(a, b) {
-    const literal = (host) => host.replace(/\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/g, "");
-    return a === b || hostPattern(a).test(literal(b)) || hostPattern(b).test(literal(a)) ||
-        hostPattern(a).test(b) || hostPattern(b).test(a);
+    const pattern = (host) => host.replace(/\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/g, WILDCARD);
+    const left = pattern(a);
+    const right = pattern(b);
+    const memo = new Map();
+    const intersects = (i, j) => {
+        const key = `${i},${j}`;
+        if (memo.has(key)) return memo.get(key);
+        let result;
+        if (i === left.length && j === right.length) result = true;
+        else if (left[i] === WILDCARD) result = intersects(i + 1, j) || (j < right.length && intersects(i, j + 1));
+        else if (right[j] === WILDCARD) result = intersects(i, j + 1) || (i < left.length && intersects(i + 1, j));
+        else result = i < left.length && j < right.length && left[i] === right[j] && intersects(i + 1, j + 1);
+        memo.set(key, result);
+        return result;
+    };
+    return intersects(0, 0);
 }
 
 // Entrypoints on which a router terminates TLS: its own TLS settings, or the
@@ -536,9 +560,10 @@ function isEnabled(labels) {
 function effectiveLabels(base, own) {
     const effective = new Map();
     for (const [service, { labels }] of base) effective.set(service, labels);
-    for (const [service, { labels, tag }] of own) {
-        if (tag === "!reset") effective.set(service, new Map());
-        else if (tag === "!override") effective.set(service, labels);
+    for (const [service, { labels, tag, serviceTag }] of own) {
+        if (serviceTag === "!reset") effective.delete(service);
+        else if (serviceTag === "!override" || tag === "!override") effective.set(service, labels);
+        else if (tag === "!reset") effective.set(service, new Map());
         else effective.set(service, new Map([...(effective.get(service) ?? []), ...labels]));
     }
     return effective;
@@ -737,4 +762,9 @@ function main() {
     console.log(`Outer-gate policy: ${ungated.length} ungated router(s), all recorded as exceptions.`);
 }
 
-main();
+try {
+    main();
+} catch (error) {
+    console.error(`Outer-gate check failed: ${error.message}`);
+    process.exit(1);
+}

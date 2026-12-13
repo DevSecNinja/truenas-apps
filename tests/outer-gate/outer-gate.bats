@@ -405,6 +405,18 @@ EOF
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/spelled/compose.yaml#spelled-a: no outer gate"* ]]
     rm -r "${FIXTURE}/services/spelled"
+    write_app crossing \
+        'traefik.http.routers.crossing-a.rule=Host(`cross.${DOMAIN}`)' \
+        'traefik.http.routers.crossing-a.entrypoints=https' \
+        'traefik.http.routers.crossing-a.tls.options=mtls@file' \
+        'traefik.http.routers.crossing-a.middlewares=chain-no-auth@file' \
+        'traefik.http.routers.crossing-b.rule=Host(`${PREFIX}.example`) && PathPrefix(`/x`)' \
+        'traefik.http.routers.crossing-b.entrypoints=https' \
+        'traefik.http.routers.crossing-b.middlewares=chain-auth@file'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/crossing/compose.yaml#crossing-a: no outer gate"* ]]
+    rm -r "${FIXTURE}/services/crossing"
 
     # A second TLS router for the same host (matcher alias and case included)
     # with the default options makes Traefik fall back to them.
@@ -469,4 +481,47 @@ EOF
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/legacy/docker-compose.yaml#legacy-rtr: no outer gate"* ]]
     [[ "${output}" == *"services/pool/compose.yaml#pool-rtr: no outer gate"* ]]
+}
+
+@test "outer gate: labels inherited through extends and whole-service overrides are inspected" {
+    mkdir -p "${FIXTURE}/services/ext/config"
+    cat >"${FIXTURE}/services/ext/config/base.yml" <<'EOF'
+---
+services:
+  base:
+    labels:
+      - 'traefik.http.routers.ext-rtr.rule=Host(`ext.example`)'
+EOF
+    cat >"${FIXTURE}/services/ext/compose.yaml" <<'EOF'
+---
+services:
+  web:
+    extends:
+      file: ./config/base.yml
+      service: base
+    labels:
+      - 'traefik.enable=true'
+EOF
+    write_app svc \
+        'traefik.http.routers.svc-rtr.rule=Host(`svc.example`)' \
+        'traefik.http.routers.svc-rtr.middlewares=chain-auth@file'
+    cat >"${FIXTURE}/services/svc/compose.srv.yaml" <<'EOF'
+---
+services:
+  svc: !override
+    image: example.invalid/app
+    labels:
+      - 'traefik.enable=true'
+      - 'traefik.http.routers.svc-rtr.rule=Host(`svc.example`)'
+EOF
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/ext/compose.yaml#ext-rtr: no outer gate"* ]]
+    [[ "${output}" == *"services/svc/compose.srv.yaml#svc-rtr: no outer gate"* ]]
+    [[ "${output}" != *"services/svc/compose.yaml#svc-rtr"* ]]
+
+    rm "${FIXTURE}/services/ext/config/base.yml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"Outer-gate check failed:"*"cannot resolve extends"* ]]
 }
