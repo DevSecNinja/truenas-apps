@@ -106,5 +106,5 @@ services:
       # Homepage
       - homepage.group=IoT
       - homepage.name=Matter Server
-      - homepage.icon=matter.svg
+      - homepage.icon=sh-matter-light
       - homepage.description=Matter/Thread smart home bridge
