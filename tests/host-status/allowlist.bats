@@ -12,17 +12,21 @@ setup() {
   export ENV_FILE="${WORK}/env"
   export STATUS_ALLOWED_HOSTNAME="home.secret-host.invalid"
   export NOW_EPOCH=1000000
-  export ANSWER_A="" ANSWER_AAAA="" CURL_FAIL=""
+  export ANSWER_A="" ANSWER_AAAA="" CURL_FAIL="" AAAA_FAIL=""
 
   # Fake curl: answers per record type from ANSWER_A / ANSWER_AAAA.
   cat >"${WORK}/bin/curl" <<'EOF'
 #!/bin/sh
 [ -n "${CURL_FAIL}" ] && exit 22
 case "$*" in
-*type=AAAA*) ip="${ANSWER_AAAA}" ;;
+*type=AAAA*) [ -n "${AAAA_FAIL}" ] && exit 22; ip="${ANSWER_AAAA}" ;;
 *) ip="${ANSWER_A}" ;;
 esac
-[ -n "${ip}" ] && printf '{"Status":0,"Answer":[{"name":"x","type":1,"data":"%s"}]}' "${ip}"
+if [ -n "${ip}" ]; then
+  printf '{"Status":0,"Answer":[{"name":"x","type":1,"data":"%s"}]}' "${ip}"
+else
+  printf '{"Status":0}'
+fi
 exit 0
 EOF
   chmod +x "${WORK}/bin/curl"
@@ -129,4 +133,14 @@ teardown() {
   run bash "${SCRIPT}"
   [ "${status}" -eq 1 ]
   [ ! -f "${ALLOWLIST_FILE}" ]
+}
+
+@test "allowlist: a failed AAAA lookup keeps the last known good dual-stack set" {
+  export ANSWER_A="93.184.216.34" ANSWER_AAAA="2606:2800:220:1::1"
+  run "${SCRIPT}"
+  export AAAA_FAIL=1 NOW_EPOCH=$((1000000 + 60))
+  run "${SCRIPT}"
+  [ "${status}" -eq 0 ]
+  grep -q "2606:2800:220:1::1/128" "${ALLOWLIST_FILE}"
+  grep -q "93.184.216.34/32" "${ALLOWLIST_FILE}"
 }

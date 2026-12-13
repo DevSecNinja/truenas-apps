@@ -33,3 +33,9 @@ setup() {
     [ "${status}" -eq 0 ]
     [ -z "${output}" ]
 }
+
+@test "shared dccd helpers fall back to the full suite" {
+    run "${SCRIPT}" --print tests/dccd/helpers/diagnostics.bash
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | wc -l)" -eq 7 ]
+}

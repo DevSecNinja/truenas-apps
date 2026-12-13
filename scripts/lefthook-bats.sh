@@ -33,7 +33,8 @@ full=false
 
 for file in "$@"; do
     case "${file}" in
-    scripts/lefthook-bats.sh | tests/workflows/*) ;; # covered by the workflow-pin-tests hook
+    scripts/lefthook-bats.sh | tests/workflows/*) ;;         # covered by the workflow-pin-tests hook
+    tests/dccd/helpers/* | tests/setup_libs.sh) full=true ;; # helpers are loaded by other suites
     scripts/dccd.sh | tests/dccd/*) pick "tests/dccd/unit" ;;
     scripts/generate-sops-secrets.sh | scripts/validate-sops-secrets.sh | scripts/check-sops-encryption.sh | tests/sops-secrets/*) pick "tests/sops-secrets/unit" ;;
     services/immich/* | tests/immich/*) pick "tests/immich" ;;

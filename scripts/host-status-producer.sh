@@ -95,8 +95,8 @@ collect_updates() {
     pending_security_upgrades=0
     # On failure exit without writing so the previous snapshot goes stale and
     # the monitor alerts, instead of publishing false zero counts.
-    if ! simulation="$(apt-get -s upgrade 2>/dev/null)"; then
-        echo "apt-get -s upgrade failed; not publishing a snapshot" >&2
+    if ! simulation="$(apt-get -s --with-new-pkgs upgrade 2>/dev/null)"; then
+        echo "apt-get -s --with-new-pkgs upgrade failed; not publishing a snapshot" >&2
         exit 1
     fi
     pending_upgrades="$(grep -c '^Inst ' <<<"${simulation}" || true)"

@@ -85,30 +85,36 @@ public_cidr() {
     return 0
 }
 
-# Prints one answer address per line for the given record type; empty on any error.
+# Prints one answer address per line for the given record type. Fails when the
+# query errors or the resolver reports a non-success status; a successful empty
+# answer (no such record type) prints nothing and succeeds.
 doh_query() {
     local name="${1}" type="${2}" body
     body="$(curl -sS --max-time 10 --get \
         -H 'accept: application/dns-json' \
         --data-urlencode "name=${name}" \
         --data-urlencode "type=${type}" \
-        "${DOH_URL}" 2>/dev/null)" || return 0
+        "${DOH_URL}" 2>/dev/null)" || return 1
+    grep -qE '"Status": ?0' <<<"${body}" || return 1
     printf '%s' "${body}" | grep -oE '"data":"[^"]*"' | sed -e 's/^"data":"//' -e 's/"$//' || true
 }
 
+# Fails if either lookup fails, so a partial answer (for example AAAA only) never
+# replaces the last known good dual-stack allowlist.
 resolve_cidrs() {
-    local name="${1}" type ip cidr
+    local name="${1}" type ip cidr answers all=""
     for type in A AAAA; do
+        answers="$(doh_query "${name}" "${type}")" || return 1
         while IFS= read -r ip; do
             [ -n "${ip}" ] || continue
             cidr="$(public_cidr "${ip}")"
             if [ -n "${cidr}" ]; then
-                printf '%s\n' "${cidr}"
+                all+="${cidr}"$'\n'
             fi
-        done < <(doh_query "${name}" "${type}")
-    done | sort -u
+        done <<<"${answers}"
+    done
+    printf '%s' "${all}" | sort -u
 }
-
 write_allowlist() {
     local cidrs="${1}" tmp cidr
     tmp="$(mktemp "${ALLOWLIST_FILE}.XXXXXX")"
@@ -141,8 +147,13 @@ main() {
     last_ok=0
     [ -f "${STATE_DIR}/last_ok" ] && last_ok="$(cat "${STATE_DIR}/last_ok")"
 
-    resolved="$(resolve_cidrs "${hostname}" | tr '\n' ' ')"
-    resolved="${resolved% }"
+    resolved=""
+    if resolved="$(resolve_cidrs "${hostname}")"; then
+        resolved="$(printf '%s' "${resolved}" | tr '\n' ' ')"
+        resolved="${resolved% }"
+    else
+        resolved=""
+    fi
 
     if [ -n "${resolved}" ]; then
         printf '%s' "${now}" >"${STATE_DIR}/last_ok"
