@@ -154,6 +154,35 @@
       minimumReleaseAge: "0",
     },
     {
+      // These publishers rebuild an exact version tag to pick up base OS
+      // package fixes. With digest updates disabled, a pinned image keeps the
+      // packages from pin time until the next version bump (#1270). Other
+      // publishers publish a new tag per build, so a new digest under one of
+      // their exact tags is an anomaly and stays disabled.
+      //
+      // Only `enabled` is set, so everything else comes from the shared
+      // presets: the 14-day minimumReleaseAge, automerge, and the weekly
+      // all-non-major group. For Docker Hub, Renovate ages a digest update by
+      // the tag's `tag_last_pushed`, so the soak starts at the newest rebuild
+      // and a tag rebuilt more often than every 14 days waits until it settles.
+      // A digest with no timestamp is held (Renovate's default
+      // `timestamp-required`), never merged unsoaked. lscr.io and ghcr.io have
+      // no timestamps: the shared docker-gated rule soaks them through
+      // `pr-cooldown` on their own branch, which a groupName set here would
+      // break. Per-app review rules further down (Pocket ID, Trek) still win.
+      description: "Re-enable soaked digest updates for publishers that rebuild exact version tags",
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "docker.io/library/**",
+        "docker.io/linuxserver/**",
+        "lscr.io/linuxserver/**",
+        "ghcr.io/linuxserver/**",
+        "docker.io/pgautoupgrade/pgautoupgrade",
+      ],
+      matchUpdateTypes: ["digest"],
+      enabled: true,
+    },
+    {
       // Docker versioning treats the numeric suffix after the hyphen as
       // compatibility, so 1.25.1-1 can never advance to 1.25.1-2 or a newer
       // Unbound release with a different package revision.

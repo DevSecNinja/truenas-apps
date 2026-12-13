@@ -505,10 +505,12 @@ known _fixable_ relevant HIGH/CRITICAL findings block adoption, and none exist i
 this artifact. The unfixed findings, including the libxml2 parser exposure, are
 accepted with the mitigations above. Remediation stays upstream (Debian security
 updates rebuilt into a TREK image). Renovate proposes new TREK versions for manual
-review. TREK's images all use exact version tags, so a same-tag rebuild opens no
-PR: the shared preset disables digest-only updates, and this repository re-enables
-them only for `latest`/`beta` and a few rolling tags (`renovate.json5`; evaluation:
-[#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270)). The owner's
+review. TREK's images all use exact version tags. The shared preset disables
+digest-only updates, and `renovate.json5` re-enables them for exact tags only from
+publishers that rebuild them ([#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270)).
+A same-tag rebuild of the TREK app or backup image opens no PR. A rebuild of the
+BusyBox init image (`docker.io/library/busybox`) is proposed after the 14-day soak,
+as its own PR for manual review under the Trek review rule. The owner's
 "Image is cleared." statement (2026-12-12) predates the
 version change; this review is the `5.3.0` evidence.
 
@@ -718,10 +720,12 @@ job outside an accepted exception. See [post-merge step 7](#post-merge-deploymen
 ## Upgrade Notes
 
 Every app/init/backup update Renovate proposes, including digest changes that come with a
-version bump, requires manual exact-artifact review. Same-tag rebuilds of TREK's exact
-version tags are not proposed: the shared preset disables digest-only updates, and the local
-re-enable rules cover only `latest`/`beta` and a few rolling tags (evaluation: [#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270)).
-The scoped Renovate rule for `services/trek/compose.yaml` sets `automerge: false`, `groupName: null`.
+version bump, requires manual exact-artifact review. Same-tag rebuilds of the TREK app and
+backup images are not proposed: the shared preset disables digest-only updates, and their
+publishers are outside the local exact-tag allowlist ([#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270)).
+A same-tag rebuild of the BusyBox init image is proposed after the 14-day soak.
+The scoped Renovate rule for `services/trek/compose.yaml` sets `automerge: false`, `groupName: null`,
+so that rebuild arrives as its own PR for manual review.
 After approval, preserve coordinated recovery points and repeat OIDC/permissions/backup/restore
 checks under the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
 
