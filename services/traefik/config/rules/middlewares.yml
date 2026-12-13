@@ -110,8 +110,9 @@ http:
             'self' data:; connect-src 'self' https://*.plex.tv wss://*.plex.tv https://*.plex.direct https://*.plex.media;
             frame-ancestors 'none'"
     # Standalone Immich-specific headers middleware — replaces middlewares-secure-headers
-    # for Immich. CSP is intentionally open (home-only, not public-facing) to avoid
-    # maintenance as Immich adds new script hashes or external sources with each release.
+    # for Immich. It deliberately sets no Content-Security-Policy: immich-server sends
+    # its own release-maintained CSP (IMMICH_HELMET_FILE=true), and a CSP here would
+    # overwrite it.
     middlewares-immich-secure-headers:
       headers:
         accessControlAllowMethods:
@@ -134,7 +135,6 @@ http:
         customResponseHeaders:
           X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
           server: ""
-          Content-Security-Policy: "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:"
     # Standalone Dawarich headers middleware. The map UI fetches its default
     # vector tiles and user-configured basemaps over HTTPS; MapLibre uses workers.
     middlewares-dawarich-secure-headers:
