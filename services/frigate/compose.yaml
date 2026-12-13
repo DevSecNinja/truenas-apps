@@ -96,7 +96,7 @@ services:
       # Homepage
       - homepage.group=IoT
       - homepage.name=Frigate
-      - homepage.icon=frigate.svg
+      - homepage.icon=sh-frigate-light
       - homepage.href=https://frigate.${DOMAINNAME}
       - homepage.description=NVR with AI object detection
       # Traefik

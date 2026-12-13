@@ -101,6 +101,11 @@ glob = ["services/**/*.yaml", "services/**/*.yml", "services/**/secret*.sops.env
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/workflows"
 glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**"]
 
+[pre-commit.commands.homepage-icon-tests]
+# Fast offline guard: generic mdi-/si- Homepage icons need a generic-icon reason.
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/homepage"
+glob = ["services/*/compose*.yaml", "services/homepage/config/services.yaml", "tests/homepage/**"]
+
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]

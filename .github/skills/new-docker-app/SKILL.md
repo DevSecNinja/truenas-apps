@@ -76,6 +76,7 @@ Create `services/<app>/compose.yaml` following all compose conventions:
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: Reference `../shared/env/tz.env` for timezone.
 - **Traefik labels**: Use the appropriate middleware chain (`chain-auth@file`, `chain-no-auth@file`, etc.). Every router on a client entrypoint needs an outer gate: Forward Auth for browsers, with native Pocket ID OIDC inside it where the app supports it. For native clients that cannot pass Forward Auth, prefer a header-secret router (secret from SOPS) or mTLS. Otherwise the owner must approve an exception in `services/traefik/outer-gate-exceptions.yaml` before merge; ask the owner rather than adding one, and never set `approved` or the approval fields yourself (see `docs/ARCHITECTURE.md#outer-gate-policy`). Do **not** add Gatus bypass routers — Gatus uses its own monitoring configuration.
+- **Homepage labels**: `homepage.icon` must use the project's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA with a source comment above the label. Use the light/white variant when the default logo is dark (dark theme), check the actual file because `-light`/`-dark` meanings differ between catalogues, and confirm the URL returns HTTP 200. Use `mdi-`/`si-` only when the project has no logo, with a same-line `# generic-icon: <reason>` comment; `tests/homepage/icons.bats` enforces this. See [Homepage Dashboard Icons](../../../docs/ARCHITECTURE.md#homepage-dashboard-icons).
 - **Persistent paths**: Identify every writable volume this service needs. Step 3 requires classifying each one (database, critical mutable file state, regeneratable cache, or external data) and adding backup coverage for any embedded database.
 
 Determine the correct PUID/PGID model for this app (media consumer, media producer, photos, or general — see INFRASTRUCTURE.md). If a new shared PGID group is needed, create the corresponding env file in `services/shared/env/`.
@@ -554,6 +555,7 @@ Use this as a final review before committing:
 - [ ] A representative synthetic backup/restore test was performed and confirmed before merge
 - [ ] Final response reports the backup sidecar's implemented behavior, synthetic restore evidence, required post-merge deployment/run steps, and restore-doc link — without claiming production deployment or a successful run unless actual host evidence exists
 - [ ] Traefik network and labels are configured
+- [ ] Homepage icon uses the project logo (light variant on the dark theme) or a `# generic-icon:` reason
 - [ ] DNS A-record is added
 - [ ] README.md, docs/index.md, ARCHITECTURE.md, INFRASTRUCTURE.md, BACKUP.md are updated
 - [ ] Per-service README.md is created with docs symlink, including a Database Backup section for any embedded database

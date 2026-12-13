@@ -127,6 +127,7 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
 - **Outer gate**: Every Traefik router on a client entrypoint needs an outer gate in front of the app's own login: Forward Auth (`chain-auth@file` or a `chain-auth-*` variant), a header secret from the service's SOPS `secret.sops.env`, or a client certificate (mTLS). A route without one requires @DevSecNinja's personal approval recorded in `services/traefik/outer-gate-exceptions.yaml` before merge. Agents never set `status: approved` or fill in the approval fields; ask the owner instead. Enforced by `scripts/check-outer-gates.mjs`; see [Outer-Gate Policy](../docs/ARCHITECTURE.md#outer-gate-policy).
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: All stacks reference `../shared/env/tz.env` for timezone.
+- **Homepage icons**: Every `homepage.icon` uses the project's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA. Use the light/white variant when the default logo is dark (the dashboard uses a dark theme), check the actual file because `-light`/`-dark` meanings differ between catalogues, and confirm the URL returns HTTP 200. `mdi-`/`si-` icons are allowed only with a same-line `# generic-icon: <reason>` comment, enforced by `tests/homepage/icons.bats`. See [Homepage Dashboard Icons](../docs/ARCHITECTURE.md#homepage-dashboard-icons).
 
 ### Upstream Dependency Maintenance
 

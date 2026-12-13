@@ -137,7 +137,7 @@ services:
     labels:
       - homepage.group=Productivity
       - homepage.name=TREK
-      - homepage.icon=mdi-map-marker-path
+      - homepage.icon=sh-trek-light
       - homepage.href=https://trek.${DOMAINNAME}
       - homepage.description=Collaborative Travel Planning
       - "traefik.enable=true"
