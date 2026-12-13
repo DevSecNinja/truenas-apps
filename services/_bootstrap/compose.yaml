@@ -14,6 +14,8 @@
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
 #   - api-trek: internal network shared only by TREK and Traefik's
 #     internal-api entrypoint (Internal API gateway consumer network)
+#   - api-openclaw: internal network shared only by OpenClaw and Traefik's
+#     internal-api entrypoint (Internal API gateway consumer network)
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -115,6 +117,7 @@ services:
       iot-backend:
       openclaw-home-assistant:
       api-trek:
+      api-openclaw:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -165,3 +168,15 @@ networks:
       config:
         - subnet: 172.30.100.32/29
           ip_range: 172.30.100.32/30
+  # Internal API gateway consumer network for OpenClaw (same pattern as
+  # api-trek). OpenClaw's stdio Karakeep MCP server calls
+  # http://karakeep.internal-api:8446; Traefik's static address is
+  # 172.30.100.46. It can later also carry other OpenClaw provider hops.
+  api-openclaw:
+    name: api-openclaw
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.100.40/29
+          ip_range: 172.30.100.40/30

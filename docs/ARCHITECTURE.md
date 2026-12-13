@@ -546,9 +546,9 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `api-trek`, `arr-egress`,
+On full deployment, `_bootstrap` still creates `api-openclaw`, `api-trek`, `arr-egress`,
 `arr-stack-backend`, `dawarich-backend`, `iot-backend`, and `openclaw-home-assistant`
-through `arr-egress-init`, which attaches to all six networks. Its egress validation
+through `arr-egress-init`, which attaches to all seven networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
@@ -680,12 +680,12 @@ Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
-| Block              | Dynamic `ip_range` | Traefik address | Network    | Status    |
-| ------------------ | ------------------ | --------------- | ---------- | --------- |
-| `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek` | Allocated |
-| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` |            | Free      |
-| `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` |            | Free      |
-| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` |            | Free      |
+| Block              | Dynamic `ip_range` | Traefik address | Network        | Status                 |
+| ------------------ | ------------------ | --------------- | -------------- | ---------------------- |
+| `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek`     | Allocated              |
+| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw` | Allocated              |
+| `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` |                | Reserved (trek-export) |
+| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` |                | Free                   |
 
 #### Internal API observability
 
@@ -755,9 +755,10 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer | Provider | Router              | Allowed                                                                                  | Consumer URL                        | Purpose                    |
-| -------- | -------- | ------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
-| TREK     | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
+| Consumer | Provider | Router                  | Allowed                                                                                                                      | Consumer URL                        | Purpose                                                      |
+| -------- | -------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
+| OpenClaw | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only)) | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
+| TREK     | Dawarich | `dawarich-api-trek`     | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                     | `http://dawarich.internal-api:8446` | Read-only location history                                   |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -769,7 +770,10 @@ Not migrated yet; each needs its own review:
 
 - OpenClaw to Home Assistant, currently the internal
     [`openclaw-home-assistant`](#exception-openclaw-home-assistant) network.
-- Karakeep API access for internal clients.
+    It would become a `home-assistant-api-openclaw` router on the existing
+    `api-openclaw` network.
+- Karakeep API access for internal clients other than OpenClaw, which
+    already uses `karakeep-api-openclaw`.
 - TREK's MCP endpoint for OpenClaw's machine client.
 
 ### Exception: immich-ingress
@@ -1653,16 +1657,19 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 **Configuration locations (keep in sync when changing the subnet):**
 
-| File                                            | What to update                                            |
-| ----------------------------------------------- | --------------------------------------------------------- |
-| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`          |
-| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`             |
-| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`       |
-| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port            |
-| `services/_bootstrap/compose.yaml`              | `api-trek` network `ipam.config[0].subnet` and `ip_range` |
-| `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)       |
-| `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`        |
-| `services/dawarich/compose.yaml`                | `dawarich-api-trek` router `ClientIP` matcher             |
+| File                                            | What to update                                                |
+| ----------------------------------------------- | ------------------------------------------------------------- |
+| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`              |
+| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`                 |
+| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`           |
+| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port                |
+| `services/_bootstrap/compose.yaml`              | `api-trek` network `ipam.config[0].subnet` and `ip_range`     |
+| `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)           |
+| `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`            |
+| `services/dawarich/compose.yaml`                | `dawarich-api-trek` router `ClientIP` matcher                 |
+| `services/_bootstrap/compose.yaml`              | `api-openclaw` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml`                 | Traefik `api-openclaw` `ipv4_address` (`172.30.100.46`)       |
+| `services/karakeep/compose.yaml`                | `karakeep-api-openclaw` router `ClientIP` matcher             |
 
 ## Docker Socket Proxy
 

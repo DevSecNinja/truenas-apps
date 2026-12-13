@@ -322,14 +322,18 @@ workflows. No version exception is active. See
 
 ### Networks
 
-| Network                   | Members and purpose                                                                                                                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `karakeep-backend`        | Web, workers, and Meilisearch; internal application and search traffic                                                                                           |
-| `karakeep-browser`        | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic                                                                                     |
-| `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites                                                                                            |
-| `karakeep-frontend`       | Web and workers; Traefik access plus outbound crawling and optional AI calls                                                                                     |
-| `openclaw-karakeep`       | `karakeep` web/API container and `openclaw`; OpenClaw's read-only Karakeep MCP server calls the API over `http://karakeep:3000`. Internal, owned by `_bootstrap` |
+| Network                   | Members and purpose                                                          |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| `karakeep-backend`        | Web, workers, and Meilisearch; internal application and search traffic       |
+| `karakeep-browser`        | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic |
+| `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites        |
+| `karakeep-frontend`       | Web and workers; Traefik access plus outbound crawling and optional AI calls |
 
+Karakeep joins no OpenClaw network. OpenClaw's read-only Karakeep MCP server
+reaches the API only through the
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) router
+`karakeep-api-openclaw`: `GET` on the search and single-bookmark paths, from
+the `api-openclaw` subnet only, forwarded over `karakeep-frontend`.
 See [OpenClaw: Karakeep Access](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#karakeep-access-read-only) for the
 `bookmarks:read` API key, agent configuration, and setup steps.
 

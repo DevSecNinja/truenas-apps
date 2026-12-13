@@ -178,7 +178,7 @@ services:
     networks:
       - openclaw-frontend
       - openclaw-home-assistant
-      - openclaw-karakeep
+      - api-openclaw # Internal; reaches only Traefik's internal-api entrypoint (Internal API gateway)
     # 4 GiB: backup staging (SQLite snapshots plus the archive) lands on the /tmp tmpfs,
     # which counts against this limit; the state dir is about 1.6 GiB.
     mem_limit: ${MEM_LIMIT:-4096m}
@@ -269,8 +269,10 @@ networks:
   openclaw-home-assistant:
     name: openclaw-home-assistant
     external: true
-  openclaw-karakeep:
-    name: openclaw-karakeep
+  # Created by _bootstrap (internal, fixed subnet 172.30.100.40/29 for
+  # Traefik's internal-api allowlist and the karakeep-api-openclaw router).
+  api-openclaw:
+    name: api-openclaw
     external: true
   openclaw-mcp-egress:
     name: openclaw-mcp-egress

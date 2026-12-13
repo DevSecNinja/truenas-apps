@@ -46,7 +46,7 @@ device pairing approval instead.
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
-- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `openclaw-karakeep` (internal, shared only with the Karakeep web/API container, see [Karakeep Access (Read-Only)](#karakeep-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
+- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `api-openclaw` (internal [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) consumer network, `172.30.100.40/29`, shared only with Traefik, see [Karakeep Access (Read-Only)](#karakeep-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
@@ -908,19 +908,19 @@ OpenClaw can search the owner's saved articles in Karakeep (`services/karakeep`)
     not been run on `svlnas`, against the real Karakeep data, through the
     Control UI, with `tools.effective` on a running gateway, or with a real
     model. Items marked source-derived come from the OpenClaw 2026.12.2 or
-    Karakeep source and are not verified on the host.
+    Karakeep source and are not verified on the host. The end-to-end MCP run
+    was repeated through the Internal API gateway with the real Traefik and
+    Karakeep images.
 
 ### Karakeep MCP design
 
 ```mermaid
 flowchart LR
-    subgraph NET["openclaw-karakeep (internal bridge)"]
-        OC["openclaw: gateway + stdio MCP server"]
-        KK["karakeep (web/API)"]
-    end
     INST["openclaw-mcp-install"] -->|"npm ci"| MCP[("./mcp")]
-    MCP -->|"read-only"| OC
-    OC -->|"http://karakeep:3000"| KK
+    MCP -->|"read-only"| OC["openclaw: gateway + stdio MCP server"]
+    OC -->|"api-openclaw"| EP["Traefik :8446 internal-api + ipAllowList"]
+    EP --> RTR["karakeep-api-openclaw: ClientIP, GET, two paths"]
+    RTR -->|"karakeep-frontend"| KK["karakeep (web/API): API key"]
 ```
 
 - **stdio, not HTTP**: the gateway starts the MCP server as a child process (`node` on the installed `dist/index.js`). No MCP listener exists, so nothing else on a network can use the key's capabilities through it, and no Docker socket is involved. The child gets only the MCP SDK default environment (such as `HOME` and `PATH`) plus the configured `env`, not the full gateway environment (source-derived, `src/agents/mcp-stdio-transport.ts`).
@@ -931,18 +931,21 @@ flowchart LR
 - **Optional startup dependency**: `openclaw` depends on `openclaw-mcp-install` with `condition: service_completed_successfully` and `required: false`. The condition makes `docker compose up --wait` (used by `dccd.sh`) accept the installer's exit 0 and fail the deploy on a non-zero exit; without a dependent, `--wait` reports any exited one-shot as a failure. `required: false` still starts the gateway after a failed install, so a registry outage during an update cannot stop it. Both behaviours were confirmed with Docker Compose 5.8.1. The gateway start waits for the installer, which takes seconds when the install is current. `npm ci` runs under `timeout 90`, below the 120-second `--wait-timeout` of `dccd.sh`, so a slow registry cannot hold the gateway start beyond that.
 - **Interrupted swap**: if a previous run stopped between moving the old install aside and publishing the new one, the next run restores the old install before it retries. A failed publish restores the old install in the same run.
 - **Failed update, then a successful retry**: after a failed install the gateway is recreated with the new config hash but runs the previous install. The retry leaves that hash unchanged, so Compose does not recreate the gateway again. The installer keeps a marker for this case and logs a warning on the successful retry; run `sudo docker restart openclaw` once so the gateway starts the new MCP server. Without access to the Docker socket, the installer cannot restart the gateway itself.
-- **Dedicated network**: `openclaw-karakeep` is an `internal: true` bridge created by `_bootstrap` and joined only by `openclaw` and the `karakeep` web/API container. Workers, Meilisearch, Chrome, the browser proxy and the backup sidecar are not on it. See [Architecture](../ARCHITECTURE.md#exception-openclaw-karakeep).
-- **Direct container path**: the MCP server calls `http://karakeep:3000`. The Traefik hostname is not used: the Karakeep router uses forward-auth, and an API key path through Traefik would add a hop and widen the exposure.
+- **Internal API gateway**: the MCP server calls `http://karakeep.internal-api:8446` (the package appends `/api/v1`) over `api-openclaw`, an `internal: true` bridge created by `_bootstrap` and joined only by `openclaw` and Traefik. Karakeep joins no OpenClaw network. The [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) is the standard reviewed path for internal API calls, logged and metered by Traefik, and needs no per-pair exception network.
+- **Router**: `karakeep-api-openclaw` on the `internal-api` entrypoint matches ``Host(`karakeep.internal-api`) && ClientIP(`172.30.100.40/29`) && Method(`GET`) && (Path(`/api/v1/bookmarks/search`) || PathRegexp(`^/api/v1/bookmarks/[A-Za-z0-9_-]+$`))`` and forwards to `karakeep-svc`. These are the two calls the pinned `@karakeep/mcp` 0.35.0 makes: `search-bookmarks` calls `GET /api/v1/bookmarks/search` (query `q`, `limit`, `includeContent=false`, `cursor`, `sortOrder`, `searchMode`) and `get-bookmark` calls `GET /api/v1/bookmarks/{bookmarkId}?includeContent=false` (verified in the package's `dist/index.js`). The single-segment pattern excludes sub-paths such as `/lists`, `/assets`, `/highlights` and `/summarize`.
+- **Chain**: `chain-internal-api-karakeep@file` applies rate limiting and secure headers. It has no Host rewrite middleware, because Karakeep does not check `Host` and authenticates by API key.
 - **Installer egress**: `openclaw-mcp-install` joins only its own non-internal `openclaw-mcp-egress` bridge, used to reach the npm registry when the lockfile changes.
 
 ### Karakeep read-only layers
 
-| Layer                 | Setting                                                                                                                                                                 | Enforced by     |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| API key scope         | `bookmarks:read` only, on the owner's account, created for OpenClaw only and revocable on its own. Writes and every other resource are refused                          | Karakeep server |
-| MCP tool filter       | `toolFilter.include` limited to the raw tool names `search-bookmarks` and `get-bookmark`. New upstream tools stay hidden until added                                    | OpenClaw        |
-| Per-agent tool policy | The `karakeep` agent allows only `karakeep__search-bookmarks` and `karakeep__get-bookmark`. The `main` agent denies `karakeep__*` and the tools that could read the key | OpenClaw        |
-| Network               | `openclaw-karakeep` reaches only the Karakeep web/API container                                                                                                         | Docker          |
+Read-only is enforced in three layers: the key scope on the Karakeep server, the method and path allowlist on the Traefik router, and the OpenClaw tool filter with the per-agent allow list.
+
+| Layer                 | Setting                                                                                                                                                                                                                                                              | Enforced by     |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| API key scope         | `bookmarks:read` only, on the owner's account, created for OpenClaw only and revocable on its own. Writes and every other resource return 403                                                                                                                        | Karakeep server |
+| Gateway allowlist     | `karakeep-api-openclaw` admits only `GET` on `/api/v1/bookmarks/search` and `/api/v1/bookmarks/<id>`, pinned with `ClientIP` to the `api-openclaw` subnet. Any other method, path, consumer subnet or host returns a Traefik 404 before the request reaches Karakeep | Traefik         |
+| MCP tool filter       | `toolFilter.include` limited to the raw tool names `search-bookmarks` and `get-bookmark`. New upstream tools stay hidden until added                                                                                                                                 | OpenClaw        |
+| Per-agent tool policy | The `karakeep` agent allows only `karakeep__search-bookmarks` and `karakeep__get-bookmark`. The `main` agent denies `karakeep__*` and the tools that could read the key                                                                                              | OpenClaw        |
 
 Bookmarks are per user, so a separate Karakeep account would not see the owner's bookmarks. A `bookmarks:read`-only key on the owner's account is therefore the least-privilege option. Karakeep 0.35.0 offers per-resource `read` or `readwrite` scopes plus admin scopes and `fullaccess`; the settings page offers None, Read or Read-write per resource (source-derived, `apps/web/components/settings/apiKeyScopes.ts`; the exact UI labels are unverified on the host).
 
@@ -952,7 +955,8 @@ With a `bookmarks:read` key on a disposable Karakeep 0.35.0 at the deployed dige
 
 - **No page content by default**: `get-bookmark` calls the API with `includeContent=false` (metadata, text-bookmark text, summary, tags), and `search-bookmarks` returns compact results without page content. `get-bookmark-content` (the full article as Markdown) is not enabled. It needs no extra scope, but enabling it adds full untrusted web page text to the agent context.
 - **Process-wide key**: `KARAKEEP_API_KEY` is an environment variable of the whole gateway, from the shared `.env` (convention only, like `HOME_ASSISTANT_TOKEN`). The `main` agent cannot read it because its runtime, fs, secrets, terminal and gateway tools are denied.
-- **Network path from `main`**: `main` runs in the same gateway, which can reach `karakeep`. It cannot read the key, OpenClaw's `web_fetch` blocks private addresses by default (source-derived), and the Karakeep API requires the key.
+- **Network path from `main`**: `main` runs in the same gateway, which joins `api-openclaw`. From that subnet the Internal API gateway admits only the two `GET` paths, and Karakeep still requires the key. `main` cannot read the key, and OpenClaw's `web_fetch` blocks private addresses by default (source-derived).
+- **Other OpenClaw provider hops**: `api-openclaw` is OpenClaw's general consumer network. Other OpenClaw provider hops (Home Assistant, the TREK MCP endpoint) can later use it through new `<provider>-api-openclaw` routers; they are not migrated here.
 - **Order of config and secret**: `${VAR}` references in `openclaw.json` are resolved at load, and a missing or empty variable raises `MissingEnvVarError` (source-derived, `src/config/env-substitution.ts`). Add the MCP entry only after `KARAKEEP_API_KEY` is deployed, the same order as the Home Assistant token.
 - **Answers can mislead**: links in answers still need care.
 - **Data leaves the host**: whatever the agent reads is sent to the model provider.
@@ -966,7 +970,7 @@ The reference configuration in JSON5:
   mcp: { servers: { karakeep: {
     command: "node",
     args: ["/opt/openclaw-mcp/karakeep/node_modules/@karakeep/mcp/dist/index.js"],
-    env: { KARAKEEP_API_ADDR: "http://karakeep:3000", KARAKEEP_API_KEY: "${KARAKEEP_API_KEY}" },
+    env: { KARAKEEP_API_ADDR: "http://karakeep.internal-api:8446", KARAKEEP_API_KEY: "${KARAKEEP_API_KEY}" },
     toolFilter: { include: ["search-bookmarks", "get-bookmark"] },
   } } },
   agents: { entries: {
@@ -1005,7 +1009,7 @@ Phase 2 adds the MCP server, after `KARAKEEP_API_KEY` is deployed and `dccd-app 
 
 ```sh
 sudo docker stop openclaw
-openclaw_offline config set --batch-json '[{"path":"mcp.servers.karakeep","value":{"command":"node","args":["/opt/openclaw-mcp/karakeep/node_modules/@karakeep/mcp/dist/index.js"],"env":{"KARAKEEP_API_ADDR":"http://karakeep:3000","KARAKEEP_API_KEY":"${KARAKEEP_API_KEY}"},"toolFilter":{"include":["search-bookmarks","get-bookmark"]}}}]'
+openclaw_offline config set --batch-json '[{"path":"mcp.servers.karakeep","value":{"command":"node","args":["/opt/openclaw-mcp/karakeep/node_modules/@karakeep/mcp/dist/index.js"],"env":{"KARAKEEP_API_ADDR":"http://karakeep.internal-api:8446","KARAKEEP_API_KEY":"${KARAKEEP_API_KEY}"},"toolFilter":{"include":["search-bookmarks","get-bookmark"]}}}]'
 sudo docker start openclaw
 ```
 
@@ -1031,6 +1035,18 @@ The validation ran on rootless podman with the exact image digests, a disposable
 | Untrusted marking                             | MCP results were wrapped in an `EXTERNAL_UNTRUSTED_CONTENT` block marked as data, not instructions                                                                                                                                              |
 | Secret handling                               | The persisted `openclaw.json` kept `${KARAKEEP_API_KEY}`, and the raw key was in no file under the state directory                                                                                                                              |
 
+The Internal API gateway path was validated on 2026-12-13 with a disposable Traefik 3.7.19 (official image, the same version as the deployed DHI build) using the repository's `traefik.yml` and `config/rules`, the real Karakeep 0.35.0 stack (web, workers, Meilisearch) from `services/karakeep/compose.yaml` with synthetic data, and the `api-openclaw` and `api-trek` networks with the production subnets. The table above comes from the earlier run on a direct network; the checks below repeat the end-to-end MCP run through the gateway and add the HTTP checks.
+
+| Check                                       | Result                                                                                                                                                                                                                                                           |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stdio MCP through the gateway               | With `KARAKEEP_API_ADDR=http://karakeep.internal-api:8446`, the `karakeep` agent's `karakeep__search-bookmarks` and `karakeep__get-bookmark` returned the synthetic bookmarks, `karakeep__delete-bookmark` was an unknown tool, and `main` had no Karakeep tools |
+| Allowed calls from `api-openclaw`           | `GET /api/v1/bookmarks/search?q=...` and `GET /api/v1/bookmarks/<id>` returned 200 with the synthetic bookmarks                                                                                                                                                  |
+| Other methods and paths from `api-openclaw` | Traefik returned 404 for `DELETE`, `PATCH` and `PUT` on a bookmark, `POST /api/v1/bookmarks`, `GET /api/v1/bookmarks/<id>/lists`, `GET /api/v1/bookmarks`, `GET /api/v1/lists`, `GET /api/trpc/users.whoami`, `GET /api/health` and `GET /`                      |
+| Wrong host                                  | A request to the Traefik address without the `karakeep.internal-api` host returned 404                                                                                                                                                                           |
+| Other consumers                             | Requests from `api-trek` (admitted by the entrypoint allowlist and, in the test, given the alias) and from a container on `karakeep-frontend` (given the alias) returned 404                                                                                     |
+| Data                                        | The bookmarks were unchanged after the denied writes                                                                                                                                                                                                             |
+| Logging                                     | The API key appeared in no Traefik log line and no `Authorization` header was logged. Denied requests were access-logged with source IP, method and path                                                                                                         |
+
 ### Karakeep prompt injection
 
 Bookmark titles, text, summaries and notes are untrusted web content and can carry instructions aimed at the model. Mitigations:
@@ -1053,10 +1069,10 @@ Misleading answers and leakage of read data to the model provider remain possibl
     Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY
     ```
 
-3. After the merge, on `svlnas`, run `dccd-app _bootstrap` to create `openclaw-karakeep`, then `dccd-all`. This recreates `karakeep` and `openclaw` on the new network, runs `openclaw-mcp-install` and decrypts `.env`. `sudo docker logs openclaw-mcp-install` must show "Karakeep MCP installed from the lockfile" or "Karakeep MCP install is current". The key is now in the gateway environment but unused, and the `main` agent already cannot read it (see phase 1).
+3. After the merge, on `svlnas`, run `dccd-app _bootstrap` to create `api-openclaw`, then `dccd-all`. Traefik and `openclaw` join the new network, the `karakeep-api-openclaw` router labels on `karakeep` apply, `openclaw-mcp-install` runs and `.env` is decrypted. `sudo docker logs openclaw-mcp-install` must show "Karakeep MCP installed from the lockfile" or "Karakeep MCP install is current". The key is now in the gateway environment but unused, and the `main` agent already cannot read it (see phase 1). A `KARAKEEP_API_KEY` already committed in `services/openclaw/secret.sops.env` stays valid; the gateway path needs no new key or secret.
 4. Apply phase 1 from [Dedicated Karakeep agent](#dedicated-karakeep-agent), then run the `main` `tools.effective` check.
 5. Apply phase 2.
-6. In the Control UI, select the `karakeep` agent. Ask "Which saved articles mention <topic>?" and confirm that it returns bookmarks. Ask it to delete one of them and confirm that it refuses (it has no such tool, and the key cannot write). Optionally run `tools.effective` with the `karakeep` session key; only the two allow-listed tools should be `available`.
+6. In the Control UI, select the `karakeep` agent. Ask "Which saved articles mention <topic>?" and confirm that it returns bookmarks. Ask it to delete one of them and confirm that it refuses (it has no such tool, and the key cannot write). Optionally run `tools.effective` with the `karakeep` session key; only the two allow-listed tools should be `available`. On the gateway side, `sudo docker logs traefik` shows 4xx lines for denied gateway calls, and successful calls are counted in `traefik_router_requests_total{router="karakeep-api-openclaw@docker"}`.
 
 ### Karakeep key rotation
 

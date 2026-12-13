@@ -90,6 +90,11 @@ services:
         ipv4_address: 172.30.100.38
         aliases:
           - dawarich.internal-api
+      # Internal API gateway for OpenClaw (read-only Karakeep MCP hop).
+      api-openclaw:
+        ipv4_address: 172.30.100.46
+        aliases:
+          - karakeep.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -268,6 +273,10 @@ networks:
   # Created by _bootstrap, which deploys before Traefik.
   api-trek:
     name: api-trek
+    external: true
+  # Created by _bootstrap, which deploys before Traefik.
+  api-openclaw:
+    name: api-openclaw
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to

@@ -100,7 +100,6 @@ services:
       - karakeep-frontend
       - karakeep-backend
       - karakeep-browser
-      - openclaw-karakeep # OpenClaw's read-only Karakeep MCP server reaches the API here
     mem_limit: ${MEM_LIMIT:-1024m}
     pids_limit: 100
     security_opt:
@@ -167,6 +166,22 @@ services:
       - "traefik.http.routers.karakeep-monitor.entrypoints=monitoring"
       - "traefik.http.routers.karakeep-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.karakeep-monitor.service=karakeep-svc"
+      ## Internal API gateway: OpenClaw -> Karakeep (docs/ARCHITECTURE.md,
+      ## Internal API gateway). OpenClaw's stdio Karakeep MCP server calls
+      ## http://karakeep.internal-api:8446 over its api-openclaw network. GET on
+      ## exactly the two paths that @karakeep/mcp's search-bookmarks and
+      ## get-bookmark tools call; Karakeep still requires the bookmarks:read key.
+      - >-
+        traefik.http.routers.karakeep-api-openclaw.rule=Host(`karakeep.internal-api`) &&
+        ClientIP(`172.30.100.40/29`) &&
+        Method(`GET`) &&
+        (Path(`/api/v1/bookmarks/search`) ||
+        PathRegexp(`^/api/v1/bookmarks/[A-Za-z0-9_-]+$`))
+      - "traefik.http.routers.karakeep-api-openclaw.entrypoints=internal-api"
+      - "traefik.http.routers.karakeep-api-openclaw.middlewares=chain-internal-api-karakeep@file"
+      - "traefik.http.routers.karakeep-api-openclaw.service=karakeep-svc"
+      - "traefik.http.routers.karakeep-api-openclaw.observability.accesslogs=true"
+      - "traefik.http.routers.karakeep-api-openclaw.observability.metrics=true"
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/api/health"
       - "gatus.headers.Host=karakeep.${DOMAINNAME}"
@@ -457,6 +472,3 @@ networks:
   karakeep-browser-egress:
     name: karakeep-browser-egress
     driver: bridge
-  openclaw-karakeep:
-    name: openclaw-karakeep
-    external: true
