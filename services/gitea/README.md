@@ -140,6 +140,11 @@ The old value stops working as soon as the deployment takes effect.
 All images except the DHI Python image are digest-pinned in Compose.
 `dhi.io/python` is tag-only; Renovate pins its digest under the
 [DHI rule](../ARCHITECTURE.md#image-selection-docker-hardened-images).
+Renovate proposes new tags for every Gitea image with manual review, but a
+same-tag rebuild opens no PR, including for the rolling
+`dhi.io/python:3.14-debian13` tag, because the shared preset disables
+digest-only updates. Whether to re-enable them repo-wide is tracked in
+[#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270).
 
 | Container                 | Image                                   | Role                                                                                                 |
 | ------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------- |
