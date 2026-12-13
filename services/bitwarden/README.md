@@ -91,7 +91,7 @@ The dump contains `vault.db` only. Bitwarden encrypts `User.Key` and `User.Maste
 
 These paths, and `./backups`, live on the `vm-pool/apps/services/bitwarden` dataset. They are covered by the vm-pool 3-layer storage protection: ZFS snapshots, local replication, and off-site Azure sync. See [Persistent State Inventory](../BACKUP.md#additional-persistent-paths-in-covered-database-apps).
 
-**Restore rule:** pair a dump with a key ring copy at least as new as the dump. ASP.NET Core keeps retired keys in the ring, so a newer ring can still unprotect older data. An older ring may lack a key created later. See [Restore Bitwarden](../BACKUP.md#restore-bitwarden) for the full procedure.
+**Restore rule:** pair a dump with a key ring copy at least as new as the dump. ASP.NET Core keeps retired keys in the ring, so a newer ring can still unprotect older data. An older ring may lack a key created later. Attachments follow a different rule: keep the live tree and merge in missing files from a snapshot close to the dump. See [Restore Bitwarden](../BACKUP.md#restore-bitwarden) for the full procedure.
 
 ## First-Run Setup
 

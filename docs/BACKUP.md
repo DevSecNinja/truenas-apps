@@ -1632,22 +1632,33 @@ live vault running.
 
 3. Make sure `./data/data-protection` comes from a copy at least as new as the
     dump. The live key ring normally qualifies. If it is lost, first restore
-    `./data/data-protection`, `./data/attachments`, `./data/identity.pfx` and
-    `./data/licenses` from a [ZFS snapshot](#selective-file-restore), the
+    `./data/data-protection`, `./data/identity.pfx` and `./data/licenses` from
+    a [ZFS snapshot](#selective-file-restore), the
     [local replica](#restore-from-replica) or the
     [off-site copy](#restore-from-azure-blob), choosing a recovery point at
     least as new as the dump:
 
     ```sh
     SNAP=/mnt/vm-pool/apps/services/bitwarden/.zfs/snapshot/<snapshot-name>/data
-    sudo cp -a "$SNAP/data-protection" "$SNAP/attachments" \
-      "$SNAP/identity.pfx" "$SNAP/licenses" services/bitwarden/data/
+    sudo cp -a "$SNAP/data-protection" "$SNAP/identity.pfx" "$SNAP/licenses" \
+      services/bitwarden/data/
     ```
 
-    Attachments are never in the dump. When the live `./data/attachments`
-    tree is intact, keep it: it is at least as new as any dump. If it is
-    damaged, restore it from the same recovery point as above; attachment
-    files added after that point are lost.
+    Attachments are never in the dump and need a different recovery point.
+    The restored `vault.db` can reference attachment files that were deleted
+    after the dump was taken, so neither the live tree nor a newer snapshot
+    is guaranteed to have them. Keep the live `./data/attachments` tree, and
+    merge in missing files from a snapshot taken close to the dump without
+    overwriting existing files:
+
+    ```sh
+    ASNAP=/mnt/vm-pool/apps/services/bitwarden/.zfs/snapshot/<snapshot-near-dump>/data
+    sudo rsync -a --ignore-existing "$ASNAP/attachments/" \
+      services/bitwarden/data/attachments/
+    ```
+
+    Attachment files added after the chosen snapshot and not present in the
+    live tree cannot be recovered.
 
 4. Decrypt and decompress the dump in a restricted scratch directory outside
     the Git checkout. File names follow the tiredofit pattern
@@ -1657,8 +1668,8 @@ live vault running.
     ```sh
     sha1sum -c <dump>.sqlite3.zst.gpg.sha1
     # Read the passphrase without echo and pass it on a file descriptor, so
-    # it stays out of shell history and the process list.
-    read -rsp 'DB_ENC_PASSPHRASE: ' BW_PASS; echo
+    # it stays out of shell history and the process list. Works in bash and zsh.
+    printf 'DB_ENC_PASSPHRASE: '; stty -echo; IFS= read -r BW_PASS; stty echo; echo
     printf '%s' "$BW_PASS" | gpg --batch --pinentry-mode loopback \
       --passphrase-fd 0 --output <dump>.sqlite3.zst \
       --decrypt <dump>.sqlite3.zst.gpg
@@ -1695,8 +1706,9 @@ live vault running.
     only meaningful check: a healthy container and a passing
     `integrity_check` do not show that the key ring matches the dump. If
     login fails, stop the app with `dccd-down bitwarden` and check the key
-    ring before changing anything else. Re-enable the DCCD cron job only
-    after the login and item check succeed.
+    ring before changing anything else. Then download one attachment, since
+    item reads do not check attachment files. Re-enable the DCCD cron job
+    only after these checks succeed.
 
 ---
 
@@ -2493,7 +2505,7 @@ backs up the named database engine, not arbitrary files on the volume).
 | Service        | Persistent path                                                                               | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                               |
 | -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Bitwarden      | `./data/data-protection`                                                                      | **Critical mutable file state** (ASP.NET Core data-protection key ring)                                                                      | vm-pool 3-layer                            | **Not** included in `bitwarden-db-backup`. Without a key ring at least as new as the dump, nobody can log in or decrypt a vault; see [Restore Bitwarden](#restore-bitwarden).                       |
-| Bitwarden      | `./data/attachments`                                                                          | **Critical mutable file state** (file attachments, including Send files under `attachments/send`)                                            | vm-pool 3-layer                            | **Not** included in `bitwarden-db-backup`. Restore from the same recovery point as the key ring.                                                                                                    |
+| Bitwarden      | `./data/attachments`                                                                          | **Critical mutable file state** (file attachments, including Send files under `attachments/send`)                                            | vm-pool 3-layer                            | **Not** included in `bitwarden-db-backup`. Keep the live tree and merge in missing files from a snapshot close to the dump; see [Restore Bitwarden](#restore-bitwarden).                            |
 | Bitwarden      | `./data/identity.pfx`, `./data/licenses`                                                      | **Critical mutable file state** (IdentityServer signing certificate and license files)                                                       | vm-pool 3-layer                            | **Not** included in `bitwarden-db-backup`. Losing `identity.pfx` signs every client out but loses no vault data.                                                                                    |
 | Bitwarden      | `./data/logs`                                                                                 | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                            |
 | Dawarich       | `./data/public`, `./data/storage`                                                             | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.                 |
