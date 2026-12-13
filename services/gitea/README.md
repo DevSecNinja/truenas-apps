@@ -41,7 +41,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (33 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (35 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -300,10 +300,23 @@ at the old URL, which GitHub redirects only until that name is reused.
 - **Privacy:** `FORCE_PRIVATE` covers only new repositories, so on every run
     the job makes every managed mirror, active or frozen, private before it
     changes anything else, and does the same before adopting a mirror.
+- **Identity before migration:** before each migration the job records
+    `<name> -> GitHub ID` under `pending_ids` in `./data/mirror-sync/state.json`
+    and clears it once the `github-id-<id>` topic is written. If that write
+    failed, the next run writes the recorded ID back before any rename or
+    adoption handling (log `recovered mirror identity`). If it fails again,
+    the mirror is paused (interval `0`), and the repository with that ID and
+    any repository using that name are deferred with an error until the ID is
+    recorded; the normal update then resumes the mirror. An untracked mirror
+    cannot stay active after an upstream rename, and a repository that later
+    reuses the name is not adopted onto its history. Records for repositories
+    that no longer exist are dropped; an incomplete migration keeps its
+    [fail-closed handling](#manual-operations).
 - **Token rotation:** the job stores a SHA-256 fingerprint in
-    `./data/mirror-sync/state.json`. When it changes, or the file is missing
-    or unreadable (for example after a restore), the job updates the
-    credentials of every managed mirror before recording the fingerprint.
+    `./data/mirror-sync/state.json`, next to the pending IDs. When it changes,
+    or the file is missing or unreadable (for example after a restore), the
+    job updates the credentials of every managed mirror before recording the
+    fingerprint.
 
 ### Failure and Staleness Signals
 

@@ -40,8 +40,13 @@ services:
               ;;
           esac
         done
-        # The git router's Traefik rule embeds this value.
-        if ! printenv GITEA_GIT_PROXY_TOKEN | grep -Eqx '[A-Za-z0-9]{32,256}'; then
+        # The git router's Traefik rule embeds this value; check all of it.
+        token="$${GITEA_GIT_PROXY_TOKEN}"
+        case "$${token}" in
+          *[!A-Za-z0-9]*) token_ok=false ;;
+          *) token_ok=true ;;
+        esac
+        if [ "$${token_ok}" != true ] || [ "$${#token}" -lt 32 ] || [ "$${#token}" -gt 256 ]; then
           echo "ERROR: GITEA_GIT_PROXY_TOKEN must be 32-256 letters or digits" >&2
           exit 1
         fi

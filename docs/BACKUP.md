@@ -1670,7 +1670,7 @@ sensitive: repository remotes hold the GitHub token.
         zstd -d "${SCRATCH}/gitea.sql.zst" -o "${SCRATCH}/gitea.sql"
         test -s "${SCRATCH}/gitea.sql"
         sqlite3 -bail "${SCRATCH}/gitea.db" <"${SCRATCH}/gitea.sql"
-        test "$(sqlite3 "${SCRATCH}/gitea.db" "SELECT count(*) FROM repository;")" -gt 0
+        test "$(sqlite3 "${SCRATCH}/gitea.db" "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'repository';")" = 1
         test "$(sqlite3 "${SCRATCH}/gitea.db" "PRAGMA integrity_check;")" = ok
         echo "restore ok"
     )
@@ -1678,7 +1678,9 @@ sensitive: repository remotes hold the GitHub token.
 
     The subshell stops at the first failed step, and `restore ok` prints only
     when the dump decrypted, decompressed, loaded without errors into a new
-    database that contains repositories, and passed the integrity check.
+    database that has Gitea's `repository` table, and passed the integrity
+    check. A dump taken before the first mirror sync legitimately has no
+    repositories, so the check does not require any rows.
     Continue only after `restore ok`. Python's `sqlite3` module with
     `executescript` is an alternative loader. Delete the identity copy when
     done.
@@ -1707,29 +1709,49 @@ sensitive: repository remotes hold the GitHub token.
     The subshell changes no database file unless the protective snapshot was
     created and is listed. Continue only after `database installed`.
 
-4. If repositories or `app.ini` are damaged or missing, restore
-    them from the matching snapshot. Then reset ownership, because
-    `gitea-init` does not recurse. The block reuses `APP_DIR` from step 3.
+4. If repositories or `app.ini` are damaged or missing, restore only the
+    damaged component from the matching snapshot. Each block resets ownership
+    of what it restored, because `gitea-init` does not recurse. The blocks
+    reuse `APP_DIR` from step 3.
 
     | Variable   | Example                 | What to set                  |
     | ---------- | ----------------------- | ---------------------------- |
     | `SNAPSHOT` | `auto-2026-12-12_00-00` | Snapshot closest to the dump |
 
+    Set the snapshot once:
+
     ```sh
     SNAPSHOT=auto-2026-12-12_00-00
     SNAP="${APP_DIR}/.zfs/snapshot/${SNAPSHOT}"
+    ```
+
+    Only if repositories are damaged or missing: `rsync --delete` replaces the
+    whole repository tree, so repositories created after the snapshot are
+    removed.
+
+    ```sh
     (
         set -euo pipefail
         sudo test -d "${SNAP}/data/gitea/git/repositories"
-        sudo test -s "${SNAP}/data/etc/app.ini"
         sudo rsync -a --delete "${SNAP}/data/gitea/git/" "${APP_DIR}/data/gitea/git/"
-        sudo cp -p "${SNAP}/data/etc/app.ini" "${APP_DIR}/data/etc/app.ini"
-        sudo chown -R 3136:3136 "${APP_DIR}/data/gitea" "${APP_DIR}/data/etc"
+        sudo chown -R 3136:3136 "${APP_DIR}/data/gitea/git"
         echo "repositories restored"
     )
     ```
 
-    Continue only after `repositories restored`.
+    Only if `app.ini` is damaged or missing:
+
+    ```sh
+    (
+        set -euo pipefail
+        sudo test -s "${SNAP}/data/etc/app.ini"
+        sudo cp -p "${SNAP}/data/etc/app.ini" "${APP_DIR}/data/etc/app.ini"
+        sudo chown 3136:3136 "${APP_DIR}/data/etc/app.ini"
+        echo "app.ini restored"
+    )
+    ```
+
+    Continue only after the marker of each block you ran.
 
 5. If the goal is to recover history that upstream deleted or rewrote,
     extract it from the snapshot into a separate, disconnected repository

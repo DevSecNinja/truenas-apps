@@ -458,7 +458,45 @@ run_job() {
     assert_output --partial "created=1 adopted=0 deferred=2"
     mutate 's["gitea"]["fail_topics"] = []'
     run_job
-    assert_output --partial "adopted=1"
+    assert_output --partial 'msg="recovered mirror identity" repo="alpha"'
+    run query 's["gitea"]["repos"]["alpha"]["topics"]'
+    assert_output "['github-id-101']"
+}
+
+@test "mirror_sync: a mirror whose ID topic write failed is frozen, not left running, after an upstream rename" {
+    mutate 's["gitea"]["fail_topics"] = ["alpha"]'
+    run_job
+    assert_failure
+    run python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["pending_ids"])' "${WORK}/state/state.json"
+    assert_output "{'alpha': 101}"
+    mutate 's["gitea"]["fail_topics"] = []; r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"'
+    run_job
+    assert_success
+    assert_output --partial "renamed=1"
+    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["delta"]["topics"])'
+    assert_output "('0s', ['github-renamed-101', 'upstream-renamed'], ['github-id-101'])"
+    run python3 -c 'import json, sys; print("pending_ids" in json.load(open(sys.argv[1])))' "${WORK}/state/state.json"
+    assert_output "False"
+}
+
+@test "mirror_sync: a mirror whose ID is still unrecorded is never adopted by a repository reusing its name" {
+    mutate 's["gitea"]["fail_topics"] = ["alpha"]'
+    run_job
+    assert_failure
+    mutate 'r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"; s["github"]["repos"].append({"id": 555, "name": "alpha", "owner": {"login": "DevSecNinja"}, "clone_url": "https://github.test/DevSecNinja/alpha.git"})'
+    run_job
+    assert_failure
+    assert_output --partial "alpha: could not record its GitHub ID"
+    assert_output --partial "alpha: an existing mirror's GitHub ID is not recorded yet"
+    assert_output --partial "delta: an existing mirror's GitHub ID is not recorded yet"
+    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["topics"], "delta" in s["gitea"]["repos"])'
+    assert_output "('0s', [], False)"
+    mutate 's["gitea"]["fail_topics"] = []'
+    run_job
+    assert_failure
+    assert_output --partial "alpha: a different Gitea repository already uses this name"
+    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["topics"])'
+    assert_output "('0s', ['github-renamed-101', 'upstream-renamed'])"
 }
 
 @test "mirror_sync: invalid staleness settings are rejected" {

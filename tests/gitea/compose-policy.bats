@@ -180,7 +180,7 @@ EOF
   }
   run check "$(printf 'a%.0s' {1..64})"
   assert_success
-  for value in "" GENERATE "short1234" "$(printf 'a%.0s' {1..31})" "abc\`def$(printf 'a%.0s' {1..40})" "$(printf 'a%.0s' {1..257})"; do
+  for value in "" GENERATE "short1234" "$(printf 'a%.0s' {1..31})" "abc\`def$(printf 'a%.0s' {1..40})" "$(printf 'a%.0s' {1..257})" "$(printf 'a%.0s' {1..64})"$'\n'"bad\`suffix"; do
     run check "${value}"
     assert_failure
     assert_output --partial "ERROR:"

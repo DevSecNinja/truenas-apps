@@ -460,6 +460,81 @@ class Reconciler:
         self.gitea = gitea
         self.report = Report()
         self.attempts = 0
+        # Name -> GitHub ID of mirrors whose recorded ID could not be written back.
+        self.unresolved: dict[str, int] = {}
+
+    @property
+    def state_path(self) -> str:
+        return os.path.join(self.cfg.state_dir, "state.json")
+
+    def load_state(self) -> dict:
+        try:
+            with open(self.state_path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def save_state(self, data: dict) -> None:
+        # A unique temporary file keeps a concurrent writer from renaming ours.
+        fd, tmp = tempfile.mkstemp(dir=self.cfg.state_dir, prefix=".state-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        os.replace(tmp, self.state_path)
+
+    def pending_ids(self) -> dict[str, int]:
+        raw = self.load_state().get("pending_ids")
+        if not isinstance(raw, dict):
+            return {}
+        return {str(k): v for k, v in raw.items() if isinstance(v, int) and not isinstance(v, bool)}
+
+    def set_pending(self, name: str, gid: int | None) -> None:
+        state = self.load_state()
+        pending = state.get("pending_ids")
+        pending = pending if isinstance(pending, dict) else {}
+        if gid is None:
+            pending.pop(name.lower(), None)
+        else:
+            pending[name.lower()] = gid
+        if pending:
+            state["pending_ids"] = pending
+        else:
+            state.pop("pending_ids", None)
+        self.save_state(state)
+
+    def recover_pending(self, local: list[GiteaRepo]) -> None:
+        # A mirror whose ID topic write failed after migration is otherwise
+        # untracked: a later upstream rename would leave it running, and a new
+        # repository reusing the name could be adopted onto its history.
+        by_name = {r.name.lower(): r for r in local}
+        for name, gid in self.pending_ids().items():
+            repo = by_name.get(name)
+            if repo is not None and repo.mirror and repo.incomplete:
+                # The incomplete-migration handling applies; keep the record.
+                continue
+            if repo is None or not repo.mirror or repo.github_id() is not None or \
+                    any(t.startswith(RENAMED_PREFIX) for t in repo.topics):
+                self.set_pending(name, None)
+                continue
+            topics = sorted({t for t in repo.topics if not t.startswith(ID_PREFIX)} | {f"{ID_PREFIX}{gid}"})
+            try:
+                self.gitea.set_topics(repo.name, topics)
+            except SyncError as exc:
+                self.unresolved[name] = gid
+                self.report.errors.append(f"{repo.name}: could not record its GitHub ID: {exc}")
+                # Untracked, it would keep fetching by name; pause it until
+                # its identity is recorded (update() resumes it).
+                if repo.interval != 0:
+                    try:
+                        self.gitea.patch(repo.name, {"mirror_interval": "0s"})
+                        repo.interval = 0
+                        log("warn", "paused mirror until its GitHub ID is recorded", repo=repo.name)
+                    except SyncError as pause_exc:
+                        self.report.errors.append(f"{repo.name}: pause failed: {pause_exc}")
+                continue
+            repo.topics = topics
+            self.set_pending(name, None)
+            log("info", "recovered mirror identity", repo=repo.name)
 
     def in_scope(self, repo: GitHubRepo) -> bool:
         if repo.name.lower() in self.cfg.exclude:
@@ -490,7 +565,7 @@ class Reconciler:
         self.gitea.check_token()
         self.gitea.ensure_org()
         local = self.gitea.list_repos()
-
+        self.recover_pending(local)
         excluded = {r.id for r in upstream if not self.in_scope(r)}
         listed = {r.id for r in upstream}
         wanted = {r.id: r for r in upstream if r.id not in excluded and self.valid(r)}
@@ -542,13 +617,8 @@ class Reconciler:
                 "repository access, or set GITEA_MIRROR_ALLOW_MASS_PAUSE=1 for one run")
 
     def rotate_credentials(self, login: str, local: list[GiteaRepo]) -> None:
-        state_path = os.path.join(self.cfg.state_dir, "state.json")
         fingerprint = hashlib.sha256(f"{login}\0{self.cfg.github_token}".encode()).hexdigest()[:16]
-        try:
-            with open(state_path, encoding="utf-8") as handle:
-                previous = json.load(handle).get("token_fingerprint")
-        except (OSError, ValueError, AttributeError):
-            previous = None
+        previous = self.load_state().get("token_fingerprint")
         # An unknown fingerprint (first run, lost or corrupt state) also refreshes,
         # so restored mirrors never stay on an older token.
         rotate = self.cfg.force_credentials or previous != fingerprint
@@ -569,11 +639,9 @@ class Reconciler:
             if managed:
                 log("info", "mirror credentials updated", mirrors=self.report.credentials_updated)
         if previous != fingerprint:
-            # A unique temporary file keeps a concurrent writer from renaming ours.
-            fd, tmp = tempfile.mkstemp(dir=self.cfg.state_dir, prefix=".state-", suffix=".json")
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump({"token_fingerprint": fingerprint}, handle)
-            os.replace(tmp, state_path)
+            state = self.load_state()
+            state["token_fingerprint"] = fingerprint
+            self.save_state(state)
 
     def set_credentials(self, name: str, login: str) -> None:
         self.gitea.patch(name, {"mirror_username": login, "mirror_password": self.cfg.github_token})
@@ -596,6 +664,8 @@ class Reconciler:
 
     def reconcile(self, gh: GitHubRepo, existing: GiteaRepo | None, by_name: dict[str, GiteaRepo],
                   login: str) -> None:
+        if gh.name.lower() in self.unresolved or gh.id in self.unresolved.values():
+            raise SyncError("an existing mirror's GitHub ID is not recorded yet; retrying next run")
         if existing is not None and existing.name.lower() != gh.name.lower():
             # Check the new name before freezing the current copy, so a
             # collision leaves the active mirror untouched.
@@ -649,11 +719,14 @@ class Reconciler:
             return
         self.attempts += 1
         log("info", "creating mirror", repo=gh.name)
+        # Record the immutable ID first, so a failed topic write below cannot
+        # leave an untracked mirror (see recover_pending).
+        self.set_pending(gh.name, gh.id)
         self.gitea.migrate(gh, login)
-        # Count the mirror as soon as it exists; a failed topic write is
-        # repaired by adoption on the next run.
+        # Count the mirror as soon as it exists.
         self.report.created.append(gh.name)
         self.gitea.set_topics(gh.name, self.desired_topics([], gh))
+        self.set_pending(gh.name, None)
 
     def revive(self, repo: GiteaRepo, gh: GitHubRepo, login: str) -> None:
         self.ensure_private(repo)
