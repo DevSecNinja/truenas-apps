@@ -1,0 +1,124 @@
+---
+# Copilot environment host: registers this container as a custom environment
+# for new GitHub Copilot app sessions. No published ports, Traefik route,
+# Docker socket or host shares. Outbound traffic leaves only through the
+# shared VLAN 70 arr-egress macvlan (created by services/_bootstrap).
+services:
+  copilot-host-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: copilot-host-init
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    restart: "no"
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Assign only the two runtime mount roots to svc-app-copilot-host
+      - FOWNER # Reassert private modes on later runs after the owner changed
+    mem_limit: 64m
+    pids_limit: 100
+    # Fails closed before the host starts: an empty EGRESS_IP would let Docker
+    # pick a dynamic VLAN 70 address that can collide with other devices.
+    command:
+      - "sh"
+      - "-ec"
+      - |-
+        octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+        ip_re="^($${octet}\.){3}$${octet}$$"
+        mac_re='^([0-9a-f]{2}:){5}[0-9a-f]{2}$$'
+        if ! printf '%s\n' "$${EGRESS_IP:-}" | grep -Eq "$${ip_re}"; then
+          echo "ERROR: copilot-host requires a static IPv4 EGRESS_IP in secret.sops.env" >&2
+          exit 1
+        fi
+        if ! printf '%s\n' "$${EGRESS_MAC:-}" | grep -Eq "$${mac_re}"; then
+          echo "ERROR: copilot-host requires a lowercase EGRESS_MAC in secret.sops.env" >&2
+          exit 1
+        fi
+        chmod 0700 /home-data /work-data
+        chown 3135:3135 /home-data /work-data
+    volumes:
+      - ./data/home:/home-data
+      - ./data/workspace:/work-data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/work-data"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  copilot-host:
+    # Interim pin: switch to the repo-built ghcr.io/devsecninja/truenas-apps/copilot-host
+    # digest (services/copilot-host/image) once its first attested build is published.
+    image: ghcr.io/github/copilot-cli:1.0.125@sha256:86952952c43e7971d3be7af9fae1356b50b6bb506b740af2737e53704274145f
+    container_name: copilot-host
+    hostname: copilot-host
+    depends_on:
+      copilot-host-init:
+        condition: service_completed_successfully
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      HOME: /home/copilot
+      TMPDIR: /tmp
+      COPILOT_AUTO_UPDATE: "false"
+    user: "3135:3135"
+    working_dir: /workspace
+    # Replaces the image's SDK TCP server entrypoint (copilot-server, port 4321).
+    entrypoint:
+      - "/bin/sh"
+      - "/opt/copilot-host/host.sh"
+    command:
+      - "serve"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    mem_limit: ${MEM_LIMIT:-2g}
+    pids_limit: 100
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      arr-egress: # Only network: default route via the VLAN 70 egress gateway
+        ipv4_address: ${EGRESS_IP}
+        mac_address: ${EGRESS_MAC}
+    volumes:
+      - ./config:/opt/copilot-host:ro
+      - ./data/home:/home/copilot
+      - ./data/workspace:/workspace
+    labels:
+      # Recreate when config/host.sh changes; the script execs the CLI once.
+      - "config.sha256=${CONFIG_HASH:-}"
+    healthcheck:
+      # The CLI prints this line only after the host registered and GitHub
+      # returned an environment ID. A local bootstrap marker is never readiness.
+      test:
+        - "CMD"
+        - "grep"
+        - "-Eq"
+        - "^Environment ID: [^[:space:]]"
+        - "/tmp/copilot-host.startup"
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 60s
+
+networks:
+  arr-egress:
+    name: arr-egress
+    external: true

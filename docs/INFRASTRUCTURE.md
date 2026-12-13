@@ -289,6 +289,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3125    | `svc-app-alloy`           | alloy, alloy-init                                                                                                             | Yes (`./config`)                                        |
 | 3126    | `svc-app-bitwarden`       | bitwarden                                                                                                                     | No                                                      |
 | 3131    | `svc-app-changedetection` | changedetection; changedetection-init ownership target                                                                        | No (`./data`)                                           |
+| 3135    | `svc-app-copilot-host`    | copilot-host; copilot-host-init ownership target                                                                              | Read-only startup script (`./config`)                   |
 | 3128    | `svc-app-dawarich`        | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup                                                                 | No                                                      |
 | 3109    | `svc-app-dozzle`          | dozzle, dozzle-init                                                                                                           | No                                                      |
 | 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                      |
@@ -329,6 +330,17 @@ the datastore to it. Registry key `changedetection` sets
 the service group. `changedetection-chrome` uses DHI's `65532:65532`;
 its browser proxy uses `65534:65534`.
 Neither uses the TrueNAS app allocation.
+
+The `svc-app-copilot-host` account has UID `3135`, primary group
+`svc-app-copilot-host` (GID `3135`), and no shared-purpose group memberships.
+`copilot-host` runs as `3135:3135` through Compose `user:`, which is also the
+repo-built image's default user;
+`copilot-host-init` runs as root and assigns `./data/home` and
+`./data/workspace` to it. Registry key `copilot-host` sets
+`admin_group_member=false`. UID `3134` belongs to TREK, and open PR
+[#1142](https://github.com/DevSecNinja/truenas-apps/pull/1142) (host-status)
+also proposed it. The app is an [activation-blocked candidate](services/copilot-host.md);
+see the [Copilot Host Dataset](#copilot-host-dataset).
 
 The `svc-app-dawarich` user has UID 3128, primary group
 `svc-app-dawarich` (GID 3128), and no shared-purpose group memberships.
@@ -447,6 +459,11 @@ shared-purpose memberships, not a fresh audit of the host.
 The shared `media` group remains necessary for active Plex, MeTube, and TubeSync.
 See [retirement and restoration](RETIRED-SERVICES.md#arr-stack-retirement).
 
+The retired apps' VLAN 70 `EGRESS_IP` and `EGRESS_MAC` values, still in their
+`secret.sops.env` at commit `cf94138f^`, stay reserved on the shared
+`arr-egress` network in the same way. Do not reassign them to a new
+consumer such as the [Copilot host](#copilot-host-dataset).
+
 ### Stateless Browser Proxies
 
 changedetection.io and Karakeep each use a dedicated Canonical Squid
@@ -515,7 +532,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
+changedetection.io, Copilot host, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -546,11 +563,11 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **20 app stacks** using the existing dedicated
-account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
-`dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `unifi`, and
-`wmbusmeters`.
+The registry currently declares **21 app stacks** using the existing dedicated
+account model: `adguard`, `alloy`, `bitwarden`, `changedetection`,
+`copilot-host`, `dawarich`, `dozzle`, `drawio`, `gatus`, `homepage`,
+`karakeep`, `memos`, `mosquitto`, `open-archiver`, `openclaw`, `outline`,
+`pocket-id`, `traefik`, `trek`, `unifi`, and `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
 Pocket ID is helper-supported for its controlled post-merge pilot; use its
@@ -1068,6 +1085,30 @@ connection. App, Chrome, and proxy share the control network. Only the proxy joi
 `changedetection-browser-egress`. Chrome remains internal-network-only, with
 no published ports or frontend membership. See the
 [network and access model](ARCHITECTURE.md#changedetectionio-network-and-access-model).
+
+### Copilot Host Dataset
+
+Registry key `copilot-host` declares `vm-pool/apps/services/copilot-host`.
+The app is an activation-blocked candidate: do not run the preparation helper
+before the [gated rollout](services/copilot-host.md#gated-rollout)
+prerequisites are met. Before preparation, check that UID and GID `3135` are
+free on the host.
+
+| Path               | Classification and protection                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `./config`         | Tracked `host.sh` entrypoint mounted read-only; never an ownership target                                              |
+| `./data/home`      | Critical mutable file state that may hold the GitHub OAuth token in plain text, plus a regeneratable CLI package cache |
+| `./data/workspace` | Agent-written session working files                                                                                    |
+
+Keep the dataset private: no SMB or NFS share, no broad ACLs, and private
+backups. Treat snapshots and replicas as credentials. `copilot-host-init`
+non-recursively sets only the two `./data` roots to `3135:3135` mode `0700`.
+
+The container attaches only to the `_bootstrap`-owned `arr-egress` macvlan
+with a static `${EGRESS_IP}` and `${EGRESS_MAC}`. Choose both inside VLAN 70
+without reusing `EGRESS_INIT_IP` or any
+[retired arr address](#retained-arr-account-reservations). See the
+[network and access model](ARCHITECTURE.md#copilot-host-network-and-access-model).
 
 ### Dawarich Dataset
 

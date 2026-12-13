@@ -76,6 +76,7 @@ nav:
       - Bitwarden Lite: services/bitwarden.md
       - changedetection.io: services/changedetection.md
       - Cloudflared: services/cloudflared.md
+      - Copilot environment host: services/copilot-host.md
       - Dawarich: services/dawarich.md
       - Dozzle: services/dozzle.md
       - Draw.io: services/drawio.md

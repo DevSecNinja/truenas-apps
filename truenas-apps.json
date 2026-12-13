@@ -20,6 +20,11 @@
       "account_id": 3131,
       "admin_group_member": false
     },
+    "copilot-host": {
+      "account_name": "svc-app-copilot-host",
+      "account_id": 3135,
+      "admin_group_member": false
+    },
     "dawarich": {
       "account_name": "svc-app-dawarich",
       "account_id": 3128,
