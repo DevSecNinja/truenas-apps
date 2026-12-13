@@ -16,6 +16,11 @@ services:
       - "--no-autoupdate"
       - "--metrics"
       - "0.0.0.0:2000"
+      # Pin IPv4 explicitly: cloudflared 2026.4.0 changed the default from 4 to
+      # auto, and the lab's Docker networks are IPv4-only. Switch to auto only
+      # once IPv6 works end to end from this container.
+      - "--edge-ip-version"
+      - "4"
       - "run"
     env_file:
       - path: .env # Decrypted from secret.sops.env

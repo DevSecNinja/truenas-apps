@@ -178,3 +178,13 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 ## Upgrade Notes
 
 No special upgrade procedures are required for this stack. AdGuard Home and Unbound handle schema and data migrations automatically on startup. Image updates are managed by Renovate via digest-pinning PRs.
+
+### v0.107.79: `tls.strict_sni_check` Deprecated
+
+AdGuard Home v0.107.79 deprecated `tls.strict_sni_check` with no replacement (see the upstream [CHANGELOG](https://github.com/AdguardTeam/AdGuardHome/blob/master/CHANGELOG.md)). The key was removed from `config/conf/AdGuardHome.yaml`, and `adguard-init` applies the change on the next deploy. Behaviour is unchanged: the key defaults to `false` when absent, matching the previous explicit value, and only applies when `tls.enabled` is `true`. TLS is disabled in this stack because DoT/DoH is not configured yet. If DoT/DoH is added later, note that strict SNI checking has no supported replacement setting. v0.107.79 logs no deprecation warning for the key, and it still writes `strict_sni_check: false` back into the runtime copy in `data/conf` when it migrates the config on startup. That is expected until upstream removes the field.
+
+Verify after deploy:
+
+1. `docker logs adguard` shows a normal start (`AdGuard Home is available at the following addresses` and `dnsproxy: starting dns proxy server`) with no error mentioning `strict_sni_check` or `failed to parse configuration file`.
+2. `docker inspect --format '{{.State.Health.Status}}' adguard` returns `healthy`.
+3. A DNS query via the host resolves, e.g. `dig @<host-ip> example.com +short` returns an answer.
