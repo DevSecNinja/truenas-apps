@@ -12,6 +12,7 @@ services:
       - adguard-frontend
       - alloy-frontend
       - traefik-forward-auth-frontend
+      - host-status-frontend
     labels: !override
       - homepage.group=Infrastructure # Homepage
       - homepage.name=Traefik (svlazext)
@@ -44,4 +45,7 @@ networks:
     external: true
   traefik-forward-auth-frontend:
     name: traefik-forward-auth-frontend
+    external: true
+  host-status-frontend:
+    name: host-status-frontend
     external: true

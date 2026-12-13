@@ -86,6 +86,7 @@ nav:
       - Gatus: services/gatus.md
       - Home Assistant: services/home-assistant.md
       - Homepage: services/homepage.md
+      - Host Status: services/host-status.md
       - Immich: services/immich.md
       - Karakeep: services/karakeep.md
       - Matter Server: services/matter-server.md
