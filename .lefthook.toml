@@ -93,7 +93,7 @@ glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate
 # Fast offline guards: DevSecNinja/.github pins name a release tag and zizmor
 # configs carry no file:line ignores.
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/workflows"
-glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**", "scripts/lefthook-bats.sh", ".lefthook.toml"]
+glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**", "scripts/lefthook-bats.sh", ".lefthook.toml", "tests/**/*.bats", "tests/*/helpers/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.homepage-icon-tests]
 # Fast offline guard: generic mdi-/si- Homepage icons need a generic-icon reason.

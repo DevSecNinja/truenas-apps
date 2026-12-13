@@ -8,6 +8,7 @@
 #   --print  print the selected test paths instead of running them
 
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 full_suite=(
     tests/dccd/unit
@@ -31,12 +32,29 @@ declare -A selected=()
 pick() {
     selected[$1]=1
 }
+
+# A test that reads another service's Compose file (Traefik networks, AdGuard
+# reload labels) names its directory. Select every unit directory whose tests
+# or helpers mention services/<name>/, so the list can't fall out of date.
+pick_compose_readers() {
+    local service_dir="$1" dir
+    for dir in "${full_suite[@]}"; do
+        if grep -rqF --include='*.bats' --include='*.bash' -- "${service_dir}" "${dir}"; then
+            pick "${dir}"
+        fi
+    done
+}
 full=false
 compose_changed=false
 
 for file in "$@"; do
     case "${file##*/}" in
-    compose*.yaml | compose*.yml | docker-compose*.yaml | docker-compose*.yml) compose_changed=true ;;
+    compose*.yaml | compose*.yml | docker-compose*.yaml | docker-compose*.yml)
+        compose_changed=true
+        if [[ "${file}" == services/*/* ]]; then
+            pick_compose_readers "${file%/*}/"
+        fi
+        ;;
     *) ;;
     esac
 

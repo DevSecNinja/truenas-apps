@@ -351,6 +351,8 @@ Age and SOPS. The real SOPS tests may skip locally when those tools are unavaila
 Lefthook's `bats` pre-commit hook runs `scripts/lefthook-bats.sh`, which picks only the unit test
 directories that match the staged files. Shared helpers (`tests/*/helpers/`), `tests/setup_libs.sh`,
 shared scripts and unknown paths select the full unit suite, and every Compose change also runs
-`tests/dccd/unit/compose_image_discovery.bats`. `tests/workflows/lefthook_bats_scope.bats` guards the
+`tests/dccd/unit/compose_image_discovery.bats` plus every unit directory whose tests mention
+`services/<name>/` (for example the Immich and Pocket ID tests that read Traefik's Compose file).
+`tests/workflows/lefthook_bats_scope.bats` guards the
 mapping: every test directory must be in its full-suite list or an explicit allowlist. CI always runs
 the full unit and integration suites; DCCD E2E tests run separately with Docker available.

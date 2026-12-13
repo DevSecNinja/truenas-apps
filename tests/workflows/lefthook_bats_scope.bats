@@ -56,6 +56,16 @@ setup() {
     [ "${output}" = $'tests/dccd/unit\ntests/immich' ]
 }
 
+@test "Compose changes select the tests that read that Compose file" {
+    run "${SCRIPT}" --print services/traefik/compose.yaml
+    [ "${status}" -eq 0 ]
+    [ "${output}" = $'tests/dccd/unit/compose_image_discovery.bats\ntests/immich\ntests/pocket-id' ]
+
+    run "${SCRIPT}" --print services/adguard/compose.yaml
+    [ "${status}" -eq 0 ]
+    [ "${output}" = $'tests/dccd/unit\ntests/pocket-id' ]
+}
+
 @test "every shared test helper and setup script selects the full suite" {
     local helper helpers
     helpers="$(cd "${REPO_ROOT}" && find tests -path tests/libs -prune -o -path '*/helpers/*' -type f -print)"
