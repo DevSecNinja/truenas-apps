@@ -173,18 +173,30 @@ the first real run.
 
 ### Outer-gate tests (`tests/outer-gate/`)
 
-`tests/outer-gate/outer-gate.bats` holds six offline tests for
+`tests/outer-gate/outer-gate.bats` holds ten offline tests for
 `scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
-against the repository; the others write synthetic compose fixtures to a
-temporary directory and check that:
+against the repository; the others write synthetic compose fixtures and SOPS
+secret files to a temporary directory and check that:
 
 - a no-auth router without an exception fails;
-- Forward Auth, header-secret, deny-all, `noop@internal`, and internal-entrypoint
-  routers need no exception;
-- a header secret that a top-level alternative can bypass, or a literal header
-  value, is not a gate;
+- Forward Auth, header-secret (backtick or double-quoted), deny-all,
+  `noop@internal`, and internal-entrypoint routers need no exception;
+- a header secret is not a gate when a top-level alternative or a parenthesis
+  inside a double-quoted string can bypass it, when the value is a literal, or
+  when its variable is missing from `secret.sops.env` or stored there as
+  plaintext;
+- a `compose.<server>.yaml` override whose `labels: !override` drops Forward
+  Auth is ungated, while a plain label merge keeps the base gate;
 - an approval needs `DevSecNinja`, dates, and an unexpired review;
-- a new route cannot be `pending-owner-review`, and a stale exception fails.
+- only routes in the checker's `PENDING_BASELINE` can be `pending-owner-review`,
+  whatever their `recorded` date, and a stale exception fails;
+- an entrypoint is internal only with a file-provider IP allowlist and an
+  unpublished port, so a published or non-allowlisted entrypoint stays
+  client-facing;
+- a router on a shared internal entrypoint must match `ClientIP`, `Method`, and a
+  path matcher in every alternative of its rule;
+- a request must stay `requested`, and a single-consumer entrypoint must be a
+  derived internal entrypoint.
 
 ```sh
 mise exec -- bats tests/outer-gate

@@ -11,7 +11,30 @@ setup() {
     FIXTURE="${BATS_TEST_TMPDIR}/repo"
     mkdir -p "${FIXTURE}/services/traefik/config"
     cp -R "${REPO_ROOT}/services/traefik/config/rules" "${FIXTURE}/services/traefik/config/rules"
-    printf -- '---\nexceptions: []\n' >"${FIXTURE}/services/traefik/outer-gate-exceptions.yaml"
+    REGISTRY_HEAD=$'---\nsingle_consumer_entrypoints:\n  - {entrypoint: internal, consumer: c, reason: r}\n'
+    write_exceptions ' []'
+    write_traefik_static ':8444'
+    write_traefik_ports '${HOST_HTTP_PORT:-80}:80' '${HOST_HTTPS_PORT:-443}:443'
+}
+
+# write_traefik_static INTERNAL_ADDRESS [ALLOWLIST_MIDDLEWARE]: http/https, a
+# single-consumer "internal" entrypoint (allowlisted unless the middleware is
+# "none") and a shared, allowlisted "shared" entrypoint on :8446.
+write_traefik_static() {
+    local middleware="${2:-monitoring-ipallowlist@file}" middlewares="      {}"
+    [ "${middleware}" = none ] || middlewares="      middlewares:"$'\n'"        - ${middleware}"
+    printf -- '---\nentryPoints:\n  http:\n    address: ":80"\n  https:\n    address: ":443"\n  shared:\n    address: ":8446"\n    http:\n      middlewares:\n        - monitoring-ipallowlist@file\n  internal:\n    address: "%s"\n    http:\n%s\n' \
+        "$1" "${middlewares}" >"${FIXTURE}/services/traefik/config/traefik.yml"
+}
+
+write_traefik_ports() {
+    local port
+    {
+        printf -- '---\nservices:\n  traefik:\n    image: example.invalid/traefik\n    ports:\n'
+        for port in "$@"; do
+            printf "      - '%s'\n" "${port}"
+        done
+    } >"${FIXTURE}/services/traefik/compose.yaml"
 }
 
 # write_app NAME LABEL... writes a one-service compose file with these labels.
@@ -28,7 +51,15 @@ write_app() {
 }
 
 write_exceptions() {
-    printf -- '---\nexceptions:\n%s\n' "$1" >"${FIXTURE}/services/traefik/outer-gate-exceptions.yaml"
+    printf -- '%sexceptions:%s\n' "${REGISTRY_HEAD}" "$1" >"${FIXTURE}/services/traefik/outer-gate-exceptions.yaml"
+}
+
+# write_secrets APP LINE...: a SOPS-style dotenv file (metadata plus lines).
+write_secrets() {
+    local app="$1"
+    shift
+    mkdir -p "${FIXTURE}/services/${app}"
+    printf '%s\n' "$@" 'sops_version=3.13.3' >"${FIXTURE}/services/${app}/secret.sops.env"
 }
 
 check_fixture() {
@@ -66,8 +97,11 @@ check_fixture() {
         'traefik.http.routers.redirect-rtr.rule=Host(`redirect.example`)' \
         'traefik.http.routers.redirect-rtr.service=noop@internal' \
         'traefik.http.routers.monitor-rtr.rule=Host(`gated.example`)' \
-        'traefik.http.routers.monitor-rtr.entrypoints=monitoring' \
-        'traefik.http.routers.monitor-rtr.middlewares=chain-no-auth@file'
+        'traefik.http.routers.monitor-rtr.entrypoints=internal' \
+        'traefik.http.routers.monitor-rtr.middlewares=chain-no-auth@file' \
+        'traefik.http.routers.quoted-rtr.rule=Host("gated.example") && Header("X-Proxy-Token", "${GATED_TOKEN}")' \
+        'traefik.http.routers.quoted-rtr.middlewares=chain-no-auth@file'
+    write_secrets gated 'GATED_TOKEN=ENC[AES256_GCM,data:c2VjcmV0,iv:aXY=,tag:dGFn,type:str]'
     check_fixture
     echo "${output}"
     [ "${status}" -eq 0 ]
@@ -80,12 +114,43 @@ check_fixture() {
         'traefik.http.routers.literal-rtr.rule=Host(`leaky.example`) && Header(`X-Proxy-Token`, `hardcoded`)' \
         'traefik.http.routers.literal-rtr.middlewares=chain-no-auth@file' \
         'traefik.http.routers.wide-rtr.rule=Host(`leaky.example`) && Header(`X-Proxy-Token`, `${LEAKY_TOKEN}`) && (Path(`/a`)) || (Path(`/b`))' \
-        'traefik.http.routers.wide-rtr.middlewares=chain-no-auth@file'
+        'traefik.http.routers.wide-rtr.middlewares=chain-no-auth@file' \
+        'traefik.http.routers.dquote-rtr.rule=Host(`leaky.example`) && Header(`X-Proxy-Token`, `${LEAKY_TOKEN}`) && (Path("/a(")) || Path("/b)")' \
+        'traefik.http.routers.dquote-rtr.middlewares=chain-no-auth@file' \
+        'traefik.http.routers.plain-rtr.rule=Host(`leaky.example`) && Header(`X-Proxy-Token`, `${PLAIN_TOKEN}`)' \
+        'traefik.http.routers.plain-rtr.middlewares=chain-no-auth@file' \
+        'traefik.http.routers.unset-rtr.rule=Host(`leaky.example`) && Header(`X-Proxy-Token`, `${UNSET_TOKEN}`)' \
+        'traefik.http.routers.unset-rtr.middlewares=chain-no-auth@file'
+    write_secrets leaky 'LEAKY_TOKEN=ENC[AES256_GCM,data:c2VjcmV0,iv:aXY=,tag:dGFn,type:str]' 'PLAIN_TOKEN=plaintext'
     check_fixture
     [ "${status}" -eq 1 ]
-    [[ "${output}" == *"#leaky-rtr: no outer gate"* ]]
-    [[ "${output}" == *"#literal-rtr: no outer gate"* ]]
-    [[ "${output}" == *"#wide-rtr: no outer gate"* ]]
+    local router
+    for router in leaky-rtr literal-rtr wide-rtr dquote-rtr plain-rtr unset-rtr; do
+        [[ "${output}" == *"#${router}: no outer gate"* ]]
+    done
+}
+
+@test "outer gate: an override that replaces labels and drops Forward Auth is ungated" {
+    write_app svc \
+        'traefik.http.routers.svc-rtr.rule=Host(`svc.example`)' \
+        'traefik.http.routers.svc-rtr.middlewares=chain-auth@file'
+    cat >"${FIXTURE}/services/svc/compose.srv.yaml" <<'EOF'
+---
+services:
+  svc:
+    labels: !override
+      - 'traefik.http.routers.svc-rtr.rule=Host(`svc-srv.example`)'
+EOF
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/svc/compose.srv.yaml#svc-rtr: no outer gate"* ]]
+    [[ "${output}" != *"services/svc/compose.yaml#svc-rtr"* ]]
+
+    printf -- '---\nservices:\n  svc:\n    labels:\n      - "traefik.http.routers.svc-rtr.rule=Host(`svc-srv.example`)"\n' \
+        >"${FIXTURE}/services/svc/compose.srv.yaml"
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 0 ]
 }
 
 @test "outer gate: an approval needs the owner, dates, and an unexpired review" {
@@ -93,7 +158,8 @@ check_fixture() {
         'traefik.http.routers.a-rtr.rule=Host(`a.example`)' \
         'traefik.http.routers.b-rtr.rule=Host(`b.example`)' \
         'traefik.http.routers.c-rtr.rule=Host(`c.example`)'
-    write_exceptions '  - {file: services/open/compose.yaml, router: a-rtr, status: approved, reason: r, compensating_controls: [c], recorded: 2027-01-01, approved_by: DevSecNinja, approved_on: 2027-01-01, review_by: 2027-06-30}
+    write_exceptions '
+  - {file: services/open/compose.yaml, router: a-rtr, status: approved, reason: r, compensating_controls: [c], recorded: 2027-01-01, approved_by: DevSecNinja, approved_on: 2027-01-01, review_by: 2027-06-30}
   - {file: services/open/compose.yaml, router: b-rtr, status: approved, reason: r, compensating_controls: [c], recorded: 2027-01-01, approved_by: someone-else, approved_on: 2027-01-01, review_by: 2027-06-30}
   - {file: services/open/compose.yaml, router: c-rtr, status: approved, reason: r, compensating_controls: [c], recorded: 2026-06-01, approved_by: DevSecNinja, approved_on: 2026-06-01, review_by: 2027-01-14}'
     check_fixture
@@ -103,16 +169,80 @@ check_fixture() {
     [[ "${output}" == *"#c-rtr: approval expired on 2027-01-14"* ]]
 }
 
-@test "outer gate: new routes cannot be pending, and stale exceptions fail" {
-    write_app open \
-        'traefik.http.routers.old-rtr.rule=Host(`old.example`)' \
-        'traefik.http.routers.new-rtr.rule=Host(`new.example`)'
-    write_exceptions '  - {file: services/open/compose.yaml, router: old-rtr, status: pending-owner-review, reason: r, compensating_controls: [c], recorded: 2026-12-13}
-  - {file: services/open/compose.yaml, router: new-rtr, status: pending-owner-review, reason: r, compensating_controls: [c], recorded: 2026-12-14}
+@test "outer gate: only baseline routes can be pending, and stale exceptions fail" {
+    write_app gatus 'traefik.http.routers.gatus-rtr.rule=Host(`status.example`)'
+    write_app open 'traefik.http.routers.new-rtr.rule=Host(`new.example`)'
+    write_exceptions '
+  - {file: services/gatus/compose.yaml, router: gatus-rtr, status: pending-owner-review, reason: r, compensating_controls: [c], recorded: 2026-12-13}
+  - {file: services/open/compose.yaml, router: new-rtr, status: pending-owner-review, reason: r, compensating_controls: [c], recorded: 2026-12-13}
   - {file: services/open/compose.yaml, router: gone-rtr, status: pending-owner-review, reason: r, compensating_controls: [c], recorded: 2026-12-13}'
     check_fixture
     [ "${status}" -eq 1 ]
-    [[ "${output}" != *"#old-rtr"* ]]
+    [[ "${output}" != *"#gatus-rtr"* ]]
     [[ "${output}" == *"#new-rtr: new routes without an outer gate need owner approval"* ]]
     [[ "${output}" == *"#gone-rtr: stale exception"* ]]
+}
+
+@test "outer gate: an entrypoint is internal only with a file IP allowlist and an unpublished port" {
+    write_app svc \
+        'traefik.http.routers.svc-rtr.rule=Host(`svc.example`)' \
+        'traefik.http.routers.svc-rtr.entrypoints=internal' \
+        'traefik.http.routers.svc-rtr.middlewares=chain-no-auth@file'
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+
+    write_traefik_ports '${HOST_HTTPS_PORT:-443}:443' '8444:8444/tcp'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"#svc-rtr: no outer gate"* ]]
+
+    write_traefik_ports '443:443'
+    write_traefik_static ':8444' none
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"#svc-rtr: no outer gate"* ]]
+
+    write_traefik_static ':8444' middlewares-rate-limit@file
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"#svc-rtr: no outer gate"* ]]
+}
+
+@test "outer gate: routers on a shared internal entrypoint scope consumer, method and path in every alternative" {
+    write_app api \
+        'traefik.http.routers.ok-rtr.rule=Host(`a.example`) && ClientIP(`10.0.0.2/32`) && Method(`GET`) && Path(`/api/x`)' \
+        'traefik.http.routers.ok-rtr.entrypoints=shared' \
+        'traefik.http.routers.alt-rtr.rule=Host(`a.example`) && ClientIP(`10.0.0.2/32`) && ((Method(`GET`) && PathPrefix(`/a/`)) || (Method(`POST`) && Path(`/b`)))' \
+        'traefik.http.routers.alt-rtr.entrypoints=shared' \
+        'traefik.http.routers.single-rtr.rule=Host(`a.example`)' \
+        'traefik.http.routers.single-rtr.entrypoints=internal'
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+
+    write_app api \
+        'traefik.http.routers.noip-rtr.rule=Host(`a.example`) && Method(`GET`) && Path(`/api/x`)' \
+        'traefik.http.routers.noip-rtr.entrypoints=shared' \
+        'traefik.http.routers.halfip-rtr.rule=Host(`a.example`) && (ClientIP(`10.0.0.2/32`) && Method(`GET`) && Path(`/a`) || Method(`GET`) && Path(`/b`))' \
+        'traefik.http.routers.halfip-rtr.entrypoints=shared' \
+        'traefik.http.routers.anymethod-rtr.rule=Host(`a.example`) && ClientIP(`10.0.0.2/32`) && (Method(`GET`) && Path(`/a`) || PathPrefix(`/b`))' \
+        'traefik.http.routers.anymethod-rtr.entrypoints=shared' \
+        'traefik.http.routers.notpath-rtr.rule=Host(`a.example`) && ClientIP(`10.0.0.2/32`) && Method(`GET`) && !Path(`/a`)' \
+        'traefik.http.routers.notpath-rtr.entrypoints=shared'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    local router
+    for router in noip-rtr halfip-rtr anymethod-rtr notpath-rtr; do
+        [[ "${output}" == *"#${router}: routers on internal entrypoint shared must match ClientIP, Method and Path"* ]]
+    done
+}
+
+@test "outer gate: requests stay requested and single-consumer entrypoints must be internal" {
+    REGISTRY_HEAD=$'---\nsingle_consumer_entrypoints:\n  - {entrypoint: https, consumer: c, reason: r}\nrequests:\n  - {id: r1, service: s, status: approved, summary: s, options: [o], recorded: 2026-12-13}\n'
+    write_exceptions ' []'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"entrypoint https: not an internal entrypoint"* ]]
+    [[ "${output}" == *"request r1: status must be requested"* ]]
 }

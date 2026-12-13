@@ -1241,9 +1241,18 @@ browser consent step, falls through to `trek-rtr`. Any future container on
 
 The official TREK mobile app loads the web UI in a WebView and cannot add a
 header secret, and a separate mobile hostname would break TREK's SSO. Forward
-Auth therefore blocks it (fail closed). A
-[pending exception request](services/trek.md#mobile-app-access) with options
-awaits the owner's decision; nothing is approved.
+Auth therefore blocks it (fail closed). Its
+[exception request](services/trek.md#mobile-app-access) is `trek-mobile-app`
+under `requests` in the [registry](#outer-gate-policy) and awaits the owner's
+decision; nothing is approved.
+
+Desktop MCP clients that use TREK's OAuth flow from a workstation are also
+refused: their MCP, OAuth, and discovery requests come from outside OpenClaw's
+range, reach `trek-rtr`, and a bearer-token client cannot complete Forward Auth.
+Only the browser consent step works. Merging this change without an approved
+option disconnects desktop MCP clients from TREK until the owner chooses one.
+The options are in request `trek-desktop-mcp-clients`
+([Desktop MCP Clients](services/trek.md#desktop-mcp-clients)).
 
 `trek-monitor` restricts `monitoring` requests to the TREK Host and
 exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
@@ -1351,25 +1360,58 @@ subnets are compensating controls, not outer gates.
 
 `scripts/check-outer-gates.mjs` (Node and yq; development and CI only, not the
 TrueNAS host) reads every router label in `services/*/compose*.yaml`. A
-`compose.<server>.yaml` override is checked on top of its base, only for the
-routers it declares. It recognises three outer gates:
+`compose.<server>.yaml` override is evaluated on top of its base with Compose
+merge semantics, only for the routers it declares: `labels: !override` replaces
+the base labels and `labels: !reset` clears them, so an override that drops
+Forward Auth is caught. It recognises three outer gates:
 
 - **Forward Auth:** a router middleware, followed through `@file` chains and
     label-defined chains, has `forwardAuth`; for example `chain-auth@file` or a
     `chain-auth-*@file` variant.
-- **Header secret:** the rule has the exact shape
-    ``Host(`...`) && Header(`Name`, `${SECRET_VAR}`)``, optionally followed by
-    ` && (...)` as one parenthesised group, so no top-level alternative can
-    bypass the header. The value is a variable from the service's SOPS
-    `secret.sops.env`, never a literal.
+- **Header secret:** the checker parses the rule, including backtick and
+    double-quoted string literals with escapes, and requires a
+    ``Header(`Name`, `${VAR}`)`` matcher in every alternative. Neither a
+    top-level `||` nor a parenthesis inside a quoted string can bypass it.
+    `VAR` must have an encrypted value (`ENC[AES256_GCM,...]`) in the service's
+    `secret.sops.env`, plus `secret.<server>.sops.env` for a
+    `compose.<server>.yaml` override. The checker reads the file without
+    decrypting it. A missing, plaintext, or literal value is not a gate.
 - **Client certificate (mTLS):** `tls.options=<name>@file`, where that TLS
     option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
     non-empty `caFiles`.
 
-A router needs no gate when all its entrypoints are internal (`monitoring`,
-`metrics`), its service is `noop@internal` (redirect only), or it uses a
-deny-all IP allowlist (TEST-NET-1 `192.0.2.0/24` only). Every other router
-without a gate must be listed in `services/traefik/outer-gate-exceptions.yaml`:
+A router needs no gate when all its entrypoints are internal, its service is
+`noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
+`192.0.2.0/24` only). The checker derives internal entrypoints instead of
+hard-coding them. An entrypoint is internal only when both hold:
+
+- its `http.middlewares` in `services/traefik/config/traefik.yml` include a
+    file-provider `ipAllowList`;
+- its port is not published in the `ports:` of any
+    `services/traefik/compose*.yaml`.
+
+Today that yields `monitoring` (`:8444`) and `metrics` (`:8082`). A router
+without `entrypoints` stays client-facing. If the static configuration is
+missing, nothing is internal (fail closed).
+
+Internal entrypoints count as shared and are strict by default, including new
+ones. A router on a shared internal entrypoint must match `ClientIP(...)`,
+`Method(...)`, and `Path`, `PathPrefix` or `PathRegexp` in every alternative of
+its rule. The checker parses the rule, and a negated matcher does not count.
+One example is the internal API gateway
+entrypoint planned in PR #1278, with an `api-<consumer>` network per consumer
+and routers named `<provider>-api-<consumer>`. Only entrypoints listed under
+`single_consumer_entrypoints` in the registry skip this scoping. Each entry
+names a consumer and a reason and must be a derived internal entrypoint.
+Adding an entrypoint to the list is a reviewed change:
+
+| Entrypoint   | Consumer | Reason                                                                   |
+| ------------ | -------- | ------------------------------------------------------------------------ |
+| `monitoring` | Gatus    | The allowlist admits only the Gatus network; routers serve health checks |
+| `metrics`    | Alloy    | The allowlist admits only the Alloy network; it serves Traefik metrics   |
+
+Every other router without a gate must be listed under `exceptions` in
+`services/traefik/outer-gate-exceptions.yaml`:
 
 | Field                                     | Content                                                                  |
 | ----------------------------------------- | ------------------------------------------------------------------------ |
@@ -1387,11 +1429,16 @@ without a gate must be listed in `services/traefik/outer-gate-exceptions.yaml`:
     same PR, before merge.
 - **Review expiry:** once `review_by` has passed, the check fails in CI and
     pre-commit until the owner reviews the entry again. This is intentional.
-- **Pending entries:** `pending-owner-review` is only valid for routes recorded
-    on or before 2026-12-13, when the policy started. The checker rejects later
-    pending entries.
+- **Pending entries:** `pending-owner-review` is only valid for the 14 router
+    identities (file and router) in the checker's fixed `PENDING_BASELINE`: the
+    routes without an outer gate when the policy started on 2026-12-13,
+    including `trek-mcp-rtr`. Any other identity needs the owner's approval,
+    whatever its `recorded` date. The baseline only ever shrinks.
 - **Other failures:** duplicate entries, missing fields, and stale entries whose
-    router is now gated or removed. Remove a stale entry in the same PR.
+    router is now gated or removed; a request whose status is not `requested`;
+    a single-consumer entrypoint that is not a derived internal entrypoint; and
+    an unscoped router on a shared internal entrypoint. Remove a stale entry in
+    the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
     `mise exec -- node scripts/check-outer-gates.mjs` when compose files,
     Traefik rules, the registry, or the checker change. CI runs the BATS suite
@@ -1416,9 +1463,19 @@ Routes awaiting owner review. None is approved yet:
 | `unifi-rtr`                | Unifi                                      | Relies on the application's own login                           |
 
 When PR #1191 or #1183 merges with its header-secret gate, the matching entry
-becomes stale and is removed in that PR. The TREK mobile app is a separate
-[pending exception request](services/trek.md#mobile-app-access), not a registry
-entry: Forward Auth blocks it until the owner decides.
+becomes stale and is removed in that PR.
+
+The registry's `requests` list holds exception requests for clients that are
+blocked today. Their status is always `requested`, and the checker rejects any
+other value. Once the owner picks an option, the request is removed and any
+resulting route is recorded under `exceptions`, unless it has an outer gate.
+Current requests, none approved:
+
+- `trek-mobile-app`: the official TREK mobile app cannot pass Forward Auth or
+    send a header secret ([Mobile App Access](services/trek.md#mobile-app-access)).
+- `trek-desktop-mcp-clients`: desktop MCP clients using TREK's OAuth flow from a
+    workstation are refused by Forward Auth
+    ([Desktop MCP Clients](services/trek.md#desktop-mcp-clients)).
 
 ### Forward Auth Login Providers
 

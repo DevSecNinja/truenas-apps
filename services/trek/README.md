@@ -11,13 +11,13 @@ not merge blockers.
 
 ## Status History
 
-| Date       | Record                                                                                                                                                                                                                                                                                                                                                             |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 2026-11-22 | Pocket ID PR #949 merged at `eafb883`; the operator reported Pocket ID in production with first-admin passkey setup and a post-setup backup (not independently verified). @DevSecNinja accepted the [TREK backup risk](#temporary-backup-risk-exception-2026-11-22).                                                                                               |
-| 2026-12-05 | The operator reported Pocket ID live alongside Entra through traefik-forward-auth. The user decided to keep `5.1.4` in this PR and upgrade later; superseded on 2026-12-12.                                                                                                                                                                                        |
-| 2026-12-12 | @DevSecNinja: "Image is cleared." (image gate, recorded before the version change). The owner created the dedicated TREK Pocket ID client and stored its credentials through SOPS (`d929d554`).                                                                                                                                                                    |
-| 2026-12-12 | The user chose `5.3.0` over `5.2.2` after a scan ([adopted release](#adopted-release-530-2026-12-12)), asked to activate TREK in this PR and make it mergeable, and stated "No need to test sign in." Live sign-in checks are optional post-deploy checks.                                                                                                         |
-| 2026-12-13 | @DevSecNinja reported that the official iOS app connected without a header secret or client certificate and asked for an outer gate, with exceptions only by personal approval. `trek-rtr` moved behind Forward Auth; the mobile app is blocked pending the [owner's decision](#mobile-app-access); `trek-mcp-rtr` was added for [OpenClaw](#openclaw-mcp-router). |
+| Date       | Record                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-22 | Pocket ID PR #949 merged at `eafb883`; the operator reported Pocket ID in production with first-admin passkey setup and a post-setup backup (not independently verified). @DevSecNinja accepted the [TREK backup risk](#temporary-backup-risk-exception-2026-11-22).                                                                                                                                                                                          |
+| 2026-12-05 | The operator reported Pocket ID live alongside Entra through traefik-forward-auth. The user decided to keep `5.1.4` in this PR and upgrade later; superseded on 2026-12-12.                                                                                                                                                                                                                                                                                   |
+| 2026-12-12 | @DevSecNinja: "Image is cleared." (image gate, recorded before the version change). The owner created the dedicated TREK Pocket ID client and stored its credentials through SOPS (`d929d554`).                                                                                                                                                                                                                                                               |
+| 2026-12-12 | The user chose `5.3.0` over `5.2.2` after a scan ([adopted release](#adopted-release-530-2026-12-12)), asked to activate TREK in this PR and make it mergeable, and stated "No need to test sign in." Live sign-in checks are optional post-deploy checks.                                                                                                                                                                                                    |
+| 2026-12-13 | @DevSecNinja reported that the official iOS app connected without a header secret or client certificate and asked for an outer gate, with exceptions only by personal approval. `trek-rtr` moved behind Forward Auth; the mobile app is blocked pending the [owner's decision](#mobile-app-access); `trek-mcp-rtr` was added for [OpenClaw](#openclaw-mcp-router). Desktop MCP clients are refused until the owner chooses an [option](#desktop-mcp-clients). |
 
 ## Why
 
@@ -89,7 +89,9 @@ route against the empty database during [post-merge deployment](#post-merge-depl
 ### Mobile App Access
 
 **Pending exception request, not approved.** As of 2026-12-13, Forward Auth
-blocks the official mobile app (fail closed) until @DevSecNinja decides.
+blocks the official mobile app (fail closed) until @DevSecNinja decides. The
+request is `trek-mobile-app` under `requests` in
+`services/traefik/outer-gate-exceptions.yaml`.
 
 Findings from upstream first-party sources at tag `v5.3.0` (commit
 `b97d3b49042e5c031209817565166ecee6ff2e6d`; upstream moved from
@@ -127,8 +129,9 @@ Options for the owner:
 | B. In-app proxy sign-in            | Try the app's "Sign in to …" mode against Forward Auth                                                                                | Untested; likely fails for the reasons above                                                                                                                           |
 | C. Exception without an outer gate | Remove the outer gate for the app                                                                                                     | Means reopening the whole TREK host, because a separate hostname breaks SSO. Not recommended                                                                           |
 
-Only the owner can approve an exception; it would be recorded in
-`services/traefik/outer-gate-exceptions.yaml` per the
+Only the owner can approve an exception. Once the owner picks an option, the
+request is removed and any resulting route without an outer gate is recorded
+under `exceptions` per the
 [outer-gate policy](../ARCHITECTURE.md#outer-gate-policy). Until then the app
 stays blocked and browsers remain the supported client.
 
@@ -155,10 +158,39 @@ integration in open PR #1276, which pins `trek.${DOMAINNAME}` to Traefik's
 - `ClientIP` matches the TCP source address, not `X-Forwarded-For`.
 - Any future container on `openclaw-frontend` would share that source range.
 - The route has no outer gate and is recorded as `pending-owner-review` in
-    `services/traefik/outer-gate-exceptions.yaml`. Compensating controls: the
+    `services/traefik/outer-gate-exceptions.yaml`. It is one of the 14 routes
+    in the checker's 2026-12-13 `PENDING_BASELINE`, so it may stay pending;
+    a new TREK route without an outer gate would need the owner's approval.
+    Compensating controls: the
     source range, exact paths and methods, TREK OAuth bearer tokens with user
     consent and read-only scopes, rate limiting, and TREK security headers. It
     is not approved.
+
+### Desktop MCP Clients
+
+**Pending exception request, not approved.** The request is
+`trek-desktop-mcp-clients` under `requests` in
+`services/traefik/outer-gate-exceptions.yaml`.
+
+Desktop MCP clients, such as an MCP client in a desktop app on the owner's
+workstation, use TREK's OAuth flow from a workstation. With this change, their
+`/mcp`, `/oauth/token`, `/oauth/register`, and `/.well-known/oauth-*` requests
+come from outside OpenClaw's range, reach `trek-rtr`, and are refused: a
+bearer-token client cannot complete Forward Auth. Only the browser consent step
+works. Merging this change without an approved option disconnects desktop MCP
+clients from TREK until the owner chooses one.
+
+Options for the owner:
+
+| Option                                | Notes                                                                                                                                                                                                                                                                                     |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Source address allowlist           | One workstation address reservation or a dedicated network, on the machine paths only. An address is a compensating control, not an outer gate, so this needs an approved exception                                                                                                       |
+| B. Header secret on the machine paths | Works only if the client sends a configured header on every MCP, OAuth, and discovery request. Support is unknown and not verified. Would be a recognised outer gate if every alternative of the rule requires the header and its value is an encrypted entry in TREK's `secret.sops.env` |
+| C. Client certificate (mTLS)          | Works only if the client supports one. Support is unknown. A separate hostname may conflict with TREK's OAuth issuer and resource, which are bound to the TREK host (`APP_URL`)                                                                                                           |
+| D. No desktop access                  | Only the source-restricted OpenClaw path stays open                                                                                                                                                                                                                                       |
+
+Nothing is approved. Only the owner chooses; the same registry rules as for the
+[mobile app](#mobile-app-access) apply.
 
 ## Architecture
 
@@ -420,6 +452,11 @@ TREK is already deployed on `svlnas`. After the outer-gate change merges, run
 this on `svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`
 sourced. The PR #954 steps above are unchanged.
 
+Merging this change without an approved option disconnects desktop MCP clients
+from TREK until the owner chooses one; see
+[Desktop MCP Clients](#desktop-mcp-clients). The mobile app is also blocked
+until the owner decides on [Mobile App Access](#mobile-app-access).
+
 1. Deploy all apps:
 
     ```sh
@@ -434,6 +471,7 @@ sourced. The PR #954 steps above are unchanged.
         chooser first, then TREK's Pocket ID sign-in.
     - The iOS app is refused; it reports that a sign-in page protects the
         server. See [Mobile App Access](#mobile-app-access).
+    - Desktop MCP clients are refused unless the owner has approved an option.
     - An anonymous `POST /api/auth/register` still returns `403`.
 
 No new secret is needed: TREK has no header secret.
