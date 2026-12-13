@@ -202,6 +202,12 @@ EOF
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"#svc-rtr: no outer gate"* ]]
 
+    write_traefik_ports '443:443' '8444:${MONITOR_PORT:-8444}'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"a published port target is not a literal port"* ]]
+    [[ "${output}" == *"#svc-rtr: no outer gate"* ]]
+
     write_traefik_ports '443:443'
     write_traefik_static ':8444' none
     check_fixture
@@ -256,6 +262,11 @@ EOF
     write_app mixed 'Traefik.HTTP.Routers.Open-rtr.Rule=Host(`mixed.example`)'
     write_app plain 'traefik.enable=true' 'traefik.http.services.plain.loadbalancer.server.port=80'
     write_app tcponly 'traefik.enable=true' 'traefik.tcp.routers.tcponly.rule=HostSNI(`*`)'
+    write_app mixedproto 'traefik.enable=true' 'traefik.tcp.routers.mixedproto.rule=HostSNI(`*`)' \
+        'traefik.http.services.mixedproto.loadbalancer.server.port=80'
+    printf -- '[http.routers.toml-rtr]\n  rule = "Host(`toml.example`)"\n' >"${FIXTURE}/services/traefik/config/rules/open.TOML"
+    printf -- '---\nhttp:\n  middlewares:\n    middlewares-rate-limit:\n      forwardAuth:\n        address: http://auth.invalid\n' \
+        >"${FIXTURE}/services/traefik/config/rules/zz-dup.YAML"
     cat >"${FIXTURE}/services/traefik/config/rules/extra.yml" <<'EOF'
 ---
 http:
@@ -280,6 +291,9 @@ EOF
     [[ "${output}" == *"services/traefik/config/rules/extra.yml#file-rtr: no outer gate"* ]]
     [[ "${output}" == *"services/traefik/config/rules/apps/open.yml#nested-rtr: no outer gate"* ]]
     [[ "${output}" != *"tcponly"* ]]
+    [[ "${output}" == *"services/mixedproto/compose.yaml: service mixedproto enables Traefik without an HTTP router"* ]]
+    [[ "${output}" == *"rules/open.TOML: TOML rules are not inspected"* ]]
+    [[ "${output}" == *"rules/zz-dup.YAML: duplicate middleware middlewares-rate-limit"* ]]
     [[ "${output}" != *"file-gated-rtr"* ]]
 }
 
@@ -326,4 +340,32 @@ EOF
     [[ "${output}" != *"services/mw/compose.yaml#mw-rtr"* ]]
     [[ "${output}" == *"services/mwyml/compose.srv.yaml#mwyml-rtr: no outer gate"* ]]
     [[ "${output}" != *"services/mwyml/compose.yml#mwyml-rtr"* ]]
+}
+
+@test "outer gate: a client certificate gates a router only when every router for its host shares the options" {
+    cat >"${FIXTURE}/services/traefik/config/rules/mtls.yml" <<'EOF'
+---
+tls:
+  options:
+    mtls:
+      clientAuth:
+        clientAuthType: RequireAndVerifyClientCert
+        caFiles: [/certs/ca.pem]
+EOF
+    write_app cert \
+        'traefik.http.routers.cert-rtr.rule=Host(`cert.example`)' \
+        'traefik.http.routers.cert-rtr.tls.options=mtls@file' \
+        'traefik.http.routers.cert-rtr.middlewares=chain-no-auth@file'
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+
+    # A second router for the same host with the default options makes Traefik
+    # fall back to the default options, which do not ask for a certificate.
+    write_app other \
+        'traefik.http.routers.other-rtr.rule=Host(`cert.example`) && PathPrefix(`/x`)' \
+        'traefik.http.routers.other-rtr.middlewares=chain-auth@file'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/cert/compose.yaml#cert-rtr: no outer gate"* ]]
 }

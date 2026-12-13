@@ -112,21 +112,41 @@ function labelMiddlewaresOf(labels) {
 function hasDefaultRouter(labels) {
     const keys = [...labels.keys()];
     const enabled = keys.some((key) => /^traefik\.enable$/i.test(key) && /^true$/i.test(labels.get(key).trim()));
-    return enabled && !keys.some((key) => /^traefik\.(http\.routers|tcp|udp)\./i.test(key));
+    if (!enabled || keys.some((key) => /^traefik\.http\.routers\./i.test(key))) return false;
+    // Traefik still adds it next to TCP/UDP routers when HTTP services or middlewares exist.
+    const http = keys.some((key) => /^traefik\.http\.(services|middlewares)\./i.test(key));
+    return http || !keys.some((key) => /^traefik\.(tcp|udp)\./i.test(key));
 }
 
 function loadFileProvider(root) {
     const middlewares = {};
     const tlsOptions = {};
     const routers = [];
+    const failures = [];
     const directory = join(root, RULES_DIR);
-    if (!existsSync(directory)) return { middlewares, tlsOptions, routers };
-    // Traefik reads the mounted rules directory recursively.
+    if (!existsSync(directory)) return { middlewares, tlsOptions, routers, failures };
+    // Traefik reads the mounted rules directory recursively, including TOML.
     const files = readdirSync(directory, { recursive: true }).map((name) => String(name).split("\\").join("/"));
-    for (const name of files.filter((file) => /\.ya?ml$/.test(file)).sort()) {
+    for (const name of files.filter((file) => /\.toml$/i.test(file))) {
+        failures.push(`${RULES_DIR}/${name}: TOML rules are not inspected; write file-provider rules in YAML`);
+    }
+    // Traefik keeps the first definition of a duplicated name, so a later one
+    // must not be able to approve a gate.
+    const addUnique = (target, entries, kind, name) => {
+        for (const [key, value] of Object.entries(entries ?? {})) {
+            if (Object.hasOwn(target, key)) failures.push(`${RULES_DIR}/${name}: duplicate ${kind} ${key}`);
+            else target[key] = value;
+        }
+    };
+    const routerNames = new Set();
+    for (const name of files.filter((file) => /\.ya?ml$/i.test(file)).sort()) {
         const document = readYaml(join(directory, name));
-        Object.assign(middlewares, document.http?.middlewares ?? {});
-        Object.assign(tlsOptions, document.tls?.options ?? {});
+        addUnique(middlewares, document.http?.middlewares, "middleware", name);
+        addUnique(tlsOptions, document.tls?.options, "TLS option", name);
+        for (const router of Object.keys(document.http?.routers ?? {})) {
+            if (routerNames.has(router)) failures.push(`${RULES_DIR}/${name}: duplicate router ${router}`);
+            routerNames.add(router);
+        }
         for (const [router, definition] of Object.entries(document.http?.routers ?? {})) {
             // Shape it like label properties; unqualified references stay in the file provider.
             const qualify = (reference) => (String(reference).includes("@") ? reference : `${reference}@file`);
@@ -143,7 +163,7 @@ function loadFileProvider(root) {
             });
         }
     }
-    return { middlewares, tlsOptions, routers };
+    return { middlewares, tlsOptions, routers, failures };
 }
 
 // The container port after the last ":" (Compose host parts may contain
@@ -163,16 +183,19 @@ function expandPorts(spec) {
 }
 
 // Container ports any Traefik Compose file (base or server override) publishes.
+// A target that is not a literal port or range (for example an interpolated
+// value) makes `unknown` true, and then no entrypoint counts as internal.
 function publishedTraefikPorts(root) {
     const ports = new Set();
+    ports.unknown = false;
     const directory = join(root, TRAEFIK_DIR);
     if (!existsSync(directory)) return ports;
     for (const name of readdirSync(directory).filter((file) => /^compose(\.[a-z0-9-]+)?\.ya?ml$/.test(file))) {
         for (const service of Object.values(readYaml(join(directory, name)).services ?? {})) {
             for (const port of service?.ports ?? []) {
-                for (const target of expandPorts(typeof port === "object" ? String(port.target) : containerPort(port))) {
-                    ports.add(target);
-                }
+                const target = typeof port === "object" ? String(port?.target) : containerPort(port);
+                if (!/^\d+(-\d+)?$/.test(target)) ports.unknown = true;
+                for (const value of expandPorts(target)) ports.add(value);
             }
         }
     }
@@ -187,6 +210,10 @@ function internalEntrypoints(root, file) {
     const path = join(root, STATIC_CONFIG);
     if (!existsSync(path)) return internal;
     const published = publishedTraefikPorts(root);
+    if (published.unknown) {
+        file.failures.push(`${TRAEFIK_DIR}: a published port target is not a literal port; no entrypoint is treated as internal`);
+        return internal;
+    }
     for (const [name, entrypoint] of Object.entries(readYaml(path).entryPoints ?? {})) {
         const allowlisted = (entrypoint?.http?.middlewares ?? []).some((reference) => {
             const [middleware, provider] = String(reference).split("@");
@@ -240,7 +267,19 @@ function hasClientCertificate(router, context) {
     const [name, provider] = reference.split("@");
     if (provider !== "file") return false;
     const clientAuth = context.file.tlsOptions[name]?.clientAuth;
-    return clientAuth?.clientAuthType === "RequireAndVerifyClientCert" && (clientAuth.caFiles ?? []).length > 0;
+    if (clientAuth?.clientAuthType !== "RequireAndVerifyClientCert" || (clientAuth.caFiles ?? []).length === 0) return false;
+    // Traefik falls back to the default TLS options when routers for the same
+    // host disagree, so every router for each of this router's hosts must use
+    // the same options, and every alternative must name a host.
+    const tree = parseRuleOrNull(router.rule);
+    if (!tree || !requiresMatcher(tree, named("Host"))) return false;
+    return hostsOf(tree).every((host) => (context.hostTlsOptions.get(host) ?? new Set()).size === 1);
+}
+
+function hostsOf(node) {
+    if (node.matcher) return node.matcher === "Host" ? node.args : [];
+    if (node.not) return [];
+    return (node.and ?? node.or).flatMap(hostsOf);
 }
 
 // Reads a backtick or double-quoted string literal starting at `at`; Traefik
@@ -431,7 +470,13 @@ function effectiveLabels(base, own) {
 
 function contextFor(file, internal, effective, path) {
     const allLabels = new Map([...effective.values()].flatMap((labels) => [...labels]));
-    return { file, internal, labelMiddlewares: labelMiddlewaresOf(allLabels), secrets: encryptedSecretsFor(path) };
+    return {
+        file,
+        internal,
+        labelMiddlewares: labelMiddlewaresOf(allLabels),
+        secrets: encryptedSecretsFor(path),
+        hostTlsOptions: file.hostTlsOptions,
+    };
 }
 
 // singleConsumer: internal entrypoints the registry exempts from per-router
@@ -480,7 +525,7 @@ function inspectRouters(root, file, internal, singleConsumer) {
             }
         }
     }
-    const fileContext = { file, internal, labelMiddlewares: new Map(), secrets: new Set() };
+    const fileContext = { file, internal, labelMiddlewares: new Map(), secrets: new Set(), hostTlsOptions: file.hostTlsOptions };
     for (const { file: rulesFile, router, definition } of file.routers) {
         check({ file: rulesFile, router }, definition, fileContext);
     }
@@ -550,16 +595,36 @@ function validateExceptions(registry, today, ungated) {
     return { failures, entries };
 }
 
-function main() {
-    const options = parseArgs(process.argv.slice(2));
+// Host -> set of TLS options any router (labels in any Compose file, or the
+// file provider) uses for it; a router without tls.options uses "default".
+function hostTlsOptions(root, file) {
+    const map = new Map();
+    const add = (router) => {
+        const tree = parseRuleOrNull(router.rule);
+        for (const host of tree ? hostsOf(tree) : []) {
+            if (!map.has(host)) map.set(host, new Set());
+            map.get(host).add(router["tls.options"] ?? "default");
+        }
+    };
+    for (const path of composeFiles(root)) {
+        for (const { labels } of serviceLabelsOf(path).values()) {
+            for (const router of routersOf(labels).values()) add(router);
+        }
+    }
+    for (const { definition } of file.routers) add(definition);
+    return map;
+}
+
+function main() {    const options = parseArgs(process.argv.slice(2));
     const registryPath = join(options.root, EXCEPTIONS_FILE);
     const registry = existsSync(registryPath) ? readYaml(registryPath) : {};
     const file = loadFileProvider(options.root);
+    file.hostTlsOptions = hostTlsOptions(options.root, file);
     const internal = internalEntrypoints(options.root, file);
     const singleConsumer = new Set((registry.single_consumer_entrypoints ?? []).map((entry) => entry.entrypoint));
     const { ungated, unscoped, failures: routerFailures } = inspectRouters(options.root, file, internal, singleConsumer);
     const { failures, entries } = validateExceptions(registry, options.today, ungated);
-    failures.push(...routerFailures);
+    failures.push(...routerFailures, ...file.failures);
     failures.push(...validateRegistry(registry, internal));
     for (const router of unscoped) {
         failures.push(

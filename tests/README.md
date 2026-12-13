@@ -173,7 +173,7 @@ the first real run.
 
 ### Outer-gate tests (`tests/outer-gate/`)
 
-`tests/outer-gate/outer-gate.bats` holds 13 offline tests for
+`tests/outer-gate/outer-gate.bats` holds 14 offline tests for
 `scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
 against the repository; the others write synthetic compose fixtures, Traefik
 rules, and SOPS secret files to a temporary directory and check that:
@@ -193,23 +193,27 @@ rules, and SOPS secret files to a temporary directory and check that:
 - an entrypoint is internal only with a file-provider IP allowlist and an
   unpublished port, so a published or non-allowlisted entrypoint stays
   client-facing, including a port published inside a range such as
-  `8440-8450:8440-8450/tcp`;
+  `8440-8450:8440-8450/tcp`, and a non-literal port target such as
+  `8444:${MONITOR_PORT:-8444}` fails;
 - a router on a shared internal entrypoint must match `ClientIP`, `Method`, and a
   path matcher in every alternative of its rule;
 - a request must stay `requested`, and a single-consumer entrypoint must be a
   derived internal entrypoint;
-- mixed-case labels are inspected, a service that enables Traefik without a
-  router fails (Traefik would create an ungated default router), a TCP-only
-  service passes, and ungated routers in `services/traefik/config/rules/`,
-  including a nested file such as `rules/apps/open.yml`, are reported while
-  gated ones pass;
+- mixed-case labels are inspected, a service that enables Traefik without an
+  HTTP router fails (Traefik would create an ungated default router) unless it
+  is TCP-only, a TCP service with HTTP service labels still fails, and ungated
+  routers in `services/traefik/config/rules/`, including a nested file such as
+  `rules/apps/open.yml`, are reported while gated ones pass; a `.TOML` rules
+  file and a middleware name duplicated in a `.YAML` rules file fail;
 - header secrets follow dccd's secret-file selection: an override cannot borrow
   a variable from `secret.sops.env` when `secret.<server>.sops.env` exists, and
   a base `compose.yaml` needs the variable encrypted in every
   `secret*.sops.env` in its directory;
 - a middleware-only override that swaps Forward Auth out of an inherited router
   is reported under the override file, not the base file, for both a
-  `compose.yaml` and a `compose.yml` base.
+  `compose.yaml` and a `compose.yml` base;
+- a client certificate gates a router whose host has no other router, but not
+  once a second router for the same host uses the default TLS options.
 
 ```sh
 mise exec -- bats tests/outer-gate

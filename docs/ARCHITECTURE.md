@@ -1363,12 +1363,18 @@ TrueNAS host) reads every Traefik router in two places:
 
 - **Compose labels** in `services/*/compose*.yaml`. Label prefixes match
     case-insensitively, as in Traefik. A service with `traefik.enable=true` and
-    no HTTP, TCP, or UDP router fails, because Traefik would create an ungated
-    default router; declare routers explicitly.
+    no HTTP router fails, because Traefik would create an ungated default
+    router, unless it is genuinely TCP or UDP only: it has a TCP or UDP router
+    and no `traefik.http.services` or `traefik.http.middlewares` labels.
+    Declare routers explicitly.
 - **File-provider routers** under `http.routers` in any `.yml` or `.yaml` file
-    under `services/traefik/config/rules/`, read recursively as Traefik does
+    (extension matched case-insensitively) under
+    `services/traefik/config/rules/`, read recursively as Traefik does
     (nested files such as `rules/apps/x.yml` count), identified as
-    `services/traefik/config/rules/<relative path>#<router>`.
+    `services/traefik/config/rules/<relative path>#<router>`. A `.toml` file
+    there fails; write file-provider rules in YAML. A middleware, TLS option,
+    or router name defined in more than one rules file fails, because Traefik
+    keeps the first definition.
 
 A `compose.<server>.yaml` (or `.yml`) override of a base `compose.yaml` or
 `compose.yml` is evaluated on top of its base with Compose
@@ -1395,7 +1401,11 @@ base file's responsibility. The checker recognises three outer gates:
     plaintext, or literal value is not a gate.
 - **Client certificate (mTLS):** `tls.options=<name>@file`, where that TLS
     option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
-    non-empty `caFiles`.
+    non-empty `caFiles`. It counts only when every alternative of the rule
+    names a `Host`, and every router for those hosts uses the same TLS
+    options. That covers routers from labels in any Compose file and from the
+    file provider. Otherwise Traefik falls back to the default TLS options,
+    which ask for no certificate.
 
 A router needs no gate when all its entrypoints are internal, its service is
 `noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
@@ -1410,7 +1420,9 @@ hard-coding them. An entrypoint is internal only when both hold:
 
 Today that yields `monitoring` (`:8444`) and `metrics` (`:8082`). A router
 without `entrypoints` stays client-facing. If the static configuration is
-missing, nothing is internal (fail closed).
+missing, nothing is internal (fail closed). A published port target that is not
+a literal port or range, such as `8444:${MONITOR_PORT:-8444}`, fails the check,
+and then no entrypoint is treated as internal.
 
 Internal entrypoints count as shared and are strict by default, including new
 ones. A router on a shared internal entrypoint must match `ClientIP(...)`,
@@ -1454,10 +1466,11 @@ Every other router without a gate must be listed under `exceptions` in
     whatever its `recorded` date. The baseline only ever shrinks.
 - **Other failures:** duplicate entries, missing fields, and stale entries whose
     router is now gated or removed; a request whose status is not `requested`;
-    a single-consumer entrypoint that is not a derived internal entrypoint; and
-    an unscoped router on a shared internal entrypoint; and a service that
-    enables Traefik without declaring a router. Remove a stale entry in
-    the same PR.
+    a single-consumer entrypoint that is not a derived internal entrypoint; an
+    unscoped router on a shared internal entrypoint; a service that would get
+    a default router; a `.toml` or duplicate definition in the rules
+    directory; and a non-literal published Traefik port. Remove a stale entry
+    in the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
     `mise exec -- node scripts/check-outer-gates.mjs` when any of these change:
     `services/**/compose*.yaml` or `compose*.yml`,
