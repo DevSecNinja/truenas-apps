@@ -522,6 +522,43 @@ run_job() {
     assert_output "('0s', [])"
 }
 
+@test "mirror_sync: a mirror whose ID was lost with the job state is paused after an upstream rename" {
+    mutate 's["gitea"]["fail_topics"] = ["alpha"]'
+    run_job
+    assert_failure
+    rm -f "${WORK}/state/state.json"
+    mutate 's["gitea"]["fail_topics"] = []; r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"'
+    run_job
+    assert_failure
+    assert_output --partial "alpha: mirror without a recorded GitHub ID; paused until verified"
+    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["delta"]["topics"])'
+    assert_output "('0s', ['github-id-101'])"
+}
+
+@test "mirror_sync: a token rotation is not recorded while a migration is pending" {
+    run_job
+    assert_success
+    mutate 'import datetime; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "empty": True, "original_url": "https://github.test/DevSecNinja/alpha.git", "topics": [], "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}'
+    python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["pending_ids"] = {"alpha": 101}; json.dump(d, open(p, "w"))' "${WORK}/state/state.json"
+    mutate 's["github"]["token"] = "ghp_rotated_synthetic"'
+    old_fp="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["token_fingerprint"])' "${WORK}/state/state.json")"
+    export GITHUB_MIRROR_TOKEN="ghp_rotated_synthetic"
+    run python3 "${JOB}"
+    assert_success
+    assert_output --partial "credentials_updated=2"
+    run python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["token_fingerprint"])' "${WORK}/state/state.json"
+    assert_output "${old_fp}"
+    # The timed-out migration finishes with the old token.
+    mutate 's["gitea"]["repos"]["alpha"].update({"empty": False, "mirror_interval": "1h0m0s", "credential_matches": False, "mirror_last_sync_at": "2099-01-01T00:00:00Z"})'
+    run python3 "${JOB}"
+    assert_success
+    assert_output --partial 'msg="recovered mirror identity" repo="alpha"'
+    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["credential_matches"])'
+    assert_output "(['github-id-101'], True)"
+    run python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["token_fingerprint"] != sys.argv[2], "pending_ids" in d)' "${WORK}/state/state.json" "${old_fp}"
+    assert_output "True False"
+}
+
 @test "mirror_sync: invalid staleness settings are rejected" {
     export GITEA_MIRROR_STALE_FACTOR=nan
     run_job

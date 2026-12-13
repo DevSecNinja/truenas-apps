@@ -574,6 +574,21 @@ class Reconciler:
                     self.ensure_private(repo)
                 except SyncError as exc:
                     self.report.errors.append(f"{repo.name}: could not make private: {exc}")
+        # A mirror without a recorded ID (for example after lost job state)
+        # cannot be matched to its repository and may fetch a reused name.
+        for repo in local:
+            if repo.mirror and not repo.incomplete and repo.github_id() is None and \
+                    not any(t.startswith(RENAMED_PREFIX) for t in repo.topics) and \
+                    repo.name.lower() not in self.unresolved:
+                try:
+                    self.ensure_private(repo)
+                    if repo.interval != 0:
+                        self.gitea.patch(repo.name, {"mirror_interval": "0s"})
+                        repo.interval = 0
+                    self.report.errors.append(f"{repo.name}: mirror without a recorded GitHub ID; paused until "
+                                              "verified (see the Gitea README)")
+                except SyncError as exc:
+                    self.report.errors.append(f"{repo.name}: could not pause unidentified mirror: {exc}")
         excluded = {r.id for r in upstream if not self.in_scope(r)}
         listed = {r.id for r in upstream}
         wanted = {r.id: r for r in upstream if r.id not in excluded and self.valid(r)}
@@ -638,7 +653,9 @@ class Reconciler:
                 return
             if managed:
                 log("info", "mirror credentials updated", mirrors=self.report.credentials_updated)
-        if previous != fingerprint:
+        # A pending migration may finish later with the old token; keep
+        # rotating on later runs until every pending ID is resolved.
+        if previous != fingerprint and not self.pending_ids():
             state = self.load_state()
             state["token_fingerprint"] = fingerprint
             self.save_state(state)

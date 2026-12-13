@@ -41,7 +41,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (36 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (38 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -287,6 +287,7 @@ topic `github-id-<id>`, so reruns never create duplicates.
 | Old name reused by another repository   | None                                                      | Not adopted onto the frozen copy; the job fails with a name collision for manual resolution                                                                                                                                                                 |
 | Earlier migration failed                | None                                                      | Gitea can leave a repository without a mirror row. Within twice `GITEA_MIGRATE_TIMEOUT` (1 hour) of its creation it may still be cloning, so the job defers it; after that the job fails closed and never deletes it ([manual cleanup](#manual-operations)) |
 | Unmanaged mirror of the same upstream   | None                                                      | Made private and paused, never adopted automatically; the job fails until the operator verifies it ([Manual Operations](#manual-operations))                                                                                                                |
+| Any other mirror without a recorded ID  | None                                                      | Made private and paused on every run, whatever its name; the job fails until the operator verifies it ([Manual Operations](#manual-operations))                                                                                                             |
 
 The old copy of a renamed repository is frozen because its remote still points
 at the old URL, which GitHub redirects only until that name is reused.
@@ -307,6 +308,13 @@ at the old URL, which GitHub redirects only until that name is reused.
     changes anything else. It also makes a paused unmanaged mirror private.
     The privacy pass runs before the mass-pause guard, so a refused mass pause
     never stops a mirror from being made private.
+- **Untracked mirrors:** after the privacy pass, every mirror without a
+    `github-id-<id>` topic is made private, paused (interval `0`) and
+    reported as "mirror without a recorded GitHub ID", whatever its name.
+    Frozen renamed copies, incomplete migrations and mirrors waiting on a
+    recorded pending ID are excluded. This covers lost job state followed by
+    an upstream rename; the job fails until the operator
+    [verifies the mirror](#manual-operations).
 - **Identity before migration:** before each migration the job records
     `<name> -> GitHub ID` under `pending_ids` in `./data/mirror-sync/state.json`
     and clears it once the `github-id-<id>` topic is written. If that write
@@ -323,7 +331,10 @@ at the old URL, which GitHub redirects only until that name is reused.
     `./data/mirror-sync/state.json`, next to the pending IDs. When it changes,
     or the file is missing or unreadable (for example after a restore), the
     job updates the credentials of every managed mirror before recording the
-    fingerprint.
+    fingerprint. While any pending ID exists, the new fingerprint is not
+    recorded, because a timed-out migration may finish later with the old
+    token; later runs keep refreshing credentials until every pending ID is
+    resolved.
 
 ### Failure and Staleness Signals
 
@@ -397,10 +408,17 @@ it and fails with "an incomplete migration is left behind". To resolve it:
     creates a fresh mirror.
 
 **Verify a paused unmanaged mirror.** The job never adopts an unmanaged
-mirror. A mirror without a `github-id-<id>` topic that uses a wanted
-repository's name and points at the same upstream URL may belong to an earlier
-repository that used the same name, so the job makes it private, pauses it
-and fails with "an unmanaged mirror already uses this name". To resolve it:
+mirror. It makes the following mirrors private, pauses them and reports an
+error until the operator resolves them:
+
+- A mirror without a `github-id-<id>` topic that uses a wanted repository's
+    name and points at the same upstream URL may belong to an earlier
+    repository that used the same name: "an unmanaged mirror already uses
+    this name".
+- Any other mirror without a `github-id-<id>` topic, whatever its name:
+    "mirror without a recorded GitHub ID".
+
+To resolve it, identify the GitHub repository its remote URL points at, then:
 
 1. Compare the mirror's history with the GitHub repository, for example the
     earliest commit:
