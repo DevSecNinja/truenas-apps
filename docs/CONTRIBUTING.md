@@ -163,7 +163,7 @@ Dependency updates are managed by Renovate. Only `renovate.json5` lives in this 
 | `github>DevSecNinja/.github//.renovate/autoMerge.json5`       | Auto-merge policy (`pin`, `pinDigest`, `digest`, `minor`, `patch`)                                                  |
 | `github>DevSecNinja/.github//.renovate/base.json5`            | Shared baseline settings common to all `DevSecNinja` repositories                                                   |
 | `github>DevSecNinja/.github//.renovate/customManagers.json5`  | Regex managers for SOPS version, mise min_version, workflow versions                                                |
-| `github>DevSecNinja/.github//.renovate/groups.json5`          | Grouped updates (postgres, mise)                                                                                    |
+| `github>DevSecNinja/.github//.renovate/groups.json5`          | Grouped updates (weekly "all non-major dependencies" batch, postgres, mise)                                         |
 | `github>DevSecNinja/.github//.renovate/labels.json5`          | PR labels by update type and datasource                                                                             |
 | `github>DevSecNinja/.github//.renovate/packageRules.json5`    | Release age gates, non-Docker-Hub registry gating, stale flag, linuxserver versioning                               |
 | `github>DevSecNinja/.github//.renovate/semanticCommits.json5` | Scoped commit messages with version arrows                                                                          |
@@ -194,6 +194,19 @@ The existing Docker mutable-channel and rolling-tag digest rules set `minimumRel
 Auto-merged PRs require CI to pass and carry the `[automerge]` commit-message suffix. Most rules use `automergeType: "pr"` with `platformAutomerge: true`, so GitHub merges the PR itself once every required check is green, regardless of the creation window; Renovate's `automergeSchedule` is not enforced with platform automerge. The 3-day `actions/*` exception uses `automergeType: "branch"` (direct push, no PR). **Major** updates always require a manual merge, regardless of datasource.
 
 Digest-only updates are **disabled by the shared preset** to reduce PR noise and to avoid auto-merging a hijacked mutable tag. This repository re-enables them in `renovate.json5` for mutable Docker channels (`:latest` / `:beta`), explicitly matched rolling Docker version tags, and GitHub Actions / reusable-workflow refs pinned to `main` (#636).
+
+### Grouping exceptions
+
+The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Four local rules near the end of `renovate.json5`, before the Trek review rule that must stay last, take updates out of the batch:
+
+- **`mise` group:** `jdx/mise` only, which covers the `min_version` pin in `.mise.toml` and the workflow `version:` / `mise-version:` pins (all `custom.regex`).
+- **`mise tools` group (slug `mise-tools`):** minor and patch updates from the `mise` manager, together with `mise.lock`. A broken tool release or lock update blocks only this branch, not the image updates in the weekly batch.
+- **One PR per app (`groupName: null`):** minor and patch updates for `docker.io/amir20/dozzle`, `docker.io/dgtlmoon/changedetection.io`, `docker.io/freikin/dawarich` and `docker.io/outlinewiki/outline`. Security updates for these apps must not wait on an unrelated failure in the batch, and Dawarich and changedetection.io ship large releases with data migrations. The 14-day soak and automerge are unchanged.
+- **`mkdocs-material` group:** `mkdocs-material` in `.mise.toml` and in `requirements-docs.txt`, so the local pin and the documentation build pin move in one PR. The `.mise.toml` entry also matches the `mise tools` rule, so this rule must come after it: the later rule wins.
+
+`jdx/mise` must stay out of the `mise tools` branch. Renovate passes every updated dependency of `.mise.toml` to `mise lock`, which rejects `jdx/mise` because it is not a `[tools]` entry. `mise.lock` then keeps the old versions, Renovate reports an artifact update failure, and every CI job fails to install the bumped tools ("not in the lockfile"), as seen in [#985](https://github.com/DevSecNinja/truenas-apps/pull/985). A branch with only `jdx/mise` has no `mise` manager update, so Renovate never runs `mise lock` for it.
+
+These rules add branches, not capacity. `prConcurrentLimit: 20` still applies, so extra branches can show as **Rate-Limited** on the Dependency Dashboard ([#115](https://github.com/DevSecNinja/truenas-apps/issues/115)) until slots free up.
 
 ### Enforcing the soak without a trusted timestamp
 

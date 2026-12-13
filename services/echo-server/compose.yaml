@@ -34,7 +34,7 @@ services:
       # Homepage
       - homepage.group=Infrastructure
       - homepage.name=Echo-Server
-      - homepage.icon=mdi-test-tube-#ffffff
+      - homepage.icon=mdi-test-tube-#ffffff # generic-icon: mendhak/http-https-echo has no project logo
       - homepage.href=https://echo.$DOMAINNAME
       - homepage.description=Testing Web Requests
       # Traefik
