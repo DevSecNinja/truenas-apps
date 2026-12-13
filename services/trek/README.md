@@ -325,8 +325,12 @@ TREK's MCP addon. Setup, verification and the full design are in the
     including confirmation numbers.
 - **Path**: OpenClaw calls `https://trek.${DOMAINNAME}/mcp` through Traefik
     on `openclaw-frontend`, because TREK binds its OAuth issuer and MCP
-    resource to `APP_URL`. The `trek-rtr` router and `chain-no-auth-trek@file`
-    are unchanged. The Traefik hop and TLS are not verified on the host.
+    resource to `APP_URL`. This depends on the TREK route gating that moves
+    the browser router behind Forward Auth: only `/mcp`, `/oauth/*` and
+    `/.well-known/oauth-*` from OpenClaw's source range `172.30.100.26/31`
+    bypass Forward Auth on a dedicated `trek-mcp-rtr` router. Everything else,
+    including the browser consent at `/oauth/authorize`, passes Forward Auth
+    first. The Traefik hop and TLS on the host are not verified.
 - **Revoke**: the user revokes under **Settings > Integrations > MCP
     Configuration > Active OAuth Sessions** (**Revoke**, or **Delete Client**
     for the OpenClaw client). An administrator revokes under **Admin > MCP

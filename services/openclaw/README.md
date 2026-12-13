@@ -900,34 +900,38 @@ OpenClaw can read trips from the svlnas TREK 5.3.0 (`services/trek`) through TRE
 <!-- dprint-ignore -->
 !!! warning "Validated on synthetic data only"
     The flow was validated with TREK 5.3.0 and OpenClaw 2026.12.2 on a
-    separate podman test environment with synthetic data. It has not been run
-    on `svlnas`. Not tested: real Pocket ID sign-in on the consent screen, the
-    Traefik hop and TLS, the Control UI, `tools.effective` on a running
-    gateway, and a real model.
+    separate podman test environment with synthetic data, including a
+    disposable Traefik with the split routing and a Forward Auth stub. It has
+    not been run on `svlnas`. Not tested: real Forward Auth and Pocket ID
+    sign-in before the consent screen, the production Traefik and TLS, the
+    Control UI, `tools.effective` on a running gateway, and a real model. The
+    TREK route gating (see Route gating below) must be merged first.
 
 ### Trek design
 
 ```mermaid
 flowchart LR
     OC["openclaw"] -->|"https://trek.${DOMAINNAME}/mcp on openclaw-frontend (extra_hosts pin)"| TR["Traefik 172.30.100.30"]
-    TR -->|"trek-frontend, chain-no-auth-trek"| TK["trek"]
+    TR -->|"trek-mcp-rtr: /mcp, /oauth/*, /.well-known/oauth-* from 172.30.100.26/31"| TK["trek"]
+    BR["browser"] -->|"every other path, incl. /oauth/authorize consent: Forward Auth"| TR
 ```
 
 - **OAuth, not a static token**: the server entry uses OpenClaw's built-in MCP OAuth (`auth: "oauth"`): authorization code with PKCE, dynamic client registration and automatic refresh. OpenClaw 2026.12.2 has no `client_credentials` support and no client id or secret fields, so TREK machine clients are not usable. Static `trek_` API tokens are deprecated and grant full access, so they are not used. There is no token sidecar and no new SOPS variable.
 - **Token lifetime**: TREK issues access tokens valid for 1 hour and a 30-day rolling refresh token; each refresh extends it. OpenClaw refreshes automatically.
 - **Public hostname, private path**: TREK binds its OAuth issuer and the MCP resource to `APP_URL` (`https://trek.${DOMAINNAME}`), and OpenClaw only trusts the exact configured private origin for MCP HTTP and OAuth requests. A direct internal URL such as `http://trek:3000/mcp` therefore fails (verified: OpenClaw blocked the OAuth endpoint on a different private origin). The server URL is `https://trek.${DOMAINNAME}/mcp`, and the `extra_hosts` entry on `openclaw` pins that hostname to Traefik's fixed address `172.30.100.30` on `openclaw-frontend`. The request stays on that bridge, with no DNS lookup or LAN hairpin.
-- **Router**: the TREK router uses `chain-no-auth-trek` (rate limit and secure headers, no forward-auth), which passes the `Mcp-Session-Id` header. Its access logs are already off. The Traefik hop and TLS are not verified on the host.
+- **Route gating (prerequisite)**: this setup depends on the TREK route gating that puts TREK's browser router behind Forward Auth (`chain-auth`). A dedicated `trek-mcp-rtr` router matches only `/mcp`, `/oauth/*` and `/.well-known/oauth-*` from OpenClaw's source range `172.30.100.26/31`, the dynamic range of `openclaw-frontend`, and skips Forward Auth so the machine requests (discovery, client registration, token exchange and refresh, MCP calls) can pass. Traefik sees OpenClaw's container address there because the `extra_hosts` pin keeps the request on the bridge. Every other path and source goes through Forward Auth, including the browser consent at `/oauth/authorize`. Any other container that later joins `openclaw-frontend` would get an address in the same range and share the machine path, including the one-off login container below. The machine path still passes the TREK router's rate limit and secure headers, and TREK still requires a valid OAuth token on `/mcp`. The router passes the `Mcp-Session-Id` header and its access logs stay off. Not verified on the host: the Traefik hop and TLS.
 - **Token storage**: OpenClaw keeps the access and refresh tokens in `<state>/state/openclaw.sqlite` (owner-only, inside `./data`). They are therefore included in the encrypted [backup archives](#database-backup) and in ZFS snapshots of `./data`.
 
 ### Trek read-only layers
 
-| Layer                 | Setting                                                                                                                                                  | Enforced by |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| OAuth scopes          | `oauth.scope` requests `trips:read places:read`. Keep exactly these on the TREK consent screen. `reservations:read` is not requested                     | TREK        |
-| Server tool set       | With these two scopes TREK exposed 46 tools, and none create, update or delete data (verified)                                                           | TREK        |
-| MCP tool filter       | `toolFilter.include` limited to `list_trips`, `get_trip_summary`, `list_places` and `list_accommodations`                                                | OpenClaw    |
-| Per-agent tool policy | The `trek` agent allows only the four `trek__*` names of those tools. The `main` agent denies `trek__*` and the tools that could read the state database | OpenClaw    |
-| Result marking        | MCP results are wrapped as untrusted external content                                                                                                    | OpenClaw    |
+| Layer                 | Setting                                                                                                                                                                         | Enforced by |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Route gating          | Only `/mcp`, `/oauth/*` and `/.well-known/oauth-*` from `172.30.100.26/31` skip Forward Auth (`trek-mcp-rtr`); everything else, including the consent step, passes Forward Auth | Traefik     |
+| OAuth scopes          | `oauth.scope` requests `trips:read places:read`. Keep exactly these on the TREK consent screen. `reservations:read` is not requested                                            | TREK        |
+| Server tool set       | With these two scopes TREK exposed 46 tools, and none create, update or delete data (verified)                                                                                  | TREK        |
+| MCP tool filter       | `toolFilter.include` limited to `list_trips`, `get_trip_summary`, `list_places` and `list_accommodations`                                                                       | OpenClaw    |
+| Per-agent tool policy | The `trek` agent allows only the four `trek__*` names of those tools. The `main` agent denies `trek__*` and the tools that could read the state database                        | OpenClaw    |
+| Result marking        | MCP results are wrapped as untrusted external content                                                                                                                           | OpenClaw    |
 
 ### Trek limits
 
@@ -974,7 +978,7 @@ The reference configuration in JSON5:
 Every write runs offline with the gateway stopped. Define `openclaw_offline` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) in the shell first; that section also explains the backup, the stop and start sequence, the health loop and the recovery when the gateway does not become `healthy`.
 
 1. **Enable the MCP addon**: as a TREK administrator, open **Admin > Addons** and enable MCP on the AI tile (addon id `mcp`).
-2. **Deploy the host pin**: after merge, run `dccd-app openclaw` on `svlnas`. It recreates `openclaw` with the `extra_hosts` entry; no other app changes.
+2. **Deploy the host pin**: after merge (and after the TREK route gating is deployed), run `dccd-app openclaw` on `svlnas`. It recreates `openclaw` with the `extra_hosts` entry; no other app changes.
 3. **Phase 1, agent and tool policy**: add the prefixes of any other MCP agent to the `main` deny list in the batch before running it.
 
     ```sh
@@ -1004,7 +1008,7 @@ Every write runs offline with the gateway stopped. Define `openclaw_offline` fro
 
     It prints an authorization URL and waits.
 
-    1. Open the URL on the workstation, sign in to TREK with Pocket ID, check that the consent screen lists only Trips (read) and Places (read), and approve.
+    1. Open the URL on the workstation. The consent step passes Forward Auth first: sign in on the Forward Auth page, then sign in to TREK with Pocket ID. Check that the consent screen lists only Trips (read) and Places (read), and approve.
     2. The browser then tries `http://127.0.0.1:8989/oauth/callback?code=...&state=...`, which does not load on the workstation. Copy the complete address from the address bar and paste it at the CLI prompt. The paste prompt is documented upstream for interactive terminals but was not exercised in testing.
     3. Fallback (verified): press Ctrl+C, then run the same container command with `mcp login trek --code <code>`, using the `code` value from that address.
 
@@ -1052,8 +1056,12 @@ Evidence from the synthetic test environment (exact image digests, podman):
 - Results were wrapped as `EXTERNAL_UNTRUSTED_CONTENT`.
 - Refresh: with the TREK access token forced to expire, the next call refreshed it (new token, old one revoked) and succeeded.
 - A configured URL on a different origin than `APP_URL` was blocked by OpenClaw's MCP fetch guard, which is why the public hostname is required.
+- Route gating, with a disposable Traefik 3.7.19 (official image, same version as the deployed DHI build), the split routers above and a Forward Auth stub, using `APP_URL=https://trek.test.local` and a test CA:
+    - From OpenClaw's address `172.30.100.26`, discovery, client registration, the token exchange and the MCP calls all reached TREK through `trek-mcp-rtr`. A request to `/api/trips` from the same address was sent to Forward Auth and denied (401).
+    - From another network, `/oauth/authorize` returned 401 without an SSO session and redirected to TREK's consent page with one. Consent and login then completed through Forward Auth, and `mcp login trek --code` saved the credentials.
+    - From another network without an SSO session, `/oauth/token`, `/mcp` and `/.well-known/oauth-authorization-server` all returned 401.
 
-Not tested: `svlnas`, real Pocket ID sign-in on the consent screen, the Traefik hop and TLS, the Control UI, `tools.effective` on a running gateway, and a real model.
+Not tested: `svlnas`, real Forward Auth and Pocket ID sign-in before the consent screen, the production Traefik and TLS, the Control UI, `tools.effective` on a running gateway, and a real model.
 
 ### Trek prompt injection
 
