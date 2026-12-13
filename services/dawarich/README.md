@@ -25,6 +25,7 @@ so each component can be isolated and operated independently.
 | `POST /api/v1/overland/batches`                             | Dawarich API key                              | Overland ingestion                             |
 | `POST /api/v1/owntracks/points`                             | Dawarich API key                              | OwnTracks, GPSLogger, and PhoneTrack ingestion |
 | `POST /api/v1/traccar/points`                               | Dawarich API key                              | Traccar ingestion                              |
+| `GET` on six read-only paths via `http://dawarich-api:8446` | Dawarich API key                              | TREK integration; internal entrypoint only     |
 
 The main router uses `chain-auth-dawarich@file` as defense in depth because
 upstream seeds a demo administrator. The chain combines rate limiting, Forward
@@ -91,6 +92,30 @@ API-key authentication.
     logs. Restrict access to those logs, avoid sharing raw request URLs, and
     rotate an API key if it may have been exposed.
 
+### TREK Integration
+
+[TREK](trek.md)'s read-only Dawarich add-on uses a separate router,
+`dawarich-trek-rtr`, attached only to Traefik's internal `trek-dawarich`
+entrypoint (`:8446`, not published). It does not change the public routers
+above.
+
+| Setting     | Value                                                                                                                                                     |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TREK URL    | `http://dawarich-api:8446` (TREK appends `/api/v1`)                                                                                                       |
+| Match       | ``Host(`dawarich-api`)`` and `GET` only                                                                                                                   |
+| Paths       | Exactly `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`, `/api/v1/points`, `/api/v1/countries/visited_cities`, `/api/v1/locations`                 |
+| Middlewares | `chain-no-auth-dawarich-trek@file` (rate limit and `middlewares-dawarich-secure-headers`, which sets `X-Forwarded-Proto: https`) and `dawarich-trek-host` |
+| Source      | Entrypoint-level `trek-dawarich-ipallowlist@file`; only `trek` and `traefik` join the `trek-dawarich` network                                             |
+
+`dawarich-trek-host` rewrites `Host` and `X-Forwarded-Host` to
+`dawarich.${DOMAINNAME}`, so Rails host authorization accepts the request and
+`APPLICATION_HOSTS` stays unchanged. The header middleware supplies
+`X-Forwarded-Proto: https`, which `force_ssl` requires. The router skips
+Forward Auth, but Dawarich still requires each user's API key. Dawarich itself
+does not join `trek-dawarich`. See
+[Architecture](../ARCHITECTURE.md#exception-trek-dawarich) and
+[TREK: Dawarich integration](trek.md#dawarich-integration).
+
 ## Architecture
 
 - **Images**: Dawarich `1.14.2`, PostGIS `17-3.5-alpine`, Redis
@@ -99,7 +124,7 @@ API-key authentication.
 - **Application user/group**: `3128:3128` (`svc-app-dawarich`)
 - **Reverse proxy**: Traefik with `chain-auth-dawarich@file` by default, plus
     separate higher-priority mobile and third-party ingestion routers using
-    `chain-no-auth@file`
+    `chain-no-auth@file`, and the internal-only [TREK router](#trek-integration)
 - **Networks**: `dawarich-frontend` and the external, internal
     `dawarich-backend`
 
@@ -273,6 +298,10 @@ backends are healthy.
     `/api/v1/traccar/points`; Dawarich API-key authentication still applies.
     Login, registration, `/api-docs`, all other methods and endpoints, and mobile
     requests without the proxy token stay behind Forward Auth.
+- The TREK router accepts only `GET` on six read-only paths, only on the
+    internal `trek-dawarich` entrypoint whose `ipAllowList` admits the
+    `trek-dawarich` subnet. Dawarich API-key authentication still applies; see
+    [TREK integration](#trek-integration).
 - Forward Auth reduces exposure of the seeded demo administrator but does not
     replace rotating `demo@dawarich.app` / `safepassword` immediately.
 - SOPS encrypts credentials at rest in Git. Decrypted `.env` files and all

@@ -547,14 +547,14 @@ Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
 On full deployment, `_bootstrap` still creates `arr-egress`, `arr-stack-backend`,
-`dawarich-backend`, `iot-backend`, and `openclaw-home-assistant` through
-`arr-egress-init`, which attaches to all five networks. Its egress validation
+`dawarich-backend`, `iot-backend`, `openclaw-home-assistant`, and `trek-dawarich`
+through `arr-egress-init`, which attaches to all six networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
 `${EGRESS_SUBNET}`, `${EGRESS_GATEWAY}`, and the required DNS/internet
 connectivity. Despite its name, this init container also creates networks
-needed by active Dawarich, IoT, and OpenClaw services; it is not part of the
+needed by active Dawarich, IoT, OpenClaw, and TREK services; it is not part of the
 retirement.
 
 **Plex remains active** with its existing frontend network, authentication
@@ -626,6 +626,38 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
     enforce the router or UniFi firewall. Verify there that the `svlnas` host
     and its containers cannot reach VLAN50 before setting
     `HOME_ASSISTANT_TOKEN`.
+
+### Exception: trek-dawarich
+
+TREK and Traefik share the external `trek-dawarich` internal bridge so TREK's
+read-only Dawarich add-on can reach Dawarich through a TREK-only Traefik
+entrypoint at `http://dawarich-api:8446`. A direct network to Dawarich does not
+work: `APPLICATION_PROTOCOL=https` enables Rails `force_ssl`, which redirects
+plain HTTP requests that lack `X-Forwarded-Proto: https`, and TREK cannot add
+that header. Rails host authorization also accepts only `APPLICATION_HOSTS`
+(`dawarich.${DOMAINNAME}`), and the public Dawarich route is behind Forward
+Auth, which TREK cannot complete. See [TREK: Dawarich integration](services/trek.md#dawarich-integration).
+
+```mermaid
+flowchart LR
+    TREK["trek"] -->|"trek-dawarich"| EP["Traefik :8446 + ipAllowList"]
+    EP --> RTR["dawarich-trek-rtr: GET, six paths"]
+    RTR -->|"dawarich-frontend"| DW["dawarich: API key"]
+```
+
+| Property      | Value                                                                                                                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Owner         | `_bootstrap`, attached to `arr-egress-init` so the network exists before its consumers (the same pattern as `iot-backend`)                                                     |
+| Members       | `trek` and `traefik` only. Dawarich does not join it                                                                                                                           |
+| Type          | `internal: true` bridge, fixed subnet `172.30.100.32/29`, dynamic range `172.30.100.32/30`. Traefik's static address `172.30.100.38` (alias `dawarich-api`) is outside it      |
+| Entrypoint    | `trek-dawarich` on `:8446`, not published, with entrypoint-level `trek-dawarich-ipallowlist@file`                                                                              |
+| Router        | `dawarich-trek-rtr`: ``Host(`dawarich-api`)``, `GET` only, six exact read-only `/api/v1` paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))           |
+| Headers       | `chain-no-auth-dawarich-trek@file` adds `X-Forwarded-Proto: https`; `dawarich-trek-host` rewrites `Host` and `X-Forwarded-Host` to `dawarich.${DOMAINNAME}`                    |
+| App auth      | Each request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                         |
+| Other routers | Routers that declare no entrypoint are Host-bound to `*.${DOMAINNAME}` names, which TREK does not resolve to this entrypoint                                                   |
+| TREK egress   | `ALLOW_INTERNAL_NETWORK: "true"` is a global TREK switch with no per-host allowlist; accepted while TREK has only the administrator user. Loopback and link-local stay blocked |
+
+Deploy `_bootstrap` before Traefik and TREK; both reference the network as external.
 
 ### Exception: immich-ingress
 
@@ -1180,11 +1212,11 @@ Unbound resolves `trek.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik joins
 the external `trek-frontend` network, and registry key `trek` declares the
 account and dataset. No service has a Compose profile.
 
-| Component        | Access and isolation                                                                                                                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `trek`           | `trek-frontend`; no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only                                                                       |
-| `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22) |
-| `trek-init`      | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                  |
+| Component        | Access and isolation                                                                                                                                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trek`           | `trek-frontend` and internal `trek-dawarich` ([Dawarich integration](#exception-trek-dawarich)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only |
+| `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22)           |
+| `trek-init`      | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                            |
 
 TREK explicitly sets `TREK_SERVICES: "off"` to opt out of upstream's
 default automatic enrollment in upstream hosted map services. The tested app
@@ -1403,6 +1435,10 @@ Third-party clients may send API keys in query strings. Because query strings
 can be recorded in proxy access logs, access to those logs must be restricted
 and exposed keys must be rotated.
 
+A separate `dawarich-trek-rtr` router serves TREK's read-only add-on on the
+internal `trek-dawarich` entrypoint only, so it does not affect the routing
+above. See [Exception: trek-dawarich](#exception-trek-dawarich).
+
 ### Cloudflare Tunnel through Traefik
 
 Services that need internet exposure without opening inbound ports use **Cloudflare Tunnel** (`cloudflared`) combined with Traefik. The cloudflared agent establishes an outbound-only connection to Cloudflare's edge network, then forwards requests to Traefik over the shared Docker network. Traefik applies its standard label-based routing and middleware chain before reaching the backend service.
@@ -1496,19 +1532,23 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 **Subnets and entrypoints in use:**
 
-| Entrypoint   | Port | Source range allowed                 | Purpose                            |
-| ------------ | ---- | ------------------------------------ | ---------------------------------- |
-| `monitoring` | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks      |
-| `metrics`    | 8082 | `alloy-frontend` (`172.30.100.8/29`) | Alloy Prometheus scrape of Traefik |
+| Entrypoint      | Port | Source range allowed                 | Purpose                            |
+| --------------- | ---- | ------------------------------------ | ---------------------------------- |
+| `monitoring`    | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks      |
+| `metrics`       | 8082 | `alloy-frontend` (`172.30.100.8/29`) | Alloy Prometheus scrape of Traefik |
+| `trek-dawarich` | 8446 | `trek-dawarich` (`172.30.100.32/29`) | TREK read-only Dawarich API        |
 
 **Configuration locations (keep in sync when changing the subnet):**
 
-| File                                            | What to update                                      |
-| ----------------------------------------------- | --------------------------------------------------- |
-| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`    |
-| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`       |
-| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus` |
-| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port      |
+| File                                            | What to update                                                 |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`               |
+| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`                  |
+| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`            |
+| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port                 |
+| `services/_bootstrap/compose.yaml`              | `trek-dawarich` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml`                 | Traefik `trek-dawarich` `ipv4_address` (`172.30.100.38`)       |
+| `services/traefik/config/rules/middlewares.yml` | `trek-dawarich-ipallowlist.ipAllowList.sourceRange`            |
 
 ## Docker Socket Proxy
 

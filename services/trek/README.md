@@ -27,8 +27,10 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 - `services/trek/compose.yaml`: init, app, and backup.
 - `services/trek/config/backup.sh`: fail-closed backup verifier.
-- `services/traefik/compose.yaml`: joins the external `trek-frontend` network.
+- `services/traefik/compose.yaml`: joins the external `trek-frontend` and `trek-dawarich` networks.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `trek.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
+- `services/_bootstrap/compose.yaml`: owns the internal `trek-dawarich` network ([Dawarich integration](#dawarich-integration)).
+- `services/dawarich/compose.yaml`: `dawarich-trek-rtr` router labels for the TREK integration.
 
 ## Access
 
@@ -106,10 +108,12 @@ Its writable root and added `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID
 are covered only by the [scoped backup exception](#temporary-backup-risk-exception-2026-11-22)
 until **2026-12-22**; no broader privilege approval is granted.
 
-Only the app joins `trek-frontend`; no host port is published. Readiness is `/api/health/ready`
-on container port `3000`. Shared Traefik joins `trek-frontend` as an external network.
+Only the app joins `trek-frontend` and the internal `trek-dawarich` network; no host port is
+published. Readiness is `/api/health/ready` on container port `3000`. Shared Traefik joins
+both as external networks.
 `TREK_SERVICES: "off"` prevents automatic hosted-map enrollment, not egress.
-No community-sharing consent or add-on enablement is granted.
+No community-sharing consent is granted. Add-on enablement is an owner decision in the TREK UI;
+the Dawarich add-on has a dedicated [integration path](#dawarich-integration).
 
 ### Proxy Health and Log Privacy
 
@@ -154,6 +158,69 @@ headers, and IP allowlist, against actual TREK `5.1.4` with synthetic data only.
 
 No host ports were published. This fixture does not validate the full Docker
 provider, production TLS, or a real identity provider; it is historical `5.1.4` evidence.
+
+### Dawarich Integration
+
+TREK `5.3.0` has a built-in, read-only Dawarich add-on. Users point it at
+`http://dawarich-api:8446` (TREK appends `/api/v1`), a TREK-only Traefik
+entrypoint, rather than at Dawarich directly:
+
+- Dawarich sets `APPLICATION_PROTOCOL=https`, which enables Rails `force_ssl`.
+    Plain HTTP requests without `X-Forwarded-Proto: https` get a `301` redirect,
+    and TREK cannot add that header.
+- Rails host authorization accepts only `APPLICATION_HOSTS`
+    (`dawarich.${DOMAINNAME}`).
+- The public Dawarich route is behind Forward Auth, which TREK cannot complete.
+
+```mermaid
+flowchart LR
+    TREK["trek"] -->|"trek-dawarich network"| EP["Traefik :8446 + ipAllowList"]
+    EP --> RTR["dawarich-trek-rtr: GET, six paths"]
+    RTR -->|"Host rewrite + X-Forwarded-Proto"| DW["dawarich: API key required"]
+```
+
+| Layer                      | Control                                                                                                                                                                                            |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trek-dawarich` network    | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it                                                             |
+| Traefik entrypoint         | `trek-dawarich` on `:8446`, not published; entrypoint-level `trek-dawarich-ipallowlist@file` allows only the network's subnet. Traefik has static address `172.30.100.38` and alias `dawarich-api` |
+| Router `dawarich-trek-rtr` | ``Host(`dawarich-api`)``, `GET` only, six exact paths (below), on the `trek-dawarich` entrypoint only                                                                                              |
+| Middlewares                | `chain-no-auth-dawarich-trek@file` (rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-trek-host`, which rewrites `Host` and `X-Forwarded-Host`           |
+| Dawarich                   | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                                            |
+
+Allowed paths: `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`,
+`/api/v1/points`, `/api/v1/countries/visited_cities`, and `/api/v1/locations`.
+See [Dawarich: TREK integration](dawarich.md#trek-integration) and
+[Architecture](../ARCHITECTURE.md#exception-trek-dawarich).
+
+<!-- dprint-ignore -->
+!!! warning "`ALLOW_INTERNAL_NETWORK` is a global switch"
+    TREK's outbound guard blocks private addresses unless
+    `ALLOW_INTERNAL_NETWORK` is `"true"`, which Compose now sets. TREK has no
+    per-host allowlist, so the setting applies to every user-configurable
+    integration (Dawarich, Immich, AirTrail, notification webhooks and others)
+    and to every signed-in TREK user. Reach is limited to what the TREK
+    container can route to, which includes private addresses through the
+    non-internal `trek-frontend` bridge. Loopback and link-local/metadata
+    addresses stay blocked. This is accepted while the Pocket ID-restricted
+    administrator is the only TREK user; revisit it before adding users.
+
+Synthetic verification on 2026-12-13 (Podman, synthetic data, all test
+resources removed) used the pinned Dawarich `1.16.0` and TREK `5.3.0` images
+and upstream Traefik `v3.7.19` (same version as the DHI image) with the
+repository's `traefik.yml`, rules, and Dawarich labels:
+
+- TREK's own Dawarich client reported version `1.16.0`, and every read
+    operation it uses succeeded. A wrong or missing API key returned `401`.
+- Other paths and methods returned `404`; a source outside the allowlisted
+    subnet returned `403`; without `ALLOW_INTERNAL_NETWORK` TREK's outbound
+    guard blocked the request.
+- Direct Rails requests confirmed that both the `Host` rewrite and
+    `X-Forwarded-Proto` are required.
+- Traefik's error access log did not record the `Authorization` header.
+
+Not covered: the DHI Traefik image itself, TrueNAS host networking, and a live
+TREK UI session. Setup is in
+[Dawarich integration setup](#dawarich-integration-setup).
 
 ### State
 
@@ -264,6 +331,8 @@ This is an operational choice, not a merge blocker.
         at `https://trek.${DOMAINNAME}` must be that user; it becomes TREK administrator.
     - Set the invitation, SSO auto-provisioning, and add-on (Journeys, Places)
         policy before widening the allowed group. Keep `TREK_SERVICES: "off"`.
+        Widening the group also requires revisiting `ALLOW_INTERNAL_NETWORK`
+        ([Dawarich integration](#dawarich-integration)).
     - Optional: in Pocket ID, set the TREK client's back-channel logout URL to
         `https://trek.${DOMAINNAME}/api/auth/oidc/backchannel-logout` so a Pocket ID
         sign-out ends TREK sessions. No Compose or environment change is needed.
@@ -306,6 +375,39 @@ These items are tracked after merge; none blocks merging PR #954.
 
 Pocket ID's separate backup exception (**2026-12-21**) covers Pocket ID only.
 Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
+
+### Dawarich Integration Setup
+
+No secrets, DNS records, or datasets are needed. Traefik and TREK reference
+`trek-dawarich` as an external network, so it must exist before either
+redeploys. With the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced:
+
+1. Create the network:
+
+    ```sh
+    dccd-app _bootstrap
+    ```
+
+    If TREK's [first deployment](#post-merge-deployment) has not run yet, do
+    this before its step 3.
+
+2. Redeploy all apps. This recreates Traefik (`traefik.yml` changed), applies
+    the Dawarich labels, and redeploys TREK onto the new network:
+
+    ```sh
+    dccd-all
+    ```
+
+Then, in the TREK UI:
+
+1. **Admin → Addons**: enable the Dawarich add-on (Integration section).
+2. In Dawarich (`https://dawarich.${DOMAINNAME}`), open **Account** and copy the API key.
+3. In TREK, **Settings → Integrations → Dawarich**: set the instance address to
+    `http://dawarich-api:8446`, paste the API key, and leave insecure TLS off.
+4. Press **Test connection**; it should report Dawarich `1.16.0`.
+
+TREK records an audit event when a user saves a private-address Dawarich URL;
+that is expected.
 
 ## Backup
 
@@ -495,8 +597,9 @@ in Debian. Its expected consumer is the bundled Kitinerary extractor, which pars
 booking documents (with Qt and libtiff) that a **signed-in** user uploads. With
 `OIDC_ONLY=true`, only Pocket ID users allowed onto the TREK client can reach it.
 The process runs as `3134:3134` with a read-only root, no capabilities,
-`no-new-privileges`, PID and memory limits, and only the TREK frontend network.
-These controls limit impact; they do not make the parser safe, and reachability
+`no-new-privileges`, PID and memory limits, and only the TREK frontend network
+(the internal `trek-dawarich` network was added later for the
+[Dawarich integration](#dawarich-integration)). These controls limit impact; they do not make the parser safe, and reachability
 was not exercised.
 
 **Adoption decision.** Under the

@@ -21,8 +21,8 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 - **Image**: [traefik](https://github.com/traefik/traefik) (official)
 - **User/Group**: `3100:3100` (`svc-app-traefik`)
-- **Networks**: Joins every service's frontend network individually for per-service isolation (see [Architecture](../ARCHITECTURE.md#networking-per-service-isolation))
-- **Ports**: `80` (HTTP → HTTPS redirect), `443` (HTTPS), `8444` (internal monitoring entrypoint — not published), `8082` (internal metrics entrypoint — not published)
+- **Networks**: Joins every service's frontend network individually for per-service isolation (see [Architecture](../ARCHITECTURE.md#networking-per-service-isolation)), plus the internal `trek-dawarich` network at static address `172.30.100.38` with alias `dawarich-api`
+- **Ports**: `80` (HTTP → HTTPS redirect), `443` (HTTPS), `8444` (internal monitoring entrypoint — not published), `8082` (internal metrics entrypoint — not published), `8446` (internal TREK Dawarich entrypoint, not published)
 - **Reverse proxy**: Self-proxied dashboard with `chain-auth@file` middleware
 
 ### Key Features
@@ -32,6 +32,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 - **Per-service networks**: Each service gets its own frontend network — containers can only talk to Traefik, not to each other
 - **Monitoring entrypoint**: Port 8444 with IP allowlist restricted to the `gatus-frontend` subnet for auth-free health checks
 - **Metrics entrypoint**: Port 8082 with IP allowlist restricted to the `alloy-frontend` subnet — Prometheus scrape target for Alloy (per-router / per-service / per-entrypoint labels enabled)
+- **TREK Dawarich entrypoint**: Port 8446 with IP allowlist restricted to the `trek-dawarich` subnet; serves only the read-only `dawarich-trek-rtr` router for TREK's Dawarich add-on (see [Architecture](../ARCHITECTURE.md#exception-trek-dawarich))
 
 ### Services
 

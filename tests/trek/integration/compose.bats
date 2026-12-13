@@ -86,12 +86,18 @@ render_trek_compose() {
 	assert_compose_value '.services."trek-db-backup".network_mode' none
 }
 
-@test "compose: the app joins only its nonexternal candidate network" {
-	assert_compose_value '.services.trek.networks | join(",")' trek-frontend
-	assert_compose_value '.networks | keys | join(",")' trek-frontend
+@test "compose: the app joins its candidate network and the external TREK-Dawarich network" {
+	assert_compose_value '.services.trek.networks | join(",")' trek-frontend,trek-dawarich
+	assert_compose_value '.networks | keys | sort | join(",")' trek-dawarich,trek-frontend
 	assert_compose_value '.networks."trek-frontend".name' trek-frontend
 	assert_compose_value '.networks."trek-frontend".driver' bridge
 	assert_compose_value '.networks."trek-frontend".external // false' false
+	assert_compose_value '.networks."trek-dawarich" | [.name, .external] | join(",")' 'trek-dawarich,true'
+}
+
+@test "compose: the strict outbound guard allows internal addresses for the Dawarich hop" {
+	assert_compose_value '.services.trek.environment.ALLOW_INTERNAL_NETWORK' true
+	assert_compose_value '.services.trek.environment | has("ALLOW_LINK_LOCAL_IPS")' false
 }
 
 @test "compose: upstream hosted services are off without a supplied services key" {
@@ -462,6 +468,60 @@ render_trek_compose() {
 	assert_success
 	assert_output 'trek-frontend,true'
 	assert_file_not_exists "${TREK_REPO_ROOT}/services/traefik/compose.trek.yaml"
+}
+
+@test "compose_activation: the trek-dawarich network is internal, pinned and shared only with Traefik" {
+	local bootstrap="${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml"
+	local traefik="${TREK_REPO_ROOT}/services/traefik/compose.yaml"
+	run yq -o=json -I=0 '.networks."trek-dawarich"' "${bootstrap}"
+	assert_success
+	assert_output '{"name":"trek-dawarich","driver":"bridge","internal":true,"ipam":{"config":[{"subnet":"172.30.100.32/29","ip_range":"172.30.100.32/30"}]}}'
+	run yq -r '.services."arr-egress-init".networks | has("trek-dawarich")' "${bootstrap}"
+	assert_output true
+	run yq -o=json -I=0 '.services.traefik.networks."trek-dawarich"' "${traefik}"
+	assert_output '{"ipv4_address":"172.30.100.38","aliases":["dawarich-api"]}'
+	run yq -r '.networks."trek-dawarich" | [.name, .external] | join(",")' "${traefik}"
+	assert_output 'trek-dawarich,true'
+	run grep -rlE '^[[:space:]]+- trek-dawarich([[:space:]]|$)|^[[:space:]]+trek-dawarich:[[:space:]]*$' \
+		--include='compose*.yaml' "${TREK_REPO_ROOT}/services"
+	assert_success
+	run sort <<<"${output}"
+	assert_output "${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml
+${TREK_REPO_ROOT}/services/traefik/compose.yaml
+${TREK_REPO_ROOT}/services/trek/compose.yaml"
+}
+
+@test "compose_activation: the unpublished :8446 entrypoint allowlists only the trek-dawarich subnet" {
+	local config="${TREK_REPO_ROOT}/services/traefik/config"
+	run yq -o=json -I=0 '.entryPoints."trek-dawarich"' "${config}/traefik.yml"
+	assert_success
+	assert_output '{"address":":8446","http":{"middlewares":["trek-dawarich-ipallowlist@file"]}}'
+	run yq -r '.http.middlewares."trek-dawarich-ipallowlist".ipAllowList.sourceRange | join(",")' \
+		"${config}/rules/middlewares.yml"
+	assert_output 172.30.100.32/29
+	run yq -r '.services.traefik.ports[] | select(test("8446"))' \
+		"${TREK_REPO_ROOT}/services/traefik/compose.yaml"
+	assert_output ""
+}
+
+@test "compose_activation: the Dawarich router is GET-only on TREK's six read paths" {
+	local dawarich="${TREK_REPO_ROOT}/services/dawarich/compose.yaml"
+	local prefix='traefik.http.routers.dawarich-trek-rtr.'
+	run yq -r ".services.dawarich.labels[] | select(test(\"^${prefix}rule=\"))" "${dawarich}"
+	assert_success
+	assert_output "${prefix}rule=Host(\`dawarich-api\`) && Method(\`GET\`) && (Path(\`/api/v1/users/me\`) || Path(\`/api/v1/visits\`) || Path(\`/api/v1/tracks\`) || Path(\`/api/v1/points\`) || Path(\`/api/v1/countries/visited_cities\`) || Path(\`/api/v1/locations\`))"
+	run yq -r ".services.dawarich.labels[] | select(test(\"^${prefix}(entrypoints|middlewares|service)=\"))" "${dawarich}"
+	assert_output "${prefix}entrypoints=trek-dawarich
+${prefix}middlewares=chain-no-auth-dawarich-trek@file,dawarich-trek-host
+${prefix}service=dawarich"
+	run yq -r '.services.dawarich.labels[] | select(test("^traefik.http.middlewares.dawarich-trek-host."))' "${dawarich}"
+	assert_output 'traefik.http.middlewares.dawarich-trek-host.headers.customrequestheaders.Host=dawarich.${DOMAINNAME}
+traefik.http.middlewares.dawarich-trek-host.headers.customrequestheaders.X-Forwarded-Host=dawarich.${DOMAINNAME}'
+	run yq -r '.http.middlewares."chain-no-auth-dawarich-trek".chain.middlewares | join(",")' \
+		"${TREK_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
+	assert_output 'middlewares-rate-limit,middlewares-dawarich-secure-headers'
+	run yq -r '.["x-dawarich-environment"].APPLICATION_HOSTS' "${dawarich}"
+	assert_output 'dawarich.${DOMAINNAME}'
 }
 
 @test "compose_activation: Unbound resolves only trek.DOMAINNAME to svlnas" {

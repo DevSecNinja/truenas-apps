@@ -17,6 +17,14 @@ http:
       ipAllowList:
         sourceRange:
           - "172.30.100.8/29"
+    # Restricts the trek-dawarich entrypoint (:8446) to the trek-dawarich
+    # subnet, which only TREK and Traefik join. Applied at the entrypoint level
+    # in traefik.yml. If that IPAM subnet changes (services/_bootstrap/compose.yaml),
+    # update sourceRange here.
+    trek-dawarich-ipallowlist:
+      ipAllowList:
+        sourceRange:
+          - "172.30.100.32/29"
     # Restricts mobile app endpoints (routers that skip forward-auth because the
     # native app cannot complete the browser redirect) to the WireGuard VPN
     # and corporate subnets. This list is the single place to add more LAN or VPN subnets

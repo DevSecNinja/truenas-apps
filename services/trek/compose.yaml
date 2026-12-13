@@ -100,6 +100,12 @@ services:
       OIDC_ONLY: "true"
       OIDC_SCOPE: openid email profile
       OIDC_USERNAME_CLAIM: preferred_username
+      # Global switch: lets the strict outbound guard reach private addresses
+      # for every user integration (Dawarich, Immich, AirTrail, webhooks...).
+      # Needed for http://dawarich-api:8446. TREK has no per-host allowlist;
+      # acceptable while the only TREK user is the admin. Loopback and
+      # link-local/metadata addresses stay blocked.
+      ALLOW_INTERNAL_NETWORK: "true"
       LOG_LEVEL: info
     # TREK logs request paths verbatim, including live invite tokens (reviewed
     # in 5.1.4; no 5.2/5.3 fix noted), and Alloy exports container logs
@@ -109,6 +115,7 @@ services:
     restart: on-failure:3
     networks:
       - trek-frontend
+      - trek-dawarich # Internal; reaches only Traefik's TREK-only Dawarich API entrypoint
     mem_limit: ${MEM_LIMIT:-1024m}
     pids_limit: 100
     security_opt:
@@ -259,3 +266,7 @@ networks:
   trek-frontend:
     name: trek-frontend
     driver: bridge
+  # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist).
+  trek-dawarich:
+    name: trek-dawarich
+    external: true

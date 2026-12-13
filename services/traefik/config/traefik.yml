@@ -46,6 +46,16 @@ entryPoints:
     http:
       middlewares:
         - metrics-ipallowlist@file
+  # Internal-only entrypoint for TREK's read-only Dawarich integration. Not
+  # published to the host; only reachable over the internal trek-dawarich
+  # network, which only TREK and Traefik join. An entrypoint-level ipAllowList
+  # restricts access to that subnet (172.30.100.32/29). Dawarich forces HTTPS
+  # and TREK cannot send X-Forwarded-Proto, so this hop adds it instead.
+  trek-dawarich:
+    address: ":8446"
+    http:
+      middlewares:
+        - trek-dawarich-ipallowlist@file
 
 metrics:
   prometheus:
