@@ -201,16 +201,22 @@ run_job() {
     assert_output "0s"
 }
 
-@test "mirror_sync: adopts an unmanaged mirror of the same upstream, making it private before refreshing credentials" {
+@test "mirror_sync: an unmanaged mirror of the same upstream is made private and paused until its ID is recorded" {
     mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "private": False, "mirror_interval": "8h0m0s", "original_url": "https://github.test/DevSecNinja/alpha", "topics": ["keep-me"], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}'
     run_job
+    assert_failure
+    assert_output --partial "alpha: an unmanaged mirror already uses this name; it is paused until its GitHub ID is verified"
+    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["private"])'
+    assert_output "(['keep-me'], '0s', True)"
+    run query '[p[1] for p in s["gitea"]["patches"] if p[0] == "alpha"]'
+    assert_output "[['private'], ['mirror_interval']]"
+    # The operator verified it and recorded the ID; a forced refresh gives it the current token.
+    mutate 's["gitea"]["repos"]["alpha"]["topics"].append("github-id-101")'
+    export GITEA_MIRROR_FORCE_CREDENTIAL_UPDATE=1
+    run_job
     assert_success
-    assert_output --partial "adopted=1"
-    assert_output --partial 'msg="made mirror private" repo="alpha"'
-    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["credential_matches"], s["gitea"]["repos"]["alpha"]["private"])'
-    assert_output "(['github-id-101', 'keep-me'], '1h0m0s', True, True)"
-    run query '[p[1] for p in s["gitea"]["patches"] if p[0] == "alpha"][:2]'
-    assert_output "[['private'], ['mirror_password', 'mirror_username']]"
+    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["credential_matches"])'
+    assert_output "('1h0m0s', True)"
 }
 
 @test "mirror_sync: a managed mirror that became public is made private again" {
@@ -283,10 +289,10 @@ run_job() {
     export GITEA_MIRROR_MAX_NEW_PER_RUN=2
     run_job
     assert_success
-    assert_output --partial "created=2 adopted=0 deferred=1"
+    assert_output --partial "created=2 deferred=1"
     run_job
     assert_success
-    assert_output --partial "created=1 adopted=0 deferred=0"
+    assert_output --partial "created=1 deferred=0"
 }
 
 @test "mirror_sync: a failed migration's leftover fails closed and is never deleted automatically" {
@@ -304,7 +310,7 @@ run_job() {
     mutate 's["gitea"]["repos"].pop("beta")'
     run_job
     assert_success
-    assert_output --partial "created=1 adopted=0"
+    assert_output --partial "created=1"
     run query 's["gitea"]["repos"]["beta"]["topics"]'
     assert_output "['github-id-102']"
 }
@@ -333,8 +339,8 @@ run_job() {
 @test "mirror_sync: a leftover that is not empty or still has its mirror row is never deleted" {
     mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "empty": False, "original_url": "https://github.test/DevSecNinja/alpha", "topics": [], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}'
     run_job
-    assert_success
-    assert_output --partial "adopted=1"
+    assert_failure
+    assert_output --partial "alpha: an unmanaged mirror already uses this name"
     run query '[r for r in s["requests"] if r.startswith("DELETE")]'
     assert_output "[]"
 }
@@ -423,19 +429,19 @@ run_job() {
     assert_output "(['github-id-101'], '1h0m0s', ['github-renamed-101', 'upstream-renamed'], '0s')"
     run_job
     assert_success
-    assert_output --partial "created=0 adopted=0 deferred=0 paused=0 resumed=0 renamed=0"
+    assert_output --partial "created=0 deferred=0 paused=0 resumed=0 renamed=0"
 }
 
-@test "mirror_sync: a rename onto a name used by another repository leaves the active mirror untouched" {
+@test "mirror_sync: a rename onto a name used by another repository pauses the old mirror and keeps its ID" {
     run_job
     assert_success
     mutate 's["gitea"]["repos"]["taken"] = {"name": "taken", "mirror": False, "topics": [], "created_at": "2026-01-01T00:00:00Z"}'
     mutate 'r = s["github"]["repos"][0]; r["name"] = "taken"; r["clone_url"] = "https://github.test/DevSecNinja/taken.git"'
     run_job
     assert_failure
-    assert_output --partial "taken: renamed upstream, but a different Gitea repository already uses the new name"
+    assert_output --partial "taken: renamed upstream, but a different Gitea repository already uses the new name; the old mirror is paused"
     run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"]["mirror_interval"])'
-    assert_output "(['github-id-101'], '1h0m0s')"
+    assert_output "(['github-id-101'], '0s')"
 }
 
 @test "mirror_sync: pausing an excluded mirror also makes it private" {
@@ -459,7 +465,7 @@ run_job() {
     mutate 's["gitea"]["fail_topics"] = ["alpha"]'
     run_job
     assert_failure
-    assert_output --partial "created=1 adopted=0 deferred=2"
+    assert_output --partial "created=1 deferred=2"
     mutate 's["gitea"]["fail_topics"] = []'
     run_job
     assert_output --partial 'msg="recovered mirror identity" repo="alpha"'
@@ -503,47 +509,15 @@ run_job() {
     assert_output "('0s', ['github-renamed-101', 'upstream-renamed'])"
 }
 
-@test "mirror_sync: an adopted mirror keeps its GitHub ID when the adoption's topic write fails" {
-    mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "mirror_interval": "8h0m0s", "original_url": "https://github.test/DevSecNinja/alpha", "topics": [], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}; s["gitea"]["fail_topics"] = ["alpha"]'
-    run_job
-    assert_failure
-    run python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["pending_ids"])' "${WORK}/state/state.json"
-    assert_output "{'alpha': 101}"
-    mutate 's["gitea"]["fail_topics"] = []; r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"'
-    run_job
-    assert_success
-    assert_output --partial 'msg="recovered mirror identity" repo="alpha"'
-    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["delta"]["topics"])'
-    assert_output "('0s', ['github-renamed-101', 'upstream-renamed'], ['github-id-101'])"
-}
-
-@test "mirror_sync: a failed adoption credential update is retried after the ID is recovered" {
-    mutate 's["gitea"]["org_exists"] = True; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "mirror_interval": "8h0m0s", "original_url": "https://github.test/DevSecNinja/alpha", "topics": [], "created_at": "2026-12-12T00:00:00Z", "mirror_last_sync_at": "2099-01-01T00:00:00Z"}; s["gitea"]["fail_credentials"] = ["alpha"]'
-    run_job
-    assert_failure
-    assert_output --partial "alpha: "
-    mutate 's["gitea"]["fail_credentials"] = []'
-    run_job
-    assert_success
-    assert_output --partial 'msg="recovered mirror identity" repo="alpha"'
-    run query '(s["gitea"]["repos"]["alpha"]["topics"], s["gitea"]["repos"]["alpha"].get("credential_matches"))'
-    assert_output "(['github-id-101'], True)"
-    run_job
-    assert_success
-    assert_output --partial "credentials_updated=0"
-}
-
-@test "mirror_sync: an unmanaged mirror older than the GitHub repository using its name is paused, not adopted" {
-    # Lost job state after a failed ID write: only the creation dates show
-    # that the mirror belongs to an earlier repository.
+@test "mirror_sync: a mirror whose ID was lost with the job state is paused, never adopted by a repository reusing its name" {
     mutate 's["gitea"]["fail_topics"] = ["alpha"]'
     run_job
     assert_failure
     rm -f "${WORK}/state/state.json"
-    mutate 's["gitea"]["fail_topics"] = []; r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"; s["github"]["repos"].append({"id": 555, "name": "alpha", "owner": {"login": "DevSecNinja"}, "clone_url": "https://github.test/DevSecNinja/alpha.git", "created_at": "2099-01-01T00:00:00Z"})'
+    mutate 's["gitea"]["fail_topics"] = []; r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"; s["github"]["repos"].append({"id": 555, "name": "alpha", "owner": {"login": "DevSecNinja"}, "clone_url": "https://github.test/DevSecNinja/alpha.git"})'
     run_job
     assert_failure
-    assert_output --partial "alpha: an unmanaged mirror with this name may belong to an earlier repository"
+    assert_output --partial "alpha: an unmanaged mirror already uses this name; it is paused"
     run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["topics"])'
     assert_output "('0s', [])"
 }
@@ -605,7 +579,7 @@ run_job() {
     mutate 's["gitea"]["fail_migrate"] = ["alpha", "beta", "gamma"]'
     run_job
     assert_failure
-    assert_output --partial "created=0 adopted=0 deferred=2"
+    assert_output --partial "created=0 deferred=2"
     run query 'len(s["gitea"]["migrations"])'
     assert_output "1"
 }

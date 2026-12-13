@@ -41,7 +41,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (38 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (36 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -282,11 +282,11 @@ topic `github-id-<id>`, so reruns never create duplicates.
 | Archived                                | `upstream-archived`                                       | Informational; keeps syncing                                                                                                                                                                                                                                |
 | Deleted, access revoked, or transferred | `upstream-missing`                                        | Paused (interval `0`), never deleted; resumes and loses the topic if it reappears                                                                                                                                                                           |
 | Listed in `GITEA_MIRROR_EXCLUDE`        | `mirror-excluded`                                         | Paused; resumes when removed from the list                                                                                                                                                                                                                  |
-| Renamed                                 | `upstream-renamed`, `github-renamed-<id>` on the old copy | Old mirror frozen; a new mirror is created under the new name. If the new name is taken by another repository, nothing changes and the job fails                                                                                                            |
+| Renamed                                 | `upstream-renamed`, `github-renamed-<id>` on the old copy | Old mirror frozen; a new mirror is created under the new name. If the new name is taken by another repository, the old mirror is paused and keeps its `github-id-<id>` topic, and the job fails until the collision is resolved; a later run then retries   |
 | Renamed back to an earlier name         | `github-id-<id>` restored on the frozen copy              | The frozen copy of the same repository ID and URL resumes; the other copy is frozen                                                                                                                                                                         |
 | Old name reused by another repository   | None                                                      | Not adopted onto the frozen copy; the job fails with a name collision for manual resolution                                                                                                                                                                 |
 | Earlier migration failed                | None                                                      | Gitea can leave a repository without a mirror row. Within twice `GITEA_MIGRATE_TIMEOUT` (1 hour) of its creation it may still be cloning, so the job defers it; after that the job fails closed and never deletes it ([manual cleanup](#manual-operations)) |
-| Unmanaged mirror of the same upstream   | `github-id-<id>` added                                    | Adopted only when the GitHub repository is older than the mirror: made private if needed, then adopted after its credentials are refreshed with the current token. Otherwise paused, and the job fails for [manual verification](#manual-operations)        |
+| Unmanaged mirror of the same upstream   | None                                                      | Made private and paused, never adopted automatically; the job fails until the operator verifies it ([Manual Operations](#manual-operations))                                                                                                                |
 
 The old copy of a renamed repository is frozen because its remote still points
 at the old URL, which GitHub redirects only until that name is reused.
@@ -304,25 +304,20 @@ at the old URL, which GitHub redirects only until that name is reused.
     repository behind.
 - **Privacy:** `FORCE_PRIVATE` covers only new repositories, so on every run
     the job makes every managed mirror, active or frozen, private before it
-    changes anything else, and does the same before adopting a mirror. The
-    privacy pass runs before the mass-pause guard, so a refused mass pause
+    changes anything else. It also makes a paused unmanaged mirror private.
+    The privacy pass runs before the mass-pause guard, so a refused mass pause
     never stops a mirror from being made private.
-- **Identity before migration or adoption:** before each migration, and
-    before adopting an existing unmanaged mirror, the job records
+- **Identity before migration:** before each migration the job records
     `<name> -> GitHub ID` under `pending_ids` in `./data/mirror-sync/state.json`
     and clears it once the `github-id-<id>` topic is written. If that write
-    failed, the next run writes the recorded ID back before any rename or
-    adoption handling (log `recovered mirror identity`). A successful recovery
-    forgets the stored token fingerprint, because an interrupted migration or
-    adoption may not have stored the current token: the same run refreshes
-    every managed mirror's credentials, and later runs retry until that
-    succeeds. If the write back fails again,
+    failed, the next run writes the recorded ID back before any rename
+    handling (log `recovered mirror identity`). If the write back fails again,
     the mirror is paused (interval `0`), and the repository with that ID and
     any repository using that name are deferred with an error until the ID is
     recorded; the normal update then resumes the mirror. An untracked mirror
-    cannot stay active after an upstream rename, and a repository that later
-    reuses the name is not adopted onto its history. Records for repositories
-    that no longer exist are dropped; an incomplete migration keeps its
+    cannot stay active after an upstream rename, so normal operation never
+    needs adoption. Records for repositories that no longer exist are
+    dropped; an incomplete migration keeps its
     [fail-closed handling](#manual-operations).
 - **Token rotation:** the job stores a SHA-256 fingerprint in
     `./data/mirror-sync/state.json`, next to the pending IDs. When it changes,
@@ -401,22 +396,23 @@ it and fails with "an incomplete migration is left behind". To resolve it:
 3. Delete the repository in its **Settings**, then run the job again; it
     creates a fresh mirror.
 
-**Verify a paused unmanaged mirror.** The job adopts an unmanaged mirror of
-the same upstream URL only when the GitHub repository was created before the
-mirror. Otherwise the mirror may belong to an earlier repository that used the
-same name, so the job pauses it and fails with "an unmanaged mirror with this
-name may belong to an earlier repository". To resolve it:
+**Verify a paused unmanaged mirror.** The job never adopts an unmanaged
+mirror. A mirror without a `github-id-<id>` topic that uses a wanted
+repository's name and points at the same upstream URL may belong to an earlier
+repository that used the same name, so the job makes it private, pauses it
+and fails with "an unmanaged mirror already uses this name". To resolve it:
 
 1. Compare the mirror's history with the GitHub repository, for example the
     earliest commit:
     `sudo docker exec gitea git -C /var/lib/gitea/git/repositories/devsecninja/<repo>.git rev-list --max-parents=0 --all`.
 2. If it is the same repository, add the topic `github-id-<id>` with the
     GitHub repository ID in Gitea (repository topics in the UI, or the
-    topics API). The next run manages and resumes it.
+    topics API). Then run the job once with a forced credential refresh (the
+    **Force a credential refresh** row above), so the mirror resumes with the
+    current token.
 3. If it belongs to an earlier repository, rename it in Gitea (for example
-    with a suffix) and keep it paused, so the job can create a fresh mirror
-    under the name. Delete it only after confirming that ZFS snapshots hold
-    its history.
+    with a suffix), or delete it only after confirming that ZFS snapshots
+    hold its history. The job can then create a fresh mirror under the name.
 
 ## GitHub Token Setup
 

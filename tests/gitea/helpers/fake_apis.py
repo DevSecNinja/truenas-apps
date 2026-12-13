@@ -175,8 +175,6 @@ class Handler(BaseHTTPRequestHandler):
                 return 204, None
             if sub == "" and method == "PATCH":
                 body = self.body()
-                if "mirror_password" in body and name in gt.get("fail_credentials", []):
-                    return 500, {"message": "synthetic credential failure"}
                 gt.setdefault("patches", []).append([name, sorted(body)])
                 if "private" in body:
                     repo["private"] = body["private"]

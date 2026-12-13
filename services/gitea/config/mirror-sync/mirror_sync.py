@@ -246,7 +246,6 @@ class GitHubRepo:
     fork: bool
     has_wiki: bool
     description: str
-    created: datetime | None = None
 
 
 @dataclass
@@ -339,7 +338,6 @@ class GitHub:
                     fork=bool(item.get("fork")),
                     has_wiki=bool(item.get("has_wiki")),
                     description=str(item.get("description") or "")[:2048],
-                    created=parse_time(item.get("created_at")),
                 ))
             path = next_link(resp.headers.get("link", ""))
         return repos
@@ -445,7 +443,6 @@ class Gitea:
 @dataclass
 class Report:
     created: list[str] = field(default_factory=list)
-    adopted: list[str] = field(default_factory=list)
     deferred: list[str] = field(default_factory=list)
     paused: list[str] = field(default_factory=list)
     resumed: list[str] = field(default_factory=list)
@@ -506,8 +503,8 @@ class Reconciler:
 
     def recover_pending(self, local: list[GiteaRepo]) -> None:
         # A mirror whose ID topic write failed after migration is otherwise
-        # untracked: a later upstream rename would leave it running, and a new
-        # repository reusing the name could be adopted onto its history.
+        # untracked: a later upstream rename would leave it running, and a
+        # repository reusing the name would find an unverifiable mirror.
         by_name = {r.name.lower(): r for r in local}
         for name, gid in self.pending_ids().items():
             repo = by_name.get(name)
@@ -535,12 +532,6 @@ class Reconciler:
                         self.report.errors.append(f"{repo.name}: pause failed: {pause_exc}")
                 continue
             repo.topics = topics
-            # The interrupted migration or adoption may not have stored the
-            # current credentials; forget the fingerprint so this run's
-            # rotation refreshes every managed mirror, and retries until it can.
-            state = self.load_state()
-            state.pop("token_fingerprint", None)
-            self.save_state(state)
             self.set_pending(name, None)
             log("info", "recovered mirror identity", repo=repo.name)
 
@@ -677,13 +668,18 @@ class Reconciler:
             raise SyncError("an existing mirror's GitHub ID is not recorded yet; retrying next run")
         if existing is not None and existing.name.lower() != gh.name.lower():
             # Check the new name before freezing the current copy, so a
-            # collision leaves the active mirror untouched.
+            # collision keeps its ID for a later retry.
             target = by_name.get(gh.name.lower())
             revivable = target is not None and target.mirror and not target.incomplete and \
                 f"{RENAMED_PREFIX}{gh.id}" in target.topics and \
                 normalize_clone_url(target.original_url) == normalize_clone_url(gh.clone_url)
             if target is not None and not revivable:
-                raise SyncError("renamed upstream, but a different Gitea repository already uses the new name")
+                # Stop fetching the old URL, which GitHub redirects only until
+                # the name is reused; the kept ID lets a later run retry.
+                if existing.interval != 0:
+                    self.gitea.patch(existing.name, {"mirror_interval": "0s"})
+                raise SyncError("renamed upstream, but a different Gitea repository already uses the new name; "
+                                "the old mirror is paused")
             self.retire_renamed(existing, gh)
             if revivable:
                 # Renamed back: the frozen copy of this same repository resumes.
@@ -718,17 +714,14 @@ class Reconciler:
                 raise SyncError("an incomplete migration is left behind; inspect it and delete it manually "
                                 "(see the Gitea README), then rerun")
             if same_upstream:
-                # A repository that reuses an earlier name is created after
-                # the mirror of the original existed. Adopt only a mirror
-                # created after its GitHub repository; otherwise pause it so
-                # a pruning fetch cannot replace its history, and fail closed.
-                if gh.created is None or clash.created is None or gh.created > clash.created:
-                    if clash.interval != 0:
-                        self.gitea.patch(clash.name, {"mirror_interval": "0s"})
-                    raise SyncError("an unmanaged mirror with this name may belong to an earlier repository; "
-                                    "it is paused for manual verification (see the Gitea README)")
-                self.adopt(clash, gh, login)
-                return
+                # A mirror without a recorded ID cannot prove which repository
+                # it belongs to: its URL and dates survive renames and name
+                # reuse. Stop its fetches and leave its identity to the operator.
+                self.ensure_private(clash)
+                if clash.interval != 0:
+                    self.gitea.patch(clash.name, {"mirror_interval": "0s"})
+                raise SyncError("an unmanaged mirror already uses this name; it is paused until its GitHub ID is "
+                                "verified and recorded (see the Gitea README)")
             raise SyncError("a different Gitea repository already uses this name")
         # Budget attempts, not successes: a failed migration can still leave a
         # repository behind, so failures must not bypass the cap.
@@ -770,20 +763,6 @@ class Reconciler:
             self.gitea.patch(repo.name, {"private": True})
             repo.private = True
             log("warn", "made mirror private", repo=repo.name)
-
-    def adopt(self, repo: GiteaRepo, gh: GitHubRepo, login: str) -> None:
-        # As for a new mirror, record the ID before the topic write can fail.
-        self.set_pending(repo.name, gh.id)
-        self.ensure_private(repo)
-        # Its remote may still carry an older token, so refresh it next.
-        self.set_credentials(repo.name, login)
-        self.report.credentials_updated += 1
-        self.gitea.set_topics(repo.name, self.desired_topics(repo.topics, gh))
-        self.set_pending(repo.name, None)
-        if repo.interval != self.cfg.interval_seconds:
-            self.gitea.patch(repo.name, {"mirror_interval": self.cfg.interval})
-        self.report.adopted.append(repo.name)
-        log("info", "adopted existing mirror", repo=repo.name)
 
     def retire_renamed(self, repo: GiteaRepo, gh: GitHubRepo) -> None:
         # The stored remote still names the old repository. GitHub redirects it
@@ -884,7 +863,7 @@ def run(started: float) -> int:
         log("error", "mirror problem", detail=problem)
     if report.deferred:
         log("warn", "new mirrors deferred to the next run", count=len(report.deferred))
-    log("info", "mirror sync summary", created=len(report.created), adopted=len(report.adopted),
+    log("info", "mirror sync summary", created=len(report.created),
         deferred=len(report.deferred), paused=len(report.paused), resumed=len(report.resumed),
         renamed=len(report.renamed), stale=len(report.stale), errors=len(report.errors),
         credentials_updated=report.credentials_updated)
