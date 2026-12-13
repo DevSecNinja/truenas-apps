@@ -439,8 +439,13 @@ has no effect. An empty value counts as unset and leaves the field to the dialog
 
 ### Rollback
 
-Remove `MAIL_INGEST_TRANSPORT` from `secret.sops.env` (or set it to `off`),
-commit, and redeploy with `dccd-app trek`.
+1. In **Admin → Settings → Booking mail import**, switch Import off. TREK 5.3.0
+    keeps processing mails it already fetched while Import is on, even with the
+    transport off, so this step stops queued mails from being added to trips.
+2. Remove the forwarding rule from your mail account.
+3. Remove `MAIL_INGEST_TRANSPORT` from `secret.sops.env` (or set it to `off`),
+    commit, and redeploy with `dccd-app trek`. This stops TREK from reading the
+    mailbox.
 
 ## Backup
 
