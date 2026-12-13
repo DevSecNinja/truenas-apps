@@ -17,7 +17,7 @@ services:
     labels: !override
       - homepage.group=Infrastructure
       - homepage.name=Traefik Forward Auth (svlazext)
-      - homepage.icon=traefik.svg
+      - homepage.icon=traefik.svg # traefik-forward-auth has no project logo; the Traefik logo marks it as Traefik middleware
       - homepage.href=https://auth-ext.${DOMAINNAME}
       - homepage.description=Authentication Service (svlazext)
       # Traefik
