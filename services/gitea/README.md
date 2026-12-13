@@ -41,7 +41,7 @@ reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
 - [config/db-backup.yml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/config/db-backup.yml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/gitea/secret.sops.env)
 
-Tests: `tests/gitea/mirror-sync.bats` (38 cases against fake GitHub, Gitea and
+Tests: `tests/gitea/mirror-sync.bats` (39 cases against fake GitHub, Gitea and
 Gatus APIs in `tests/gitea/helpers/fake_apis.py`) and
 `tests/gitea/compose-policy.bats` (static Compose invariants). Both run in the
 test workflow and the Lefthook bats hook.
@@ -322,10 +322,13 @@ at the old URL, which GitHub redirects only until that name is reused.
     handling (log `recovered mirror identity`). If the write back fails again,
     the mirror is paused (interval `0`), and the repository with that ID and
     any repository using that name are deferred with an error until the ID is
-    recorded; the normal update then resumes the mirror. An untracked mirror
-    cannot stay active after an upstream rename, so normal operation never
-    needs adoption. Records for repositories that no longer exist are
-    dropped; an incomplete migration keeps its
+    recorded; the normal update then resumes the mirror. While a migration
+    recorded under a pending ID may still be running, the job defers the same
+    GitHub repository under any other name (for example after an upstream
+    rename) with an error, so no second mirror can end up sharing its ID. An
+    untracked mirror cannot stay active after an upstream rename, so normal
+    operation never needs adoption. Records for repositories that no longer
+    exist are dropped; an incomplete migration keeps its
     [fail-closed handling](#manual-operations).
 - **Token rotation:** the job stores a SHA-256 fingerprint in
     `./data/mirror-sync/state.json`, next to the pending IDs. When it changes,

@@ -535,6 +535,18 @@ run_job() {
     assert_output "('0s', ['github-id-101'])"
 }
 
+@test "mirror_sync: an upstream rename during a pending migration creates no second mirror" {
+    run_job
+    assert_success
+    mutate 'import datetime; s["gitea"]["repos"]["alpha"] = {"name": "alpha", "mirror": True, "empty": True, "original_url": "https://github.test/DevSecNinja/alpha.git", "topics": [], "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}; r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"'
+    python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["pending_ids"] = {"alpha": 101}; json.dump(d, open(p, "w"))' "${WORK}/state/state.json"
+    run_job
+    assert_failure
+    assert_output --partial "delta: a migration of this repository under an earlier name is still pending"
+    run query '"delta" in s["gitea"]["repos"]'
+    assert_output "False"
+}
+
 @test "mirror_sync: a token rotation is not recorded while a migration is pending" {
     run_job
     assert_success

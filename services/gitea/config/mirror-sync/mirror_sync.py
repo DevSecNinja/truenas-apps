@@ -461,6 +461,8 @@ class Reconciler:
         self.attempts = 0
         # Name -> GitHub ID of mirrors whose recorded ID could not be written back.
         self.unresolved: dict[str, int] = {}
+        # Name -> GitHub ID of migrations that may still be running.
+        self.in_flight: dict[str, int] = {}
 
     @property
     def state_path(self) -> str:
@@ -510,6 +512,7 @@ class Reconciler:
             repo = by_name.get(name)
             if repo is not None and repo.mirror and repo.incomplete:
                 # The incomplete-migration handling applies; keep the record.
+                self.in_flight[name] = gid
                 continue
             if repo is None or not repo.mirror or repo.github_id() is not None or \
                     any(t.startswith(RENAMED_PREFIX) for t in repo.topics):
@@ -686,6 +689,10 @@ class Reconciler:
                   login: str) -> None:
         if gh.name.lower() in self.unresolved or gh.id in self.unresolved.values():
             raise SyncError("an existing mirror's GitHub ID is not recorded yet; retrying next run")
+        if any(gid == gh.id and name != gh.name.lower() for name, gid in self.in_flight.items()):
+            # A second mirror now would share the GitHub ID once it finishes.
+            raise SyncError("a migration of this repository under an earlier name is still pending; "
+                            "retrying next run")
         if existing is not None and existing.name.lower() != gh.name.lower():
             # Check the new name before freezing the current copy, so a
             # collision keeps its ID for a later retry.
