@@ -348,6 +348,9 @@ integration tests run in a standard runner after `mise-action` installs the pinn
 Age and SOPS. The real SOPS tests may skip locally when those tools are unavailable, but missing
 `mise`, Age, or SOPS is a hard failure under CI. E2E tests run in a runner with Docker available.
 
-Lefthook's unit checks run both `tests/dccd/unit/` and `tests/sops-secrets/unit/`, catching fast
-regressions before they reach CI. CI runs both projects' unit and integration suites; DCCD E2E tests
-run separately with Docker available.
+Lefthook's `bats` pre-commit hook runs `scripts/lefthook-bats.sh`, which picks only the unit test
+directories that match the staged files. Shared helpers (`tests/*/helpers/`), `tests/setup_libs.sh`,
+shared scripts and unknown paths select the full unit suite, and every Compose change also runs
+`tests/dccd/unit/compose_image_discovery.bats`. `tests/workflows/lefthook_bats_scope.bats` guards the
+mapping: every test directory must be in its full-suite list or an explicit allowlist. CI always runs
+the full unit and integration suites; DCCD E2E tests run separately with Docker available.

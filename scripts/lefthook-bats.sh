@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Pre-commit helper: run only the BATS directories relevant to the staged files.
-# Shared scripts, helpers and unknown paths fall back to the full unit suite.
-# CI always runs the full suite (scripts/gha-run-bats.sh).
+# Shared scripts, shared test helpers/setup and unknown paths fall back to the
+# full unit suite. CI always runs the full suite (scripts/gha-run-bats.sh).
+# tests/workflows/lefthook_bats_scope.bats guards this mapping against rot.
 #
 # Usage: lefthook-bats.sh [--print] <staged file>...
-#   --print  print the selected test directories instead of running them
+#   --print  print the selected test paths instead of running them
 
 set -euo pipefail
 
@@ -16,6 +17,8 @@ full_suite=(
     tests/traefik-forward-auth
     tests/openclaw
 )
+# Checks every tracked Compose file against the image scanners.
+compose_discovery=tests/dccd/unit/compose_image_discovery.bats
 
 print_only=false
 if [[ "${1:-}" == "--print" ]]; then
@@ -29,10 +32,18 @@ pick() {
     selected[$1]=1
 }
 full=false
+compose_changed=false
 
 for file in "$@"; do
+    case "${file##*/}" in
+    compose*.yaml | compose*.yml | docker-compose*.yaml | docker-compose*.yml) compose_changed=true ;;
+    *) ;;
+    esac
+
     case "${file}" in
     scripts/lefthook-bats.sh | tests/workflows/*) ;; # covered by the workflow-pin-tests hook
+    # Shared helpers and setup can be loaded from any test directory.
+    tests/setup_libs.sh | tests/*/helpers/*) full=true ;;
     scripts/dccd.sh | tests/dccd/*) pick "tests/dccd/unit" ;;
     scripts/generate-sops-secrets.sh | scripts/validate-sops-secrets.sh | scripts/check-sops-encryption.sh | tests/sops-secrets/*) pick "tests/sops-secrets/unit" ;;
     services/immich/* | tests/immich/*) pick "tests/immich" ;;
@@ -40,6 +51,7 @@ for file in "$@"; do
     services/traefik-forward-auth/* | tests/traefik-forward-auth/*) pick "tests/traefik-forward-auth" ;;
     services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
+    services/*/compose*.yaml | services/*/compose*.yml | services/*/docker-compose*.yaml | services/*/docker-compose*.yml) ;; # compose discovery only
     *) full=true ;;
     esac
 done
@@ -51,6 +63,8 @@ else
     for dir in "${full_suite[@]}"; do
         if [[ -n "${selected[${dir}]:-}" ]]; then
             dirs+=("${dir}")
+        elif [[ "${dir}" == "tests/dccd/unit" && "${compose_changed}" == true ]]; then
+            dirs+=("${compose_discovery}")
         fi
     done
 fi
