@@ -496,6 +496,10 @@ ${TREK_REPO_ROOT}/services/trek/compose.yaml"
 	run yq -o=json -I=0 '.entryPoints."trek-dawarich"' "${config}/traefik.yml"
 	assert_success
 	assert_output '{"address":":8446","http":{"middlewares":["trek-dawarich-ipallowlist@file"]}}'
+	# Routers without explicit entrypoints must not attach to :8446.
+	run yq -r '.entryPoints | to_entries | map(select(.value.asDefault == true) | .key) | join(",")' \
+		"${config}/traefik.yml"
+	assert_output http,https,monitoring,metrics
 	run yq -r '.http.middlewares."trek-dawarich-ipallowlist".ipAllowList.sourceRange | join(",")' \
 		"${config}/rules/middlewares.yml"
 	assert_output 172.30.100.32/29

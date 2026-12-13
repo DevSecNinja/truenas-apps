@@ -654,7 +654,7 @@ flowchart LR
 | Router        | `dawarich-trek-rtr`: ``Host(`dawarich-api`)``, `GET` only, six exact read-only `/api/v1` paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))           |
 | Headers       | `chain-no-auth-dawarich-trek@file` adds `X-Forwarded-Proto: https`; `dawarich-trek-host` rewrites `Host` and `X-Forwarded-Host` to `dawarich.${DOMAINNAME}`                    |
 | App auth      | Each request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                         |
-| Other routers | Routers that declare no entrypoint are Host-bound to `*.${DOMAINNAME}` names, which TREK does not resolve to this entrypoint                                                   |
+| Other routers | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `trek-dawarich` does not, so routers that declare no entrypoint never attach to `:8446`                     |
 | TREK egress   | `ALLOW_INTERNAL_NETWORK: "true"` is a global TREK switch with no per-host allowlist; accepted while TREK has only the administrator user. Loopback and link-local stay blocked |
 
 Deploy `_bootstrap` before Traefik and TREK; both reference the network as external.

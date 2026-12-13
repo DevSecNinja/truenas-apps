@@ -8,9 +8,13 @@ global:
   checkNewVersion: false
   sendAnonymousUsage: false
 
+# Routers that declare no entrypoints attach to every asDefault entrypoint.
+# The four public/internal entrypoints below keep that behavior; trek-dawarich
+# is deliberately not a default so only its explicit router is served there.
 entryPoints:
   http:
     address: ":80"
+    asDefault: true
     http:
       redirections:
         entryPoint:
@@ -19,6 +23,7 @@ entryPoints:
           permanent: true
   https:
     address: ":443"
+    asDefault: true
     http:
       tls: {}
   # Internal-only entrypoint for Gatus health checks. Not published to the host
@@ -28,6 +33,7 @@ entryPoints:
   # no other container can use this entrypoint to bypass forward-auth.
   monitoring:
     address: ":8444"
+    asDefault: true
     observability:
       accessLogs: false
     http:
@@ -41,6 +47,7 @@ entryPoints:
   # service, and entrypoint topology).
   metrics:
     address: ":8082"
+    asDefault: true
     observability:
       accessLogs: false
     http:
