@@ -15,8 +15,11 @@ const renovate = JSON.parse(JSON.stringify(runInNewContext(
 )));
 const rules = renovate.packageRules;
 
-const enablesDigest = (rule) => rule.enabled === true && (rule.matchUpdateTypes ?? []).includes("digest");
-const dockerDigestRules = rules.filter((rule) => enablesDigest(rule) && (rule.matchDatasources ?? []).includes("docker"));
+// An omitted selector matches everything, so a rule without matchUpdateTypes
+// or matchDatasources also re-enables Docker digest updates.
+const matchesAll = (rule, field, value) => !Object.hasOwn(rule, field) || rule[field].includes(value);
+const enablesDigest = (rule) => rule.enabled === true && matchesAll(rule, "matchUpdateTypes", "digest");
+const dockerDigestRules = rules.filter((rule) => enablesDigest(rule) && matchesAll(rule, "matchDatasources", "docker"));
 const publisherRules = dockerDigestRules.filter((rule) => !Object.hasOwn(rule, "matchCurrentValue"));
 
 // Enough of Renovate's glob matching for the literal and `/**` patterns used here.
@@ -26,7 +29,8 @@ function globMatches(pattern, name) {
 }
 
 function digestEnabledForAllTags(name) {
-    return publisherRules.some((rule) => rule.matchPackageNames.some((pattern) => globMatches(pattern, name)));
+    return publisherRules.some((rule) => !Object.hasOwn(rule, "matchPackageNames")
+        || rule.matchPackageNames.some((pattern) => globMatches(pattern, name)));
 }
 
 test("digest_policy: exactly one publisher-wide rule with the reviewed allowlist", () => {
