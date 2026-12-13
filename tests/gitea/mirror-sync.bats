@@ -493,14 +493,14 @@ run_job() {
     mutate 's["gitea"]["fail_topics"] = ["alpha"]'
     run_job
     assert_failure
-    mutate 'r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"; s["github"]["repos"].append({"id": 555, "name": "alpha", "owner": {"login": "DevSecNinja"}, "clone_url": "https://github.test/DevSecNinja/alpha.git"})'
+    mutate 'r = s["github"]["repos"][0]; r["name"] = "delta"; r["clone_url"] = "https://github.test/DevSecNinja/delta.git"; s["github"]["repos"].append({"id": 555, "name": "alpha", "owner": {"login": "DevSecNinja"}, "clone_url": "https://github.test/DevSecNinja/alpha.git"}); s["gitea"]["repos"]["alpha"]["private"] = False'
     run_job
     assert_failure
     assert_output --partial "alpha: could not record its GitHub ID"
     assert_output --partial "alpha: an existing mirror's GitHub ID is not recorded yet"
     assert_output --partial "delta: an existing mirror's GitHub ID is not recorded yet"
-    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["topics"], "delta" in s["gitea"]["repos"])'
-    assert_output "('0s', [], False)"
+    run query '(s["gitea"]["repos"]["alpha"]["mirror_interval"], s["gitea"]["repos"]["alpha"]["topics"], "delta" in s["gitea"]["repos"], s["gitea"]["repos"]["alpha"]["private"])'
+    assert_output "('0s', [], False, True)"
     mutate 's["gitea"]["fail_topics"] = []'
     run_job
     assert_failure

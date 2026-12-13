@@ -517,6 +517,9 @@ class Reconciler:
                 continue
             topics = sorted({t for t in repo.topics if not t.startswith(ID_PREFIX)} | {f"{ID_PREFIX}{gid}"})
             try:
+                # Make it private first: an unresolved mirror is skipped by the
+                # later privacy passes.
+                self.ensure_private(repo)
                 self.gitea.set_topics(repo.name, topics)
             except SyncError as exc:
                 self.unresolved[name] = gid
