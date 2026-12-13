@@ -78,6 +78,16 @@ http:
         middlewares:
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
+    # Internal API gateway chain for Outline as a provider (OpenClaw's
+    # read-only MCP hop). Outline sets FORCE_HTTPS, and the secure headers
+    # middleware supplies X-Forwarded-Proto: https so the plain HTTP hop is
+    # accepted. Outline still requires the caller's scoped API key; the
+    # router adds the Host rewrite (outline-internal-api-host).
+    chain-internal-api-outline:
+      chain:
+        middlewares:
+          - "middlewares-rate-limit"
+          - "middlewares-secure-headers"
     chain-auth:
       chain:
         middlewares:

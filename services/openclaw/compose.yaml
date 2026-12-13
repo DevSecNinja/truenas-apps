@@ -167,6 +167,9 @@ services:
       # Read-only (bookmarks:read) Karakeep API key, passed only to the stdio MCP server
       # through ./data/openclaw.json (mcp.servers.karakeep.env).
       - KARAKEEP_API_KEY=${KARAKEEP_API_KEY:-}
+      # Scoped API key of a dedicated Outline Viewer user, sent only as the Bearer
+      # header of mcp.servers.outline in ./data/openclaw.json (Internal API gateway).
+      - OUTLINE_API_KEY=${OUTLINE_API_KEY:-}
     deploy:
       update_config:
         order: start-first

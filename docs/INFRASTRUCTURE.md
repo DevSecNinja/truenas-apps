@@ -1151,12 +1151,15 @@ prerequisite. No dataset, UID, or GID changes are involved. See
 The internal `api-openclaw` network is OpenClaw's consumer network for the
 Internal API gateway. It is owned by `_bootstrap` (attached to
 `arr-egress-init` so Docker creates it) and referenced as external by
-`openclaw` and `traefik` only; providers such as Karakeep do not join it. It
-has the fixed subnet `172.30.100.40/29` (dynamic range `172.30.100.40/30`) from
-the reserved `172.30.100.32/27` consumer block, listed in
-`internal-api-ipallowlist` on Traefik's unpublished `:8446` entrypoint.
+`openclaw` and `traefik` only; providers such as Karakeep and Outline do not
+join it. It has the fixed subnet `172.30.100.40/29` (dynamic range
+`172.30.100.40/30`) from the reserved `172.30.100.32/27` consumer block, listed
+in `internal-api-ipallowlist` on Traefik's unpublished `:8446` entrypoint.
 OpenClaw's stdio Karakeep MCP server uses it to reach the
-`karakeep-api-openclaw` router.
+`karakeep-api-openclaw` router. OpenClaw's gateway, as the HTTP MCP client for
+Outline's built-in MCP server, uses it to reach the `outline-api-openclaw`
+router (see the
+[OpenClaw guide](services/openclaw.md#outline-access-read-only)).
 On rollout, run `dccd-app _bootstrap` before `dccd-all` so the network exists
 before Traefik or OpenClaw redeploys; a full `dccd.sh` run processes
 `_bootstrap` first on a fresh host. No dataset, UID, GID, secret, or DNS

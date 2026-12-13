@@ -90,11 +90,12 @@ services:
         ipv4_address: 172.30.100.38
         aliases:
           - dawarich.internal-api
-      # Internal API gateway for OpenClaw (read-only Karakeep MCP hop).
+      # Internal API gateway for OpenClaw (read-only Karakeep and Outline MCP hops).
       api-openclaw:
         ipv4_address: 172.30.100.46
         aliases:
           - karakeep.internal-api
+          - outline.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:

@@ -46,7 +46,7 @@ device pairing approval instead.
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
-- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `api-openclaw` (internal [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) consumer network, `172.30.100.40/29`, shared only with Traefik, see [Karakeep Access (Read-Only)](#karakeep-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
+- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `api-openclaw` (internal [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) consumer network, `172.30.100.40/29`, shared only with Traefik, see [Karakeep Access (Read-Only)](#karakeep-access-read-only) and [Outline Access (Read-Only)](#outline-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
@@ -82,6 +82,7 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 | `HOME_ASSISTANT_TOKEN`        | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)                                                |
 | `KARAKEEP_API_KEY`            | Optional. `bookmarks:read`-only Karakeep API key of the owner's account, referenced from `openclaw.json` (`mcp.servers.karakeep.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY`, never committed in plaintext. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) |
 | `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)                                                                         |
+| `OUTLINE_API_KEY`             | Optional. Scoped API key of the dedicated Outline Viewer user, referenced from `openclaw.json` (`mcp.servers.outline.headers`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable OUTLINE_API_KEY`, never committed in plaintext. See [Outline Access (Read-Only)](#outline-access-read-only)           |
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -956,7 +957,7 @@ With a `bookmarks:read` key on a disposable Karakeep 0.35.0 at the deployed dige
 - **No page content by default**: `get-bookmark` calls the API with `includeContent=false` (metadata, text-bookmark text, summary, tags), and `search-bookmarks` returns compact results without page content. `get-bookmark-content` (the full article as Markdown) is not enabled. It needs no extra scope, but enabling it adds full untrusted web page text to the agent context.
 - **Process-wide key**: `KARAKEEP_API_KEY` is an environment variable of the whole gateway, from the shared `.env` (convention only, like `HOME_ASSISTANT_TOKEN`). The `main` agent cannot read it because its runtime, fs, secrets, terminal and gateway tools are denied.
 - **Network path from `main`**: `main` runs in the same gateway, which joins `api-openclaw`. From that subnet the Internal API gateway admits only the two `GET` paths, and Karakeep still requires the key. `main` cannot read the key, and OpenClaw's `web_fetch` blocks private addresses by default (source-derived).
-- **Other OpenClaw provider hops**: `api-openclaw` is OpenClaw's general consumer network. Other OpenClaw provider hops (Home Assistant, the TREK MCP endpoint) can later use it through new `<provider>-api-openclaw` routers; they are not migrated here.
+- **Other OpenClaw provider hops**: `api-openclaw` is OpenClaw's general consumer network. Outline already uses it through `outline-api-openclaw` (see [Outline Access (Read-Only)](#outline-access-read-only)). Other OpenClaw provider hops (Home Assistant, the TREK MCP endpoint) can later use it through new `<provider>-api-openclaw` routers; they are not migrated here.
 - **Order of config and secret**: `${VAR}` references in `openclaw.json` are resolved at load, and a missing or empty variable raises `MissingEnvVarError` (source-derived, `src/config/env-substitution.ts`). Add the MCP entry only after `KARAKEEP_API_KEY` is deployed, the same order as the Home Assistant token.
 - **Answers can mislead**: links in answers still need care.
 - **Data leaves the host**: whatever the agent reads is sent to the model provider.
@@ -1106,6 +1107,194 @@ Review of `@karakeep/mcp` per [Upstream Dependency Maintenance](../ARCHITECTURE.
 | Runtime code        | A single self-contained bundle (`dist/index.js`, only `node:` imports). The dependencies declared in the lockfile (such as `@karakeep/sdk`, `@modelcontextprotocol/server` 2.5.0, `zod`, `turndown`) are installed but not loaded at runtime                                                                                                               |
 | License             | AGPL-3.0; installed at deploy time, not redistributed by this repository                                                                                                                                                                                                                                                                                   |
 | Runtime             | Node 24.22.1 from the already pinned OpenClaw image; no new image adopted                                                                                                                                                                                                                                                                                  |
+
+## Outline Access (Read-Only)
+
+OpenClaw can search and read the Outline wiki (`services/outline`) through the MCP server built into Outline 1.11.0. The goal is a dedicated `outline` agent that finds and reads documents and cannot change anything. It follows the [Karakeep Access (Read-Only)](#karakeep-access-read-only) model, uses the same Internal API gateway consumer network, and reuses the offline procedure from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent).
+
+<!-- dprint-ignore -->
+!!! warning "Validated with synthetic data only"
+    The setup was tested end to end on a disposable Outline 1.11.0 with
+    synthetic data (see [Outline validation](#outline-validation)). It has not
+    been run on `svlnas`, against the real Outline data, with the DHI Traefik
+    image, with Entra sign-in for the Viewer user, through the Control UI, with
+    `tools.effective` on a running gateway, or with a real model. Items marked
+    source-derived come from the OpenClaw 2026.12.2 or Outline 1.11.0 source
+    and are not verified on the host.
+
+### Outline MCP design
+
+```mermaid
+flowchart LR
+    OC["openclaw: gateway + HTTP MCP client"] -->|"api-openclaw"| EP["Traefik :8446 internal-api + ipAllowList"]
+    EP --> RTR["outline-api-openclaw: ClientIP, POST, /mcp"]
+    RTR -->|"outline-frontend"| OL["outline: Viewer API key"]
+```
+
+- **Built into Outline**: the MCP server ships with Outline (source-derived, `server/routes/mcp`), so no image, package or installer is added. The endpoint is `POST /mcp`, streamable HTTP and stateless (no session id). Outline answers `GET` and `DELETE` on `/mcp` with 405 and other `/mcp/*` paths with 404.
+- **HTTP, not stdio**: unlike the Karakeep setup, the OpenClaw gateway is the MCP client itself (`url` and `transport: "streamable-http"`) and sends the key as an `Authorization: Bearer` header. Outline accepts a normal API key (`ol_api_...`) there.
+- **Internal API gateway**: OpenClaw calls `http://outline.internal-api:8446/mcp` over `api-openclaw`, the consumer network described in [Karakeep MCP design](#karakeep-mcp-design). Traefik carries the alias `outline.internal-api` next to `karakeep.internal-api` on that network. Outline joins no OpenClaw network, and Traefik forwards over `outline-frontend`. The public `docs.${DOMAINNAME}` router uses forward-auth, which a machine client cannot complete.
+- **Router**: `outline-api-openclaw` on the `internal-api` entrypoint matches ``Host(`outline.internal-api`) && ClientIP(`172.30.100.40/29`) && Method(`POST`) && Path(`/mcp`)`` and forwards to `outline-svc`. The REST API under `/api` is not routed.
+- **Chain and Host rewrite**: `chain-internal-api-outline@file` applies rate limiting and `middlewares-secure-headers`, which sets `X-Forwarded-Proto: https`. Outline runs with `FORCE_HTTPS=true` and trusts proxy headers, so it refuses a plain-HTTP `POST` without that header. Unlike Karakeep, the router also uses `outline-internal-api-host`, which rewrites `Host` and `X-Forwarded-Host` to `docs.${DOMAINNAME}` so the issuer and URLs in responses use the public name.
+
+### Outline read-only layers
+
+Read-only is enforced in four layers: the Viewer role and the key scopes on the Outline server, the method and path allowlist on the Traefik router, and the OpenClaw tool filter with the per-agent allow list.
+
+| Layer                 | Setting                                                                                                                                                                                                   | Enforced by    |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| Outline role          | Dedicated user with the Viewer role. It reads every workspace-shared collection plus the private collections it is a member of. Document writes and other private collections are refused                 | Outline server |
+| API key scopes        | `documents.list documents.info collections.list collections.info collections.documents`. Outline registers only the tools these scopes grant (source-derived), so write tools do not exist in the session | Outline server |
+| Gateway allowlist     | `outline-api-openclaw` admits only `POST` on `/mcp` from the `api-openclaw` subnet. Any other method, path, consumer subnet or host returns a Traefik 404 before the request reaches Outline              | Traefik        |
+| MCP tool filter       | `toolFilter.include` limited to `list_documents`, `list_collections`, `list_collection_documents` and `fetch`. Tools that a broader key would expose stay hidden                                          | OpenClaw       |
+| Per-agent tool policy | The `outline` agent allows only the four `outline__*` tools. The `main` agent denies `outline__*` and the tools that could read the key                                                                   | OpenClaw       |
+
+Outline registers only the MCP tools whose scope the key grants (source-derived, `AuthenticationHelper.canAccess`). Write, comment, user, template and attachment tools therefore do not exist in the session, and a call returns "Tool ... not found". The resulting tools:
+
+| Tool                        | Purpose                                                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `list_documents`            | Full-text search, or recent documents without a query                                                                           |
+| `list_collections`          | Collections the Viewer user can read                                                                                            |
+| `list_collection_documents` | Document tree of one collection                                                                                                 |
+| `fetch`                     | One document or collection. `resource` is limited to `document` and `collection`; users, attachments and templates are excluded |
+
+The Viewer role and the key scopes are independent server-side layers. In the validation, a Viewer key without scopes exposed all 19 tools, yet document create, update and delete still returned an authorization error. A scoped key on an account with a wider role would lose the role layer, which is why the account is a Viewer.
+
+### Outline limits
+
+- **Read access follows the Viewer user**: a non-guest member, including a Viewer, reads every collection that is not private (shared with the whole workspace), plus the private collections it is a member of (source-derived, `server/policies/collection.ts`). To keep a collection away from the agent, make it private (no workspace-wide access) and do not add the Viewer to it. A Guest would see only its member collections, but Guests cannot create API keys, so Guest is not an option.
+- **Not free of side effects**: read tools still make Outline write search history (a `SearchQuery` with source MCP), `lastActiveAt` on the user and the API key, and an MCP flag on the user (source-derived). Document content stays read-only.
+- **Server text reaches the agent**: Outline sends MCP server instructions to clients, plus the optional workspace MCP guidance an admin can set (source-derived). Treat changes to that admin text as changes to the agent's instructions.
+- **MCP is a workspace preference**: it is on by default (source-derived, `TeamPreference.MCP`). The integration depends on it staying on in Outline Settings.
+- **The Viewer account is a full login**: members, including Viewers, can create API keys by default (source-derived, `MembersCanCreateApiKey`). Protect the second Entra account like any other credential.
+- **`GET /mcp` returns 404**: OpenClaw's streamable HTTP client also opens an optional SSE `GET /mcp`. The router allows `POST` only, so Traefik answers 404. In the validation this did not affect calls and surfaced no errors. Traefik's access log keeps 4xx responses, so these lines appear there from the `api-openclaw` source address and are expected.
+- **Process-wide key**: `OUTLINE_API_KEY` is an environment variable of the whole gateway, from the shared `.env` (convention only, like `KARAKEEP_API_KEY`). The `main` agent cannot read it because its runtime, fs, secrets, terminal and gateway tools are denied.
+- **Network path from `main`**: `main` runs in the same gateway, which joins `api-openclaw`. From that subnet the Internal API gateway admits only `POST /mcp` to Outline, and Outline still requires the key, which `main` cannot read.
+- **Order of config and secret**: a missing or empty `${VAR}` in `openclaw.json` raises `MissingEnvVarError` at load (source-derived, `src/config/env-substitution.ts`). Add the MCP entry only after `OUTLINE_API_KEY` is deployed, the same order as Karakeep.
+- **Answers can mislead**: links and summaries in answers still need care.
+- **Data leaves the host**: whatever the agent reads is sent to the model provider.
+
+### Dedicated Outline agent
+
+The reference configuration in JSON5:
+
+```json5
+{
+  mcp: { servers: { outline: {
+    url: "http://outline.internal-api:8446/mcp",
+    transport: "streamable-http",
+    headers: { Authorization: "Bearer ${OUTLINE_API_KEY}" },
+    toolFilter: { include: ["list_documents", "list_collections", "list_collection_documents", "fetch"] },
+  } } },
+  agents: { entries: {
+    main: { tools: { deny: ["homeassistant__*", "karakeep__*", "outline__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] } },
+    outline: {
+      workspace: "~/.openclaw/workspace-outline",
+      agentDir: "~/.openclaw/agents/outline/agent",
+      tools: {
+        allow: ["outline__list_documents", "outline__list_collections", "outline__list_collection_documents", "outline__fetch"],
+        deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation", "group:nodes", "group:sessions", "group:messaging", "group:media"],
+      },
+    },
+  } },
+}
+```
+
+- `toolFilter.include` takes raw MCP tool names. Inside OpenClaw the names become `<server>__<tool>`. Outline's names already use underscores, so the agent allow list uses `outline__list_documents` and the like.
+- `agents.entries.main.tools.deny` replaces the whole array, so it repeats the Home Assistant and Karakeep entries. If the Karakeep phase 1 is applied again later, add `outline__*` to its list too.
+- The global settings from the Home Assistant setup (agent-to-agent calls off, self-only session visibility, `agents.ownership` and `agents.defaults.systemAgent`) apply here too. If Home Assistant access is not set up, apply them first as described in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent).
+- `config get mcp.servers.outline` shows the `Authorization` header as `__OPENCLAW_REDACTED__`. The file keeps the `${OUTLINE_API_KEY}` reference.
+
+Apply the configuration in two phases, with the gateway stopped, through the `openclaw_offline` function defined in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) (define it again in a new shell). That section explains why the writes run offline. Before each phase take the `openclaw.json` backup from that section, and after `sudo docker start openclaw` run its health loop and continue only on `healthy`.
+
+Phase 1 is the isolation policy and must be in place before phase 2. The `main` deny list must already exclude the runtime, fs, secrets, terminal and gateway tools before the key exists on the gateway. On `svlnas` it does, from the Home Assistant phase 1, so the key can be deployed with the merge. On a host without that deny list, apply phase 1 before the key is deployed:
+
+```sh
+sudo docker stop openclaw
+openclaw_offline agents add outline --workspace '~/.openclaw/workspace-outline' --agent-dir '~/.openclaw/agents/outline/agent'
+openclaw_offline config set --batch-json '[{"path":"agents.entries.main.tools.deny","value":["homeassistant__*","karakeep__*","outline__*","group:runtime","group:fs","group:automation","gateway","secrets","terminal"]},{"path":"agents.entries.outline.tools.allow","value":["outline__list_documents","outline__list_collections","outline__list_collection_documents","outline__fetch"]},{"path":"agents.entries.outline.tools.deny","value":["group:web","group:ui","group:runtime","group:fs","group:automation","group:nodes","group:sessions","group:messaging","group:media"]}]'
+sudo docker start openclaw
+```
+
+Then run the `tools.effective` check for `main` from the Home Assistant section. The same tools must show status `excluded`, and no `outline__*` tool may be listed.
+
+Phase 2 adds the MCP server, after `OUTLINE_API_KEY` is deployed and `dccd-all` or `dccd-app openclaw` has decrypted it:
+
+```sh
+sudo docker stop openclaw
+openclaw_offline config set --batch-json '[{"path":"mcp.servers.outline","value":{"url":"http://outline.internal-api:8446/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${OUTLINE_API_KEY}"},"toolFilter":{"include":["list_documents","list_collections","list_collection_documents","fetch"]}}}]'
+sudo docker start openclaw
+```
+
+Single quotes keep `${OUTLINE_API_KEY}` literal, so OpenClaw resolves it and the raw key is never written to `openclaw.json`. If the gateway does not become healthy, restore the backup and check `sudo docker logs --tail 20 openclaw`.
+
+Optional, not scripted:
+
+- **Presentation**: set `agents.entries.outline.identity.name` to `Outline` and `agents.entries.outline.description` to `Read-only wiki search`, like the [Home Assistant agent profile](#home-assistant-agent-profile).
+- **Binding**: a peer binding works like the Home Assistant one, and the same `bindings` merge rules apply. The Control UI agent picker works without a binding.
+
+Never reuse an `agentDir` between agents.
+
+### Outline validation
+
+The validation ran on rootless podman with Outline 1.11.0 at the deployed digest, Postgres 18.6 and Redis 8.10 at the deployed digests, and upstream Traefik v3.7.19 with the repository's `traefik.yml`, `config/rules` and the extracted Outline labels (subnets substituted to avoid clashes with other test stacks on the shared machine). OpenClaw 2026.12.2 was configured offline against a stub model endpoint, with `openclaw agent --local`. The synthetic data was an admin and a Viewer user, two private collections (`Homelab` with the Viewer as a read member, `Private` without it), and four documents, one with a prompt-injection style instruction.
+
+| Check                   | Result                                                                                                                                                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scoped key tool list    | Exactly `fetch`, `list_collection_documents`, `list_collections` and `list_documents`                                                                                                                            |
+| Reads                   | Search, fetch and the collection list returned 200 with the synthetic data. Fetching the `Private` document returned an authorization error, and `fetch` with resource `user` returned an input validation error |
+| Writes                  | `create_document` and `delete_document` returned "Tool ... not found". The document count was unchanged after the denied writes                                                                                  |
+| Broader keys            | A `read` scoped key also exposed `list_comments`, `list_templates` and `list_users`. A Viewer key without scopes exposed all 19 tools, but document create, update and delete returned an authorization error    |
+| Missing or wrong key    | 401                                                                                                                                                                                                              |
+| Gateway methods         | `GET`, `DELETE`, `PUT`, `PATCH` and `HEAD` on `/mcp` returned 404                                                                                                                                                |
+| Gateway paths           | `POST` on `/mcp/`, `/mcp/sse`, `/.well-known/oauth-protected-resource`, `/_health` and `/` returned 404                                                                                                          |
+| Gateway REST API        | `POST` on `/api/documents.list`, `/api/documents.create`, `/api/documents.delete` and `/api/apiKeys.list` returned 404, as did `GET /api/documents.list`                                                         |
+| Gateway host and source | The Traefik IP as `Host`, a consumer subnet admitted by the entrypoint but not by the router `ClientIP`, and a container on `outline-frontend` calling `:8446` all returned 404                                  |
+| `outline` agent         | The catalog held only the four `outline__*` tools plus OpenClaw's control tools (`tool_search`, `tool_describe`, `dispatch_action`). Search and fetch returned the synthetic documents                           |
+| Filtered tools          | `outline__create_document` and `outline__delete_document` returned "Unknown tool id". With the broader `read` key, `outline__list_users` still returned "Unknown tool id"                                        |
+| `main` agent            | No Outline tools in its catalog; a dispatch returned "Unknown tool id"                                                                                                                                           |
+| Untrusted marking       | MCP results were wrapped in an `EXTERNAL_UNTRUSTED_CONTENT` block                                                                                                                                                |
+| Secret handling         | The key value was in no Traefik log, Outline log, agent output or file under the OpenClaw state directory. The Traefik logs had no `Authorization` mention, and `openclaw.json` kept `${OUTLINE_API_KEY}`        |
+
+### Outline prompt injection
+
+Document titles and text can carry instructions aimed at the model, including text pasted into the wiki from elsewhere. Mitigations:
+
+- The Viewer role and the key scopes: writes are refused and write tools do not exist, even if the model is manipulated.
+- The tool allow list exposes only search, listing and single-item reads.
+- The `outline` agent has no web, browser, exec, fs, messaging, sessions or automation tools, and agent-to-agent calls are off.
+- The `main` agent denies `outline__*` and cannot read the environment.
+- OpenClaw marks MCP results as untrusted external content.
+- The Control UI does not load remote images in chat Markdown automatically (source-derived).
+- The workspace MCP guidance is admin-set text that reaches the agent; review changes to it like changes to the agent configuration.
+
+Misleading answers and leakage of read data to the model provider remain possible.
+
+### Outline setup steps (user)
+
+1. Create a second Microsoft Entra account and invite it to Outline. Outline here signs in with Entra ID only (`EMAIL_LOGIN_DISABLED=true`), so the agent needs its own Entra identity. In Outline, set its role to Viewer. The Viewer can read every workspace-shared collection. Make every collection the agent must not read private (no workspace-wide access) and do not add the Viewer to it. Add the Viewer as a member with Can view only to the private collections it should read.
+2. Signed in as that user, open **Settings > API Keys** and create a key named `openclaw-readonly`. Enter `documents.list documents.info collections.list collections.info collections.documents` in the Scopes field (space separated). An expiry date is optional. Never leave Scopes empty, because a key without scopes exposes every tool, limited only by the Viewer role.
+3. On the Windows workstation, add the key to the pull request branch and commit only the ciphertext:
+
+    ```powershell
+    Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable OUTLINE_API_KEY
+    ```
+
+4. After the merge, on `svlnas`, run `dccd-all`. This recreates Traefik for the `outline.internal-api` alias and the `chain-internal-api-outline` chain, applies the `outline-api-openclaw` router labels on `outline` and redeploys OpenClaw with `OUTLINE_API_KEY`. No new network or DNS record is needed. If the `api-openclaw` network from the Karakeep setup does not exist on the host yet, run `dccd-app _bootstrap` first. The key is now in the gateway environment but unused, and the `main` agent already cannot read it (see phase 1).
+5. Apply phase 1 from [Dedicated Outline agent](#dedicated-outline-agent), then run the `main` `tools.effective` check.
+6. Apply phase 2.
+7. In the Control UI, select the `outline` agent. Ask it about a topic from an allowed collection and confirm that it returns documents. Ask it to edit or delete one of them and confirm that it refuses (it has no such tool, and the Viewer role cannot write). Optionally run `tools.effective` with the `outline` session key; only the four allow-listed tools should be `available`. On the gateway side, `sudo docker logs traefik` shows 4xx lines for denied gateway calls (including the expected `GET /mcp` 404s), and successful calls are counted in `traefik_router_requests_total{router="outline-api-openclaw@docker"}`.
+
+### Outline key rotation
+
+1. Signed in as the Viewer user, create a new key with the same five scopes.
+2. Store it with `Invoke-SopsOp` as in setup step 3 and merge.
+3. Run `dccd-app openclaw`; the redeploy restarts the gateway with the new key.
+4. Revoke the old key in Outline under **Settings > API Keys**.
+
+### Enabling more Outline tools
+
+Add the raw tool name to `toolFilter.include` and the prefixed name (`outline__<tool>`) to the `outline` agent allow list, with the same offline route. The key must also grant the tool: create a new key with the extra read scope and rotate as above. The gateway router needs no change, because every tool goes through `POST /mcp`. Comment, user and template tools need matching read scopes and add more workspace data to the agent context. Write tools need write scopes and a role above Viewer, which removes both server-side layers, so keep them out of this setup.
 
 ## Troubleshooting
 

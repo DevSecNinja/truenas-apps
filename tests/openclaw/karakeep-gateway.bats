@@ -25,9 +25,9 @@ setup() {
   assert_output true
 }
 
-@test "only OpenClaw and Traefik join api-openclaw, and Traefik carries the Karakeep alias" {
+@test "only OpenClaw and Traefik join api-openclaw, and Traefik carries the provider aliases" {
   run yq -o=json -I=0 '.services.traefik.networks."api-openclaw"' "${TRAEFIK}"
-  assert_output '{"ipv4_address":"172.30.100.46","aliases":["karakeep.internal-api"]}'
+  assert_output '{"ipv4_address":"172.30.100.46","aliases":["karakeep.internal-api","outline.internal-api"]}'
   run yq -r '.networks."api-openclaw" | [.name, .external] | join(",")' "${TRAEFIK}"
   assert_output 'api-openclaw,true'
   run yq -r '.services.openclaw.networks | join(",")' "${OPENCLAW}"
