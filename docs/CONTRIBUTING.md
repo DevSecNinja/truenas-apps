@@ -430,7 +430,7 @@ tag, its install fails closed. Check the new release's provenance certificate (f
 `openssl x509 -noout -ext subjectAltName` on the certificate inside the bundle) before updating
 the identity.
 
-[`tests/mise/lock_provenance.bats`](https://github.com/DevSecNinja/truenas-apps/blob/main/tests/mise/lock_provenance.bats)
+`tests/mise/lock_provenance.bats`
 guards the lockfile. CI runs it in "Unit & Integration Tests", and the `mise-lock-tests` pre-commit
 command runs it when `.mise.toml`, `mise.lock` or `tests/mise/**` change. It fails when:
 
