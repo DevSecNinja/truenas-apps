@@ -173,10 +173,10 @@ the first real run.
 
 ### Outer-gate tests (`tests/outer-gate/`)
 
-`tests/outer-gate/outer-gate.bats` holds ten offline tests for
+`tests/outer-gate/outer-gate.bats` holds 13 offline tests for
 `scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
-against the repository; the others write synthetic compose fixtures and SOPS
-secret files to a temporary directory and check that:
+against the repository; the others write synthetic compose fixtures, Traefik
+rules, and SOPS secret files to a temporary directory and check that:
 
 - a no-auth router without an exception fails;
 - Forward Auth, header-secret (backtick or double-quoted), deny-all,
@@ -196,7 +196,17 @@ secret files to a temporary directory and check that:
 - a router on a shared internal entrypoint must match `ClientIP`, `Method`, and a
   path matcher in every alternative of its rule;
 - a request must stay `requested`, and a single-consumer entrypoint must be a
-  derived internal entrypoint.
+  derived internal entrypoint;
+- mixed-case labels are inspected, a service that enables Traefik without a
+  router fails (Traefik would create an ungated default router), a TCP-only
+  service passes, and ungated routers in `services/traefik/config/rules/` are
+  reported while gated ones pass;
+- header secrets follow dccd's secret-file selection: an override cannot borrow
+  a variable from `secret.sops.env` when `secret.<server>.sops.env` exists, and
+  a base `compose.yaml` needs the variable encrypted in every
+  `secret*.sops.env` in its directory;
+- a middleware-only override that swaps Forward Auth out of an inherited router
+  is reported under the override file, not the base file.
 
 ```sh
 mise exec -- bats tests/outer-gate

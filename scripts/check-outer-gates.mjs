@@ -86,7 +86,7 @@ function serviceLabelsOf(path) {
 function routersOf(labels) {
     const routers = new Map();
     for (const [key, value] of labels) {
-        const match = /^traefik\.http\.routers\.([^.]+)\.(.+)$/.exec(key);
+        const match = /^traefik\.http\.routers\.([^.]+)\.(.+)$/i.exec(key);
         if (!match) continue;
         if (!routers.has(match[1])) routers.set(match[1], {});
         routers.get(match[1])[match[2].toLowerCase()] = value;
@@ -98,7 +98,7 @@ function routersOf(labels) {
 function labelMiddlewaresOf(labels) {
     const middlewares = new Map();
     for (const [key, value] of labels) {
-        const match = /^traefik\.http\.middlewares\.([^.]+)\.(.+)$/.exec(key);
+        const match = /^traefik\.http\.middlewares\.([^.]+)\.(.+)$/i.exec(key);
         if (!match) continue;
         if (!middlewares.has(match[1])) middlewares.set(match[1], {});
         middlewares.get(match[1])[match[2].toLowerCase()] = value;
@@ -106,17 +106,41 @@ function labelMiddlewaresOf(labels) {
     return middlewares;
 }
 
+// Traefik synthesises a default HTTP router, with no middlewares, for an
+// enabled container that declares no router of its own.
+function hasDefaultRouter(labels) {
+    const keys = [...labels.keys()];
+    const enabled = keys.some((key) => /^traefik\.enable$/i.test(key) && /^true$/i.test(labels.get(key).trim()));
+    return enabled && !keys.some((key) => /^traefik\.(http\.routers|tcp|udp)\./i.test(key));
+}
+
 function loadFileProvider(root) {
     const middlewares = {};
     const tlsOptions = {};
+    const routers = [];
     const directory = join(root, RULES_DIR);
-    if (!existsSync(directory)) return { middlewares, tlsOptions };
-    for (const name of readdirSync(directory).filter((file) => /\.ya?ml$/.test(file))) {
+    if (!existsSync(directory)) return { middlewares, tlsOptions, routers };
+    for (const name of readdirSync(directory).filter((file) => /\.ya?ml$/.test(file)).sort()) {
         const document = readYaml(join(directory, name));
         Object.assign(middlewares, document.http?.middlewares ?? {});
         Object.assign(tlsOptions, document.tls?.options ?? {});
+        for (const [router, definition] of Object.entries(document.http?.routers ?? {})) {
+            // Shape it like label properties; unqualified references stay in the file provider.
+            const qualify = (reference) => (String(reference).includes("@") ? reference : `${reference}@file`);
+            routers.push({
+                file: `${RULES_DIR}/${name}`,
+                router,
+                definition: {
+                    rule: definition?.rule,
+                    entrypoints: (definition?.entryPoints ?? []).join(","),
+                    middlewares: (definition?.middlewares ?? []).map(qualify).join(","),
+                    service: definition?.service ? qualify(definition.service) : undefined,
+                    "tls.options": definition?.tls?.options ? qualify(definition.tls.options) : undefined,
+                },
+            });
+        }
     }
-    return { middlewares, tlsOptions };
+    return { middlewares, tlsOptions, routers };
 }
 
 // The container port after the last ":" (Compose host parts may contain
@@ -321,23 +345,33 @@ function isScopedInternalRule(rule) {
         requiresMatcher(tree, named("Path", "PathPrefix", "PathRegexp"));
 }
 
-// Variables with an encrypted value in the SOPS dotenv files that apply to a
-// Compose file: secret.sops.env, plus secret.<server>.sops.env for an override.
+function encryptedVariables(file) {
+    if (!existsSync(file)) return null;
+    const lines = readFileSync(file, "utf8").split(/\r?\n/);
+    const secrets = new Set();
+    if (!lines.some((line) => line.startsWith("sops_version="))) return secrets;
+    for (const line of lines) {
+        const match = /^([A-Z][A-Z0-9_]*)=ENC\[AES256_GCM,data:[^\]]+\]$/.exec(line);
+        if (match) secrets.add(match[1]);
+    }
+    return secrets;
+}
+
+// Variables encrypted in every SOPS file a deployment of this Compose file can
+// decrypt. dccd uses secret.<server>.sops.env instead of (not on top of)
+// secret.sops.env when it exists, so an override gets exactly one file and
+// the base Compose file must hold the variable in every file in the directory.
 function encryptedSecretsFor(path) {
     const directory = dirname(path);
     const server = /^compose\.([a-z0-9-]+)\.ya?ml$/.exec(path.split(/[\\/]/).pop())?.[1];
-    const secrets = new Set();
-    for (const name of ["secret.sops.env", ...(server ? [`secret.${server}.sops.env`] : [])]) {
-        const file = join(directory, name);
-        if (!existsSync(file)) continue;
-        const lines = readFileSync(file, "utf8").split(/\r?\n/);
-        if (!lines.some((line) => line.startsWith("sops_version="))) continue;
-        for (const line of lines) {
-            const match = /^([A-Z][A-Z0-9_]*)=ENC\[AES256_GCM,data:[^\]]+\]$/.exec(line);
-            if (match) secrets.add(match[1]);
-        }
+    if (server) {
+        const specific = encryptedVariables(join(directory, `secret.${server}.sops.env`));
+        return specific ?? encryptedVariables(join(directory, "secret.sops.env")) ?? new Set();
     }
-    return secrets;
+    const files = readdirSync(directory).filter((name) => /^secret(\.[a-z0-9-]+)?\.sops\.env$/.test(name));
+    const sets = files.map((name) => encryptedVariables(join(directory, name)));
+    if (sets.length === 0) return new Set();
+    return new Set([...sets[0]].filter((variable) => sets.every((set) => set.has(variable))));
 }
 function entrypointsOf(router) {
     return (router.entrypoints ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
@@ -368,48 +402,74 @@ function composeFiles(root) {
     return files.sort();
 }
 
+// Applies Compose merge semantics for an override: `labels: !override`
+// replaces the base service's labels, `!reset` clears them, otherwise merge.
+function effectiveLabels(base, own) {
+    const effective = new Map();
+    for (const [service, { labels }] of base) effective.set(service, labels);
+    for (const [service, { labels, tag }] of own) {
+        if (tag === "!reset") effective.set(service, new Map());
+        else if (tag === "!override") effective.set(service, labels);
+        else effective.set(service, new Map([...(effective.get(service) ?? []), ...labels]));
+    }
+    return effective;
+}
+
+function contextFor(file, internal, effective, path) {
+    const allLabels = new Map([...effective.values()].flatMap((labels) => [...labels]));
+    return { file, internal, labelMiddlewares: labelMiddlewaresOf(allLabels), secrets: encryptedSecretsFor(path) };
+}
+
 // singleConsumer: internal entrypoints the registry exempts from per-router
 // scoping because their allowlist admits a single consumer.
 function inspectRouters(root, file, internal, singleConsumer) {
     const ungated = [];
     const unscoped = [];
+    const failures = [];
+    const sharedOf = (router) => entrypointsOf(router).filter((entry) => internal.has(entry) && !singleConsumer.has(entry));
+    const check = (location, router, context) => {
+        if (classifyRouter(router, context) === "ungated") ungated.push(location);
+        const shared = sharedOf(router);
+        if (shared.length > 0 && !isScopedInternalRule(router.rule)) unscoped.push({ ...location, entrypoints: shared });
+    };
     for (const path of composeFiles(root)) {
-        const name = path.split(/[\\/]/).pop();
+        const relativePath = relative(root, path).split("\\").join("/");
         const basePath = join(dirname(path), "compose.yaml");
+        const isOverride = path.split(/[\\/]/).pop() !== "compose.yaml" && existsSync(basePath);
         const own = serviceLabelsOf(path);
-        // An override (compose.<server>.yaml) is checked on top of its base,
-        // with Compose merge semantics (`labels: !override` replaces and
-        // `!reset` clears), but only for the routers it declares itself.
-        const effective = new Map();
-        if (name !== "compose.yaml" && existsSync(basePath)) {
-            for (const [service, { labels }] of serviceLabelsOf(basePath)) effective.set(service, labels);
-        }
-        for (const [service, { labels, tag }] of own) {
-            if (tag === "!reset") effective.set(service, new Map());
-            else if (tag === "!override") effective.set(service, labels);
-            else effective.set(service, new Map([...(effective.get(service) ?? []), ...labels]));
-        }
-        const allLabels = new Map([...effective.values()].flatMap((labels) => [...labels]));
-        const context = {
-            file,
-            internal,
-            labelMiddlewares: labelMiddlewaresOf(allLabels),
-            secrets: encryptedSecretsFor(path),
-        };
-        for (const [service, { labels }] of own) {
-            const merged = routersOf(effective.get(service));
-            for (const routerName of routersOf(labels).keys()) {
-                const router = merged.get(routerName) ?? {};
-                const location = { file: relative(root, path).split("\\").join("/"), router: routerName };
-                if (classifyRouter(router, context) === "ungated") ungated.push(location);
-                const shared = entrypointsOf(router).filter((entry) => internal.has(entry) && !singleConsumer.has(entry));
-                if (shared.length > 0 && !isScopedInternalRule(router.rule)) unscoped.push({ ...location, entrypoints: shared });
+        const base = isOverride ? serviceLabelsOf(basePath) : new Map();
+        const effective = effectiveLabels(base, own);
+        const context = contextFor(file, internal, effective, path);
+        const baseContext = isOverride ? contextFor(file, internal, effectiveLabels(new Map(), base), basePath) : null;
+        for (const [service, labels] of effective) {
+            const declared = own.has(service) ? routersOf(own.get(service).labels) : new Map();
+            if (own.has(service) && hasDefaultRouter(labels)) {
+                failures.push(`${relativePath}: service ${service} enables Traefik without an HTTP router, so Traefik creates an ungated default router; declare its routers explicitly`);
+            }
+            for (const [routerName, router] of routersOf(labels)) {
+                const location = { file: relativePath, router: routerName };
+                if (!isOverride || declared.has(routerName)) {
+                    check(location, router, context);
+                    continue;
+                }
+                // An inherited router is the base file's responsibility unless
+                // this override changes its outcome (for example by redefining
+                // a middleware or secret it relies on).
+                const baseRouter = routersOf(base.get(service)?.labels ?? new Map()).get(routerName) ?? router;
+                const before = classifyRouter(baseRouter, baseContext) === "ungated";
+                if (!before && classifyRouter(router, context) === "ungated") ungated.push(location);
+                const wasScoped = sharedOf(baseRouter).length === 0 || isScopedInternalRule(baseRouter.rule);
+                const shared = sharedOf(router);
+                if (wasScoped && shared.length > 0 && !isScopedInternalRule(router.rule)) unscoped.push({ ...location, entrypoints: shared });
             }
         }
     }
-    return { ungated, unscoped };
+    const fileContext = { file, internal, labelMiddlewares: new Map(), secrets: new Set() };
+    for (const { file: rulesFile, router, definition } of file.routers) {
+        check({ file: rulesFile, router }, definition, fileContext);
+    }
+    return { ungated, unscoped, failures };
 }
-
 function validateRegistry(registry, internal) {
     const failures = [];
     for (const entry of registry.single_consumer_entrypoints ?? []) {
@@ -481,8 +541,9 @@ function main() {
     const file = loadFileProvider(options.root);
     const internal = internalEntrypoints(options.root, file);
     const singleConsumer = new Set((registry.single_consumer_entrypoints ?? []).map((entry) => entry.entrypoint));
-    const { ungated, unscoped } = inspectRouters(options.root, file, internal, singleConsumer);
+    const { ungated, unscoped, failures: routerFailures } = inspectRouters(options.root, file, internal, singleConsumer);
     const { failures, entries } = validateExceptions(registry, options.today, ungated);
+    failures.push(...routerFailures);
     failures.push(...validateRegistry(registry, internal));
     for (const router of unscoped) {
         failures.push(

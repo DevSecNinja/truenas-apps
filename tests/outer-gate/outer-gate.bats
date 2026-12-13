@@ -246,3 +246,69 @@ EOF
     [[ "${output}" == *"entrypoint https: not an internal entrypoint"* ]]
     [[ "${output}" == *"request r1: status must be requested"* ]]
 }
+
+@test "outer gate: mixed-case labels, default routers and file-provider routers are inspected" {
+    write_app mixed 'Traefik.HTTP.Routers.Open-rtr.Rule=Host(`mixed.example`)'
+    write_app plain 'traefik.enable=true' 'traefik.http.services.plain.loadbalancer.server.port=80'
+    write_app tcponly 'traefik.enable=true' 'traefik.tcp.routers.tcponly.rule=HostSNI(`*`)'
+    cat >"${FIXTURE}/services/traefik/config/rules/extra.yml" <<'EOF'
+---
+http:
+  routers:
+    file-rtr:
+      rule: Host(`file.example`)
+      entryPoints: [https]
+      service: backend
+    file-gated-rtr:
+      rule: Host(`gated.example`)
+      entryPoints: [https]
+      middlewares: [chain-auth]
+      service: backend
+EOF
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/mixed/compose.yaml#Open-rtr: no outer gate"* ]]
+    [[ "${output}" == *"services/plain/compose.yaml: service plain enables Traefik without an HTTP router"* ]]
+    [[ "${output}" == *"services/traefik/config/rules/extra.yml#file-rtr: no outer gate"* ]]
+    [[ "${output}" != *"tcponly"* ]]
+    [[ "${output}" != *"file-gated-rtr"* ]]
+}
+
+@test "outer gate: header secrets follow dccd's secret file selection" {
+    local encrypted='ENC[AES256_GCM,data:c2VjcmV0,iv:aXY=,tag:dGFn,type:str]'
+    local header='Host(`hdr.example`) && Header(`X-Proxy-Token`, `${HDR_TOKEN}`)'
+    # The server file replaces the base file, so an override cannot borrow the base secret.
+    mkdir -p "${FIXTURE}/services/shadow"
+    printf -- '---\nservices:\n  shadow:\n    image: example.invalid/app\n' >"${FIXTURE}/services/shadow/compose.yaml"
+    printf -- "---\nservices:\n  shadow:\n    labels:\n      - 'traefik.http.routers.shadow-rtr.rule=%s'\n" "${header}" \
+        >"${FIXTURE}/services/shadow/compose.srv.yaml"
+    write_secrets shadow "HDR_TOKEN=${encrypted}"
+    printf '%s\n' "OTHER=${encrypted}" 'sops_version=3.13.3' >"${FIXTURE}/services/shadow/secret.srv.sops.env"
+    # The base Compose file deploys with either file, so both must encrypt it.
+    write_app both "traefik.http.routers.both-rtr.rule=${header}"
+    write_secrets both "HDR_TOKEN=${encrypted}"
+    printf '%s\n' 'HDR_TOKEN=plaintext' 'sops_version=3.13.3' >"${FIXTURE}/services/both/secret.srv.sops.env"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/shadow/compose.srv.yaml#shadow-rtr: no outer gate"* ]]
+    [[ "${output}" == *"services/both/compose.yaml#both-rtr: no outer gate"* ]]
+
+    printf '%s\n' "HDR_TOKEN=${encrypted}" 'sops_version=3.13.3' >"${FIXTURE}/services/shadow/secret.srv.sops.env"
+    printf '%s\n' "HDR_TOKEN=${encrypted}" 'sops_version=3.13.3' >"${FIXTURE}/services/both/secret.srv.sops.env"
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+}
+
+@test "outer gate: a middleware-only override that removes Forward Auth is caught" {
+    write_app mw \
+        'traefik.http.routers.mw-rtr.rule=Host(`mw.example`)' \
+        'traefik.http.routers.mw-rtr.middlewares=mw-chain' \
+        'traefik.http.middlewares.mw-chain.chain.middlewares=chain-auth@file'
+    printf -- "---\nservices:\n  mw:\n    labels:\n      - 'traefik.http.middlewares.mw-chain.chain.middlewares=chain-no-auth@file'\n" \
+        >"${FIXTURE}/services/mw/compose.srv.yaml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/mw/compose.srv.yaml#mw-rtr: no outer gate"* ]]
+    [[ "${output}" != *"services/mw/compose.yaml#mw-rtr"* ]]
+}

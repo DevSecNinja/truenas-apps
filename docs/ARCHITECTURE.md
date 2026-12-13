@@ -1359,11 +1359,23 @@ secret or a client certificate instead. Source IP allowlists of home or VPN
 subnets are compensating controls, not outer gates.
 
 `scripts/check-outer-gates.mjs` (Node and yq; development and CI only, not the
-TrueNAS host) reads every router label in `services/*/compose*.yaml`. A
-`compose.<server>.yaml` override is evaluated on top of its base with Compose
-merge semantics, only for the routers it declares: `labels: !override` replaces
-the base labels and `labels: !reset` clears them, so an override that drops
-Forward Auth is caught. It recognises three outer gates:
+TrueNAS host) reads every Traefik router in two places:
+
+- **Compose labels** in `services/*/compose*.yaml`. Label prefixes match
+    case-insensitively, as in Traefik. A service with `traefik.enable=true` and
+    no HTTP, TCP, or UDP router fails, because Traefik would create an ungated
+    default router; declare routers explicitly.
+- **File-provider routers** under `http.routers` in
+    `services/traefik/config/rules/*.yml`, identified as
+    `services/traefik/config/rules/<file>#<router>`.
+
+A `compose.<server>.yaml` override is evaluated on top of its base with Compose
+merge semantics: `labels: !override` replaces the base labels and
+`labels: !reset` clears them. Every effective router is re-evaluated in the
+override's context. A router the override inherits is reported under the
+override file only when the override changes its outcome, for example a
+middleware-only override that swaps Forward Auth out; otherwise it stays the
+base file's responsibility. The checker recognises three outer gates:
 
 - **Forward Auth:** a router middleware, followed through `@file` chains and
     label-defined chains, has `forwardAuth`; for example `chain-auth@file` or a
@@ -1372,10 +1384,13 @@ Forward Auth is caught. It recognises three outer gates:
     double-quoted string literals with escapes, and requires a
     ``Header(`Name`, `${VAR}`)`` matcher in every alternative. Neither a
     top-level `||` nor a parenthesis inside a quoted string can bypass it.
-    `VAR` must have an encrypted value (`ENC[AES256_GCM,...]`) in the service's
-    `secret.sops.env`, plus `secret.<server>.sops.env` for a
-    `compose.<server>.yaml` override. The checker reads the file without
-    decrypting it. A missing, plaintext, or literal value is not a gate.
+    `VAR` must have an encrypted value (`ENC[AES256_GCM,...]`) in the SOPS
+    file that dccd would use. A `compose.<server>.yaml` override uses
+    `secret.<server>.sops.env` instead of `secret.sops.env` when that file
+    exists. The base `compose.yaml` can deploy with any secret file in its
+    directory, so the variable must be encrypted in every `secret*.sops.env`
+    there. The checker reads these files without decrypting them. A missing,
+    plaintext, or literal value is not a gate.
 - **Client certificate (mTLS):** `tls.options=<name>@file`, where that TLS
     option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
     non-empty `caFiles`.
@@ -1437,11 +1452,15 @@ Every other router without a gate must be listed under `exceptions` in
 - **Other failures:** duplicate entries, missing fields, and stale entries whose
     router is now gated or removed; a request whose status is not `requested`;
     a single-consumer entrypoint that is not a derived internal entrypoint; and
-    an unscoped router on a shared internal entrypoint. Remove a stale entry in
+    an unscoped router on a shared internal entrypoint; and a service that
+    enables Traefik without declaring a router. Remove a stale entry in
     the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
-    `mise exec -- node scripts/check-outer-gates.mjs` when compose files,
-    Traefik rules, the registry, or the checker change. CI runs the BATS suite
+    `mise exec -- node scripts/check-outer-gates.mjs` when any of these change:
+    `services/**/compose*.yaml` or `compose*.yml`,
+    `services/**/secret*.sops.env`, `services/traefik/config/traefik.yml`,
+    the `.yml` or `.yaml` files under `services/traefik/config/rules/`, the
+    registry, the checker, or `tests/outer-gate/`. CI runs the BATS suite
     `tests/outer-gate/`, which checks the repository and synthetic fixtures.
 
 Routes awaiting owner review. None is approved yet:
