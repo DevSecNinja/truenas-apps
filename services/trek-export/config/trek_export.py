@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 RETRY_STATUSES = {429, 502, 503, 504}
 UNDATED = "9999-99-99"
+MISSING = object()
 
 
 class ExportError(Exception):
@@ -46,12 +47,19 @@ class Client:
         self.deadline = deadline
         self.last_request = 0.0
 
+    def remaining(self, path):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise ExportError(f"GET {path}: run deadline exceeded")
+        return left
+
     def get(self, path, allow_missing=False):
+        """Return the decoded JSON body, or MISSING for an allowed 404."""
         attempt = 0
         while True:
             wait = self.last_request + self.interval - time.monotonic()
             if wait > 0:
-                time.sleep(wait)
+                time.sleep(min(wait, self.remaining(path)))
             self.last_request = time.monotonic()
             request = urllib.request.Request(self.base_url + path, method="GET")
             request.add_header("Authorization", "Bearer " + self.api_key)
@@ -59,15 +67,18 @@ class Client:
             request.add_header("User-Agent", "trek-export/1")
             retry_after = None
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                # The socket timeout bounds each blocking operation; the
+                # deadline check after the read bounds the whole response.
+                with urllib.request.urlopen(request, timeout=min(self.timeout, self.remaining(path))) as response:
                     body = response.read()
+                self.remaining(path)
                 try:
                     return json.loads(body)
                 except ValueError as err:
                     raise ExportError(f"GET {path}: response is not JSON") from err
             except urllib.error.HTTPError as err:
                 if err.code == 404 and allow_missing:
-                    return None
+                    return MISSING
                 if err.code not in RETRY_STATUSES:
                     raise ExportError(f"GET {path}: HTTP {err.code}") from err
                 reason = f"HTTP {err.code}"
@@ -135,6 +146,10 @@ def assign_paths(trips):
         start = valid_date(trip.get("start_date"))
         base = f"trips/{start[:4]}/{start}_{slug}" if start else f"trips/undated/{slug}"
         path = base if base not in taken else f"{base}-{trip['id']}"
+        n = 2
+        while path in taken:  # Another title can already end in "-<id>".
+            path = f"{base}-{trip['id']}-{n}"
+            n += 1
         taken.add(path)
         paths[trip["id"]] = path
     return paths
@@ -448,7 +463,7 @@ def fetch(client):
     trips = []
     for tid in sorted(set(ids)):
         detail = client.get(f"/api/v1/trips/{tid}", allow_missing=True)
-        if detail is None:
+        if detail is MISSING:
             continue  # Deleted between the list and the fetch.
         if not isinstance(detail, dict) or detail.get("id") != tid:
             raise ExportError(f"GET /api/v1/trips/{tid}: unexpected payload shape")
@@ -473,6 +488,22 @@ def export(client, export_dir, state_dir, allow_empty):
         raise ExportError(f"TREK returned no trips but {len(previous)} were exported before; set EXPORT_ALLOW_EMPTY=true to accept")
 
     paths = assign_paths(trips)
+    # Render every output before the first filesystem change, so a payload
+    # that fails to render leaves the previous export untouched.
+    outputs = []
+    for trip in trips:
+        for name, render in (("trip.json", render_json), ("trip.md", render_markdown), ("trip.gpx", render_gpx)):
+            outputs.append((os.path.join(paths[trip["id"]], name), render(trip)))
+    index_json, index_md = render_index(trips, paths)
+    outputs += [
+        ("index.json", index_json),
+        ("index.md", index_md),
+        ("bucket-list.json", render_json(bucket)),
+        ("stats.json", render_json(stats)),
+        ("trips.ics", render_ics(sorted(trips, key=sort_key))),
+    ]
+    manifest = render_json({"trips": {str(k): v for k, v in sorted(paths.items())}})
+
     root = os.path.realpath(export_dir)
     os.makedirs(root, exist_ok=True)
     changed = moved = deleted = 0
@@ -494,22 +525,9 @@ def export(client, export_dir, state_dir, allow_empty):
             prune_empty(root, old_dir)
             moved += 1
 
-    for trip in trips:
-        directory = os.path.join(root, paths[trip["id"]])
-        for name, data in (("trip.json", render_json(trip)), ("trip.md", render_markdown(trip)), ("trip.gpx", render_gpx(trip))):
-            changed += write_atomic(os.path.join(directory, name), data)
-
-    index_json, index_md = render_index(trips, paths)
-    for name, data in (
-        ("index.json", index_json),
-        ("index.md", index_md),
-        ("bucket-list.json", render_json(bucket)),
-        ("stats.json", render_json(stats)),
-        ("trips.ics", render_ics(sorted(trips, key=sort_key))),
-    ):
-        changed += write_atomic(os.path.join(root, name), data)
-
-    write_atomic(manifest_path, render_json({"trips": {str(k): v for k, v in sorted(paths.items())}}))
+    for relative, data in outputs:
+        changed += write_atomic(os.path.join(root, relative), data)
+    write_atomic(manifest_path, manifest)
     summary = {"trips": len(trips), "changed": changed, "moved": moved, "deleted": deleted}
     finished = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     write_atomic(os.path.join(state_dir, "last-run.json"), render_json({**summary, "finished_at": finished}))

@@ -27,9 +27,9 @@ users, sessions, uploaded files, budgets or packing lists
 
 ## Compose Files
 
-- [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/trek-export/compose.yaml): `trek-export-init` and `trek-export`.
-- [config/trek_export.py](https://github.com/DevSecNinja/truenas-apps/blob/main/services/trek-export/config/trek_export.py): the exporter, Python standard library only.
-- [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/trek-export/secret.sops.env): `TREK_API_KEY`.
+- `services/trek-export/compose.yaml`: `trek-export-init` and `trek-export`.
+- `services/trek-export/config/trek_export.py`: the exporter, Python standard library only.
+- `services/trek-export/secret.sops.env`: `TREK_API_KEY`.
 - `services/trek/compose.yaml`: labels for router `trek-api-trek-export`.
 - `services/_bootstrap/compose.yaml`: owns the internal `api-trek-export` network.
 - `services/traefik/compose.yaml`: joins `api-trek-export` with alias `trek.internal-api`.
@@ -82,12 +82,16 @@ Each run:
     fetch is skipped.
 3. Requests are paced 0.6 s apart, under TREK's limit of 120 requests per
     minute per user. `429`, `502`, `503` and `504` are retried up to 5 times,
-    honouring `Retry-After`, within a 900-second deadline.
-4. The run fails closed: `401`, `403`, any other HTTP error or an unexpected
-    payload aborts it with no changes on disk.
+    honouring `Retry-After`. A 900-second deadline covers the whole fetch,
+    including successful requests and each request's timeout.
+4. The run fails closed: `401`, `403`, any other HTTP error, an expired
+    deadline or an unexpected payload (including a JSON `null` trip) aborts it
+    with no changes on disk.
 5. The [empty-list guard](#troubleshooting) runs.
-6. Deleted and renamed trips are moved, then files are written.
-7. The last stdout line is the marker that DCCD checks.
+6. Every output file is rendered in memory. A payload that cannot be rendered
+    aborts the run here, still with no changes on disk.
+7. Deleted and renamed trips are moved, then the changed files are written.
+8. The last stdout line is the marker that DCCD checks.
 
 ```text
 dccd.backup: complete trips=N changed=C moved=M deleted=D
@@ -156,6 +160,8 @@ Path rules:
     60 characters, with `trip-<id>` as the fallback.
 - Trips without a valid start date go under `trips/undated/<slug>/`.
 - If two trips share a path, the lowest id keeps it and the others get `-<id>`.
+    If that name is also taken (another trip's title already ends in it), a
+    further `-2`, `-3` suffix keeps every path unique.
 - A re-dated or renamed trip is moved to its new path.
 
 Writes are atomic (temporary file, `fsync`, `os.replace`) and are skipped when

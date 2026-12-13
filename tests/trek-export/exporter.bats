@@ -259,3 +259,41 @@ GET /api/v1/stats"
     run jq -r '.calls | length' "${FAKE_STATE}"
     assert_output "0"
 }
+
+@test "trek_export: a title ending in -<id> cannot collide with a collision suffix" {
+    mutate 's["trips"] = {k: v for k, v in s["trips"].items() if k == "20"}; s["trips"]["30"] = dict(s["trips"]["20"], id=30, title="Undated idea 31"); s["trips"]["31"] = dict(s["trips"]["20"], id=31)'
+
+    run python3 "${JOB}"
+
+    assert_success
+    run jq -r '.trips | to_entries | map("\(.key)=\(.value)") | join(",")' "${STATE_DIR}/manifest.json"
+    assert_output "20=trips/undated/undated-idea,30=trips/undated/undated-idea-31,31=trips/undated/undated-idea-31-2"
+}
+
+@test "trek_export: a null or unrenderable trip payload fails without touching the export" {
+    run python3 "${JOB}"
+    assert_success
+    before="$(snapshot)"
+    mutate 'del s["trips"]["21"]; s["detail_override"] = {"15": None}'
+
+    run python3 "${JOB}"
+    assert_failure
+    assert_output "dccd.backup: failed GET /api/v1/trips/15: unexpected payload shape"
+    assert_equal "$(snapshot)" "${before}"
+
+    # Renders fail only after the fetch; nothing may have moved by then.
+    mutate 'bad = dict(s["trips"]["15"]); bad["days"] = [None]; s["detail_override"] = {"15": bad}'
+    run python3 "${JOB}"
+    assert_failure
+    assert_output --partial "dccd.backup: failed AttributeError"
+    assert_equal "$(snapshot)" "${before}"
+    assert_dir_exists "${EXPORT_DIR}/trips/2025/2025-03-01_zurich-weekend"
+}
+
+@test "trek_export: the run deadline also stops a run whose requests keep succeeding" {
+    REQUEST_INTERVAL_SECONDS=0.4 DEADLINE_SECONDS=1 run python3 "${JOB}"
+
+    assert_failure
+    assert_output --regexp '^dccd\.backup: failed GET /api/v1/[a-z0-9/-]+: run deadline exceeded$'
+    assert_dir_not_exists "${EXPORT_DIR}/trips"
+}

@@ -7,6 +7,7 @@ State lives in a JSON file so Bats tests can seed and mutate it between runs:
   bucket   GET /api/v1/bucket-list body
   stats    GET /api/v1/stats body
   fail     {"<path>": [status, ...]} consumed one per request (Retry-After: 0)
+  detail_override  {"<id>": body} served with 200 instead of the trip payload
 Every request is appended to calls as "METHOD path".
 Usage: fake_trek_api.py <state.json> <port-file>
 """
@@ -59,6 +60,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"trips": sorted(summaries, key=lambda t: t["id"], reverse=True)})
         match = re.fullmatch(r"/api/v1/trips/(\d+)", self.path)
         if match:
+            overrides = state.get("detail_override", {})
+            if match.group(1) in overrides:
+                return self.reply(200, overrides[match.group(1)])
             trip = trips.get(match.group(1))
             return self.reply(200, trip) if trip else self.reply(404, {"error": "Trip not found"})
         if self.path == "/api/v1/bucket-list":
