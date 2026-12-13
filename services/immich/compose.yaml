@@ -416,8 +416,11 @@ services:
     # parses as empty YAML) so the exporter does not log a startup warning
     # about the missing optional auth_modules config. This deployment uses a
     # single DATA_SOURCE_NAME, so no auth_modules config is needed.
+    # --web.disable-exporter-metrics drops the exporter's own Go and process
+    # series; pg_* and the scrape-status metrics are still exported.
     command:
       - --config.file=/dev/null
+      - --web.disable-exporter-metrics
     user: "65534:65534" # nobody:nogroup
     deploy:
       restart_policy:

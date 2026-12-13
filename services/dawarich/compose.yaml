@@ -454,8 +454,10 @@ services:
       - path: ../shared/env/tz.env
     environment:
       - DATA_SOURCE_NAME=postgresql://dawarich:${DAWARICH_DB_PASSWORD}@dawarich-db:5432/dawarich?sslmode=disable
+    # Drop the exporter's own Go and process series; pg_* metrics remain.
     command:
       - --config.file=/dev/null
+      - --web.disable-exporter-metrics
     user: "65534:65534" # nobody:nogroup
     deploy:
       restart_policy:
