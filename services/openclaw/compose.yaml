@@ -111,6 +111,10 @@ services:
       - ./backups:/backups
     extra_hosts:
       - host.docker.internal:host-gateway
+      # Read-only Trek MCP (OAuth). TREK binds its OAuth issuer and MCP resource to
+      # APP_URL, so OpenClaw must use the public hostname; pin it to Traefik's fixed
+      # address on openclaw-frontend so the request never leaves that bridge.
+      - trek.${DOMAINNAME}:172.30.100.30
     healthcheck:
       test:
         - "CMD"

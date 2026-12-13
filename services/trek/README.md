@@ -307,6 +307,35 @@ These items are tracked after merge; none blocks merging PR #954.
 Pocket ID's separate backup exception (**2026-12-21**) covers Pocket ID only.
 Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
 
+## OpenClaw MCP Access
+
+OpenClaw reads trips from TREK with a dedicated read-only `trek` agent through
+TREK's MCP addon. Setup, verification and the full design are in the
+[OpenClaw Trek access section](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trek-access-read-only).
+
+- **Addon**: a TREK administrator enables MCP under **Admin > Addons** on the
+    AI tile (addon id `mcp`). This deployment enables no add-ons by itself.
+- **Session**: OpenClaw signs in with OAuth (authorization code with PKCE and
+    dynamic client registration), which creates an OAuth session for the TREK
+    user who approves the consent screen. Access tokens last 1 hour and the
+    refresh token is 30-day rolling. No static `trek_` API token and no new
+    secret in this stack are involved.
+- **Scopes**: `trips:read places:read` only; keep exactly these on the consent
+    screen. `reservations:read` is not granted, because it adds booking details
+    including confirmation numbers.
+- **Path**: OpenClaw calls `https://trek.${DOMAINNAME}/mcp` through Traefik
+    on `openclaw-frontend`, because TREK binds its OAuth issuer and MCP
+    resource to `APP_URL`. The `trek-rtr` router and `chain-no-auth-trek@file`
+    are unchanged. The Traefik hop and TLS are not verified on the host.
+- **Revoke**: the user revokes under **Settings > Integrations > MCP
+    Configuration > Active OAuth Sessions** (**Revoke**, or **Delete Client**
+    for the OpenClaw client). An administrator revokes under **Admin > MCP
+    Access** (Integrations group), **OAuth Sessions** card, trash icon, then
+    confirm; the session is invalidated immediately and recorded in the audit
+    log. OpenClaw then needs a new login.
+- **Upgrades**: re-check that the four allow-listed tool names still exist and
+    that the two scopes still expose no create, update or delete tools.
+
 ## Backup
 
 Deployment-triggered GPG/ZSTD binary SQLite + SHA1, retained 48 hours by the wrapper; no autonomous nightly timer.
