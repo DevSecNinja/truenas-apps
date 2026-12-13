@@ -867,10 +867,12 @@ the routers are inert.
     `gitea-mirror-sync-proxy` allows only `api.github.com`. Private and
     special-use destinations are denied. Init, bootstrap and backup have no
     network.
-- **Git router:** git clients cannot complete Forward Auth, so a priority-100
-    `chain-no-auth@file` router matches only `GET`/`HEAD` on `info/refs` and
-    `POST` on `git-upload-pack`. Pushes, every LFS path and `/api` stay behind
-    Forward Auth. `REQUIRE_SIGNIN_VIEW` and
+- **Git router:** git clients cannot complete Forward Auth, so the
+    priority-100 git router requires the `X-Gitea-Proxy-Token` header secret
+    (`GITEA_GIT_PROXY_TOKEN`), which Traefik strips before Gitea, and matches
+    only `GET`/`HEAD` on `info/refs` and `POST` on `git-upload-pack`.
+    Everything else, including requests without the header, pushes, every LFS
+    path and `/api`, stays behind Forward Auth. `REQUIRE_SIGNIN_VIEW` and
     `ENABLE_BASIC_AUTHENTICATION=false` make Gitea require a personal access
     token on every request; account passwords are not accepted over HTTP.
 - **UI and API:** `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in

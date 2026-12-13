@@ -151,15 +151,40 @@ EOF
   assert_output "gitea-init,gitea-mirror-sync"
 }
 
-@test "compose-policy: only git ref discovery and fetch skip Forward Auth" {
+@test "compose-policy: git clients need the header secret, and only ref discovery and fetch skip Forward Auth" {
   run yq -r '.services.gitea.labels[] | select(test("routers.gitea-rtr.middlewares"))' "${COMPOSE}"
   assert_output "traefik.http.routers.gitea-rtr.middlewares=chain-auth@file"
   run yq -r '.services.gitea.labels[] | select(test("routers.gitea-git-rtr.rule"))' "${COMPOSE}"
   assert_success
-  # The complete rule: any added method or path branch fails this comparison.
-  assert_output 'traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) && (((Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/[^/]+/[^/]+(\.git)?/info/refs$`)) || (Method(`POST`) && PathRegexp(`^/[^/]+/[^/]+(\.git)?/git-upload-pack$`)))'
+  # The complete rule: a missing header or any added method or path branch fails this comparison.
+  assert_output 'traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) && Header(`X-Gitea-Proxy-Token`, `${GITEA_GIT_PROXY_TOKEN}`) && (((Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/[^/]+/[^/]+(\.git)?/info/refs$`)) || (Method(`POST`) && PathRegexp(`^/[^/]+/[^/]+(\.git)?/git-upload-pack$`)))'
   run yq -r '.services.gitea.labels[] | select(test("routers.gitea-git-rtr.middlewares"))' "${COMPOSE}"
-  assert_output "traefik.http.routers.gitea-git-rtr.middlewares=chain-no-auth@file"
+  assert_output "traefik.http.routers.gitea-git-rtr.middlewares=chain-no-auth@file,gitea-git-strip"
+  # An empty custom request header value makes Traefik remove the header.
+  run yq -r '.services.gitea.labels[] | select(test("middlewares.gitea-git-strip"))' "${COMPOSE}"
+  assert_output "traefik.http.middlewares.gitea-git-strip.headers.customrequestheaders.X-Gitea-Proxy-Token="
+  run grep -Eq '^GITEA_GIT_PROXY_TOKEN=ENC\[AES256_GCM,data:[^]]+\]$' "${REPO_ROOT}/services/gitea/secret.sops.env"
+  assert_success
+}
+
+@test "compose-policy: gitea-init rejects a missing or rule-unsafe git proxy token" {
+  local script
+  run yq -r '.services["gitea-init"].command[2]' "${COMPOSE}"
+  assert_success
+  # Keep only the validation, before the directory setup; undo Compose escaping.
+  script="${output%%umask 077*}"
+  script="${script//\$\$/\$}"
+  check() {
+    env -i PATH="${PATH}" DOMAINNAME=example.test GITEA_SECRET_KEY=key \
+      GITHUB_MIRROR_TOKEN=token GITEA_GIT_PROXY_TOKEN="$1" sh -ec "${script}"
+  }
+  run check "$(printf 'a%.0s' {1..64})"
+  assert_success
+  for value in "" GENERATE "short1234" "$(printf 'a%.0s' {1..31})" "abc\`def$(printf 'a%.0s' {1..40})" "$(printf 'a%.0s' {1..257})"; do
+    run check "${value}"
+    assert_failure
+    assert_output --partial "ERROR:"
+  done
 }
 
 @test "compose-policy: the blocked candidate is not attached to shared Traefik" {

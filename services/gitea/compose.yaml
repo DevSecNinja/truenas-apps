@@ -12,6 +12,7 @@ services:
     environment:
       DOMAINNAME: ${DOMAINNAME:-}
       GITEA_SECRET_KEY: ${GITEA_SECRET_KEY:-}
+      GITEA_GIT_PROXY_TOKEN: ${GITEA_GIT_PROXY_TOKEN:-}
       GITHUB_MIRROR_TOKEN: ${GITHUB_MIRROR_TOKEN:-}
     restart: "no"
     network_mode: none
@@ -30,7 +31,7 @@ services:
       - sh
       - -ec
       - |-
-        for name in DOMAINNAME GITEA_SECRET_KEY GITHUB_MIRROR_TOKEN; do
+        for name in DOMAINNAME GITEA_SECRET_KEY GITEA_GIT_PROXY_TOKEN GITHUB_MIRROR_TOKEN; do
           value="$(printenv "$${name}" || true)"
           case "$${value}" in
             ""|GENERATE|CHANGE_ME)
@@ -39,6 +40,11 @@ services:
               ;;
           esac
         done
+        # The git router's Traefik rule embeds this value.
+        if ! printenv GITEA_GIT_PROXY_TOKEN | grep -Eqx '[A-Za-z0-9]{32,256}'; then
+          echo "ERROR: GITEA_GIT_PROXY_TOKEN must be 32-256 letters or digits" >&2
+          exit 1
+        fi
         umask 077
         for dir in /data /data/gitea /data/etc /data/mirror-sync; do
           mkdir -p "$${dir}"
@@ -167,16 +173,22 @@ services:
       - "traefik.http.routers.gitea-rtr.entrypoints=https"
       - "traefik.http.routers.gitea-rtr.middlewares=chain-auth@file"
       - "traefik.http.routers.gitea-rtr.service=gitea"
-      # Git clients cannot complete Forward Auth. Only read operations skip it:
-      # GET/HEAD ref discovery and POST fetch negotiation. Pushes stay behind
-      # Forward Auth, and Gitea accepts only personal access tokens over HTTP.
-      # LFS is not mirrored yet (see README), so no LFS path is exposed.
-      - "traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) && (((Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/info/refs$`))
-        || (Method(`POST`) && PathRegexp(`^/[^/]+/[^/]+(\\.git)?/git-upload-pack$`)))"
+      # Git clients cannot complete Forward Auth, so a header secret is their
+      # outer gate. Only read operations match: GET/HEAD ref discovery and
+      # POST fetch negotiation. Requests without the header, pushes and every
+      # other path fall through to Forward Auth, and Gitea still accepts only
+      # personal access tokens over HTTP. LFS is not mirrored yet (see README).
+      - >-
+        traefik.http.routers.gitea-git-rtr.rule=Host(`git.${DOMAINNAME}`) &&
+        Header(`X-Gitea-Proxy-Token`, `${GITEA_GIT_PROXY_TOKEN}`) &&
+        (((Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/[^/]+/[^/]+(\.git)?/info/refs$`)) ||
+        (Method(`POST`) && PathRegexp(`^/[^/]+/[^/]+(\.git)?/git-upload-pack$`)))
       - "traefik.http.routers.gitea-git-rtr.priority=100"
       - "traefik.http.routers.gitea-git-rtr.entrypoints=https"
-      - "traefik.http.routers.gitea-git-rtr.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.gitea-git-rtr.middlewares=chain-no-auth@file,gitea-git-strip"
       - "traefik.http.routers.gitea-git-rtr.service=gitea"
+      # Remove the proxy token before forwarding to Gitea.
+      - "traefik.http.middlewares.gitea-git-strip.headers.customrequestheaders.X-Gitea-Proxy-Token="
       - "traefik.http.services.gitea.loadbalancer.server.port=3000"
       # Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.gitea-monitor.rule=Host(`git.${DOMAINNAME}`) && Path(`/api/healthz`)"

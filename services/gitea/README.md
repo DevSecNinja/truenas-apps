@@ -25,8 +25,9 @@ Implemented under [issue #1007](https://github.com/DevSecNinja/truenas-apps/issu
 - Keep a local copy of every owned repository, including private repositories,
     forks and archived repositories, if GitHub access is lost.
 - Discover new repositories automatically instead of maintaining a list.
-- Keep the copy private: Forward Auth, Gitea sign-in, and per-service egress
-    allowlists, with no SSH and no published host ports.
+- Keep the copy private: Forward Auth (a header secret on the git router),
+    Gitea sign-in, and per-service egress allowlists, with no SSH and no
+    published host ports.
 
 A live mirror is not a historical backup. Upstream force-pushes and deletions
 reach the mirror at the next fetch; see [Mirroring Limits](#mirroring-limits).
@@ -50,24 +51,87 @@ test workflow and the Lefthook bats hook.
 All routes are inert until the activation PR attaches Traefik to
 `gitea-frontend`.
 
-| Route                                                                                          | Router                         | Authentication                                                                | Purpose                   |
-| ---------------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------- | ------------------------- |
-| `https://git.${DOMAINNAME}`                                                                    | `gitea-rtr`                    | `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in                  | Web UI and API            |
-| `GET`/`HEAD` `/<owner>/<repo>[.git]/info/refs`; `POST` `/<owner>/<repo>[.git]/git-upload-pack` | `gitea-git-rtr` (priority 100) | `chain-no-auth@file`; Gitea requires a personal access token on every request | Read-only clone and fetch |
-| `/api/healthz` on the `monitoring` entrypoint                                                  | `gitea-monitor`                | `chain-no-auth@file`, internal monitoring entrypoint only                     | Gatus health check        |
+| Route                                                                                          | Router                         | Authentication                                                                                                                            | Purpose                   |
+| ---------------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `https://git.${DOMAINNAME}`                                                                    | `gitea-rtr`                    | `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in                                                                              | Web UI and API            |
+| `GET`/`HEAD` `/<owner>/<repo>[.git]/info/refs`; `POST` `/<owner>/<repo>[.git]/git-upload-pack` | `gitea-git-rtr` (priority 100) | Header secret `X-Gitea-Proxy-Token` (`GITEA_GIT_PROXY_TOKEN`), stripped before Gitea; then a Gitea personal access token on every request | Read-only clone and fetch |
+| `/api/healthz` on the `monitoring` entrypoint                                                  | `gitea-monitor`                | `chain-no-auth@file`, internal monitoring entrypoint only                                                                                 | Gatus health check        |
 
 Git clients cannot complete a Forward Auth browser login, so the git router
-skips it for ref discovery and fetch only, matched by method and path. Pushes
-(`git-receive-pack`), every LFS path and `/api` do not match and stay behind
-Forward Auth. A local Traefik v3.6 check confirmed that read requests match
-and write requests fall through.
-`REQUIRE_SIGNIN_VIEW` makes Gitea reject anonymous requests, and
-`ENABLE_BASIC_AUTHENTICATION=false` rejects account passwords over HTTP, so
-clone with a Gitea personal access token as the HTTP password. A local test
-on 28.4.0 confirmed: anonymous and password requests get `401`, a token
-clone works. SSH is disabled.
+uses a header secret as its outer gate, following the outer-gate policy
+proposed in [PR #1280](https://github.com/DevSecNinja/truenas-apps/pull/1280).
+A request matches only when it carries `X-Gitea-Proxy-Token` with the value of
+`GITEA_GIT_PROXY_TOKEN` and is a read (ref discovery or fetch), matched by
+method and path. Requests without the header or with a wrong value, pushes
+(`git-receive-pack`), every LFS path and `/api` do not match and fall through
+to `gitea-rtr` behind Forward Auth. The `gitea-git-strip` middleware removes
+the header before the request reaches Gitea.
+
+The header alone grants nothing. `REQUIRE_SIGNIN_VIEW` makes Gitea reject
+anonymous requests, and `ENABLE_BASIC_AUTHENTICATION=false` rejects account
+passwords over HTTP, so clone with a Gitea personal access token as the HTTP
+password. A local test on 28.4.0 confirmed: anonymous and password requests
+get `401`, a token clone works. SSH is disabled.
+
+A local Traefik v3.6 check on 2026-12-13 (Podman, the exact Compose labels, a
+stub backend) confirmed the routing. With the correct header, `GET`/`HEAD` on
+`info/refs` and `POST` on `git-upload-pack` reached the backend with the header
+removed. A missing or wrong header, `git-receive-pack`, `/api`, the LFS batch
+path and `PUT` fell through to the Forward Auth router. The PR #1280 checker
+classifies `gitea-git-rtr` as header-secret gated.
 
 Homepage lists Gitea under **Productivity**.
+
+### Git Client Setup
+
+Scope the header to the Gitea URL, so git never sends it to other hosts:
+
+```sh
+git config --global http.https://git.<domain>/.extraHeader "X-Gitea-Proxy-Token: <value>"
+```
+
+Then clone with your Gitea username and a Gitea personal access token as the
+password, stored through the OS credential helper:
+
+```sh
+git clone https://git.<domain>/devsecninja/<repo>.git
+```
+
+<!-- dprint-ignore -->
+!!! warning "The header value is a credential"
+    Git stores the value in plaintext in the client's global git config
+    (`~/.gitconfig`). Do not commit or share dotfiles that contain it. The
+    value is not enough on its own: Gitea still requires the personal access
+    token.
+
+To read the value on the owner's Windows workstation, open the decrypted file
+in Edit mode, copy the value, and close the editor without changes:
+
+```powershell
+Invoke-SopsOp -File services/gitea/secret.sops.env -Variable GITEA_GIT_PROXY_TOKEN
+```
+
+### Rotate the Git Proxy Token
+
+1. Remove the old value:
+
+    ```powershell
+    Invoke-SopsOp -Mode Unset -File services/gitea/secret.sops.env -Remove GITEA_GIT_PROXY_TOKEN
+    ```
+
+2. Generate a new value. Generate mode adds the `GENERATE` sentinel for a
+    missing variable and fills it; it preserves existing values, which is why
+    step 1 removes the old one first.
+
+    ```powershell
+    Invoke-SopsOp -Mode Generate -File services/gitea/secret.sops.env -Variable GITEA_GIT_PROXY_TOKEN=32
+    ```
+
+3. Commit the encrypted file through a PR and deploy with `dccd-all` after
+    merge. The `gitea` container is recreated with the new router rule.
+4. Update `http.https://git.<domain>/.extraHeader` on every client.
+
+The old value stops working as soon as the deployment takes effect.
 
 ## Architecture
 
@@ -150,12 +214,13 @@ flowchart LR
 ### Authentication Model
 
 - **Outer layer:** `chain-auth@file` (Traefik Forward Auth) on the UI and API
-    router.
+    router; the `X-Gitea-Proxy-Token` header secret on the git router.
 - **Gitea sign-in:** Pocket ID OIDC, restricted to one Pocket ID group, plus a
     local break-glass administrator. OIDC auto-registration is off and
     `ACCOUNT_LINKING=login`: the first OIDC sign-in links to an existing local
     account after entering its local credentials. Self-registration is off.
-- **Git clients:** personal access tokens over the git router only.
+- **Git clients:** the header secret, then personal access tokens, over the
+    git router only.
 - **`mirror-bot`:** local, non-admin account with a random password that is
     never stored. Its API token has `write:repository`, `write:organization`
     and `read:user` scopes and lives in `./data/mirror-sync/gitea-token`.
@@ -329,20 +394,30 @@ every managed mirror's credentials automatically.
 
 `secret.sops.env` is decrypted to the ignored `.env` by dccd. The committed
 template contains sentinels; `gitea-init` refuses to start while any required
-value is empty, `GENERATE` or `CHANGE_ME`.
+value is empty, `GENERATE` or `CHANGE_ME`. It also requires `GITEA_GIT_PROXY_TOKEN` to be 32 to
+256 letters or digits, because the value is embedded in the Traefik router
+rule.
 
-| Variable               | Source                                          | Purpose                                          |
-| ---------------------- | ----------------------------------------------- | ------------------------------------------------ |
-| `DOMAINNAME`           | Owner, `CHANGE_ME` sentinel                     | `git.${DOMAINNAME}` and the Pocket ID host       |
-| `GITEA_MIRROR_EXCLUDE` | Optional                                        | Comma-separated repository names to pause        |
-| `GITEA_SECRET_KEY`     | Generated, 32 random bytes, `GENERATE` sentinel | Gitea `SECRET_KEY` for encrypting stored secrets |
-| `GITHUB_MIRROR_TOKEN`  | Owner, `CHANGE_ME` sentinel                     | Fine-grained GitHub token                        |
+| Variable                | Source                                          | Purpose                                                  |
+| ----------------------- | ----------------------------------------------- | -------------------------------------------------------- |
+| `DOMAINNAME`            | Owner, `CHANGE_ME` sentinel                     | `git.${DOMAINNAME}` and the Pocket ID host               |
+| `GITEA_GIT_PROXY_TOKEN` | Generated, 32 random bytes, `GENERATE` sentinel | Header secret for the git router (`X-Gitea-Proxy-Token`) |
+| `GITEA_MIRROR_EXCLUDE`  | Optional                                        | Comma-separated repository names to pause                |
+| `GITEA_SECRET_KEY`      | Generated, 32 random bytes, `GENERATE` sentinel | Gitea `SECRET_KEY` for encrypting stored secrets         |
+| `GITHUB_MIRROR_TOKEN`   | Owner, `CHANGE_ME` sentinel                     | Fine-grained GitHub token                                |
 
 Fill them with the SOPS workflow:
 
 ```sh
-bash scripts/generate-sops-secrets.sh services/gitea/secret.sops.env GITEA_SECRET_KEY=32
+bash scripts/generate-sops-secrets.sh services/gitea/secret.sops.env GITEA_SECRET_KEY=32 GITEA_GIT_PROXY_TOKEN=32
 mise exec -- sops edit services/gitea/secret.sops.env
+```
+
+On the owner's Windows workstation, the dotfiles helper generates the git
+proxy token with the Age key from 1Password:
+
+```powershell
+Invoke-SopsOp -Mode Generate -File services/gitea/secret.sops.env -Variable GITEA_GIT_PROXY_TOKEN=32
 ```
 
 Gitea generates `INTERNAL_TOKEN` and the JWT secrets into `./data/etc/app.ini`
@@ -483,8 +558,11 @@ This is not host or deployment evidence.
 | Restore          | Decrypted dump loaded into SQLite (`integrity_check` ok); restored Gitea showed repositories, topics and a sentinel; `git fsck` clean; post-restore sync worked. Repeated with the 5.1.2 dump    |
 | Egress           | Direct egress failed; `github.com` allowed, other hosts denied; a real public GitHub mirror worked through the proxy; job proxy allowed only `api.github.com`                                    |
 
-Not covered: Git LFS (disabled), wiki sync, Traefik routing, Forward Auth
-and OIDC, TrueNAS provisioning, `dccd.sh -B` against this sidecar, and arm64.
+Not covered: Git LFS (disabled), wiki sync, Traefik routing in this stack,
+Forward Auth and OIDC, TrueNAS provisioning, `dccd.sh -B` against this
+sidecar, and arm64. The git router rule was checked separately on 2026-12-13
+with a stub backend (see [Access](#access)); that check did not cover Forward
+Auth or OIDC.
 
 ## Activation Gates
 
@@ -497,8 +575,8 @@ All gates must be met before any rollout:
 2. **Image review:** cleared by the owner on 2026-12-12 for the pinned
     [Gitea digest](#adoption-review-2026-12-12). A new digest needs a new
     scan and review before rollout.
-3. **Secrets:** `GITEA_SECRET_KEY` generated; `DOMAINNAME` and
-    `GITHUB_MIRROR_TOKEN` filled (see [Secrets](#secrets)).
+3. **Secrets:** `GITEA_SECRET_KEY` and `GITEA_GIT_PROXY_TOKEN` generated;
+    `DOMAINNAME` and `GITHUB_MIRROR_TOKEN` filled (see [Secrets](#secrets)).
 4. **Reviewed activation PR:**
     - Attach `gitea-frontend` to `services/traefik/compose.yaml` (service
         network and external declaration).
@@ -584,8 +662,10 @@ scheduled dccd runs from step 1 until step 3 is done, as for the
     `https://id.<domain>/.well-known/openid-configuration`.
 
 7. Sign in through Forward Auth and Pocket ID, link the OIDC account to the
-    local administrator, and verify that repositories are private, anonymous
-    git requests are rejected, and a token-authenticated clone works.
+    local administrator, and verify that repositories are private and
+    anonymous git requests are rejected. Then configure the git header
+    ([Git Client Setup](#git-client-setup)) and verify that a
+    token-authenticated clone works.
 8. Verify child-dataset snapshots, replication and Azure coverage, and run the
     [restore drill](../BACKUP.md#restore-gitea) before relying on the mirrors.
 
