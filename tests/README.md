@@ -201,7 +201,10 @@ rules, and SOPS secret files to a temporary directory and check that:
   derived internal entrypoint;
 - mixed-case labels are inspected, a service that enables Traefik without an
   HTTP router fails (Traefik would create an ungated default router) unless it
-  is TCP-only, a TCP service with HTTP service labels still fails, and ungated
+  is TCP-only, a TCP service with HTTP service labels or with only TCP
+  middleware labels still fails, `traefik.enable=1` and `traefik.enable=T`
+  count as enabled, an interpolated value such as `${TRAEFIK_ENABLED:-true}`
+  fails as not a literal boolean, and ungated
   routers in `services/traefik/config/rules/`, including a nested file such as
   `rules/apps/open.yml`, are reported while gated ones pass; a `.TOML` rules
   file and a middleware name duplicated in a `.YAML` rules file fail;
@@ -216,8 +219,9 @@ rules, and SOPS secret files to a temporary directory and check that:
   its host, but not once any rule is unreadable (a Go escape such as
   `Host("cert\u002eexample")`), a second TLS router for the same host uses the
   default TLS options (also when that router writes the host as
-  `host("CERT.example")`), or an override changes only that router's
-  `tls.options`;
+  `host("CERT.example")` or `!!Host(...)`), two routers spell the same host as
+  `vars.${DOMAIN}` and `vars.$DOMAIN`, or an override changes only that
+  router's `tls.options`;
 - the Docker provider fails when `exposedByDefault` is `true` or missing;
 - a router in a `docker-compose.yaml` file is inspected, and a disabled
   sidecar's `forwardauth` middleware labels do not gate an enabled service's

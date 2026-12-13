@@ -111,13 +111,24 @@ function labelMiddlewaresOf(labels) {
 
 // Traefik synthesises a default HTTP router, with no middlewares, for an
 // enabled container that declares no router of its own.
+// traefik.enable as Traefik parses it (Go strconv.ParseBool): true, false,
+// or null when absent. Any other value, such as an interpolation, is "invalid".
+function enableValue(labels) {
+    const entry = [...labels].find(([key]) => /^traefik\.enable$/i.test(key));
+    if (!entry) return null;
+    const value = entry[1].trim();
+    if (/^(1|t|T|TRUE|true|True)$/.test(value)) return true;
+    if (/^(0|f|F|FALSE|false|False)$/.test(value)) return false;
+    return "invalid";
+}
+
 function hasDefaultRouter(labels) {
     const keys = [...labels.keys()];
-    const enabled = keys.some((key) => /^traefik\.enable$/i.test(key) && /^true$/i.test(labels.get(key).trim()));
-    if (!enabled || keys.some((key) => /^traefik\.http\.routers\./i.test(key))) return false;
-    // Traefik still adds it next to TCP/UDP routers when HTTP services or middlewares exist.
+    if (enableValue(labels) !== true || keys.some((key) => /^traefik\.http\.routers\./i.test(key))) return false;
+    // Only TCP/UDP routers or services suppress it, and not next to HTTP
+    // services or middlewares.
     const http = keys.some((key) => /^traefik\.http\.(services|middlewares)\./i.test(key));
-    return http || !keys.some((key) => /^traefik\.(tcp|udp)\./i.test(key));
+    return http || !keys.some((key) => /^traefik\.(tcp|udp)\.(routers|services)\./i.test(key));
 }
 
 function loadFileProvider(root) {
@@ -278,8 +289,29 @@ function hasClientCertificate(router, context) {
     if (!tree || context.hostTlsOptions.unreadable || !requiresMatcher(tree, named("Host"))) return false;
     const entrypoints = tlsEntrypointsOf(router, context.file.staticEntrypoints);
     return entrypoints.length > 0 && entrypoints.every((entrypoint) =>
-        hostsOf(tree).every((host) => (context.hostTlsOptions.get(`${entrypoint} ${host}`) ?? new Set()).size === 1)
+        hostsOf(tree).every((host) => {
+            const options = new Set(
+                (context.hostTlsOptions.get(entrypoint) ?? [])
+                    .filter((entry) => mayBeSameHost(host, entry.host))
+                    .map((entry) => entry.options),
+            );
+            return options.size === 1;
+        })
     );
+}
+
+// Compose interpolation is not resolved here, so a variable (`${NAME}`,
+// `$NAME`, `${NAME:-x}`) may stand for any text. Two hosts may be the same
+// unless their literal parts rule it out.
+function hostPattern(host) {
+    const parts = host.split(/\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/);
+    return new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+}
+
+function mayBeSameHost(a, b) {
+    const literal = (host) => host.replace(/\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/g, "");
+    return a === b || hostPattern(a).test(literal(b)) || hostPattern(b).test(literal(a)) ||
+        hostPattern(a).test(b) || hostPattern(b).test(a);
 }
 
 // Entrypoints on which a router terminates TLS: its own TLS settings, or the
@@ -293,9 +325,11 @@ function tlsEntrypointsOf(router, staticEntrypoints) {
     return entrypoints.filter((entrypoint) => routerTls || staticEntrypoints[entrypoint]?.http?.tls !== undefined);
 }
 
+// Hosts a rule names, including under negation: `!!Host(...)` is still a host
+// match, and counting every host only adds conflicts (fails closed).
 function hostsOf(node) {
     if (node.matcher) return node.matcher === "Host" ? node.args.map((host) => host.toLowerCase()) : [];
-    if (node.not) return [];
+    if (node.not) return hostsOf(node.not);
     return (node.and ?? node.or).flatMap(hostsOf);
 }
 
@@ -494,7 +528,7 @@ function basesOf(path) {
 }
 
 function isEnabled(labels) {
-    return [...labels].some(([key, value]) => /^traefik\.enable$/i.test(key) && /^true$/i.test(value.trim()));
+    return enableValue(labels) === true;
 }
 
 // Applies Compose merge semantics for an override: `labels: !override`
@@ -544,6 +578,9 @@ function inspectRouters(root, file, internal, singleConsumer) {
         const baseContext = isOverride ? contextFor(file, internal, effectiveLabels(new Map(), base), basePath) : null;
         for (const [service, labels] of effective) {
             const declared = own.has(service) ? routersOf(own.get(service).labels) : new Map();
+            if (own.has(service) && enableValue(labels) === "invalid") {
+                failures.push(`${relativePath}: service ${service} sets traefik.enable to a value that is not a literal boolean`);
+            }
             if (own.has(service) && hasDefaultRouter(labels)) {
                 failures.push(`${relativePath}: service ${service} enables Traefik without an HTTP router, so Traefik creates an ungated default router; declare its routers explicitly`);
             }
@@ -648,10 +685,9 @@ function hostTlsOptions(root, file) {
         // A rule the checker cannot read may name any host, so no mTLS gate is trusted.
         if (!tree) map.unreadable = true;
         for (const entrypoint of tlsEntrypointsOf(router, file.staticEntrypoints)) {
+            if (!map.has(entrypoint)) map.set(entrypoint, []);
             for (const host of tree ? hostsOf(tree) : []) {
-                const key = `${entrypoint} ${host}`;
-                if (!map.has(key)) map.set(key, new Set());
-                map.get(key).add(router["tls.options"] ?? "default");
+                map.get(entrypoint).push({ host, options: router["tls.options"] ?? "default" });
             }
         }
     };

@@ -262,6 +262,11 @@ EOF
     write_app mixed 'Traefik.HTTP.Routers.Open-rtr.Rule=Host(`mixed.example`)'
     write_app plain 'traefik.enable=true' 'traefik.http.services.plain.loadbalancer.server.port=80'
     write_app tcponly 'traefik.enable=true' 'traefik.tcp.routers.tcponly.rule=HostSNI(`*`)'
+    write_app tcpmw 'traefik.tcp.middlewares.allow.ipallowlist.sourcerange=10.0.0.0/8'
+    write_app numeric 'traefik.enable=1' 'traefik.http.services.numeric.loadbalancer.server.port=80'
+    write_app short 'traefik.enable=T' 'traefik.http.services.short.loadbalancer.server.port=80'
+    write_app interpolated 'traefik.enable=${TRAEFIK_ENABLED:-true}' 'traefik.http.routers.interpolated-rtr.rule=Host(`i.example`)' \
+        'traefik.http.routers.interpolated-rtr.middlewares=chain-auth@file'
     write_app mixedproto 'traefik.enable=true' 'traefik.tcp.routers.mixedproto.rule=HostSNI(`*`)' \
         'traefik.http.services.mixedproto.loadbalancer.server.port=80'
     printf -- '[http.routers.toml-rtr]\n  rule = "Host(`toml.example`)"\n' >"${FIXTURE}/services/traefik/config/rules/open.TOML"
@@ -292,6 +297,10 @@ EOF
     [[ "${output}" == *"services/traefik/config/rules/apps/open.yml#nested-rtr: no outer gate"* ]]
     [[ "${output}" != *"tcponly"* ]]
     [[ "${output}" == *"services/mixedproto/compose.yaml: service mixedproto enables Traefik without an HTTP router"* ]]
+    [[ "${output}" == *"services/tcpmw/compose.yaml: service tcpmw enables Traefik without an HTTP router"* ]]
+    [[ "${output}" == *"services/numeric/compose.yaml: service numeric enables Traefik without an HTTP router"* ]]
+    [[ "${output}" == *"services/short/compose.yaml: service short enables Traefik without an HTTP router"* ]]
+    [[ "${output}" == *"services/interpolated/compose.yaml: service interpolated sets traefik.enable to a value that is not a literal boolean"* ]]
     [[ "${output}" == *"rules/open.TOML: TOML rules are not inspected"* ]]
     [[ "${output}" == *"rules/zz-dup.YAML: duplicate middleware middlewares-rate-limit"* ]]
     [[ "${output}" != *"file-gated-rtr"* ]]
@@ -373,6 +382,29 @@ EOF
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/cert/compose.yaml#cert-rtr: no outer gate"* ]]
     rm -r "${FIXTURE}/services/escaped"
+
+    # Double negation still matches the host, and Compose renders
+    # `${DOMAIN}` and `$DOMAIN` the same, so both conflict as well.
+    write_app negated \
+        'traefik.http.routers.negated-rtr.rule=!!Host(`cert.example`) && PathPrefix(`/x`)' \
+        'traefik.http.routers.negated-rtr.entrypoints=https' \
+        'traefik.http.routers.negated-rtr.middlewares=chain-auth@file'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/cert/compose.yaml#cert-rtr: no outer gate"* ]]
+    rm -r "${FIXTURE}/services/negated"
+    write_app spelled \
+        'traefik.http.routers.spelled-a.rule=Host(`vars.${DOMAIN}`)' \
+        'traefik.http.routers.spelled-a.entrypoints=https' \
+        'traefik.http.routers.spelled-a.tls.options=mtls@file' \
+        'traefik.http.routers.spelled-a.middlewares=chain-no-auth@file' \
+        'traefik.http.routers.spelled-b.rule=Host(`vars.$DOMAIN`) && PathPrefix(`/x`)' \
+        'traefik.http.routers.spelled-b.entrypoints=https' \
+        'traefik.http.routers.spelled-b.middlewares=chain-auth@file'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/spelled/compose.yaml#spelled-a: no outer gate"* ]]
+    rm -r "${FIXTURE}/services/spelled"
 
     # A second TLS router for the same host (matcher alias and case included)
     # with the default options makes Traefik fall back to them.

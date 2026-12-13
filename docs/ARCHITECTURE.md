@@ -1365,13 +1365,18 @@ TrueNAS host) reads every Traefik router in two places:
     `compose.yaml`, `compose.yml`, `docker-compose.yaml`, and
     `docker-compose.yml`, plus `compose.<server>.yaml` overrides, under
     `services/*/`. Label prefixes match
-    case-insensitively, as in Traefik. Label-defined middlewares are collected
-    only from services with `traefik.enable=true`, because Traefik ignores
+    case-insensitively, as in Traefik. `traefik.enable` is parsed as Traefik
+    does (Go `ParseBool`): `1`, `t`, `T`, `TRUE`, `true`, and `True` mean
+    true; `0`, `f`, `F`, `FALSE`, `false`, and `False` mean false. Any other
+    value, such as an interpolation like `${TRAEFIK_ENABLED:-true}`, fails as
+    not a literal boolean. Label-defined middlewares are collected
+    only from enabled services, because Traefik ignores
     disabled containers; a disabled sidecar cannot add Forward Auth to an
-    enabled service's middleware. A service with `traefik.enable=true` and
+    enabled service's middleware. An enabled service with
     no HTTP router fails, because Traefik would create an ungated default
     router, unless it is genuinely TCP or UDP only: it has a TCP or UDP router
-    and no `traefik.http.services` or `traefik.http.middlewares` labels.
+    or service (TCP or UDP middlewares alone do not count) and no
+    `traefik.http.services` or `traefik.http.middlewares` labels.
     Declare routers explicitly. When `services/traefik/config/traefik.yml`
     configures the Docker provider, it must set
     `providers.docker.exposedByDefault: false`. A missing or `true` value
@@ -1425,7 +1430,12 @@ recognises three outer gates:
     deployment context: each Compose file merged onto its base, plus
     file-provider routers, so an override that only changes `tls.options` is
     caught. If any rule anywhere is unreadable, no mTLS gate is trusted,
-    because that rule might name the same host.
+    because that rule might name the same host. Hosts under negation count
+    too, so `!!Host(...)` conflicts. Compose interpolation in hosts is not
+    resolved: a variable (`${NAME}`, `$NAME`, `${NAME:-x}`) may stand for any
+    text, and two hosts count as possibly the same unless their literal parts
+    rule it out, so `cert.${DOMAIN}` and `cert.$DOMAIN` conflict. All of this
+    fails closed.
 
 A router needs no gate when all its entrypoints are internal, its service is
 `noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
@@ -1489,7 +1499,8 @@ Every other router without a gate must be listed under `exceptions` in
     router is now gated or removed; a request whose status is not `requested`;
     a single-consumer entrypoint that is not a derived internal entrypoint; an
     unscoped router on a shared internal entrypoint; a service that would get
-    a default router; `exposedByDefault` missing or `true`; a `.toml` or
+    a default router; a `traefik.enable` value that is not a literal boolean;
+    `exposedByDefault` missing or `true`; a `.toml` or
     duplicate definition in the rules
     directory; and a non-literal published Traefik port. Remove a stale entry
     in the same PR.
