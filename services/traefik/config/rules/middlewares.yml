@@ -17,6 +17,16 @@ http:
       ipAllowList:
         sourceRange:
           - "172.30.100.8/29"
+    # Restricts the internal-api entrypoint (:8446) to the union of the
+    # Internal API gateway consumer subnets (api-<consumer> networks in
+    # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27).
+    # Applied at the entrypoint level in traefik.yml. This is the single
+    # list of consumers; each router still pins its own consumer with
+    # ClientIP. Add a consumer's /29 here when adding its network.
+    internal-api-ipallowlist:
+      ipAllowList:
+        sourceRange:
+          - "172.30.100.32/29" # api-trek
     # Restricts mobile app endpoints (routers that skip forward-auth because the
     # native app cannot complete the browser redirect) to the WireGuard VPN
     # and corporate subnets. This list is the single place to add more LAN or VPN subnets

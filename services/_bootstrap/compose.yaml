@@ -12,7 +12,8 @@
 #   - arr-stack-backend: internal bridge network for arr app inter-communication
 #   - dawarich-backend: internal network shared by Dawarich and Alloy
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
-#   - openclaw-karakeep: internal network shared only by OpenClaw and the Karakeep web/API container
+#   - api-trek: internal network shared only by TREK and Traefik's
+#     internal-api entrypoint (Internal API gateway consumer network)
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -113,7 +114,7 @@ services:
       dawarich-backend:
       iot-backend:
       openclaw-home-assistant:
-      openclaw-karakeep:
+      api-trek:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -149,7 +150,18 @@ networks:
     name: openclaw-home-assistant
     driver: bridge
     internal: true # Internal only — read-only OpenClaw to the svlnas Home Assistant. No route to any other network (never VLAN50 or the production HA)
-  openclaw-karakeep:
-    name: openclaw-karakeep
+  # Internal API gateway consumer network for TREK (docs/ARCHITECTURE.md,
+  # Internal API gateway). One api-<consumer> network per consumer, each a
+  # /29 from the reserved 172.30.100.32/27 block. TREK reaches provider APIs
+  # only through Traefik's internal-api entrypoint (:8446); the subnet is
+  # listed in internal-api-ipallowlist (traefik/config/rules/middlewares.yml)
+  # and in each <provider>-api-trek router's ClientIP matcher. Traefik's
+  # static address 172.30.100.38 sits outside the dynamic range.
+  api-trek:
+    name: api-trek
     driver: bridge
-    internal: true # Internal only — OpenClaw's read-only Karakeep MCP server to the Karakeep API. No route to any other network
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.100.32/29
+          ip_range: 172.30.100.32/30

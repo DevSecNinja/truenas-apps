@@ -8,9 +8,13 @@ global:
   checkNewVersion: false
   sendAnonymousUsage: false
 
+# Routers that declare no entrypoints attach to every asDefault entrypoint.
+# The four public/internal entrypoints below keep that behavior; internal-api
+# is deliberately not a default so only its explicit routers are served there.
 entryPoints:
   http:
     address: ":80"
+    asDefault: true
     http:
       redirections:
         entryPoint:
@@ -19,6 +23,7 @@ entryPoints:
           permanent: true
   https:
     address: ":443"
+    asDefault: true
     http:
       tls: {}
   # Internal-only entrypoint for Gatus health checks. Not published to the host
@@ -28,6 +33,7 @@ entryPoints:
   # no other container can use this entrypoint to bypass forward-auth.
   monitoring:
     address: ":8444"
+    asDefault: true
     observability:
       accessLogs: false
     http:
@@ -41,11 +47,26 @@ entryPoints:
   # service, and entrypoint topology).
   metrics:
     address: ":8082"
+    asDefault: true
     observability:
       accessLogs: false
     http:
       middlewares:
         - metrics-ipallowlist@file
+  # Internal API gateway (docs/ARCHITECTURE.md, Internal API gateway). Lets
+  # internal consumers call allowlisted provider API paths without the
+  # browser Forward Auth hop. Not published to the host; reachable only over
+  # the internal api-<consumer> networks, and an entrypoint-level ipAllowList
+  # admits only those subnets. Every router here is named
+  # <provider>-api-<consumer> and pins ClientIP, a <provider>.internal-api
+  # host, and an explicit method and path allowlist. Access logs and metrics
+  # stay on (the global accessLog drops all request headers except the
+  # listed safe ones, so API keys are never logged).
+  internal-api:
+    address: ":8446"
+    http:
+      middlewares:
+        - internal-api-ipallowlist@file
 
 metrics:
   prometheus:

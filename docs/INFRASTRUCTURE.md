@@ -1146,20 +1146,20 @@ prerequisite. No dataset, UID, or GID changes are involved. See
 [Architecture](ARCHITECTURE.md#exception-openclaw-home-assistant) and the
 [OpenClaw guide](services/openclaw.md#home-assistant-access-read-only).
 
-### OpenClaw Karakeep Network
+### Internal API Gateway Consumer Network (api-trek)
 
-The internal `openclaw-karakeep` network is owned by `_bootstrap` (attached to
-`arr-egress-init` so Docker creates it) and referenced as external by
-`openclaw` and the `karakeep` web/API container only. A full `dccd.sh`
-deployment processes `_bootstrap` first, so the network exists before either
-consumer on a fresh host. It is `internal: true` and Docker allocates its
-subnet. It gives OpenClaw's read-only Karakeep MCP server access to the API at
-`http://karakeep:3000` and does not reach `karakeep-backend` or
-`karakeep-browser`. No dataset, UID, or GID changes are involved: the MCP
-install in `./mcp` lives inside the existing `vm-pool/apps/services/openclaw`
-dataset and is owned by `svc-app-openclaw`. See
-[Architecture](ARCHITECTURE.md#exception-openclaw-karakeep) and the
-[OpenClaw guide](services/openclaw.md#karakeep-access-read-only).
+The internal `api-trek` network is TREK's consumer network for the
+Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by `trek`
+and `traefik` only; providers such as Dawarich do not join it. It has the fixed
+subnet `172.30.100.32/29` (dynamic range `172.30.100.32/30`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist` on
+Traefik's unpublished `:8446` entrypoint.
+On rollout, run `dccd-app _bootstrap` before `dccd-all` so the network exists
+before Traefik or TREK redeploys; a full `dccd.sh` run processes `_bootstrap`
+first on a fresh host. No dataset, UID, GID, secret, or DNS changes are
+involved. See [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[TREK guide](services/trek.md#dawarich-integration-setup).
 
 ### Karakeep Dataset
 

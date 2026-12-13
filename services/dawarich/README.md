@@ -17,14 +17,15 @@ so each component can be isolated and operated independently.
 
 ## Access
 
-| Route                                                       | Authentication                                | Description                                    |
-| ----------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------- |
-| `https://dawarich.${DOMAINNAME}` and all unspecified routes | Traefik Forward Auth, then Dawarich account   | Web UI and default route                       |
-| `/api/v1/health`                                            | `X-Dawarich-Proxy-Token`                      | iOS discovery; returns no user data            |
-| Other allowlisted official mobile API routes                | `X-Dawarich-Proxy-Token` and Dawarich API key | Official iOS mobile data                       |
-| `POST /api/v1/overland/batches`                             | Dawarich API key                              | Overland ingestion                             |
-| `POST /api/v1/owntracks/points`                             | Dawarich API key                              | OwnTracks, GPSLogger, and PhoneTrack ingestion |
-| `POST /api/v1/traccar/points`                               | Dawarich API key                              | Traccar ingestion                              |
+| Route                                                                | Authentication                                | Description                                    |
+| -------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------- |
+| `https://dawarich.${DOMAINNAME}` and all unspecified routes          | Traefik Forward Auth, then Dawarich account   | Web UI and default route                       |
+| `/api/v1/health`                                                     | `X-Dawarich-Proxy-Token`                      | iOS discovery; returns no user data            |
+| Other allowlisted official mobile API routes                         | `X-Dawarich-Proxy-Token` and Dawarich API key | Official iOS mobile data                       |
+| `POST /api/v1/overland/batches`                                      | Dawarich API key                              | Overland ingestion                             |
+| `POST /api/v1/owntracks/points`                                      | Dawarich API key                              | OwnTracks, GPSLogger, and PhoneTrack ingestion |
+| `POST /api/v1/traccar/points`                                        | Dawarich API key                              | Traccar ingestion                              |
+| `GET` on six read-only paths via `http://dawarich.internal-api:8446` | Dawarich API key                              | TREK integration; internal entrypoint only     |
 
 The main router uses `chain-auth-dawarich@file` as defense in depth because
 upstream seeds a demo administrator. The chain combines rate limiting, Forward
@@ -91,6 +92,37 @@ API-key authentication.
     logs. Restrict access to those logs, avoid sharing raw request URLs, and
     rotate an API key if it may have been exposed.
 
+### TREK Integration
+
+[TREK](trek.md)'s read-only Dawarich add-on uses a separate router,
+`dawarich-api-trek`, attached only to Traefik's `internal-api` entrypoint
+(`:8446`, not published) of the
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway). It does not
+change the public routers above.
+
+| Setting     | Value                                                                                                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TREK URL    | `http://dawarich.internal-api:8446` (TREK appends `/api/v1`)                                                                                                      |
+| Match       | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)`` (the `api-trek` subnet) and `GET` only                                                        |
+| Paths       | Exactly `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`, `/api/v1/points`, `/api/v1/countries/visited_cities`, `/api/v1/locations`                         |
+| Middlewares | `chain-internal-api-dawarich@file` (rate limit and `middlewares-dawarich-secure-headers`, which sets `X-Forwarded-Proto: https`) and `dawarich-internal-api-host` |
+| Source      | Entrypoint-level `internal-api-ipallowlist@file`; only `trek` and `traefik` join the `api-trek` network                                                           |
+
+`dawarich-internal-api-host` rewrites `Host` and `X-Forwarded-Host` to
+`dawarich.${DOMAINNAME}`, so Rails host authorization accepts the request and
+`APPLICATION_HOSTS` stays unchanged. The header middleware supplies
+`X-Forwarded-Proto: https`, which `force_ssl` requires. The router skips
+Forward Auth, but Dawarich still requires each user's API key. Dawarich itself
+does not join `api-trek`.
+
+The router has access logs and metrics enabled. Failed calls it handles (for
+example `401` for a wrong key) appear in Traefik's logs under
+`dawarich-api-trek`, and off-list requests appear as `404` from the `api-trek`
+source address. Successful calls are counted in Traefik's Prometheus router
+metrics in Grafana Cloud. See
+[Internal API observability](../ARCHITECTURE.md#internal-api-observability) and
+[TREK: Dawarich integration](trek.md#dawarich-integration).
+
 ## Architecture
 
 - **Images**: Dawarich `1.14.2`, PostGIS `17-3.5-alpine`, Redis
@@ -99,7 +131,7 @@ API-key authentication.
 - **Application user/group**: `3128:3128` (`svc-app-dawarich`)
 - **Reverse proxy**: Traefik with `chain-auth-dawarich@file` by default, plus
     separate higher-priority mobile and third-party ingestion routers using
-    `chain-no-auth@file`
+    `chain-no-auth@file`, and the internal-only [TREK router](#trek-integration)
 - **Networks**: `dawarich-frontend` and the external, internal
     `dawarich-backend`
 
@@ -273,6 +305,10 @@ backends are healthy.
     `/api/v1/traccar/points`; Dawarich API-key authentication still applies.
     Login, registration, `/api-docs`, all other methods and endpoints, and mobile
     requests without the proxy token stay behind Forward Auth.
+- The TREK router accepts only `GET` on six read-only paths from the
+    `api-trek` subnet, only on the internal `internal-api` entrypoint whose
+    `ipAllowList` admits the consumer subnets. Dawarich API-key authentication
+    still applies; see [TREK integration](#trek-integration).
 - Forward Auth reduces exposure of the seeded demo administrator but does not
     replace rotating `demo@dawarich.app` / `safepassword` immediately.
 - SOPS encrypts credentials at rest in Git. Decrypted `.env` files and all
