@@ -32,6 +32,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 - **Per-service networks**: Each service gets its own frontend network — containers can only talk to Traefik, not to each other
 - **Monitoring entrypoint**: Port 8444 with IP allowlist restricted to the `gatus-frontend` subnet for auth-free health checks
 - **Metrics entrypoint**: Port 8082 with IP allowlist restricted to the `alloy-frontend` subnet — Prometheus scrape target for Alloy (per-router / per-service / per-entrypoint labels enabled)
+- **Header alias filtering**: The global default `global.aliasHeadersStrategy: delete` covers every entrypoint, including the implicit `traefik` entrypoint and any added later. It removes request headers whose names contain a character other than a letter, digit or dash before routing. Backends that normalize header names therefore cannot read a client-supplied alias of a header that middlewares set or strip (such as the forward-auth identity headers). An entrypoint that sets its own `http.aliasHeadersStrategy` overrides the default, so do not set one to `keep`.
 
 ### Services
 
@@ -75,3 +76,5 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 ## Upgrade Notes
 
 No special upgrade procedures. Traefik handles configuration changes gracefully on restart. Check the [Traefik migration guides](https://doc.traefik.io/traefik/migrate/v2-to-v3/) when upgrading across major versions (e.g. v2 → v3). Image updates are managed by Renovate.
+
+The global default `global.aliasHeadersStrategy` requires Traefik 3.7.17 or later. Do not pin an older image.
