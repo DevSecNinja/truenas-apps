@@ -1644,6 +1644,11 @@ live vault running.
       "$SNAP/identity.pfx" "$SNAP/licenses" services/bitwarden/data/
     ```
 
+    Attachments are never in the dump. When the live `./data/attachments`
+    tree is intact, keep it: it is at least as new as any dump. If it is
+    damaged, restore it from the same recovery point as above; attachment
+    files added after that point are lost.
+
 4. Decrypt and decompress the dump in a restricted scratch directory outside
     the Git checkout. File names follow the tiredofit pattern
     `sqlite3_vault_YYYYMMDD-HHMMSS.sqlite3.zst.gpg`, each with a `.sha1`
@@ -1651,9 +1656,13 @@ live vault running.
 
     ```sh
     sha1sum -c <dump>.sqlite3.zst.gpg.sha1
-    gpg --batch --passphrase "<DB_ENC_PASSPHRASE>" \
-      --output <dump>.sqlite3.zst \
+    # Read the passphrase without echo and pass it on a file descriptor, so
+    # it stays out of shell history and the process list.
+    read -rsp 'DB_ENC_PASSPHRASE: ' BW_PASS; echo
+    printf '%s' "$BW_PASS" | gpg --batch --pinentry-mode loopback \
+      --passphrase-fd 0 --output <dump>.sqlite3.zst \
       --decrypt <dump>.sqlite3.zst.gpg
+    unset BW_PASS
     zstd -d <dump>.sqlite3.zst
     ```
 
