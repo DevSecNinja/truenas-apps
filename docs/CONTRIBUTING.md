@@ -163,7 +163,7 @@ Dependency updates are managed by Renovate. Only `renovate.json5` lives in this 
 | `github>DevSecNinja/.github//.renovate/autoMerge.json5`       | Auto-merge policy (`pin`, `pinDigest`, `digest`, `minor`, `patch`)                                                  |
 | `github>DevSecNinja/.github//.renovate/base.json5`            | Shared baseline settings common to all `DevSecNinja` repositories                                                   |
 | `github>DevSecNinja/.github//.renovate/customManagers.json5`  | Regex managers for SOPS version, mise min_version, workflow versions                                                |
-| `github>DevSecNinja/.github//.renovate/groups.json5`          | Grouped updates (postgres, mise)                                                                                    |
+| `github>DevSecNinja/.github//.renovate/groups.json5`          | Grouped updates (weekly "all non-major dependencies" batch, postgres, mise)                                         |
 | `github>DevSecNinja/.github//.renovate/labels.json5`          | PR labels by update type and datasource                                                                             |
 | `github>DevSecNinja/.github//.renovate/packageRules.json5`    | Release age gates, non-Docker-Hub registry gating, stale flag, linuxserver versioning                               |
 | `github>DevSecNinja/.github//.renovate/semanticCommits.json5` | Scoped commit messages with version arrows                                                                          |
@@ -203,6 +203,18 @@ It also re-enables them for exact version tags from publishers that rebuild a ta
 - **Merge:** automerge and the weekly all non-major dependencies group apply. The Pocket ID and Trek review rules still win (`automerge: false`, `groupName: null`), so a rebuild of their BusyBox init image arrives as its own PR for manual review.
 - **Not included:** Docker Hardened Images (`dhi.io`), whose rebuild cadence could not be measured. They are a candidate for a follow-up.
 - **Enforcement:** `tests/renovate/digest_policy.bats` runs a source-policy test that checks the allowlist and that the rule overrides nothing but `enabled`.
+
+### Grouping exceptions
+
+The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Three local rules near the end of `renovate.json5`, just before the Trek review rule that must stay last, take updates out of the batch:
+
+- **`mise` group:** `jdx/mise` only, which covers the `min_version` pin in `.mise.toml` and the workflow `version:` / `mise-version:` pins (all `custom.regex`).
+- **`mise tools` group (slug `mise-tools`):** minor and patch updates from the `mise` manager, together with `mise.lock`. A broken tool release or lock update blocks only this branch, not the image updates in the weekly batch.
+- **One PR per app (`groupName: null`):** minor and patch updates for `docker.io/amir20/dozzle`, `docker.io/dgtlmoon/changedetection.io`, `docker.io/freikin/dawarich` and `docker.io/outlinewiki/outline`. Security updates for these apps must not wait on an unrelated failure in the batch, and Dawarich and changedetection.io ship large releases with data migrations. The 14-day soak and automerge are unchanged.
+
+`jdx/mise` must stay out of the `mise tools` branch. Renovate passes every updated dependency of `.mise.toml` to `mise lock`, which rejects `jdx/mise` because it is not a `[tools]` entry. `mise.lock` then keeps the old versions, Renovate reports an artifact update failure, and every CI job fails to install the bumped tools ("not in the lockfile"), as seen in [#985](https://github.com/DevSecNinja/truenas-apps/pull/985). A branch with only `jdx/mise` has no `mise` manager update, so Renovate never runs `mise lock` for it.
+
+These rules add branches, not capacity. `prConcurrentLimit: 20` still applies, so extra branches can show as **Rate-Limited** on the Dependency Dashboard ([#115](https://github.com/DevSecNinja/truenas-apps/issues/115)) until slots free up.
 
 ### Enforcing the soak without a trusted timestamp
 
