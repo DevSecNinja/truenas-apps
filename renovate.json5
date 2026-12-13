@@ -215,6 +215,17 @@
       addLabels: ["merge: manual"],
     },
     {
+      // OpenClaw runs this MCP server with a Karakeep API key. Review every
+      // bump (release notes, tool list, toolFilter names) before merging, and
+      // keep it on the same version as the deployed Karakeep server image.
+      description: "Require owner review for the OpenClaw Karakeep MCP server package",
+      matchManagers: ["npm"],
+      matchFileNames: ["services/openclaw/karakeep-mcp/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
       // The shared preset disables digest-only updates. Re-enable them here so
       // a rebuilt TREK, BusyBox or backup image under the same tag still opens
       // a PR; Docker Hub supplies timestamps, so the shared soak still applies.

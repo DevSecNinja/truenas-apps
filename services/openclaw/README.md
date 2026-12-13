@@ -46,7 +46,7 @@ device pairing approval instead.
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
-- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only))
+- **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `openclaw-karakeep` (internal, shared only with the Karakeep web/API container, see [Karakeep Access (Read-Only)](#karakeep-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
@@ -56,29 +56,32 @@ device pairing approval instead.
 
 ### Services
 
-| Container       | Role                                                                                                                                    |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
-| `openclaw`      | OpenClaw gateway process with persistent state under `/home/node/.openclaw`                                                             |
+| Container              | Role                                                                                                                                                                                                                                                                                   |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openclaw-init`        | One-shot init: chowns `./data` to `3127:3127` before startup, and hands the top `./mcp` directory (non-recursive) to `3127:3127`. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails                                                                            |
+| `openclaw-mcp-install` | One-shot: installs the locked Karakeep MCP server from `./karakeep-mcp` into `./mcp/karakeep` as `3127:3127`. Skipped while the lockfile is unchanged; a failed install fails the deploy and keeps the previous install. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) |
+| `openclaw`             | OpenClaw gateway process with persistent state under `/home/node/.openclaw`                                                                                                                                                                                                            |
 
 ### Volumes
 
-| Host path | Container path         | Purpose                                                           |
-| --------- | ---------------------- | ----------------------------------------------------------------- |
-| `./data`  | `/home/node/.openclaw` | OpenClaw gateway config, conversation history, and workspace data |
+| Host path | Container path              | Purpose                                                                                                                                                  |
+| --------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `./data`  | `/home/node/.openclaw`      | OpenClaw gateway config, conversation history, and workspace data                                                                                        |
+| `./mcp`   | `/opt/openclaw-mcp` (`:ro`) | Locked MCP server installs, written by `openclaw-mcp-install` (mounted read-write at `/mcp` there). Regenerated from the tracked lockfile and gitignored |
 
 ## Secrets
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                      | Purpose                                                                                                                                                                                                                                                                              |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                                                      |
-| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                                            |
-| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                                                       |
-| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                                               |
-| `HOME_ASSISTANT_TOKEN`        | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
-| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)                          |
+| Variable                      | Purpose                                                                                                                                                                                                                                                                                                                             |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                                                                                                     |
+| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                                                                                           |
+| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                                                                                                      |
+| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                                                                                              |
+| `HOME_ASSISTANT_TOKEN`        | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)                                                |
+| `KARAKEEP_API_KEY`            | Optional. `bookmarks:read`-only Karakeep API key of the owner's account, referenced from `openclaw.json` (`mcp.servers.karakeep.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY`, never committed in plaintext. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) |
+| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)                                                                         |
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -840,6 +843,8 @@ Web pages read by the browsing agent (a browser sidecar is being added separatel
 
 Leakage of read data to the model provider remains possible.
 
+The `karakeep` agent follows the same model for bookmark content, see [Karakeep prompt injection](#karakeep-prompt-injection).
+
 ### Setup steps (user)
 
 1. Verify the router or UniFi firewall blocks `svlnas` and its containers from VLAN50. Then run `dccd-app _bootstrap` so the external `openclaw-home-assistant` network exists before either consumer is deployed. Home Assistant 2026.12 is already deployed, which provides the MCP Read-only option.
@@ -891,6 +896,197 @@ Use this only if the script cannot run, for example when the host cannot decrypt
 ### Enabling writes later
 
 Turn off Read-only in the Home Assistant MCP server settings. Then add single, specific `Hass*` tools to both `toolFilter.include` and the `home-assistant` agent allow list, and remove only those from the deny list. Keep the Expose list small.
+
+## Karakeep Access (Read-Only)
+
+OpenClaw can search the owner's saved articles in Karakeep (`services/karakeep`) through the Karakeep MCP server package `@karakeep/mcp`. The goal is a dedicated `karakeep` agent that finds and describes bookmarks and cannot change anything. It follows the [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) model and reuses its offline procedure.
+
+<!-- dprint-ignore -->
+!!! warning "Validated with synthetic data only"
+    The setup was tested end to end on a disposable Karakeep 0.35.0 with
+    synthetic data (see [Karakeep validation](#karakeep-validation)). It has
+    not been run on `svlnas`, against the real Karakeep data, through the
+    Control UI, with `tools.effective` on a running gateway, or with a real
+    model. Items marked source-derived come from the OpenClaw 2026.12.2 or
+    Karakeep source and are not verified on the host.
+
+### Karakeep MCP design
+
+```mermaid
+flowchart LR
+    subgraph NET["openclaw-karakeep (internal bridge)"]
+        OC["openclaw: gateway + stdio MCP server"]
+        KK["karakeep (web/API)"]
+    end
+    INST["openclaw-mcp-install"] -->|"npm ci"| MCP[("./mcp")]
+    MCP -->|"read-only"| OC
+    OC -->|"http://karakeep:3000"| KK
+```
+
+- **stdio, not HTTP**: the gateway starts the MCP server as a child process (`node` on the installed `dist/index.js`). No MCP listener exists, so nothing else on a network can use the key's capabilities through it, and no Docker socket is involved. The child gets only the MCP SDK default environment (such as `HOME` and `PATH`) plus the configured `env`, not the full gateway environment (source-derived, `src/agents/mcp-stdio-transport.ts`).
+- **Locked install**: `services/openclaw/karakeep-mcp/` tracks `package.json` (pins `@karakeep/mcp` 0.35.0, the same version as the deployed Karakeep server), `package-lock.json` (sha512 integrity for every package) and `.npmrc` (`ignore-scripts=true`, `audit=false`, `fund=false`, `update-notifier=false`).
+- **Installer**: `openclaw-mcp-install` uses the pinned OpenClaw image (Node 24.22.1, npm 12.2.3) as `3127:3127` with a read-only root, `cap_drop: ALL`, `no-new-privileges` and a `/tmp` tmpfs. It copies the three tracked files to a staging directory, runs `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`, checks that the entry point exists, writes an `.installed` stamp (sha256 of the three files) and swaps the staging directory into `./mcp/karakeep`. When the stamp matches it exits without registry access ("Karakeep MCP install is current"). A failed install, for example an integrity mismatch, exits non-zero so the deploy reports a failure, and the previous install stays in place.
+- **Read-only code**: `openclaw` mounts `./mcp` read-only at `/opt/openclaw-mcp`, so the gateway cannot modify the code that receives the key. The parent directory is mounted so a reinstall is visible without recreating the gateway.
+- **No startup dependency**: `openclaw` does not depend on `openclaw-mcp-install`, so a registry outage during an update cannot stop the gateway.
+- **Dedicated network**: `openclaw-karakeep` is an `internal: true` bridge created by `_bootstrap` and joined only by `openclaw` and the `karakeep` web/API container. Workers, Meilisearch, Chrome, the browser proxy and the backup sidecar are not on it. See [Architecture](../ARCHITECTURE.md#exception-openclaw-karakeep).
+- **Direct container path**: the MCP server calls `http://karakeep:3000`. The Traefik hostname is not used: the Karakeep router uses forward-auth, and an API key path through Traefik would add a hop and widen the exposure.
+- **Installer egress**: `openclaw-mcp-install` joins only its own non-internal `openclaw-mcp-egress` bridge, used to reach the npm registry when the lockfile changes.
+
+### Karakeep read-only layers
+
+| Layer                 | Setting                                                                                                                                                                 | Enforced by     |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| API key scope         | `bookmarks:read` only, on the owner's account, created for OpenClaw only and revocable on its own. Writes and every other resource are refused                          | Karakeep server |
+| MCP tool filter       | `toolFilter.include` limited to the raw tool names `search-bookmarks` and `get-bookmark`. New upstream tools stay hidden until added                                    | OpenClaw        |
+| Per-agent tool policy | The `karakeep` agent allows only `karakeep__search-bookmarks` and `karakeep__get-bookmark`. The `main` agent denies `karakeep__*` and the tools that could read the key | OpenClaw        |
+| Network               | `openclaw-karakeep` reaches only the Karakeep web/API container                                                                                                         | Docker          |
+
+Bookmarks are per user, so a separate Karakeep account would not see the owner's bookmarks. A `bookmarks:read`-only key on the owner's account is therefore the least-privilege option. Karakeep 0.35.0 offers per-resource `read` or `readwrite` scopes plus admin scopes and `fullaccess`; the settings page offers None, Read or Read-write per resource (source-derived, `apps/web/components/settings/apiKeyScopes.ts`; the exact UI labels are unverified on the host).
+
+With a `bookmarks:read` key on a disposable Karakeep 0.35.0 at the deployed digest, bookmark search and single-bookmark reads returned 200. Creating, updating and deleting bookmarks, reading lists, tags, highlights or the user, and creating or listing API keys returned 403. Read-only is enforced by the Karakeep server, not only by the OpenClaw tool filter.
+
+### Karakeep limits
+
+- **No page content by default**: `get-bookmark` calls the API with `includeContent=false` (metadata, text-bookmark text, summary, tags), and `search-bookmarks` returns compact results without page content. `get-bookmark-content` (the full article as Markdown) is not enabled. It needs no extra scope, but enabling it adds full untrusted web page text to the agent context.
+- **Process-wide key**: `KARAKEEP_API_KEY` is an environment variable of the whole gateway, from the shared `.env` (convention only, like `HOME_ASSISTANT_TOKEN`). The `main` agent cannot read it because its runtime, fs, secrets, terminal and gateway tools are denied.
+- **Network path from `main`**: `main` runs in the same gateway, which can reach `karakeep`. It cannot read the key, OpenClaw's `web_fetch` blocks private addresses by default (source-derived), and the Karakeep API requires the key.
+- **Order of config and secret**: `${VAR}` references in `openclaw.json` are resolved at load, and a missing or empty variable raises `MissingEnvVarError` (source-derived, `src/config/env-substitution.ts`). Add the MCP entry only after `KARAKEEP_API_KEY` is deployed, the same order as the Home Assistant token.
+- **Answers can mislead**: links in answers still need care.
+- **Data leaves the host**: whatever the agent reads is sent to the model provider.
+
+### Dedicated Karakeep agent
+
+The reference configuration in JSON5:
+
+```json5
+{
+  mcp: { servers: { karakeep: {
+    command: "node",
+    args: ["/opt/openclaw-mcp/karakeep/node_modules/@karakeep/mcp/dist/index.js"],
+    env: { KARAKEEP_API_ADDR: "http://karakeep:3000", KARAKEEP_API_KEY: "${KARAKEEP_API_KEY}" },
+    toolFilter: { include: ["search-bookmarks", "get-bookmark"] },
+  } } },
+  agents: { entries: {
+    main: { tools: { deny: ["homeassistant__*", "karakeep__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] } },
+    karakeep: {
+      workspace: "~/.openclaw/workspace-karakeep",
+      agentDir: "~/.openclaw/agents/karakeep/agent",
+      tools: {
+        allow: ["karakeep__search-bookmarks", "karakeep__get-bookmark"],
+        deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation", "group:nodes", "group:sessions", "group:messaging", "group:media"],
+      },
+    },
+  } },
+}
+```
+
+- `mcp.servers.<name>` for a stdio server accepts `command`, `args`, `env`, `cwd` and `toolFilter` (source-derived, `src/config/zod-schema.mcp-server.ts`).
+- `toolFilter.include` takes raw MCP tool names. Inside OpenClaw the names become `<server>__<tool>` with hyphens kept, so the agent allow list uses `karakeep__search-bookmarks` and `karakeep__get-bookmark`.
+- `agents.entries.main.tools.deny` replaces the whole array, so it repeats the Home Assistant entries.
+- The global settings from the Home Assistant setup (agent-to-agent calls off, self-only session visibility, `agents.ownership` and `agents.defaults.systemAgent`) apply here too. If Home Assistant access is not set up, apply them first as described in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent).
+
+Apply the configuration in two phases, with the gateway stopped, through the `openclaw_offline` function defined in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) (define it again in a new shell). That section explains why the writes run offline. Before each phase take the `openclaw.json` backup from that section, and after `sudo docker start openclaw` run its health loop and continue only on `healthy`.
+
+Phase 1 is the isolation policy and must be in place before phase 2. The `main` deny list must already exclude the runtime, fs, secrets, terminal and gateway tools before the key exists on the gateway. On `svlnas` it does, from the Home Assistant phase 1 (confirmed there), so the key can be deployed with the merge. On a host without that deny list, apply phase 1 before the key is deployed:
+
+```sh
+sudo docker stop openclaw
+openclaw_offline agents add karakeep --workspace '~/.openclaw/workspace-karakeep' --agent-dir '~/.openclaw/agents/karakeep/agent'
+openclaw_offline config set --batch-json '[{"path":"agents.entries.main.tools.deny","value":["homeassistant__*","karakeep__*","group:runtime","group:fs","group:automation","gateway","secrets","terminal"]},{"path":"agents.entries.karakeep.tools.allow","value":["karakeep__search-bookmarks","karakeep__get-bookmark"]},{"path":"agents.entries.karakeep.tools.deny","value":["group:web","group:ui","group:runtime","group:fs","group:automation","group:nodes","group:sessions","group:messaging","group:media"]}]'
+sudo docker start openclaw
+```
+
+Then run the `tools.effective` check for `main` from the Home Assistant section. The same tools must show status `excluded`, and no `karakeep__*` tool may be listed.
+
+Phase 2 adds the MCP server, after `KARAKEEP_API_KEY` is deployed and `dccd-app openclaw` has decrypted it:
+
+```sh
+sudo docker stop openclaw
+openclaw_offline config set --batch-json '[{"path":"mcp.servers.karakeep","value":{"command":"node","args":["/opt/openclaw-mcp/karakeep/node_modules/@karakeep/mcp/dist/index.js"],"env":{"KARAKEEP_API_ADDR":"http://karakeep:3000","KARAKEEP_API_KEY":"${KARAKEEP_API_KEY}"},"toolFilter":{"include":["search-bookmarks","get-bookmark"]}}}]'
+sudo docker start openclaw
+```
+
+Single quotes keep `${KARAKEEP_API_KEY}` literal, so OpenClaw resolves it and the raw key is never written to `openclaw.json`. If the gateway does not become healthy, restore the backup and check `sudo docker logs --tail 20 openclaw`.
+
+Optional, not scripted:
+
+- **Presentation**: set `agents.entries.karakeep.identity.name` to `Karakeep` and `agents.entries.karakeep.description` to `Read-only saved articles`, like the [Home Assistant agent profile](#home-assistant-agent-profile).
+- **Binding**: a peer binding works like the Home Assistant one, and the same `bindings` merge rules apply. The Control UI agent picker works without a binding.
+
+Never reuse an `agentDir` between agents.
+
+### Karakeep validation
+
+The validation ran on rootless podman with the exact image digests, a disposable Karakeep 0.35.0 with Meilisearch v1.54.0, a synthetic user and three synthetic text bookmarks (one with a prompt-injection style instruction). OpenClaw 2026.12.2 was configured offline with `config set --batch-json` and `agents add karakeep`, against a stub OpenAI-compatible model endpoint, with `openclaw agent --local`.
+
+| Check                                         | Result                                                                                                                                                                                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openclaw-mcp-install` (Docker Compose 5.8.1) | First run installed 10 packages, a second run reported the install as current, a tampered lockfile integrity failed with `EINTEGRITY` and exit 1 while the previous install stayed intact, and a changed `package.json` reinstalled and swapped |
+| `karakeep` agent                              | `karakeep__search-bookmarks` returned the synthetic bookmarks and `karakeep__get-bookmark` returned one. The catalog held only those two tools plus OpenClaw's control tools (`tool_search`, `tool_describe`, `dispatch_action`)                |
+| Filtered tools                                | `karakeep__delete-bookmark` and `karakeep__get-bookmark-content` returned "Unknown tool id"                                                                                                                                                     |
+| `main` agent                                  | No Karakeep tools in its catalog; a dispatch returned "Unknown tool id"                                                                                                                                                                         |
+| Untrusted marking                             | MCP results were wrapped in an `EXTERNAL_UNTRUSTED_CONTENT` block marked as data, not instructions                                                                                                                                              |
+| Secret handling                               | The persisted `openclaw.json` kept `${KARAKEEP_API_KEY}`, and the raw key was in no file under the state directory                                                                                                                              |
+
+### Karakeep prompt injection
+
+Bookmark titles, text, summaries and notes are untrusted web content and can carry instructions aimed at the model. Mitigations:
+
+- The server-side `bookmarks:read` scope: writes are refused even if the model is manipulated.
+- The tool allow list exposes only search and single-bookmark reads.
+- The `karakeep` agent has no web, browser, exec, fs, messaging, sessions or automation tools, and agent-to-agent calls are off.
+- The `main` agent denies `karakeep__*` and cannot read the environment.
+- OpenClaw marks MCP results as untrusted external content.
+- The Control UI does not load remote images in chat Markdown automatically (source-derived).
+
+Misleading answers and leakage of read data to the model provider remain possible.
+
+### Karakeep setup steps (user)
+
+1. In the Karakeep UI, on your own account, open **Settings > API Keys** and create a key, for example `openclaw-readonly`, with Bookmarks set to Read and every other scope set to None. Never use Full access.
+2. On the Windows workstation, add the key to the pull request branch and commit only the ciphertext:
+
+    ```powershell
+    Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY
+    ```
+
+3. After the merge, on `svlnas`, run `dccd-app _bootstrap` to create `openclaw-karakeep`, then `dccd-all`. This recreates `karakeep` and `openclaw` on the new network, runs `openclaw-mcp-install` and decrypts `.env`. `sudo docker logs openclaw-mcp-install` must show "Karakeep MCP installed from the lockfile" or "Karakeep MCP install is current". The key is now in the gateway environment but unused, and the `main` agent already cannot read it (see phase 1).
+4. Apply phase 1 from [Dedicated Karakeep agent](#dedicated-karakeep-agent), then run the `main` `tools.effective` check.
+5. Apply phase 2.
+6. In the Control UI, select the `karakeep` agent. Ask "Which saved articles mention <topic>?" and confirm that it returns bookmarks. Ask it to delete one of them and confirm that it refuses (it has no such tool, and the key cannot write). Optionally run `tools.effective` with the `karakeep` session key; only the two allow-listed tools should be `available`.
+
+### Karakeep key rotation
+
+1. Create a new key in Karakeep with the same scopes.
+2. Store it with `Invoke-SopsOp` as in setup step 2 and merge.
+3. Run `dccd-app openclaw`; the redeploy restarts the gateway with the new key.
+4. Revoke the old key in Karakeep.
+
+### Enabling more Karakeep tools
+
+Add the raw tool name to `toolFilter.include` and the prefixed name (`karakeep__<tool>`) to the `karakeep` agent allow list, with the same offline route. `get-bookmark-content` needs no new scope, but adds full untrusted page text to the agent context. Tools for other resources (lists, tags, highlights) need extra read scopes on the key. Write tools need a `readwrite` scope, which removes the server-side read-only layer, so keep them out of this setup.
+
+### Karakeep MCP upgrades
+
+- Renovate opens a `merge: manual` pull request for `@karakeep/mcp` (npm manager, limited to `services/openclaw/karakeep-mcp/package.json`). A local dry-run lookup with Renovate 45.32.2 extracted the file and proposed the 0.36.0 update.
+- Review the release notes and the tool list. Keep `toolFilter.include` unchanged unless a new tool is wanted; for example, 0.36.0 adds a `submit-feedback` tool, which stays hidden.
+- Keep the package on the same version as the Karakeep image. The image update is a separate pull request and may arrive first. The MCP client usually works across one minor version of the v1 API, but align the two.
+- On the next deploy `openclaw-mcp-install` reinstalls from the updated lockfile, and the gateway uses the new code at the next MCP server start.
+
+### Karakeep MCP upstream dependency maintenance
+
+Review of `@karakeep/mcp` per [Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance), dated 2026-12-13. Flag: **well maintained**, confidence medium-high.
+
+| Evidence            | Finding                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Releases            | Monthly npm releases from 0.31.0 (2026-02-22) to 0.36.0 (2026-12-06), see the [npm package](https://www.npmjs.com/package/@karakeep/mcp)                                                                                                                                                                                                                   |
+| Publishing          | Published from GitHub Actions with OIDC trusted publishing (`.github/workflows/mcp.yml`, `id-token: write`); npm provenance attestation present for 0.35.0                                                                                                                                                                                                 |
+| Dependency tracking | No Renovate or Dependabot version-update configuration in the upstream repository (gap), but Dependabot alerts are acted on, for example [2026-11-25](https://github.com/karakeep-app/karakeep/commit/7cdd22e133fa77394058b8299b4dc3dc43cf8e34) and [2026-12-05](https://github.com/karakeep-app/karakeep/commit/c61d1660307f941c7702230058cbb854ad848482) |
+| Security policy     | `SECURITY.md` present; GitHub security advisories published, the latest on 2026-12-06                                                                                                                                                                                                                                                                      |
+| Exact artifact      | `npm audit --package-lock-only --omit=dev` on the tracked lockfile: 0 vulnerabilities (2026-12-13)                                                                                                                                                                                                                                                         |
+| Runtime code        | A single self-contained bundle (`dist/index.js`, only `node:` imports). The dependencies declared in the lockfile (such as `@karakeep/sdk`, `@modelcontextprotocol/server` 2.5.0, `zod`, `turndown`) are installed but not loaded at runtime                                                                                                               |
+| License             | AGPL-3.0; installed at deploy time, not redistributed by this repository                                                                                                                                                                                                                                                                                   |
+| Runtime             | Node 24.22.1 from the already pinned OpenClaw image; no new image adopted                                                                                                                                                                                                                                                                                  |
 
 ## Troubleshooting
 
@@ -1239,3 +1435,4 @@ not application-consistent. SQLite recovers from its WAL after a crash.
 - Upstream expects one gateway per state volume. Stop the old container before starting the new one, so two gateways never share `./data`.
 - The official image does not update itself. `openclaw update` tells you to pull a new image instead.
 - Take a dataset snapshot of `./data` before every upgrade.
+- The `@karakeep/mcp` package has its own manual-merge Renovate pull requests; see [Karakeep MCP upgrades](#karakeep-mcp-upgrades).

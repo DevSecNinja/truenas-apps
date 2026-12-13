@@ -100,6 +100,7 @@ services:
       - karakeep-frontend
       - karakeep-backend
       - karakeep-browser
+      - openclaw-karakeep # OpenClaw's read-only Karakeep MCP server reaches the API here
     mem_limit: ${MEM_LIMIT:-1024m}
     pids_limit: 100
     security_opt:
@@ -456,3 +457,6 @@ networks:
   karakeep-browser-egress:
     name: karakeep-browser-egress
     driver: bridge
+  openclaw-karakeep:
+    name: openclaw-karakeep
+    external: true

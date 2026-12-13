@@ -286,7 +286,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | metube               | `metube-init`               | `./data/state`                                                                                                                                                                                                                                                                     |
 | mosquitto            | `mosquitto-init`            | `./data/data`, `./data/log`                                                                                                                                                                                                                                                        |
 | open-archiver        | `open-archiver-init`        | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
-| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700)                                                                                                                                                                                            |
+| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install`                                                                                          |
 | outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
 | plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                    |
 | pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`; controlled post-merge pilot                                    |
@@ -547,8 +547,9 @@ Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
 On full deployment, `_bootstrap` still creates `arr-egress`, `arr-stack-backend`,
-`dawarich-backend`, `iot-backend`, and `openclaw-home-assistant` through
-`arr-egress-init`, which attaches to all five networks. Its egress validation
+`dawarich-backend`, `iot-backend`, `openclaw-home-assistant`, and
+`openclaw-karakeep` through `arr-egress-init`, which attaches to all six
+networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
@@ -626,6 +627,20 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
     enforce the router or UniFi firewall. Verify there that the `svlnas` host
     and its containers cannot reach VLAN50 before setting
     `HOME_ASSISTANT_TOKEN`.
+
+### Exception: openclaw-karakeep
+
+OpenClaw and the Karakeep web/API container share the external `openclaw-karakeep` internal bridge so OpenClaw's stdio Karakeep MCP server can read the owner's bookmarks over `http://karakeep:3000` with a `bookmarks:read`-only API key. See [OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only) for the layers that enforce read-only access.
+
+| Property   | Value                                                                                                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Owner      | `_bootstrap`, attached to `arr-egress-init` so the network exists before its consumers (the same pattern as `openclaw-home-assistant`)                                         |
+| Members    | `openclaw` and the `karakeep` web/API container only                                                                                                                           |
+| Type       | `internal: true` bridge, no internet route. Docker allocates the subnet, it is not pinned                                                                                      |
+| Not joined | `karakeep-backend` and `karakeep-browser`, so OpenClaw cannot reach Meilisearch, Chrome or the browser proxy. The Karakeep workers and backup sidecar are not on it either     |
+| Traefik    | Not used. The Karakeep router uses forward-auth, and an API key path through Traefik would add a hop and widen the exposure. The direct path matches `openclaw-home-assistant` |
+
+The MCP server code is installed by the one-shot `openclaw-mcp-install` container, which uses its own non-internal `openclaw-mcp-egress` bridge only to reach the npm registry when the lockfile changes.
 
 ### Exception: immich-ingress
 
