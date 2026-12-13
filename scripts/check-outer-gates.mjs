@@ -36,6 +36,7 @@ const EXCEPTIONS_FILE = "services/traefik/outer-gate-exceptions.yaml";
 const RULES_DIR = "services/traefik/config/rules";
 const STATIC_CONFIG = "services/traefik/config/traefik.yml";
 const TRAEFIK_DIR = "services/traefik";
+const SERVER_COMPOSE = /^compose\.(?!ya?ml$)([a-z0-9-]+)\.ya?ml$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function parseArgs(argv) {
@@ -120,7 +121,9 @@ function loadFileProvider(root) {
     const routers = [];
     const directory = join(root, RULES_DIR);
     if (!existsSync(directory)) return { middlewares, tlsOptions, routers };
-    for (const name of readdirSync(directory).filter((file) => /\.ya?ml$/.test(file)).sort()) {
+    // Traefik reads the mounted rules directory recursively.
+    const files = readdirSync(directory, { recursive: true }).map((name) => String(name).split("\\").join("/"));
+    for (const name of files.filter((file) => /\.ya?ml$/.test(file)).sort()) {
         const document = readYaml(join(directory, name));
         Object.assign(middlewares, document.http?.middlewares ?? {});
         Object.assign(tlsOptions, document.tls?.options ?? {});
@@ -150,6 +153,15 @@ function containerPort(value) {
     return text.slice(text.lastIndexOf(":") + 1).replace(/\/(tcp|udp)$/i, "");
 }
 
+// "8444" or a range such as "8444-8445", as individual port strings.
+function expandPorts(spec) {
+    const range = /^(\d+)-(\d+)$/.exec(spec);
+    if (!range) return [spec];
+    const ports = [];
+    for (let port = Number(range[1]); port <= Number(range[2]); port++) ports.push(String(port));
+    return ports;
+}
+
 // Container ports any Traefik Compose file (base or server override) publishes.
 function publishedTraefikPorts(root) {
     const ports = new Set();
@@ -158,7 +170,9 @@ function publishedTraefikPorts(root) {
     for (const name of readdirSync(directory).filter((file) => /^compose(\.[a-z0-9-]+)?\.ya?ml$/.test(file))) {
         for (const service of Object.values(readYaml(join(directory, name)).services ?? {})) {
             for (const port of service?.ports ?? []) {
-                ports.add(typeof port === "object" ? String(port.target) : containerPort(port));
+                for (const target of expandPorts(typeof port === "object" ? String(port.target) : containerPort(port))) {
+                    ports.add(target);
+                }
             }
         }
     }
@@ -363,7 +377,7 @@ function encryptedVariables(file) {
 // the base Compose file must hold the variable in every file in the directory.
 function encryptedSecretsFor(path) {
     const directory = dirname(path);
-    const server = /^compose\.([a-z0-9-]+)\.ya?ml$/.exec(path.split(/[\\/]/).pop())?.[1];
+    const server = SERVER_COMPOSE.exec(path.split(/[\\/]/).pop())?.[1];
     if (server) {
         const specific = encryptedVariables(join(directory, `secret.${server}.sops.env`));
         return specific ?? encryptedVariables(join(directory, "secret.sops.env")) ?? new Set();
@@ -434,8 +448,10 @@ function inspectRouters(root, file, internal, singleConsumer) {
     };
     for (const path of composeFiles(root)) {
         const relativePath = relative(root, path).split("\\").join("/");
-        const basePath = join(dirname(path), "compose.yaml");
-        const isOverride = path.split(/[\\/]/).pop() !== "compose.yaml" && existsSync(basePath);
+        // compose.<server>.ya?ml overrides the base compose.yaml or compose.yml.
+        const isServerFile = SERVER_COMPOSE.test(path.split(/[\\/]/).pop());
+        const basePath = ["compose.yaml", "compose.yml"].map((name) => join(dirname(path), name)).find(existsSync);
+        const isOverride = isServerFile && basePath !== undefined;
         const own = serviceLabelsOf(path);
         const base = isOverride ? serviceLabelsOf(basePath) : new Map();
         const effective = effectiveLabels(base, own);

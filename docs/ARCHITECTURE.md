@@ -1365,11 +1365,13 @@ TrueNAS host) reads every Traefik router in two places:
     case-insensitively, as in Traefik. A service with `traefik.enable=true` and
     no HTTP, TCP, or UDP router fails, because Traefik would create an ungated
     default router; declare routers explicitly.
-- **File-provider routers** under `http.routers` in
-    `services/traefik/config/rules/*.yml`, identified as
-    `services/traefik/config/rules/<file>#<router>`.
+- **File-provider routers** under `http.routers` in any `.yml` or `.yaml` file
+    under `services/traefik/config/rules/`, read recursively as Traefik does
+    (nested files such as `rules/apps/x.yml` count), identified as
+    `services/traefik/config/rules/<relative path>#<router>`.
 
-A `compose.<server>.yaml` override is evaluated on top of its base with Compose
+A `compose.<server>.yaml` (or `.yml`) override of a base `compose.yaml` or
+`compose.yml` is evaluated on top of its base with Compose
 merge semantics: `labels: !override` replaces the base labels and
 `labels: !reset` clears them. Every effective router is re-evaluated in the
 override's context. A router the override inherits is reported under the
@@ -1387,7 +1389,7 @@ base file's responsibility. The checker recognises three outer gates:
     `VAR` must have an encrypted value (`ENC[AES256_GCM,...]`) in the SOPS
     file that dccd would use. A `compose.<server>.yaml` override uses
     `secret.<server>.sops.env` instead of `secret.sops.env` when that file
-    exists. The base `compose.yaml` can deploy with any secret file in its
+    exists. The base Compose file can deploy with any secret file in its
     directory, so the variable must be encrypted in every `secret*.sops.env`
     there. The checker reads these files without decrypting them. A missing,
     plaintext, or literal value is not a gate.
@@ -1403,7 +1405,8 @@ hard-coding them. An entrypoint is internal only when both hold:
 - its `http.middlewares` in `services/traefik/config/traefik.yml` include a
     file-provider `ipAllowList`;
 - its port is not published in the `ports:` of any
-    `services/traefik/compose*.yaml`.
+    `services/traefik/compose*.yaml` or `compose*.yml`; published port ranges
+    such as `8440-8450:8440-8450/tcp` are expanded before the comparison.
 
 Today that yields `monitoring` (`:8444`) and `metrics` (`:8082`). A router
 without `entrypoints` stays client-facing. If the static configuration is
@@ -1459,7 +1462,7 @@ Every other router without a gate must be listed under `exceptions` in
     `mise exec -- node scripts/check-outer-gates.mjs` when any of these change:
     `services/**/compose*.yaml` or `compose*.yml`,
     `services/**/secret*.sops.env`, `services/traefik/config/traefik.yml`,
-    the `.yml` or `.yaml` files under `services/traefik/config/rules/`, the
+    anything under `services/traefik/config/rules/` (`rules/**`), the
     registry, the checker, or `tests/outer-gate/`. CI runs the BATS suite
     `tests/outer-gate/`, which checks the repository and synthetic fixtures.
 

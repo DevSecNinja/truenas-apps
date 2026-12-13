@@ -197,6 +197,11 @@ EOF
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"#svc-rtr: no outer gate"* ]]
 
+    write_traefik_ports '443:443' '8440-8450:8440-8450/tcp'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"#svc-rtr: no outer gate"* ]]
+
     write_traefik_ports '443:443'
     write_traefik_static ':8444' none
     check_fixture
@@ -265,11 +270,15 @@ http:
       middlewares: [chain-auth]
       service: backend
 EOF
+    mkdir -p "${FIXTURE}/services/traefik/config/rules/apps"
+    printf -- '---\nhttp:\n  routers:\n    nested-rtr:\n      rule: Host(`nested.example`)\n      service: backend\n' \
+        >"${FIXTURE}/services/traefik/config/rules/apps/open.yml"
     check_fixture
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/mixed/compose.yaml#Open-rtr: no outer gate"* ]]
     [[ "${output}" == *"services/plain/compose.yaml: service plain enables Traefik without an HTTP router"* ]]
     [[ "${output}" == *"services/traefik/config/rules/extra.yml#file-rtr: no outer gate"* ]]
+    [[ "${output}" == *"services/traefik/config/rules/apps/open.yml#nested-rtr: no outer gate"* ]]
     [[ "${output}" != *"tcponly"* ]]
     [[ "${output}" != *"file-gated-rtr"* ]]
 }
@@ -307,8 +316,14 @@ EOF
         'traefik.http.middlewares.mw-chain.chain.middlewares=chain-auth@file'
     printf -- "---\nservices:\n  mw:\n    labels:\n      - 'traefik.http.middlewares.mw-chain.chain.middlewares=chain-no-auth@file'\n" \
         >"${FIXTURE}/services/mw/compose.srv.yaml"
+    # The same override on top of a compose.yml base.
+    mkdir -p "${FIXTURE}/services/mwyml"
+    sed 's/  mw:/  mwyml:/; s/mw-/mwyml-/g' "${FIXTURE}/services/mw/compose.yaml" >"${FIXTURE}/services/mwyml/compose.yml"
+    sed 's/  mw:/  mwyml:/; s/mw-/mwyml-/g' "${FIXTURE}/services/mw/compose.srv.yaml" >"${FIXTURE}/services/mwyml/compose.srv.yaml"
     check_fixture
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/mw/compose.srv.yaml#mw-rtr: no outer gate"* ]]
     [[ "${output}" != *"services/mw/compose.yaml#mw-rtr"* ]]
+    [[ "${output}" == *"services/mwyml/compose.srv.yaml#mwyml-rtr: no outer gate"* ]]
+    [[ "${output}" != *"services/mwyml/compose.yml#mwyml-rtr"* ]]
 }

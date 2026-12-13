@@ -92,7 +92,7 @@ glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate
 # Every Traefik router on a client entrypoint needs an outer gate or a recorded
 # exception (docs/ARCHITECTURE.md#outer-gate-policy).
 run = "mise exec -- node scripts/check-outer-gates.mjs"
-glob = ["services/**/compose*.yaml", "services/**/compose*.yml", "services/**/secret*.sops.env", "services/traefik/config/traefik.yml", "services/traefik/config/rules/*.yml", "services/traefik/config/rules/*.yaml", "services/traefik/outer-gate-exceptions.yaml", "scripts/check-outer-gates.mjs", "tests/outer-gate/**"]
+glob = ["services/**/compose*.yaml", "services/**/compose*.yml", "services/**/secret*.sops.env", "services/traefik/config/traefik.yml", "services/traefik/config/rules/**", "services/traefik/outer-gate-exceptions.yaml", "scripts/check-outer-gates.mjs", "tests/outer-gate/**"]
 
 [pre-commit.commands.workflow-pin-tests]
 # Fast offline guards: DevSecNinja/.github pins name a release tag and zizmor
