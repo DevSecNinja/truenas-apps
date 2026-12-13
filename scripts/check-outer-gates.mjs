@@ -159,6 +159,7 @@ function loadFileProvider(root) {
                     middlewares: (definition?.middlewares ?? []).map(qualify).join(","),
                     service: definition?.service ? qualify(definition.service) : undefined,
                     "tls.options": definition?.tls?.options ? qualify(definition.tls.options) : undefined,
+                    tls: definition?.tls !== undefined && definition?.tls !== null ? "true" : undefined,
                 },
             });
         }
@@ -273,14 +274,34 @@ function hasClientCertificate(router, context) {
     // the same options, and every alternative must name a host.
     const tree = parseRuleOrNull(router.rule);
     if (!tree || !requiresMatcher(tree, named("Host"))) return false;
-    return hostsOf(tree).every((host) => (context.hostTlsOptions.get(host) ?? new Set()).size === 1);
+    const entrypoints = tlsEntrypointsOf(router, context.file.staticEntrypoints);
+    return entrypoints.length > 0 && entrypoints.every((entrypoint) =>
+        hostsOf(tree).every((host) => (context.hostTlsOptions.get(`${entrypoint} ${host}`) ?? new Set()).size === 1)
+    );
+}
+
+// Entrypoints on which a router terminates TLS: its own TLS settings, or the
+// entrypoint's default `http.tls`. Without entrypoints it joins all of them.
+function tlsEntrypointsOf(router, staticEntrypoints) {
+    const declared = entrypointsOf(router);
+    const entrypoints = declared.length > 0 ? declared : Object.keys(staticEntrypoints);
+    const routerTls = Object.entries(router).some(([key, value]) =>
+        key === "tls" ? /^true$/i.test(String(value).trim()) : key.startsWith("tls.") && value !== undefined
+    );
+    return entrypoints.filter((entrypoint) => routerTls || staticEntrypoints[entrypoint]?.http?.tls !== undefined);
 }
 
 function hostsOf(node) {
-    if (node.matcher) return node.matcher === "Host" ? node.args : [];
+    if (node.matcher) return node.matcher === "Host" ? node.args.map((host) => host.toLowerCase()) : [];
     if (node.not) return [];
     return (node.and ?? node.or).flatMap(hostsOf);
 }
+
+// Traefik resolves matcher names case-insensitively (for example `host`).
+const CANONICAL_MATCHERS = new Map(
+    ["Host", "HostRegexp", "ClientIP", "Method", "Path", "PathPrefix", "PathRegexp", "Header", "HeaderRegexp"]
+        .map((name) => [name.toLowerCase(), name]),
+);
 
 // Reads a backtick or double-quoted string literal starting at `at`; Traefik
 // accepts both. Returns the decoded value and the index after it.
@@ -340,7 +361,7 @@ function parseRule(rule) {
             at = literal.next;
         }
         at++;
-        return { matcher: name[0], args };
+        return { matcher: CANONICAL_MATCHERS.get(name[0].toLowerCase()) ?? name[0], args };
     };
     const sequence = (operator, next, key) => () => {
         const items = [next()];
@@ -597,17 +618,26 @@ function validateExceptions(registry, today, ungated) {
 
 // Host -> set of TLS options any router (labels in any Compose file, or the
 // file provider) uses for it; a router without tls.options uses "default".
+// Per TLS entrypoint and host, the TLS options of every router in any
+// deployment context (each Compose file merged onto its base, plus the file
+// provider). Traefik falls back to the default options when they differ.
 function hostTlsOptions(root, file) {
     const map = new Map();
     const add = (router) => {
         const tree = parseRuleOrNull(router.rule);
-        for (const host of tree ? hostsOf(tree) : []) {
-            if (!map.has(host)) map.set(host, new Set());
-            map.get(host).add(router["tls.options"] ?? "default");
+        for (const entrypoint of tlsEntrypointsOf(router, file.staticEntrypoints)) {
+            for (const host of tree ? hostsOf(tree) : []) {
+                const key = `${entrypoint} ${host}`;
+                if (!map.has(key)) map.set(key, new Set());
+                map.get(key).add(router["tls.options"] ?? "default");
+            }
         }
     };
     for (const path of composeFiles(root)) {
-        for (const { labels } of serviceLabelsOf(path).values()) {
+        const basePath = ["compose.yaml", "compose.yml"].map((name) => join(dirname(path), name)).find(existsSync);
+        const isOverride = SERVER_COMPOSE.test(path.split(/[\\/]/).pop()) && basePath !== undefined;
+        const effective = effectiveLabels(isOverride ? serviceLabelsOf(basePath) : new Map(), serviceLabelsOf(path));
+        for (const labels of effective.values()) {
             for (const router of routersOf(labels).values()) add(router);
         }
     }
@@ -615,10 +645,19 @@ function hostTlsOptions(root, file) {
     return map;
 }
 
-function main() {    const options = parseArgs(process.argv.slice(2));
+function main() {
+    const options = parseArgs(process.argv.slice(2));
     const registryPath = join(options.root, EXCEPTIONS_FILE);
     const registry = existsSync(registryPath) ? readYaml(registryPath) : {};
     const file = loadFileProvider(options.root);
+    const staticPath = join(options.root, STATIC_CONFIG);
+    const staticConfig = existsSync(staticPath) ? readYaml(staticPath) : {};
+    file.staticEntrypoints = staticConfig.entryPoints ?? {};
+    // Unlabelled containers would get ungated default routers otherwise.
+    const providers = staticConfig.providers ?? {};
+    if (Object.hasOwn(providers, "docker") && providers.docker?.exposedByDefault !== false) {
+        file.failures.push(`${STATIC_CONFIG}: providers.docker.exposedByDefault must be false`);
+    }
     file.hostTlsOptions = hostTlsOptions(options.root, file);
     const internal = internalEntrypoints(options.root, file);
     const singleConsumer = new Set((registry.single_consumer_entrypoints ?? []).map((entry) => entry.entrypoint));

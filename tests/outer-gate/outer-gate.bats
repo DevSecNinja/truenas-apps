@@ -23,8 +23,8 @@ setup() {
 write_traefik_static() {
     local middleware="${2:-monitoring-ipallowlist@file}" middlewares="      {}"
     [ "${middleware}" = none ] || middlewares="      middlewares:"$'\n'"        - ${middleware}"
-    printf -- '---\nentryPoints:\n  http:\n    address: ":80"\n  https:\n    address: ":443"\n  shared:\n    address: ":8446"\n    http:\n      middlewares:\n        - monitoring-ipallowlist@file\n  internal:\n    address: "%s"\n    http:\n%s\n' \
-        "$1" "${middlewares}" >"${FIXTURE}/services/traefik/config/traefik.yml"
+    printf -- '---\nentryPoints:\n  http:\n    address: ":80"\n  https:\n    address: ":443"\n    http:\n      tls: {}\n  shared:\n    address: ":8446"\n    http:\n      middlewares:\n        - monitoring-ipallowlist@file\n  internal:\n    address: "%s"\n    http:\n%s\nproviders:\n  docker:\n    exposedByDefault: %s\n' \
+        "$1" "${middlewares}" "${EXPOSED_BY_DEFAULT:-false}" >"${FIXTURE}/services/traefik/config/traefik.yml"
 }
 
 write_traefik_ports() {
@@ -352,20 +352,54 @@ tls:
         clientAuthType: RequireAndVerifyClientCert
         caFiles: [/certs/ca.pem]
 EOF
+    # A plaintext monitoring router for the same host does not conflict.
     write_app cert \
         'traefik.http.routers.cert-rtr.rule=Host(`cert.example`)' \
+        'traefik.http.routers.cert-rtr.entrypoints=https' \
         'traefik.http.routers.cert-rtr.tls.options=mtls@file' \
-        'traefik.http.routers.cert-rtr.middlewares=chain-no-auth@file'
+        'traefik.http.routers.cert-rtr.middlewares=chain-no-auth@file' \
+        'traefik.http.routers.cert-monitor.rule=Host(`cert.example`)' \
+        'traefik.http.routers.cert-monitor.entrypoints=internal'
     check_fixture
     echo "${output}"
     [ "${status}" -eq 0 ]
 
-    # A second router for the same host with the default options makes Traefik
-    # fall back to the default options, which do not ask for a certificate.
+    # A second TLS router for the same host (matcher alias and case included)
+    # with the default options makes Traefik fall back to them.
     write_app other \
-        'traefik.http.routers.other-rtr.rule=Host(`cert.example`) && PathPrefix(`/x`)' \
+        'traefik.http.routers.other-rtr.rule=host("CERT.example") && PathPrefix(`/x`)' \
+        'traefik.http.routers.other-rtr.entrypoints=https' \
         'traefik.http.routers.other-rtr.middlewares=chain-auth@file'
     check_fixture
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/cert/compose.yaml#cert-rtr: no outer gate"* ]]
+
+    # An override that only changes another router's TLS options also conflicts.
+    rm -r "${FIXTURE}/services/other"
+    write_app other \
+        'traefik.http.routers.other-rtr.rule=Host(`cert.example`) && PathPrefix(`/x`)' \
+        'traefik.http.routers.other-rtr.entrypoints=https' \
+        'traefik.http.routers.other-rtr.tls.options=mtls@file' \
+        'traefik.http.routers.other-rtr.middlewares=chain-auth@file'
+    check_fixture
+    [ "${status}" -eq 0 ]
+    printf -- "---\nservices:\n  other:\n    labels:\n      - 'traefik.http.routers.other-rtr.tls.options=default'\n" \
+        >"${FIXTURE}/services/other/compose.srv.yaml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/cert/compose.yaml#cert-rtr: no outer gate"* ]]
+}
+
+@test "outer gate: the Docker provider must not expose containers by default" {
+    EXPOSED_BY_DEFAULT=true write_traefik_static ':8444'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"providers.docker.exposedByDefault must be false"* ]]
+
+    # Traefik's default is true, so a missing setting fails too.
+    write_traefik_static ':8444'
+    sed -i '/exposedByDefault/d' "${FIXTURE}/services/traefik/config/traefik.yml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"providers.docker.exposedByDefault must be false"* ]]
 }

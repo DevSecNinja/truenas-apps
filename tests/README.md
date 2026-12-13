@@ -173,7 +173,7 @@ the first real run.
 
 ### Outer-gate tests (`tests/outer-gate/`)
 
-`tests/outer-gate/outer-gate.bats` holds 14 offline tests for
+`tests/outer-gate/outer-gate.bats` holds 15 offline tests for
 `scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
 against the repository; the others write synthetic compose fixtures, Traefik
 rules, and SOPS secret files to a temporary directory and check that:
@@ -212,8 +212,11 @@ rules, and SOPS secret files to a temporary directory and check that:
 - a middleware-only override that swaps Forward Auth out of an inherited router
   is reported under the override file, not the base file, for both a
   `compose.yaml` and a `compose.yml` base;
-- a client certificate gates a router whose host has no other router, but not
-  once a second router for the same host uses the default TLS options.
+- a client certificate gates a router when a plaintext monitoring router shares
+  its host, but not once a second TLS router for the same host uses the default
+  TLS options (also when that router writes the host as `host("CERT.example")`)
+  or an override changes only that router's `tls.options`;
+- the Docker provider fails when `exposedByDefault` is `true` or missing.
 
 ```sh
 mise exec -- bats tests/outer-gate

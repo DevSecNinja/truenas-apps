@@ -1366,7 +1366,11 @@ TrueNAS host) reads every Traefik router in two places:
     no HTTP router fails, because Traefik would create an ungated default
     router, unless it is genuinely TCP or UDP only: it has a TCP or UDP router
     and no `traefik.http.services` or `traefik.http.middlewares` labels.
-    Declare routers explicitly.
+    Declare routers explicitly. When `services/traefik/config/traefik.yml`
+    configures the Docker provider, it must set
+    `providers.docker.exposedByDefault: false`. A missing or `true` value
+    fails, because Traefik's default would give unlabelled containers ungated
+    default routers.
 - **File-provider routers** under `http.routers` in any `.yml` or `.yaml` file
     (extension matched case-insensitively) under
     `services/traefik/config/rules/`, read recursively as Traefik does
@@ -1383,7 +1387,9 @@ merge semantics: `labels: !override` replaces the base labels and
 override's context. A router the override inherits is reported under the
 override file only when the override changes its outcome, for example a
 middleware-only override that swaps Forward Auth out; otherwise it stays the
-base file's responsibility. The checker recognises three outer gates:
+base file's responsibility. Matcher names in rules resolve case-insensitively,
+as in Traefik (`host(...)` counts as `Host`), and hosts are compared in lower
+case. The checker recognises three outer gates:
 
 - **Forward Auth:** a router middleware, followed through `@file` chains and
     label-defined chains, has `forwardAuth`; for example `chain-auth@file` or a
@@ -1402,10 +1408,15 @@ base file's responsibility. The checker recognises three outer gates:
 - **Client certificate (mTLS):** `tls.options=<name>@file`, where that TLS
     option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
     non-empty `caFiles`. It counts only when every alternative of the rule
-    names a `Host`, and every router for those hosts uses the same TLS
-    options. That covers routers from labels in any Compose file and from the
-    file provider. Otherwise Traefik falls back to the default TLS options,
-    which ask for no certificate.
+    names a `Host`, and on each TLS entrypoint every TLS router for those hosts
+    uses the same TLS options. A router is TLS on an entrypoint when it has its
+    own `tls` or `tls.*` settings or the entrypoint sets `http.tls`; a router
+    without entrypoints joins all of them. Plaintext routers for the same host,
+    such as a monitoring router, do not conflict. The host map covers every
+    deployment context: each Compose file merged onto its base, plus
+    file-provider routers, so an override that only changes `tls.options` is
+    caught. Otherwise Traefik falls back to the default TLS options, which ask
+    for no certificate.
 
 A router needs no gate when all its entrypoints are internal, its service is
 `noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
@@ -1468,7 +1479,8 @@ Every other router without a gate must be listed under `exceptions` in
     router is now gated or removed; a request whose status is not `requested`;
     a single-consumer entrypoint that is not a derived internal entrypoint; an
     unscoped router on a shared internal entrypoint; a service that would get
-    a default router; a `.toml` or duplicate definition in the rules
+    a default router; `exposedByDefault` missing or `true`; a `.toml` or
+    duplicate definition in the rules
     directory; and a non-literal published Traefik port. Remove a stale entry
     in the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
