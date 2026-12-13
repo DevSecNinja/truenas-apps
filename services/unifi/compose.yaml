@@ -2,8 +2,13 @@
 services:
   # NOTE: MongoDB doesn't support automatic major-version upgrades.
   # Before upgrading to a new major version, run (change MONGO_VERSION to CURRENT version):
-  #   export MONGO_VERSION=8.2
+  #   export MONGO_VERSION=8.3
   #   docker compose exec unifi-db mongosh --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "'$MONGO_VERSION'" })'
+  # UniFi Network supports MongoDB >= 3.6 and < 8.1. This 8.3 line runs stably
+  # but is outside Ubiquiti's support, so UniFi upgrades carry more risk.
+  # renovate.json5 allows only 8.3 patch releases here (no 8.4+ or 9.x). The
+  # optional move back to a supported 8.0 release (MongoDB's documented
+  # in-place standalone downgrade, or dump-and-restore) is tracked in #1248.
   # MongoDB starts as root and uses gosu to switch to the mongodb user during
   # startup. cap_drop: ALL would break that privilege transition.
   unifi-db:
