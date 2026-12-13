@@ -90,6 +90,11 @@
       "account_id": 3100,
       "admin_group_member": false
     },
+    "trek": {
+      "account_name": "svc-app-trek",
+      "account_id": 3134,
+      "admin_group_member": false
+    },
     "unifi": {
       "account_name": "svc-app-unifi",
       "account_id": 3108,

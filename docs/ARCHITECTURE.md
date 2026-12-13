@@ -304,7 +304,14 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`; controlled post-merge pilot                                    |
 | traefik              | `traefik-init`              | `./data/acme`                                                                                                                                                                                                                                                                      |
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
+| trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
+
+`trek-init` rejects empty or sentinel-valued required secrets, including both
+OIDC credentials, before changing permissions. It validates
+the encryption key's 32-byte hex encoding. The app uses a direct `user:`
+identity, not PUID/PGID environment variables. See the
+[TREK access model](#trek-network-and-access-model).
 
 `changedetection-init` validates that `DOMAINNAME` is populated and is neither
 `CHANGE_ME` nor `GENERATE` before touching permissions. It runs without a
@@ -1217,6 +1224,106 @@ operator validation under
 See [Restore Open Archiver](BACKUP.md#restore-open-archiver): database dumps
 alone are not a coordinated archive backup.
 
+### TREK Network and Access Model
+
+[TREK](services/trek.md) `5.3.0` is active as of **2026-12-12** and pending
+its first deployment through the
+[post-merge steps](services/trek.md#post-merge-deployment). The owner created
+the dedicated confidential Pocket ID client on 2026-12-12. Live sign-in checks
+are optional post-deploy checks (user decision 2026-12-12). Pocket's backup
+exception expires 2026-12-21 and does not cover TREK.
+TREK's separate [backup-only exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
+records @DevSecNinja's **2026-11-22** acceptance; the coordinator-defined scope
+expires **2026-12-22**, with owner review by that date and no automatic renewal.
+The `5.3.0` app image change also requires immediate owner review under that
+exception. Expiry removes clearance without automatically stopping backups.
+Unbound resolves `trek.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik joins
+the external `trek-frontend` network, and registry key `trek` declares the
+account and dataset. No service has a Compose profile.
+
+| Component        | Access and isolation                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `trek`           | `trek-frontend`; no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only                                                                       |
+| `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22) |
+| `trek-init`      | No network; validates secrets, then prepares only runtime data paths with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                                  |
+
+TREK explicitly sets `TREK_SERVICES: "off"` to opt out of upstream's
+default automatic enrollment in upstream hosted map services. The tested app
+accepted the setting and booted in `off` mode; no community-sharing consent
+has been granted. This opt-out is not a network-egress control.
+
+Request flow:
+
+```mermaid
+flowchart LR
+    User --> Proxy["Traefik: chain-no-auth-trek"]
+    Proxy --> App["TREK: native OIDC + authorization"]
+    App <-->|OIDC| ID["Pocket ID: dedicated client"]
+```
+
+Use issuer `https://id.${DOMAINNAME}`, exact callback
+`https://trek.${DOMAINNAME}/api/auth/oidc/callback`, a confidential dedicated
+client, scopes `openid email profile`, and username claim `preferred_username`.
+No Forward Auth or inferred admin-group mapping applies. Restrict Pocket ID
+client assignment to a separate group containing only the bootstrap administrator.
+The first SSO user becomes TREK administrator per the upstream v5 wiki.
+Then set TREK's invitation/SSO auto-provisioning policy before widening access.
+
+The [TFA template at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/services/traefik-forward-auth/config/config.yaml)
+offers Entra and Pocket in svlnas default portal `main`; svlazext remains
+Entra-only. TFA's confidential client uses `POCKET_ID_CLIENT_*` and
+`https://auth.${DOMAINNAME}/oauth2/callback`. TREK uses independent
+`OIDC_CLIENT_*` credentials and its own callback above. Do not reuse TFA's
+client or add `chain-auth`: it does not establish native TREK identity and
+may cause two logins. Retain `chain-no-auth-trek` and `OIDC_ONLY=true`. That
+chain uses `middlewares-trek-secure-headers`, which matches the shared secure
+headers but leaves TREK's own CSP in place so its map tile and routing hosts load.
+
+`trek-monitor` restricts `monitoring` requests to the TREK Host and
+exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
+`http://172.30.100.6:8444/api/health/ready` with `Host: trek.${DOMAINNAME}` and
+`client.ignore-redirect=true`. The shared entrypoint's existing
+`monitoring-ipallowlist@file` (`172.30.100.0/29`) and unpublished port remain
+unchanged; this is not a general UI/API bypass.
+
+Public `trek-rtr` disables only its own access logs with
+`observability.accesslogs=false`: shared Traefik's `400-599` access logs retain
+query strings, and Alloy forwards them without redaction. App redaction cannot
+protect rejected OIDC `code` or invitation `token` values at the proxy.
+TREK therefore loses public-router access diagnostics, not app `LOG_LEVEL=info`,
+health checks, metrics, or backup receipts; other routers are unchanged.
+The monitoring entrypoint already disables access logs. The
+[November 22 synthetic proxy fixture](services/trek.md#november-22-proxy-fixture)
+against `5.1.4` is reported successful; full Docker-provider, production TLS, and real
+native TREK OIDC sign-in were not tested before merge.
+
+Without a Compose profile, raw Compose or generic dccd outside TrueNAS mode
+would start TREK; use the [post-merge steps](services/trek.md#post-merge-deployment).
+The [2026-11-21 Linux AMD64 evidence](services/trek.md#november-21-candidate-514)
+records the real `5.1.0` → `5.1.4` upgrade, 554-object recovery,
+read-only live-WAL backup, retention, app hardening, and repeated direct-app
+authorization checks against the superseded `5.1.4`. It does not prove real provider login or Traefik/SSO.
+Keys/uploads were unchanged during the database writer test; a coherent
+storage-layer recovery set is still required. The
+[supplied shared review](services/trek.md#shared-image-review-pocket-coordinator)
+was updated by Pocket's coordinator on 2026-11-21. Its narrow local-pipeline
+findings and Pocket's later approval are not TREK approval; only TREK's separate
+dated exception conditionally accepts the scoped backup risk. Broader review
+of TREK's unchanged BusyBox digest remains open. The
+[November 21 image scan](services/trek.md#november-21-artifact-scan) and the
+[December 5 release review](services/trek.md#release-review-2026-12-05) covered
+`5.1.4` and are historical. The
+[adopted release review](services/trek.md#adopted-release-530-2026-12-12)
+records the 2026-12-12 Trivy scan of `5.3.0` (no fixable HIGH/CRITICAL findings),
+the six December 5 advisories as fixed, and `GHSA-g6cr-f6rq-3vcv` as fixed; the
+`5.1.4` libxml2 parser findings have not been re-reviewed for `5.3.0`.
+The `trek-register-deny` router remains as defence in depth. Registering
+`5.3.0`'s back-channel logout URL in Pocket ID is optional and not live-tested.
+Read-only source is not a confidentiality boundary: root plus `DAC_OVERRIDE`
+can read persisted key files, plaintext scratch and passphrase material, and modify outputs.
+Network isolation and the short lifecycle reduce exposure; GPG/SHA1 does not protect against
+a compromised backup container or establish output authenticity.
+
 ### Pocket ID Candidate Isolation
 
 **Current model: controlled post-merge pilot, not deployed as of 2026-11-22.**
@@ -1483,6 +1590,7 @@ workloads, such as `surveillance`. Do not automatically add a staging,
 adoption, or onboarding profile to normal TrueNAS apps. Initial enrollment
 uses manual Custom App creation through the
 [existing app-first rollout](INFRASTRUCTURE.md#brand-new-custom-app-rollout).
+TREK's temporary candidate profile was removed on 2026-12-12 when TREK was activated.
 
 TrueNAS mode (`dccd.sh -t`) skips an app when
 `/mnt/.ix-apps/app_configs/<app>/versions` is missing. This enrollment guard
@@ -1651,9 +1759,9 @@ Secrets are encrypted with [SOPS](https://github.com/getsops/sops) + [Age](https
 
 Reusable env files live in `services/shared/env/` and are referenced via relative paths in `env_file` blocks. They are committed to Git because they contain no secrets.
 
-| File     | Purpose                    | When to include                                                                                                                                                                 |
-| -------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tz.env` | Sets `TZ=Europe/Amsterdam` | Every container, including changedetection app, init, Chrome, and browser proxy; Copilot host app and init; all eight Open Archiver containers; Pocket ID app, init, and backup |
+| File     | Purpose                    | When to include                                                                                                                                                                                            |
+| -------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tz.env` | Sets `TZ=Europe/Amsterdam` | Every container, including changedetection app, init, Chrome, and browser proxy; Copilot host app and init; all eight Open Archiver containers; Pocket ID app, init, and backup; all three TREK containers |
 
 UID and GID values are **not** stored in shared env files or in `secret.sops.env`. They are hardcoded directly in each service's `compose.yaml` (in the `user:` directive and init container commands) so they are visible, auditable, and not treated as secrets. See [Infrastructure § UID/GID Allocation](INFRASTRUCTURE.md#uidgid-allocation) for the full allocation table.
 

@@ -62,8 +62,8 @@ exclude = ["**/*.sops.env"]
 stage_fixed = true
 
 [pre-commit.commands.sops-encryption-check]
-run = "for f in {staged_files}; do if ! grep -q '^sops_mac=' \"$f\"; then echo \"ERROR: $f is not SOPS-encrypted\"; exit 1; fi; done"
-glob = ["**/secret.sops.env"]
+run = "bash scripts/check-sops-encryption.sh --staged {staged_files}"
+glob = ["**/*.sops.env"]
 
 [pre-commit.commands.validate-servers-schema]
 run = "mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml"
@@ -86,7 +86,7 @@ glob = ["truenas-apps.json", "services/**/compose.yaml"]
 # The full suite takes about 160s on WSL; retain a bounded hang guard with headroom.
 # TERM=dumb prevents tput failures when run from non-interactive contexts (e.g. VS Code git UI).
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dccd/unit tests/sops-secrets/unit tests/immich tests/pocket-id tests/traefik-forward-auth tests/openclaw tests/copilot-host"
-glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate-sops-secrets.sh", "scripts/sops-common.sh", "services/karakeep/compose.yaml", "services/changedetection/compose.yaml", "services/open-archiver/compose.yaml", "services/immich/**", "services/pocket-id/**", "services/traefik-forward-auth/**", "services/openclaw/backup-check.sh", "scripts/openclaw-ha-token.sh", "scripts/openclaw-ha-agent-profile.sh", "services/openclaw/ha-agent/**", "scripts/lib/openclaw-ha-token.py", "tests/dccd/unit/**", "tests/dccd/helpers/**", "tests/sops-secrets/unit/**", "tests/sops-secrets/helpers/**", "tests/immich/**", "tests/pocket-id/**", "tests/traefik-forward-auth/**", "tests/openclaw/**", "services/copilot-host/config/**", "tests/copilot-host/**", "tests/setup_libs.sh"]
+glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate-sops-secrets.sh", "scripts/sops-common.sh", "scripts/check-sops-encryption.sh", "services/karakeep/compose.yaml", "services/changedetection/compose.yaml", "services/open-archiver/compose.yaml", "services/immich/**", "services/pocket-id/**", "services/traefik-forward-auth/**", "services/openclaw/backup-check.sh", "scripts/openclaw-ha-token.sh", "scripts/openclaw-ha-agent-profile.sh", "services/openclaw/ha-agent/**", "scripts/lib/openclaw-ha-token.py", "tests/dccd/unit/**", "tests/dccd/helpers/**", "tests/sops-secrets/unit/**", "tests/sops-secrets/helpers/**", "tests/immich/**", "tests/pocket-id/**", "tests/traefik-forward-auth/**", "tests/openclaw/**", "services/copilot-host/config/**", "tests/copilot-host/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.workflow-pin-tests]
 # Fast offline guards: DevSecNinja/.github pins name a release tag and zizmor
