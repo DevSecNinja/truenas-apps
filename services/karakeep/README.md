@@ -330,7 +330,7 @@ workflows. No version exception is active. See
 | `karakeep-frontend`       | Web and workers; Traefik access plus outbound crawling and optional AI calls                                                                                     |
 | `openclaw-karakeep`       | `karakeep` web/API container and `openclaw`; OpenClaw's read-only Karakeep MCP server calls the API over `http://karakeep:3000`. Internal, owned by `_bootstrap` |
 
-See [OpenClaw: Karakeep Access](openclaw.md#karakeep-access-read-only) for the
+See [OpenClaw: Karakeep Access](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#karakeep-access-read-only) for the
 `bookmarks:read` API key, agent configuration, and setup steps.
 
 ## Secrets

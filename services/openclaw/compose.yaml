@@ -68,12 +68,16 @@ services:
         mkdir -p "$${stage}"
         cp "$${src}/package.json" "$${src}/package-lock.json" "$${src}/.npmrc" "$${stage}/"
         cd "$${stage}"
-        npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        # Bounded below dccd's 120s --wait-timeout: the gateway start waits for this.
+        timeout 90 npm ci --omit=dev --ignore-scripts --no-audit --no-fund
         test -f "$${stage}/$${entry}"
         printf '%s\n' "$${want}" >"$${stage}/.installed"
         cd /
         if [ -d "$${dest}" ]; then mv "$${dest}" "$${old}"; fi
-        mv "$${stage}" "$${dest}"
+        if ! mv "$${stage}" "$${dest}"; then
+          if [ -d "$${old}" ]; then mv "$${old}" "$${dest}"; fi
+          exit 1
+        fi
         rm -rf "$${old}"
         echo "Karakeep MCP installed from the lockfile"
     environment:
