@@ -57,6 +57,9 @@ services:
         old=/mcp/.karakeep.old
         want="$$(cat "$${src}/package.json" "$${src}/package-lock.json" "$${src}/.npmrc" | sha256sum | cut -d' ' -f1)"
         entry="node_modules/@karakeep/mcp/dist/index.js"
+        if [ ! -d "$${dest}" ] && [ -d "$${old}" ]; then
+          mv "$${old}" "$${dest}" # Recover from an interrupted swap
+        fi
         if [ -f "$${dest}/$${entry}" ] && [ "$$(cat "$${dest}/.installed" 2>/dev/null)" = "$${want}" ]; then
           echo "Karakeep MCP install is current"
           exit 0
@@ -98,6 +101,12 @@ services:
     depends_on:
       openclaw-init:
         condition: service_completed_successfully
+      # Lets `up --wait` treat the one-shot installer as complete-on-exit-0 and fail
+      # the deploy when it exits non-zero. required: false still starts the gateway
+      # after a failed install (for example a registry outage), on the previous install.
+      openclaw-mcp-install:
+        condition: service_completed_successfully
+        required: false
     # --allow-unconfigured lets the gateway start before onboarding has written
     # the rest of ./data/openclaw.json. It does not bypass auth: with --bind lan
     # the gateway still refuses to start until the trusted-proxy settings exist,
