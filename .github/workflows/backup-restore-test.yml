@@ -7,6 +7,7 @@ on:
       - .github/workflows/backup-restore-test.yml
       - scripts/gha-backup-restore-test.sh
       - scripts/gha-backup-restore-test-v5.sh
+      - scripts/gha-docker-cleanup.sh
   schedule:
     - cron: "0 4 * * 6" # 04:00 UTC every Saturday
   workflow_dispatch: # checkov:skip=CKV_GHA_7: Not a build workflow — only test logs are uploaded.
@@ -38,13 +39,10 @@ jobs:
 
       - name: Docker cleanup
         if: always()
-        run: |-
-          docker rm -f \
-            backup-test-pg-source backup-test-pg-restore \
-            backup-test-mongo-source backup-test-mongo-restore \
-            2>/dev/null || true
-          docker network rm backup-test-net 2>/dev/null || true
-          docker system prune -f 2>/dev/null || true
+        run: >-
+          bash scripts/gha-docker-cleanup.sh --network backup-test-net
+          backup-test-pg-source backup-test-pg-restore
+          backup-test-mongo-source backup-test-mongo-restore
 
   # Evidence for the db-backup v5 + AGE migration (#80). Runs next to the v4
   # job until every sidecar is migrated.

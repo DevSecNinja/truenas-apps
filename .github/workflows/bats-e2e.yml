@@ -65,14 +65,7 @@ jobs:
         env:
           BATS_ARGS: ${{ inputs.bats-args }}
           TEST_DIRS: ${{ inputs.test-dirs }}
-        run: |
-          # shellcheck disable=SC2086
-          mise exec -- bats \
-            --formatter tap \
-            --report-formatter junit \
-            --output . \
-            ${BATS_ARGS} \
-            ${TEST_DIRS}
+        run: bash scripts/gha-run-bats.sh
 
       - name: Publish test results
         uses: DevSecNinja/.github/actions/test-report@5452dbd33d61b4fc58b1780f57e0b60ff131be75 # v4.10.0
@@ -83,9 +76,7 @@ jobs:
 
       - name: Docker cleanup
         if: always()
-        run: |
-          docker compose down --remove-orphans 2>/dev/null || true
-          docker system prune -f 2>/dev/null || true
+        run: bash scripts/gha-docker-cleanup.sh --compose-down
 
       - name: Upload test results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

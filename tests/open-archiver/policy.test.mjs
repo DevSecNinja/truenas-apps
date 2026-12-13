@@ -128,14 +128,15 @@ function onlyStep(steps, predicate, description) {
     return matches[0];
 }
 
+const runtimeCheckScript = "scripts/gha-open-archiver-runtime-check.sh";
+const isProbe = (step) =>
+    keys(step).includes("run") && /^\s*bash\s+scripts\/gha-open-archiver-runtime-check\.sh\b/.test(runCommand(step));
+
 function artifactProbe(step) {
     const command = runCommand(step).replace(/\\\r?\n\s*/g, " ").trim();
-    const match = command.match(/^docker\s+run\s+([^\r\n]+?)\s+-e\s+'([^']+)'$/);
-    assert.ok(match, "artifact check must be a single foreground docker run with a Node -e assertion");
-    assert.doesNotMatch(match[1], /[;&|<>`]/, "artifact check must not mask failures with shell operators");
-    const args = match[1].match(/"[^"]*"|\S+/g).map(scalar);
-    assert.ok(!args.includes("--detach") && !args.includes("-d"), "wait for the artifact check to exit");
-    return { args, code: match[2] };
+    const match = command.match(/^bash\s+scripts\/gha-open-archiver-runtime-check\.sh((?:\s+[^\s;&|<>`]+)+)$/);
+    assert.ok(match, "artifact check must be a single call to the shared runtime check script");
+    return match[1].trim().match(/"[^"]*"|\S+/g).map(scalar);
 }
 
 test("access: one hostname-wide router protects setup APIs and alternate paths with both auth checks", () => {
@@ -288,6 +289,7 @@ test("workflow: only main pushes and ordinary pull requests trigger candidate im
         "services/open-archiver/image/**",
         "tests/open-archiver/**",
         ".github/workflows/open-archiver-image.yml",
+        "scripts/gha-open-archiver-runtime-check.sh",
     ];
     assert.deepEqual(
         items(entry(push, "paths").body).map(scalar).sort(), [...publishPaths].sort(),
@@ -349,7 +351,6 @@ test("workflow: published digest passes the same runtime artifact check before r
         && entry(step, "uses").value.startsWith("docker/build-push-action@")
         && fields(entry(step, "with").body).push === "true",
     "candidate push");
-    const isProbe = (step) => keys(step).includes("run") && /^\s*docker\s+run\b/.test(runCommand(step));
     const verified = onlyStep(steps, isProbe, "published runtime verification");
     const recorded = onlyStep(steps, (step) =>
         keys(step).includes("run") && /\$\{?GITHUB_STEP_SUMMARY\b/.test(runCommand(step)),
@@ -372,25 +373,11 @@ test("workflow: published digest passes the same runtime artifact check before r
         );
     }
     assert.match(runCommand(recorded), /\$\{IMAGE_DIGEST\}/);
-    const probe = artifactProbe(verified);
-    assert.equal(probe.args.at(-1), "ghcr.io/devsecninja/truenas-apps/open-archiver@${IMAGE_DIGEST}");
-    assert.equal(probe.args.filter((arg) => arg === "--rm").length, 1);
-    for (const [flag, value] of [
-        ["--pull", "always"],
-        ["--platform", "linux/amd64"],
-        ["--network", "none"],
-        ["--cap-drop", "ALL"],
-        ["--security-opt", "no-new-privileges"],
-        ["--entrypoint", "node"],
-    ]) {
-        assert.equal(probe.args.filter((arg) => arg === flag).length, 1, `expected one ${flag}`);
-        assert.equal(probe.args[probe.args.indexOf(flag) + 1], value, flag);
-    }
-    assert.equal(probe.args.filter((arg) => arg === "--read-only").length, 1);
-    assert.equal(
-        probe.code, artifactProbe(built).code,
-        "the pushed digest must pass the same UID, SQLite binding, and readable-artifact assertions as the build",
+    assert.deepEqual(
+        artifactProbe(verified), ["--pull", "ghcr.io/devsecninja/truenas-apps/open-archiver@${IMAGE_DIGEST}"],
+        "the pushed digest must be pulled for linux/amd64 and pass the shared check",
     );
+    assert.deepEqual(artifactProbe(built), ["open-archiver-test:local"], "the built image runs the same shared check");
 });
 
 test("image: SQLite binding check uses an absolute require without changing the /app working directory", () => {
@@ -406,5 +393,31 @@ test("image: SQLite binding check uses an absolute require without changing the 
     ).length, 1, "check the baked SQLite binding by its absolute module path");
     for (const run of runs) {
         assert.doesNotMatch(run, /(?:^|[;&|])\s*cd(?:\s|$)/, "RUN must not move subsequent commands out of /app");
+    }
+});
+
+
+test("workflow: shared runtime check runs one hardened foreground container with the artifact assertions", () => {
+    const script = source(runtimeCheckScript);
+    assert.match(script, /^set -euo pipefail$/m);
+    assert.match(script, /^\s*pull_args=\(--pull always --platform linux\/amd64\)$/m);
+    const command = script.replace(/\\\r?\n\s*/g, " ");
+    const runs = command.split(/\r?\n/).filter((line) => /\bdocker\s+run\b/.test(line));
+    assert.equal(runs.length, 1, "exactly one docker run");
+    assert.match(
+        runs[0].replace(/\s+/g, " ").trim(),
+        /^docker run --rm "\$\{pull_args\[@\]\}" --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "\$\{image\}" -e "\$\{check\}"$/,
+        "the check must stay offline, read-only, capability-free and in the foreground",
+    );
+    const check = script.match(/^check='([^']+)'$/m);
+    assert.ok(check, "a single-quoted Node assertion");
+    assert.match(check[1], /process\.getuid\(\)!==3132/);
+    assert.match(check[1], /require\("\/app\/packages\/backend\/node_modules\/sqlite3"\)/);
+    for (const path of [
+        "/usr/local/bin/open-archiver-start.mjs",
+        "/app/packages/backend/dist/database/migrate.js",
+        "/app/packages/backend/src/database/migrations/meta/_journal.json",
+    ]) {
+        assert.ok(check[1].includes(`"${path}"`), `checks ${path}`);
     }
 });
