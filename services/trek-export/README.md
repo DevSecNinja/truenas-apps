@@ -75,8 +75,9 @@ Each run:
     It then creates `./data/export` and `./data/state` owned by `3137:3137`
     with mode `0700`.
 2. The exporter fetches everything before writing anything:
-    `GET /api/v1/trips`, then `GET /api/v1/trips/{id}` for each trip (no
-    `include` parameter, which returns the whole trip), then
+    `GET /api/v1/trips`, then `GET /api/v1/trips/{id}` for each trip with all six
+    sections named in `include` (so a key missing a scope fails with `403`
+    instead of silently returning a partial trip), then
     `GET /api/v1/bucket-list` and `GET /api/v1/stats`. That is N + 3 requests,
     about 35 for 30 trips. A trip that returns `404` between the list and its
     fetch is skipped.
@@ -217,8 +218,8 @@ TREK behaviour:
     trip id returns `404`.
 - A key narrowed to `trips` and `days` returned the trip with the other
     sections left out (`200`), `403` for `?include=places`, and `403` for
-    `/api/v1/bucket-list`. The exporter never sends `include`, so a narrowed
-    key silently exports less: tick all nine scopes.
+    `/api/v1/bucket-list`. The exporter therefore names every section in
+    `include`: a narrowed key fails the run instead of exporting partial trips.
 - The payload matches the v1 schema field for field. Two details matter for
     the export:
     - A stay created in TREK also appears as a `hotel` booking whose `time` is
@@ -402,15 +403,14 @@ archive-pool replication and Azure Cloud Sync; see
 
 ## Troubleshooting
 
-| Symptom                                                            | Cause                                                                                                 | Fix                                                                                       |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `trek-export-init` exits 1 with an `ERROR: ... TREK_API_KEY` line  | `TREK_API_KEY` is empty, still `CHANGE_ME`, or not a `trek_` key                                      | [Set the key](#secrets) and redeploy                                                      |
-| `dccd.backup: failed GET /api/v1/trips: HTTP 401`                  | Key deleted, rotated or mistyped                                                                      | Create a new key and update the secret                                                    |
-| `HTTP 403` on `/api/v1/trips`, the bucket list or the stats        | The `trips`, `bucket-list` or `stats` scope is unticked; TREK's response names it in `required_scope` | Recreate the key with all nine scopes                                                     |
-| A trip's export lacks places, notes, bookings, stays or travellers | The key was narrowed: unticked sections are silently left out                                         | Recreate the key with all nine scopes                                                     |
-| `TREK returned no trips but N were exported before`                | Empty-list guard: TREK returned no trips while the export holds some                                  | Check TREK first. If the trips really are gone, set `EXPORT_ALLOW_EMPTY=true` for one run |
-| `retrying GET … (HTTP 429)` lines, then failure                    | TREK's per-user rate limit, which other clients of the same user share                                | Wait and redeploy; the exporter already honours `Retry-After`                             |
-| `expected one 'dccd.backup: complete' line …, found 0`             | The run crashed or was killed before printing its marker                                              | Read `docker logs trek-export`                                                            |
+| Symptom                                                           | Cause                                                                  | Fix                                                                                       |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `trek-export-init` exits 1 with an `ERROR: ... TREK_API_KEY` line | `TREK_API_KEY` is empty, still `CHANGE_ME`, or not a `trek_` key       | [Set the key](#secrets) and redeploy                                                      |
+| `dccd.backup: failed GET /api/v1/trips: HTTP 401`                 | Key deleted, rotated or mistyped                                       | Create a new key and update the secret                                                    |
+| `HTTP 403` on any endpoint                                        | A scope is unticked; TREK's response names it in `required_scope`      | Recreate the key with all nine scopes                                                     |
+| `TREK returned no trips but N were exported before`               | Empty-list guard: TREK returned no trips while the export holds some   | Check TREK first. If the trips really are gone, set `EXPORT_ALLOW_EMPTY=true` for one run |
+| `retrying GET … (HTTP 429)` lines, then failure                   | TREK's per-user rate limit, which other clients of the same user share | Wait and redeploy; the exporter already honours `Retry-After`                             |
+| `expected one 'dccd.backup: complete' line …, found 0`            | The run crashed or was killed before printing its marker               | Read `docker logs trek-export`                                                            |
 
 Every failure leaves the export unchanged.
 

@@ -24,6 +24,9 @@ from xml.sax.saxutils import escape as xml_escape
 RETRY_STATUSES = {429, 502, 503, 504}
 UNDATED = "9999-99-99"
 STAGING = ".moving"
+# Named explicitly: TREK silently drops sections a narrowed key may not read when
+# include is absent, but refuses a named one with 403 before anything is written.
+TRIP_SECTIONS = "days,places,notes,reservations,accommodations,travellers"
 MISSING = object()
 
 
@@ -485,7 +488,7 @@ def fetch(client):
         raise ExportError("GET /api/v1/trips: a trip has no integer id")
     trips = []
     for tid in sorted(set(ids)):
-        detail = client.get(f"/api/v1/trips/{tid}", allow_missing=True)
+        detail = client.get(f"/api/v1/trips/{tid}?include={TRIP_SECTIONS}", allow_missing=True)
         if detail is MISSING:
             continue  # Deleted between the list and the fetch.
         if not isinstance(detail, dict) or detail.get("id") != tid:

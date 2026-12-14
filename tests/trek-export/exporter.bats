@@ -242,10 +242,10 @@ snapshot() {
 
     run jq -r '.calls[]' "${FAKE_STATE}"
     assert_output "GET /api/v1/trips
-GET /api/v1/trips/12
-GET /api/v1/trips/15
-GET /api/v1/trips/20
-GET /api/v1/trips/21
+GET /api/v1/trips/12?include=days,places,notes,reservations,accommodations,travellers
+GET /api/v1/trips/15?include=days,places,notes,reservations,accommodations,travellers
+GET /api/v1/trips/20?include=days,places,notes,reservations,accommodations,travellers
+GET /api/v1/trips/21?include=days,places,notes,reservations,accommodations,travellers
 GET /api/v1/bucket-list
 GET /api/v1/stats"
     run grep -rF "${TREK_API_KEY}" "${EXPORT_DIR}" "${STATE_DIR}"
@@ -295,7 +295,7 @@ GET /api/v1/stats"
     REQUEST_INTERVAL_SECONDS=0.4 DEADLINE_SECONDS=1 run python3 "${JOB}"
 
     assert_failure
-    assert_output --regexp '^dccd\.backup: failed GET /api/v1/[a-z0-9/-]+: run deadline exceeded$'
+    assert_output --regexp '^dccd\.backup: failed GET /api/v1/[a-z0-9/?=,-]+: run deadline exceeded$'
     assert_dir_not_exists "${EXPORT_DIR}/trips"
 }
 
@@ -339,7 +339,7 @@ GET /api/v1/stats"
 
     assert_success
     assert_output --partial "retrying GET /api/v1/trips in 2s (HTTP 404 from the gateway (route not ready))"
-    assert_output --partial "retrying GET /api/v1/trips/12 in 2s"
+    assert_output --partial "retrying GET /api/v1/trips/12?include=days,places,notes,reservations,accommodations,travellers in 2s"
     assert_line --partial "dccd.backup: complete trips=4"
 }
 
@@ -353,4 +353,17 @@ GET /api/v1/stats"
     assert_output --regexp '^dccd\.backup: failed GET /api/v1/stats: (run deadline exceeded|TimeoutError: .*)$'
     [ "${SECONDS}" -le 6 ]
     assert_dir_not_exists "${EXPORT_DIR}/trips"
+}
+
+@test "trek_export: a key missing an itinerary scope fails before any write" {
+    run python3 "${JOB}"
+    assert_success
+    before="$(snapshot)"
+    mutate 's["scopes"] = ["trips", "days", "places", "notes", "reservations", "accommodations", "bucket-list", "stats"]'
+
+    run python3 "${JOB}"
+
+    assert_failure
+    assert_output --regexp '^dccd\.backup: failed GET /api/v1/trips/12\?include=[a-z,]+: HTTP 403$'
+    assert_equal "$(snapshot)" "${before}"
 }

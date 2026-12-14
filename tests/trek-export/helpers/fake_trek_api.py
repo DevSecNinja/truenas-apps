@@ -8,6 +8,7 @@ State lives in a JSON file so Bats tests can seed and mutate it between runs:
   stats    GET /api/v1/stats body
   fail     {"<path>": [status, ...]} consumed one per request (Retry-After: 0)
   detail_override  {"<id>": body} served with 200 instead of the trip payload
+  scopes   optional list of granted sections; a named ?include= section outside it is a 403
   trickle  {"<path>": seconds} sends that path's 200 body one byte per interval
 An injected 404 is plain text, like Traefik's answer when no router matches.
 Every request is appended to calls as "METHOD path".
@@ -53,7 +54,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(STATE_PATH, encoding="utf-8") as handle:
                 state = json.load(handle)
             state.setdefault("calls", []).append(f"{self.command} {self.path}")
-            queued = state.get("fail", {}).get(self.path) or []
+            queued = state.get("fail", {}).get(self.path.split("?")[0]) or []
             injected = queued.pop(0) if queued else None
             with open(STATE_PATH, "w", encoding="utf-8") as handle:
                 json.dump(state, handle, indent=1)
@@ -71,8 +72,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/v1/trips":
             summaries = [{k: t.get(k) for k in SUMMARY_FIELDS} for t in trips.values()]
             return self.reply(200, {"trips": sorted(summaries, key=lambda t: t["id"], reverse=True)})
-        match = re.fullmatch(r"/api/v1/trips/(\d+)", self.path)
+        match = re.fullmatch(r"/api/v1/trips/(\d+)(?:\?include=([a-z,]+))?", self.path)
         if match:
+            granted = state.get("scopes")
+            for section in (match.group(2) or "").split(","):
+                if section and granted is not None and section not in granted:
+                    return self.reply(403, {"error": "Forbidden", "code": "API_SCOPE_FORBIDDEN", "required_scope": section})
             overrides = state.get("detail_override", {})
             if match.group(1) in overrides:
                 return self.reply(200, overrides[match.group(1)])
