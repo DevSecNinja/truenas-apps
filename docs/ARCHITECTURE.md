@@ -1528,7 +1528,8 @@ Some health paths still return data, reachable only from the Gatus subnet:
 `tests/monitoring/routers.bats` enforces the scope offline. It runs in the `monitoring-router-tests` lefthook pre-commit command and in the Tests workflow, and fails when:
 
 - a router on `monitoring` does not match exactly `Host && Path/PathPrefix && Method(GET|HEAD)`. It reads Docker labels in `services/*/compose*.yaml` (override files merged over their `compose.yaml`; a `labels: !override` or `!reset` list replaces the base labels) and file-provider routers in `services/traefik/config/rules/`.
-- any router has no entrypoints (`entrypoints` label or `entryPoints` key), or a service sets `traefik.enable=true` without any router label, which gives it an implicit router on every entrypoint.
+- any router has no entrypoints (`entrypoints` label or `entryPoints` key), or a service sets `traefik.enable=true` without any router label, which gives it an implicit router on every entrypoint. Traefik label keys are matched case-insensitively, as Traefik reads them.
+- a TCP router (Docker label or file provider) has no entrypoints or uses `monitoring`. A TCP router would bypass the HTTP path scoping.
 - a Gatus check through `http://172.30.100.6:8444` (`gatus.url` labels or static endpoints in `services/gatus/config/config.yaml`) has no scoped monitoring router for the same Host, path and method (Gatus defaults to `GET`).
 
 The `PENDING_ROUTERS` list in the test skips `traefik-monitor`, `traefik-rtr` (`services/traefik/compose.svlazext.yaml`) and `dozzle-monitor` only while they are unscoped. Remove the entries after PR #1362 and PR #1359 merge. `scripts/check-outer-gates.mjs` exempts `monitoring` as a single-consumer entrypoint; this guard covers that entrypoint instead.
