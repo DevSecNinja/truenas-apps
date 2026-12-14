@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 RETRY_STATUSES = {429, 502, 503, 504}
 UNDATED = "9999-99-99"
+STAGING = ".moving"
 MISSING = object()
 
 
@@ -67,24 +68,41 @@ class Client:
             request.add_header("User-Agent", "trek-export/1")
             retry_after = None
             try:
-                # The socket timeout bounds each blocking operation; the
-                # deadline check after the read bounds the whole response.
+                # The socket timeout bounds each blocking read and the deadline
+                # check between reads bounds the whole response, so a server
+                # that trickles bytes cannot hold the run past its deadline.
                 with urllib.request.urlopen(request, timeout=min(self.timeout, self.remaining(path))) as response:
-                    body = response.read()
+                    sock = getattr(getattr(response.fp, "raw", None), "_sock", None)
+                    chunks = []
+                    while not response.isclosed():
+                        if sock is not None and sock.fileno() != -1:
+                            sock.settimeout(min(self.timeout, self.remaining(path)))
+                        chunk = response.read1(65536)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    body = b"".join(chunks)
                 self.remaining(path)
                 try:
                     return json.loads(body)
                 except ValueError as err:
                     raise ExportError(f"GET {path}: response is not JSON") from err
             except urllib.error.HTTPError as err:
-                if err.code == 404 and allow_missing:
+                content_type = err.headers.get("Content-Type", "") if err.headers else ""
+                if err.code == 404 and "application/json" not in content_type:
+                    # Traefik's plain-text 404: the router is not loaded yet,
+                    # for example while DCCD is still redeploying TREK.
+                    reason = "HTTP 404 from the gateway (route not ready)"
+                elif err.code == 404 and allow_missing:
                     return MISSING
-                if err.code not in RETRY_STATUSES:
+                elif err.code not in RETRY_STATUSES:
                     raise ExportError(f"GET {path}: HTTP {err.code}") from err
-                reason = f"HTTP {err.code}"
+                else:
+                    reason = f"HTTP {err.code}"
                 retry_after = err.headers.get("Retry-After") if err.headers else None
             except (urllib.error.URLError, OSError) as err:
                 reason = f"{type(err).__name__}: {getattr(err, 'reason', err)}"
+            self.remaining(path)
             attempt += 1
             delay = min(2**attempt, 30)
             if retry_after and retry_after.isdigit():
@@ -367,7 +385,11 @@ def render_ics(trips):
         if begin:
             event(uid, stamp, begin, ics_datetime(item.get("end_time"), date), summary, item.get("notes"), item.get("location"))
         elif valid_date(date):
-            event(uid, stamp, ics_date(date), ics_date(date, 1), summary, item.get("notes"), item.get("location"), all_day=True)
+            # Like TREK's own ICS: a recorded end date is included, and DTEND
+            # is exclusive, so the block ends the day after it.
+            last = valid_date(str(item.get("end_time") or "")[:10])
+            finish = ics_date(last if last and last >= date else date, 1)
+            event(uid, stamp, ics_date(date), finish, summary, item.get("notes"), item.get("location"), all_day=True)
 
     for trip in trips:
         start = valid_date(trip.get("start_date"))
@@ -383,7 +405,8 @@ def render_ics(trips):
         for n, stay in enumerate(trip.get("accommodations") or [], 1):
             first, last = valid_date(stay.get("start_date")), valid_date(stay.get("end_date"))
             if first:
-                finish = ics_date(last) if last and last > first else ics_date(first, 1)
+                # The stay covers its end date (TREK's check-out day) too.
+                finish = ics_date(last if last and last >= first else first, 1)
                 event(f"trip-{tid}-stay-{n}", stamp, ics_date(first), finish, f"{title}: {stay.get('name') or 'Stay'}",
                       stay.get("notes"), stay.get("address"), all_day=True)
         for day in trip.get("days") or []:
@@ -475,17 +498,48 @@ def fetch(client):
     return trips, bucket, stats
 
 
+def scan_export(root):
+    """List (relative directory, trip id) for every trip directory on disk.
+
+    The tree itself is the record of what was exported: every trip directory
+    holds a trip.json with its id, including one left in the staging area by
+    an interrupted run, so no separate state file can drift from it.
+    """
+    found = []
+    for base in ("trips", STAGING):
+        for directory, children, files in os.walk(os.path.join(root, base)):
+            children.sort()
+            if "trip.json" not in files:
+                continue
+            children[:] = []
+            try:
+                with open(os.path.join(directory, "trip.json"), encoding="utf-8") as handle:
+                    tid = json.load(handle).get("id")
+            except (OSError, ValueError, AttributeError):
+                tid = None
+            valid = isinstance(tid, int) and not isinstance(tid, bool)
+            found.append((os.path.relpath(directory, root).replace(os.sep, "/"), tid if valid else None))
+    return sorted(found)
+
+
+def tombstone(root, relative):
+    """Move a directory under _deleted/; staged directories keep their trip id."""
+    if relative.startswith(STAGING + "/"):
+        target = "_deleted/trips/interrupted/" + relative.split("/", 1)[1]
+    else:
+        target = "_deleted/" + relative
+    move(os.path.join(root, relative), unique_target(os.path.join(root, target)))
+    prune_empty(root, os.path.join(root, relative))
+
+
 def export(client, export_dir, state_dir, allow_empty):
-    manifest_path = os.path.join(state_dir, "manifest.json")
-    try:
-        with open(manifest_path, encoding="utf-8") as handle:
-            previous = {int(k): v for k, v in json.load(handle).get("trips", {}).items()}
-    except FileNotFoundError:
-        previous = {}
+    root = os.path.realpath(export_dir)
+    found = scan_export(root)
+    exported = {tid for _, tid in found if tid is not None}
 
     trips, bucket, stats = fetch(client)
-    if not trips and previous and not allow_empty:
-        raise ExportError(f"TREK returned no trips but {len(previous)} were exported before; set EXPORT_ALLOW_EMPTY=true to accept")
+    if not trips and exported and not allow_empty:
+        raise ExportError(f"TREK returned no trips but {len(exported)} were exported before; set EXPORT_ALLOW_EMPTY=true to accept")
 
     paths = assign_paths(trips)
     # Render every output before the first filesystem change, so a payload
@@ -504,35 +558,40 @@ def export(client, export_dir, state_dir, allow_empty):
     ]
     manifest = render_json({"trips": {str(k): v for k, v in sorted(paths.items())}})
 
-    root = os.path.realpath(export_dir)
     os.makedirs(root, exist_ok=True)
     changed = moved = deleted = 0
-
-    # Deletions first, so a new trip may reuse a freed directory name.
-    for tid, old in sorted(previous.items()):
-        old_dir = os.path.join(root, old)
-        if tid not in paths and os.path.isdir(old_dir):
-            move(old_dir, unique_target(os.path.join(root, "_deleted", old)))
-            prune_empty(root, old_dir)
+    owned = {}
+    for relative, tid in found:
+        if tid in paths and tid not in owned:
+            owned[tid] = relative
+        else:
+            # A deleted trip, an unreadable trip.json or a duplicate copy.
+            tombstone(root, relative)
             deleted += 1
-    for tid, old in sorted(previous.items()):
-        old_dir, new = os.path.join(root, old), paths.get(tid)
-        if new and new != old and os.path.isdir(old_dir):
-            new_dir = os.path.join(root, new)
-            if os.path.exists(new_dir):
-                move(new_dir, unique_target(os.path.join(root, "_deleted", new)))
-            move(old_dir, new_dir)
-            prune_empty(root, old_dir)
-            moved += 1
+    # Relocations go through the staging area, so trips may swap paths and an
+    # interrupted run is picked up again by the next scan.
+    relocating = sorted(tid for tid, relative in owned.items() if relative != paths[tid])
+    for tid in relocating:
+        if owned[tid] != f"{STAGING}/{tid}":
+            move(os.path.join(root, owned[tid]), os.path.join(root, STAGING, str(tid)))
+            prune_empty(root, os.path.join(root, owned[tid]))
+    for tid in relocating:
+        target = os.path.join(root, paths[tid])
+        if os.path.exists(target):
+            tombstone(root, paths[tid])
+            deleted += 1
+        move(os.path.join(root, STAGING, str(tid)), target)
+        moved += 1
+    prune_empty(root, os.path.join(root, STAGING, "x"))
 
     for relative, data in outputs:
         changed += write_atomic(os.path.join(root, relative), data)
-    write_atomic(manifest_path, manifest)
+    # The manifest is informational only; scan_export() is the source of truth.
+    write_atomic(os.path.join(state_dir, "manifest.json"), manifest)
     summary = {"trips": len(trips), "changed": changed, "moved": moved, "deleted": deleted}
     finished = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     write_atomic(os.path.join(state_dir, "last-run.json"), render_json({**summary, "finished_at": finished}))
     return summary
-
 
 def main():
     started = time.monotonic()
@@ -545,7 +604,7 @@ def main():
             api_key,
             float(env("REQUEST_INTERVAL_SECONDS", "0.6")),
             float(env("HTTP_TIMEOUT_SECONDS", "30")),
-            int(env("MAX_RETRIES", "5")),
+            int(env("MAX_RETRIES", "8")),
             started + float(env("DEADLINE_SECONDS", "900")),
         )
         os.umask(0o077)

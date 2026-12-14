@@ -81,7 +81,9 @@ Each run:
     about 35 for 30 trips. A trip that returns `404` between the list and its
     fetch is skipped.
 3. Requests are paced 0.6 s apart, under TREK's limit of 120 requests per
-    minute per user. `429`, `502`, `503` and `504` are retried up to 5 times,
+    minute per user. `429`, `502`, `503`, `504` and Traefik's plain-text `404`
+    (the router is not loaded yet, for example while DCCD redeploys TREK right
+    after this job) are retried up to 8 times with backoff, about 2.5 minutes,
     honouring `Retry-After`. A 900-second deadline covers the whole fetch,
     including successful requests and each request's timeout.
 4. The run fails closed: `401`, `403`, any other HTTP error, an expired
@@ -151,7 +153,7 @@ data/state/
 | `trip.json`        | Full v1 trip payload with sorted keys                                                                                                                          |
 | `trip.md`          | Readable itinerary: facts, description, stays table, per-day notes, places and bookings, unplanned places, unscheduled bookings. User text is Markdown-escaped |
 | `trip.gpx`         | GPX 1.1 waypoints from planned places, unplanned places and stays that have coordinates                                                                        |
-| `manifest.json`    | Trip id to path map of the last run, kept outside the export tree                                                                                              |
+| `manifest.json`    | Trip id to path map of the last run, for reference only. The exporter rebuilds that map from the `id` in each `trip.json` on disk                              |
 | `last-run.json`    | Counts and `finished_at` of the last successful run                                                                                                            |
 
 Path rules:
@@ -292,6 +294,11 @@ the owner prunes it manually.
 Deletion in TREK is permanent, database dumps rotate after 48 hours and
 snapshots expire, so the tombstone keeps the last readable copy. When a target
 under `_deleted/` already exists, the moved directory gets a `.2`, `.3` suffix.
+The exporter decides what is on disk from the `id` in each `trip.json`, not
+from a state file, so a lost `./data/state` cannot overwrite a retained copy.
+Relocations pass through a `.moving/` staging directory; a trip left there by
+an interrupted run is moved to its path again, or to
+`_deleted/trips/interrupted/<id>/` if TREK no longer has it.
 If a renamed trip's new path is still occupied by an old directory, that
 directory is moved to `_deleted/` first.
 
@@ -383,10 +390,10 @@ third-party Python packages to track. Only `svlnas` (amd64) runs this stack.
 
 ## Persistent State
 
-| Path            | Classification                                                                                                                                                                            | Coverage        |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| `./data/export` | Derived export: regenerable while the trips still exist in TREK. `_deleted/` tombstones are not regenerable, because TREK no longer has those trips                                       | vm-pool 3-layer |
-| `./data/state`  | Small state: `manifest.json` and `last-run.json`. Losing it loses no trip data, but trips renamed or deleted before the next run stay at their old paths instead of moving to `_deleted/` | vm-pool 3-layer |
+| Path            | Classification                                                                                                                                      | Coverage        |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `./data/export` | Derived export: regenerable while the trips still exist in TREK. `_deleted/` tombstones are not regenerable, because TREK no longer has those trips | vm-pool 3-layer |
+| `./data/state`  | Informational: `manifest.json` and `last-run.json`. Losing it loses nothing, because the export tree records each trip id                           | vm-pool 3-layer |
 
 There is no database, so there is no `db-backup` sidecar. The dataset
 `vm-pool/apps/services/trek-export` is covered by ZFS snapshots,
@@ -401,7 +408,7 @@ archive-pool replication and Azure Cloud Sync; see
 | `dccd.backup: failed GET /api/v1/trips: HTTP 401`                  | Key deleted, rotated or mistyped                                                                      | Create a new key and update the secret                                                    |
 | `HTTP 403` on `/api/v1/trips`, the bucket list or the stats        | The `trips`, `bucket-list` or `stats` scope is unticked; TREK's response names it in `required_scope` | Recreate the key with all nine scopes                                                     |
 | A trip's export lacks places, notes, bookings, stays or travellers | The key was narrowed: unticked sections are silently left out                                         | Recreate the key with all nine scopes                                                     |
-| `TREK returned no trips but N were exported before`                | Empty-list guard: TREK returned no trips while the manifest lists some                                | Check TREK first. If the trips really are gone, set `EXPORT_ALLOW_EMPTY=true` for one run |
+| `TREK returned no trips but N were exported before`                | Empty-list guard: TREK returned no trips while the export holds some                                  | Check TREK first. If the trips really are gone, set `EXPORT_ALLOW_EMPTY=true` for one run |
 | `retrying GET … (HTTP 429)` lines, then failure                    | TREK's per-user rate limit, which other clients of the same user share                                | Wait and redeploy; the exporter already honours `Retry-After`                             |
 | `expected one 'dccd.backup: complete' line …, found 0`             | The run crashed or was killed before printing its marker                                              | Read `docker logs trek-export`                                                            |
 
@@ -447,11 +454,18 @@ Run after pull request #1278 and this change merge.
     ```
 
 3. On `svlnas`, with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`
-    sourced, create `api-trek-export` before Traefik redeploys:
+    sourced, create `api-trek-export` before Traefik redeploys, then apply
+    TREK's new router labels before the exporter's first run (DCCD deploys
+    `trek-export` before `trek`, because `-` sorts before `/`):
 
     ```sh
     dccd-app _bootstrap
+    dccd-app trek
     ```
+
+    Later deployments need no special order: when TREK is redeployed after the
+    exporter, its plain-text gateway `404` or `502` is retried for about 2.5
+    minutes.
 
 4. Pull and decrypt the exporter:
 

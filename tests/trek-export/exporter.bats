@@ -71,7 +71,7 @@ full = trip(12, "Alps | Loop", "2026-06-14", "2026-06-15", description="Syntheti
             unscheduled_reservations=[{"type": "restaurant", "title": "Loose booking", "location": None,
                                        "time": None, "end_time": None, "status": "pending", "notes": None},
                                       {"type": "hotel", "title": "Dated stay", "location": None,
-                                       "time": "2026-06-20", "end_time": None, "status": "pending", "notes": None}])
+                                       "time": "2026-06-20", "end_time": "2026-06-22", "status": "pending", "notes": None}])
 state = {
     "key": "trek_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
     "trips": {"12": full, "15": trip(15, "Alps Loop", "2026-06-14", "2026-06-14"),
@@ -157,8 +157,9 @@ snapshot() {
     assert_output --partial 'SUMMARY:flight: TEST 123'
     assert_output --partial 'DESCRIPTION:Synthetic\, test\; trip'
     assert_output --partial 'DTSTAMP:20260601T100000Z'
-    # Date-only booking times (stays booked in TREK) become all-day events.
-    assert_output --partial $'DTSTART;VALUE=DATE:20260620\nDTEND;VALUE=DATE:20260621\nSUMMARY:hotel: Dated stay'
+    # Date-only bookings and stays include their end date; DTEND is exclusive.
+    assert_output --partial $'DTSTART;VALUE=DATE:20260620\nDTEND;VALUE=DATE:20260623\nSUMMARY:hotel: Dated stay'
+    assert_output --partial $'DTSTART;VALUE=DATE:20260614\nDTEND;VALUE=DATE:20260616\nSUMMARY:Alps | Loop: Hotel Synthetic'
     refute_output --partial 'Loose booking'
     refute_output --partial 'Undated idea'
 }
@@ -295,5 +296,61 @@ GET /api/v1/stats"
 
     assert_failure
     assert_output --regexp '^dccd\.backup: failed GET /api/v1/[a-z0-9/-]+: run deadline exceeded$'
+    assert_dir_not_exists "${EXPORT_DIR}/trips"
+}
+
+@test "trek_export: the export tree, not the manifest, decides what was exported" {
+    run python3 "${JOB}"
+    assert_success
+    rm "${STATE_DIR}/manifest.json"
+    mutate 's["trips"]["22"] = dict(s["trips"]["21"], id=22, description="A new trip"); del s["trips"]["21"]'
+
+    run python3 "${JOB}"
+
+    assert_success
+    assert_line --index 0 --partial "deleted=1"
+    run jq -r .id "${EXPORT_DIR}/_deleted/trips/2025/2025-03-01_zurich-weekend/trip.json"
+    assert_output 21
+    run jq -r .id "${EXPORT_DIR}/trips/2025/2025-03-01_zurich-weekend/trip.json"
+    assert_output 22
+}
+
+@test "trek_export: a run interrupted mid-move is recovered from the staging area" {
+    run python3 "${JOB}"
+    assert_success
+    mkdir -p "${EXPORT_DIR}/.moving"
+    mv "${EXPORT_DIR}/trips/undated/undated-idea" "${EXPORT_DIR}/.moving/20"
+    mv "${EXPORT_DIR}/trips/2026/2026-06-14_alps-loop" "${EXPORT_DIR}/.moving/12"
+    mutate 'del s["trips"]["20"]'
+
+    run python3 "${JOB}"
+
+    assert_success
+    assert_line --index 0 --partial "moved=1 deleted=1"
+    assert_file_exists "${EXPORT_DIR}/trips/2026/2026-06-14_alps-loop/trip.md"
+    assert_file_exists "${EXPORT_DIR}/_deleted/trips/interrupted/20/trip.md"
+    assert_dir_not_exists "${EXPORT_DIR}/.moving"
+}
+
+@test "trek_export: a gateway 404 before the router is loaded is retried" {
+    mutate 's["fail"] = {"/api/v1/trips": [404], "/api/v1/trips/12": [404]}'
+
+    run python3 "${JOB}"
+
+    assert_success
+    assert_output --partial "retrying GET /api/v1/trips in 2s (HTTP 404 from the gateway (route not ready))"
+    assert_output --partial "retrying GET /api/v1/trips/12 in 2s"
+    assert_line --partial "dccd.backup: complete trips=4"
+}
+
+@test "trek_export: a response that trickles bytes cannot outlast the deadline" {
+    mutate 's["trickle"] = {"/api/v1/stats": 0.3}'
+
+    SECONDS=0
+    DEADLINE_SECONDS=2 run python3 "${JOB}"
+
+    assert_failure
+    assert_output --regexp '^dccd\.backup: failed GET /api/v1/stats: (run deadline exceeded|TimeoutError: .*)$'
+    [ "${SECONDS}" -le 6 ]
     assert_dir_not_exists "${EXPORT_DIR}/trips"
 }

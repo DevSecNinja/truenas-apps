@@ -8,6 +8,8 @@ State lives in a JSON file so Bats tests can seed and mutate it between runs:
   stats    GET /api/v1/stats body
   fail     {"<path>": [status, ...]} consumed one per request (Retry-After: 0)
   detail_override  {"<id>": body} served with 200 instead of the trip payload
+  trickle  {"<path>": seconds} sends that path's 200 body one byte per interval
+An injected 404 is plain text, like Traefik's answer when no router matches.
 Every request is appended to calls as "METHOD path".
 Usage: fake_trek_api.py <state.json> <port-file>
 """
@@ -16,6 +18,7 @@ import json
 import re
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 STATE_PATH = sys.argv[1]
@@ -28,14 +31,22 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, body, headers=None):
-        raw = json.dumps(body).encode()
+        self.reply_raw(status, json.dumps(body).encode(), "application/json", headers)
+
+    def reply_raw(self, status, raw, content_type, headers=None, trickle=0.0):
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         for key, value in (headers or {}).items():
             self.send_header(key, value)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(raw)
+        if not trickle:
+            self.wfile.write(raw)
+            return
+        for index in range(len(raw)):
+            self.wfile.write(raw[index:index + 1])
+            self.wfile.flush()
+            time.sleep(trickle)
 
     def handle_any(self):
         with LOCK:
@@ -46,6 +57,8 @@ class Handler(BaseHTTPRequestHandler):
             injected = queued.pop(0) if queued else None
             with open(STATE_PATH, "w", encoding="utf-8") as handle:
                 json.dump(state, handle, indent=1)
+        if injected == 404:
+            return self.reply_raw(404, b"404 page not found\n", "text/plain; charset=utf-8")
         if injected:
             return self.reply(injected, {"error": "injected"}, {"Retry-After": "0"})
         if self.command != "GET":
@@ -68,7 +81,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/v1/bucket-list":
             return self.reply(200, state.get("bucket", {"items": []}))
         if self.path == "/api/v1/stats":
-            return self.reply(200, state.get("stats", {}))
+            delay = state.get("trickle", {}).get(self.path, 0.0)
+            return self.reply_raw(200, json.dumps(state.get("stats", {})).encode(), "application/json", trickle=delay)
         return self.reply(404, {"error": "Not found"})
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
