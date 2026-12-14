@@ -821,7 +821,7 @@ the Alloy scrape.
 
 On **2026-12-14**, a disposable rootless Podman stack (podman machine,
 docker-compose v5.4.0) ran `tests/warehouse/e2e/loader.bats` against this
-Compose file with synthetic secrets. All 17 cases passed:
+Compose file with synthetic secrets. All 18 cases passed:
 
 - **First load:** the synthetic fixture, with an injected `additionalData`
     profile, gave 3 trips (2 planned, 1 skipped) and 15 items (bookings 2,
@@ -846,6 +846,9 @@ Compose file with synthetic secrets. All 17 cases passed:
     the loader or database logs.
 - **Concurrent loaders:** two loaders started together ran one after the
     other, with exactly one load.
+- **Lock timeout:** a loader that could not get the lock failed within its
+    `LOCK_TIMEOUT_SECONDS` and printed `dccd.backup: failed`; the server-side
+    `lock_timeout` bounds the wait.
 - **Reader privileges:** `dw_mcp` read typed and mart views but not private
     views or `meta`, and could not write. `dw_bi` read `mart` only.
     `dw_loader` could not `DELETE`.

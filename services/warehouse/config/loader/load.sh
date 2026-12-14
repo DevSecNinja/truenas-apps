@@ -46,6 +46,8 @@ log() {
 release_lock() {
     if [ -n "${lock_pid}" ]; then
         exec 3>&-
+        # Ending the session releases the lock, or abandons a pending wait.
+        kill "${lock_pid}" 2>/dev/null || true
         wait "${lock_pid}" 2>/dev/null || true
         lock_pid=""
     fi
@@ -105,13 +107,16 @@ acquire_lock() {
     lock_app="warehouse-load-lock-$$-$(hostname)"
     rm -f "${fifo}"
     mkfifo "${fifo}"
+    # exec makes lock_pid the psql process itself, so release_lock can end it.
     (
-        export PGAPPNAME="${lock_app}"
-        psql_owner -o /dev/null -f "${fifo}" >/dev/null 2>&1
+        export PGAPPNAME="${lock_app}" PGUSER=warehouse PGPASSWORD="${WAREHOUSE_DB_PASSWORD}"
+        exec psql -X -q -v ON_ERROR_STOP=1 -o /dev/null -f "${fifo}" >/dev/null 2>&1
     ) &
     lock_pid=$!
     exec 3>"${fifo}"
-    printf 'SELECT pg_advisory_lock(%s);\n' "${LOCK_KEY}" >&3
+    # The server-side timeout bounds the wait even if this script cannot
+    # interrupt it; psql then exits and the loop below fails the run.
+    printf 'SET lock_timeout = %s;\nSELECT pg_advisory_lock(%s);\n' "'${LOCK_TIMEOUT_SECONDS}s'" "${LOCK_KEY}" >&3
     waited=0
     while :; do
         granted=$(printf '%s\n' "SELECT count(*) FROM pg_locks AS l
@@ -119,8 +124,8 @@ acquire_lock() {
             WHERE l.locktype = 'advisory' AND l.granted AND l.objid = ${LOCK_KEY}
                 AND a.application_name = :'app';" | psql_owner -tA -v app="${lock_app}")
         [ "${granted}" = 1 ] && break
-        kill -0 "${lock_pid}" 2>/dev/null || fail "could not take the loader lock"
-        [ "${waited}" -lt "${LOCK_TIMEOUT_SECONDS}" ] || fail "another warehouse-load run still holds the lock"
+        kill -0 "${lock_pid}" 2>/dev/null || fail "another warehouse-load run still holds the lock"
+        [ "${waited}" -lt "$((LOCK_TIMEOUT_SECONDS + 30))" ] || fail "another warehouse-load run still holds the lock"
         [ "${waited}" -ne 0 ] || log "waiting for another warehouse-load run to finish"
         sleep 1
         waited=$((waited + 1))
@@ -282,6 +287,11 @@ load_file() {
     # quote file content or names.
     message=$(grep -E 'ERROR|FATAL' "${errors}" | tail -n 1 | sed -E 's/^.*(ERROR|FATAL): *//' | cut -c 1-300)
     rm -f "${errors}"
+    if [ "${message}" = "file changed while loading" ]; then
+        # The transaction rolled back; an upload still in progress is retried.
+        log "${source}: ${label} changed while reading; deferred to the next run"
+        return 0
+    fi
     printf '%s\n' "SELECT meta.record_failure(:'source', :'file_sha256', :'loader_version', :'error');" |
         psql_loader -o /dev/null -v source="${source}" -v file_sha256="${sha}" \
             -v loader_version="${LOADER_VERSION}" -v error="${message:-unknown error}" || true

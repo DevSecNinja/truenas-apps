@@ -292,6 +292,21 @@ completions() {
     [ "$(cat "${BATS_TEST_TMPDIR}/a.log" "${BATS_TEST_TMPDIR}/b.log" | grep -c 'loaded run=')" -eq 1 ]
     [ "$(sql "SELECT count(*) FROM meta.raw_file WHERE file_name = 'concurrent.json'")" = "1" ]
 }
+@test "a loader that cannot get the lock fails within its timeout" {
+    compose exec -T warehouse-db psql -X -U postgres -d warehouse -tAc \
+        "SELECT pg_advisory_lock(727500101), pg_sleep(25)" >/dev/null &
+    holder=$!
+    sleep 3
+    started=$(date +%s)
+    run_loader -e LOCK_TIMEOUT_SECONDS=5
+    elapsed=$(($(date +%s) - started))
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q '^dccd\.backup: failed$' <<<"${output}"
+    grep -q 'another warehouse-load run still holds the lock' <<<"${output}"
+    [ "${elapsed}" -lt 20 ]
+    wait "${holder}"
+}
 @test "readers see typed views only and cannot write" {
     # The route layer, not the loader, owns these logins and their limits.
     sql "ALTER ROLE dw_mcp LOGIN CONNECTION LIMIT 5 PASSWORD 'e2e-mcp';
