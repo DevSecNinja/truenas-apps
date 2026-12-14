@@ -1,6 +1,6 @@
--- One row per TripIt trip in the current snapshot, including the trips the
--- importer skips (flagged) and trips missing from the newest export (deleted).
--- planned_* dates widen the TripIt dates to cover every item, as the importer does.
+-- One row per TripIt trip in the current snapshot, including skipped trips
+-- (flagged) and trips missing from the newest export (deleted).
+-- planned_* dates widen the TripIt dates to cover every item.
 CREATE VIEW tripit.trip AS
 WITH trips AS (
     SELECT

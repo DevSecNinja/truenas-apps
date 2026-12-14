@@ -1,5 +1,5 @@
--- One row per item the trips-repo importer plans (planTrip in
--- scripts/trek-import/plan.ts): flight and train journeys, other transport
+-- One row per travel item, counted like the earlier TripIt-to-TREK importer:
+-- flight and train journeys, other transport
 -- segments, stays, bookings and notes of trips that are not skipped. The
 -- acceptance check on the full export is 51 trips and 212 items.
 CREATE VIEW tripit.item AS
@@ -332,7 +332,7 @@ WHERE tripit.is_own(r.value)
 
 UNION ALL
 
--- Notes have no traveller flag; the importer keeps every one.
+-- Notes have no traveller flag; every note is kept.
 SELECT
     t.trip_uuid,
     n.value ->> 'uuid',

@@ -1,9 +1,9 @@
--- Parsing helpers that mirror the trips-repo importer (scripts/trek-import,
--- src/shared/tripit/parse.ts), so these views count trips and items the same
--- way. TripIt's XML-to-JSON export writes a single child as an object and
+-- Parsing helpers for the TripIt export. The rules are ported from the owner's
+-- earlier TripIt-to-TREK importer (same author), which these views replace, so
+-- they count trips and items the same way. TripIt's XML-to-JSON export writes a single child as an object and
 -- several as an array, and stores most values as strings.
 
--- aslist(): null -> [], array -> itself, anything else -> [value].
+-- as_array: null -> [], array -> itself, anything else -> [value].
 CREATE FUNCTION tripit.as_array(v jsonb) RETURNS jsonb
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN CASE
@@ -12,7 +12,7 @@ RETURN CASE
     ELSE jsonb_build_array(v)
 END;
 
--- str(): trimmed text of a scalar; objects, arrays, null and "" give NULL.
+-- str: trimmed text of a scalar; objects, arrays, null and "" give NULL.
 CREATE FUNCTION tripit.str(v jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN CASE jsonb_typeof(v)
@@ -21,7 +21,7 @@ RETURN CASE jsonb_typeof(v)
     WHEN 'boolean' THEN v #>> '{}'
 END;
 
--- isoDate(): a YYYY-MM-DD string as a date.
+-- iso_date: a YYYY-MM-DD string as a date.
 CREATE FUNCTION tripit.iso_date(v jsonb) RETURNS date
 LANGUAGE sql STABLE PARALLEL SAFE
 RETURN CASE
@@ -31,7 +31,7 @@ RETURN CASE
         THEN (v #>> '{}')::date
 END;
 
--- hhmm(): "14:05:00" -> "14:05".
+-- hhmm: "14:05:00" -> "14:05".
 CREATE FUNCTION tripit.hhmm(v jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN (
@@ -39,7 +39,7 @@ RETURN (
     FROM regexp_match(coalesce(v #>> '{}', ''), '^(\d{1,2}):(\d{2})') AS m
 );
 
--- instant(): a DateTime object (date, time, utc_offset) as a timestamp.
+-- instant: a DateTime object (date, time, utc_offset) as a timestamp.
 CREATE FUNCTION tripit.instant(dt jsonb) RETURNS timestamptz
 LANGUAGE sql STABLE PARALLEL SAFE
 RETURN (
@@ -51,14 +51,14 @@ RETURN (
     ) AS x
 );
 
--- num(): a numeric string as a number.
+-- num: a numeric string as a number.
 CREATE FUNCTION tripit.num(v jsonb) RETURNS double precision
 LANGUAGE sql STABLE PARALLEL SAFE
 RETURN CASE
     WHEN pg_input_is_valid(tripit.str(v), 'double precision') THEN tripit.str(v)::double precision
 END;
 
--- isOwnReservation(): only an explicit "false" marks another traveller's.
+-- is_own: only an explicit "false" marks another traveller's.
 CREATE FUNCTION tripit.is_own(r jsonb) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN r -> 'is_client_traveler' IS DISTINCT FROM '"false"'::jsonb;
@@ -73,7 +73,7 @@ RETURN coalesce(
     false
 );
 
--- clip(): truncate with an ellipsis, like the importer's titles.
+-- clip: truncate titles with an ellipsis.
 CREATE FUNCTION tripit.clip(v text, max_length integer) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN CASE
@@ -81,7 +81,7 @@ RETURN CASE
     ELSE left(v, max_length - 1) || '…'
 END;
 
--- placeEndpoint() name: station or place name, else address, else city.
+-- place_name: station or place name, else address, else city.
 CREATE FUNCTION tripit.place_name(name jsonb, address jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN coalesce(
@@ -96,7 +96,7 @@ RETURN CASE
         || tripit.str(seg -> 'marketing_flight_number')
 END;
 
--- planTrip() skip rules: other travellers' trips and trips without dates.
+-- skip_reason: other travellers' trips and trips without dates are skipped.
 CREATE FUNCTION tripit.skip_reason(trip jsonb) RETURNS text
 LANGUAGE sql STABLE PARALLEL SAFE
 RETURN CASE
@@ -109,7 +109,7 @@ RETURN CASE
         THEN 'missing trip dates'
 END;
 
--- tripPurpose(): "L" is leisure, anything else business.
+-- purpose: "L" is leisure, anything else business.
 CREATE FUNCTION tripit.purpose(trip jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 RETURN CASE upper(coalesce(

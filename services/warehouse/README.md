@@ -255,7 +255,7 @@ full-snapshot source, a key missing from the newest snapshot is flagged
 | View                    | Grain                                                   | Main columns                                                                                                                     |
 | ----------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `tripit.flight_segment` | One row per segment of the owner's own flights          | Airports, cities, countries, coordinates, schedule, airline, flight number, class, seat, `distance_km`, `duration_min`           |
-| `tripit.item`           | One row per item the importer plans                     | `category` (flights, trains, transport, stays, bookings, notes), `kind`, `type`, `title`, dates, times, from and to, `leg_count` |
+| `tripit.item`           | One row per travel item                                 | `category` (flights, trains, transport, stays, bookings, notes), `kind`, `type`, `title`, dates, times, from and to, `leg_count` |
 | `tripit.stay`           | One row per own lodging reservation                     | Name, address, city, country, coordinates, check-in and check-out, `nights`, room type, guests                                   |
 | `tripit.trip`           | One row per current trip, including skipped and deleted | TripIt dates, `planned_start_date`, `planned_end_date`, `purpose` (leisure or business), `is_skipped`, `item_count`              |
 
@@ -277,9 +277,9 @@ most values as strings.
 
 ### TripIt Mapping
 
-The views mirror the trips-repo importer: `DevSecNinja/trips`, branch
-`devsecninja-tripit-trek-importer`, commit `ace3906`,
-`scripts/trek-import/plan.ts` and `src/shared/tripit/parse.ts`.
+The mapping rules are ported from the owner's earlier TripIt-to-TREK importer,
+which these views replace. This repository is now their only home; nothing
+here depends on the importer.
 
 - Reservations of other travellers (`is_client_traveler` is `"false"`) are
     excluded.
@@ -293,8 +293,8 @@ The views mirror the trips-repo importer: `DevSecNinja/trips`, branch
 
 On the owner's real export the views count 51 trips and 212 items, the same as
 the importer's dry run. The synthetic fixture
-`tests/warehouse/fixtures/tripit-synthetic-export.json` is copied unchanged
-from that commit and holds no real data.
+`tests/warehouse/fixtures/tripit-synthetic-export.json` was copied unchanged
+from the importer's tests (same author) and holds no real data.
 
 ### Mart Schema
 
@@ -723,7 +723,8 @@ Compose file with synthetic secrets. All 9 cases passed:
     `CONNECT` grants, as a single-database restore would, the next run
     re-created them.
 - **Real export (local only):** the owner's TripIt export, not copied into
-    the repository, reported 51 trips and 212 items, matching the importer.
+    the repository, reported 51 trips and 212 items, matching the earlier
+    importer.
     Only counts were printed.
 
 The reader case sets the `dw_mcp` and `dw_bi` logins and read-only settings

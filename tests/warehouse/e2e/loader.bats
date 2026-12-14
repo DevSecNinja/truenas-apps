@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # End-to-end test of the warehouse loader against a disposable copy of the
 # stack: real PostgreSQL, the real warehouse-load service and the synthetic
-# TripIt fixture from the trips-repo importer. Needs a Compose provider with a
+# TripIt fixture (ported, unchanged, from the owner's earlier TripIt-to-TREK
+# importer, which this loader replaces). Needs a Compose provider with a
 # Docker-compatible engine. Tests run in order and share one database.
 #
 # Optional: WAREHOUSE_TRIPIT_EXPORT=<path to a real TripIt export.json> runs
@@ -112,7 +113,7 @@ completions() {
     grep -c '^dccd\.backup: complete$' <<<"${output}" || true
 }
 
-@test "the first run lands the synthetic export and plans it like the importer" {
+@test "the first run lands the synthetic export and plans it like the earlier importer" {
     put_export export-1.json '2026-01-01 12:00:00' <"${FIXTURE}"
     run_loader
     echo "${output}"

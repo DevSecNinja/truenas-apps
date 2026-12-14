@@ -1,5 +1,5 @@
--- Per flown segment of the owner's own flights (parseFlights in the trips
--- repo): route, schedule, airline, class, distance and duration.
+-- Per flown segment of the owner's own flights: route, schedule, airline,
+-- class, distance and duration.
 CREATE VIEW tripit.flight_segment AS
 SELECT
     i.trip_uuid,
