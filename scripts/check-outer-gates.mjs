@@ -180,6 +180,35 @@ function hasDefaultRouter(labels) {
     return http || !keys.some((key) => /^traefik\.(tcp|udp)\.(routers|services)\./i.test(key));
 }
 
+// Traefik matches file-provider struct fields case-insensitively, but this
+// check reads the documented spelling only, so `TCP:` or `Passthrough:` could
+// hide a router or a setting. Such fields fail instead.
+const FIELDS = {
+    root: ["http", "tcp", "udp", "tls"],
+    provider: ["routers", "middlewares", "services", "serversTransports"],
+    router: ["entryPoints", "middlewares", "service", "rule", "ruleSyntax", "priority", "tls", "observability"],
+    routerTls: ["options", "certResolver", "domains", "passthrough"],
+    tls: ["options", "certificates", "stores"],
+};
+
+function miscased(value, canonical) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+    const known = new Set(canonical.map((field) => field.toLowerCase()));
+    return Object.keys(value).filter((key) => known.has(key.toLowerCase()) && !canonical.includes(key));
+}
+
+function nonCanonicalFields(document) {
+    const routers = ["http", "tcp"].flatMap((provider) => Object.values(document?.[provider]?.routers ?? {}));
+    return [
+        ...new Set([
+            ...miscased(document, FIELDS.root),
+            ...miscased(document?.tls, FIELDS.tls),
+            ...["http", "tcp"].flatMap((provider) => miscased(document?.[provider], FIELDS.provider)),
+            ...routers.flatMap((router) => [...miscased(router, FIELDS.router), ...miscased(router?.tls, FIELDS.routerTls)]),
+        ]),
+    ];
+}
+
 function loadFileProvider(root) {
     const middlewares = {};
     const tlsOptions = {};
@@ -204,6 +233,9 @@ function loadFileProvider(root) {
     const tcpRouterNames = new Set();
     for (const name of files.filter((file) => /\.ya?ml$/i.test(file)).sort()) {
         const document = readYaml(join(directory, name));
+        for (const field of nonCanonicalFields(document)) {
+            failures.push(`${RULES_DIR}/${name}: field ${field} must use Traefik's documented casing`);
+        }
         addUnique(middlewares, document.http?.middlewares, "middleware", name);
         addUnique(tlsOptions, document.tls?.options, "TLS option", name);
         for (const router of Object.keys(document.http?.routers ?? {})) {
@@ -607,14 +639,16 @@ const isComposeFile = (name) => BASE_COMPOSE_NAMES.includes(name) || SERVER_COMP
 // on the ClientHello before the handshake), so other routers for the same
 // host cannot weaken them.
 function classifyTcpRouter(router, context) {
-    // Booleans follow Traefik's decoder; an unreadable value (for example an
-    // interpolation) fails closed.
-    const flag = (key) => router[key] === undefined ? undefined : parseBool(router[key]);
-    const passthrough = flag("tls.passthrough");
-    if (passthrough !== undefined && passthrough !== false) return "ungated";
-    const tlsFlag = flag("tls");
-    if (tlsFlag === false || tlsFlag === "invalid") return "ungated";
-    if (tlsFlag !== true && !Object.keys(router).some((key) => key.startsWith("tls."))) return "ungated";
+    // Values are read as Traefik's decoder reads them, untrimmed; anything
+    // else (for example an interpolation) fails closed. `tls.passthrough` is a
+    // Go bool (ParseBool). The `tls` section itself is enabled by an empty
+    // value or a case-insensitive "true", and any other value disables it.
+    const raw = (key) => (router[key] === undefined ? undefined : String(router[key]));
+    const passthrough = raw("tls.passthrough");
+    if (passthrough !== undefined && (passthrough !== passthrough.trim() || parseBool(passthrough) !== false)) return "ungated";
+    const tls = raw("tls");
+    if (tls !== undefined && tls !== "" && tls.toLowerCase() !== "true") return "ungated";
+    if (tls === undefined && !Object.keys(router).some((key) => key.startsWith("tls."))) return "ungated";
     const [name, provider] = String(router["tls.options"] ?? "").split("@");
     if (!name || provider !== "file") return "ungated";
     const clientAuth = context.file.tlsOptions[name]?.clientAuth;
@@ -710,7 +744,10 @@ function inspectRouters(root, file, internal, singleConsumer) {
             }
             for (const [routerName, router] of allRoutersOf(labels)) {
                 const location = { file: relativePath, router: routerName };
-                if (!isOverride || declared.has(routerName)) {
+                // A router the base file never exposed (its service disabled
+                // there) was never checked, so an override that enables it owns it.
+                const baseLabels = base.get(service)?.labels;
+                if (!isOverride || declared.has(routerName) || !baseLabels || !isEnabled(baseLabels)) {
                     check(location, router, context);
                     continue;
                 }

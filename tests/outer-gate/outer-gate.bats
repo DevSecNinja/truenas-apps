@@ -481,7 +481,7 @@ EOF
         'traefik.tcp.routers.db-rtr.service=db' \
         'traefik.tcp.services.db.loadbalancer.server.port=5432' \
         'traefik.tcp.routers.short-rtr.rule=HostSNI(`short.example`)' \
-        'traefik.tcp.routers.short-rtr.tls=T' \
+        'traefik.tcp.routers.short-rtr.tls=TRUE' \
         'traefik.tcp.routers.short-rtr.tls.options=mtls@file' \
         'traefik.tcp.routers.short-rtr.tls.passthrough=F' \
         'traefik.tcp.routers.short-rtr.service=db' \
@@ -508,7 +508,13 @@ EOF
         'traefik.tcp.routers.numeric-rtr.tls.passthrough=1' \
         'traefik.tcp.routers.interpolated-rtr.rule=HostSNI(`weak.example`)' \
         'traefik.tcp.routers.interpolated-rtr.tls.options=mtls@file' \
-        'traefik.tcp.routers.interpolated-rtr.tls.passthrough=${PASSTHROUGH:-false}'
+        'traefik.tcp.routers.interpolated-rtr.tls.passthrough=${PASSTHROUGH:-false}' \
+        'traefik.tcp.routers.toggle-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.toggle-rtr.tls=T' \
+        'traefik.tcp.routers.toggle-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.spaced-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.spaced-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.spaced-rtr.tls.passthrough= false'
     check_fixture
     echo "${output}"
     [ "${status}" -eq 1 ]
@@ -518,7 +524,7 @@ EOF
     [[ "${output}" == *"services/traefik/config/rules/mtls.yml#tcp:file-open: no outer gate"* ]]
     local router
     [[ "${output}" != *"#tcp:short-rtr"* ]]
-    for router in default passthrough disabled optional docker internal numeric interpolated; do
+    for router in default passthrough disabled optional docker internal numeric interpolated toggle spaced; do
         [[ "${output}" == *"services/weak/compose.yaml#tcp:${router}-rtr: no outer gate"* ]]
     done
 
@@ -541,6 +547,25 @@ EOF
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/clash/compose.yaml: service clash has HTTP router tcp:db-rtr, which uses the reserved prefix tcp:"* ]]
     [[ "${output}" == *"rules/clash.yml: HTTP router tcp:file-open uses the reserved prefix tcp:"* ]]
+
+    # Traefik matches file-provider fields case-insensitively, so a
+    # differently cased field could hide a router or a passthrough setting.
+    printf -- '---\nTCP:\n  routers:\n    hidden:\n      rule: HostSNI(`*`)\n      service: db\n' \
+        >"${FIXTURE}/services/traefik/config/rules/upper.yml"
+    printf -- '---\ntcp:\n  routers:\n    cased:\n      rule: HostSNI(`*`)\n      service: db\n      tls:\n        options: mtls\n        Passthrough: true\n' \
+        >"${FIXTURE}/services/traefik/config/rules/cased.yml"
+    # A base service disabled there and enabled only by an override is the
+    # override's responsibility.
+    write_app dormant 'traefik.enable=false' \
+        'traefik.tcp.routers.dormant-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.dormant-rtr.service=dormant'
+    printf -- "---\nservices:\n  dormant:\n    labels:\n      - 'traefik.enable=true'\n" \
+        >"${FIXTURE}/services/dormant/compose.srv.yaml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"rules/upper.yml: field TCP must use Traefik's documented casing"* ]]
+    [[ "${output}" == *"rules/cased.yml: field Passthrough must use Traefik's documented casing"* ]]
+    [[ "${output}" == *"services/dormant/compose.srv.yaml#tcp:dormant-rtr: no outer gate"* ]]
 }
 
 @test "outer gate: the Docker provider must not expose containers by default" {
