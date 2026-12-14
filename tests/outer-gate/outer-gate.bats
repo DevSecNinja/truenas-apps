@@ -566,6 +566,29 @@ EOF
     [[ "${output}" == *"rules/upper.yml: field TCP must use Traefik's documented casing"* ]]
     [[ "${output}" == *"rules/cased.yml: field Passthrough must use Traefik's documented casing"* ]]
     [[ "${output}" == *"services/dormant/compose.srv.yaml#tcp:dormant-rtr: no outer gate"* ]]
+
+    # Traefik sorts label keys and merges them case-insensitively, and reads
+    # TLS option fields the same way, so case variants of one key fail.
+    write_app dupcase \
+        'traefik.tcp.routers.dup-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.dup-rtr.tls=true' \
+        'traefik.tcp.routers.dup-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.dup-rtr.tls.passthrough=true' \
+        'traefik.tcp.routers.dup-rtr.TLS.Passthrough=false'
+    write_app merged \
+        'traefik.tcp.routers.merged-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.merged-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.merged-rtr.tls.passthrough=false'
+    printf -- "---\nservices:\n  merged:\n    labels:\n      - 'traefik.tcp.routers.merged-rtr.TLS.Passthrough=true'\n" \
+        >"${FIXTURE}/services/merged/compose.srv.yaml"
+    printf -- '---\ntls:\n  options:\n    alias:\n      clientAuth:\n        caFiles: [/certs/ca.pem]\n        clientAuthType: RequireAndVerifyClientCert\n        clientauthtype: NoClientCert\n' \
+        >"${FIXTURE}/services/traefik/config/rules/alias.yml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/dupcase/compose.yaml: service dupcase sets traefik.tcp.routers.dup-rtr.tls.passthrough more than once with different casing"* ]]
+    [[ "${output}" == *"services/merged/compose.srv.yaml: service merged sets traefik.tcp.routers.merged-rtr.tls.passthrough more than once with different casing"* ]]
+    [[ "${output}" != *"services/merged/compose.yaml: service merged sets"* ]]
+    [[ "${output}" == *"rules/alias.yml: field clientauthtype must use Traefik's documented casing"* ]]
 }
 
 @test "outer gate: the Docker provider must not expose containers by default" {

@@ -138,6 +138,19 @@ const TCP = Symbol("tcp");
 const tcpRoutersOf = (labels) =>
     new Map([...routersOf(labels, "tcp")].map(([name, router]) => [`${TCP_PREFIX}${name}`, { ...router, [TCP]: true }]));
 const allRoutersOf = (labels) => new Map([...routersOf(labels), ...tcpRoutersOf(labels)]);
+// Traefik label keys that differ only in casing, first spelling of each.
+function caseDuplicateLabels(labels) {
+    const seen = new Map();
+    const duplicates = new Set();
+    for (const key of labels.keys()) {
+        if (!/^traefik\./i.test(key)) continue;
+        const folded = key.toLowerCase();
+        if (seen.has(folded)) duplicates.add(seen.get(folded));
+        else seen.set(folded, key);
+    }
+    return [...duplicates];
+}
+
 // An HTTP router named with the TCP prefix could collide with a TCP router's
 // identity, in the Map above and in the exceptions registry, so it fails.
 const isReservedHttpName = (name) => name.toLowerCase().startsWith(TCP_PREFIX);
@@ -189,6 +202,11 @@ const FIELDS = {
     router: ["entryPoints", "middlewares", "service", "rule", "ruleSyntax", "priority", "tls", "observability"],
     routerTls: ["options", "certResolver", "domains", "passthrough"],
     tls: ["options", "certificates", "stores"],
+    tlsOption: [
+        "minVersion", "maxVersion", "cipherSuites", "curvePreferences", "clientAuth", "sniStrict", "alpnProtocols",
+        "preferServerCipherSuites", "disableSessionTickets",
+    ],
+    clientAuth: ["caFiles", "clientAuthType"],
 };
 
 function miscased(value, canonical) {
@@ -205,6 +223,10 @@ function nonCanonicalFields(document) {
             ...miscased(document?.tls, FIELDS.tls),
             ...["http", "tcp"].flatMap((provider) => miscased(document?.[provider], FIELDS.provider)),
             ...routers.flatMap((router) => [...miscased(router, FIELDS.router), ...miscased(router?.tls, FIELDS.routerTls)]),
+            ...Object.values(document?.tls?.options ?? {}).flatMap((option) => [
+                ...miscased(option, FIELDS.tlsOption),
+                ...miscased(option?.clientAuth, FIELDS.clientAuth),
+            ]),
         ]),
     ];
 }
@@ -733,6 +755,11 @@ function inspectRouters(root, file, internal, singleConsumer) {
             const declared = own.has(service) ? allRoutersOf(own.get(service).labels) : new Map();
             if (own.has(service) && enableValue(labels) === "invalid") {
                 failures.push(`${relativePath}: service ${service} sets traefik.enable to a value that is not a literal boolean`);
+            }
+            // Traefik merges label keys case-insensitively after sorting them,
+            // so two spellings of one key would be read differently here.
+            for (const key of caseDuplicateLabels(labels)) {
+                failures.push(`${relativePath}: service ${service} sets ${key} more than once with different casing`);
             }
             // Traefik ignores disabled containers (exposedByDefault is false).
             if (!isEnabled(labels)) continue;

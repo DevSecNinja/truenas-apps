@@ -1488,8 +1488,10 @@ case-insensitive `true` (so `tls=T` turns TLS off). Any other value, such as
 an interpolation, fails closed. An HTTP router name may not start with `tcp:`,
 because it could shadow a TCP router's identity. In rules files, a known
 field spelled with other casing than Traefik documents (`TCP:`,
-`Passthrough:`) fails, because Traefik matches fields case-insensitively and
-the checker would miss it. A router inherited from a base service that is
+`Passthrough:`, or `clientauthtype` in a TLS option's `clientAuth`) fails,
+because Traefik matches fields case-insensitively and the checker would miss
+it. For the same reason, a service whose effective labels (after any override
+is merged) set one `traefik.*` key twice with different casing fails. A router inherited from a base service that is
 disabled there is checked under the override that enables it. Traefik applies each TCP router's own TLS options, because
 it routes on the ClientHello before the handshake, so the HTTPS host map does
 not apply. A TCP router is never internal: entrypoint HTTP middlewares, such
