@@ -1488,7 +1488,7 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 
 - Prefer a dedicated health endpoint over `/`. Keep `/` only when the app has no usable unauthenticated one.
 - Use `PathPrefix` only when an exact path is impossible, with a comment that justifies it.
-- Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
+- Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. This includes routers in server overrides that replace the labels with `labels: !override` (the svlazext AdGuard and Traefik Forward Auth routers). Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
 
 | Router                         | Health path         | Note                                                          |
 | ------------------------------ | ------------------- | ------------------------------------------------------------- |
@@ -1527,9 +1527,9 @@ Some health paths still return data, reachable only from the Gatus subnet:
 
 `tests/monitoring/routers.bats` enforces the scope offline. It runs in the `monitoring-router-tests` lefthook pre-commit command and in the Tests workflow, and fails when:
 
-- a router on `monitoring` does not match exactly `Host && Path/PathPrefix && Method(GET|HEAD)`. It reads Docker labels in `services/*/compose*.yaml` (override files merged over their `compose.yaml`) and file-provider routers in `services/traefik/config/rules/`.
-- any router has no entrypoints (`entrypoints` label or `entryPoints` key).
-- a Gatus check through `http://172.30.100.6:8444` (`gatus.url` labels or static endpoints in `services/gatus/config/config.yaml`) has no scoped monitoring router for the same Host and path.
+- a router on `monitoring` does not match exactly `Host && Path/PathPrefix && Method(GET|HEAD)`. It reads Docker labels in `services/*/compose*.yaml` (override files merged over their `compose.yaml`; a `labels: !override` or `!reset` list replaces the base labels) and file-provider routers in `services/traefik/config/rules/`.
+- any router has no entrypoints (`entrypoints` label or `entryPoints` key), or a service sets `traefik.enable=true` without any router label, which gives it an implicit router on every entrypoint.
+- a Gatus check through `http://172.30.100.6:8444` (`gatus.url` labels or static endpoints in `services/gatus/config/config.yaml`) has no scoped monitoring router for the same Host, path and method (Gatus defaults to `GET`).
 
 The `PENDING_ROUTERS` list in the test skips `traefik-monitor`, `traefik-rtr` (`services/traefik/compose.svlazext.yaml`) and `dozzle-monitor` only while they are unscoped. Remove the entries after PR #1362 and PR #1359 merge. `scripts/check-outer-gates.mjs` exempts `monitoring` as a single-consumer entrypoint; this guard covers that entrypoint instead.
 
