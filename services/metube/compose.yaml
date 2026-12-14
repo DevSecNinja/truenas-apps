@@ -108,7 +108,9 @@ services:
       - "traefik.http.routers.metube-rtr.rule=Host(`metube.${DOMAINNAME}`)"
       - "traefik.http.routers.metube-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.metube-rtr.middlewares=chain-auth@file"
+      # chain-auth plus MeTube's encoded-characters exemption: download links
+      # carry the video title in the path ("#", "%" and ";" survive yt-dlp).
+      - "traefik.http.routers.metube-rtr.middlewares=chain-auth-metube@file"
       ## HTTP Services
       - "traefik.http.routers.metube-rtr.service=metube"
       - "traefik.http.services.metube.loadbalancer.server.port=8081"

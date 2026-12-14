@@ -17,6 +17,68 @@ http:
       ipAllowList:
         sourceRange:
           - "172.30.100.8/29"
+    # Encoded characters in the request path (Traefik checks the escaped path
+    # only, never the query string). The https and http entrypoints reject
+    # %00 and %5C for every router; traefik.yml documents why the other five
+    # stay allowed there. A middleware can only add denials after the
+    # entrypoint check, so the strict default below rejects all seven and
+    # goes first in every shared chain. The variants below it re-allow only
+    # what one service generates, each with upstream evidence. Omitted keys
+    # mean "reject", but all seven are listed so each decision is visible.
+    # See docs/ARCHITECTURE.md (Encoded Characters in Request Paths).
+    middlewares-encoded-characters:
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+    # MeTube download links put the yt-dlp file title in the path with
+    # encodeURIComponent; yt-dlp keeps "#", "%" and ";" in titles.
+    middlewares-encoded-characters-metube:
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: false
+        allowEncodedHash: true
+    # TREK puts packing and todo category names in the path with
+    # encodeURIComponent (e.g. "Clothes/Shoes", "Why?", "#1").
+    middlewares-encoded-characters-trek:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
+    # Home Assistant Media Browser URLs encode the media-source ID ("/" as
+    # %2F) and local media URLs quote() file names ("%" as %25).
+    middlewares-encoded-characters-home-assistant:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+    # OpenClaw Control UI deep links encode scoped plugin names
+    # ("@openclaw/calendar" becomes %40openclaw%2Fcalendar).
+    middlewares-encoded-characters-openclaw:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
     # Restricts mobile app endpoints (routers that skip forward-auth because the
     # native app cannot complete the browser redirect) to the WireGuard VPN
     # and corporate subnets. This list is the single place to add more LAN or VPN subnets
