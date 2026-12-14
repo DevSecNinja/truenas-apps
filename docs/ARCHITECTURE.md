@@ -1635,17 +1635,20 @@ flowchart LR
 in the path, and it rejects everything else. Each has its own chain, used only
 by the listed router.
 
-| App            | Chain                          | Router               | Allows                     |
-| -------------- | ------------------------------ | -------------------- | -------------------------- |
-| Home Assistant | `chain-no-auth-home-assistant` | `home-assistant-rtr` | `%2F`, `%25`               |
-| MeTube         | `chain-auth-metube`            | `metube-rtr`         | `%23`, `%25`, `%3B`        |
-| OpenClaw       | `chain-auth-openclaw`          | `openclaw-rtr`       | `%2F`                      |
-| TREK           | `chain-no-auth-trek`           | `trek-rtr`           | `%2F`, `%3B`, `%3F`, `%23` |
+| App            | Chain                          | Router               | Allows                            |
+| -------------- | ------------------------------ | -------------------- | --------------------------------- |
+| Home Assistant | `chain-no-auth-home-assistant` | `home-assistant-rtr` | `%2F`, `%3B`, `%25`, `%3F`, `%23` |
+| MeTube         | `chain-auth-metube`            | `metube-rtr`         | `%23`, `%25`, `%3B`               |
+| OpenClaw       | `chain-auth-openclaw`          | `openclaw-rtr`       | `%2F`                             |
+| TREK           | `chain-no-auth-trek`           | `trek-rtr`           | `%2F`, `%3B`, `%3F`, `%23`        |
 
-- **Home Assistant:** Media Browser panel URLs encode the media-source ID
+- **Home Assistant:** Media Browser panel URLs `encodeURIComponent` the whole
+    media-source ID, folder names included
     ([frontend `ha-panel-media-browser.ts` L45-L53](https://github.com/home-assistant/frontend/blob/20261125.5/src/panels/media-browser/ha-panel-media-browser.ts#L45-L53)).
-    The browser sends them only on reload, bookmark or deep link. Local media
-    URLs use `quote(path)`
+    The `/` separators give `%2F`, and a folder name such as `Album #1`,
+    `Why?` or `Mix;2026` gives `%23`, `%3F` or `%3B`. The browser sends these
+    URLs only on reload, bookmark or deep link. Local media URLs use
+    `quote(path)`
     ([core `browse_media.py` L65-L70](https://github.com/home-assistant/core/blob/2026.12.2/homeassistant/components/media_player/browse_media.py#L65-L70)),
     so a file name with `%` gives `%25`.
 - **MeTube:** completed-download links use

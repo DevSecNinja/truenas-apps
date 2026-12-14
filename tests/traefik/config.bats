@@ -73,7 +73,7 @@ setup() {
 @test "encoded-characters exemptions stay scoped to their documented services" {
     # Allowed keys per middleware; any new exemption must be added here on purpose.
     local expected=(
-        "middlewares-encoded-characters-home-assistant:allowEncodedPercent,allowEncodedSlash"
+        "middlewares-encoded-characters-home-assistant:allowEncodedHash,allowEncodedPercent,allowEncodedQuestionMark,allowEncodedSemicolon,allowEncodedSlash"
         "middlewares-encoded-characters-metube:allowEncodedHash,allowEncodedPercent,allowEncodedSemicolon"
         "middlewares-encoded-characters-openclaw:allowEncodedSlash"
         "middlewares-encoded-characters-trek:allowEncodedHash,allowEncodedQuestionMark,allowEncodedSemicolon,allowEncodedSlash"

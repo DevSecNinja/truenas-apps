@@ -67,12 +67,12 @@ The entrypoint check runs before router middlewares, and a middleware can only a
 
 Exemptions (each still rejects every other encoding):
 
-| App            | Chain                          | Allows                     | Reason                                                              |
-| -------------- | ------------------------------ | -------------------------- | ------------------------------------------------------------------- |
-| Home Assistant | `chain-no-auth-home-assistant` | `%2F`, `%25`               | Media Browser URLs encode media-source IDs and file names           |
-| MeTube         | `chain-auth-metube`            | `%23`, `%25`, `%3B`        | Download links encode yt-dlp file titles                            |
-| OpenClaw       | `chain-auth-openclaw`          | `%2F`                      | Control UI deep links encode scoped plugin names (main router only) |
-| TREK           | `chain-no-auth-trek`           | `%2F`, `%3B`, `%3F`, `%23` | Packing and todo API paths encode category names                    |
+| App            | Chain                          | Allows                            | Reason                                                                  |
+| -------------- | ------------------------------ | --------------------------------- | ----------------------------------------------------------------------- |
+| Home Assistant | `chain-no-auth-home-assistant` | `%2F`, `%3B`, `%25`, `%3F`, `%23` | Media Browser URLs encode media-source IDs, folder names and file names |
+| MeTube         | `chain-auth-metube`            | `%23`, `%25`, `%3B`               | Download links encode yt-dlp file titles                                |
+| OpenClaw       | `chain-auth-openclaw`          | `%2F`                             | Control UI deep links encode scoped plugin names (main router only)     |
+| TREK           | `chain-no-auth-trek`           | `%2F`, `%3B`, `%3F`, `%23`        | Packing and todo API paths encode category names                        |
 
 To find rejected requests, search the access log. It keeps status `400-599` in Common Log Format and includes the router name:
 
