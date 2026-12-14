@@ -630,7 +630,7 @@ does not cover Dawarich; see the [v4 compatibility constraint](BACKUP.md#v4-comp
 
 ### Exception: iot-backend
 
-The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication.
+The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication. ESPHome's Device Builder requires its own login (`ESPHOME_USERNAME`/`ESPHOME_PASSWORD`), so `iot-backend` peers cannot use it unauthenticated.
 
 ### Exception: openclaw-home-assistant
 
@@ -1367,7 +1367,7 @@ flowchart LR
 OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). The trust boundary has four parts:
 
 - **Source IP:** `openclaw-frontend` has the fixed subnet `172.30.100.24/29` (dynamic range `.24/30`). Traefik's static address on it is `172.30.100.30`, the only entry in `gateway.trustedProxies`. Keep the subnet, the Traefik `ipv4_address` and the OpenClaw setting in step.
-- **Header origin:** on `chain-auth`, Traefik overwrites `X-Forwarded-User` from the forward-auth response (`authResponseHeaders`). Routers that skip forward-auth (`openclaw-mobile-rtr`, `openclaw-monitor`) use `middlewares-strip-identity-headers@file`, which blanks the identity headers, so a client cannot supply one.
+- **Header origin:** on `chain-auth`, Traefik overwrites `X-Forwarded-User` from the forward-auth response (`authResponseHeaders`). Routers that skip forward-auth (`openclaw-mobile-rtr`, `openclaw-monitor`) use `middlewares-strip-identity-headers@file`, which blanks the identity headers, so a client cannot supply one. Traefik deletes request headers with aliasing names on every entry point (`global.aliasHeadersStrategy: delete` in `services/traefik/config/traefik.yml`), so a normalizing backend cannot read a client-supplied alias of an identity header.
 - **Authorisation:** `allowUsers` in OpenClaw (exact, case-sensitive). The Pocket ID client group and the Entra enterprise-app assignment gate sign-in. No `?if=` condition is used because Entra ID has no group claim here.
 - **Shared token:** removed. OpenClaw refuses to start in this mode while a token is set. Recovery is a switch back to `token` mode (see the [service README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)).
 
@@ -1560,6 +1560,8 @@ Services never mount `/var/run/docker.sock` directly. Instead, each gets its own
 
 - `CONTAINERS=1` — read container metadata only
 - `POST=0` — read-only, no mutations (Homepage)
+- `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Alloy, Dozzle).
+- The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
 - Separate proxy per service to prevent lateral movement
 
 **Why one proxy per service instead of sharing?**

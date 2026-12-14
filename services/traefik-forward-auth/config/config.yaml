@@ -5,12 +5,16 @@
 # The processed output is written to data/config.yaml (not committed to git).
 
 server:
-  # External hostname for OAuth redirects (AUTH_SUBDOMAIN set per server)
-  hostname: "${AUTH_SUBDOMAIN}.${DOMAINNAME}"
+  # The only DNS domain forward auth serves. Requests for any other hostname get
+  # no session and are refused. IP-literal hosts are accepted by TFA itself, so
+  # Traefik's explicit Host() rules under DOMAINNAME bound those. The session
+  # cookie is set on this domain so its sub-domains share it. authHost is the
+  # external hostname for OAuth redirects (AUTH_SUBDOMAIN set per server).
+  domains:
+    - domain: "${DOMAINNAME}"
+      authHost: "${AUTH_SUBDOMAIN}.${DOMAINNAME}"
 
 cookies:
-  # Use the main domain so sub-domains share the cookie
-  domain: "${DOMAINNAME}"
   # Prefix is server-specific (set per server in compose.<server>.yaml) so cookies from
   # different TFA instances don't collide despite sharing the same domain.
   namePrefix: "${COOKIE_NAME_PREFIX}"

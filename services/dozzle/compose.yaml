@@ -28,7 +28,7 @@ services:
       - ./data:/data
 
   dozzle:
-    image: docker.io/amir20/dozzle:v11.5.0@sha256:74600d62dd73a72a5d36fbd0c98af649203df921d74310b7ed383ef63392358e
+    image: docker.io/amir20/dozzle:v11.6.0@sha256:1c9b6b9f6b020482ad79059733b78105dd4e66e349fe451e00e140e20462fc8c
     container_name: dozzle
     # Dozzle is a scratch-based Go binary — no shell or wget inside the image.
     # The binary ships a built-in "healthcheck" subcommand that calls /healthcheck
@@ -151,6 +151,9 @@ services:
       - CONTAINERS=1 # Allow access to viewing containers
       - EVENTS=1 # Enabled by default
       - INFO=1 # Allow providing system information
+      # Required: Dozzle streams /containers/{id}/logs. socket-proxy 3.4.3+
+      # denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
+      - ALLOW_LOGS=1
       - POST=0 # Disallow any POST operations (effectively read-only)
     security_opt:
       - no-new-privileges=true
