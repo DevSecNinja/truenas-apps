@@ -630,7 +630,7 @@ does not cover Dawarich; see the [v4 compatibility constraint](BACKUP.md#v4-comp
 
 ### Exception: iot-backend
 
-The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication.
+The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication. ESPHome's Device Builder requires its own login (`ESPHOME_USERNAME`/`ESPHOME_PASSWORD`), so `iot-backend` peers cannot use it unauthenticated.
 
 ### Exception: openclaw-home-assistant
 
@@ -1544,6 +1544,8 @@ Services never mount `/var/run/docker.sock` directly. Instead, each gets its own
 
 - `CONTAINERS=1` — read container metadata only
 - `POST=0` — read-only, no mutations (Homepage)
+- `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Alloy, Dozzle).
+- The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
 - Separate proxy per service to prevent lateral movement
 
 **Why one proxy per service instead of sharing?**
