@@ -70,7 +70,7 @@ Exemptions (each still rejects every other encoding):
 | App            | Chain                          | Allows                            | Reason                                                                  |
 | -------------- | ------------------------------ | --------------------------------- | ----------------------------------------------------------------------- |
 | Home Assistant | `chain-no-auth-home-assistant` | `%2F`, `%3B`, `%25`, `%3F`, `%23` | Media Browser URLs encode media-source IDs, folder names and file names |
-| MeTube         | `chain-auth-metube`            | `%23`, `%25`, `%3B`               | Download links encode yt-dlp file titles                                |
+| MeTube         | `chain-auth-metube`            | `%2F`, `%23`, `%25`, `%3B`        | Download links encode playlist/channel folders and yt-dlp titles        |
 | OpenClaw       | `chain-auth-openclaw`          | `%2F`                             | Control UI deep links encode scoped plugin names (main router only)     |
 | TREK           | `chain-no-auth-trek`           | `%2F`, `%3B`, `%3F`, `%23`        | Packing and todo API paths encode category names                        |
 

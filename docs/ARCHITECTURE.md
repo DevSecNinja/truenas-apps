@@ -1638,7 +1638,7 @@ by the listed router.
 | App            | Chain                          | Router               | Allows                            |
 | -------------- | ------------------------------ | -------------------- | --------------------------------- |
 | Home Assistant | `chain-no-auth-home-assistant` | `home-assistant-rtr` | `%2F`, `%3B`, `%25`, `%3F`, `%23` |
-| MeTube         | `chain-auth-metube`            | `metube-rtr`         | `%23`, `%25`, `%3B`               |
+| MeTube         | `chain-auth-metube`            | `metube-rtr`         | `%2F`, `%23`, `%25`, `%3B`        |
 | OpenClaw       | `chain-auth-openclaw`          | `openclaw-rtr`       | `%2F`                             |
 | TREK           | `chain-no-auth-trek`           | `trek-rtr`           | `%2F`, `%3B`, `%3F`, `%23`        |
 
@@ -1655,9 +1655,13 @@ by the listed router.
     `encodeURIComponent(download.filename)`
     ([`completed-section.component.ts` L314](https://github.com/alexta69/metube/blob/2026.11.24/ui/src/app/components/completed-section.component.ts#L314),
     [L413-L422](https://github.com/alexta69/metube/blob/2026.11.24/ui/src/app/components/completed-section.component.ts#L413-L422)).
-    The default `OUTPUT_TEMPLATE` is `%(title)s.%(ext)s`
-    ([`main.py` L86](https://github.com/alexta69/metube/blob/2026.11.24/app/main.py#L86)),
-    and yt-dlp keeps `#`, `%` and `;` in titles. MeTube's own test requests
+    The file name is the path relative to the download directory
+    ([`ytdl.py` L1246](https://github.com/alexta69/metube/blob/2026.11.24/app/ytdl.py#L1246)).
+    The default `OUTPUT_TEMPLATE` is `%(title)s.%(ext)s`, and the playlist and
+    channel templates add a folder (`%(playlist_title)s/…`, `%(channel)s/…`),
+    which gives `%2F`
+    ([`main.py` L86-L89](https://github.com/alexta69/metube/blob/2026.11.24/app/main.py#L86-L89)).
+    yt-dlp keeps `#`, `%` and `;` in titles. MeTube's own test requests
     `/download/` + `quote("100% done.mp4")`
     ([`test_api.py` L644](https://github.com/alexta69/metube/blob/2026.11.24/app/tests/test_api.py#L644)).
 - **OpenClaw:** Control UI deep links encode scoped plugin names. A test

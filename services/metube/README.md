@@ -21,7 +21,7 @@ Sometimes you need to save a specific video or podcast episode for offline viewi
 - **Image**: [alexta69/metube](https://github.com/alexta69/metube) (Python/aiohttp)
 - **User/Group**: `3107:3200` (`svc-app-metube:media`) — runs directly as non-root, no s6-overlay
 - **Networks**: `metube-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth-metube@file` middleware: `chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%23`, `%25` and `%3B`, which download links need for yt-dlp file titles
+- **Reverse proxy**: Traefik with `chain-auth-metube@file` middleware: `chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%2F`, `%23`, `%25` and `%3B`, which download links need for playlist and channel folders and yt-dlp file titles
 - **Downloads**: Video to `/mnt/archive-pool/content/media/youtube/metube`, temp files to a size-capped tmpfs (`4G`)
 
 ### Services

@@ -109,7 +109,8 @@ services:
       - "traefik.http.routers.metube-rtr.entrypoints=https"
       ## Middlewares
       # chain-auth plus MeTube's encoded-characters exemption: download links
-      # carry the video title in the path ("#", "%" and ";" survive yt-dlp).
+      # carry the playlist/channel folder and video title in the path ("/",
+      # "#", "%" and ";").
       - "traefik.http.routers.metube-rtr.middlewares=chain-auth-metube@file"
       ## HTTP Services
       - "traefik.http.routers.metube-rtr.service=metube"

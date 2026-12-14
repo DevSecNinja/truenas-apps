@@ -35,11 +35,12 @@ http:
         allowEncodedPercent: false
         allowEncodedQuestionMark: false
         allowEncodedHash: false
-    # MeTube download links put the yt-dlp file title in the path with
-    # encodeURIComponent; yt-dlp keeps "#", "%" and ";" in titles.
+    # MeTube download links put the file path relative to the download dir in
+    # the URL with encodeURIComponent. Default playlist and channel templates
+    # add a folder ("/" as %2F), and yt-dlp keeps "#", "%" and ";" in titles.
     middlewares-encoded-characters-metube:
       encodedCharacters:
-        allowEncodedSlash: false
+        allowEncodedSlash: true
         allowEncodedBackSlash: false
         allowEncodedNullCharacter: false
         allowEncodedSemicolon: true

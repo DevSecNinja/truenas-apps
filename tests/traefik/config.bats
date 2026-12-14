@@ -61,7 +61,7 @@ setup() {
     refute_output ""
     local line
     while IFS= read -r line; do
-        [[ "${line}" =~ \ middlewares-encoded-characters(-[a-z-]+)?$ ]] || fail "chain does not start with encoded characters: ${line}"
+        assert_regex "${line}" ' middlewares-encoded-characters(-[a-z-]+)?$'
     done <<<"${output}"
 }
 
@@ -74,7 +74,7 @@ setup() {
     # Allowed keys per middleware; any new exemption must be added here on purpose.
     local expected=(
         "middlewares-encoded-characters-home-assistant:allowEncodedHash,allowEncodedPercent,allowEncodedQuestionMark,allowEncodedSemicolon,allowEncodedSlash"
-        "middlewares-encoded-characters-metube:allowEncodedHash,allowEncodedPercent,allowEncodedSemicolon"
+        "middlewares-encoded-characters-metube:allowEncodedHash,allowEncodedPercent,allowEncodedSemicolon,allowEncodedSlash"
         "middlewares-encoded-characters-openclaw:allowEncodedSlash"
         "middlewares-encoded-characters-trek:allowEncodedHash,allowEncodedQuestionMark,allowEncodedSemicolon,allowEncodedSlash"
         "middlewares-encoded-characters:"
