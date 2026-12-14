@@ -254,7 +254,8 @@ branch. See [Safe human review](../CONTRIBUTING.md#safe-human-review).
 The consume directory is setgid `2770`, so new files keep the
 `private-documents` group and Paperless can read them. Paperless watches the
 directory with inotify; writes on the host are visible inside the bind mount.
-If events are missed, `PAPERLESS_CONSUMER_POLLING` is the fallback.
+If events are missed, set `PAPERLESS_CONSUMER_POLLING_INTERVAL` (seconds, for
+example `30`) in Compose as the fallback.
 
 ### Scanner Share (Owner Host Steps)
 
