@@ -49,6 +49,8 @@ ALTER ROLE dw_loader SET statement_timeout = '15min';
 ALTER ROLE dw_loader SET lock_timeout = '1min';
 
 GRANT dw_read_mart TO dw_read_typed;
+-- The loader validates each file against the typed views before it commits.
+GRANT dw_read_typed TO dw_loader;
 GRANT dw_read_typed TO dw_mcp;
 GRANT dw_read_mart TO dw_bi;
 

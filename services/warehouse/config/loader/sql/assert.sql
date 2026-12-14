@@ -17,6 +17,15 @@ BEGIN
         RAISE EXCEPTION 'assertion failed: files with missing records: %', v_bad;
     END IF;
 
+    -- Keys a source drops (such as TripIt's account profile) never land.
+    SELECT string_agg(DISTINCT r.source, ', ') INTO v_bad
+    FROM meta.raw_record AS r
+    INNER JOIN meta.sources AS s ON r.source = s.source
+    WHERE r.record ?| s.drop_keys;
+    IF v_bad IS NOT NULL THEN
+        RAISE EXCEPTION 'assertion failed: dropped keys landed for %', v_bad;
+    END IF;
+
     -- Readers never reach the landing tables.
     IF has_schema_privilege('dw_read_typed', 'meta', 'USAGE')
         OR has_schema_privilege('dw_read_mart', 'meta', 'USAGE')

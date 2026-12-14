@@ -52,12 +52,15 @@ Until then no login role can read the warehouse from outside the stack. See
 ```mermaid
 flowchart TD
     Init["warehouse-init: validate secrets, prepare ./data/postgres"] -->|completed successfully| DB["warehouse-db: healthy as role warehouse"]
-    DB -->|healthy| Backup["warehouse-db-backup: one-shot pg_dump"]
     DB -->|healthy| Exporter["warehouse-db-exporter: role dw_exporter"]
     DB -->|healthy| Load["warehouse-load: one-shot loader"]
     Inbox["SMB inbox: /mnt/vm-pool/warehouse-inbox"] -->|"read-only /inbox"| Load
+    Load -->|completed successfully| Backup["warehouse-db-backup: one-shot pg_dump"]
     Alloy["Alloy: job postgres_warehouse"] -->|":9187"| Exporter
 ```
+
+`warehouse-db-backup` also requires a healthy `warehouse-db`; the diagram
+shows only its later dependency on the loader.
 
 ### Services
 
@@ -66,7 +69,7 @@ All image references are digest-pinned in `compose.yaml`.
 | Container               | Image                                                   | Role                                                                                                                                 |
 | ----------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `warehouse-db`          | `docker.io/library/postgres:18.7-alpine3.25`            | PostgreSQL database `warehouse`; runs as `70:70`, read-only root, `--data-checksums --auth-host=scram-sha-256`                       |
-| `warehouse-db-backup`   | `docker.io/nfrastack/db-backup:4.9.2`                   | One-shot `backup01-now now`; GPG-encrypted, ZSTD-compressed `pg_dump` of `warehouse` as role `warehouse`                             |
+| `warehouse-db-backup`   | `docker.io/nfrastack/db-backup:4.9.2`                   | One-shot `backup01-now now` after a successful load; GPG-encrypted, ZSTD-compressed `pg_dump` of `warehouse` as role `warehouse`     |
 | `warehouse-db-exporter` | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | `postgres_exporter` as `65534:65534` (nobody), connecting as `dw_exporter`; `--web.disable-exporter-metrics`                         |
 | `warehouse-init`        | `docker.io/library/busybox:1.38.0`                      | One-shot, `network_mode: none`; rejects empty, `GENERATE`, or `CHANGE_ME` secrets, then creates `./data/postgres` as `70:70`, `0700` |
 | `warehouse-load`        | `docker.io/library/postgres:18.7-alpine3.25`            | One-shot `/loader/load.sh` as `3139:3139`, read-only root; migrations, views, roles, inbox load, assertions; `dccd.backup=oneshot`   |
@@ -76,7 +79,9 @@ deployment fails closed until the owner generates them. It mounts only
 `./data` and never changes `./config`.
 
 `warehouse-load` starts once `warehouse-db` is healthy, runs one load, and
-exits. See [Loader](#loader).
+exits. `warehouse-db-backup` starts only after `warehouse-load` completes
+successfully. See [Loader](#loader) and
+[Backup Ordering](#backup-ordering).
 
 The `warehouse-db` health check logs in over TCP as `warehouse`, runs
 `SELECT 1`, and requires exactly `1`. A missing role bootstrap therefore fails
@@ -125,21 +130,24 @@ creates any missing role below, so a single-database restore, which carries no
 roles and, without `--create`, no database grants, is repaired by the next
 run.
 
-| Role              | Attributes                                                                                          | Purpose                                    |
-| ----------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `dw_bi`           | Created `NOLOGIN` if missing; member of `dw_read_mart`; `CONNECT`                                   | Dashboards; `mart` views only              |
-| `dw_loader`       | `LOGIN` (`DW_LOADER_PASSWORD`); connection limit: 2; `statement_timeout` 15min, `lock_timeout` 1min | File loads by `warehouse-load`             |
-| `dw_mcp`          | Created `NOLOGIN` if missing; member of `dw_read_typed`; `CONNECT`                                  | MCP server; typed source views plus `mart` |
-| `dw_read_mart`    | Group role, `NOLOGIN`                                                                               | `SELECT` on `mart` views                   |
-| `dw_read_private` | Group role, `NOLOGIN`; granted to no login role by default                                          | `SELECT` on `*_private` views              |
-| `dw_read_typed`   | Group role, `NOLOGIN`; member of `dw_read_mart`                                                     | `SELECT` on typed source views             |
+| Role              | Attributes                                                                                     | Purpose                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `dw_bi`           | Created `NOLOGIN` if missing; member of `dw_read_mart`; `CONNECT`                              | Dashboards; `mart` views only              |
+| `dw_loader`       | `LOGIN` (`DW_LOADER_PASSWORD`); limit 2; member of `dw_read_typed`; 15min statement, 1min lock | File loads and their checks                |
+| `dw_mcp`          | Created `NOLOGIN` if missing; member of `dw_read_typed`; `CONNECT`                             | MCP server; typed source views plus `mart` |
+| `dw_read_mart`    | Group role, `NOLOGIN`                                                                          | `SELECT` on `mart` views                   |
+| `dw_read_private` | Group role, `NOLOGIN`; granted to no login role by default                                     | `SELECT` on `*_private` views              |
+| `dw_read_typed`   | Group role, `NOLOGIN`; member of `dw_read_mart`                                                | `SELECT` on typed source views             |
 
 The loader owns `dw_loader` and the three group roles, and sets their
 attributes on every run. `dw_loader` gets `CONNECT` and `TEMPORARY` on the
 database, `USAGE` on `meta`, `SELECT` and `INSERT` on the landing tables,
 `UPDATE` only on `raw_record.last_seen_at` and the `import_runs` count
 columns, and `EXECUTE` on `meta.load_file` and `meta.record_failure`. It has
-no `DELETE` and no DDL.
+no `DELETE` and no DDL. Its connection limit is 2, `statement_timeout` is
+15min, and `lock_timeout` is 1min. It is a member of `dw_read_typed`, so the
+assertions that run inside each load transaction can read the typed views;
+it gains no private view and no other change.
 
 `dw_mcp` and `dw_bi` belong to the layers that enable their logins. The
 workstation route's one-shot `warehouse-db-roles` will own the `dw_mcp`
@@ -232,7 +240,7 @@ flowchart LR
 | `meta.raw_file_record`   | Which record versions each file contained                                                                        |
 | `meta.raw_record`        | One row per distinct version of a record, keyed by source, natural key, and the SHA-256 of the canonical `jsonb` |
 | `meta.schema_migrations` | Applied migrations with their SHA-256                                                                            |
-| `meta.sources`           | One row per registered source: snapshot mode, records path, key expression, `source.conf` hash                   |
+| `meta.sources`           | One row per registered source: snapshot mode, records path, key expression, dropped keys, `source.conf` hash     |
 
 An unchanged record only moves `last_seen_at`; a changed record adds a
 version. History therefore survives the 48-hour dump rotation inside the
@@ -289,12 +297,30 @@ here depends on the importer.
     item. Train segments at the same station, under 24 hours, do the same.
 - Ground transport, hire cars, and cruises are one item per segment.
 - Stays, activities, restaurants, and notes are one item each.
-- Planned trip dates widen to cover every item.
+- Planned trip dates widen to cover every item, including the last day of a
+    multi-day activity.
 
-On the owner's real export the views count 51 trips and 212 items, the same as
-the importer's dry run. The synthetic fixture
+The views count trips and items from whatever export is loaded; no count is
+hard-coded. The owner's earlier export gave 51 trips and 212 items, the same
+as the importer's dry run. The owner's 2026-12-14 export is expected to give
+55 trips and 221 items. The synthetic fixture
 `tests/warehouse/fixtures/tripit-synthetic-export.json` was copied unchanged
 from the importer's tests (same author) and holds no real data.
+
+### Profile Exclusion
+
+Newer TripIt exports, including the owner's 2026-12-14 export, add a
+per-trip `additionalData` block with the TripIt account profile. It holds
+the private iCal feed URL, which is a secret, plus the birth date and email
+addresses. TripIt's `source.conf` sets `DROP_KEYS=additionalData`.
+
+`meta.load_file` removes dropped keys from each record before it hashes the
+record, so they never land. A change confined to a dropped key is not a new
+version. `sql/assert.sql` fails the run if any landed record still holds a
+dropped key. Migration `0002_source_drop_keys` adds `meta.sources.drop_keys`.
+
+No purge or re-key path exists for profile data that already landed, and
+none is needed: nothing was deployed before the exclusion.
 
 ### Mart Schema
 
@@ -310,42 +336,66 @@ and the inbox read-only.
 
 ### Run Order
 
-1. **Migrations:** applies each `sql/migrations/NNNN_<name>.sql` as
+1. **Lock:** takes the loader lock; see [One Loader at a Time](#one-loader-at-a-time).
+2. **Migrations:** applies each `sql/migrations/NNNN_<name>.sql` as
     `warehouse`, each in one transaction, and records its SHA-256 in
     `meta.schema_migrations`. A changed applied migration fails the run; add a
     new migration instead.
-2. **Sources:** registers every `sources/<name>/source.conf` in
+3. **Sources:** registers every `sources/<name>/source.conf` in
     `meta.sources`.
-3. **Views:** drops and recreates every source schema, `mart`, and
+4. **Dump gate:** waits for any running `pg_dump` session to finish, because
+    the view rebuild would break a dump in progress.
+5. **Views:** drops and recreates every source schema, `mart`, and
     `meta.raw_current` with the load functions, in one transaction. Source
     schemas and `mart` hold only views; all data lives in `meta`.
-4. **Roles:** applies `sql/roles.sql`; see
+6. **Roles:** applies `sql/roles.sql`; see
     [Loader-Managed Roles](#loader-managed-roles).
-5. **Load:** loads every file in `inbox/<source>/` that matches `FILE_GLOB`,
-    as `dw_loader`, one transaction per file. A file whose SHA-256 is already
-    in `meta.raw_file` is skipped.
-6. **Assertions:** runs `sql/assert.sql` and each source's `assert.sql` as
-    `warehouse`.
-7. **Summary:** logs one line of counts per source, for example
-    `tripit: trips=51 skipped=N deleted=N items=212`.
+7. **Load:** checks every file in `inbox/<source>/` that matches `FILE_GLOB`
+    against the [intake rules](#inbox-intake-rules), then loads it as
+    `dw_loader` in one transaction per file. A file whose SHA-256 is already
+    in `meta.raw_file` is skipped. See
+    [Validation Before Commit](#validation-before-commit).
+8. **Assertions:** runs `sql/assert.sql` and each source's `assert.sql` once
+    more as `warehouse`, after all files.
+9. **Summary:** logs one line of counts per source, for example
+    `tripit: trips=N skipped=N deleted=N items=N`.
 
-The job then prints exactly one `dccd.backup: complete` line, or
-`dccd.backup: failed` on any error. A fast success stays up for
-`MIN_RUNTIME_SECONDS=4` so `compose up --wait` accepts it.
+The loader then releases its lock and prints exactly one
+`dccd.backup: complete` line, or `dccd.backup: failed` on any error. A fast
+success stays up for `MIN_RUNTIME_SECONDS=4` so `compose up --wait` accepts
+it.
 
 `sql/assert.sql` checks that:
 
 - every stored file has all its records;
+- no landed record holds a key its source drops;
 - no reader role can use `meta`;
 - `dw_mcp` and `dw_bi` read no `raw_*` or `*_private` relation;
 - `dw_bi` reads `mart` only;
 - no `dw_` role is privileged.
 
-It checks privileges only. The login, password, limits, and session settings
-of `dw_mcp` and `dw_bi` belong to the layers that enable those logins.
-`sources/tripit/assert.sql` checks that `tripit.trip` covers every current
-trip, that trip and item keys are unique, and that every planned trip has a
-valid date range.
+It checks no login settings. The login, password, limits, and session
+settings of `dw_mcp` and `dw_bi` belong to the layers that enable those
+logins. `sources/tripit/assert.sql` checks that `tripit.trip` covers every
+current trip, that trip and item keys are unique, and that every planned trip
+has a valid date range.
+
+### Validation Before Commit
+
+`sql/load.sql` loads one file as `dw_loader` in one transaction. Inside that
+transaction, after `meta.load_file`, it runs the generic and the source
+assertions, and only then commits. A file that fails a check never becomes
+current: the landing tables, the current views, and the history of loaded
+runs stay unchanged. The loader then writes a separate `failed` row to
+`meta.import_runs`.
+
+### One Loader at a Time
+
+The loader holds a session-level advisory lock, key `727500101`, for its whole
+run through a dedicated lock session. A second loader logs
+`waiting for another warehouse-load run to finish` and waits up to
+`LOCK_TIMEOUT_SECONDS` (900) before it fails. `warehouse-db-backup` checks the
+same key; see [Backup Ordering](#backup-ordering).
 
 ### Source Contract
 
@@ -356,36 +406,62 @@ letter, use only lowercase letters, digits, and underscores, and must not be
 
 | File          | Contents                                                                  |
 | ------------- | ------------------------------------------------------------------------- |
-| `assert.sql`  | Optional post-load checks; any exception fails the run                    |
+| `assert.sql`  | Optional checks, run inside each load transaction and after all files     |
 | `source.conf` | Plain `KEY=VALUE` lines; the loader reads them without executing anything |
 | `summary.sql` | Optional query that returns the count line for the log                    |
 | `views/*.sql` | Functions and views of the source schema, applied in file-name order      |
 
 | Key            | Meaning                                                                                      | TripIt             |
 | -------------- | -------------------------------------------------------------------------------------------- | ------------------ |
+| `DROP_KEYS`    | Optional comma-separated top-level record keys removed before hashing and landing            | `additionalData`   |
 | `FILE_GLOB`    | File pattern within `inbox/<name>/`; case-sensitive                                          | `*.json`           |
 | `FORMAT`       | Input format; only `json` is supported                                                       | `json`             |
 | `KEY_EXPR`     | SQL expression over `q.rec` that yields the natural key                                      | `q.rec ->> 'uuid'` |
 | `RECORDS_PATH` | SQL/JSON path to the records, lax mode                                                       | `$.trips[*]`       |
 | `SNAPSHOT`     | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full`             |
 
+Inside a load transaction, assertions run as `dw_loader`. They can read only
+the `meta` tables granted to it, the typed views, and `mart`, so a source
+`assert.sql` must not query `*_private` views.
+
 ### Adding a Source
 
 1. Create `config/loader/sources/<name>/source.conf` and `views/*.sql`.
-2. Add `assert.sql` and `summary.sql` for checks and the log line.
-3. Add cross-source views under `config/loader/mart/` if needed.
-4. Create the folder `<name>` in the inbox share.
+2. List any sensitive top-level keys in `DROP_KEYS`.
+3. Add `assert.sql` and `summary.sql` for checks and the log line.
+4. Add cross-source views under `config/loader/mart/` if needed.
+5. Create the folder `<name>` in the inbox share.
 
 No migration is needed, because records land in the generic `meta` tables.
 `roles.sql` grants views named `*_private` to `dw_read_private` only, grants
 no `raw_*` view to readers, and grants every other view to `dw_read_typed`.
 
+### Inbox Intake Rules
+
+| Inbox entry                                              | Result                           |
+| -------------------------------------------------------- | -------------------------------- |
+| Hidden name, `~$` Office lock file, `*.tmp`, `*.partial` | Skipped                          |
+| Modified less than `SETTLE_SECONDS` (30) ago             | Deferred to the next run         |
+| Size or modification time changes while it is read       | Deferred to the next run         |
+| Larger than `MAX_FILE_BYTES` (32 MiB)                    | Rejected                         |
+| Symbolic link, or not a regular file                     | Rejected                         |
+| Source folder such as `tripit/` is a symbolic link       | Rejected                         |
+| Source folder the loader account cannot list             | Rejected; never treated as empty |
+
+`meta.load_file` enforces the same 32 MiB ceiling on the server. Windows
+Explorer sets the final modification time when a copy completes, so a
+finished copy is picked up. Wait about 30 seconds after copying before
+running `dccd-all`, or run it again. A rejected file fails the run and stays
+in the inbox until it is fixed or removed.
+
 ### Failure Handling
 
-- A bad file fails the whole job with `dccd.backup: failed`. It writes
-    nothing to the landing tables, records a `failed` row in
-    `meta.import_runs`, and stays in the inbox until the owner fixes or removes
-    it. The loader cannot delete it, because the inbox is read-only.
+- A bad file fails the whole job with `dccd.backup: failed`, and the
+    deployment's backup is skipped; see [Backup Ordering](#backup-ordering).
+    The file stays in the inbox until the owner fixes or removes it. The
+    loader cannot delete it, because the inbox is read-only.
+- A file that fails while loading or validating writes nothing to the landing
+    tables and records a `failed` row in `meta.import_runs`.
 - Other files in the same run still load in their own transactions.
 - An empty snapshot (zero records) is refused, because it would mark every key
     deleted.
@@ -399,20 +475,45 @@ no `raw_*` view to readers, and grants every other view to `dw_read_typed`.
 
 - Logs carry counts and 12-character file hashes only. Error text never
     contains record values or file names.
-- File content reaches the server only as a base64 `\copy` payload, never in
-    SQL text.
+- Messages identify files by position, such as `inbox file 3`, never by name.
+    Hashing reads the file through stdin with errors discarded, and `base64`
+    errors are discarded too.
+- File content reaches the server only as a base64 `\copy` payload, and the
+    file name only through a temporary table. Neither appears in statement
+    text, so a failing statement never logs them.
 - `meta.load_file` re-raises every error as a fixed message plus SQLSTATE,
     without `SQLERRM` or `DETAIL`. Both the psql output and the PostgreSQL
     server log could otherwise quote record values, and Alloy ships the server
     log to Grafana Cloud unredacted.
 - psql runs with `VERBOSITY=terse` and `SHOW_CONTEXT=never`.
+- Keys listed in `DROP_KEYS` never land; see
+    [Profile Exclusion](#profile-exclusion).
+
+### Backup Ordering
+
+`warehouse-db-backup` depends on `warehouse-load` with condition
+`service_completed_successfully`. In a deployment it therefore dumps only
+after the loader has finished its schema rebuild and loads. A failed load
+skips that deployment's backup, and DCCD's `-B` backup check reports the
+backup as missing or stale. This is intended: fix the inbox and redeploy.
+
+| Case                                                                | Guard                                                                                          |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Backup started on its own (`docker start`, `compose run --no-deps`) | `CONTAINER_INIT_PRE_COMMAND` waits up to 15 minutes while lock `727500101` is held, then fails |
+| Loader starts while a dump runs                                     | The loader waits for any `pg_dump` session before it rebuilds the views                        |
+
+A race remains between the loader's dump gate and a `pg_dump` that starts at
+the same moment. It can only make a backup fail loudly, not produce an
+inconsistent dump.
 
 ### DCCD Integration
 
 The service carries `dccd.backup=oneshot`, which DCCD gains in
 [#1337](https://github.com/DevSecNinja/truenas-apps/pull/1337). Once
 supported, `dccd.sh -B` confirms exit `0`, freshness, and exactly one
-`dccd.backup: complete` line.
+`dccd.backup: complete` line. The loader is confirmed separately from the
+backup sidecar, which keeps `dccd.backup-jobs=01`; the backup ordering does
+not change either label.
 
 <!-- dprint-ignore -->
 !!! warning "Merge after #1337"
@@ -497,13 +598,30 @@ The first command must list the folder. The second must fail with
 `Permission denied`. If it succeeds, delete `write-test` and fix the ACL
 before deploying.
 
+### Copy Exports
+
+- Copy each export into its source folder, such as `tripit\`, with a
+    lowercase name ending in `.json`.
+- Copy files, not shortcuts or links; the loader rejects symbolic links and
+    anything that is not a regular file.
+- Keep each file at or below 32 MiB.
+- Wait about 30 seconds after the copy completes before running `dccd-all`.
+    A newer file is deferred to the next run, so running `dccd-all` again also
+    works.
+- Hidden files, `~$` Office lock files, and `*.tmp` or `*.partial` files are
+    skipped.
+
+A rejected file fails the deployment and stays in the inbox until you fix or
+remove it. The loader log names it by position, such as `inbox file 3`, never
+by file name. See [Inbox Intake Rules](#inbox-intake-rules).
+
 ### Inbox Files and Backup
 
 An inbox file is critical only until it is loaded. Afterwards it is
-redundant: `meta.raw_record` holds every record, and the database is covered
-by `warehouse-db-backup` and the vm-pool ZFS layers. Whether the vm-pool
-snapshot task covers the new dataset is not verified. Keep the original
-exports elsewhere until a load is confirmed.
+redundant: `meta.raw_record` holds every record, apart from dropped keys, and
+the database is covered by `warehouse-db-backup` and the vm-pool ZFS layers.
+Whether the vm-pool snapshot task covers the new dataset is not verified.
+Keep the original exports elsewhere until a load is confirmed.
 
 Old exports can stay in the inbox, where they are skipped by hash, or be
 deleted at any time after a successful run.
@@ -645,14 +763,18 @@ Storage-layer coverage of the child dataset is not yet verified on the host.
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Image                  | Digest-pinned `docker.io/nfrastack/db-backup:4.9.2`                                                                        |
 | Execution              | `backup01-now now`; `MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`; internal scheduling, monitoring, and notifications disabled |
-| Cadence                | Every DCCD deployment that starts the stack; no in-container timer                                                         |
+| Cadence                | Every DCCD deployment that starts the stack and whose loader succeeds; no in-container timer                               |
 | Source                 | Database `warehouse` via `pg_dump` as role `warehouse` over `warehouse-backend`                                            |
 | Compression / checksum | ZSTD / SHA1 sidecar                                                                                                        |
 | Encryption             | GPG using `${DB_ENC_PASSPHRASE}`                                                                                           |
 | Retention              | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                             |
 | Output                 | `./backups/db-backup`                                                                                                      |
-| Dependency             | Healthy `warehouse-db`                                                                                                     |
+| Dependency             | Healthy `warehouse-db` and successfully completed `warehouse-load`; started alone, waits for the loader lock               |
 | Acceptance             | `dccd.backup-jobs=01`; the default `dccd-all` freshness check requires exactly one successful job `01`                     |
+
+A failed load skips that deployment's backup, and the `-B` check reports it
+as missing or stale until the inbox is fixed and the stack redeployed. See
+[Backup Ordering](#backup-ordering) for the lock gate.
 
 Actual frequency follows the host dccd cron. The dump covers one database. It
 does not carry cluster-wide roles, passwords, or database-level grants such as
@@ -667,7 +789,7 @@ layer exists.
 Follow [Restore Warehouse](../BACKUP.md#restore-warehouse) to recover a dump.
 See [Synthetic Restore Evidence](#synthetic-restore-evidence) for the
 2026-12-13 foundation test and [Loader Evidence](#loader-evidence) for the
-loader test.
+2026-12-14 loader test.
 
 ## Synthetic Restore Evidence
 
@@ -697,14 +819,15 @@ the Alloy scrape.
 
 ## Loader Evidence
 
-On **2026-12-13**, a disposable rootless Podman stack (podman machine,
+On **2026-12-14**, a disposable rootless Podman stack (podman machine,
 docker-compose v5.4.0) ran `tests/warehouse/e2e/loader.bats` against this
-Compose file with synthetic secrets. All 9 cases passed:
+Compose file with synthetic secrets. All 17 cases passed:
 
-- **First load:** the synthetic fixture gave 3 trips (2 planned, 1 skipped)
-    and 15 items (bookings 2, flights 6, notes 1, stays 4, trains 1,
-    transport 1). Connecting flights became one 2-leg journey, and
-    `mart.trip_days` had 13 rows.
+- **First load:** the synthetic fixture, with an injected `additionalData`
+    profile, gave 3 trips (2 planned, 1 skipped) and 15 items (bookings 2,
+    flights 6, notes 1, stays 4, trains 1, transport 1). Connecting flights
+    became one 2-leg journey, and `mart.trip_days` had 13 rows. The profile
+    never landed and never appeared in the output.
 - **Rerun:** the same file was skipped by hash.
 - **Newer export:** added one version, kept history, and flagged a removed
     trip deleted.
@@ -713,6 +836,16 @@ Compose file with synthetic secrets. All 9 cases passed:
 - **Bad files:** an invalid file and an empty snapshot failed the run with no
     landing writes and a `failed` import run. No file content appeared in the
     loader or database logs.
+- **Validation before commit:** a file that failed a check (lodging without a
+    `uuid`) left the landing tables and views unchanged.
+- **Oversized files:** refused by the loader (with a lowered
+    `MAX_FILE_BYTES`) and by the database's 32 MiB ceiling.
+- **Intake rules:** symbolic links were rejected, and temporary or freshly
+    modified files were not loaded.
+- **Unreadable file:** failed the run, and its sensitive name never reached
+    the loader or database logs.
+- **Concurrent loaders:** two loaders started together ran one after the
+    other, with exactly one load.
 - **Reader privileges:** `dw_mcp` read typed and mart views but not private
     views or `meta`, and could not write. `dw_bi` read `mart` only.
     `dw_loader` could not `DELETE`.
@@ -722,19 +855,25 @@ Compose file with synthetic secrets. All 9 cases passed:
 - **Role repair:** after dropping all loader and reader roles and their
     `CONNECT` grants, as a single-database restore would, the next run
     re-created them.
-- **Real export (local only):** the owner's TripIt export, not copied into
-    the repository, reported 51 trips and 212 items, matching the earlier
-    importer.
-    Only counts were printed.
+- **Unlistable folder:** an inbox folder the loader account cannot list failed
+    the run instead of looking empty.
+- **Moved reservation:** a hotel moved from a deleted trip to another trip,
+    with the same `uuid`, kept both versions and passed validation.
+- **Lifecycle:** a full `compose up -d --wait` started the backup only after
+    the loader finished, and the backup exited `0`. A separately started
+    backup waited while the loader lock was held.
+- **Real export (local only):** the owner's earlier TripIt export, not copied
+    into the repository, reported 51 trips and 212 items, matching the earlier
+    importer. Only counts were printed. The 2026-12-14 export, expected to
+    give 55 trips and 221 items, is not on the test machine.
 
 The reader case sets the `dw_mcp` and `dw_bi` logins and read-only settings
-itself, as the route and presentation layers will.
+itself, as the route and presentation layers will. The acceptance case takes
+its expected counts from `WAREHOUSE_TRIPIT_TRIPS` and
+`WAREHOUSE_TRIPIT_ITEMS`, together with `WAREHOUSE_TRIPIT_EXPORT`.
 
-A separate `compose up -d --wait` of the full stack exited `0`, with
-`warehouse-load` exited `0` and `dccd.backup: complete`. A second `up`
-restarted the one-shot, which skipped the file. The offline BATS suite
-(`tests/warehouse`, 18 cases) passed. The CI e2e job runs
-`tests/warehouse/e2e`.
+The offline BATS suite (`tests/warehouse`, 20 cases) passed. The CI e2e job
+runs `tests/warehouse/e2e`.
 
 Not exercised: a TrueNAS host deployment, the real SMB share and its NFSv4
 ACL, and DCCD `-B` confirmation, which needs #1337.
@@ -822,6 +961,7 @@ On `svlnas`, the aliases must already be sourced from
 
 6. First-run checks:
     - `warehouse-db` is healthy.
+    - `warehouse-load` exited `0`; the backup starts only after it.
     - `warehouse-db-backup` exited `0` and the `dccd-all` backup check confirms
         job `01`.
     - `up{job="postgres_warehouse"}` is `1` in Grafana Cloud.
@@ -839,28 +979,38 @@ On `svlnas`, the aliases must already be sourced from
 
     `warehouse-load` exits `0` with an empty inbox.
 3. Copy the TripIt `export.json` into `\\svlnas\warehouse-inbox\tripit\`. Keep
-    the name lowercase with a `.json` extension.
+    the name lowercase with a `.json` extension, and wait about 30 seconds
+    after the copy completes; see [Copy Exports](#copy-exports).
 4. Deploy again:
 
     ```sh
     dccd-all
     ```
 
+    If the log reports the file as deferred, run `dccd-all` once more.
 5. Check the loader log:
 
     ```sh
     sudo docker logs warehouse-load
     ```
 
-    It must show `tripit: trips=51 ... items=212` and one
-    `dccd.backup: complete` line.
+    It must show one `dccd.backup: complete` line and a count line such as
+    `tripit: trips=55 ... items=221`. The counts follow the export and are not
+    hard-coded anywhere; 55 and 221 are expected for the owner's 2026-12-14
+    export.
 6. Run the acceptance query on svlnas:
 
     ```sh
     sudo docker exec warehouse-db psql -U warehouse -d warehouse -c "SELECT count(*) FILTER (WHERE NOT is_skipped AND NOT is_deleted) AS trips, (SELECT count(*) FROM tripit.item WHERE NOT is_deleted) AS items FROM tripit.trip"
     ```
 
-    Expected: `trips` 51 and `items` 212.
+    The result must match the log line: `trips` 55 and `items` 221 for the
+    2026-12-14 export.
+7. Confirm the profile was dropped; the query must return `0`:
+
+    ```sh
+    sudo docker exec warehouse-db psql -U warehouse -d warehouse -tAc "SELECT count(*) FROM meta.raw_record WHERE record ? 'additionalData'"
+    ```
 
 ## Roadmap
 

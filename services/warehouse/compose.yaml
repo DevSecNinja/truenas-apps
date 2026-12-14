@@ -175,9 +175,13 @@ services:
   warehouse-db-backup:
     image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
     container_name: warehouse-db-backup
+    # Dump only after the loader has finished its schema rebuild; a failed
+    # load skips this run's backup, which the DCCD backup check reports.
     depends_on:
       warehouse-db:
         condition: service_healthy
+      warehouse-load:
+        condition: service_completed_successfully
     env_file:
       - path: ../shared/env/tz.env
     command:
@@ -198,7 +202,16 @@ services:
         fi;
         if [ "$(id -u warehousebackup)" != 3139 ] || [ "$(id -g warehousebackup)" != 3139 ]; then
           echo "ERROR: Invalid warehouse backup identity" >&2; exit 1;
-        fi
+        fi;
+        waited=0;
+        until PGPASSWORD="$${DB01_PASS}" PGCONNECT_TIMEOUT=10 psql -X -h "$${DB01_HOST}" -U "$${DB01_USER}" -d "$${DB01_NAME}"
+        -tAc 'SELECT pg_try_advisory_lock(727500101) AND pg_advisory_unlock(727500101)' 2>/dev/null | grep -qx t; do
+          if [ "$${waited}" -ge 900 ]; then
+            echo "ERROR: warehouse-load still holds its lock; backup not started" >&2; exit 1;
+          fi;
+          if [ "$${waited}" -eq 0 ]; then echo "waiting for warehouse-load to finish"; fi;
+          sleep 1; waited=$$((waited + 1));
+        done
       CONTAINER_NAME: warehouse-db-backup
       CONTAINER_ENABLE_MONITORING: "FALSE"
       CONTAINER_ENABLE_SCHEDULING: "FALSE"

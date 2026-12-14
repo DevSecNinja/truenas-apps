@@ -13,7 +13,10 @@ BEGIN
     IF EXISTS (SELECT 1 FROM tripit.item AS i WHERE i.item_key IS NULL OR i.title IS NULL) THEN
         RAISE EXCEPTION 'assertion failed: tripit.item has items without a key or title';
     END IF;
-    IF EXISTS (SELECT 1 FROM tripit.item AS i GROUP BY i.item_key HAVING count(*) > 1) THEN
+    -- Only current items: a reservation may move from a deleted trip to another.
+    IF EXISTS (
+        SELECT 1 FROM tripit.item AS i WHERE NOT i.is_deleted GROUP BY i.item_key HAVING count(*) > 1
+    ) THEN
         RAISE EXCEPTION 'assertion failed: duplicate item_key in tripit.item';
     END IF;
     IF EXISTS (

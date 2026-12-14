@@ -292,7 +292,8 @@ SELECT
         coalesce(tripit.str(a.value -> 'display_name'), tripit.str(a.value -> 'location_name'), 'Activity'), 200
     ),
     tripit.iso_date(a.value -> 'StartDateTime' -> 'date'),
-    NULL,
+    -- Multi-day activities widen the trip to their last day.
+    tripit.iso_date(a.value -> 'EndDateTime' -> 'date'),
     tripit.hhmm(a.value -> 'StartDateTime' -> 'time'),
     tripit.hhmm(coalesce(a.value -> 'EndDateTime' -> 'time', a.value -> 'end_time')),
     NULL,

@@ -1,9 +1,13 @@
--- Loads one inbox file as dw_loader, in one transaction. The content travels
--- as base64 through \copy, so no statement text and no error carries it.
+-- Loads one inbox file as dw_loader, in one transaction, and validates the
+-- result before it commits, so a file that fails a check never becomes
+-- current. The content travels as base64 through \copy and the file name
+-- through a temporary table, so no statement text, and therefore no logged
+-- error, carries either.
 \set ON_ERROR_STOP on
 BEGIN;
 CREATE TEMP TABLE load_doc (content_base64 text) ON COMMIT DROP;
-\copy load_doc FROM PROGRAM 'base64 -w 0 -- "$LOAD_FILE"'
+\copy load_doc FROM PROGRAM 'base64 -w 0 -- "$LOAD_FILE" 2>/dev/null'
+CREATE TEMP TABLE load_meta ON COMMIT DROP AS SELECT :'file_name'::text AS file_name;
 SELECT CASE l.status
     WHEN 'skipped' THEN 'skipped (already loaded)'
     ELSE format(
@@ -13,7 +17,10 @@ SELECT CASE l.status
     )
 END
 FROM meta.load_file(
-    :'source', :'file_sha256', :'file_name', to_timestamp(:'file_mtime'::bigint),
-    :'loader_version', (SELECT d.content_base64 FROM load_doc AS d)
+    :'source', :'file_sha256', (SELECT m.file_name FROM load_meta AS m),
+    to_timestamp(:'file_mtime'::bigint), :'loader_version',
+    (SELECT d.content_base64 FROM load_doc AS d)
 ) AS l;
+\i :generic_assertions
+\i :source_assertions
 COMMIT;

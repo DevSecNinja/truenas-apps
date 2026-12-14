@@ -1352,18 +1352,19 @@ would loosen the permissions that protect decrypted `.env` files. Docker
 resolves the bind mount as the root daemon, so the container needs no
 traversal rights on the parents.
 
-| Setting      | Value                                                                                                |
-| ------------ | ---------------------------------------------------------------------------------------------------- |
-| Dataset      | SMB preset, NFSv4 ACL, Restricted mode, Exec off, case-insensitive; encryption verified or enabled   |
-| Dataset ACL  | `truenas_admin` Full Control; personal SMB user Modify; `svc-app-warehouse` Read; all inherited      |
-| Share        | `warehouse-inbox`, Default Share, guest off; share ACL CHANGE for the personal user only; LAN or VPN |
-| Loader mount | `/inbox`, read-only, `create_host_path: false`; a missing dataset fails the deployment               |
+| Setting      | Value                                                                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Dataset      | SMB preset, NFSv4 ACL, Restricted mode, Exec off, case-insensitive; encryption verified or enabled                                                           |
+| Dataset ACL  | `truenas_admin` Full Control; personal SMB user Modify; `svc-app-warehouse` Read; all inherited                                                              |
+| Share        | `warehouse-inbox`, Default Share, guest off; share ACL CHANGE for the personal user only; LAN or VPN                                                         |
+| Loader mount | `/inbox`, read-only, `create_host_path: false`; a missing dataset fails the deployment                                                                       |
+| Intake       | Regular files matching the source glob (`*.json` for TripIt), up to 32 MiB; symbolic links rejected; temporary names skipped; files newer than 30 s deferred |
 
 The dataset is not provisioned by `truenas-prep-app.sh`; the owner creates it
 before the first full deployment. Follow
-[Inbox Share](services/warehouse.md#inbox-share) for the steps and access
-checks. Inbox files are critical only until loaded; snapshot coverage of the
-new dataset is not verified.
+[Inbox Share](services/warehouse.md#inbox-share) for the steps, access checks,
+and [copy rules](services/warehouse.md#copy-exports). Inbox files are critical
+only until loaded; snapshot coverage of the new dataset is not verified.
 
 ## Media Access
 

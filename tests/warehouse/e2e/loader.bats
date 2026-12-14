@@ -5,9 +5,10 @@
 # importer, which this loader replaces). Needs a Compose provider with a
 # Docker-compatible engine. Tests run in order and share one database.
 #
-# Optional: WAREHOUSE_TRIPIT_EXPORT=<path to a real TripIt export.json> runs
-# the acceptance count (51 trips, 212 items) locally. It prints counts only;
-# never commit or copy the export into the repository.
+# Optional: WAREHOUSE_TRIPIT_EXPORT=<path to a real TripIt export.json> with
+# WAREHOUSE_TRIPIT_TRIPS and WAREHOUSE_TRIPIT_ITEMS (the expected counts) runs
+# the acceptance check locally. It prints counts only; never commit or copy the
+# export into the repository.
 
 setup_file() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
@@ -69,6 +70,8 @@ teardown_file() {
     # ./data/postgres belongs to the image's postgres identity; remove it
     # from a container so the test directory can be cleaned up.
     compose run --rm --no-deps warehouse-init sh -c 'rm -rf /data/postgres' >/dev/null 2>&1 || true
+    compose run --rm --no-deps -v "${APP}/backups:/backups" warehouse-init \
+        sh -c 'rm -rf /backups/db-backup' >/dev/null 2>&1 || true
     compose down --volumes --remove-orphans >/dev/null 2>&1 || true
 }
 
@@ -90,7 +93,19 @@ sql_as() {
 }
 
 run_loader() {
-    run compose run --rm warehouse-load
+    run compose run --rm "$@" warehouse-load
+}
+
+# Container engine CLI for inspect (Docker in CI, Podman locally).
+engine() {
+    if command -v docker >/dev/null 2>&1; then docker "$@"; else podman "$@"; fi
+}
+
+# Counts the landing state that readers and the import log see.
+landing_state() {
+    sql "SELECT (SELECT count(*) FROM meta.raw_file) || '/' || (SELECT count(*) FROM meta.raw_record)
+        || '/' || (SELECT count(*) FROM meta.import_runs WHERE status = 'loaded')
+        || '/' || (SELECT count(*) FROM tripit.item) || '/' || (SELECT string_agg(name, ',' ORDER BY trip_uuid) FROM tripit.trip)"
 }
 
 # Writes an export into the inbox with a fixed modification time.
@@ -114,7 +129,10 @@ completions() {
 }
 
 @test "the first run lands the synthetic export and plans it like the earlier importer" {
-    put_export export-1.json '2026-01-01 12:00:00' <"${FIXTURE}"
+    # Newer TripIt exports add the account profile to every trip; it must never land.
+    jq '.trips |= map(. + {additionalData: {icalUrl: "https://example.invalid/ical/PROFILE-MARKER",
+        birthDate: "1900-01-01", emails: ["profile-marker@example.invalid"]}})' "${FIXTURE}" |
+        put_export export-1.json '2026-01-01 12:00:00'
     run_loader
     echo "${output}"
     [ "${status}" -eq 0 ]
@@ -138,6 +156,9 @@ completions() {
     [ "$(sql "SELECT count(*) FROM mart.trip_days")" = "13" ]
     [ "$(sql "SELECT count(*) FROM tripit.flight_segment")" = "7" ]
     [ "$(sql "SELECT count(*) FROM tripit.traveler_private")" = "2" ]
+    [ "$(sql "SELECT count(*) FROM meta.raw_record
+        WHERE record ? 'additionalData' OR record::text ILIKE '%profile-marker%'")" = "0" ]
+    absent 'PROFILE-MARKER' "${output}"
 }
 
 @test "rerunning the same file changes nothing" {
@@ -196,6 +217,81 @@ completions() {
     rm -f "${INBOX}/tripit/broken.json"
 }
 
+@test "a file that fails validation never becomes current" {
+    # A lodging without a uuid yields an item without a key.
+    jq '.trips |= map(if (.uuid | startswith("aaaaaaaa")) then .lodging |= del(.uuid) else . end)' \
+        "${FIXTURE}" | put_export invalid.json '2026-03-01 12:00:00'
+    before="$(landing_state)"
+    run_loader
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'assertion failed: tripit.item has items without a key or title' <<<"${output}"
+    [ "$(landing_state)" = "${before}" ]
+    [ "$(sql "SELECT count(*) FROM meta.raw_file WHERE file_name = 'invalid.json'")" = "0" ]
+    rm -f "${INBOX}/tripit/invalid.json"
+}
+
+@test "oversized files are refused by the loader and by the database" {
+    jq '.trips[0].name = "Oversized"' "${FIXTURE}" | put_export big.json '2026-03-01 12:00:00'
+    before="$(landing_state)"
+    run_loader -e MAX_FILE_BYTES=1000
+    [ "${status}" -ne 0 ]
+    grep -q 'inbox file [0-9]* is larger than 1000 bytes' <<<"${output}"
+    [ "$(landing_state)" = "${before}" ]
+    rm -f "${INBOX}/tripit/big.json"
+    # The server-side ceiling holds even if the loader's check is bypassed.
+    run sql "SET ROLE dw_loader; SELECT * FROM meta.load_file('tripit', repeat('0', 64), 'x',
+        now(), '1', repeat('A', 44739300))"
+    [ "${status}" -ne 0 ]
+    grep -q 'file is larger than 33554432 bytes' <<<"${output}"
+}
+
+@test "symlinks, temporary names and files still being copied are not loaded" {
+    printf '{}' >"${STACK}/outside.json"
+    ln -s ../../outside.json "${INBOX}/tripit/link.json"
+    before="$(landing_state)"
+    run_loader
+    [ "${status}" -ne 0 ]
+    grep -q 'is a symbolic link or not a regular file' <<<"${output}"
+    rm -f "${INBOX}/tripit/link.json"
+
+    jq '.trips[0].name = "Partial"' "${FIXTURE}" | put_export export.json.partial '2026-03-01 12:00:00'
+    jq '.trips[0].name = "Fresh"' "${FIXTURE}" >"${INBOX}/tripit/fresh.json"
+    chmod 0644 "${INBOX}/tripit/fresh.json"
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    grep -q 'deferred to the next run' <<<"${output}"
+    [ "$(landing_state)" = "${before}" ]
+    rm -f "${INBOX}/tripit/export.json.partial" "${INBOX}/tripit/fresh.json"
+}
+
+@test "an unreadable file fails without its name reaching any log" {
+    jq '.trips[0].name = "Unreadable"' "${FIXTURE}" | put_export SENSITIVE-NAME-MARKER.json '2026-03-01 12:00:00'
+    chmod 0000 "${INBOX}/tripit/SENSITIVE-NAME-MARKER.json"
+    run_loader
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'inbox file [0-9]* is unreadable' <<<"${output}"
+    absent 'SENSITIVE-NAME-MARKER' "${output}"
+    absent 'SENSITIVE-NAME-MARKER' "$(compose logs warehouse-db 2>&1)"
+    rm -f "${INBOX}/tripit/SENSITIVE-NAME-MARKER.json"
+}
+
+@test "two loaders started together run one after the other" {
+    # An old modification time keeps this file from changing the current snapshot.
+    jq '.trips[0].name = "Concurrent"' "${FIXTURE}" | put_export concurrent.json '2025-01-01 12:00:00'
+    compose run --rm warehouse-load >"${BATS_TEST_TMPDIR}/a.log" 2>&1 &
+    first=$!
+    compose run --rm warehouse-load >"${BATS_TEST_TMPDIR}/b.log" 2>&1 &
+    second=$!
+    wait "${first}"
+    wait "${second}"
+    cat "${BATS_TEST_TMPDIR}/a.log" "${BATS_TEST_TMPDIR}/b.log"
+    [ "$(cat "${BATS_TEST_TMPDIR}/a.log" "${BATS_TEST_TMPDIR}/b.log" | grep -c '^dccd\.backup: complete$')" -eq 2 ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/a.log" "${BATS_TEST_TMPDIR}/b.log" | grep -c 'loaded run=')" -eq 1 ]
+    [ "$(sql "SELECT count(*) FROM meta.raw_file WHERE file_name = 'concurrent.json'")" = "1" ]
+}
 @test "readers see typed views only and cannot write" {
     # The route layer, not the loader, owns these logins and their limits.
     sql "ALTER ROLE dw_mcp LOGIN CONNECTION LIMIT 5 PASSWORD 'e2e-mcp';
@@ -250,12 +346,65 @@ completions() {
     [ "$(sql "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'dw_mcp'")" = "f" ]
 }
 
-@test "the real TripIt export plans 51 trips and 212 items (local only)" {
+@test "an unlistable inbox folder fails instead of looking empty" {
+    chmod 0311 "${INBOX}/tripit"
+    run_loader
+    chmod 0755 "${INBOX}/tripit"
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'tripit: the inbox folder is not readable' <<<"${output}"
+}
+
+@test "a reservation moved from a deleted trip to another trip stays valid" {
+    # Trip A disappears and its hotel now belongs to trip B, with the same uuid.
+    jq '(.trips[0].lodging) as $stay | .trips = [.trips[1] | .lodging += [$stay]]' \
+        "${FIXTURE}" | put_export moved.json '2026-11-01 12:00:00'
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    [ "$(sql "SELECT string_agg(left(trip_uuid, 8) || ':' || is_deleted, ' ' ORDER BY is_deleted)
+        FROM tripit.item WHERE item_key = '10000000-0000-4000-8000-000000000001'")" = "bbbbbbbb:false aaaaaaaa:true" ]
+}
+@test "the backup runs only after a successful load and waits for a running loader" {
+    run compose up -d --wait --wait-timeout 300
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    load_done="$(engine inspect --format '{{.State.FinishedAt}}' warehouse-load)"
+    backup_start="$(engine inspect --format '{{.State.StartedAt}}' warehouse-db-backup)"
+    [ "$(engine inspect --format '{{.State.ExitCode}}' warehouse-load)" = "0" ]
+    [[ "${backup_start:0:26}" > "${load_done:0:26}" ]]
+    for _ in $(seq 1 120); do
+        [ "$(engine inspect --format '{{.State.Status}}' warehouse-db-backup)" = "exited" ] && break
+        sleep 1
+    done
+    [ "$(engine inspect --format '{{.State.ExitCode}}' warehouse-db-backup)" = "0" ]
+
+    # A backup started on its own waits while a loader holds the lock.
+    compose exec -T warehouse-db psql -X -U postgres -d warehouse -tAc \
+        "SELECT pg_advisory_lock(727500101), pg_sleep(12)" >/dev/null &
+    holder=$!
+    sleep 3
+    started=$(date +%s)
+    run compose run --rm --no-deps warehouse-db-backup
+    elapsed=$(($(date +%s) - started))
+    wait "${holder}"
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    grep -q 'waiting for warehouse-load to finish' <<<"${output}"
+    [ "${elapsed}" -ge 7 ]
+}
+@test "a real TripIt export plans the expected trips and items (local only)" {
     [ -n "${WAREHOUSE_TRIPIT_EXPORT:-}" ] || skip "set WAREHOUSE_TRIPIT_EXPORT to run the acceptance count"
-    put_export real-export.json '2030-01-01 12:00:00' <"${WAREHOUSE_TRIPIT_EXPORT}"
+    # The counts follow the export, so the caller supplies them.
+    if [ -z "${WAREHOUSE_TRIPIT_TRIPS:-}" ] || [ -z "${WAREHOUSE_TRIPIT_ITEMS:-}" ]; then
+        echo "set WAREHOUSE_TRIPIT_TRIPS and WAREHOUSE_TRIPIT_ITEMS to the expected counts"
+        return 1
+    fi
+    put_export real-export.json '2026-12-01 12:00:00' <"${WAREHOUSE_TRIPIT_EXPORT}"
     run_loader
     rm -f "${INBOX}/tripit/real-export.json"
     grep -E '^warehouse-load: tripit: (trips|file)' <<<"${output}" | sed 's/run=[0-9]*//'
     [ "${status}" -eq 0 ]
-    grep -q 'tripit: trips=51 skipped=[0-9]* deleted=[0-9]* items=212' <<<"${output}"
+    grep -q "tripit: trips=${WAREHOUSE_TRIPIT_TRIPS} skipped=[0-9]* deleted=[0-9]* items=${WAREHOUSE_TRIPIT_ITEMS}$" <<<"${output}"
+    [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE record ? 'additionalData'")" = "0" ]
 }

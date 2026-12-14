@@ -1357,13 +1357,13 @@ pending their first deployment through the
 It has no web UI, Traefik router, published port, DNS record, or Homepage tile.
 All database traffic stays on the internal `warehouse-backend` network.
 
-| Component               | Access and isolation                                                                                                |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `warehouse-db`          | `warehouse-backend` only; runs as `70:70`, read-only root, dropped capabilities; SCRAM-SHA-256 for TCP logins       |
-| `warehouse-db-backup`   | `warehouse-backend`; dumps as role `warehouse`; approved one-shot writable-root s6 exception with five capabilities |
-| `warehouse-db-exporter` | `warehouse-backend`; connects as `pg_monitor` role `dw_exporter` with read-only transactions                        |
-| `warehouse-init`        | No network; validates secrets, then prepares only `./data/postgres` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`          |
-| `warehouse-load`        | `warehouse-backend`; one-shot as `3139:3139`, read-only root; roles `warehouse` and `dw_loader`; inbox read-only    |
+| Component               | Access and isolation                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `warehouse-db`          | `warehouse-backend` only; runs as `70:70`, read-only root, dropped capabilities; SCRAM-SHA-256 for TCP logins                    |
+| `warehouse-db-backup`   | `warehouse-backend`; starts after a successful `warehouse-load`; dumps as `warehouse`; approved s6 exception (five capabilities) |
+| `warehouse-db-exporter` | `warehouse-backend`; connects as `pg_monitor` role `dw_exporter` with read-only transactions                                     |
+| `warehouse-init`        | No network; validates secrets, then prepares only `./data/postgres` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                       |
+| `warehouse-load`        | `warehouse-backend`; one-shot as `3139:3139`, read-only root; roles `warehouse` and `dw_loader`; inbox read-only                 |
 
 ```mermaid
 flowchart LR
@@ -1372,6 +1372,7 @@ flowchart LR
     Backup["warehouse-db-backup"] -->|"pg_dump as warehouse"| DB
     Inbox["SMB inbox (read-only)"] --> Load["warehouse-load"]
     Load -->|"warehouse, dw_loader"| DB
+    Load -.->|"completed successfully"| Backup
 ```
 
 Alloy joins `warehouse-backend` to scrape the exporter. At the network level it
@@ -1380,11 +1381,16 @@ can also reach `warehouse-db:5432`, but it holds no warehouse credentials.
 `dawarich-backend`, and both the warehouse stack and Alloy declare it
 `external: true`. Alloy can therefore join it regardless of deploy order.
 The inbox is a separate SMB-shared dataset, `vm-pool/warehouse-inbox`, so
-the share does not loosen permissions on the apps tree. Read-only workstation
-access through a Traefik TCP route with mTLS is a planned follow-up, not part
-of this model. The reader roles `dw_mcp` and `dw_bi` exist as `NOLOGIN`; the
-layers that enable their logins own their passwords, limits, and settings.
-See the [Warehouse roadmap](services/warehouse.md#roadmap).
+the share does not loosen permissions on the apps tree. `warehouse-load`
+holds advisory lock `727500101` for its whole run, so only one loader runs at
+a time. The backup sidecar waits for that lock when started on its own, and
+the loader waits for any running `pg_dump` before it rebuilds views; see
+[Backup Ordering](services/warehouse.md#backup-ordering). Read-only
+workstation access through a Traefik TCP route with mTLS is a planned
+follow-up, not part of this model. The reader roles `dw_mcp` and `dw_bi`
+exist as `NOLOGIN`; the layers that enable their logins own their passwords,
+limits, and settings. See the
+[Warehouse roadmap](services/warehouse.md#roadmap).
 
 ### Forward Auth Login Providers
 

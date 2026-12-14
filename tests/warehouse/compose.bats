@@ -123,7 +123,8 @@ q() {
             echo "not validated by warehouse-init: ${variable}"
             return 1
         }
-    done < <(grep -oE '\$\{[A-Z_]+' "${COMPOSE}" | cut -c3- | sort -u)
+    # $${...} is a literal for the container shell, not Compose interpolation.
+    done < <(grep -oE '(^|[^$])\$\{[A-Z0-9_]+' "${COMPOSE}" | sed 's/.*\${//' | sort -u)
 }
 
 @test "init only takes ownership of the runtime data path" {
@@ -186,7 +187,9 @@ q() {
 @test "load errors never echo record values" {
     local loader="${REPO_ROOT}/services/warehouse/config/loader"
     # File content reaches the server only as a \copy payload, never as SQL text.
-    grep -qF "\\copy load_doc FROM PROGRAM 'base64 -w 0 -- \"\$LOAD_FILE\"'" "${loader}/sql/load.sql"
+    grep -qF "\\copy load_doc FROM PROGRAM 'base64 -w 0 -- \"\$LOAD_FILE\" 2>/dev/null'" "${loader}/sql/load.sql"
+    # The file name travels in a temporary table, never in statement text.
+    grep -qF "(SELECT m.file_name FROM load_meta AS m)" "${loader}/sql/load.sql"
     if grep -v '^[[:space:]]*--' "${loader}/sql/meta.sql" | grep -q 'SQLERRM'; then
         echo "meta.sql must not re-raise SQLERRM"
         return 1
@@ -214,4 +217,19 @@ q() {
         echo "literal password in roles.sql"
         return 1
     fi
+}
+@test "the TripIt account profile is dropped before landing" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader"
+    grep -qx 'DROP_KEYS=additionalData' "${loader}/sources/tripit/source.conf"
+    grep -qF 'q.rec - $3 AS record' "${loader}/sql/meta.sql"
+    grep -qF "encode(sha256(convert_to((q.rec - \$3)::text, 'UTF8')), 'hex')" "${loader}/sql/meta.sql"
+    grep -qF 'WHERE r.record ?| s.drop_keys;' "${loader}/sql/assert.sql"
+}
+@test "the backup waits for the loader in Compose and when started on its own" {
+    [ "$(q '.services."warehouse-db-backup".depends_on."warehouse-load".condition')" = "service_completed_successfully" ]
+    local key
+    key="$(sed -n 's/^LOCK_KEY=//p' "${REPO_ROOT}/services/warehouse/config/loader/load.sh")"
+    [[ "${key}" =~ ^[0-9]+$ ]]
+    q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND' |
+        grep -qF "SELECT pg_try_advisory_lock(${key}) AND pg_advisory_unlock(${key})"
 }

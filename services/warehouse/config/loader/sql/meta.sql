@@ -96,7 +96,13 @@ DECLARE
     v_deleted integer;
     v_bad bigint;
     v_stage text := 'reading the file';
+    -- load.sh enforces MAX_FILE_BYTES first; this is the server-side ceiling.
+    c_max_file_bytes constant bigint := 33554432;
 BEGIN
+    IF octet_length(coalesce(p_content_base64, '')) > 4 * ((c_max_file_bytes + 2) / 3) THEN
+        RAISE EXCEPTION 'file is larger than % bytes', c_max_file_bytes USING ERRCODE = 'WH007';
+    END IF;
+
     SELECT s.* INTO v_source FROM meta.sources AS s WHERE s.source = p_source;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'unknown source %', p_source USING ERRCODE = 'WH001';
@@ -125,18 +131,20 @@ BEGIN
         v_doc := convert_from(v_bytes, 'UTF8')::jsonb;
 
         v_stage := 'extracting records';
+        -- drop_keys are removed before hashing, so they never land and a
+        -- change confined to them is not a new version.
         EXECUTE format(
             $q$
             CREATE TEMP TABLE load_records ON COMMIT DROP AS
             SELECT
                 q.ord,
                 (%s)::text AS source_key,
-                q.rec AS record,
-                encode(sha256(convert_to(q.rec::text, 'UTF8')), 'hex') AS record_sha256
+                q.rec - $3 AS record,
+                encode(sha256(convert_to((q.rec - $3)::text, 'UTF8')), 'hex') AS record_sha256
             FROM jsonb_path_query($1, $2::jsonpath) WITH ORDINALITY AS q (rec, ord)
             $q$,
             v_source.key_expr
-        ) USING v_doc, v_source.records_path;
+        ) USING v_doc, v_source.records_path, v_source.drop_keys;
 
         v_stage := 'validating records';
         SELECT count(*) INTO v_total FROM pg_temp.load_records;
