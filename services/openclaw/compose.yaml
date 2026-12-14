@@ -146,7 +146,7 @@ services:
       - "traefik.http.routers.openclaw-mobile-rtr.middlewares=chain-no-auth-mobile@file"
       - "traefik.http.routers.openclaw-mobile-rtr.service=openclaw-svc"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.openclaw-monitor.rule=Host(`openclaw.${DOMAINNAME}`)"
+      - "traefik.http.routers.openclaw-monitor.rule=Host(`openclaw.${DOMAINNAME}`) && Path(`/healthz`) && Method(`GET`)"
       - "traefik.http.routers.openclaw-monitor.entrypoints=monitoring"
       - "traefik.http.routers.openclaw-monitor.middlewares=chain-no-auth@file,middlewares-strip-identity-headers@file"
       - "traefik.http.routers.openclaw-monitor.service=openclaw-svc"

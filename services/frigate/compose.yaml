@@ -111,7 +111,7 @@ services:
       - "traefik.http.routers.frigate-rtr.service=frigate"
       - "traefik.http.services.frigate.loadbalancer.server.port=5000"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.frigate-monitor.rule=Host(`frigate.${DOMAINNAME}`)"
+      - "traefik.http.routers.frigate-monitor.rule=Host(`frigate.${DOMAINNAME}`) && Path(`/api/version`) && Method(`GET`)"
       - "traefik.http.routers.frigate-monitor.entrypoints=monitoring"
       - "traefik.http.routers.frigate-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.frigate-monitor.service=frigate"

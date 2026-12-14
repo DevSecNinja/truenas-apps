@@ -66,7 +66,7 @@ services:
       - "traefik.http.routers.sqlite-web-rtr.service=sqlite-web"
       - "traefik.http.services.sqlite-web.loadbalancer.server.port=8080"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.sqlite-web-monitor.rule=Host(`sqlite-web.${DOMAINNAME}`)"
+      - "traefik.http.routers.sqlite-web-monitor.rule=Host(`sqlite-web.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.sqlite-web-monitor.entrypoints=monitoring"
       - "traefik.http.routers.sqlite-web-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.sqlite-web-monitor.service=sqlite-web"

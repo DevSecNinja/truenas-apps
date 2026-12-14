@@ -91,12 +91,12 @@ services:
       - "traefik.http.routers.memos-rtr.service=memos"
       - "traefik.http.services.memos.loadbalancer.server.port=5230"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.memos-monitor.rule=Host(`memos.${DOMAINNAME}`)"
+      - "traefik.http.routers.memos-monitor.rule=Host(`memos.${DOMAINNAME}`) && Path(`/healthz`) && Method(`GET`)"
       - "traefik.http.routers.memos-monitor.entrypoints=monitoring"
       - "traefik.http.routers.memos-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.memos-monitor.service=memos"
       ## Gatus
-      - "gatus.url=http://172.30.100.6:8444"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
       - "gatus.headers.Host=memos.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'

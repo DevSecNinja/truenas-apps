@@ -130,12 +130,12 @@ services:
       ## HTTP Services
       - "traefik.http.services.bitwarden.loadbalancer.server.port=8080"
       ## Monitoring (Gatus — internal entrypoint only, no auth)
-      - "traefik.http.routers.bitwarden-monitor.rule=Host(`vault.${DOMAINNAME}`)"
+      - "traefik.http.routers.bitwarden-monitor.rule=Host(`vault.${DOMAINNAME}`) && Path(`/alive`) && Method(`GET`)"
       - "traefik.http.routers.bitwarden-monitor.entrypoints=monitoring"
       - "traefik.http.routers.bitwarden-monitor.middlewares=chain-no-auth-bitwarden@file"
       - "traefik.http.routers.bitwarden-monitor.service=bitwarden"
       ## Gatus
-      - "gatus.url=http://172.30.100.6:8444"
+      - "gatus.url=http://172.30.100.6:8444/alive"
       - "gatus.headers.Host=vault.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 2000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'

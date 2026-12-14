@@ -187,7 +187,7 @@ render_trek_compose() {
 @test "compose: Gatus checks only the internal readiness router without following redirects" {
 	local label key
 	for label in \
-		'traefik.http.routers.trek-monitor.rule=Host(`trek.${DOMAINNAME}`) && Path(`/api/health/ready`)' \
+		'traefik.http.routers.trek-monitor.rule=Host(`trek.${DOMAINNAME}`) && Path(`/api/health/ready`) && Method(`GET`)' \
 		'traefik.http.routers.trek-monitor.entrypoints=monitoring' \
 		'traefik.http.routers.trek-monitor.middlewares=chain-no-auth@file' \
 		'traefik.http.routers.trek-monitor.service=trek' \

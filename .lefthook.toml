@@ -99,6 +99,11 @@ glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zi
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/homepage"
 glob = ["services/*/compose*.yaml", "services/homepage/config/services.yaml", "tests/homepage/**"]
 
+[pre-commit.commands.monitoring-router-tests]
+# Fast offline guard: monitoring-entrypoint routers serve only their Gatus health path.
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/monitoring"
+glob = ["services/*/compose*.yaml", "services/gatus/config/config.yaml", "services/traefik/config/rules/**", "tests/monitoring/**"]
+
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]

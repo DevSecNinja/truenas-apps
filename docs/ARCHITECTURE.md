@@ -1246,8 +1246,8 @@ may cause two logins. Retain `chain-no-auth-trek` and `OIDC_ONLY=true`. That
 chain uses `middlewares-trek-secure-headers`, which matches the shared secure
 headers but leaves TREK's own CSP in place so its map tile and routing hosts load.
 
-`trek-monitor` restricts `monitoring` requests to the TREK Host and
-exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
+`trek-monitor` restricts `monitoring` requests to the TREK Host, the
+exact `/api/health/ready` path and `GET`, using `chain-no-auth@file`. Gatus targets
 `http://172.30.100.6:8444/api/health/ready` with `Host: trek.${DOMAINNAME}` and
 `client.ignore-redirect=true`. The shared entrypoint's existing
 `monitoring-ipallowlist@file` (`172.30.100.0/29`) and unpublished port remain
@@ -1467,7 +1467,7 @@ Auth-protected services (those using `chain-auth@file`) redirect Gatus health ch
 
 **How it works:**
 
-1. Each auth-protected service declares a secondary Traefik router (`<app>-monitor`) that listens on the `monitoring` entrypoint and uses `chain-no-auth@file` instead of `chain-auth@file`.
+1. Each monitored service declares a secondary Traefik router (`<app>-monitor`) that listens on the `monitoring` entrypoint and uses `chain-no-auth@file` instead of `chain-auth@file`. The router matches only the service Host, the exact path Gatus requests and the `GET` method (see **Router scope** below).
 2. Gatus sends HTTP requests to `http://172.30.100.6:8444` with the appropriate `Host` header. The IP is Traefik's **static address** on `gatus-frontend` (set via `ipv4_address` in `traefik/compose.yaml`) to avoid Docker DNS falling through to the host's external resolver.
 3. Traefik routes the request to the target container over that service's dedicated frontend network.
 4. Gatus endpoints also set `client.ignore-redirect: true` as defense-in-depth — if the monitoring router were misconfigured, Gatus would still detect a redirect rather than silently passing.
@@ -1479,6 +1479,61 @@ Auth-protected services (those using `chain-auth@file`) redirect Gatus health ch
 3. **Entrypoint-level `ipAllowList`.** The `monitoring` entrypoint in `traefik.yml` applies `monitoring-ipallowlist@file` (defined in `middlewares.yml`) which restricts source IPs to the `gatus-frontend` subnet (`172.30.100.0/29`). This runs before any router-level middleware, so it blocks all traffic from other frontend subnets. The `gatus-frontend` network uses a fixed IPAM subnet in `gatus/compose.yaml` to make this deterministic.
 
 All three layers must be defeated for a container on another frontend network to bypass auth via the monitoring entrypoint.
+
+**Router scope (fourth layer):** The `monitoring` entrypoint has no authentication. The source allowlist is its only access control, and `chain-no-auth@file` skips Forward Auth, so a monitor router that matches `Host()` alone serves the whole application to any address in the Gatus subnet. Each monitor router is therefore limited to the single request Gatus makes:
+
+```text
+Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
+```
+
+- Prefer a dedicated health endpoint over `/`. Keep `/` only when the app has no usable unauthenticated one.
+- Use `PathPrefix` only when an exact path is impossible, with a comment that justifies it.
+- Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
+
+| Router                         | Health path         | Note                                                          |
+| ------------------------------ | ------------------- | ------------------------------------------------------------- |
+| `adguard-monitor`              | `/`                 |                                                               |
+| `alloy-monitor`                | `/-/ready`          | svlazext override uses Host `alloy-ext`                       |
+| `bitwarden-monitor`            | `/alive`            | Gatus URL changed from `/`; matches the container healthcheck |
+| `dawarich-monitor`             | `/api/v1/health`    |                                                               |
+| `dozzle-monitor`               | Pending             | PR #1359 scopes it to `GET /healthcheck`                      |
+| `drawio-monitor`               | `/`                 |                                                               |
+| `echo-server-monitor`          | `/`                 |                                                               |
+| `esphome-monitor`              | `/`                 | Login page while ESPHome login is enabled                     |
+| `excalidraw-monitor`           | `/`                 |                                                               |
+| `frigate-monitor`              | `/api/version`      |                                                               |
+| `home-assistant-monitor`       | `/`                 | Frontend shell; Home Assistant enforces its own login         |
+| `homepage-monitor`             | `/api/healthcheck`  | Gatus URL changed from `/`                                    |
+| `immich-monitor`               | `/api/server/ping`  |                                                               |
+| `karakeep-monitor`             | `/api/health`       |                                                               |
+| `memos-monitor`                | `/healthz`          | Gatus URL changed from `/`                                    |
+| `metube-monitor`               | `/`                 | Static SPA shell                                              |
+| `openclaw-monitor`             | `/healthz`          |                                                               |
+| `outline-monitor`              | `/_health`          |                                                               |
+| `plex-monitor`                 | `/identity`         |                                                               |
+| `sqlite-web-monitor`           | `/`                 | Database overview page                                        |
+| `traefik-forward-auth-monitor` | `/healthz`          |                                                               |
+| `traefik-monitor`              | Pending             | PR #1362 moves it to `ping@internal` with `GET /ping`         |
+| `trek-monitor`                 | `/api/health/ready` |                                                               |
+| `tubesync-monitor`             | `/`                 | `/healthcheck` returns 403 to non-localhost clients           |
+| `unifi-guest-monitor`          | `/guest/s/default/` | Static endpoint in `services/gatus/config/config.yaml`        |
+| `unifi-monitor`                | `/status`           | Gatus URL changed from `/`, which redirected to `/manage`     |
+
+Some health paths still return data, reachable only from the Gatus subnet:
+
+- SQLite Web `/` is the database overview: table names and database metadata, no rows. Table pages, `/query/` and `POST` return 404 on `:8444`.
+- Plex `/identity` returns the machine identifier and version.
+- Frigate `/api/version` returns the version. UniFi `/status` returns the version and the server UUID.
+
+`tests/monitoring/routers.bats` enforces the scope offline. It runs in the `monitoring-router-tests` lefthook pre-commit command and in the Tests workflow, and fails when:
+
+- a router on `monitoring` does not match exactly `Host && Path/PathPrefix && Method(GET|HEAD)`. It reads Docker labels in `services/*/compose*.yaml` (override files merged over their `compose.yaml`) and file-provider routers in `services/traefik/config/rules/`.
+- any router has no entrypoints (`entrypoints` label or `entryPoints` key).
+- a Gatus check through `http://172.30.100.6:8444` (`gatus.url` labels or static endpoints in `services/gatus/config/config.yaml`) has no scoped monitoring router for the same Host and path.
+
+The `PENDING_ROUTERS` list in the test skips `traefik-monitor`, `traefik-rtr` (`services/traefik/compose.svlazext.yaml`) and `dozzle-monitor` only while they are unscoped. Remove the entries after PR #1362 and PR #1359 merge. `scripts/check-outer-gates.mjs` exempts `monitoring` as a single-consumer entrypoint; this guard covers that entrypoint instead.
+
+Verified on 2026-12-14 with rootless Podman: upstream Traefik v3.7.19 with the `https` and `monitoring` entrypoints and the repo's file-provider rules (allowlist moved to a test subnet), router labels from the repo compose files, and the pinned images for SQLite Web 0.8.2 (synthetic Home Assistant database), Memos 0.31.0, Homepage v2.8.0, TubeSync v0.19.3 and MeTube 2026.11.24, plus upstream Grafana Alloy v1.18.1 in place of the DHI image. From the Gatus subnet each health path returned 200. Other paths, methods and hosts returned 404, for example SQLite Web `/states/content/`, `/query/` and `POST /`, Alloy `/api/v0/web/components`, `POST /-/reload` and `HEAD /-/ready`, Memos `/api/v1/memos` and Homepage `/` (which also confirms the `entrypoints=https` pin on `homepage-rtr`). From another subnet both checks returned 403. All 24 checks passed. Queried directly, bypassing Traefik, SQLite Web served table rows at `/states/content/`, which is the exposure the scoping blocks.
 
 **Why not a shared secret header instead of an IP allowlist?** Any container with a socket proxy (Dozzle, Homepage) could read the secret from `docker inspect` labels, so the secret is only as strong as the weakest socket-proxy consumer. The IP allowlist is infrastructure-derived, not stored anywhere a container can read it, and cannot be brute-forced.
 
@@ -1499,7 +1554,7 @@ Other container attempting to use monitoring entrypoint:
     → ipAllowList ✗ (403 Forbidden)
 ```
 
-**Services with monitoring routers:** All services monitored by Gatus have a `-monitor` router on the monitoring entrypoint. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`).
+**Services with monitoring routers:** All services monitored by Gatus have a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`). A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
 
 **Configuration locations (keep in sync when changing the subnet):**
 
