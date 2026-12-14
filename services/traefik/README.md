@@ -21,8 +21,8 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 - **Image**: [traefik](https://github.com/traefik/traefik) (official)
 - **User/Group**: `3100:3100` (`svc-app-traefik`)
-- **Networks**: Joins every service's frontend network individually for per-service isolation (see [Architecture](../ARCHITECTURE.md#networking-per-service-isolation))
-- **Ports**: `80` (HTTP → HTTPS redirect), `443` (HTTPS), `8444` (internal monitoring entrypoint — not published), `8082` (internal metrics entrypoint — not published)
+- **Networks**: Joins every service's frontend network individually for per-service isolation (see [Architecture](../ARCHITECTURE.md#networking-per-service-isolation)); on `warehouse-frontend` it has the fixed address `172.30.100.70`, the only source the warehouse `pg_hba.conf` admits for `dw_mcp`
+- **Ports**: `80` (HTTP → HTTPS redirect), `443` (HTTPS), `5432` (Postgres TCP for the warehouse mTLS route, published on svlnas only as `${HOST_POSTGRES_PORT:-5432}`), `8444` (internal monitoring entrypoint — not published), `8082` (internal metrics entrypoint — not published)
 - **Reverse proxy**: Self-proxied dashboard with `chain-auth@file` middleware
 
 ### Key Features
@@ -32,6 +32,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 - **Per-service networks**: Each service gets its own frontend network — containers can only talk to Traefik, not to each other
 - **Monitoring entrypoint**: Port 8444 with IP allowlist restricted to the `gatus-frontend` subnet for auth-free health checks
 - **Metrics entrypoint**: Port 8082 with IP allowlist restricted to the `alloy-frontend` subnet — Prometheus scrape target for Alloy (per-router / per-service / per-entrypoint labels enabled)
+- **Postgres entrypoint**: Port 5432 carries the TCP router `warehouse-pg-rtr`, which requires a client certificate through the TLS option `mtls-warehouse` in `config/rules/warehouse.yml`. The entrypoint applies the HTTP middleware `postgres-entrypoint-deny-http@file`, because HTTP routers without explicit entrypoints join every entrypoint and would otherwise be served in plaintext on 5432. See the [Warehouse README](warehouse.md#workstation-access)
 
 ### Services
 
@@ -43,18 +44,20 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 ### Config Structure
 
-| Path                           | Purpose                                                                                  |
-| ------------------------------ | ---------------------------------------------------------------------------------------- |
-| `config/traefik.yml`           | Static configuration — entrypoints, providers, certificate resolvers                     |
-| `config/rules/middlewares.yml` | Middleware chains (`chain-auth`, `chain-no-auth`, rate limiting, headers, IP allowlists) |
-| `data/acme/acme.json`          | Let's Encrypt certificate store (runtime, `600` permissions)                             |
+| Path                           | Purpose                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `config/traefik.yml`           | Static configuration — entrypoints, providers, certificate resolvers                                          |
+| `config/rules/middlewares.yml` | Middleware chains (`chain-auth`, `chain-no-auth`, rate limiting, headers, IP allowlists)                      |
+| `config/rules/warehouse.yml`   | Warehouse route: TLS option `mtls-warehouse`, TCP `warehouse-pg-ipallowlist`, `postgres-entrypoint-deny-http` |
+| `config/certs/`                | Public client CA certificates for mTLS options, mounted read-only at `/certs`; never private keys             |
+| `data/acme/acme.json`          | Let's Encrypt certificate store (runtime, `600` permissions)                                                  |
 
 ### Multi-Server Deployment
 
 Traefik runs on multiple servers with compose overrides:
 
-- **svlnas** (TrueNAS) — primary instance, joins all service frontend networks
-- **svlazext** — Azure VM, joins AdGuard and public app backend frontend networks
+- **svlnas** (TrueNAS) — primary instance, joins all service frontend networks; publishes 80, 443, and 5432
+- **svlazext** — Azure VM, joins AdGuard and public app backend frontend networks; `ports: !override` publishes only 80 and 443, so 5432 is never exposed there
 
 ## Secrets
 
@@ -75,3 +78,5 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 ## Upgrade Notes
 
 No special upgrade procedures. Traefik handles configuration changes gracefully on restart. Check the [Traefik migration guides](https://doc.traefik.io/traefik/migrate/v2-to-v3/) when upgrading across major versions (e.g. v2 → v3). Image updates are managed by Renovate.
+
+The warehouse route depends on two Traefik behaviours: the TCP servers transport cannot re-encrypt to PostgreSQL because it sends no ALPN, and `clientAuth` has no CRL support. Re-check both when upgrading; see [TLS Ends at Traefik](warehouse.md#tls-ends-at-traefik).

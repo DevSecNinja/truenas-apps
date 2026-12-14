@@ -1,9 +1,9 @@
 ---
 # Personal data warehouse: one PostgreSQL database with a schema per source
-# (TripIt, Untappd, later more). This layer holds the database, its backup and
-# its metrics only. Loaders, read-only roles and the workstation route are
-# added in follow-up changes; until then nothing outside warehouse-backend can
-# reach the database.
+# (TripIt, Untappd, later more). This stack holds the database, its backup,
+# its metrics, the read-only roles and the workstation route: Traefik's
+# mTLS-gated Postgres STARTTLS router (warehouse-pg-rtr) on the internal
+# warehouse-frontend network. Loaders are added in follow-up changes.
 
 services:
   warehouse-init:
@@ -11,9 +11,11 @@ services:
     container_name: warehouse-init
     # Validate exactly the interpolated values Compose passes to the stack.
     environment:
+      DOMAINNAME: ${DOMAINNAME:-}
       POSTGRES_ADMIN_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-}
       WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
       DW_EXPORTER_PASSWORD: ${DW_EXPORTER_PASSWORD:-}
+      DW_MCP_PASSWORD: ${DW_MCP_PASSWORD:-}
       DB_ENC_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
     env_file:
       - path: ../shared/env/tz.env
@@ -34,8 +36,8 @@ services:
       - sh
       - -ec
       - |-
-        for name in POSTGRES_ADMIN_PASSWORD WAREHOUSE_DB_PASSWORD DW_EXPORTER_PASSWORD \
-          DB_ENC_PASSPHRASE; do
+        for name in DOMAINNAME POSTGRES_ADMIN_PASSWORD WAREHOUSE_DB_PASSWORD DW_EXPORTER_PASSWORD \
+          DW_MCP_PASSWORD DB_ENC_PASSPHRASE; do
           value="$(printenv "$${name}" || true)"
           case "$${value}" in
             ""|GENERATE|CHANGE_ME)
@@ -79,9 +81,17 @@ services:
       POSTGRES_INITDB_ARGS: --data-checksums --auth-host=scram-sha-256
       WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
       DW_EXPORTER_PASSWORD: ${DW_EXPORTER_PASSWORD:-}
+    # pg_hba.conf limits the workstation route to dw_mcp from Traefik's fixed
+    # address. TLS and the client certificate are enforced by Traefik, which
+    # cannot re-encrypt to Postgres (no ALPN on its TCP transport).
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
     restart: on-failure:3
     networks:
       - warehouse-backend
+      - warehouse-frontend
     mem_limit: ${DB_MEM_LIMIT:-512m}
     pids_limit: 100
     shm_size: 128mb
@@ -96,6 +106,25 @@ services:
     volumes:
       - ./data/postgres:/var/lib/postgresql
       - ./config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro
+      - ./config/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    labels:
+      # PostgreSQL reads pg_hba.conf only at start or reload; recreate the
+      # container when the policy changes.
+      - "config.watch=config/pg_hba.conf"
+      - "config.sha256=${CONFIG_HASH:-}"
+      - "traefik.enable=true"
+      - "traefik.docker.network=warehouse-frontend"
+      # Workstation route (outer gate: client certificate). Traefik answers
+      # the Postgres STARTTLS request, requires a certificate from the owner's
+      # warehouse client CA (mtls-warehouse) and admits the LAN and WireGuard
+      # only. Not exposed through cloudflared.
+      - "traefik.tcp.routers.warehouse-pg-rtr.rule=HostSNI(`warehouse.${DOMAINNAME}`)"
+      - "traefik.tcp.routers.warehouse-pg-rtr.entrypoints=postgres"
+      - "traefik.tcp.routers.warehouse-pg-rtr.tls=true"
+      - "traefik.tcp.routers.warehouse-pg-rtr.tls.options=mtls-warehouse@file"
+      - "traefik.tcp.routers.warehouse-pg-rtr.middlewares=warehouse-pg-ipallowlist@file"
+      - "traefik.tcp.routers.warehouse-pg-rtr.service=warehouse-pg"
+      - "traefik.tcp.services.warehouse-pg.loadbalancer.server.port=5432"
     healthcheck:
       # Probe through the owner role so a missing bootstrap fails the deploy.
       test:
@@ -105,6 +134,52 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+
+  # Idempotent role sync on every deploy, as the `warehouse` owner: creates the
+  # read-only dw_mcp role if missing and re-applies its password and limits
+  # (initdb hooks only run on an empty data directory). One-shot; the
+  # exporter waits for it so `up --wait` treats its exit as completion.
+  warehouse-db-roles:
+    image: docker.io/library/postgres:18.7-alpine3.25@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    container_name: warehouse-db-roles
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+    user: "70:70"
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      PGHOST: warehouse-db
+      PGDATABASE: warehouse
+      PGUSER: warehouse
+      PGPASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
+      DW_MCP_PASSWORD: ${DW_MCP_PASSWORD:-}
+    command:
+      - psql
+      - --no-psqlrc
+      - --quiet
+      - --file=/sql/20-dw-mcp.sql
+    restart: "no"
+    networks:
+      - warehouse-backend
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - ./config/roles:/sql:ro
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-r"
+        - "/sql/20-dw-mcp.sql"
+      interval: 10s
+      timeout: 5s
+      retries: 3
 
   # Approved one-shot s6 exception (same as Paperless-ngx): /init rewrites
   # system configuration. Runs once per deployment and exits.
@@ -189,6 +264,8 @@ services:
     depends_on:
       warehouse-db:
         condition: service_healthy
+      warehouse-db-roles:
+        condition: service_completed_successfully
     env_file:
       - path: ../shared/env/tz.env
     environment:
@@ -214,3 +291,6 @@ networks:
   warehouse-backend:
     name: warehouse-backend
     external: true # Created by _bootstrap before Alloy and the warehouse deploy
+  warehouse-frontend:
+    name: warehouse-frontend
+    external: true # Created by _bootstrap (fixed subnet) before Traefik deploys

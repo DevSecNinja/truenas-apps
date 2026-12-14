@@ -50,14 +50,99 @@ q() {
     done < <(q '.services[].image')
 }
 
-@test "the database is reachable only on the internal backend network" {
-    [ "$(q '.networks | keys | join(",")')" = "warehouse-backend" ]
+@test "the database is reachable only through the internal networks" {
+    local bootstrap="${REPO_ROOT}/services/_bootstrap/compose.yaml"
+    [ "$(q '.networks | keys | join(",")')" = "warehouse-backend,warehouse-frontend" ]
     [ "$(q '.networks."warehouse-backend".external')" = "true" ]
-    # _bootstrap owns the network so Alloy can deploy before the warehouse exists.
-    [ "$(yq -r '.networks."warehouse-backend".internal' "${REPO_ROOT}/services/_bootstrap/compose.yaml")" = "true" ]
+    [ "$(q '.networks."warehouse-frontend".external')" = "true" ]
+    # _bootstrap owns both so Alloy and Traefik can deploy before the warehouse.
+    [ "$(yq -r '.networks."warehouse-backend".internal' "${bootstrap}")" = "true" ]
+    [ "$(yq -r '.networks."warehouse-frontend".internal' "${bootstrap}")" = "true" ]
+    [ "$(yq -r '.networks."warehouse-frontend".ipam.config[0].subnet' "${bootstrap}")" = "172.30.100.64/29" ]
     [ "$(q '[.services[] | select(.ports != null)] | length')" = "0" ]
-    [ "$(q '[.services[].labels[]? | select(test("^traefik\\."))] | length')" = "0" ]
+    # Only the database joins the frontend, and only it carries Traefik labels.
+    [ "$(q '[.services | to_entries[] | select(.value.networks[]? == "warehouse-frontend") | .key] | join(",")')" = "warehouse-db" ]
+    [ "$(q '[.services | to_entries[] | select(.value.labels[]? | test("^traefik\\.")) | .key] | unique | join(",")')" = "warehouse-db" ]
     [ "$(q '.services."warehouse-init".network_mode')" = "none" ]
+}
+
+@test "the workstation route is an mTLS TCP router on the postgres entrypoint" {
+    local labels rules="${REPO_ROOT}/services/traefik/config/rules/warehouse.yml"
+    local traefik="${REPO_ROOT}/services/traefik"
+    labels="$(q '.services."warehouse-db".labels[]')"
+    grep -qx 'traefik.tcp.routers.warehouse-pg-rtr.rule=HostSNI(`warehouse.${DOMAINNAME}`)' <<<"${labels}"
+    grep -qx 'traefik.tcp.routers.warehouse-pg-rtr.entrypoints=postgres' <<<"${labels}"
+    grep -qx 'traefik.tcp.routers.warehouse-pg-rtr.tls=true' <<<"${labels}"
+    grep -qx 'traefik.tcp.routers.warehouse-pg-rtr.tls.options=mtls-warehouse@file' <<<"${labels}"
+    grep -qx 'traefik.tcp.routers.warehouse-pg-rtr.middlewares=warehouse-pg-ipallowlist@file' <<<"${labels}"
+    grep -qx 'traefik.docker.network=warehouse-frontend' <<<"${labels}"
+    if grep -q 'passthrough' <<<"${labels}"; then
+        echo "passthrough would bypass the client-certificate gate"
+        return 1
+    fi
+    [ "$(yq -r '.tls.options."mtls-warehouse".clientAuth.clientAuthType' "${rules}")" = "RequireAndVerifyClientCert" ]
+    [ "$(yq -r '.tls.options."mtls-warehouse".clientAuth.caFiles | join(",")' "${rules}")" = "/certs/warehouse-client-ca.crt" ]
+    [ "$(yq -r '.tls.options."mtls-warehouse".alpnProtocols | join(",")' "${rules}")" = "postgresql" ]
+    [ "$(yq -r '.tcp.middlewares."warehouse-pg-ipallowlist".ipAllowList.sourceRange | join(",")' "${rules}")" = "192.168.2.0/24" ]
+    # HTTP routers without entrypoints also join :5432; the entrypoint denies them.
+    [ "$(yq -r '.entryPoints.postgres.address' "${traefik}/config/traefik.yml")" = ":5432" ]
+    [ "$(yq -r '.entryPoints.postgres.http.middlewares | join(",")' "${traefik}/config/traefik.yml")" = "postgres-entrypoint-deny-http@file" ]
+    [ "$(yq -r '.http.middlewares."postgres-entrypoint-deny-http".ipAllowList.sourceRange | join(",")' "${rules}")" = "192.0.2.1/32" ]
+    yq -r '.services.traefik.volumes[]' "${traefik}/compose.yaml" | grep -qx './config/certs:/certs:ro'
+    [ "$(yq -r '.services.traefik.networks."warehouse-frontend".ipv4_address' "${traefik}/compose.yaml")" = "172.30.100.70" ]
+    yq -r '.services.traefik.ports[]' "${traefik}/compose.yaml" | grep -qx '${HOST_POSTGRES_PORT:-5432}:5432'
+    if yq -r '.services.traefik.ports[]' "${traefik}/compose.svlazext.yaml" | grep -q 5432; then
+        echo "svlazext must not publish the warehouse route"
+        return 1
+    fi
+}
+
+@test "only public certificates are committed for Traefik mTLS" {
+    local file
+    for file in "${REPO_ROOT}"/services/traefik/config/certs/*; do
+        [ -e "${file}" ] || continue
+        if grep -q 'PRIVATE KEY' "${file}"; then
+            echo "private key committed: ${file}"
+            return 1
+        fi
+    done
+}
+
+@test "pg_hba admits dw_mcp only from Traefik and rejects the rest of the frontend" {
+    local hba="${REPO_ROOT}/services/warehouse/config/pg_hba.conf" rules
+    rules="$(grep -Ev '^[[:space:]]*(#|$)' "${hba}" | tr -s ' ')"
+    q '.services."warehouse-db".volumes[]' | grep -qx './config/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro'
+    [ "$(q '.services."warehouse-db".command | join(" ")')" = "postgres -c hba_file=/etc/postgresql/pg_hba.conf" ]
+    # A policy change must recreate the database (DCCD hashes the watched path).
+    [ "$(grep -c 'config\.watch=' "${COMPOSE}")" = "1" ]
+    q '.services."warehouse-db".labels[]' | grep -qx 'config.watch=config/pg_hba.conf'
+    q '.services."warehouse-db".labels[]' | grep -qxF 'config.sha256=${CONFIG_HASH:-}'
+    # First match wins: the order below is the policy.
+    [ "$(grep -E 'dw_mcp|172\.30\.100\.' <<<"${rules}")" = "$(printf '%s\n' \
+        'host warehouse dw_mcp 172.30.100.70/32 scram-sha-256' \
+        'host all all 172.30.100.64/29 reject' \
+        'host all dw_mcp all reject')" ]
+    [ "$(tail -n 1 <<<"${rules}")" = "host all all all scram-sha-256" ]
+    if grep -Eq '(^| )trust$' <<<"$(grep '^host' <<<"${rules}")"; then
+        echo "no network rule may trust"
+        return 1
+    fi
+}
+
+@test "the role sync keeps dw_mcp read-only and runs before the deploy completes" {
+    local sql="${REPO_ROOT}/services/warehouse/config/roles/20-dw-mcp.sql"
+    grep -qxF '\set ON_ERROR_STOP on' "${sql}"
+    grep -q "CREATE ROLE dw_mcp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" "${sql}"
+    grep -qx 'ALTER ROLE dw_mcp SET default_transaction_read_only = on;' "${sql}"
+    grep -qx "ALTER ROLE dw_mcp SET statement_timeout = '30s';" "${sql}"
+    if grep -Eiq "PASSWORD +'|GRANT +(INSERT|UPDATE|DELETE|TRUNCATE|CREATE|ALL)" "${sql}"; then
+        echo "literal password or write grant in role sync"
+        return 1
+    fi
+    [ "$(q '.services."warehouse-db-roles".environment.PGUSER')" = "warehouse" ]
+    [ "$(q '.services."warehouse-db-roles".volumes | join(",")')" = "./config/roles:/sql:ro" ]
+    [ "$(q '.services."warehouse-db-roles".networks | join(",")')" = "warehouse-backend" ]
+    [ "$(q '.services."warehouse-db-exporter".depends_on."warehouse-db-roles".condition')" = "service_completed_successfully" ]
 }
 
 @test "the database runs as the image identity with the role hook mounted read-only" {
@@ -117,7 +202,7 @@ q() {
     init="$(q '.services."warehouse-init".command[2]')"
     while IFS= read -r variable; do
         case "${variable}" in
-            *_MEM_LIMIT) continue ;;
+            *_MEM_LIMIT | CONFIG_HASH) continue ;;
         esac
         grep -qw -- "${variable}" <<<"${init}" || {
             echo "not validated by warehouse-init: ${variable}"

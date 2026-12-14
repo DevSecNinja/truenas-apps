@@ -2232,6 +2232,7 @@ is no other app file state to coordinate.
     A single-database `pg_dump` carries no cluster-wide roles and no
     database-level grants such as `GRANT CONNECT ON DATABASE`. The first-init
     hook recreates `warehouse`, `dw_exporter`, and the exporter's `CONNECT`
+    grant, and `warehouse-db-roles` recreates `dw_mcp` with its `CONNECT`
     grant. Any reader or loader role added later must be recreated from its
     re-runnable migration, with its `CONNECT` grant, before the dump is
     restored (step 5).
@@ -2311,11 +2312,17 @@ arguments or history.
     sudo docker inspect --format '{{.State.Health.Status}}' warehouse-db
     ```
 
-5. Recreate every role added after the foundation layer, such as loader or
-    reader roles, by running its re-runnable migration against the fresh
-    database as `warehouse`, then re-apply its `GRANT CONNECT ON DATABASE
-    warehouse`. The foundation layer adds no such roles; this step applies once
-    those migrations exist.
+5. Recreate the roles added after the first-init hook before the dump's grants
+    refer to them. Run the `dw_mcp` role sync and confirm it exited `0`:
+
+    ```bash
+    sudo docker compose --project-name ix-warehouse -f compose.yaml up --no-deps warehouse-db-roles
+    sudo docker inspect --format '{{.State.ExitCode}}' warehouse-db-roles
+    ```
+
+    Recreate any later loader or reader role the same way, by running its
+    re-runnable migration against the fresh database as `warehouse` and
+    re-applying its `GRANT CONNECT ON DATABASE warehouse`.
 6. Restore the dump as `warehouse`:
 
     ```bash
