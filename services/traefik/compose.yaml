@@ -95,6 +95,9 @@ services:
         ipv4_address: 172.30.100.30
       sqlite-web-frontend:
       bitwarden-frontend:
+      # Fixed source address: warehouse pg_hba.conf admits dw_mcp only from here.
+      warehouse-frontend:
+        ipv4_address: 172.30.100.70
     security_opt:
       - no-new-privileges=true
     cap_drop:
@@ -104,6 +107,8 @@ services:
     ports:
       - ${HOST_HTTP_PORT:-80}:80
       - ${HOST_HTTPS_PORT:-443}:443
+      # Warehouse Postgres (mTLS TCP route). svlazext overrides ports without it.
+      - ${HOST_POSTGRES_PORT:-5432}:5432
     read_only: true
     tmpfs:
       - /tmp
@@ -112,6 +117,7 @@ services:
       - ./data/acme:/acme
       - ./config/rules:/rules:ro
       - ./config/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./config/certs:/certs:ro # Public client CA certificates for mTLS options
     healthcheck:
       test:
         - "CMD"
@@ -298,4 +304,9 @@ networks:
     external: true
   bitwarden-frontend:
     name: bitwarden-frontend
+    external: true
+  # Created by _bootstrap (fixed subnet 172.30.100.64/29) so Traefik, which
+  # deploys before the warehouse, can always attach.
+  warehouse-frontend:
+    name: warehouse-frontend
     external: true

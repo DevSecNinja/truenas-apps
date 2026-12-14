@@ -410,9 +410,9 @@ host provisioning is pending.
 The backup supervisor starts as root. Its idempotent
 `CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `warehousebackup`
 with this UID and primary GID, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
-PostgreSQL uses image identity `70:70`, which `warehouse-init` assigns to
-`./data/postgres`; the exporter runs as `65534:65534`. Neither needs a TrueNAS
-account.
+PostgreSQL and `warehouse-db-roles` use image identity `70:70`, which
+`warehouse-init` assigns to `./data/postgres`; the exporter runs as
+`65534:65534`. None of them needs a TrueNAS account.
 
 #### Pocket ID Candidate Identity Reservation
 
@@ -1330,6 +1330,8 @@ shared-purpose group or SMB access is needed.
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `./backups/db-backup`                    | GPG-encrypted, ZSTD-compressed `pg_dump` output with SHA1 sidecars; deployment-triggered, 48-hour retention           |
 | `./config/initdb/10-warehouse-roles.sql` | Git-tracked role bootstrap mounted read-only; never chowned                                                           |
+| `./config/pg_hba.conf`                   | Git-tracked client authentication policy mounted read-only; never chowned                                             |
+| `./config/roles`                         | Git-tracked, re-runnable role sync for `warehouse-db-roles`, mounted read-only; never chowned                         |
 | `./data/postgres`                        | PostgreSQL data directory and source of truth for history; owned by `70:70`, mode `0700`, created by `warehouse-init` |
 
 `warehouse-init` creates only `./data/postgres` and sets `./data` and
@@ -1337,6 +1339,22 @@ shared-purpose group or SMB access is needed.
 backup image manages its output ownership separately. Storage-layer backup
 coverage of the child dataset still needs verification after deployment. See
 [Restore Warehouse](BACKUP.md#restore-warehouse).
+
+#### Warehouse Frontend Subnet Reservation
+
+| Reservation                | Value                |
+| -------------------------- | -------------------- |
+| Internal IPv4-only network | `warehouse-frontend` |
+| Subnet                     | `172.30.100.64/29`   |
+| Dynamic allocation range   | `172.30.100.64/30`   |
+| Traefik static address     | `172.30.100.70`      |
+
+`_bootstrap` owns the network. `172.30.100.32/27` is reserved by other pending
+changes, so the warehouse uses `.64/29`. Traefik's address is outside the
+dynamic range, and `services/warehouse/config/pg_hba.conf` admits `dw_mcp`
+only from it. If relocating the subnet, update IPAM, Traefik's
+`ipv4_address`, and `pg_hba.conf` together. See
+[TCP routes with client certificates](ARCHITECTURE.md#tcp-routes-with-client-certificates).
 
 ## Media Access
 

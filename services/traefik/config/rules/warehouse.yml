@@ -1,0 +1,40 @@
+---
+# Workstation route to the warehouse Postgres (services/warehouse). The TCP
+# router warehouse-pg-rtr is declared by labels on warehouse-db.
+tls:
+  options:
+    # Outer gate: Traefik terminates Postgres STARTTLS and accepts only client
+    # certificates signed by the owner's offline warehouse client CA. Only the
+    # CA's public certificate is in the repository; its key stays in 1Password.
+    mtls-warehouse:
+      minVersion: VersionTLS13
+      curvePreferences:
+        - CurveP521
+        - CurveP384
+      sniStrict: true
+      # libpq 17+ offers ALPN "postgresql"; Go rejects a handshake whose
+      # offered protocols share none with the server's list.
+      alpnProtocols:
+        - postgresql
+      clientAuth:
+        caFiles:
+          - /certs/warehouse-client-ca.crt
+        clientAuthType: RequireAndVerifyClientCert
+
+tcp:
+  middlewares:
+    # Defence in depth behind mTLS: the LAN and WireGuard clients only.
+    warehouse-pg-ipallowlist:
+      ipAllowList:
+        sourceRange:
+          - "192.168.2.0/24"
+
+http:
+  middlewares:
+    # The postgres entrypoint carries TCP only. Denies every HTTP request that
+    # reaches it through a router without explicit entrypoints (192.0.2.0/24
+    # is TEST-NET-1 and never a real client).
+    postgres-entrypoint-deny-http:
+      ipAllowList:
+        sourceRange:
+          - "192.0.2.1/32"

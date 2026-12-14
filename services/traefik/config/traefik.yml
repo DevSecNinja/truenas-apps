@@ -46,6 +46,16 @@ entryPoints:
     http:
       middlewares:
         - metrics-ipallowlist@file
+  # Postgres STARTTLS for the warehouse workstation route (TCP router
+  # warehouse-pg-rtr, mTLS option mtls-warehouse in rules/warehouse.yml).
+  # Published on svlnas only. HTTP routers without explicit entrypoints join
+  # every entrypoint, so an entrypoint-level deny-all stops any HTTP request
+  # that falls through the TCP router.
+  postgres:
+    address: ":5432"
+    http:
+      middlewares:
+        - postgres-entrypoint-deny-http@file
 
 metrics:
   prometheus:

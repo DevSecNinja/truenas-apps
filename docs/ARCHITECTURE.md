@@ -321,7 +321,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | traefik              | `traefik-init`              | `./data/acme`                                                                                                                                                                                                                                                                      |
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
-| warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
+| warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates `DOMAINNAME` and the five required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                             |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
 
 `trek-init` rejects empty or sentinel-valued required secrets, including both
@@ -372,9 +372,10 @@ The separate `open-archiver-migrate` one-shot waits for healthy PostgreSQL
 and must exit successfully before the app starts.
 
 `warehouse-init` rejects an empty, `GENERATE`, or `CHANGE_ME` value for
-`POSTGRES_ADMIN_PASSWORD`, `WAREHOUSE_DB_PASSWORD`, `DW_EXPORTER_PASSWORD`, and
-`DB_ENC_PASSPHRASE` before changing permissions, so a deployment fails closed
-until the owner generates them. It runs without a network and retains only
+`DOMAINNAME`, `POSTGRES_ADMIN_PASSWORD`, `WAREHOUSE_DB_PASSWORD`,
+`DW_EXPORTER_PASSWORD`, `DW_MCP_PASSWORD`, and `DB_ENC_PASSPHRASE` before
+changing permissions, so a deployment fails closed until the owner sets them.
+It runs without a network and retains only
 `CHOWN`, `FOWNER`, and `DAC_OVERRIDE`. It assigns `./data/postgres` to the
 PostgreSQL image identity `70:70`, not to `svc-app-warehouse`; the dedicated
 account is used only by the backup process. See the
@@ -1350,23 +1351,26 @@ now offers Pocket ID as a second login provider on svlnas (see
 
 ### Warehouse Network and Access Model
 
-[Warehouse](services/warehouse.md) is a foundation layer pending its first
-deployment through the [rollout after merge](services/warehouse.md#rollout-after-merge).
-It has no web UI, Traefik router, published port, DNS record, or Homepage tile.
-All database traffic stays on the internal `warehouse-backend` network.
+[Warehouse](services/warehouse.md) is pending its first deployment through the
+[rollout after merge](services/warehouse.md#rollout-after-merge). It has no web
+UI, port of its own, or Homepage tile. Stack traffic stays on the internal
+`warehouse-backend` network; Traefik reaches `warehouse-db` over the internal
+`warehouse-frontend` network for the workstation route.
 
-| Component               | Access and isolation                                                                                                |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `warehouse-db`          | `warehouse-backend` only; runs as `70:70`, read-only root, dropped capabilities; SCRAM-SHA-256 for TCP logins       |
-| `warehouse-db-backup`   | `warehouse-backend`; dumps as role `warehouse`; approved one-shot writable-root s6 exception with five capabilities |
-| `warehouse-db-exporter` | `warehouse-backend`; connects as `pg_monitor` role `dw_exporter` with read-only transactions                        |
-| `warehouse-init`        | No network; validates secrets, then prepares only `./data/postgres` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`          |
+| Component               | Access and isolation                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `warehouse-db`          | `warehouse-backend` and `warehouse-frontend`; runs as `70:70`, read-only root, dropped capabilities; `pg_hba.conf` policy, SCRAM-SHA-256 for TCP logins |
+| `warehouse-db-backup`   | `warehouse-backend`; dumps as role `warehouse`; approved one-shot writable-root s6 exception with five capabilities                                     |
+| `warehouse-db-exporter` | `warehouse-backend`; connects as `pg_monitor` role `dw_exporter` with read-only transactions                                                            |
+| `warehouse-db-roles`    | `warehouse-backend`; one-shot as `70:70`, read-only root; syncs role `dw_mcp` as `warehouse` on every deploy                                            |
+| `warehouse-init`        | No network; validates secrets, then prepares only `./data/postgres` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                              |
 
 ```mermaid
 flowchart LR
     Alloy["Alloy"] -->|":9187"| Exporter["warehouse-db-exporter"]
     Exporter -->|"dw_exporter"| DB["warehouse-db"]
     Backup["warehouse-db-backup"] -->|"pg_dump as warehouse"| DB
+    Traefik["Traefik: warehouse-pg-rtr"] -->|"dw_mcp, warehouse-frontend"| DB
 ```
 
 Alloy joins `warehouse-backend` to scrape the exporter. At the network level it
@@ -1374,9 +1378,9 @@ can also reach `warehouse-db:5432`, but it holds no warehouse credentials.
 `_bootstrap` creates `warehouse-backend` as an internal network, the same as
 `dawarich-backend`, and both the warehouse stack and Alloy declare it
 `external: true`. Alloy can therefore join it regardless of deploy order.
-Read-only workstation access through a Traefik TCP route with mTLS is
-a planned follow-up, not part of this model; see the
-[Warehouse roadmap](services/warehouse.md#roadmap).
+The read-only workstation route follows the
+[TCP routes with client certificates](#tcp-routes-with-client-certificates)
+pattern; see [Workstation Access](services/warehouse.md#workstation-access).
 
 ### Forward Auth Login Providers
 
@@ -1565,10 +1569,11 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 **Subnets and entrypoints in use:**
 
-| Entrypoint   | Port | Source range allowed                 | Purpose                            |
-| ------------ | ---- | ------------------------------------ | ---------------------------------- |
-| `monitoring` | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks      |
-| `metrics`    | 8082 | `alloy-frontend` (`172.30.100.8/29`) | Alloy Prometheus scrape of Traefik |
+| Entrypoint   | Port | Source range allowed                                                | Purpose                                                                                                                                  |
+| ------------ | ---- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `monitoring` | 8444 | `gatus-frontend` (`172.30.100.0/29`)                                | Gatus auth-free health checks                                                                                                            |
+| `metrics`    | 8082 | `alloy-frontend` (`172.30.100.8/29`)                                | Alloy Prometheus scrape of Traefik                                                                                                       |
+| `postgres`   | 5432 | `192.168.2.0/24` (TCP router middleware); every HTTP request denied | Warehouse mTLS Postgres route; published on svlnas only, see [TCP routes with client certificates](#tcp-routes-with-client-certificates) |
 
 **Configuration locations (keep in sync when changing the subnet):**
 
@@ -1578,6 +1583,66 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 | `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`       |
 | `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus` |
 | `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port      |
+
+### TCP Routes with Client Certificates
+
+A non-HTTP service that must be reachable from a workstation uses a Traefik
+TCP router gated by a client certificate. The warehouse Postgres route is the
+first instance; see [Workstation Access](services/warehouse.md#workstation-access).
+
+```mermaid
+flowchart LR
+    Client["Workstation"] -->|"TLS 1.3 + client certificate"| EP["Traefik entrypoint postgres :5432"]
+    EP --> Router["TCP router: HostSNI, ipAllowList"]
+    Router -->|"plaintext, fixed source 172.30.100.70"| DB["warehouse-db: pg_hba + SCRAM"]
+```
+
+- **Router:** a TCP router with a `HostSNI` rule on a dedicated entrypoint,
+    with `tls=true` so Traefik terminates TLS. The warehouse uses
+    `HostSNI(warehouse.${DOMAINNAME})` on entrypoint `postgres`.
+- **Client certificate:** a file-provider TLS option sets
+    `clientAuth.clientAuthType: RequireAndVerifyClientCert` with `caFiles`
+    pointing at a public CA certificate committed under
+    `services/traefik/config/certs/`, mounted read-only at `/certs`. The CA key
+    never enters the repository. A missing or invalid CA file makes only that
+    route fail closed. Traefik `clientAuth` has no CRL support, so revoking one
+    device means re-issuing the CA and every device certificate.
+- **ALPN:** PostgreSQL clients (libpq 17+) offer ALPN `postgresql`, and Go's
+    TLS server rejects the handshake unless the option lists it, so the
+    warehouse option sets `alpnProtocols: [postgresql]`.
+- **Source allowlist:** a TCP `ipAllowList` middleware is defence in depth
+    behind the certificate. The warehouse allows `192.168.2.0/24` (LAN and
+    WireGuard) and deliberately not the corporate network.
+- **Entrypoint HTTP deny:** HTTP routers without explicit `entrypoints` join
+    every entrypoint, so a new TCP entrypoint would also serve them in
+    plaintext HTTP. The `postgres` entrypoint applies
+    `postgres-entrypoint-deny-http@file`, an `ipAllowList` that admits only
+    TEST-NET-1 `192.0.2.1/32`, so such requests get `403`.
+- **Internal hop:** Traefik 3.7's TCP servers transport dials backends with
+    direct TLS but without ALPN, which PostgreSQL 17+ rejects, and TLS
+    passthrough would stop Traefik from checking the client certificate. The
+    Traefik to backend hop is therefore plaintext on an internal, host-local
+    network. The backend compensates by pinning the source: Traefik has a
+    fixed `ipv4_address` on a `_bootstrap`-owned network with a fixed subnet,
+    and `pg_hba.conf` admits the route's role only from that address.
+- **Publishing:** the entrypoint port is published on svlnas only.
+    `compose.svlazext.yaml` sets `ports: !override` with 80 and 443.
+
+Extending the outer-gate checker to recognise TCP routers is a separate change
+on top of [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280).
+
+**Configuration locations (keep in sync):**
+
+| File                                          | What to update                                                                   |
+| --------------------------------------------- | -------------------------------------------------------------------------------- |
+| `services/_bootstrap/compose.yaml`            | `warehouse-frontend` subnet `172.30.100.64/29`, dynamic range `.64/30`           |
+| `services/traefik/compose.yaml`               | Port `5432`, `/certs` mount, `warehouse-frontend` `ipv4_address` `172.30.100.70` |
+| `services/traefik/compose.svlazext.yaml`      | `ports: !override` without `5432`                                                |
+| `services/traefik/config/certs/`              | Public `warehouse-client-ca.crt`                                                 |
+| `services/traefik/config/rules/warehouse.yml` | `mtls-warehouse`, `warehouse-pg-ipallowlist`, `postgres-entrypoint-deny-http`    |
+| `services/traefik/config/traefik.yml`         | `postgres` entrypoint and its HTTP middleware                                    |
+| `services/warehouse/compose.yaml`             | `warehouse-pg-rtr` labels                                                        |
+| `services/warehouse/config/pg_hba.conf`       | Traefik's `/32` and the frontend subnet                                          |
 
 ## Docker Socket Proxy
 

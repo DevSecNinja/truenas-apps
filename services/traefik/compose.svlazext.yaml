@@ -5,8 +5,12 @@
 # Overrides:
 # - Traefik network list: only traefik-backend + adguard-frontend
 # - Labels: removes svlnas-specific redirect, adjusts dashboard hostname
+# - Ports: HTTP and HTTPS only; the warehouse Postgres route is svlnas-only
 services:
   traefik:
+    ports: !override
+      - ${HOST_HTTP_PORT:-80}:80
+      - ${HOST_HTTPS_PORT:-443}:443
     networks: !override
       - traefik-backend
       - adguard-frontend

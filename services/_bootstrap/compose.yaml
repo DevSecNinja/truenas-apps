@@ -13,6 +13,7 @@
 #   - dawarich-backend: internal network shared by Dawarich and Alloy
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
 #   - warehouse-backend: internal network shared by the warehouse stack and Alloy
+#   - warehouse-frontend: internal network for Traefik's mTLS route to warehouse-db
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -114,6 +115,7 @@ services:
       iot-backend:
       openclaw-home-assistant:
       warehouse-backend:
+      warehouse-frontend:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -153,3 +155,14 @@ networks:
     name: warehouse-backend
     driver: bridge
     internal: true # Internal only: warehouse database, backup, exporter and Alloy metrics
+  # Traefik to warehouse-db only. Fixed subnet: pg_hba.conf admits dw_mcp only
+  # from Traefik's 172.30.100.70 and rejects every other address in it. Keep
+  # in step with services/traefik/compose.yaml and services/warehouse/config/pg_hba.conf.
+  warehouse-frontend:
+    name: warehouse-frontend
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.100.64/29
+          ip_range: 172.30.100.64/30
