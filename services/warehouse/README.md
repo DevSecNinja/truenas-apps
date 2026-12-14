@@ -6,9 +6,11 @@ Untappd beer check-ins the next; more sources follow later. Data is queried
 read-only, from the owner's workstation through a Postgres MCP server and
 through dashboards.
 
-**Status:** foundation layer only, pending first deployment. This change adds
-the database, its backup, and its metrics. Loaders, read-only roles, and the
-workstation route are follow-up changes listed under [Roadmap](#roadmap).
+**Status:** foundation and loader layers, pending first deployment. The
+foundation layer adds the database, its backup, and its metrics. The loader
+layer adds `warehouse-load`, a one-shot that lands export files from an SMB
+inbox, with TripIt as the first source. Untappd and the workstation route are
+follow-up changes listed under [Roadmap](#roadmap).
 
 ## Why
 
@@ -23,6 +25,7 @@ workstation route are follow-up changes listed under [Roadmap](#roadmap).
 
 - [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/compose.yaml)
 - [config/initdb/10-warehouse-roles.sql](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/config/initdb/10-warehouse-roles.sql)
+- [config/loader](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/config/loader)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/secret.sops.env)
 
 These source links target the repository's default branch.
@@ -35,10 +38,14 @@ These source links target the repository's default branch.
 | Database port | Not published; `warehouse-db:5432` is reachable only on internal `warehouse-backend` |
 | Traefik       | No router; no DNS record, Homepage tile, or Gatus endpoint                           |
 | Metrics       | Alloy scrapes `warehouse-db-exporter:9187` as job `postgres_warehouse`               |
+| SMB inbox     | Share `warehouse-inbox`; `warehouse-load` mounts it read-only at `/inbox`            |
+| Reader roles  | `dw_mcp` and `dw_bi` exist as `NOLOGIN`; later layers enable their logins            |
 
 Alloy joins `warehouse-backend` to scrape the exporter. It can therefore reach
 `warehouse-db:5432` at the network level, but it holds no warehouse
 credentials. Workstation access is a later change; see [Roadmap](#roadmap).
+Until then no login role can read the warehouse from outside the stack. See
+[Inbox Share](#inbox-share) for the SMB setup.
 
 ## Architecture
 
@@ -47,6 +54,8 @@ flowchart TD
     Init["warehouse-init: validate secrets, prepare ./data/postgres"] -->|completed successfully| DB["warehouse-db: healthy as role warehouse"]
     DB -->|healthy| Backup["warehouse-db-backup: one-shot pg_dump"]
     DB -->|healthy| Exporter["warehouse-db-exporter: role dw_exporter"]
+    DB -->|healthy| Load["warehouse-load: one-shot loader"]
+    Inbox["SMB inbox: /mnt/vm-pool/warehouse-inbox"] -->|"read-only /inbox"| Load
     Alloy["Alloy: job postgres_warehouse"] -->|":9187"| Exporter
 ```
 
@@ -60,10 +69,14 @@ All image references are digest-pinned in `compose.yaml`.
 | `warehouse-db-backup`   | `docker.io/nfrastack/db-backup:4.9.2`                   | One-shot `backup01-now now`; GPG-encrypted, ZSTD-compressed `pg_dump` of `warehouse` as role `warehouse`                             |
 | `warehouse-db-exporter` | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | `postgres_exporter` as `65534:65534` (nobody), connecting as `dw_exporter`; `--web.disable-exporter-metrics`                         |
 | `warehouse-init`        | `docker.io/library/busybox:1.38.0`                      | One-shot, `network_mode: none`; rejects empty, `GENERATE`, or `CHANGE_ME` secrets, then creates `./data/postgres` as `70:70`, `0700` |
+| `warehouse-load`        | `docker.io/library/postgres:18.7-alpine3.25`            | One-shot `/loader/load.sh` as `3139:3139`, read-only root; migrations, views, roles, inbox load, assertions; `dccd.backup=oneshot`   |
 
-`warehouse-init` validates the four secrets before it touches any path, so a
+`warehouse-init` validates the five secrets before it touches any path, so a
 deployment fails closed until the owner generates them. It mounts only
 `./data` and never changes `./config`.
+
+`warehouse-load` starts once `warehouse-db` is healthy, runs one load, and
+exits. See [Loader](#loader).
 
 The `warehouse-db` health check logs in over TCP as `warehouse`, runs
 `SELECT 1`, and requires exactly `1`. A missing role bootstrap therefore fails
@@ -75,10 +88,10 @@ Compose health check is disabled; liveness is monitored through Alloy's
 
 ### Networks
 
-| Network             | Members                               | Access                                    |
-| ------------------- | ------------------------------------- | ----------------------------------------- |
-| `warehouse-backend` | Database, backup, exporter, and Alloy | `internal: true`; created by `_bootstrap` |
-| None                | `warehouse-init`                      | `network_mode: none`                      |
+| Network             | Members                                       | Access                                    |
+| ------------------- | --------------------------------------------- | ----------------------------------------- |
+| `warehouse-backend` | Database, loader, backup, exporter, and Alloy | `internal: true`; created by `_bootstrap` |
+| None                | `warehouse-init`                              | `network_mode: none`                      |
 
 `_bootstrap` creates `warehouse-backend` as an internal network, the same as
 `dawarich-backend`, and both this stack and Alloy declare it
@@ -100,10 +113,48 @@ or a password later does not modify existing roles.
 | `postgres`    | Superuser; password `POSTGRES_ADMIN_PASSWORD`                                                         | Local administration only; not passed to any other service |
 | `warehouse`   | `LOGIN`, non-superuser, `CREATEROLE`, `NOCREATEDB`, `NOREPLICATION`, `NOBYPASSRLS`; owns the database | Schema owner, backup source, health check                  |
 
-`CREATEROLE` lets later migrations create the loader and reader roles without
-the superuser. PostgreSQL 16 and later limit a `CREATEROLE` role to managing
-the roles it created. The hook revokes database access and `CREATE` on schema
+`CREATEROLE` lets `warehouse` create the loader and reader roles without the
+superuser. PostgreSQL 16 and later limit a `CREATEROLE` role to managing the
+roles it created. The hook revokes database access and `CREATE` on schema
 `public` from `PUBLIC`, then grants `CONNECT` only to `dw_exporter`.
+
+#### Loader-Managed Roles
+
+`config/loader/sql/roles.sql` runs as `warehouse` on every loader run. It
+creates any missing role below, so a single-database restore, which carries no
+roles and, without `--create`, no database grants, is repaired by the next
+run.
+
+| Role              | Attributes                                                                                          | Purpose                                    |
+| ----------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `dw_bi`           | Created `NOLOGIN` if missing; member of `dw_read_mart`; `CONNECT`                                   | Dashboards; `mart` views only              |
+| `dw_loader`       | `LOGIN` (`DW_LOADER_PASSWORD`); connection limit: 2; `statement_timeout` 15min, `lock_timeout` 1min | File loads by `warehouse-load`             |
+| `dw_mcp`          | Created `NOLOGIN` if missing; member of `dw_read_typed`; `CONNECT`                                  | MCP server; typed source views plus `mart` |
+| `dw_read_mart`    | Group role, `NOLOGIN`                                                                               | `SELECT` on `mart` views                   |
+| `dw_read_private` | Group role, `NOLOGIN`; granted to no login role by default                                          | `SELECT` on `*_private` views              |
+| `dw_read_typed`   | Group role, `NOLOGIN`; member of `dw_read_mart`                                                     | `SELECT` on typed source views             |
+
+The loader owns `dw_loader` and the three group roles, and sets their
+attributes on every run. `dw_loader` gets `CONNECT` and `TEMPORARY` on the
+database, `USAGE` on `meta`, `SELECT` and `INSERT` on the landing tables,
+`UPDATE` only on `raw_record.last_seen_at` and the `import_runs` count
+columns, and `EXECUTE` on `meta.load_file` and `meta.record_failure`. It has
+no `DELETE` and no DDL.
+
+`dw_mcp` and `dw_bi` belong to the layers that enable their logins. The
+workstation route's one-shot `warehouse-db-roles` will own the `dw_mcp`
+login, its password `DW_MCP_PASSWORD`, its connection limit, and its
+read-only and timeout settings. The presentation layer will own `dw_bi` the
+same way. The loader only creates them as `NOLOGIN` when missing, tolerating a
+concurrent create, and grants them their group role and `CONNECT`. It never
+alters their login, password, limits, or settings, and never drops or
+re-creates them. Otherwise each DCCD run would switch the route's login off.
+
+`dw_read_private` lets a separate role read the private views later. A
+`CREATEROLE` owner cannot grant `SUPERUSER`, `CREATEDB`, `REPLICATION`, or
+`BYPASSRLS`, so these roles keep the defaults; `assert.sql` checks it on every
+run. Readers get views only. Views run as their owner `warehouse`, so readers
+need no access to `meta`.
 
 ### Identity and Hardening
 
@@ -113,15 +164,18 @@ the roles it created. The hook revokes database access and `CREATE` on schema
 | `warehouse-db`          | `70:70`       | Direct `user:`                                                                                        |
 | `warehouse-db-backup`   | `3139:3139`   | Pre-init creates and checks image-local `warehousebackup`; `DBBACKUP_USER`/`DBBACKUP_GROUP` select it |
 | `warehouse-db-exporter` | `65534:65534` | Direct `user:` (nobody)                                                                               |
+| `warehouse-load`        | `3139:3139`   | Direct `user:`; the inbox ACL names `svc-app-warehouse` as a reader                                   |
 
 `3139` is the registry account `svc-app-warehouse`; see
 [Warehouse Identity](../INFRASTRUCTURE.md#warehouse-identity). PostgreSQL uses
 the image identity `70:70`, which needs no TrueNAS account.
 
 Every container sets `no-new-privileges`, drops all capabilities, and has
-memory and PID limits. `warehouse-init`, `warehouse-db`, and
-`warehouse-db-exporter` use a read-only root. `warehouse-init` adds only
-`CHOWN`, `FOWNER`, and `DAC_OVERRIDE`.
+memory and PID limits. `warehouse-init`, `warehouse-db`,
+`warehouse-db-exporter`, and `warehouse-load` use a read-only root.
+`warehouse-init` adds only `CHOWN`, `FOWNER`, and `DAC_OVERRIDE`.
+`warehouse-load` adds no capability; it writes only to a `16m` `/tmp` tmpfs
+mounted `noexec,nosuid`.
 
 `warehouse-db-backup` uses the same approved one-shot s6 exception as
 Paperless-ngx and Open Archiver: a writable root, because nfrastack `/init`
@@ -135,11 +189,13 @@ deployment and exits.
 | Database memory | `${DB_MEM_LIMIT:-512m}`; shared memory `128mb` |
 | Exporter memory | `${DB_EXPORTER_MEM_LIMIT:-128m}`               |
 | Init memory     | `64m`                                          |
+| Loader memory   | `${LOADER_MEM_LIMIT:-256m}`                    |
 
 ### Image Review
 
 Every image is already adopted elsewhere in this repository; this stack
-introduces no new image.
+introduces no new image. `warehouse-load` reuses the `warehouse-db` image and
+digest, so the loader adds no image to review.
 
 | Image                                                   | Existing use                                                                                                                                       |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -151,19 +207,374 @@ introduces no new image.
 Reuse does not clear the known limits of the nfrastack `4.9.2` compatibility
 image; see the [v4 compatibility constraint](../BACKUP.md#v4-compatibility-constraint).
 
+## Data Model
+
+Schema `meta` holds every stored record. Source schemas such as `tripit`, and
+schema `mart`, hold only views and helper functions; the loader drops and
+recreates them on every run.
+
+```mermaid
+flowchart LR
+    Inbox["inbox/tripit/*.json"] -->|"dw_loader"| Meta["meta: raw_file, raw_record, raw_file_record"]
+    Meta --> Current["meta.raw_current"]
+    Current --> Typed["tripit: trip, item, flight_segment, stay"]
+    Current --> Private["tripit: *_private views"]
+    Typed --> Mart["mart.trip_days"]
+```
+
+### Landing Schema
+
+| Relation                 | Contents                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `meta.import_runs`       | One row per load attempt: status `loaded` or `failed`, loader version, record counts, fixed error message        |
+| `meta.raw_current`       | View: latest version per key, with a `deleted` flag                                                              |
+| `meta.raw_file`          | One row per loaded file: SHA-256, name, modification time, import time, record count, full-snapshot flag         |
+| `meta.raw_file_record`   | Which record versions each file contained                                                                        |
+| `meta.raw_record`        | One row per distinct version of a record, keyed by source, natural key, and the SHA-256 of the canonical `jsonb` |
+| `meta.schema_migrations` | Applied migrations with their SHA-256                                                                            |
+| `meta.sources`           | One row per registered source: snapshot mode, records path, key expression, `source.conf` hash                   |
+
+An unchanged record only moves `last_seen_at`; a changed record adds a
+version. History therefore survives the 48-hour dump rotation inside the
+database itself.
+
+`meta.raw_current` takes, per key, the version from the newest file that
+contains it. Snapshot order is the file modification time, then the import
+time, so an older export copied in later does not override a newer one. For a
+full-snapshot source, a key missing from the newest snapshot is flagged
+`deleted` and keeps its last version.
+
+<!-- dprint-ignore -->
+!!! note "Deviation from the approved plan"
+    The approved plan had one raw table per source. The implementation uses
+    one generic landing in `meta`, keyed by source. The loader needs no
+    dynamic DDL, and a new source needs no migration.
+
+### TripIt Schema
+
+| View                    | Grain                                                   | Main columns                                                                                                                     |
+| ----------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `tripit.flight_segment` | One row per segment of the owner's own flights          | Airports, cities, countries, coordinates, schedule, airline, flight number, class, seat, `distance_km`, `duration_min`           |
+| `tripit.item`           | One row per item the importer plans                     | `category` (flights, trains, transport, stays, bookings, notes), `kind`, `type`, `title`, dates, times, from and to, `leg_count` |
+| `tripit.stay`           | One row per own lodging reservation                     | Name, address, city, country, coordinates, check-in and check-out, `nights`, room type, guests                                   |
+| `tripit.trip`           | One row per current trip, including skipped and deleted | TripIt dates, `planned_start_date`, `planned_end_date`, `purpose` (leisure or business), `is_skipped`, `item_count`              |
+
+Every TripIt view has an `is_deleted` flag. Private views, readable only by
+`dw_read_private`:
+
+| View                               | Contents                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| `tripit.booking_reference_private` | Confirmation numbers, booking site, booking date, total cost, notes      |
+| `tripit.note_private`              | Note text and URL                                                        |
+| `tripit.traveler_private`          | Traveler and Guest names, ticket numbers, loyalty programmes and numbers |
+| `tripit.trip_private`              | Description and primary location address                                 |
+
+Helper SQL functions in `tripit` parse the export: `as_array`, `str`,
+`iso_date`, `hhmm`, `instant`, `num`, `is_own`, `connects_within_24h`,
+`clip`, `place_name`, `flight_number`, `skip_reason`, and `purpose`. TripIt's
+export writes a single child as an object and several as an array, and stores
+most values as strings.
+
+### TripIt Mapping
+
+The views mirror the trips-repo importer: `DevSecNinja/trips`, branch
+`devsecninja-tripit-trek-importer`, commit `ace3906`,
+`scripts/trek-import/plan.ts` and `src/shared/tripit/parse.ts`.
+
+- Reservations of other travellers (`is_client_traveler` is `"false"`) are
+    excluded.
+- A trip whose reservations all belong to others, or that lacks dates, is
+    skipped. `tripit.trip` keeps it with `is_skipped` and `skip_reason`.
+- Connecting flight segments (same airport, under 24 hours) form one journey
+    item. Train segments at the same station, under 24 hours, do the same.
+- Ground transport, hire cars, and cruises are one item per segment.
+- Stays, activities, restaurants, and notes are one item each.
+- Planned trip dates widen to cover every item.
+
+On the owner's real export the views count 51 trips and 212 items, the same as
+the importer's dry run. The synthetic fixture
+`tests/warehouse/fixtures/tripit-synthetic-export.json` is copied unchanged
+from that commit and holds no real data.
+
+### Mart Schema
+
+| View             | Grain                                             | Use                                              |
+| ---------------- | ------------------------------------------------- | ------------------------------------------------ |
+| `mart.trip_days` | One row per day of each planned, non-deleted trip | Later joins on `day`, such as check-ins on trips |
+
+## Loader
+
+`warehouse-load` runs `config/loader/load.sh` in the PostgreSQL image. It
+connects to `warehouse-db` over `warehouse-backend` and mounts `./config/loader`
+and the inbox read-only.
+
+### Run Order
+
+1. **Migrations:** applies each `sql/migrations/NNNN_<name>.sql` as
+    `warehouse`, each in one transaction, and records its SHA-256 in
+    `meta.schema_migrations`. A changed applied migration fails the run; add a
+    new migration instead.
+2. **Sources:** registers every `sources/<name>/source.conf` in
+    `meta.sources`.
+3. **Views:** drops and recreates every source schema, `mart`, and
+    `meta.raw_current` with the load functions, in one transaction. Source
+    schemas and `mart` hold only views; all data lives in `meta`.
+4. **Roles:** applies `sql/roles.sql`; see
+    [Loader-Managed Roles](#loader-managed-roles).
+5. **Load:** loads every file in `inbox/<source>/` that matches `FILE_GLOB`,
+    as `dw_loader`, one transaction per file. A file whose SHA-256 is already
+    in `meta.raw_file` is skipped.
+6. **Assertions:** runs `sql/assert.sql` and each source's `assert.sql` as
+    `warehouse`.
+7. **Summary:** logs one line of counts per source, for example
+    `tripit: trips=51 skipped=N deleted=N items=212`.
+
+The job then prints exactly one `dccd.backup: complete` line, or
+`dccd.backup: failed` on any error. A fast success stays up for
+`MIN_RUNTIME_SECONDS=4` so `compose up --wait` accepts it.
+
+`sql/assert.sql` checks that:
+
+- every stored file has all its records;
+- no reader role can use `meta`;
+- `dw_mcp` and `dw_bi` read no `raw_*` or `*_private` relation;
+- `dw_bi` reads `mart` only;
+- no `dw_` role is privileged.
+
+It checks privileges only. The login, password, limits, and session settings
+of `dw_mcp` and `dw_bi` belong to the layers that enable those logins.
+`sources/tripit/assert.sql` checks that `tripit.trip` covers every current
+trip, that trip and item keys are unique, and that every planned trip has a
+valid date range.
+
+### Source Contract
+
+Each source is a folder `config/loader/sources/<name>/`. The folder name is
+also the schema name and the inbox subfolder. It must start with a lowercase
+letter, use only lowercase letters, digits, and underscores, and must not be
+`meta`, `mart`, `public`, or `pg_*`.
+
+| File          | Contents                                                                  |
+| ------------- | ------------------------------------------------------------------------- |
+| `assert.sql`  | Optional post-load checks; any exception fails the run                    |
+| `source.conf` | Plain `KEY=VALUE` lines; the loader reads them without executing anything |
+| `summary.sql` | Optional query that returns the count line for the log                    |
+| `views/*.sql` | Functions and views of the source schema, applied in file-name order      |
+
+| Key            | Meaning                                                                                      | TripIt             |
+| -------------- | -------------------------------------------------------------------------------------------- | ------------------ |
+| `FILE_GLOB`    | File pattern within `inbox/<name>/`; case-sensitive                                          | `*.json`           |
+| `FORMAT`       | Input format; only `json` is supported                                                       | `json`             |
+| `KEY_EXPR`     | SQL expression over `q.rec` that yields the natural key                                      | `q.rec ->> 'uuid'` |
+| `RECORDS_PATH` | SQL/JSON path to the records, lax mode                                                       | `$.trips[*]`       |
+| `SNAPSHOT`     | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full`             |
+
+### Adding a Source
+
+1. Create `config/loader/sources/<name>/source.conf` and `views/*.sql`.
+2. Add `assert.sql` and `summary.sql` for checks and the log line.
+3. Add cross-source views under `config/loader/mart/` if needed.
+4. Create the folder `<name>` in the inbox share.
+
+No migration is needed, because records land in the generic `meta` tables.
+`roles.sql` grants views named `*_private` to `dw_read_private` only, grants
+no `raw_*` view to readers, and grants every other view to `dw_read_typed`.
+
+### Failure Handling
+
+- A bad file fails the whole job with `dccd.backup: failed`. It writes
+    nothing to the landing tables, records a `failed` row in
+    `meta.import_runs`, and stays in the inbox until the owner fixes or removes
+    it. The loader cannot delete it, because the inbox is read-only.
+- Other files in the same run still load in their own transactions.
+- An empty snapshot (zero records) is refused, because it would mark every key
+    deleted.
+- Records that are not JSON objects, lack a key, or repeat a key fail the
+    file.
+- Files saved with a UTF-8 byte order mark are accepted.
+- A missing inbox dataset fails the deployment. The bind mount sets
+    `create_host_path: false`, so Compose does not create a directory instead.
+
+### Privacy
+
+- Logs carry counts and 12-character file hashes only. Error text never
+    contains record values or file names.
+- File content reaches the server only as a base64 `\copy` payload, never in
+    SQL text.
+- `meta.load_file` re-raises every error as a fixed message plus SQLSTATE,
+    without `SQLERRM` or `DETAIL`. Both the psql output and the PostgreSQL
+    server log could otherwise quote record values, and Alloy ships the server
+    log to Grafana Cloud unredacted.
+- psql runs with `VERBOSITY=terse` and `SHOW_CONTEXT=never`.
+
+### DCCD Integration
+
+The service carries `dccd.backup=oneshot`, which DCCD gains in
+[#1337](https://github.com/DevSecNinja/truenas-apps/pull/1337). Once
+supported, `dccd.sh -B` confirms exit `0`, freshness, and exactly one
+`dccd.backup: complete` line.
+
+<!-- dprint-ignore -->
+!!! warning "Merge after #1337"
+    Until #1337 merges, the label is inert. The job still runs on every
+    deployment, and a failure before the health check passes still fails
+    `up --wait`, but `dccd.sh -B` does not confirm completion. This change
+    must merge after #1337.
+
+## Inbox Share
+
+Export files reach the loader through the SMB share `warehouse-inbox` on
+svlnas. The owner copies each export into a per-source folder such as
+`tripit/`, and the next deployment loads it.
+
+The inbox is its own dataset, `vm-pool/warehouse-inbox`, mounted at
+`/mnt/vm-pool/warehouse-inbox`. The apps tree is `0770 truenas_admin`, and SMB
+clients must traverse every parent directory. A share under
+`/mnt/vm-pool/apps` would require loosening those permissions, which also
+protect decrypted `.env` files. Docker resolves bind mounts as the root
+daemon, so the container needs no traversal rights on the parents.
+`warehouse-load` mounts the dataset read-only.
+
+The steps follow [Historical Archives over SMB](../INFRASTRUCTURE.md#historical-archives-over-smb).
+They need `svc-app-warehouse`, created by `truenas-prep-app.sh warehouse` in
+the [foundation rollout](#foundation-first-deployment), and a personal,
+non-admin local user with SMB access. Do not use `root` or `truenas_admin`
+over SMB.
+
+### Create the Inbox Dataset
+
+In **Datasets → vm-pool → Add Dataset**:
+
+| Setting                      | Value                                                               |
+| ---------------------------- | ------------------------------------------------------------------- |
+| Name / mount path            | `warehouse-inbox` / `/mnt/vm-pool/warehouse-inbox`                  |
+| Preset / ACL Type / ACL Mode | SMB / NFSv4 / Restricted                                            |
+| Automatic share creation     | Off, if offered                                                     |
+| Case Sensitivity             | Preset default (insensitive)                                        |
+| Encryption                   | Inherit from `vm-pool` only after verifying it; otherwise enable it |
+| Exec                         | Off                                                                 |
+
+Name files in lowercase with a `.json` extension. The dataset is
+case-insensitive, but the loader glob `*.json` is case-sensitive, so a file
+named `EXPORT.JSON` is ignored.
+
+### Set the Inbox ACL
+
+In **Datasets → warehouse-inbox → Permissions → Edit ACL**, define the ACL on
+the new, empty dataset before uploading anything:
+
+| Entry                                    | Permission   | Inheritance        |
+| ---------------------------------------- | ------------ | ------------------ |
+| `truenas_admin` (owner and admin)        | Full Control | File and directory |
+| Personal non-admin SMB user              | Modify       | File and directory |
+| `svc-app-warehouse` (named user, `3139`) | Read         | File and directory |
+
+Remove `everyone@`, `builtin_users`, and broad `group@` grants. Leave
+recursive application off.
+
+### Create the Share
+
+1. In **Shares → Windows (SMB) → Add**, set name `warehouse-inbox`, path
+    `/mnt/vm-pool/warehouse-inbox`, and purpose **Default Share**. Leave
+    read-only off and guest access off. If dataset creation already created a
+    share, edit it instead of adding a second one.
+2. Set the share ACL to the personal user with **CHANGE** only, and remove
+    Everyone.
+3. Enable per-share SMB3 encryption where the installed version and clients
+    support it. Allow access only over the LAN or VPN.
+
+### Create the Source Folder and Verify
+
+From Windows, connect to `\\svlnas\warehouse-inbox` as the personal user and
+create a folder `tripit`. Then, on svlnas:
+
+```sh
+sudo -u svc-app-warehouse ls -l /mnt/vm-pool/warehouse-inbox/tripit
+sudo -u svc-app-warehouse touch /mnt/vm-pool/warehouse-inbox/tripit/write-test
+```
+
+The first command must list the folder. The second must fail with
+`Permission denied`. If it succeeds, delete `write-test` and fix the ACL
+before deploying.
+
+### Inbox Files and Backup
+
+An inbox file is critical only until it is loaded. Afterwards it is
+redundant: `meta.raw_record` holds every record, and the database is covered
+by `warehouse-db-backup` and the vm-pool ZFS layers. Whether the vm-pool
+snapshot task covers the new dataset is not verified. Keep the original
+exports elsewhere until a load is confirmed.
+
+Old exports can stay in the inbox, where they are skipped by hash, or be
+deleted at any time after a successful run.
+
+## Querying
+
+Until the workstation route exists, query on svlnas as the owner:
+
+```sh
+sudo docker exec -it warehouse-db psql -U warehouse -d warehouse
+```
+
+The owner reads every view, including the `*_private` views. Trips per year:
+
+```sql
+SELECT extract(YEAR FROM planned_start_date) AS year, count(*) AS trips
+FROM tripit.trip
+WHERE NOT is_skipped AND NOT is_deleted
+GROUP BY 1
+ORDER BY 1;
+```
+
+Flight segments and distance by airline:
+
+```sql
+SELECT airline, count(*) AS segments, sum(distance_km) AS km
+FROM tripit.flight_segment
+WHERE NOT is_deleted
+GROUP BY airline
+ORDER BY segments DESC;
+```
+
+Nights per country:
+
+```sql
+SELECT country, sum(nights) AS nights
+FROM tripit.stay
+WHERE NOT is_deleted
+GROUP BY country
+ORDER BY nights DESC;
+```
+
+Recent loads:
+
+```sql
+SELECT run_id, source, left(file_sha256, 12) AS file, status, records_total,
+    records_new, records_changed, keys_deleted, finished_at
+FROM meta.import_runs
+ORDER BY run_id DESC
+LIMIT 10;
+```
+
 ## Secrets
 
-`secret.sops.env` is decrypted to the ignored `.env` by dccd. All four values
+`secret.sops.env` is decrypted to the ignored `.env` by dccd. All five values
 are random and app-owned. The committed file holds the literal sentinel
-`GENERATE` for each value, so `warehouse-init` fails the deployment until the
-owner generates them.
+`GENERATE` for the four foundation values and does not yet contain
+`DW_LOADER_PASSWORD`; the owner adds it before merge. `warehouse-init` fails
+the deployment until all five are set.
 
 | Variable                  | Purpose                                          | Passed to                                    |
 | ------------------------- | ------------------------------------------------ | -------------------------------------------- |
 | `DB_ENC_PASSPHRASE`       | GPG backup encryption                            | Init (validation), backup                    |
 | `DW_EXPORTER_PASSWORD`    | `dw_exporter` role; embedded in the exporter DSN | Init (validation), database (hook), exporter |
+| `DW_LOADER_PASSWORD`      | `dw_loader` role; applied on every loader run    | Init (validation), loader                    |
 | `POSTGRES_ADMIN_PASSWORD` | `postgres` superuser                             | Init (validation), database                  |
-| `WAREHOUSE_DB_PASSWORD`   | `warehouse` owner role                           | Init (validation), database, backup          |
+| `WAREHOUSE_DB_PASSWORD`   | `warehouse` owner role                           | Init (validation), database, backup, loader  |
+
+`warehouse-load` receives `WAREHOUSE_DB_PASSWORD` because migrations, views,
+roles, and assertions run as the owner. It never receives the superuser
+password or the backup passphrase.
 
 Generate hexadecimal values; they are URL-safe, which matters because the
 exporter DSN embeds `DW_EXPORTER_PASSWORD`. Follow the
@@ -171,7 +582,8 @@ exporter DSN embeds `DW_EXPORTER_PASSWORD`. Follow the
 for the advance disclosure, identity preflight, and Windows invocation. Choose
 one path and never run both against the same file.
 
-PowerShell (native Windows):
+PowerShell (native Windows). `Add-SopsGeneratedEnvSecret` adds a missing key
+as a sentinel before it generates the value:
 
 ```powershell
 Import-Module .\scripts\SopsSecrets.psm1 -Force
@@ -183,23 +595,34 @@ Add-SopsGeneratedEnvSecret `
         POSTGRES_ADMIN_PASSWORD = 32
         WAREHOUSE_DB_PASSWORD = 32
         DW_EXPORTER_PASSWORD = 32
+        DW_LOADER_PASSWORD = 32
         DB_ENC_PASSPHRASE = 32
     }) `
-    -RequiredVariables @('POSTGRES_ADMIN_PASSWORD', 'WAREHOUSE_DB_PASSWORD', 'DW_EXPORTER_PASSWORD', 'DB_ENC_PASSPHRASE')
+    -RequiredVariables @('POSTGRES_ADMIN_PASSWORD', 'WAREHOUSE_DB_PASSWORD', 'DW_EXPORTER_PASSWORD', 'DW_LOADER_PASSWORD', 'DB_ENC_PASSPHRASE')
 ```
 
-Bash:
+Alternatively, `Invoke-SopsOp` from the owner's dotfiles adds the missing
+`GENERATE` sentinel and fills it:
+
+```powershell
+Invoke-SopsOp -Mode Generate -File services/warehouse/secret.sops.env -Variable DW_LOADER_PASSWORD=32
+```
+
+Bash. `generate-sops-secrets.sh` only fills an existing `GENERATE` sentinel,
+so first add the line `DW_LOADER_PASSWORD=GENERATE` with `sops edit`, as the
+skill describes:
 
 ```sh
-bash scripts/generate-sops-secrets.sh services/warehouse/secret.sops.env POSTGRES_ADMIN_PASSWORD=32 WAREHOUSE_DB_PASSWORD=32 DW_EXPORTER_PASSWORD=32 DB_ENC_PASSPHRASE=32
-bash scripts/validate-sops-secrets.sh services/warehouse/secret.sops.env POSTGRES_ADMIN_PASSWORD WAREHOUSE_DB_PASSWORD DW_EXPORTER_PASSWORD DB_ENC_PASSPHRASE
+bash scripts/generate-sops-secrets.sh services/warehouse/secret.sops.env POSTGRES_ADMIN_PASSWORD=32 WAREHOUSE_DB_PASSWORD=32 DW_EXPORTER_PASSWORD=32 DW_LOADER_PASSWORD=32 DB_ENC_PASSPHRASE=32
+bash scripts/validate-sops-secrets.sh services/warehouse/secret.sops.env POSTGRES_ADMIN_PASSWORD WAREHOUSE_DB_PASSWORD DW_EXPORTER_PASSWORD DW_LOADER_PASSWORD DB_ENC_PASSPHRASE
 ```
 
 The `op://` reference is a placeholder. Both helpers fill only values that are
 exactly `GENERATE` and preserve existing values; rotation is manual. Rotating
 a role password also requires `ALTER ROLE` in the database, because the hook
-does not run again. Store `DB_ENC_PASSPHRASE` recovery access independently of
-the NAS.
+does not run again. `DW_LOADER_PASSWORD` is the exception: the next loader run
+applies a rotated value. Store `DB_ENC_PASSPHRASE` recovery access
+independently of the NAS.
 
 ## Persistent State
 
@@ -207,12 +630,14 @@ the NAS.
 | ---------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `./backups/db-backup`                    | `/backup` in `warehouse-db-backup`            | GPG-encrypted dumps with SHA1 sidecars; 48-hour local retention                                               |
 | `./config/initdb/10-warehouse-roles.sql` | `/docker-entrypoint-initdb.d/...` (read-only) | Git-tracked role bootstrap; never chowned                                                                     |
+| `./config/loader`                        | `/loader` in `warehouse-load` (read-only)     | Git-tracked loader script, SQL, and source definitions; never chowned                                         |
 | `./data/postgres`                        | `/var/lib/postgresql`                         | **Database**; covered by `warehouse-db-backup` and the vm-pool ZFS snapshot, replication, and off-site layers |
+| `/mnt/vm-pool/warehouse-inbox`           | `/inbox` in `warehouse-load` (read-only)      | Export files; critical only until loaded, then redundant; snapshot coverage not verified                      |
 
-The database is the source of truth for history. Raw export files that later
-loaders ingest are reproducible only while the owner keeps them, so the
-database must be backed up regardless. Storage-layer coverage of the child
-dataset is not yet verified on the host.
+The database is the source of truth for history: `meta.raw_record` holds
+every loaded record version, so the database must be backed up regardless.
+See [Inbox Files and Backup](#inbox-files-and-backup) for the inbox.
+Storage-layer coverage of the child dataset is not yet verified on the host.
 
 ## Database Backup
 
@@ -233,12 +658,16 @@ Actual frequency follows the host dccd cron. The dump covers one database. It
 does not carry cluster-wide roles, passwords, or database-level grants such as
 `GRANT CONNECT ON DATABASE`. On restore, the first-init hook recreates
 `warehouse`, `dw_exporter`, and the exporter's `CONNECT` grant in the empty data
-directory. Any reader or loader role added later must be created, and granted
-`CONNECT`, by re-runnable migrations before the dump is restored.
+directory. The dump does contain `GRANT` statements to the six loader and
+reader roles, so the restore creates them as `NOLOGIN` placeholders first. The
+next `warehouse-load` run restores the `dw_loader` login and every grant. The
+`dw_mcp` login returns when the workstation route's one-shot runs, once that
+layer exists.
 
 Follow [Restore Warehouse](../BACKUP.md#restore-warehouse) to recover a dump.
 See [Synthetic Restore Evidence](#synthetic-restore-evidence) for the
-2026-12-13 test.
+2026-12-13 foundation test and [Loader Evidence](#loader-evidence) for the
+loader test.
 
 ## Synthetic Restore Evidence
 
@@ -258,13 +687,56 @@ production credentials or data were used.
 
 **Finding:** a single-database dump does not carry cluster-wide roles or
 database-level grants (`GRANT CONNECT ON DATABASE`). The init hook recreates
-`warehouse`, `dw_exporter`, and its `CONNECT` grant. Roles added later must come
-from re-runnable migrations, applied after the fresh `warehouse-db` is healthy
-and before the dump is restored, followed by their `CONNECT` grants. The
-[restore procedure](../BACKUP.md#restore-warehouse) includes this step.
+`warehouse`, `dw_exporter`, and its `CONNECT` grant. The loader's `roles.sql`
+now creates the later roles and grants on every run. The
+[restore procedure](../BACKUP.md#restore-warehouse) creates `NOLOGIN`
+placeholders before the restore so the dump's `GRANT` statements apply.
 
 Not exercised: a TrueNAS host deployment, DCCD `-B` backup confirmation, and
 the Alloy scrape.
+
+## Loader Evidence
+
+On **2026-12-13**, a disposable rootless Podman stack (podman machine,
+docker-compose v5.4.0) ran `tests/warehouse/e2e/loader.bats` against this
+Compose file with synthetic secrets. All 9 cases passed:
+
+- **First load:** the synthetic fixture gave 3 trips (2 planned, 1 skipped)
+    and 15 items (bookings 2, flights 6, notes 1, stays 4, trains 1,
+    transport 1). Connecting flights became one 2-leg journey, and
+    `mart.trip_days` had 13 rows.
+- **Rerun:** the same file was skipped by hash.
+- **Newer export:** added one version, kept history, and flagged a removed
+    trip deleted.
+- **Older export:** an older export copied in later did not override the
+    newest snapshot.
+- **Bad files:** an invalid file and an empty snapshot failed the run with no
+    landing writes and a `failed` import run. No file content appeared in the
+    loader or database logs.
+- **Reader privileges:** `dw_mcp` read typed and mart views but not private
+    views or `meta`, and could not write. `dw_bi` read `mart` only.
+    `dw_loader` could not `DELETE`.
+- **Role ownership:** with the `dw_mcp` login, password, connection limit,
+    and settings set as the route layer will set them, a loader run left all
+    four unchanged.
+- **Role repair:** after dropping all loader and reader roles and their
+    `CONNECT` grants, as a single-database restore would, the next run
+    re-created them.
+- **Real export (local only):** the owner's TripIt export, not copied into
+    the repository, reported 51 trips and 212 items, matching the importer.
+    Only counts were printed.
+
+The reader case sets the `dw_mcp` and `dw_bi` logins and read-only settings
+itself, as the route and presentation layers will.
+
+A separate `compose up -d --wait` of the full stack exited `0`, with
+`warehouse-load` exited `0` and `dccd.backup: complete`. A second `up`
+restarted the one-shot, which skipped the file. The offline BATS suite
+(`tests/warehouse`, 18 cases) passed. The CI e2e job runs
+`tests/warehouse/e2e`.
+
+Not exercised: a TrueNAS host deployment, the real SMB share and its NFSv4
+ACL, and DCCD `-B` confirmation, which needs #1337.
 
 ## Upgrade Notes
 
@@ -283,19 +755,34 @@ the Alloy scrape.
 - **Backup image:** keep nfrastack on `4.x`; see the
     [v4 compatibility constraint](../BACKUP.md#v4-compatibility-constraint).
 - **Role bootstrap:** editing `10-warehouse-roles.sql` affects only a fresh
-    data directory. Apply role changes to an existing database through a
-    reviewed, re-runnable migration so a restore can recreate them.
+    data directory. Loader and group roles live in
+    `config/loader/sql/roles.sql`, which every loader run re-applies.
+- **Loader migrations:** never edit an applied file under
+    `config/loader/sql/migrations/`; the loader refuses a changed checksum.
+    Add a new numbered migration instead.
+- **Loader views:** source and mart views are rebuilt on every run, so edit
+    them in place.
 
 ## Rollout After Merge
 
 <!-- dprint-ignore -->
 !!! warning "Generate the secrets before merging"
-    The owner must replace the four `GENERATE` sentinels in `secret.sops.env`
-    before merging, using the commands under [Secrets](#secrets). Otherwise
-    `warehouse-init` fails the deployment.
+    The owner must set all five secrets in `secret.sops.env` before merging,
+    using the commands under [Secrets](#secrets): replace the four `GENERATE`
+    sentinels and add `DW_LOADER_PASSWORD`, which the committed file does not
+    hold yet. Otherwise `warehouse-init` fails the deployment.
+
+<!-- dprint-ignore -->
+!!! warning "Create the inbox before the first full deployment"
+    `warehouse-load` mounts `/mnt/vm-pool/warehouse-inbox` without creating
+    it, so `dccd-all` fails until the inbox dataset exists. If the foundation
+    is not deployed yet, run foundation steps 1 to 4, then
+    [Loader Rollout](#loader-rollout) step 1, then foundation steps 5 and 6.
 
 On `svlnas`, the aliases must already be sourced from
 `/mnt/vm-pool/apps/scripts/aliases.sh`.
+
+### Foundation First Deployment
 
 1. Pull the merged changes and decrypt secrets:
 
@@ -338,23 +825,60 @@ On `svlnas`, the aliases must already be sourced from
         job `01`.
     - `up{job="postgres_warehouse"}` is `1` in Grafana Cloud.
 
+### Loader Rollout
+
+1. Before deploying, create the inbox dataset, its ACL, the share, and the
+    `tripit` folder, and verify access, as described under
+    [Inbox Share](#inbox-share).
+2. Deploy:
+
+    ```sh
+    dccd-all
+    ```
+
+    `warehouse-load` exits `0` with an empty inbox.
+3. Copy the TripIt `export.json` into `\\svlnas\warehouse-inbox\tripit\`. Keep
+    the name lowercase with a `.json` extension.
+4. Deploy again:
+
+    ```sh
+    dccd-all
+    ```
+
+5. Check the loader log:
+
+    ```sh
+    sudo docker logs warehouse-load
+    ```
+
+    It must show `tripit: trips=51 ... items=212` and one
+    `dccd.backup: complete` line.
+6. Run the acceptance query on svlnas:
+
+    ```sh
+    sudo docker exec warehouse-db psql -U warehouse -d warehouse -c "SELECT count(*) FILTER (WHERE NOT is_skipped AND NOT is_deleted) AS trips, (SELECT count(*) FROM tripit.item WHERE NOT is_deleted) AS items FROM tripit.trip"
+    ```
+
+    Expected: `trips` 51 and `items` 212.
+
 ## Roadmap
+
+The generic loader and the TripIt source are part of this stack; see
+[Loader](#loader). `mart.trip_days` is the first mart view.
 
 <!-- dprint-ignore -->
 !!! note "Not yet implemented"
     The items below are planned follow-up changes. None of them is part of
     this stack yet.
 
-1. **Generic loader:** a one-shot that ingests export files dropped in an inbox
-    on the NAS into raw JSONB landing tables plus typed SQL views. It runs with
-    the DCCD backups through the `dccd.backup=oneshot` label. TripIt is the
-    first source.
-2. **Untappd and marts:** the Untappd source, plus cross-source views in a
-    `mart` schema.
-3. **Workstation access:** a Traefik TCP route on `:5432` with Postgres
+1. **Untappd and more marts:** the Untappd source, plus cross-source views in
+    `mart`, such as check-ins on trip days.
+2. **Workstation access:** a Traefik TCP route on `:5432` with Postgres
     STARTTLS gated by mTLS (client certificate), allowlisted to LAN and
-    WireGuard. A local stdio MCP server (Google MCP Toolbox) on the owner's
-    workstation connects as a read-only `dw_mcp` role.
-4. **Presentation (optional):** Grafana Cloud through a Private Data Source
-    Connect agent limited to a `dw_bi` role on `mart` views, or local
-    Grafana OSS.
+    WireGuard. Its one-shot `warehouse-db-roles` gives `dw_mcp` its login,
+    password `DW_MCP_PASSWORD`, connection limit, and read-only and timeout
+    settings. A local stdio MCP server (Google MCP Toolbox) on the owner's
+    workstation connects as `dw_mcp`.
+3. **Presentation (optional):** Grafana Cloud through a Private Data Source
+    Connect agent limited to the `dw_bi` role on `mart` views, or local
+    Grafana OSS. That layer owns the `dw_bi` login and settings.

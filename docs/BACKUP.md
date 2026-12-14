@@ -2223,18 +2223,23 @@ alone do not perform these steps.
 **Pending first deployment.** [Warehouse](services/warehouse.md) holds one
 PostgreSQL database, `warehouse`, dumped by `warehouse-db-backup` as role
 `warehouse`. Recovery restores that dump into a fresh data directory, in which
-the first-init hook has recreated the roles. It adapts the generic
-[PostgreSQL procedure](#restore-a-database-dump) to the Warehouse stack; there
-is no other app file state to coordinate.
+the first-init hook has recreated the foundation roles. The next
+`warehouse-load` run restores the loader role and every grant. It adapts the
+generic [PostgreSQL procedure](#restore-a-database-dump) to the Warehouse
+stack; there is no other app file state to coordinate. The inbox dataset
+`/mnt/vm-pool/warehouse-inbox` must exist before step 7.
 
 <!-- dprint-ignore -->
 !!! warning "Roles and database grants are not in the dump"
     A single-database `pg_dump` carries no cluster-wide roles and no
     database-level grants such as `GRANT CONNECT ON DATABASE`. The first-init
     hook recreates `warehouse`, `dw_exporter`, and the exporter's `CONNECT`
-    grant. Any reader or loader role added later must be recreated from its
-    re-runnable migration, with its `CONNECT` grant, before the dump is
-    restored (step 5).
+    grant. Every `warehouse-load` run re-creates the loader and reader roles
+    when missing, sets `dw_loader`, and re-applies every grant. The dump
+    still contains `GRANT` statements to those roles, so step 5 creates them
+    as `NOLOGIN` placeholders; the placeholders only let those statements
+    apply. The `dw_mcp` login is restored by the workstation route's
+    one-shot `warehouse-db-roles` once that layer exists.
 
 Use Bash on `svlnas` as the deployment user, and run every step in the same
 session. Stop at the first failing step. The decrypted SQL is plaintext
@@ -2311,11 +2316,22 @@ arguments or history.
     sudo docker inspect --format '{{.State.Health.Status}}' warehouse-db
     ```
 
-5. Recreate every role added after the foundation layer, such as loader or
-    reader roles, by running its re-runnable migration against the fresh
-    database as `warehouse`, then re-apply its `GRANT CONNECT ON DATABASE
-    warehouse`. The foundation layer adds no such roles; this step applies once
-    those migrations exist.
+5. Create the six loader and reader roles as `NOLOGIN` placeholders, as
+    `warehouse`. The dump contains `GRANT` statements to `dw_loader`,
+    `dw_mcp`, `dw_bi`, `dw_read_typed`, `dw_read_mart`, and
+    `dw_read_private`, and the restore in step 6 stops on the first error:
+
+    ```bash
+    sudo docker exec -i warehouse-db psql -v ON_ERROR_STOP=1 -U warehouse -d warehouse <<'SQL'
+    CREATE ROLE dw_read_mart NOLOGIN;
+    CREATE ROLE dw_read_typed NOLOGIN;
+    CREATE ROLE dw_read_private NOLOGIN;
+    CREATE ROLE dw_loader NOLOGIN;
+    CREATE ROLE dw_mcp NOLOGIN;
+    CREATE ROLE dw_bi NOLOGIN;
+    SQL
+    ```
+
 6. Restore the dump as `warehouse`:
 
     ```bash
@@ -2325,13 +2341,25 @@ arguments or history.
     Any error stops the restore. Do not continue to step 7 after a failure;
     fix the cause and repeat from step 2, which stops `warehouse-db` before a
     new empty data directory is prepared.
-7. Start the full stack and verify schemas, representative row counts, and
-    grants against the selected recovery point:
+7. Confirm that the inbox dataset `/mnt/vm-pool/warehouse-inbox` exists;
+    `warehouse-load` fails the start without it. Start the full stack and
+    verify schemas, representative row counts, and grants against the selected
+    recovery point:
 
     ```bash
     sudo docker compose --project-name ix-warehouse -f compose.yaml up -d
     sudo docker exec warehouse-db psql -U warehouse -d warehouse -c '\dn+'
+    sudo docker logs warehouse-load
     ```
+
+    `warehouse-load` runs with the stack. It restores the `dw_loader` login
+    and password, the group memberships, and the `CONNECT` and `TEMPORARY`
+    grants, and rebuilds every view and grant. It leaves `dw_mcp` and `dw_bi`
+    as `NOLOGIN`; the workstation route's one-shot restores the `dw_mcp`
+    login once that layer exists. Confirm that the log shows one
+    `dccd.backup: complete` line. Inbox files loaded after the selected
+    recovery point load again if they are still in the inbox; the others are
+    skipped by hash.
 
     Confirm that `warehouse-db-backup` exits `0` with a new dump and that
     `up{job="postgres_warehouse"}` returns to `1`. Then resume scheduled
@@ -2360,7 +2388,10 @@ The run found that a single-database dump does not carry cluster-wide roles or
 database-level `CONNECT` grants; step 5 above covers roles added later. A
 TrueNAS host deployment, DCCD `-B` backup confirmation, and the Alloy scrape
 were not exercised. See the
-[full results](services/warehouse.md#synthetic-restore-evidence).
+[full results](services/warehouse.md#synthetic-restore-evidence). The same
+day, the loader end-to-end test confirmed that the next loader run re-creates
+dropped loader and reader roles; see
+[Loader Evidence](services/warehouse.md#loader-evidence).
 
 ---
 
@@ -2551,7 +2582,7 @@ backs up the named database engine, not arbitrary files on the volume).
 | TREK           | `./data/uploads`                                                                              | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK)                                                      | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database.                                                     |
 | Unifi          | `./data/config`                                                                               | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                               |
 | Unifi          | `./backups/autobackup`                                                                        | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo.           |
-| Warehouse      | None beyond the covered database                                                              | N/A                                                                                                                                          | vm-pool 3-layer; host verification pending | `./data/postgres` is the database dumped by `warehouse-db-backup`. Export files loaded later are reproducible only while the owner keeps them; the database is the source of truth for history.     |
+| Warehouse      | `/mnt/vm-pool/warehouse-inbox` (dataset `vm-pool/warehouse-inbox`)                            | **Critical mutable file state** (export files) until loaded; redundant afterwards                                                            | Unverified; separate `vm-pool` dataset     | Read-only to `warehouse-load`. Once loaded, `meta.raw_record` holds every record and `warehouse-db-backup` covers it. Keep original exports elsewhere until a load is confirmed.                    |
 
 ### Inventory — Services With No Database Backup Sidecar
 

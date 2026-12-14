@@ -1,9 +1,9 @@
 ---
 # Personal data warehouse: one PostgreSQL database with a schema per source
-# (TripIt, Untappd, later more). This layer holds the database, its backup and
-# its metrics only. Loaders, read-only roles and the workstation route are
-# added in follow-up changes; until then nothing outside warehouse-backend can
-# reach the database.
+# (TripIt, Untappd, later more). warehouse-load lands export files from the
+# SMB inbox and rebuilds the read-only views on every deployment. The
+# workstation route is a follow-up change; until then nothing outside
+# warehouse-backend can reach the database.
 
 services:
   warehouse-init:
@@ -14,6 +14,7 @@ services:
       POSTGRES_ADMIN_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-}
       WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
       DW_EXPORTER_PASSWORD: ${DW_EXPORTER_PASSWORD:-}
+      DW_LOADER_PASSWORD: ${DW_LOADER_PASSWORD:-}
       DB_ENC_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
     env_file:
       - path: ../shared/env/tz.env
@@ -35,7 +36,7 @@ services:
       - -ec
       - |-
         for name in POSTGRES_ADMIN_PASSWORD WAREHOUSE_DB_PASSWORD DW_EXPORTER_PASSWORD \
-          DB_ENC_PASSPHRASE; do
+          DW_LOADER_PASSWORD DB_ENC_PASSPHRASE; do
           value="$(printenv "$${name}" || true)"
           case "$${value}" in
             ""|GENERATE|CHANGE_ME)
@@ -105,6 +106,69 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+
+  # One-shot loader that runs with the DCCD backups: schema migrations, view
+  # rebuild, roles and grants, then every new export in the read-only inbox
+  # (see config/loader/load.sh). Same image as the database, so no new image
+  # needs adopting. The inbox is a separate SMB-shared dataset; Compose fails
+  # instead of creating the host path when it is missing.
+  warehouse-load:
+    image: docker.io/library/postgres:18.7-alpine3.25@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    container_name: warehouse-load
+    depends_on:
+      warehouse-db:
+        condition: service_healthy
+    user: "3139:3139" # svc-app-warehouse; the inbox ACL grants this account read access.
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      PGHOST: warehouse-db
+      PGDATABASE: warehouse
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
+      DW_LOADER_PASSWORD: ${DW_LOADER_PASSWORD:-}
+      MIN_RUNTIME_SECONDS: "4"
+    command:
+      - "sh"
+      - "/loader/load.sh"
+    restart: "no"
+    networks:
+      - warehouse-backend
+    mem_limit: ${LOADER_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    volumes:
+      - ./config/loader:/loader:ro
+      - type: bind
+        source: /mnt/vm-pool/warehouse-inbox
+        target: /inbox
+        read_only: true
+        bind:
+          create_host_path: false
+    labels:
+      # `dccd.sh -B` confirms exit 0, freshness and one "dccd.backup: complete"
+      # line once DCCD supports the label (#1337); until then it is inert.
+      - "dccd.backup=oneshot"
+      - "config.sha256=${CONFIG_HASH:-}"
+    healthcheck:
+      # Healthy while running; MIN_RUNTIME_SECONDS keeps a fast success alive
+      # past the first probe so `up --wait` accepts it, while an early failure
+      # exits first and fails the deployment.
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/inbox"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
 
   # Approved one-shot s6 exception (same as Paperless-ngx): /init rewrites
   # system configuration. Runs once per deployment and exits.
