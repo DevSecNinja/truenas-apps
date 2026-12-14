@@ -1474,6 +1474,32 @@ recognises three outer gates:
     `cert.${DOMAIN}` and `cert.$DOMAIN` conflict, and so do
     `cross.${DOMAIN}` and `${PREFIX}.example`. All of this fails closed.
 
+**TCP routers** (`traefik.tcp.routers.*` labels and `tcp.routers` in rules
+files) are checked too and identified as `<file>#tcp:<router>`, also in the
+exceptions registry, because Traefik keeps HTTP and TCP router names apart.
+Their only outer gate is a client certificate that Traefik terminates and
+requires: the router has TLS (`tls=true` or any `tls.*` setting, and not
+`tls=false`), is not `tls.passthrough`, and uses `tls.options=<name>@file`
+whose option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
+non-empty `caFiles`. Values are read as Traefik's decoder reads them,
+untrimmed: `tls.passthrough` is a Go bool (`ParseBool`, so `1` and `T` are
+true), and the `tls` section is enabled only by an empty value or a
+case-insensitive `true` (so `tls=T` turns TLS off). Any other value, such as
+an interpolation, fails closed. An HTTP router name may not start with `tcp:`,
+because it could shadow a TCP router's identity. In rules files, a known
+field spelled with other casing than Traefik documents (`TCP:`,
+`Passthrough:`, or `clientauthtype` in a TLS option's `clientAuth`) fails,
+because Traefik matches fields case-insensitively and the checker would miss
+it. For the same reason, a service whose effective labels (after any override
+is merged) set one `traefik.*` key twice with different casing fails. A router inherited from a base service that is
+disabled there is checked under the override that enables it. Traefik applies each TCP router's own TLS options, because
+it routes on the ClientHello before the handshake, so the HTTPS host map does
+not apply. A TCP router is never internal: entrypoint HTTP middlewares, such
+as the monitoring IP allowlist, do not apply to TCP. A TCP IP allowlist is a
+compensating control, not a gate. The warehouse Postgres route
+(`services/warehouse/compose.yaml#tcp:warehouse-pg-rtr`) is the first TCP
+router held to this rule.
+
 A router needs no gate when all its entrypoints are internal, its service is
 `noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
 `192.0.2.0/24` only). The checker derives internal entrypoints instead of

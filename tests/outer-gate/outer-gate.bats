@@ -296,7 +296,8 @@ EOF
     [[ "${output}" == *"services/plain/compose.yaml: service plain enables Traefik without an HTTP router"* ]]
     [[ "${output}" == *"services/traefik/config/rules/extra.yml#file-rtr: no outer gate"* ]]
     [[ "${output}" == *"services/traefik/config/rules/apps/open.yml#nested-rtr: no outer gate"* ]]
-    [[ "${output}" != *"tcponly"* ]]
+    [[ "${output}" == *"services/tcponly/compose.yaml#tcp:tcponly: no outer gate"* ]]
+    [[ "${output}" != *"service tcponly enables Traefik"* ]]
     [[ "${output}" == *"services/mixedproto/compose.yaml: service mixedproto enables Traefik without an HTTP router"* ]]
     [[ "${output}" == *"services/tcpmw/compose.yaml: service tcpmw enables Traefik without an HTTP router"* ]]
     [[ "${output}" == *"services/numeric/compose.yaml: service numeric enables Traefik without an HTTP router"* ]]
@@ -443,6 +444,151 @@ EOF
     check_fixture
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/cert/compose.yaml#cert-rtr: no outer gate"* ]]
+}
+
+@test "outer gate: a TCP router is gated only by a client certificate Traefik terminates and requires" {
+    cat >"${FIXTURE}/services/traefik/config/rules/mtls.yml" <<'EOF'
+---
+tls:
+  options:
+    mtls:
+      clientAuth:
+        clientAuthType: RequireAndVerifyClientCert
+        caFiles: [/certs/ca.pem]
+    optional:
+      clientAuth:
+        clientAuthType: VerifyClientCertIfGiven
+        caFiles: [/certs/ca.pem]
+tcp:
+  routers:
+    file-open:
+      rule: HostSNI(`*`)
+      entryPoints: [postgres]
+      service: db
+    file-gated:
+      rule: HostSNI(`file.example`)
+      entryPoints: [postgres]
+      service: db
+      tls:
+        options: mtls
+EOF
+    # An HTTP router of the same name stays separate from the TCP router.
+    write_app db \
+        'traefik.tcp.routers.db-rtr.rule=HostSNI(`db.example`)' \
+        'traefik.tcp.routers.db-rtr.entrypoints=postgres' \
+        'traefik.tcp.routers.db-rtr.tls=true' \
+        'traefik.tcp.routers.db-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.db-rtr.service=db' \
+        'traefik.tcp.services.db.loadbalancer.server.port=5432' \
+        'traefik.tcp.routers.short-rtr.rule=HostSNI(`short.example`)' \
+        'traefik.tcp.routers.short-rtr.tls=TRUE' \
+        'traefik.tcp.routers.short-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.short-rtr.tls.passthrough=F' \
+        'traefik.tcp.routers.short-rtr.service=db' \
+        'traefik.http.routers.db-rtr.rule=Host(`db.example`)' \
+        'traefik.http.routers.db-rtr.middlewares=chain-auth@file'
+    write_app weak \
+        'traefik.tcp.routers.default-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.default-rtr.tls=true' \
+        'traefik.tcp.routers.passthrough-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.passthrough-rtr.tls.passthrough=true' \
+        'traefik.tcp.routers.passthrough-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.disabled-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.disabled-rtr.tls=false' \
+        'traefik.tcp.routers.disabled-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.optional-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.optional-rtr.tls.options=optional@file' \
+        'traefik.tcp.routers.docker-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.docker-rtr.tls.options=mtls' \
+        'traefik.tcp.routers.internal-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.internal-rtr.entrypoints=internal' \
+        'traefik.tcp.routers.numeric-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.numeric-rtr.tls=true' \
+        'traefik.tcp.routers.numeric-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.numeric-rtr.tls.passthrough=1' \
+        'traefik.tcp.routers.interpolated-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.interpolated-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.interpolated-rtr.tls.passthrough=${PASSTHROUGH:-false}' \
+        'traefik.tcp.routers.toggle-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.toggle-rtr.tls=T' \
+        'traefik.tcp.routers.toggle-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.spaced-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.spaced-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.spaced-rtr.tls.passthrough= false'
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" != *"#tcp:db-rtr"* ]]
+    [[ "${output}" != *"#db-rtr"* ]]
+    [[ "${output}" != *"file-gated"* ]]
+    [[ "${output}" == *"services/traefik/config/rules/mtls.yml#tcp:file-open: no outer gate"* ]]
+    local router
+    [[ "${output}" != *"#tcp:short-rtr"* ]]
+    for router in default passthrough disabled optional docker internal numeric interpolated toggle spaced; do
+        [[ "${output}" == *"services/weak/compose.yaml#tcp:${router}-rtr: no outer gate"* ]]
+    done
+
+    # A recorded exception names the TCP router with its prefix.
+    rm -r "${FIXTURE}/services/weak"
+    write_exceptions '
+  - {file: services/traefik/config/rules/mtls.yml, router: "tcp:file-open", status: approved, reason: r, compensating_controls: [c], recorded: 2027-01-01, approved_by: DevSecNinja, approved_on: 2027-01-01, review_by: 2027-06-30}'
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+
+    # An HTTP router may not take the TCP prefix, which could shadow a TCP
+    # router's identity in either provider.
+    write_app clash \
+        'traefik.http.routers.tcp:db-rtr.rule=Host(`clash.example`)' \
+        'traefik.http.routers.tcp:db-rtr.middlewares=chain-auth@file'
+    printf -- '---\nhttp:\n  routers:\n    tcp:file-open:\n      rule: Host(`clash.example`)\n      middlewares: [chain-auth]\n      service: backend\n' \
+        >"${FIXTURE}/services/traefik/config/rules/clash.yml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/clash/compose.yaml: service clash has HTTP router tcp:db-rtr, which uses the reserved prefix tcp:"* ]]
+    [[ "${output}" == *"rules/clash.yml: HTTP router tcp:file-open uses the reserved prefix tcp:"* ]]
+
+    # Traefik matches file-provider fields case-insensitively, so a
+    # differently cased field could hide a router or a passthrough setting.
+    printf -- '---\nTCP:\n  routers:\n    hidden:\n      rule: HostSNI(`*`)\n      service: db\n' \
+        >"${FIXTURE}/services/traefik/config/rules/upper.yml"
+    printf -- '---\ntcp:\n  routers:\n    cased:\n      rule: HostSNI(`*`)\n      service: db\n      tls:\n        options: mtls\n        Passthrough: true\n' \
+        >"${FIXTURE}/services/traefik/config/rules/cased.yml"
+    # A base service disabled there and enabled only by an override is the
+    # override's responsibility.
+    write_app dormant 'traefik.enable=false' \
+        'traefik.tcp.routers.dormant-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.dormant-rtr.service=dormant'
+    printf -- "---\nservices:\n  dormant:\n    labels:\n      - 'traefik.enable=true'\n" \
+        >"${FIXTURE}/services/dormant/compose.srv.yaml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"rules/upper.yml: field TCP must use Traefik's documented casing"* ]]
+    [[ "${output}" == *"rules/cased.yml: field Passthrough must use Traefik's documented casing"* ]]
+    [[ "${output}" == *"services/dormant/compose.srv.yaml#tcp:dormant-rtr: no outer gate"* ]]
+
+    # Traefik sorts label keys and merges them case-insensitively, and reads
+    # TLS option fields the same way, so case variants of one key fail.
+    write_app dupcase \
+        'traefik.tcp.routers.dup-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.dup-rtr.tls=true' \
+        'traefik.tcp.routers.dup-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.dup-rtr.tls.passthrough=true' \
+        'traefik.tcp.routers.dup-rtr.TLS.Passthrough=false'
+    write_app merged \
+        'traefik.tcp.routers.merged-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.merged-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.merged-rtr.tls.passthrough=false'
+    printf -- "---\nservices:\n  merged:\n    labels:\n      - 'traefik.tcp.routers.merged-rtr.TLS.Passthrough=true'\n" \
+        >"${FIXTURE}/services/merged/compose.srv.yaml"
+    printf -- '---\ntls:\n  options:\n    alias:\n      clientAuth:\n        caFiles: [/certs/ca.pem]\n        clientAuthType: RequireAndVerifyClientCert\n        clientauthtype: NoClientCert\n' \
+        >"${FIXTURE}/services/traefik/config/rules/alias.yml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/dupcase/compose.yaml: service dupcase sets traefik.tcp.routers.dup-rtr.tls.passthrough more than once with different casing"* ]]
+    [[ "${output}" == *"services/merged/compose.srv.yaml: service merged sets traefik.tcp.routers.merged-rtr.tls.passthrough more than once with different casing"* ]]
+    [[ "${output}" != *"services/merged/compose.yaml: service merged sets"* ]]
+    [[ "${output}" == *"rules/alias.yml: field clientauthtype must use Traefik's documented casing"* ]]
 }
 
 @test "outer gate: the Docker provider must not expose containers by default" {
