@@ -479,6 +479,23 @@ def prune_empty(root, start):
         directory = os.path.dirname(directory)
 
 
+def complete_trip(trip):
+    """Every requested section is present as a list, and each day is well formed."""
+    sections = ("days", "accommodations", "travellers", "unplanned_places", "unscheduled_reservations")
+    if not all(isinstance(trip.get(name), list) for name in sections):
+        return False
+    lists = ("unplanned_places", "unscheduled_reservations", "accommodations", "travellers")
+    if not all(isinstance(item, dict) for name in lists for item in trip[name]):
+        return False
+    return all(
+        isinstance(day, dict) and all(
+            isinstance(day.get(name), list) and all(isinstance(item, dict) for item in day[name])
+            for name in ("places", "day_notes", "reservations")
+        )
+        for day in trip["days"]
+    )
+
+
 def fetch(client):
     listing = client.get("/api/v1/trips")
     if not isinstance(listing, dict) or not isinstance(listing.get("trips"), list):
@@ -491,7 +508,7 @@ def fetch(client):
         detail = client.get(f"/api/v1/trips/{tid}?include={TRIP_SECTIONS}", allow_missing=True)
         if detail is MISSING:
             continue  # Deleted between the list and the fetch.
-        if not isinstance(detail, dict) or detail.get("id") != tid:
+        if not isinstance(detail, dict) or detail.get("id") != tid or not complete_trip(detail):
             raise ExportError(f"GET /api/v1/trips/{tid}: unexpected payload shape")
         trips.append(detail)
     bucket = client.get("/api/v1/bucket-list")

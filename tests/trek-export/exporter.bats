@@ -282,12 +282,14 @@ GET /api/v1/stats"
     assert_output "dccd.backup: failed GET /api/v1/trips/15: unexpected payload shape"
     assert_equal "$(snapshot)" "${before}"
 
-    # Renders fail only after the fetch; nothing may have moved by then.
-    mutate 'bad = dict(s["trips"]["15"]); bad["days"] = [None]; s["detail_override"] = {"15": bad}'
-    run python3 "${JOB}"
-    assert_failure
-    assert_output --partial "dccd.backup: failed AttributeError"
-    assert_equal "$(snapshot)" "${before}"
+    # Missing or malformed sections are rejected before anything moves.
+    for bad in 'bad["days"] = None' 'del bad["travellers"]' 'bad["days"] = [None]' 'bad["days"] = [dict(bad["days"][0] if bad["days"] else {}, places=None)]'; do
+        mutate "bad = dict(s['trips']['12']); ${bad}; s['detail_override'] = {'12': bad}"
+        run python3 "${JOB}"
+        assert_failure
+        assert_output "dccd.backup: failed GET /api/v1/trips/12: unexpected payload shape"
+        assert_equal "$(snapshot)" "${before}"
+    done
     assert_dir_exists "${EXPORT_DIR}/trips/2025/2025-03-01_zurich-weekend"
 }
 

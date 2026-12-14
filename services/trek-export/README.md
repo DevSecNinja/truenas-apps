@@ -88,7 +88,8 @@ Each run:
     honouring `Retry-After`. A 900-second deadline covers the whole fetch,
     including successful requests and each request's timeout.
 4. The run fails closed: `401`, `403`, any other HTTP error, an expired
-    deadline or an unexpected payload (including a JSON `null` trip) aborts it
+    deadline or an unexpected payload (a JSON `null` trip, or a requested section
+    that is missing or not a list) aborts it
     with no changes on disk.
 5. The [empty-list guard](#troubleshooting) runs.
 6. Every output file is rendered in memory. A payload that cannot be rendered
