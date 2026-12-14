@@ -666,7 +666,8 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
     defaults: { systemAgent: { agentId: "main" } },
     entries: {
     main: {
-      tools: { deny: ["homeassistant__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] },
+      // Keep the prefixes of every other MCP agent in this list (see Trek Access).
+      tools: { deny: ["homeassistant__*", "trek__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] },
     },
     "home-assistant": {
       workspace: "~/.openclaw/workspace-ha",
@@ -970,6 +971,7 @@ The reference configuration in JSON5:
 ```
 
 - Setting `agents.entries.main.tools.deny` replaces the whole array. Read the current value first and include the prefixes of every other MCP agent, not only `homeassistant__*`.
+- The server's `toolFilter` limits which Trek tools exist, not which agents can call them. Only an agent's own allow list or a `trek__*` deny keeps it away from them. The `home-assistant` agent's non-empty allow list already does. Any other agent that can receive traffic, including a `systemAgent` fallback other than `main`, needs `trek__*` in its deny list too. Otherwise keep the fallback on `main`. Run the `tools.effective` check below for each of these agents.
 - The global settings from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) (`tools.agentToAgent.enabled: false`, `tools.sessions.visibility: "self"`, `agents.ownership: "explicit"` and `agents.defaults.systemAgent.agentId`) must stay in place. Apply them as described there if they are missing.
 - No binding is needed to use the agent from the Control UI. To route a chat room to it, add a peer route and follow the `bindings` merge rules in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent).
 
@@ -990,7 +992,7 @@ Every write runs offline with the gateway stopped. Define `openclaw_offline` fro
     for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
     ```
 
-    Then run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent): its deny entries must show as `excluded`, and no `trek__*` tool may appear.
+    Then run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent): its deny entries must show as `excluded`, and no `trek__*` tool may appear. Repeat it for every other agent except `trek` that can receive traffic, such as a `systemAgent` fallback other than `main`.
 
 4. **Phase 2, server entry**: substitute the real domain for `<DOMAINNAME>`. The gateway stays stopped for the login in step 5:
 

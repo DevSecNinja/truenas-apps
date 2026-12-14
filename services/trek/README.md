@@ -311,7 +311,7 @@ Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
 
 OpenClaw reads trips from TREK with a dedicated read-only `trek` agent through
 TREK's MCP addon. Setup, verification and the full design are in the
-[OpenClaw Trek access section](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trek-access-read-only).
+[OpenClaw Trek access section](openclaw.md#trek-access-read-only).
 
 - **Addon**: a TREK administrator enables MCP under **Admin > Addons** on the
     AI tile (addon id `mcp`). This deployment enables no add-ons by itself.
