@@ -1177,7 +1177,9 @@ policy. Successful guarded synthetic restore alone does not establish
 dependency safety or production acceptance. Pocket ID's
 [dated backup-only exception](services/pocket-id.md#temporary-backup-risk-exception-2026-11-21)
 does not cover Dawarich, Open Archiver, TREK or any other 4.9.2 stack,
-and does not approve v5 migration.
+and does not approve v5 migration. Warehouse has its own
+[proposed, not yet approved exception](services/warehouse.md#proposed-backup-exception);
+its rollout is blocked until the owner approves it.
 
 Keep this constraint until an intentional migration validates:
 
@@ -2349,7 +2351,9 @@ arguments or history.
 
 On **2026-12-13**, a disposable rootless Podman stack (docker-compose v5.4.0
 against the Podman socket) ran the Warehouse Compose file with synthetic
-secrets. `warehouse-init` refused a `GENERATE` sentinel, the role hook created
+secrets. `warehouse-init` refused a `GENERATE` sentinel, `pg_hba.conf`
+rejected the superuser over TCP while SCRAM logins for other roles worked, the
+role hook created
 the expected roles, the exporter reported `pg_up 1`, and `warehouse-db-backup`
 exited `0` with a GPG+ZSTD dump and SHA1 sidecar owned `3139:3139`, mode
 `0600`. The dump verified, decrypted, and restored as `warehouse` into a

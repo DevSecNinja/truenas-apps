@@ -61,8 +61,9 @@ services:
       retries: 3
 
   # The upstream Alpine entrypoint runs the role-bootstrap hook on first
-  # initialisation. `postgres` stays a local-only superuser; the `warehouse`
-  # owner role and the exporter role are created by config/initdb.
+  # initialisation. `postgres` is a local-only superuser (Unix socket via
+  # `docker exec`); the `warehouse` owner role and the exporter role are
+  # created by config/initdb.
   warehouse-db:
     image: docker.io/library/postgres:18.7-alpine3.25@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     container_name: warehouse-db
@@ -80,6 +81,11 @@ services:
       WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
       DW_EXPORTER_PASSWORD: ${DW_EXPORTER_PASSWORD:-}
     restart: on-failure:3
+    # `postgres` is local-only: config/postgres/pg_hba.conf rejects it over TCP.
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
     networks:
       - warehouse-backend
     mem_limit: ${DB_MEM_LIMIT:-512m}
@@ -96,6 +102,7 @@ services:
     volumes:
       - ./data/postgres:/var/lib/postgresql
       - ./config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro
+      - ./config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
       # Probe through the owner role so a missing bootstrap fails the deploy.
       test:

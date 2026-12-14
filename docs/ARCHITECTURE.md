@@ -1355,12 +1355,12 @@ deployment through the [rollout after merge](services/warehouse.md#rollout-after
 It has no web UI, Traefik router, published port, DNS record, or Homepage tile.
 All database traffic stays on the internal `warehouse-backend` network.
 
-| Component               | Access and isolation                                                                                                |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `warehouse-db`          | `warehouse-backend` only; runs as `70:70`, read-only root, dropped capabilities; SCRAM-SHA-256 for TCP logins       |
-| `warehouse-db-backup`   | `warehouse-backend`; dumps as role `warehouse`; approved one-shot writable-root s6 exception with five capabilities |
-| `warehouse-db-exporter` | `warehouse-backend`; connects as `pg_monitor` role `dw_exporter` with read-only transactions                        |
-| `warehouse-init`        | No network; validates secrets, then prepares only `./data/postgres` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`          |
+| Component               | Access and isolation                                                                                                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `warehouse-db`          | `warehouse-backend` only; runs as `70:70`, read-only root, dropped capabilities; repo-tracked `pg_hba.conf` rejects the `postgres` superuser over TCP and requires SCRAM-SHA-256 for every other role |
+| `warehouse-db-backup`   | `warehouse-backend`; dumps as role `warehouse`; approved one-shot writable-root s6 exception with five capabilities                                                                                   |
+| `warehouse-db-exporter` | `warehouse-backend`; connects as `pg_monitor` role `dw_exporter` with read-only transactions                                                                                                          |
+| `warehouse-init`        | No network; validates secrets, then prepares only `./data/postgres` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                            |
 
 ```mermaid
 flowchart LR

@@ -23,6 +23,7 @@ workstation route are follow-up changes listed under [Roadmap](#roadmap).
 
 - [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/compose.yaml)
 - [config/initdb/10-warehouse-roles.sql](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/config/initdb/10-warehouse-roles.sql)
+- [config/postgres/pg_hba.conf](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/config/postgres/pg_hba.conf)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/secret.sops.env)
 
 These source links target the repository's default branch.
@@ -94,16 +95,32 @@ reads the role passwords from the container environment; no shell wrapper is
 used. The hook runs only when `./data/postgres` is empty, so changing the file
 or a password later does not modify existing roles.
 
-| Role          | Attributes                                                                                            | Purpose                                                    |
-| ------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `dw_exporter` | `LOGIN`, non-superuser, member of `pg_monitor`, connection limit 3, read-only transactions            | Metrics for `warehouse-db-exporter`                        |
-| `postgres`    | Superuser; password `POSTGRES_ADMIN_PASSWORD`                                                         | Local administration only; not passed to any other service |
-| `warehouse`   | `LOGIN`, non-superuser, `CREATEROLE`, `NOCREATEDB`, `NOREPLICATION`, `NOBYPASSRLS`; owns the database | Schema owner, backup source, health check                  |
+| Role          | Attributes                                                                                            | Purpose                                                                       |
+| ------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `dw_exporter` | `LOGIN`, non-superuser, member of `pg_monitor`, connection limit 3, read-only transactions            | Metrics for `warehouse-db-exporter`                                           |
+| `postgres`    | Superuser; password `POSTGRES_ADMIN_PASSWORD`                                                         | Local administration over the container's Unix socket only; rejected over TCP |
+| `warehouse`   | `LOGIN`, non-superuser, `CREATEROLE`, `NOCREATEDB`, `NOREPLICATION`, `NOBYPASSRLS`; owns the database | Schema owner, backup source, health check                                     |
 
 `CREATEROLE` lets later migrations create the loader and reader roles without
 the superuser. PostgreSQL 16 and later limit a `CREATEROLE` role to managing
 the roles it created. The hook revokes database access and `CREATE` on schema
 `public` from `PUBLIC`, then grants `CONNECT` only to `dw_exporter`.
+
+### Client Authentication
+
+`warehouse-db` starts with `-c hba_file=/etc/postgresql/pg_hba.conf`, which
+points at the read-only `config/postgres/pg_hba.conf`. The image's generated
+`pg_hba.conf` in the data directory, which allows every role from any address,
+is therefore never used.
+
+| Rule                             | Effect                                                                 |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| `local all all trust`            | Unix socket inside the container, reachable only through `docker exec` |
+| `host all postgres all reject`   | The superuser cannot log in over TCP, including loopback               |
+| `host all all all scram-sha-256` | Every other role needs its SCRAM password                              |
+
+No rule names the `replication` database, so replication connections are
+refused.
 
 ### Identity and Hardening
 
@@ -138,18 +155,109 @@ deployment and exits.
 
 ### Image Review
 
-Every image is already adopted elsewhere in this repository; this stack
-introduces no new image.
+Reviewed **2026-12-13** under
+[Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance).
+Each image was scanned at its exact pinned index digest for `linux/amd64`
+(the svlnas platform) with Trivy **0.76.0**, vulnerability DB updated
+**2026-12-13T13:00:50Z**, scans run around **2026-12-13T22:36Z**. Counts are
+raw Trivy entries, not deduplicated findings. Reuse in other stacks is not
+treated as clearance.
 
-| Image                                                   | Existing use                                                                                                                                       |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docker.io/library/busybox:1.38.0`                      | Init containers across the repository, same digest as most stacks                                                                                  |
-| `docker.io/library/postgres:18.7-alpine3.25`            | Same pin as the pending Paperless-ngx change ([#1338](https://github.com/DevSecNinja/truenas-apps/pull/1338)); Outline and Gatus run `18.6-alpine` |
-| `docker.io/nfrastack/db-backup:4.9.2`                   | Dawarich, Open Archiver, Pocket ID, TREK                                                                                                           |
-| `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | Dawarich, Immich, Outline                                                                                                                          |
+| Image                                                   | Maintenance flag (confidence) | HIGH/CRITICAL in the exact artifact                                                                                | Decision                                                              |
+| ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `docker.io/library/busybox:1.38.0`                      | well maintained (high)        | None                                                                                                               | Adopt                                                                 |
+| `docker.io/library/postgres:18.7-alpine3.25`            | well maintained (high)        | Alpine 3.25.0 packages: none. Bundled `gosu` Go binary (stdlib 1.24.6): 1 CRITICAL, 25 HIGH                        | Adopt; `gosu` is not executed (below)                                 |
+| `docker.io/nfrastack/db-backup:4.9.2`                   | unmaintained tag (high)       | Alpine 3.24.1 packages: 4 CRITICAL, 182 HIGH. Bundled `age`, `influx`, `influxd` Go binaries: 4 CRITICAL, 103 HIGH | **Blocked** pending the [owner exception](#proposed-backup-exception) |
+| `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | well maintained (high)        | None (9 UNKNOWN in the Go binary)                                                                                  | Adopt                                                                 |
 
-Reuse does not clear the known limits of the nfrastack `4.9.2` compatibility
-image; see the [v4 compatibility constraint](../BACKUP.md#v4-compatibility-constraint).
+Evidence:
+
+- **PostgreSQL:** Docker Official Image, rebuilt by the docker-library
+    maintainers for PostgreSQL minor releases and Alpine updates; 18.7 is the
+    fixed PostgreSQL release for the 2026 client and server advisories listed
+    below. The container starts as `user: "70:70"`, and the upstream entrypoint
+    calls `gosu` only when it starts as root, so the flagged `gosu` binary is
+    never executed in this stack.
+- **postgres-exporter:** Prometheus community project;
+    [v0.21.1](https://github.com/prometheus-community/postgres_exporter/releases/tag/v0.21.1)
+    (2026-11-18) is the latest release. `FROM scratch`, runs as `nobody`.
+- **nfrastack 4.9.2:** upstream fixes only the latest release
+    ([SECURITY.md](https://github.com/nfrastack/db-backup/blob/5.0.11/SECURITY.md));
+    the current release is
+    [5.2.0](https://github.com/nfrastack/db-backup/releases/tag/5.2.0)
+    (2026-12-13). Version 5 is not a drop-in replacement for the v4 commands,
+    logs and restore workflow that DCCD checks; see the
+    [v4 compatibility constraint](../BACKUP.md#v4-compatibility-constraint).
+    Pocket ID's backup-only exception does not cover this stack.
+
+Saved scan JSON SHA256: busybox
+`253298d5919c03c5c98a6c3dfaf62d485de18fab2e35bbec1ac5f105b5bc9f90`, postgres
+`d7b9cb91784ba139f6144f736a2251a9d05e807a4b78f978602724af516297a8`, nfrastack
+`0602643602e64122039823893c75ad6615aee133da980eaca07609e496a4611f`,
+postgres-exporter
+`70e2c913870cb356253598b9e897c18fea56f8eba96db47504c72e0eaa9b9895`.
+
+### Proposed Backup Exception
+
+<!-- dprint-ignore -->
+!!! danger "Not approved"
+    This is a proposed exception for the owner to accept or reject. Until
+    @DevSecNinja approves it, `warehouse-db-backup` is not cleared and the
+    [rollout](#rollout-after-merge) must not be executed.
+
+**Exact scope:** `docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412`,
+`linux/amd64`, as `warehouse-db-backup` only, with the current Compose:
+
+- Manual one-shot job `01`: `pg_dump` of database `warehouse` as the
+    non-superuser owner role over `warehouse-backend`, GPG, ZSTD, SHA1,
+    2880-minute retention, output only to `./backups/db-backup:/backup`.
+- Network `warehouse-backend` only (internal, no egress), no published ports,
+    no Docker socket, no other host paths; only `tz.env` and explicit backup
+    variables.
+- Root s6 with a writable root filesystem, `no-new-privileges`,
+    `cap_drop: ALL`, and only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`,
+    `SETGID`; the image-local `warehousebackup` identity is 3139:3139.
+
+**Applicable findings** (exercised by job `01`):
+
+- `postgresql18-client` and `libpq` **18.6-r0**, 38 HIGH entries each, all
+    fixed in **18.7-r0**. Most describe server-side code (PL/Perl, PL/Tcl,
+    planner, `dblink`) that the client binaries do not run; the server is
+    PostgreSQL 18.7. Two concern `pg_dump` output itself:
+    **CVE-2026-116318** (improper constraint quoting) and
+    **CVE-2026-116330** (predictable restriction key in the restore script).
+    Both need an attacker who can already create database objects in
+    `warehouse` and fire only when a dump is restored. Only the `warehouse`
+    owner role has DDL rights; future loaders insert rows only.
+- `openssl`/`libssl3`/`libcrypto3` **3.5.7-r0**, `krb5-libs` **1.22.2-r1** and
+    `musl` **1.2.6-r2** (HIGH, fixed) are loaded by `pg_dump`. The server has
+    no TLS or Kerberos configured, so those code paths are not negotiated; the
+    musl `regcomp` issue was assessed for Pocket ID's job scripts but was not
+    separately verified for the pgsql path.
+
+**Not exercised by job `01`:** `perl` (3 CRITICAL), `brotli-libs` (1 CRITICAL),
+`mariadb-*`, `sqlite`, `git`, `python3`, `sudo`, `curl`, and the bundled
+`age`/`influx`/`influxd` binaries. This rests on inspection of the job
+configuration, not on proof that no path reaches them.
+
+**Mitigations:** least-privilege source role (not the superuser), internal
+network without egress, run-and-exit lifecycle, encrypted output, and the
+restore procedure restores as the non-superuser owner into a fresh directory.
+
+**Residual risk:** a compromised backup container runs as root with
+`DAC_OVERRIDE`, can read the owner password and `DB_ENC_PASSPHRASE`, and can
+tamper with backup output. A dump taken after an owner-role compromise could
+carry SQL that runs on restore. Encryption does not authenticate the dump.
+
+**Review and exit:** expires **2027-01-13** with no automatic renewal.
+Exit requires a maintained v4-compatible artifact, or a validated migration to
+a supported release, with an exact-digest scan, a synthetic backup/restore and
+DCCD `-B` log compatibility. New relevant findings, a digest change or a
+broader scope require a fresh review. No other stack, image, platform or
+engine is covered.
+
+**Approval:** _pending; to be recorded by @DevSecNinja with the date and the
+approving statement. Agents do not fill in this field._
 
 ## Secrets
 
@@ -249,6 +357,7 @@ production credentials or data were used.
 | Check          | Verified outcome                                                                                                                                                                                                   |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Fail closed    | `warehouse-init` refused a `GENERATE` sentinel                                                                                                                                                                     |
+| Client auth    | `postgres` was rejected over the network and over loopback TCP by `pg_hba.conf` and worked over the local socket; `warehouse` authenticated with SCRAM over the network and a wrong password was rejected          |
 | Role bootstrap | `warehouse-db` (`postgres:18.7-alpine3.25`, digest `160c9d77…`) initialised; `warehouse` is a non-superuser with `CREATEROLE` that owns the database, and `dw_exporter` is a `pg_monitor` member that cannot write |
 | Owner workflow | As `warehouse`, without superuser, created a synthetic `tripit` schema, raw JSONB table, typed view, and reader role                                                                                               |
 | Metrics        | `warehouse-db-exporter` reported `pg_up 1` as `dw_exporter`                                                                                                                                                        |
@@ -287,6 +396,11 @@ the Alloy scrape.
     reviewed, re-runnable migration so a restore can recreate them.
 
 ## Rollout After Merge
+
+<!-- dprint-ignore -->
+!!! warning "Blocked until the backup exception is approved"
+    Do not execute this rollout until @DevSecNinja approves the
+    [proposed backup exception](#proposed-backup-exception).
 
 <!-- dprint-ignore -->
 !!! warning "Generate the secrets before merging"
@@ -345,16 +459,18 @@ On `svlnas`, the aliases must already be sourced from
     The items below are planned follow-up changes. None of them is part of
     this stack yet.
 
-1. **Generic loader:** a one-shot that ingests export files dropped in an inbox
-    on the NAS into raw JSONB landing tables plus typed SQL views. It runs with
-    the DCCD backups through the `dccd.backup=oneshot` label. TripIt is the
-    first source.
+1. **Generic loader:** a one-shot that loads export files into raw JSONB
+    landing tables plus typed SQL views. The owner copies exports to an SMB
+    share backed by the warehouse inbox on the NAS. The loader runs with the
+    DCCD backups through the `dccd.backup=oneshot` label. TripIt is the first
+    source.
 2. **Untappd and marts:** the Untappd source, plus cross-source views in a
     `mart` schema.
 3. **Workstation access:** a Traefik TCP route on `:5432` with Postgres
     STARTTLS gated by mTLS (client certificate), allowlisted to LAN and
     WireGuard. A local stdio MCP server (Google MCP Toolbox) on the owner's
-    workstation connects as a read-only `dw_mcp` role.
-4. **Presentation (optional):** Grafana Cloud through a Private Data Source
-    Connect agent limited to a `dw_bi` role on `mart` views, or local
-    Grafana OSS.
+    workstation connects as a read-only `dw_mcp` role that can read only the
+    typed and `mart` views, never the raw landing tables or private views.
+4. **Presentation:** deferred. No dashboard or other off-site path is planned
+    yet, so warehouse data does not leave the NAS except through the owner's
+    own MCP client.

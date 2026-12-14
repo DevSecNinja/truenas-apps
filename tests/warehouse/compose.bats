@@ -69,6 +69,15 @@ q() {
     q '.services."warehouse-db".healthcheck.test[1]' | grep -q -- '-U warehouse -d warehouse'
 }
 
+@test "the superuser is local-only and every TCP login uses SCRAM" {
+    local hba="${REPO_ROOT}/services/warehouse/config/postgres/pg_hba.conf"
+    [ "$(q '.services."warehouse-db".command | join(" ")')" = "postgres -c hba_file=/etc/postgresql/pg_hba.conf" ]
+    q '.services."warehouse-db".volumes[]' | grep -qx './config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro'
+    # Only the rule lines, in order: the reject must precede the SCRAM allow.
+    [ "$(grep -Ev '^\s*(#|$)' "${hba}" | tr -s ' ' | paste -sd '|')" = \
+        "local all all trust|host all postgres all reject|host all all all scram-sha-256" ]
+}
+
 @test "the role hook keeps the owner and exporter non-superuser and closes PUBLIC access" {
     grep -qxF '\set ON_ERROR_STOP on' "${ROLES_SQL}"
     grep -qx 'CREATE ROLE warehouse LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS' "${ROLES_SQL}"
