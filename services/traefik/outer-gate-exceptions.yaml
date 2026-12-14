@@ -56,6 +56,17 @@ requests:
         OAuth issuer and resource bound to the TREK host.
       - No desktop access; only the source-restricted OpenClaw path stays open.
     recorded: 2026-12-13
+  - id: trek-calendar-feeds
+    service: trek
+    status: requested
+    summary: Calendar apps subscribe to TREK's per-trip and all-trips ICS feeds with a secret token in the URL and cannot
+      complete Forward Auth, so subscriptions stop updating. The feeds include booking confirmation numbers and notes.
+    options:
+      - A dedicated router for GET on exactly the two feed path patterns, limited to the home and VPN source ranges, rate
+        limited, with access logs off because the token is in the URL. The URL token is the only credential, so this needs
+        an approved exception.
+      - Subscriptions stop working; use the one-time ICS download from the signed-in web interface instead.
+    recorded: 2026-12-14
 exceptions:
   - file: services/bitwarden/compose.yaml
     router: bitwarden-rtr

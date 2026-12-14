@@ -1280,7 +1280,10 @@ range, reach `trek-rtr`, and a bearer-token client cannot complete Forward Auth.
 Only the browser consent step works. Merging this change without an approved
 option disconnects desktop MCP clients from TREK until the owner chooses one.
 The options are in request `trek-desktop-mcp-clients`
-([Desktop MCP Clients](services/trek.md#desktop-mcp-clients)).
+([Desktop MCP Clients](services/trek.md#desktop-mcp-clients)). Calendar feed
+subscriptions are blocked too, pending the owner's decision on request
+`trek-calendar-feeds`
+([Calendar Feed Subscriptions](services/trek.md#calendar-feed-subscriptions)).
 
 `trek-monitor` restricts `monitoring` requests to the TREK Host and
 exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
@@ -1586,6 +1589,9 @@ Current requests, none approved:
 - `trek-desktop-mcp-clients`: desktop MCP clients using TREK's OAuth flow from a
     workstation are refused by Forward Auth
     ([Desktop MCP Clients](services/trek.md#desktop-mcp-clients)).
+- `trek-calendar-feeds`: calendar apps subscribed to TREK's ICS feeds cannot
+    complete Forward Auth, so subscriptions stop updating
+    ([Calendar Feed Subscriptions](services/trek.md#calendar-feed-subscriptions)).
 
 ### Forward Auth Login Providers
 

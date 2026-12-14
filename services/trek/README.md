@@ -192,6 +192,56 @@ Options for the owner:
 Nothing is approved. Only the owner chooses; the same registry rules as for the
 [mobile app](#mobile-app-access) apply.
 
+### Calendar Feed Subscriptions
+
+**Pending exception request, not approved.** The request is
+`trek-calendar-feeds` under `requests` in
+`services/traefik/outer-gate-exceptions.yaml`.
+
+Findings from upstream at tag `v5.3.0`:
+
+- **Routes** ([`feeds.controller.ts`](https://github.com/liketrek/TREK/blob/v5.3.0/server/src/nest/feeds/feeds.controller.ts)):
+    anonymous `GET /api/feed/trip/<token>.ics` (one trip) and
+    `GET /api/feed/user/<token>.ics` (every trip the user can open, from 90 days
+    ago), with an optional `?days=0` query. Feed URLs are built from `APP_URL`.
+    Calendar apps re-read them hourly (`REFRESH-INTERVAL PT1H`).
+- **Token:** a random UUID v4 stored per trip or per user
+    ([`feeds.service.ts`](https://github.com/liketrek/TREK/blob/v5.3.0/server/src/nest/feeds/feeds.service.ts)).
+    It is the only credential. Signed-in users can rotate or disable it in the
+    web interface (`/api/trips/:tripId/feed/token` needs `share_manage`;
+    `/api/feed/user/token`).
+- **Contents:** the subscription feeds include bookings with their
+    confirmation numbers and notes, plus the trip description and day notes
+    ([`calendar.service.ts`](https://github.com/liketrek/TREK/blob/v5.3.0/server/src/nest/calendar/calendar.service.ts)
+    `TripCalendarOptions`: `includeReservations` is on unless set to false,
+    and the feed routes never set it). Anyone with the URL can read them.
+
+Impact of this change: Forward Auth now covers these paths and a calendar app
+cannot complete it, so subscriptions stop updating once this merges, even on
+the LAN or VPN. Cloud calendar services, which fetch from their own servers,
+could never reach the internal-only hostname; only on-device calendar apps on
+the LAN or VPN were affected.
+
+Options for the owner:
+
+- **A. Narrow feed router (needs the owner's approved exception):** a
+    `trek-feed-rtr` with:
+    - rule ``Host(`trek.${DOMAINNAME}`) && Method(`GET`) && PathRegexp(`^/api/feed/(trip|user)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.ics$`)``;
+    - middlewares `chain-no-auth-mobile@file` (source allowlist,
+        identity-header stripping, rate limiting, and secure headers);
+    - access logs off, because the token is in the URL.
+
+    The shared `mobile-ipallowlist` also admits a non-home subnet today, so
+    anyone on that network holding a feed URL could read the feed. A
+    TREK-specific allowlist limited to the home and VPN ranges would be
+    narrower. TREK's own headers chain differs from the shared one, which does
+    not matter for ICS. The route cannot be recorded without the owner's
+    approval, because new routes cannot be pending in the registry.
+- **B. No subscriptions:** accept that subscriptions stop working and use the
+    one-time ICS download in the signed-in web interface.
+
+This section makes no recommendation; the owner decides.
+
 ## Architecture
 
 ```mermaid
@@ -455,7 +505,9 @@ sourced. The PR #954 steps above are unchanged.
 Merging this change without an approved option disconnects desktop MCP clients
 from TREK until the owner chooses one; see
 [Desktop MCP Clients](#desktop-mcp-clients). The mobile app is also blocked
-until the owner decides on [Mobile App Access](#mobile-app-access).
+until the owner decides on [Mobile App Access](#mobile-app-access), and calendar
+subscriptions stop updating until the owner decides on
+[Calendar Feed Subscriptions](#calendar-feed-subscriptions).
 
 1. Deploy all apps:
 
