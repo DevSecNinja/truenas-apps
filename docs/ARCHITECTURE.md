@@ -1487,7 +1487,7 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 ```
 
 - Prefer a dedicated health endpoint over `/`. Keep `/` only when the app has no usable unauthenticated one.
-- Use `PathPrefix` only when an exact path is impossible, with a comment that justifies it.
+- Use `PathPrefix` only when an exact path is impossible. Add the router to `PREFIX_ROUTERS` in `tests/monitoring/routers.bats` with a comment giving the reason. `PathPrefix(`/`)` is never allowed.
 - Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. This includes routers in server overrides that replace the labels with `labels: !override` (the svlazext AdGuard and Traefik Forward Auth routers). Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
 
 | Router                         | Health path         | Note                                                          |
@@ -1527,12 +1527,12 @@ Some health paths still return data, reachable only from the Gatus subnet:
 
 `tests/monitoring/routers.bats` enforces the scope offline. It runs in the `monitoring-router-tests` lefthook pre-commit command and in the Tests workflow, and fails when:
 
-- a router on `monitoring` does not match exactly `Host && Path/PathPrefix && Method(GET|HEAD)`. It reads Docker labels in `services/*/compose*.yaml` (override files merged over their `compose.yaml`; a `labels: !override` or `!reset` list replaces the base labels) and file-provider routers in `services/traefik/config/rules/`.
-- any router has no entrypoints (`entrypoints` label or `entryPoints` key), or a service sets `traefik.enable=true` without any router label, which gives it an implicit router on every entrypoint. Traefik label keys are matched case-insensitively, as Traefik reads them.
+- a router on `monitoring` does not match exactly `Host && Path && Method(GET|HEAD)`, or uses `PathPrefix` without a `PREFIX_ROUTERS` entry. It reads Docker labels in `services/*/compose*.yaml` (override files merged over their `compose.yaml`; a `labels: !override` or `!reset` list replaces the base labels) and every YAML file under `services/traefik/config/rules/`, recursively. A TOML file there fails the guard, because it is not parsed.
+- any router has no entrypoints (`entrypoints` label or `entryPoints` key), or a service sets `traefik.enable=true` without an HTTP router label and Traefik would still generate its default HTTP router on every entrypoint (it skips that only for TCP- or UDP-only containers without HTTP service or middleware labels). Traefik label keys are matched case-insensitively, as Traefik reads them.
 - a TCP router (Docker label or file provider) has no entrypoints or uses `monitoring`. A TCP router would bypass the HTTP path scoping.
 - a Gatus check through `http://172.30.100.6:8444` (`gatus.url` labels or static endpoints in `services/gatus/config/config.yaml`) has no scoped monitoring router for the same Host, path and method (Gatus defaults to `GET`).
 
-The `PENDING_ROUTERS` list in the test skips `traefik-monitor`, `traefik-rtr` (`services/traefik/compose.svlazext.yaml`) and `dozzle-monitor` only while they are unscoped. Remove the entries after PR #1362 and PR #1359 merge. `scripts/check-outer-gates.mjs` exempts `monitoring` as a single-consumer entrypoint; this guard covers that entrypoint instead.
+The guard fails when a file cannot be read, instead of passing with no findings. The `PENDING_ROUTERS` list in the test skips `traefik-monitor`, `traefik-rtr` (`services/traefik/compose.svlazext.yaml`) and `dozzle-monitor` only while they are unscoped. Remove the entries after PR #1362 and PR #1359 merge. `scripts/check-outer-gates.mjs` exempts `monitoring` as a single-consumer entrypoint; this guard covers that entrypoint instead.
 
 Verified on 2026-12-14 with rootless Podman: upstream Traefik v3.7.19 with the `https` and `monitoring` entrypoints and the repo's file-provider rules (allowlist moved to a test subnet), router labels from the repo compose files, and the pinned images for SQLite Web 0.8.2 (synthetic Home Assistant database), Memos 0.31.0, Homepage v2.8.0, TubeSync v0.19.3 and MeTube 2026.11.24, plus upstream Grafana Alloy v1.18.1 in place of the DHI image. From the Gatus subnet each health path returned 200. Other paths, methods and hosts returned 404, for example SQLite Web `/states/content/`, `/query/` and `POST /`, Alloy `/api/v0/web/components`, `POST /-/reload` and `HEAD /-/ready`, Memos `/api/v1/memos` and Homepage `/` (which also confirms the `entrypoints=https` pin on `homepage-rtr`). From another subnet both checks returned 403. All 24 checks passed. Queried directly, bypassing Traefik, SQLite Web served table rows at `/states/content/`, which is the exposure the scoping blocks.
 
@@ -1555,7 +1555,7 @@ Other container attempting to use monitoring entrypoint:
     → ipAllowList ✗ (403 Forbidden)
 ```
 
-**Services with monitoring routers:** All services monitored by Gatus have a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`). A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
+**Services with monitoring routers:** All services monitored by Gatus have a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. The exceptions are the rows marked Pending: until PR #1362 and PR #1359 merge, `traefik-monitor` and `dozzle-monitor` match their Host only, and the svlazext `traefik-rtr` has no `entrypoints`. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`). A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
 
 **Configuration locations (keep in sync when changing the subnet):**
 

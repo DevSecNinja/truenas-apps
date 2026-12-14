@@ -1,19 +1,23 @@
 #!/usr/bin/env bats
 # The Traefik monitoring entrypoint (:8444) has no authentication: its only
 # gate is the source allowlist for the Gatus subnet. Every router on it must
-# therefore match one Host, one exact health path (or a justified prefix) and
-# GET or HEAD, and every Gatus check through it must hit such a router. A
-# router without an entrypoints label attaches to every entrypoint, including
-# monitoring, so it is rejected too. See docs/ARCHITECTURE.md
-# (Gatus Internal Monitoring Entrypoint).
+# therefore match one Host, one exact health path and GET or HEAD, and every
+# Gatus check through it must hit such a router. A router without entrypoints
+# attaches to every entrypoint, including monitoring, so it is rejected too.
+# See docs/ARCHITECTURE.md (Gatus Internal Monitoring Entrypoint).
 # shellcheck disable=SC2016
 
+bats_require_minimum_version 1.5.0
+
 setup() {
+    load '../libs/bats-support/load'
+    load '../libs/bats-assert/load'
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
 }
 
 GATUS_MONITOR_BASE="http://172.30.100.6:8444"
-MONITOR_RULE_RE='^Host\(`[^`]+`\) && (Path|PathPrefix)\(`/[^`]*`\) && Method\(`(GET|HEAD)`\)$'
+EXACT_RULE_RE='^Host\(`[^`]+`\) && Path\(`/[^`]*`\) && Method\(`(GET|HEAD)`\)$'
+PREFIX_RULE_RE='^Host\(`[^`]+`\) && PathPrefix\(`(/[^`]*)`\) && Method\(`(GET|HEAD)`\)$'
 HOST_ONLY_RE='^Host\(`[^`]+`\)$'
 
 # Routers that open PRs scope separately. A pending router is checked like any
@@ -23,26 +27,38 @@ HOST_ONLY_RE='^Host\(`[^`]+`\)$'
 #   dozzle-monitor: #1359
 PENDING_ROUTERS=" traefik-monitor traefik-rtr dozzle-monitor "
 
+# Monitoring routers allowed to use PathPrefix because the health check has no
+# fixed path. Add "<router>" here with a comment giving the reason. A prefix of
+# "/" is never allowed. None today.
+PREFIX_ROUTERS=" "
+
 # Prints "<service><TAB><label>" for every label of every service in a Compose
 # file, for list and map label syntax. A `labels: !override` or `!reset` list
 # replaces the base labels, so it is preceded by "<service><TAB>!replace".
 # yq only emits plain data here; its select() does not filter reliably on
 # sequence tags, so the tag and kind checks run in bash.
 compose_labels() {
-    local svc a b c
+    local svc a b c heads entries
     local -A kinds=()
+    heads="$(yq -r '.services // {} | to_entries | .[] |
+        .key + "\t" + (.value.labels // [] | tag) + "\t" + (.value.labels // [] | kind)' "$1")" || return 1
+    entries="$(yq -r '.services // {} | to_entries | .[] | .key as $svc | (.value.labels // []) | to_entries | .[] |
+        $svc + "\t" + (.key | tostring) + "\t" + (.value | tostring)' "$1")" || return 1
     while IFS=$'\t' read -r svc b c; do
+        [ -n "${svc}" ] || continue
         kinds["${svc}"]="${c}"
-        [[ "${b}" == "!override" || "${b}" == "!reset" ]] && printf '%s\t!replace\n' "${svc}"
-    done < <(yq -r '.services // {} | to_entries | .[] | .key + "\t" + (.value.labels // [] | tag) + "\t" + (.value.labels // [] | kind)' "$1")
+        if [[ "${b}" == "!override" || "${b}" == "!reset" ]]; then
+            printf '%s\t!replace\n' "${svc}"
+        fi
+    done <<<"${heads}"
     while IFS=$'\t' read -r svc a b; do
+        [ -n "${svc}" ] || continue
         if [ "${kinds["${svc}"]}" = map ]; then
             printf '%s\t%s=%s\n' "${svc}" "${a}" "${b}"
         else
             printf '%s\t%s\n' "${svc}" "${b}"
         fi
-    done < <(yq -r '.services // {} | to_entries | .[] | .key as $svc | (.value.labels // []) | to_entries | .[] |
-        $svc + "\t" + (.key | tostring) + "\t" + (.value | tostring)' "$1")
+    done <<<"${entries}"
 }
 
 # Prints "<router><TAB><entrypoints or -><TAB><rule>" for file-provider routers
@@ -50,6 +66,21 @@ compose_labels() {
 file_routers() {
     yq -r ".$2.routers // {} | to_entries | .[] |
         .key + \"\t\" + ((.value.entryPoints // []) | join(\",\") | sub(\"^\$\", \"-\")) + \"\t\" + (.value.rule // \"\")" "$1"
+}
+
+# Prints why monitoring router $1 with rule $2 is not scoped, or nothing.
+rule_problem() {
+    if [[ "$2" =~ ${EXACT_RULE_RE} ]]; then
+        return 0
+    elif [[ "$2" =~ ${PREFIX_RULE_RE} ]]; then
+        if [ "${BASH_REMATCH[1]}" = / ]; then
+            printf 'PathPrefix(`/`) matches every path'
+        elif [[ "${PREFIX_ROUTERS}" != *" $1 "* ]]; then
+            printf 'PathPrefix needs a reviewed PREFIX_ROUTERS entry'
+        fi
+    else
+        printf 'rule must be Host && Path && Method(GET|HEAD)'
+    fi
 }
 
 # True when monitoring router rule $1 serves host $2, request path $3 and
@@ -73,30 +104,30 @@ gatus_path() {
     printf '%s\n' "${path:-/}"
 }
 
-# Prints one line per violation. Arguments: the Gatus config file, the Traefik
-# file-provider rules directory, then Compose files. An override file
-# (compose.<server>.yaml) is checked merged over its sibling compose.yaml.
+# Prints one line per violation and fails when a file cannot be read.
+# Arguments: the Gatus config file, the Traefik file-provider rules directory,
+# then Compose files. An override file (compose.<server>.yaml) is checked
+# merged over its sibling compose.yaml.
 monitoring_violations() {
     local gatus_config="$1" rules_dir="$2"
     shift 2
-    local file base svc label key name router attr rule ep url host path method found entry
+    local file base svc label key name router attr rule ep url host path method found entry problem out
     local -a monitor_rules=()
-    local -A labels=() routers=() tcp_routers=() checks=() enabled=() http_routers=() l4_routers=()
+    local -A labels=() routers=() tcp_routers=() checks=() enabled=() http_any=() l4_any=()
     for file in "$@"; do
         labels=()
         routers=()
         tcp_routers=()
         checks=()
         enabled=()
-        http_routers=()
-        l4_routers=()
+        http_any=()
+        l4_any=()
         base="$(dirname "${file}")/compose.yaml"
-        {
-            if [ "${file}" != "${base}" ] && [ -f "${base}" ]; then
-                compose_labels "${base}"
-            fi
-            compose_labels "${file}"
-        } >"${BATS_TEST_TMPDIR}/labels.tsv"
+        : >"${BATS_TEST_TMPDIR}/labels.tsv"
+        if [ "${file}" != "${base}" ] && [ -f "${base}" ]; then
+            compose_labels "${base}" >>"${BATS_TEST_TMPDIR}/labels.tsv" || return 1
+        fi
+        compose_labels "${file}" >>"${BATS_TEST_TMPDIR}/labels.tsv" || return 1
         while IFS=$'\t' read -r svc label; do
             if [ "${label}" = '!replace' ]; then
                 for key in "${!labels[@]}"; do
@@ -115,37 +146,28 @@ monitoring_violations() {
             name="${key#*|}"
             if [[ "${name}" =~ ^traefik\.http\.routers\.([^.]+)\. ]]; then
                 routers["${svc}|${BASH_REMATCH[1]}"]=1
-                http_routers["${svc}"]=1
             elif [[ "${name}" =~ ^traefik\.tcp\.routers\.([^.]+)\. ]]; then
                 tcp_routers["${svc}|${BASH_REMATCH[1]}"]=1
-                l4_routers["${svc}"]=1
-            elif [[ "${name}" =~ ^traefik\.(tcp|udp)\. ]]; then
-                l4_routers["${svc}"]=1
             elif [ "${name}" = gatus.url ]; then
                 checks["${svc}"]=1
             elif [ "${name}" = traefik.enable ] && [ "${labels["${key}"],,}" = true ]; then
                 enabled["${svc}"]=1
             fi
+            [[ "${name}" == traefik.http.* ]] && http_any["${svc}"]=1
+            [[ "${name}" =~ ^traefik\.(tcp|udp)\. ]] && l4_any["${svc}"]=1
         done
 
-        # Traefik gives an enabled container without HTTP, TCP or UDP routers an
-        # implicit HTTP router on every entrypoint.
+        # Traefik skips the default HTTP router of an enabled container only
+        # when it has TCP or UDP configuration and no HTTP router, service or
+        # middleware label. Otherwise, without an HTTP router label, it creates
+        # one on every entrypoint.
         for svc in "${!enabled[@]}"; do
-            if [ -z "${http_routers["${svc}"]:-}" ] && [ -z "${l4_routers["${svc}"]:-}" ]; then
-                printf '%s: service %s enables Traefik without a router, so its implicit router also attaches to monitoring\n' \
+            for key in "${!routers[@]}"; do
+                [[ "${key}" == "${svc}|"* ]] && continue 2
+            done
+            if [ -n "${http_any["${svc}"]:-}" ] || [ -z "${l4_any["${svc}"]:-}" ]; then
+                printf '%s: service %s enables Traefik without an HTTP router, so its implicit router also attaches to monitoring\n' \
                     "${file}" "${svc}"
-            fi
-        done
-
-        # A TCP router bypasses the HTTP health-path scoping entirely.
-        for key in "${!tcp_routers[@]}"; do
-            svc="${key%%|*}"
-            router="${key#*|}"
-            ep="${labels["${svc}|traefik.tcp.routers.${router}.entrypoints"]:-}"
-            if [ -z "${ep}" ]; then
-                printf '%s: TCP router %s has no entrypoints label, so it also attaches to monitoring\n' "${file}" "${router}"
-            elif [[ ",${ep}," == *,monitoring,* ]]; then
-                printf '%s: TCP router %s must not use the monitoring entrypoint\n' "${file}" "${router}"
             fi
         done
 
@@ -161,13 +183,25 @@ monitoring_violations() {
                 continue
             fi
             [[ ",${ep}," == *,monitoring,* ]] || continue
-            if [[ "${rule}" =~ ${MONITOR_RULE_RE} ]]; then
+            problem="$(rule_problem "${router}" "${rule}")"
+            if [ -z "${problem}" ]; then
                 monitor_rules+=("${file}|${svc}|${router}|${rule}")
             elif [[ "${PENDING_ROUTERS}" == *" ${router} "* && "${rule}" =~ ${HOST_ONLY_RE} ]]; then
                 monitor_rules+=("${file}|${svc}|*|${rule}")
             else
-                printf '%s: monitoring router %s rule must be Host && Path/PathPrefix && Method(GET|HEAD): %s\n' \
-                    "${file}" "${router}" "${rule}"
+                printf '%s: monitoring router %s %s: %s\n' "${file}" "${router}" "${problem}" "${rule}"
+            fi
+        done
+
+        # A TCP router bypasses the HTTP health-path scoping entirely.
+        for key in "${!tcp_routers[@]}"; do
+            svc="${key%%|*}"
+            router="${key#*|}"
+            ep="${labels["${svc}|traefik.tcp.routers.${router}.entrypoints"]:-}"
+            if [ -z "${ep}" ]; then
+                printf '%s: TCP router %s has no entrypoints label, so it also attaches to monitoring\n' "${file}" "${router}"
+            elif [[ ",${ep}," == *,monitoring,* ]]; then
+                printf '%s: TCP router %s must not use the monitoring entrypoint\n' "${file}" "${router}"
             fi
         done
 
@@ -192,32 +226,45 @@ monitoring_violations() {
         done
     done
 
-    local rules_file
-    for rules_file in "${rules_dir}"/*.yml "${rules_dir}"/*.yaml; do
-        [ -f "${rules_file}" ] || continue
+    # The file provider loads every file under the directory, recursively.
+    local rules_file rules_files
+    rules_files="$(find "${rules_dir}" -type f \( -name '*.yml' -o -name '*.yaml' -o -name '*.toml' \) | sort)" || return 1
+    while IFS= read -r rules_file; do
+        [ -n "${rules_file}" ] || continue
+        if [[ "${rules_file}" == *.toml ]]; then
+            printf '%s: TOML dynamic configuration is not checked by this guard; use YAML\n' "${rules_file}"
+            continue
+        fi
+        out="$(file_routers "${rules_file}" http)" || return 1
         while IFS=$'\t' read -r name ep rule; do
+            [ -n "${name}" ] || continue
             if [ "${ep}" = - ]; then
                 printf '%s: router %s has no entryPoints, so it also attaches to monitoring\n' "${rules_file}" "${name}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
-                if [[ "${rule}" =~ ${MONITOR_RULE_RE} ]]; then
+                problem="$(rule_problem "${name}" "${rule}")"
+                if [ -z "${problem}" ]; then
                     monitor_rules+=("${rules_file}|-|${name}|${rule}")
                 else
-                    printf '%s: monitoring router %s rule must be Host && Path/PathPrefix && Method(GET|HEAD): %s\n' \
-                        "${rules_file}" "${name}" "${rule}"
+                    printf '%s: monitoring router %s %s: %s\n' "${rules_file}" "${name}" "${problem}" "${rule}"
                 fi
             fi
-        done < <(file_routers "${rules_file}" http)
+        done <<<"${out}"
+        out="$(file_routers "${rules_file}" tcp)" || return 1
         while IFS=$'\t' read -r name ep rule; do
+            [ -n "${name}" ] || continue
             if [ "${ep}" = - ]; then
                 printf '%s: TCP router %s has no entryPoints, so it also attaches to monitoring\n' "${rules_file}" "${name}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
                 printf '%s: TCP router %s must not use the monitoring entrypoint\n' "${rules_file}" "${name}"
             fi
-        done < <(file_routers "${rules_file}" tcp)
-    done
+        done <<<"${out}"
+    done <<<"${rules_files}"
 
     # Static Gatus endpoints, for routers the label sidecar cannot express.
+    out="$(yq -r '.endpoints[] | select(.url | test("^http://172\.30\.100\.6:8444")) |
+        .url + "\t" + (.headers.Host // "") + "\t" + (.method // "GET")' "${gatus_config}")" || return 1
     while IFS=$'\t' read -r url host method; do
+        [ -n "${url}" ] || continue
         path="$(gatus_path "${url}")"
         found=false
         for entry in "${monitor_rules[@]}"; do
@@ -228,27 +275,25 @@ monitoring_violations() {
         done
         "${found}" || printf '%s: Gatus endpoint %s %s (Host %s) has no monitoring router for that path and method\n' \
             "${gatus_config}" "${method}" "${url}" "${host}"
-    done < <(yq -r '.endpoints[] | select(.url | test("^http://172\.30\.100\.6:8444")) |
-        .url + "\t" + (.headers.Host // "") + "\t" + (.method // "GET")' "${gatus_config}")
+    done <<<"${out}"
 }
 
 @test "monitoring routers serve only the Gatus health paths" {
-    local files found
+    local files
     shopt -s nullglob
     files=("${REPO_ROOT}"/services/*/compose*.yaml)
     shopt -u nullglob
     [ "${#files[@]}" -gt 20 ]
-    found="$(monitoring_violations "${REPO_ROOT}/services/gatus/config/config.yaml" \
-        "${REPO_ROOT}/services/traefik/config/rules" "${files[@]}")"
-    if [ -n "${found}" ]; then
-        printf '%s\n' "${found}"
-        return 1
-    fi
+    # yq warns about merge anchors on stderr; only stdout carries violations.
+    run --separate-stderr monitoring_violations "${REPO_ROOT}/services/gatus/config/config.yaml" \
+        "${REPO_ROOT}/services/traefik/config/rules" "${files[@]}"
+    assert_success
+    refute_output
 }
 
 @test "unscoped, unpinned and mismatched monitoring routers are flagged" {
     local dir="${BATS_TEST_TMPDIR}/app" rules="${BATS_TEST_TMPDIR}/rules"
-    mkdir -p "${dir}" "${rules}"
+    mkdir -p "${dir}" "${rules}/nested"
     cat >"${dir}/compose.yaml" <<'EOF'
 ---
 services:
@@ -287,6 +332,12 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.services.j.loadbalancer.server.port=80"
+  mixedprotocol:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.tcp.routers.r-tcp.rule=HostSNI(`*`)"
+      - "traefik.tcp.routers.r-tcp.entrypoints=postgres"
+      - "traefik.http.services.ui.loadbalancer.server.port=8080"
   middlewareonly:
     labels:
       - "traefik.http.routers.k-rtr.middlewares=chain-no-auth@file"
@@ -306,6 +357,14 @@ services:
       - "traefik.tcp.routers.n-tcp.rule=HostSNI(`*`)"
       - "traefik.tcp.routers.o-tcp.rule=HostSNI(`*`)"
       - "traefik.tcp.routers.o-tcp.entrypoints=monitoring"
+  rootprefix:
+    labels:
+      - "traefik.http.routers.s-monitor.rule=Host(`s.example`) && PathPrefix(`/`) && Method(`GET`)"
+      - "traefik.http.routers.s-monitor.entrypoints=monitoring"
+  unapprovedprefix:
+    labels:
+      - "traefik.http.routers.t-monitor.rule=Host(`t.example`) && PathPrefix(`/health/`) && Method(`GET`)"
+      - "traefik.http.routers.t-monitor.entrypoints=monitoring"
 EOF
     cat >"${dir}/compose.ext.yaml" <<'EOF'
 ---
@@ -332,6 +391,17 @@ tcp:
       rule: "HostSNI(`*`)"
       service: q
 EOF
+    cat >"${rules}/nested/deep.yaml" <<'EOF'
+---
+http:
+  routers:
+    deep:
+      entryPoints:
+        - monitoring
+      rule: "Host(`deep.example`)"
+      service: deep
+EOF
+    printf '[http.routers.legacy]\n  rule = "Host(`legacy.example`)"\n' >"${rules}/legacy.toml"
     cat >"${BATS_TEST_TMPDIR}/gatus.yaml" <<'EOF'
 ---
 endpoints:
@@ -341,36 +411,53 @@ endpoints:
       Host: "h.example"
 EOF
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml"
-    [ "${status}" -eq 0 ]
-    printf '%s\n' "${output}"
-    [ "${#lines[@]}" -eq 16 ]
-    [[ "${output}" == *"a-monitor rule must be"* ]]
-    [[ "${output}" == *"b-monitor rule must be"* ]]
-    [[ "${output}" == *"c-monitor rule must be"* ]]
-    [[ "${output}" == *"d-monitor rule must be"* ]]
-    [[ "${output}" == *"monitoring router extra rule must be"* ]]
-    [[ "${output}" == *"TCP router n-tcp has no entrypoints label"* ]]
-    [[ "${output}" == *"TCP router o-tcp must not use the monitoring entrypoint"* ]]
-    [[ "${output}" == *"TCP router p-tcp has no entryPoints"* ]]
-    [[ "${output}" == *"TCP router q-tcp must not use the monitoring entrypoint"* ]]
-    [[ "${output}" == *"router e-rtr has no entrypoints label"* ]]
-    [[ "${output}" == *"Gatus check GET http://172.30.100.6:8444/ (Host f.example)"* ]]
-    [[ "${output}" == *"Gatus check GET http://172.30.100.6:8444/health (Host i.example)"* ]]
-    [[ "${output}" == *"service implicit enables Traefik without a router"* ]]
-    [[ "${output}" == *"router k-rtr has no entrypoints label"* ]]
-    [[ "${output}" == *"router open has no entryPoints"* ]]
-    [[ "${output}" == *"Gatus endpoint GET http://172.30.100.6:8444/portal/ (Host h.example)"* ]]
+    assert_success
+    assert_line --partial "monitoring router a-monitor rule must be"
+    assert_line --partial "monitoring router b-monitor rule must be"
+    assert_line --partial "monitoring router c-monitor rule must be"
+    assert_line --partial "monitoring router d-monitor rule must be"
+    assert_line --partial "router e-rtr has no entrypoints label"
+    assert_line --partial "Gatus check GET http://172.30.100.6:8444/ (Host f.example)"
+    assert_line --partial "Gatus check GET http://172.30.100.6:8444/health (Host i.example)"
+    assert_line --partial "service implicit enables Traefik without an HTTP router"
+    assert_line --partial "service mixedprotocol enables Traefik without an HTTP router"
+    assert_line --partial "router k-rtr has no entrypoints label"
+    assert_line --partial "monitoring router extra rule must be"
+    assert_line --partial "TCP router n-tcp has no entrypoints label"
+    assert_line --partial "TCP router o-tcp must not use the monitoring entrypoint"
+    assert_line --partial "monitoring router s-monitor PathPrefix(\`/\`) matches every path"
+    assert_line --partial "monitoring router t-monitor PathPrefix needs a reviewed PREFIX_ROUTERS entry"
+    assert_line --partial "router open has no entryPoints"
+    assert_line --partial "TCP router p-tcp has no entryPoints"
+    assert_line --partial "TCP router q-tcp must not use the monitoring entrypoint"
+    assert_line --partial "nested/deep.yaml: monitoring router deep rule must be"
+    assert_line --partial "legacy.toml: TOML dynamic configuration is not checked"
+    assert_line --partial "Gatus endpoint GET http://172.30.100.6:8444/portal/ (Host h.example)"
+    [ "${#lines[@]}" -eq 21 ]
 
     # A replacing override drops the base entrypoints label.
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.ext.yaml"
-    [ "${status}" -eq 0 ]
-    printf '%s\n' "${output}"
-    [[ "${output}" == *"compose.ext.yaml: router l-rtr has no entrypoints label"* ]]
+    assert_success
+    assert_line --partial "compose.ext.yaml: router l-rtr has no entrypoints label"
+}
+
+@test "unreadable configuration fails instead of passing silently" {
+    local dir="${BATS_TEST_TMPDIR}/app" rules="${BATS_TEST_TMPDIR}/rules"
+    mkdir -p "${dir}" "${rules}"
+    printf -- '---\nendpoints: []\n' >"${BATS_TEST_TMPDIR}/gatus.yaml"
+    printf -- '---\nservices:\n  app:\n    labels: [unclosed\n' >"${dir}/compose.yaml"
+    run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml"
+    assert_failure
+
+    printf -- '---\nservices: {}\n' >"${dir}/compose.yaml"
+    printf -- '---\nendpoints: [unclosed\n' >"${BATS_TEST_TMPDIR}/gatus.yaml"
+    run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml"
+    assert_failure
 }
 
 @test "scoped monitoring routers and matching Gatus checks pass" {
     local dir="${BATS_TEST_TMPDIR}/app" rules="${BATS_TEST_TMPDIR}/rules"
-    mkdir -p "${dir}" "${rules}"
+    mkdir -p "${dir}" "${rules}/nested"
     cat >"${dir}/compose.yaml" <<'EOF'
 ---
 services:
@@ -430,7 +517,7 @@ services:
       - "traefik.http.routers.s-rtr.rule=Host(`s-ext.example`)"
       - "traefik.http.routers.s-rtr.entrypoints=https"
 EOF
-    cat >"${rules}/routers.yml" <<'EOF'
+    cat >"${rules}/nested/routers.yml" <<'EOF'
 ---
 http:
   routers:
@@ -444,6 +531,13 @@ http:
         - metrics
       rule: "PathPrefix(`/metrics`)"
       service: prometheus@internal
+tcp:
+  routers:
+    warehouse:
+      entryPoints:
+        - postgres
+      rule: "HostSNI(`warehouse.example`)"
+      service: warehouse
 EOF
     cat >"${BATS_TEST_TMPDIR}/gatus.yaml" <<'EOF'
 ---
@@ -455,8 +549,8 @@ endpoints:
   - name: external
     url: "https://external.example/"
 EOF
+    PREFIX_ROUTERS=" portal "
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml" "${dir}/compose.ext.yaml"
-    [ "${status}" -eq 0 ]
-    printf '%s\n' "${output}"
-    [ -z "${output}" ]
+    assert_success
+    refute_output
 }

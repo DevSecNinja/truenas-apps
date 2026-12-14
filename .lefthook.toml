@@ -100,9 +100,9 @@ run = "TERM=${TERM:-dumb} mise exec -- bats tests/homepage"
 glob = ["services/*/compose*.yaml", "services/homepage/config/services.yaml", "tests/homepage/**"]
 
 [pre-commit.commands.monitoring-router-tests]
-# Fast offline guard: monitoring-entrypoint routers serve only their Gatus health path.
-run = "TERM=${TERM:-dumb} mise exec -- bats tests/monitoring"
-glob = ["services/*/compose*.yaml", "services/gatus/config/config.yaml", "services/traefik/config/rules/**", "tests/monitoring/**"]
+# Monitoring-entrypoint routers serve only their Gatus health path. Offline once tests/libs exists.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/monitoring"
+glob = ["services/*/compose*.yaml", "services/gatus/config/config.yaml", "services/traefik/config/rules/**", "tests/monitoring/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
