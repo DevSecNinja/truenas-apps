@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Enforces the outer-gate policy (docs/ARCHITECTURE.md#outer-gate-policy):
 // every Traefik HTTP router reachable from a client entrypoint must sit
-// behind Forward Auth, a header secret, or a client certificate. Any other
-// router must be listed in services/traefik/outer-gate-exceptions.yaml.
+// behind Forward Auth, a header secret, or a client certificate, and every
+// TCP router behind a client certificate that Traefik terminates and
+// requires. Any other router must be listed in
+// services/traefik/outer-gate-exceptions.yaml (TCP routers as `tcp:<name>`).
 //
 // Usage: node scripts/check-outer-gates.mjs [--root DIR] [--today YYYY-MM-DD] [--list]
 // Requires yq on PATH (managed by mise). Development and CI only.
@@ -116,16 +118,26 @@ function resolvedLabels(path, name, seen) {
     return new Map([...resolvedLabels(parentPath, parent.service, new Set([...seen, id])), ...labels]);
 }
 
-function routersOf(labels) {
+function routersOf(labels, protocol = "http") {
     const routers = new Map();
+    const pattern = new RegExp(`^traefik\\.${protocol}\\.routers\\.([^.]+)\\.(.+)$`, "i");
     for (const [key, value] of labels) {
-        const match = /^traefik\.http\.routers\.([^.]+)\.(.+)$/i.exec(key);
+        const match = pattern.exec(key);
         if (!match) continue;
         if (!routers.has(match[1])) routers.set(match[1], {});
         routers.get(match[1])[match[2].toLowerCase()] = value;
     }
     return routers;
 }
+
+// TCP routers share the exception registry with HTTP routers; the prefix keeps
+// Traefik's separate HTTP and TCP router namespaces apart.
+const TCP_PREFIX = "tcp:";
+// A symbol, so no label property can mark an HTTP router as TCP.
+const TCP = Symbol("tcp");
+const tcpRoutersOf = (labels) =>
+    new Map([...routersOf(labels, "tcp")].map(([name, router]) => [`${TCP_PREFIX}${name}`, { ...router, [TCP]: true }]));
+const allRoutersOf = (labels) => new Map([...routersOf(labels), ...tcpRoutersOf(labels)]);
 
 // Label-defined middlewares, keyed by name, with lower-cased property paths.
 function labelMiddlewaresOf(labels) {
@@ -182,6 +194,7 @@ function loadFileProvider(root) {
         }
     };
     const routerNames = new Set();
+    const tcpRouterNames = new Set();
     for (const name of files.filter((file) => /\.ya?ml$/i.test(file)).sort()) {
         const document = readYaml(join(directory, name));
         addUnique(middlewares, document.http?.middlewares, "middleware", name);
@@ -203,6 +216,27 @@ function loadFileProvider(root) {
                     service: definition?.service ? qualify(definition.service) : undefined,
                     "tls.options": definition?.tls?.options ? qualify(definition.tls.options) : undefined,
                     tls: definition?.tls !== undefined && definition?.tls !== null ? "true" : undefined,
+                },
+            });
+        }
+        for (const router of Object.keys(document.tcp?.routers ?? {})) {
+            if (tcpRouterNames.has(router)) failures.push(`${RULES_DIR}/${name}: duplicate TCP router ${router}`);
+            tcpRouterNames.add(router);
+        }
+        for (const [router, definition] of Object.entries(document.tcp?.routers ?? {})) {
+            const qualify = (reference) => (String(reference).includes("@") ? reference : `${reference}@file`);
+            const tls = definition?.tls;
+            routers.push({
+                file: `${RULES_DIR}/${name}`,
+                router: `${TCP_PREFIX}${router}`,
+                definition: {
+                    [TCP]: true,
+                    rule: definition?.rule,
+                    entrypoints: (definition?.entryPoints ?? []).join(","),
+                    service: definition?.service ? qualify(definition.service) : undefined,
+                    "tls.options": tls?.options ? qualify(tls.options) : undefined,
+                    "tls.passthrough": tls?.passthrough === undefined ? undefined : String(tls.passthrough),
+                    tls: tls !== undefined && tls !== null ? "true" : undefined,
                 },
             });
         }
@@ -540,6 +574,7 @@ function entrypointsOf(router) {
 }
 
 function classifyRouter(router, context) {
+    if (router[TCP]) return classifyTcpRouter(router, context);
     const entrypoints = entrypointsOf(router);
     if (entrypoints.length > 0 && entrypoints.every((entry) => context.internal.has(entry))) return "internal";
     if (router.service === "noop@internal") return "not-proxied";
@@ -553,6 +588,25 @@ function classifyRouter(router, context) {
 }
 
 const isComposeFile = (name) => BASE_COMPOSE_NAMES.includes(name) || SERVER_COMPOSE.test(name);
+
+// A TCP router's only accepted gate is a client certificate checked by
+// Traefik itself: TLS terminated on the router (not passthrough) with file
+// TLS options that require and verify a certificate from a CA. Entrypoint
+// HTTP middlewares never apply to TCP, so no entrypoint makes it internal.
+// Unlike HTTPS, Traefik applies each TCP router's own TLS options (it routes
+// on the ClientHello before the handshake), so other routers for the same
+// host cannot weaken them.
+function classifyTcpRouter(router, context) {
+    const flag = (key) => router[key] === undefined ? undefined : /^true$/i.test(String(router[key]).trim());
+    if (flag("tls.passthrough") === true) return "ungated";
+    const tls = flag("tls") ?? Object.keys(router).some((key) => key.startsWith("tls."));
+    if (!tls || flag("tls") === false) return "ungated";
+    const [name, provider] = String(router["tls.options"] ?? "").split("@");
+    if (!name || provider !== "file") return "ungated";
+    const clientAuth = context.file.tlsOptions[name]?.clientAuth;
+    const required = clientAuth?.clientAuthType === "RequireAndVerifyClientCert" && (clientAuth.caFiles ?? []).length > 0;
+    return required ? "client-certificate" : "ungated";
+}
 
 function composeFiles(root) {
     const services = join(root, "services");
@@ -611,7 +665,9 @@ function inspectRouters(root, file, internal, singleConsumer) {
     const ungated = [];
     const unscoped = [];
     const failures = [];
-    const sharedOf = (router) => entrypointsOf(router).filter((entry) => internal.has(entry) && !singleConsumer.has(entry));
+    // Request scoping (ClientIP, Method, Path) is an HTTP concept.
+    const sharedOf = (router) =>
+        router[TCP] ? [] : entrypointsOf(router).filter((entry) => internal.has(entry) && !singleConsumer.has(entry));
     const check = (location, router, context) => {
         if (classifyRouter(router, context) === "ungated") ungated.push(location);
         const shared = sharedOf(router);
@@ -626,7 +682,7 @@ function inspectRouters(root, file, internal, singleConsumer) {
         const context = contextFor(file, internal, effective, path);
         const baseContext = isOverride ? contextFor(file, internal, effectiveLabels(new Map(), base), basePath) : null;
         for (const [service, labels] of effective) {
-            const declared = own.has(service) ? routersOf(own.get(service).labels) : new Map();
+            const declared = own.has(service) ? allRoutersOf(own.get(service).labels) : new Map();
             if (own.has(service) && enableValue(labels) === "invalid") {
                 failures.push(`${relativePath}: service ${service} sets traefik.enable to a value that is not a literal boolean`);
             }
@@ -635,7 +691,7 @@ function inspectRouters(root, file, internal, singleConsumer) {
             if (own.has(service) && hasDefaultRouter(labels)) {
                 failures.push(`${relativePath}: service ${service} enables Traefik without an HTTP router, so Traefik creates an ungated default router; declare its routers explicitly`);
             }
-            for (const [routerName, router] of routersOf(labels)) {
+            for (const [routerName, router] of allRoutersOf(labels)) {
                 const location = { file: relativePath, router: routerName };
                 if (!isOverride || declared.has(routerName)) {
                     check(location, router, context);
@@ -644,7 +700,7 @@ function inspectRouters(root, file, internal, singleConsumer) {
                 // An inherited router is the base file's responsibility unless
                 // this override changes its outcome (for example by redefining
                 // a middleware or secret it relies on).
-                const baseRouter = routersOf(base.get(service)?.labels ?? new Map()).get(routerName) ?? router;
+                const baseRouter = allRoutersOf(base.get(service)?.labels ?? new Map()).get(routerName) ?? router;
                 const before = classifyRouter(baseRouter, baseContext) === "ungated";
                 if (!before && classifyRouter(router, context) === "ungated") ungated.push(location);
                 const wasScoped = sharedOf(baseRouter).length === 0 || isScopedInternalRule(baseRouter.rule);
@@ -748,7 +804,7 @@ function hostTlsOptions(root, file) {
             for (const router of routersOf(labels).values()) add(router);
         }
     }
-    for (const { definition } of file.routers) add(definition);
+    for (const { definition } of file.routers) if (!definition[TCP]) add(definition);
     return map;
 }
 

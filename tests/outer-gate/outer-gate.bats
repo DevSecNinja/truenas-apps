@@ -296,7 +296,8 @@ EOF
     [[ "${output}" == *"services/plain/compose.yaml: service plain enables Traefik without an HTTP router"* ]]
     [[ "${output}" == *"services/traefik/config/rules/extra.yml#file-rtr: no outer gate"* ]]
     [[ "${output}" == *"services/traefik/config/rules/apps/open.yml#nested-rtr: no outer gate"* ]]
-    [[ "${output}" != *"tcponly"* ]]
+    [[ "${output}" == *"services/tcponly/compose.yaml#tcp:tcponly: no outer gate"* ]]
+    [[ "${output}" != *"service tcponly enables Traefik"* ]]
     [[ "${output}" == *"services/mixedproto/compose.yaml: service mixedproto enables Traefik without an HTTP router"* ]]
     [[ "${output}" == *"services/tcpmw/compose.yaml: service tcpmw enables Traefik without an HTTP router"* ]]
     [[ "${output}" == *"services/numeric/compose.yaml: service numeric enables Traefik without an HTTP router"* ]]
@@ -443,6 +444,78 @@ EOF
     check_fixture
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/cert/compose.yaml#cert-rtr: no outer gate"* ]]
+}
+
+@test "outer gate: a TCP router is gated only by a client certificate Traefik terminates and requires" {
+    cat >"${FIXTURE}/services/traefik/config/rules/mtls.yml" <<'EOF'
+---
+tls:
+  options:
+    mtls:
+      clientAuth:
+        clientAuthType: RequireAndVerifyClientCert
+        caFiles: [/certs/ca.pem]
+    optional:
+      clientAuth:
+        clientAuthType: VerifyClientCertIfGiven
+        caFiles: [/certs/ca.pem]
+tcp:
+  routers:
+    file-open:
+      rule: HostSNI(`*`)
+      entryPoints: [postgres]
+      service: db
+    file-gated:
+      rule: HostSNI(`file.example`)
+      entryPoints: [postgres]
+      service: db
+      tls:
+        options: mtls
+EOF
+    # An HTTP router of the same name stays separate from the TCP router.
+    write_app db \
+        'traefik.tcp.routers.db-rtr.rule=HostSNI(`db.example`)' \
+        'traefik.tcp.routers.db-rtr.entrypoints=postgres' \
+        'traefik.tcp.routers.db-rtr.tls=true' \
+        'traefik.tcp.routers.db-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.db-rtr.service=db' \
+        'traefik.tcp.services.db.loadbalancer.server.port=5432' \
+        'traefik.http.routers.db-rtr.rule=Host(`db.example`)' \
+        'traefik.http.routers.db-rtr.middlewares=chain-auth@file'
+    write_app weak \
+        'traefik.tcp.routers.default-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.default-rtr.tls=true' \
+        'traefik.tcp.routers.passthrough-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.passthrough-rtr.tls.passthrough=true' \
+        'traefik.tcp.routers.passthrough-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.disabled-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.disabled-rtr.tls=false' \
+        'traefik.tcp.routers.disabled-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.optional-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.optional-rtr.tls.options=optional@file' \
+        'traefik.tcp.routers.docker-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.docker-rtr.tls.options=mtls' \
+        'traefik.tcp.routers.internal-rtr.rule=HostSNI(`*`)' \
+        'traefik.tcp.routers.internal-rtr.entrypoints=internal'
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" != *"#tcp:db-rtr"* ]]
+    [[ "${output}" != *"#db-rtr"* ]]
+    [[ "${output}" != *"file-gated"* ]]
+    [[ "${output}" == *"services/traefik/config/rules/mtls.yml#tcp:file-open: no outer gate"* ]]
+    local router
+    for router in default passthrough disabled optional docker internal; do
+        [[ "${output}" == *"services/weak/compose.yaml#tcp:${router}-rtr: no outer gate"* ]]
+    done
+
+    # A recorded exception names the TCP router with its prefix.
+    rm -r "${FIXTURE}/services/weak"
+    write_exceptions '
+  - {file: services/traefik/config/rules/mtls.yml, router: "tcp:file-open", status: approved, reason: r, compensating_controls: [c], recorded: 2027-01-01, approved_by: DevSecNinja, approved_on: 2027-01-01, review_by: 2027-06-30}'
+    check_fixture
+    echo "${output}"
+    [ "${status}" -eq 0 ]
 }
 
 @test "outer gate: the Docker provider must not expose containers by default" {

@@ -1474,6 +1474,21 @@ recognises three outer gates:
     `cert.${DOMAIN}` and `cert.$DOMAIN` conflict, and so do
     `cross.${DOMAIN}` and `${PREFIX}.example`. All of this fails closed.
 
+**TCP routers** (`traefik.tcp.routers.*` labels and `tcp.routers` in rules
+files) are checked too and identified as `<file>#tcp:<router>`, also in the
+exceptions registry, because Traefik keeps HTTP and TCP router names apart.
+Their only outer gate is a client certificate that Traefik terminates and
+requires: the router has TLS (`tls=true` or any `tls.*` setting, and not
+`tls=false`), is not `tls.passthrough`, and uses `tls.options=<name>@file`
+whose option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
+non-empty `caFiles`. Traefik applies each TCP router's own TLS options, because
+it routes on the ClientHello before the handshake, so the HTTPS host map does
+not apply. A TCP router is never internal: entrypoint HTTP middlewares, such
+as the monitoring IP allowlist, do not apply to TCP. A TCP IP allowlist is a
+compensating control, not a gate. The warehouse Postgres route
+(`services/warehouse/compose.yaml#tcp:warehouse-pg-rtr`) is the first TCP
+router held to this rule.
+
 A router needs no gate when all its entrypoints are internal, its service is
 `noop@internal` (redirect only), or it uses a deny-all IP allowlist (TEST-NET-1
 `192.0.2.0/24` only). The checker derives internal entrypoints instead of
