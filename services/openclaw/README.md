@@ -47,6 +47,7 @@ device pairing approval instead.
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only))
+- **Host pins** (`extra_hosts`): `host.docker.internal` to the host gateway, and `trek.${DOMAINNAME}` to Traefik's fixed address `172.30.100.30` on `openclaw-frontend` for [Trek Access (Read-Only)](#trek-access-read-only)
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
@@ -665,7 +666,8 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
     defaults: { systemAgent: { agentId: "main" } },
     entries: {
     main: {
-      tools: { deny: ["homeassistant__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] },
+      // Keep the prefixes of every other MCP agent in this list (see Trek Access).
+      tools: { deny: ["homeassistant__*", "trek__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] },
     },
     "home-assistant": {
       workspace: "~/.openclaw/workspace-ha",
@@ -891,6 +893,188 @@ Use this only if the script cannot run, for example when the host cannot decrypt
 ### Enabling writes later
 
 Turn off Read-only in the Home Assistant MCP server settings. Then add single, specific `Hass*` tools to both `toolFilter.include` and the `home-assistant` agent allow list, and remove only those from the deny list. Keep the Expose list small.
+
+## Trek Access (Read-Only)
+
+OpenClaw can read trips from the svlnas TREK 5.3.0 (`services/trek`) through TREK's MCP addon. A dedicated `trek` agent answers questions such as "Which trips do I have planned?" and cannot change anything. The design follows [Home Assistant Access (Read-Only)](#home-assistant-access-read-only), and this section links there for the shared offline procedure.
+
+<!-- dprint-ignore -->
+!!! warning "Validated on synthetic data only"
+    The flow was validated with TREK 5.3.0 and OpenClaw 2026.12.2 on a
+    separate podman test environment with synthetic data, including a
+    disposable Traefik with the split routing and a Forward Auth stub. It has
+    not been run on `svlnas`. Not tested: real Forward Auth and Pocket ID
+    sign-in before the consent screen, the production Traefik and TLS, the
+    Control UI, `tools.effective` on a running gateway, and a real model. The
+    TREK route gating (see Route gating below) must be merged first.
+
+### Trek design
+
+```mermaid
+flowchart LR
+    OC["openclaw"] -->|"https://trek.${DOMAINNAME}/mcp on openclaw-frontend (extra_hosts pin)"| TR["Traefik 172.30.100.30"]
+    TR -->|"trek-mcp-rtr: /mcp, /oauth/*, /.well-known/oauth-* from 172.30.100.26/31"| TK["trek"]
+    BR["browser"] -->|"every other path, incl. /oauth/authorize consent: Forward Auth"| TR
+```
+
+- **OAuth, not a static token**: the server entry uses OpenClaw's built-in MCP OAuth (`auth: "oauth"`): authorization code with PKCE, dynamic client registration and automatic refresh. OpenClaw 2026.12.2 has no `client_credentials` support and no client id or secret fields, so TREK machine clients are not usable. Static `trek_` API tokens are deprecated and grant full access, so they are not used. There is no token sidecar and no new SOPS variable.
+- **Token lifetime**: TREK issues access tokens valid for 1 hour and a 30-day rolling refresh token; each refresh extends it. OpenClaw refreshes automatically.
+- **Public hostname, private path**: TREK binds its OAuth issuer and the MCP resource to `APP_URL` (`https://trek.${DOMAINNAME}`), and OpenClaw only trusts the exact configured private origin for MCP HTTP and OAuth requests. A direct internal URL such as `http://trek:3000/mcp` therefore fails (verified: OpenClaw blocked the OAuth endpoint on a different private origin). The server URL is `https://trek.${DOMAINNAME}/mcp`, and the `extra_hosts` entry on `openclaw` pins that hostname to Traefik's fixed address `172.30.100.30` on `openclaw-frontend`. The request stays on that bridge, with no DNS lookup or LAN hairpin.
+- **Route gating (prerequisite)**: this setup depends on the TREK route gating that puts TREK's browser router behind Forward Auth (`chain-auth`). A dedicated `trek-mcp-rtr` router matches only `/mcp`, `/oauth/*` and `/.well-known/oauth-*` from OpenClaw's source range `172.30.100.26/31`, the dynamic range of `openclaw-frontend`, and skips Forward Auth so the machine requests (discovery, client registration, token exchange and refresh, MCP calls) can pass. Traefik sees OpenClaw's container address there because the `extra_hosts` pin keeps the request on the bridge. Every other path and source goes through Forward Auth, including the browser consent at `/oauth/authorize`. Any other container that later joins `openclaw-frontend` would get an address in the same range and share the machine path, including the one-off login container below. The machine path still passes the TREK router's rate limit and secure headers, and TREK still requires a valid OAuth token on `/mcp`. The router passes the `Mcp-Session-Id` header and its access logs stay off. Not verified on the host: the Traefik hop and TLS.
+- **Token storage**: OpenClaw keeps the access and refresh tokens in `<state>/state/openclaw.sqlite` (owner-only, inside `./data`). They are therefore included in the encrypted [backup archives](#database-backup) and in ZFS snapshots of `./data`.
+
+### Trek read-only layers
+
+| Layer                 | Setting                                                                                                                                                                         | Enforced by |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Route gating          | Only `/mcp`, `/oauth/*` and `/.well-known/oauth-*` from `172.30.100.26/31` skip Forward Auth (`trek-mcp-rtr`); everything else, including the consent step, passes Forward Auth | Traefik     |
+| OAuth scopes          | `oauth.scope` requests `trips:read places:read`. Keep exactly these on the TREK consent screen. `reservations:read` is not requested                                            | TREK        |
+| Server tool set       | With these two scopes TREK exposed 46 tools, and none create, update or delete data (verified)                                                                                  | TREK        |
+| MCP tool filter       | `toolFilter.include` limited to `list_trips`, `get_trip_summary`, `list_places` and `list_accommodations`                                                                       | OpenClaw    |
+| Per-agent tool policy | The `trek` agent allows only the four `trek__*` names of those tools. The `main` agent denies `trek__*` and the tools that could read the state database                        | OpenClaw    |
+| Result marking        | MCP results are wrapped as untrusted external content                                                                                                                           | OpenClaw    |
+
+### Trek limits
+
+- **One TREK identity**: the tokens act for the TREK user who approves the consent screen, so the agent can read every trip and place that user can read.
+- **Lapsed session**: if the agent is unused for 30 days, or the session is revoked, OpenClaw withholds the Trek tools until the owner logs in again (source and docs-derived: "Until shared credentials are available, OpenClaw withholds that server's account tools").
+- **Tokens in the state database**: keeping them in `./data` is a process convention, like the other credentials there. The `main` agent cannot read them because its fs and runtime tools are denied.
+- **Booking details**: `reservations:read` is optional and adds booking details including confirmation numbers. It is not enabled.
+- **Data leaves the host**: whatever the agent reads from TREK is sent to the model provider.
+
+### Trek agent configuration
+
+The reference configuration in JSON5:
+
+```json5
+{
+  mcp: { servers: { trek: {
+    url: "https://trek.<DOMAINNAME>/mcp",
+    transport: "streamable-http",
+    auth: "oauth",
+    oauth: { scope: "trips:read places:read" },
+    toolFilter: { include: ["list_trips", "get_trip_summary", "list_places", "list_accommodations"] },
+  } } },
+  agents: { entries: {
+    // Keep the prefixes of every other MCP agent in this list.
+    main: { tools: { deny: ["homeassistant__*", "trek__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] } },
+    trek: {
+      workspace: "~/.openclaw/workspace-trek",
+      agentDir: "~/.openclaw/agents/trek/agent",
+      tools: {
+        allow: ["trek__list_trips", "trek__get_trip_summary", "trek__list_places", "trek__list_accommodations"],
+        deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation", "group:nodes", "group:sessions", "group:messaging", "group:media"],
+      },
+    },
+  } },
+}
+```
+
+- Setting `agents.entries.main.tools.deny` replaces the whole array. Read the current value first and include the prefixes of every other MCP agent, not only `homeassistant__*`.
+- The server's `toolFilter` limits which Trek tools exist, not which agents can call them. Only an agent's own allow list or a `trek__*` deny keeps it away from them. The `home-assistant` agent's non-empty allow list already does. Any other agent that can receive traffic, including a `systemAgent` fallback other than `main`, needs `trek__*` in its deny list too. Otherwise keep the fallback on `main`. Run the `tools.effective` check below for each of these agents.
+- The global settings from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) (`tools.agentToAgent.enabled: false`, `tools.sessions.visibility: "self"`, `agents.ownership: "explicit"` and `agents.defaults.systemAgent.agentId`) must stay in place. Apply them as described there if they are missing.
+- No binding is needed to use the agent from the Control UI. To route a chat room to it, add a peer route and follow the `bindings` merge rules in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent).
+
+### Trek setup steps
+
+Every write runs offline with the gateway stopped. Define `openclaw_offline` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) in the shell first; that section also explains the backup, the stop and start sequence, the health loop and the recovery when the gateway does not become `healthy`.
+
+1. **Enable the MCP addon**: as a TREK administrator, open **Admin > Addons** and enable MCP on the AI tile (addon id `mcp`).
+2. **Deploy the host pin**: after merge (and after the TREK route gating is deployed), run `dccd-app openclaw` on `svlnas`. It recreates `openclaw` with the `extra_hosts` entry; no other app changes.
+3. **Phase 1, agent and tool policy**: add the prefixes of any other MCP agent to the `main` deny list in the batch before running it.
+
+    ```sh
+    sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+    sudo docker stop openclaw
+    openclaw_offline agents add trek --workspace '~/.openclaw/workspace-trek' --agent-dir '~/.openclaw/agents/trek/agent'
+    openclaw_offline config set --batch-json '[{"path":"agents.entries.main.tools.deny","value":["homeassistant__*","trek__*","group:runtime","group:fs","group:automation","gateway","secrets","terminal"]},{"path":"agents.entries.trek.tools.allow","value":["trek__list_trips","trek__get_trip_summary","trek__list_places","trek__list_accommodations"]},{"path":"agents.entries.trek.tools.deny","value":["group:web","group:ui","group:runtime","group:fs","group:automation","group:nodes","group:sessions","group:messaging","group:media"]}]'
+    sudo docker start openclaw
+    for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+    ```
+
+    Then run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent): its deny entries must show as `excluded`, and no `trek__*` tool may appear. Repeat it for every other agent except `trek` that can receive traffic, such as a `systemAgent` fallback other than `main`.
+
+4. **Phase 2, server entry**: substitute the real domain for `<DOMAINNAME>`. The gateway stays stopped for the login in step 5:
+
+    ```sh
+    sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+    sudo docker stop openclaw
+    openclaw_offline config set --batch-json '[{"path":"mcp.servers.trek","value":{"url":"https://trek.<DOMAINNAME>/mcp","transport":"streamable-http","auth":"oauth","oauth":{"scope":"trips:read places:read"},"toolFilter":{"include":["list_trips","get_trip_summary","list_places","list_accommodations"]}}}]'
+    ```
+
+5. **One-time login**: `openclaw_offline` runs with `--network none` and cannot reach TREK. The login uses a networked one-off container on `openclaw-frontend` with the same host pin:
+
+    ```sh
+    sudo docker run --rm -it --network openclaw-frontend --add-host "trek.<DOMAINNAME>:172.30.100.30" --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js mcp login trek
+    ```
+
+    It prints an authorization URL and waits.
+
+    1. Open the URL on the workstation. The consent step passes Forward Auth first: sign in on the Forward Auth page, then sign in to TREK with Pocket ID. Check that the consent screen lists only Trips (read) and Places (read), and approve.
+    2. The browser then tries `http://127.0.0.1:8989/oauth/callback?code=...&state=...`, which does not load on the workstation. Copy the complete address from the address bar and paste it at the CLI prompt. The paste prompt is documented upstream for interactive terminals but was not exercised in testing.
+    3. Fallback (verified): press Ctrl+C, then run the same container command with `mcp login trek --code <code>`, using the `code` value from that address.
+
+    The command prints `MCP OAuth credentials saved for "trek".` Then start the gateway and wait for `healthy`:
+
+    ```sh
+    sudo docker start openclaw
+    for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+    ```
+
+6. **Verify**: in the Control UI, start a chat with the `trek` agent and ask "Which trips do I have planned?". It should list the trips. Ask it to create a trip and confirm that it refuses: it has no such tool, and the token has no write scope. Optionally run `tools.effective` with the `trek` session key, as in the Home Assistant phase 2 check; only the four allow-listed tools should be `available`.
+
+### Trek re-login and revocation
+
+The refresh token rolls forward with every use. Run the login from step 5 again, with the gateway stopped (`sudo docker stop openclaw` first, then the start and health loop afterwards), when:
+
+- the refresh token has lapsed after 30 days without use,
+- the session was revoked in TREK, or
+- the scopes change. Update `mcp.servers.trek.oauth.scope` offline as in step 4 first.
+
+OpenClaw also asks for `mcp login` itself when TREK answers `insufficient_scope`.
+
+Revoke access at any time:
+
+| Who        | Where                                                                                                                                  | Effect                                                                                           |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| TREK user  | **Settings > Integrations > MCP Configuration > Active OAuth Sessions**, then **Revoke**, or **Delete Client** for the OpenClaw client | OpenClaw needs a new login                                                                       |
+| TREK admin | **Admin > MCP Access** (Integrations group), **OAuth Sessions** card, trash icon, then confirm                                         | The session is invalidated immediately and recorded in the audit log; OpenClaw needs a new login |
+| OpenClaw   | `openclaw_offline mcp logout trek` with the gateway stopped                                                                            | Removes the stored credentials from the OpenClaw state                                           |
+
+```sh
+sudo docker stop openclaw
+openclaw_offline mcp logout trek
+sudo docker start openclaw
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+```
+
+### Trek validation
+
+Evidence from the synthetic test environment (exact image digests, podman):
+
+- The OAuth login through dynamic client registration, PKCE and a resource indicator succeeded, and TREK stored the scopes `trips:read` and `places:read`. The `--code` fallback also worked.
+- The `trek` agent's catalog contained only the four allow-listed tools. `trek__list_trips` and `trek__get_trip_summary` returned the synthetic trips, and `trek__create_trip` returned "Unknown tool id".
+- The `main` agent had no Trek tools.
+- Results were wrapped as `EXTERNAL_UNTRUSTED_CONTENT`.
+- Refresh: with the TREK access token forced to expire, the next call refreshed it (new token, old one revoked) and succeeded.
+- A configured URL on a different origin than `APP_URL` was blocked by OpenClaw's MCP fetch guard, which is why the public hostname is required.
+- Route gating, with a disposable Traefik 3.7.19 (official image, same version as the deployed DHI build), the split routers above and a Forward Auth stub, using `APP_URL=https://trek.test.local` and a test CA:
+    - From OpenClaw's address `172.30.100.26`, discovery, client registration, the token exchange and the MCP calls all reached TREK through `trek-mcp-rtr`. A request to `/api/trips` from the same address was sent to Forward Auth and denied (401).
+    - From another network, `/oauth/authorize` returned 401 without an SSO session and redirected to TREK's consent page with one. Consent and login then completed through Forward Auth, and `mcp login trek --code` saved the credentials.
+    - From another network without an SSO session, `/oauth/token`, `/mcp` and `/.well-known/oauth-authorization-server` all returned 401.
+
+Not tested: `svlnas`, real Forward Auth and Pocket ID sign-in before the consent screen, the production Traefik and TLS, the Control UI, `tools.effective` on a running gateway, and a real model.
+
+### Trek prompt injection
+
+Trip names, notes and places can come from collaborators and from place providers, so treat them as untrusted input. Mitigations:
+
+- The `trek` agent has no web, exec, fs, messaging, sessions or automation tools.
+- The server-side scopes allow reads only.
+- The `main` agent denies `trek__*`.
+- OpenClaw marks MCP results as untrusted external content.
+
+Leakage of read data to the model provider remains possible.
 
 ## Troubleshooting
 
@@ -1239,3 +1423,4 @@ not application-consistent. SQLite recovers from its WAL after a crash.
 - Upstream expects one gateway per state volume. Stop the old container before starting the new one, so two gateways never share `./data`.
 - The official image does not update itself. `openclaw update` tells you to pull a new image instead.
 - Take a dataset snapshot of `./data` before every upgrade.
+- On TREK upgrades, check that the four tool names in `mcp.servers.trek.toolFilter.include` still exist and that the two read scopes still expose no create, update or delete tools (see [Trek Access (Read-Only)](#trek-access-read-only)).
