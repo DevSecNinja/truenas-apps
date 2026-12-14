@@ -624,6 +624,15 @@ class Reconciler:
             except SyncError as exc:
                 self.report.errors.append(f"{repo.name}: {exc}")
 
+        # Leftovers of repositories no longer wanted get no reconcile pass;
+        # report overdue ones so a failed migration is never silent.
+        wanted_names = {r.name.lower() for r in wanted.values()}
+        now = datetime.now(timezone.utc)
+        for repo in local:
+            if repo.incomplete and repo.name.lower() not in wanted_names and (
+                    repo.created is None or (now - repo.created).total_seconds() >= 2 * self.cfg.migrate_timeout):
+                self.report.errors.append(f"{repo.name}: an incomplete migration is left behind; inspect it and "
+                                          "delete it manually (see the Gitea README)")
         self.check_staleness(wanted)
         return self.report
 

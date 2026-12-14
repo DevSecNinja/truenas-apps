@@ -547,6 +547,17 @@ run_job() {
     assert_output "False"
 }
 
+@test "mirror_sync: an overdue incomplete migration of a repository no longer upstream fails the run" {
+    run_job
+    assert_success
+    mutate 's["gitea"]["repos"]["orphan"] = {"name": "orphan", "mirror": True, "empty": True, "original_url": "https://github.test/DevSecNinja/orphan.git", "topics": [], "created_at": "2026-01-01T00:00:00Z"}'
+    run_job
+    assert_failure
+    assert_output --partial "orphan: an incomplete migration is left behind"
+    run query '[r for r in s["requests"] if r.startswith("DELETE")]'
+    assert_output "[]"
+}
+
 @test "mirror_sync: a token rotation is not recorded while a migration is pending" {
     run_job
     assert_success
