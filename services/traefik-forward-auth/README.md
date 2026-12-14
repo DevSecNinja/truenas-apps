@@ -65,7 +65,20 @@ The `main` portal sets `headers` explicitly, which replaces the built-in default
 | `X-Forwarded-Displayname` | `name`  | Yes                                          |
 | `X-Authenticated-User`    | `sub`   | No                                           |
 
-`X-Forwarded-User` carries the email because Entra ID and Pocket ID return the same value for the same person, so an app that trusts it sees one identity whichever provider was used. Previously this header held a provider-specific user ID. Apps that trust the header (currently [OpenClaw](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)) must pair it with an allowlist, and routes that skip forward-auth must strip it (`middlewares-strip-identity-headers@file`). If a claim is missing from an ID token, the header may be empty, so only use claims present in both providers.
+`X-Forwarded-User` carries the email because Entra ID and Pocket ID return the same value for the same person, so an app that trusts it sees one identity whichever provider was used. Previously this header held a provider-specific user ID. Apps that trust the header (currently [OpenClaw](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)) must pair it with an allowlist, and routes that skip forward-auth must strip it (`middlewares-strip-identity-headers@file`). Traefik deletes request headers with aliasing names on every entry point (`global.aliasHeadersStrategy: delete` in `services/traefik/config/traefik.yml`, see the [Traefik README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik/README.md#key-features)), so only the dash form can reach an app. If a claim is missing from an ID token, the header may be empty, so only use claims present in both providers.
+
+### Served Domains
+
+Both config templates set `server.domains` with one entry for `${DOMAINNAME}`. For DNS hostnames, Traefik Forward Auth only issues and accepts session cookies when the request host equals this domain or is a subdomain of it. Requests for any other hostname get no session and are refused. Without a configured domain it would trust any request hostname. IP-literal hosts are handled separately: Traefik Forward Auth accepts them with a host-only cookie before it checks `server.domains`. For those, the boundary is Traefik routing. Every Traefik router in this repository matches an explicit `Host` under `${DOMAINNAME}`, so a request addressed to an IP literal reaches no app.
+
+`authHost` is the OAuth redirect host and must be the domain or a subdomain of it. It is built from `AUTH_SUBDOMAIN`, so each server has its own:
+
+| Server   | `authHost`               |
+| -------- | ------------------------ |
+| svlnas   | `auth.${DOMAINNAME}`     |
+| svlazext | `auth-ext.${DOMAINNAME}` |
+
+`server.domains` (added in v4.11.0) replaces the deprecated `server.hostname` and `cookies.domain` pair, which cannot be combined with it. The cookie `namePrefix` stays per server. See the upstream [sample config](https://github.com/ItalyPaleAle/traefik-forward-auth/blob/v4.16.0/config.sample.yaml) for all options.
 
 ### Config Template Substitution
 

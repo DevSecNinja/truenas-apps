@@ -7,6 +7,15 @@ ping: {}
 global:
   checkNewVersion: false
   sendAnonymousUsage: false
+  # Default for every entry point, including the implicit traefik entry point
+  # (:8080, ping) and any added later. Backends that normalize header names
+  # read X_Forwarded_User or X.Forwarded.User as X-Forwarded-User, but Traefik
+  # middlewares (forwardAuth authResponseHeaders,
+  # middlewares-strip-identity-headers) only manage the dash form. delete
+  # removes every request header whose name has a character other than a
+  # letter, digit or dash before routing, so such aliases never reach a
+  # backend. No service here uses such header names; reject would answer 400.
+  aliasHeadersStrategy: delete
 
 entryPoints:
   http:
