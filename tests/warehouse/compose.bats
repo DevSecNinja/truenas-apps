@@ -113,6 +113,10 @@ q() {
     rules="$(grep -Ev '^[[:space:]]*(#|$)' "${hba}" | tr -s ' ')"
     q '.services."warehouse-db".volumes[]' | grep -qx './config/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro'
     [ "$(q '.services."warehouse-db".command | join(" ")')" = "postgres -c hba_file=/etc/postgresql/pg_hba.conf" ]
+    # A policy change must recreate the database (DCCD hashes the watched path).
+    [ "$(grep -c 'config\.watch=' "${COMPOSE}")" = "1" ]
+    q '.services."warehouse-db".labels[]' | grep -qx 'config.watch=config/pg_hba.conf'
+    q '.services."warehouse-db".labels[]' | grep -qxF 'config.sha256=${CONFIG_HASH:-}'
     # First match wins: the order below is the policy.
     [ "$(grep -E 'dw_mcp|172\.30\.100\.' <<<"${rules}")" = "$(printf '%s\n' \
         'host warehouse dw_mcp 172.30.100.70/32 scram-sha-256' \
@@ -198,7 +202,7 @@ q() {
     init="$(q '.services."warehouse-init".command[2]')"
     while IFS= read -r variable; do
         case "${variable}" in
-            *_MEM_LIMIT) continue ;;
+            *_MEM_LIMIT | CONFIG_HASH) continue ;;
         esac
         grep -qw -- "${variable}" <<<"${init}" || {
             echo "not validated by warehouse-init: ${variable}"

@@ -276,7 +276,10 @@ The owner role `warehouse` therefore cannot log in through the route, and
 `dw_mcp` cannot log in from the backend network. Keep three values in step:
 the `warehouse-frontend` subnet in `services/_bootstrap/compose.yaml`,
 Traefik's `ipv4_address` in `services/traefik/compose.yaml`, and
-`config/pg_hba.conf`.
+`config/pg_hba.conf`. PostgreSQL reads the file only at start, so
+`warehouse-db` carries `config.watch=config/pg_hba.conf`: DCCD hashes it into
+`config.sha256`, and a policy change recreates the container on the next
+deploy.
 
 ### Limits and Monitoring
 

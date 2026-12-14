@@ -108,6 +108,10 @@ services:
       - ./config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro
       - ./config/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     labels:
+      # PostgreSQL reads pg_hba.conf only at start or reload; recreate the
+      # container when the policy changes.
+      - "config.watch=config/pg_hba.conf"
+      - "config.sha256=${CONFIG_HASH:-}"
       - "traefik.enable=true"
       - "traefik.docker.network=warehouse-frontend"
       # Workstation route (outer gate: client certificate). Traefik answers
