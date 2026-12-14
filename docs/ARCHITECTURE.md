@@ -1435,14 +1435,18 @@ and exposed keys must be rotated.
 
 The `dozzle-mcp-rtr` router takes priority over the UI router `dozzle-rtr`
 (`chain-auth@file`) and lets Copilot app agents reach Dozzle's read-only MCP
-server without Forward Auth, but only on exactly `/api/mcp` with `POST`, `GET`
-or `DELETE` and an `X-Dozzle-Mcp-Token` header equal to the SOPS-encrypted
+server without Forward Auth, but only on exactly `/api/mcp` with `POST` or
+`GET` (Dozzle's handler is stateless, so `DELETE` is not routed) and an
+`X-Dozzle-Mcp-Token` header equal to the SOPS-encrypted
 `DOZZLE_MCP_PROXY_TOKEN`. After a match, `chain-no-auth-mobile@file` limits the
 source to `mobile-ipallowlist` (LAN and VPN) and strips identity headers, and
 `dozzle-mcp-strip` removes the token before the request reaches Dozzle.
 Requests that do not match fall through to Forward Auth. A `HeaderRegexp`
 guard that requires 128 hex characters makes the router unmatchable if the
-secret is missing at deploy. Dozzle's own `DOZZLE_MCP_TOKEN` is not used
+secret is missing at deploy. The `dozzle-monitor` router serves only
+`GET /healthcheck`, so the monitoring entrypoint cannot reach the UI or the
+MCP endpoint. The token is for the owner's desktop Copilot app only, never for
+OpenClaw, Hermes, Paperclip or other automated agents. Dozzle's own `DOZZLE_MCP_TOKEN` is not used
 because Dozzle ignores it without an auth provider; the
 [Dozzle MCP server documentation](services/dozzle.md#mcp-server) covers the
 reasoning, data exposure decision, client setup and validation.

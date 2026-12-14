@@ -58,6 +58,10 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 Dozzle's built-in [MCP server](https://github.com/amir20/dozzle/blob/main/docs/guide/mcp.md) lets agents in the GitHub Copilot app read container logs and stats without shell access to the host or the Docker CLI. `DOZZLE_ENABLE_MCP=true` enables it on the existing `dozzle` container. There is no second instance and no container filter; the owner chose this scope on 2026-12-14. The server uses Streamable HTTP at `/api/mcp` and offers five read-only tools, available since v11.4.2:
 
+<!-- dprint-ignore -->
+!!! danger "Owner's desktop client only"
+    The token is for the owner's GitHub Copilot app on the desktop. Never configure it for OpenClaw, Hermes, Paperclip or any other automated or shared agent: every caller sees all container logs and labels.
+
 | Tool                    | Purpose                                                    |
 | ----------------------- | ---------------------------------------------------------- |
 | `get_container_logs`    | Read the logs of a container                               |
@@ -71,8 +75,12 @@ Dozzle's built-in [MCP server](https://github.com/amir20/dozzle/blob/main/docs/g
 Dozzle runs without an auth provider here; Forward Auth on `dozzle-rtr` is the only gate. The Copilot app cannot complete Forward Auth, but it can send a custom header on MCP requests. The `dozzle-mcp-rtr` router (priority 110) matches only when all of these hold:
 
 - Host is `logs.${DOMAINNAME}` and the path is exactly `/api/mcp`
-- Method is `POST`, `GET` or `DELETE`
+- Method is `POST` or `GET`
 - `X-Dozzle-Mcp-Token` equals `${DOZZLE_MCP_PROXY_TOKEN}` and is 128 lowercase hex characters
+
+Dozzle's MCP handler is stateless and answers with JSON, so every call is a `POST`. A `GET` only gets `405`, which tells the client the server offers no SSE stream; routing it keeps that answer clean instead of a Forward Auth redirect. `DELETE` ends sessions, which a stateless server never issues, so it is not routed.
+
+The `dozzle-monitor` router on the internal monitoring entrypoint only serves `GET /healthcheck` for Gatus, so nothing on that entrypoint reaches the UI, the API or the MCP endpoint.
 
 After a match, `chain-no-auth-mobile@file` applies the `mobile-ipallowlist` source allowlist (LAN and VPN), strips identity headers, rate limits and sets secure headers. The `dozzle-mcp-strip` middleware then removes `X-Dozzle-Mcp-Token`, so Dozzle never sees the token. Any request without the right token, on another path or with another method falls through to `dozzle-rtr` and Forward Auth.
 
@@ -186,15 +194,17 @@ The old token stops working when the deployment takes effect. To disable the MCP
 
 ### Validation Evidence
 
-Disposable rootless Podman runs on 2026-12-14 (Dozzle v11.5.0, then v11.6.0) used the real `compose.yaml` with a test override: upstream Traefik v3.7.19, the Podman socket, a Forward Auth stub that denies every request, and a marker container.
+Disposable rootless Podman runs on 2026-12-14 (Dozzle v11.5.0, then v11.6.0) used the real `compose.yaml` with a test override: upstream Traefik v3.7.19 with the `https` and `monitoring` entrypoints, the Podman socket, a Forward Auth stub that denies every request, and a marker container.
 
-- No token, a wrong token, an empty header, the token on `/api/version` and `/`, and `PUT` all got the stub's 403.
+- No token, a wrong token, an empty header, the token on `/api/version` and `/`, and `PUT` or `DELETE` with the token all got the stub's 403.
+- `GET /api/mcp` with the token got Dozzle's 405 (no SSE stream).
+- On the monitoring entrypoint, `GET /healthcheck` returned 200, while `/`, `/api/version`, `/api/mcp` and `POST /healthcheck` returned 404.
 - With the token, `initialize`, `tools/list` (all five tools), `list_containers`, `get_container_logs` and `search_container_logs` worked.
 - The token header and a spoofed `X-Forwarded-User` never reached the backend (checked with a whoami container).
 - With an empty secret, requests with an empty header, no header or the old token were all rejected.
 - The MCP server is stateless and issues no `Mcp-Session-Id`.
 
-`tests/dozzle/mcp.bats` checks the router rule, middlewares and the UI router's Forward Auth statically in CI.
+`tests/dozzle/mcp.bats` checks the router rule, middlewares, the monitoring router's scope and the UI router's Forward Auth statically in CI.
 
 ## Upgrade Notes
 

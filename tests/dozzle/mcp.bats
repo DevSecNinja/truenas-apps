@@ -32,7 +32,7 @@ label() {
     [[ "${rule}" == *'Header(`X-Dozzle-Mcp-Token`, `${DOZZLE_MCP_PROXY_TOKEN}`)'* ]]
     [[ "${rule}" == *'HeaderRegexp(`X-Dozzle-Mcp-Token`, `^[0-9a-f]{128}$`)'* ]]
     # Only the method group may use ||; anything else could bypass the token.
-    methods='(Method(`POST`) || Method(`GET`) || Method(`DELETE`))'
+    methods='(Method(`POST`) || Method(`GET`))'
     [[ "${rule}" == *"${methods}"* ]]
     [[ "${rule//"${methods}"/}" != *'||'* ]]
 }
@@ -42,6 +42,12 @@ label() {
     [ "$(label traefik.http.routers.dozzle-mcp-rtr.middlewares)" = "chain-no-auth-mobile@file,dozzle-mcp-strip" ]
     [ "$(label traefik.http.routers.dozzle-mcp-rtr.service)" = "dozzle-svc" ]
     labels | grep -qx 'traefik.http.middlewares.dozzle-mcp-strip.headers.customrequestheaders.X-Dozzle-Mcp-Token='
+}
+
+@test "the monitoring router only serves the Gatus health check" {
+    [ "$(label traefik.http.routers.dozzle-monitor.rule)" = 'Host(`logs.${DOMAINNAME}`) && Path(`/healthcheck`) && Method(`GET`)' ]
+    [ "$(label traefik.http.routers.dozzle-monitor.entrypoints)" = "monitoring" ]
+    [ "$(label gatus.url)" = "http://172.30.100.6:8444/healthcheck" ]
 }
 
 @test "the UI router keeps Forward Auth" {
