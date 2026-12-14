@@ -1481,7 +1481,10 @@ Their only outer gate is a client certificate that Traefik terminates and
 requires: the router has TLS (`tls=true` or any `tls.*` setting, and not
 `tls=false`), is not `tls.passthrough`, and uses `tls.options=<name>@file`
 whose option sets `clientAuth.clientAuthType: RequireAndVerifyClientCert` and
-non-empty `caFiles`. Traefik applies each TCP router's own TLS options, because
+non-empty `caFiles`. `tls` and `tls.passthrough` are read as Traefik's decoder
+reads them (Go `ParseBool`, so `1` and `T` are true); any other value, such as
+an interpolation, fails closed. An HTTP router name may not start with `tcp:`,
+because it could shadow a TCP router's identity. Traefik applies each TCP router's own TLS options, because
 it routes on the ClientHello before the handshake, so the HTTPS host map does
 not apply. A TCP router is never internal: entrypoint HTTP middlewares, such
 as the monitoring IP allowlist, do not apply to TCP. A TCP IP allowlist is a

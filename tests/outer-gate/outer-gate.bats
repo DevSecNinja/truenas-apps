@@ -480,6 +480,11 @@ EOF
         'traefik.tcp.routers.db-rtr.tls.options=mtls@file' \
         'traefik.tcp.routers.db-rtr.service=db' \
         'traefik.tcp.services.db.loadbalancer.server.port=5432' \
+        'traefik.tcp.routers.short-rtr.rule=HostSNI(`short.example`)' \
+        'traefik.tcp.routers.short-rtr.tls=T' \
+        'traefik.tcp.routers.short-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.short-rtr.tls.passthrough=F' \
+        'traefik.tcp.routers.short-rtr.service=db' \
         'traefik.http.routers.db-rtr.rule=Host(`db.example`)' \
         'traefik.http.routers.db-rtr.middlewares=chain-auth@file'
     write_app weak \
@@ -496,7 +501,14 @@ EOF
         'traefik.tcp.routers.docker-rtr.rule=HostSNI(`weak.example`)' \
         'traefik.tcp.routers.docker-rtr.tls.options=mtls' \
         'traefik.tcp.routers.internal-rtr.rule=HostSNI(`*`)' \
-        'traefik.tcp.routers.internal-rtr.entrypoints=internal'
+        'traefik.tcp.routers.internal-rtr.entrypoints=internal' \
+        'traefik.tcp.routers.numeric-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.numeric-rtr.tls=true' \
+        'traefik.tcp.routers.numeric-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.numeric-rtr.tls.passthrough=1' \
+        'traefik.tcp.routers.interpolated-rtr.rule=HostSNI(`weak.example`)' \
+        'traefik.tcp.routers.interpolated-rtr.tls.options=mtls@file' \
+        'traefik.tcp.routers.interpolated-rtr.tls.passthrough=${PASSTHROUGH:-false}'
     check_fixture
     echo "${output}"
     [ "${status}" -eq 1 ]
@@ -505,7 +517,8 @@ EOF
     [[ "${output}" != *"file-gated"* ]]
     [[ "${output}" == *"services/traefik/config/rules/mtls.yml#tcp:file-open: no outer gate"* ]]
     local router
-    for router in default passthrough disabled optional docker internal; do
+    [[ "${output}" != *"#tcp:short-rtr"* ]]
+    for router in default passthrough disabled optional docker internal numeric interpolated; do
         [[ "${output}" == *"services/weak/compose.yaml#tcp:${router}-rtr: no outer gate"* ]]
     done
 
@@ -516,6 +529,18 @@ EOF
     check_fixture
     echo "${output}"
     [ "${status}" -eq 0 ]
+
+    # An HTTP router may not take the TCP prefix, which could shadow a TCP
+    # router's identity in either provider.
+    write_app clash \
+        'traefik.http.routers.tcp:db-rtr.rule=Host(`clash.example`)' \
+        'traefik.http.routers.tcp:db-rtr.middlewares=chain-auth@file'
+    printf -- '---\nhttp:\n  routers:\n    tcp:file-open:\n      rule: Host(`clash.example`)\n      middlewares: [chain-auth]\n      service: backend\n' \
+        >"${FIXTURE}/services/traefik/config/rules/clash.yml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/clash/compose.yaml: service clash has HTTP router tcp:db-rtr, which uses the reserved prefix tcp:"* ]]
+    [[ "${output}" == *"rules/clash.yml: HTTP router tcp:file-open uses the reserved prefix tcp:"* ]]
 }
 
 @test "outer gate: the Docker provider must not expose containers by default" {

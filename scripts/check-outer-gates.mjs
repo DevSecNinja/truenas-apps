@@ -138,6 +138,9 @@ const TCP = Symbol("tcp");
 const tcpRoutersOf = (labels) =>
     new Map([...routersOf(labels, "tcp")].map(([name, router]) => [`${TCP_PREFIX}${name}`, { ...router, [TCP]: true }]));
 const allRoutersOf = (labels) => new Map([...routersOf(labels), ...tcpRoutersOf(labels)]);
+// An HTTP router named with the TCP prefix could collide with a TCP router's
+// identity, in the Map above and in the exceptions registry, so it fails.
+const isReservedHttpName = (name) => name.toLowerCase().startsWith(TCP_PREFIX);
 
 // Label-defined middlewares, keyed by name, with lower-cased property paths.
 function labelMiddlewaresOf(labels) {
@@ -157,8 +160,12 @@ function labelMiddlewaresOf(labels) {
 // or null when absent. Any other value, such as an interpolation, is "invalid".
 function enableValue(labels) {
     const entry = [...labels].find(([key]) => /^traefik\.enable$/i.test(key));
-    if (!entry) return null;
-    const value = entry[1].trim();
+    return entry ? parseBool(entry[1]) : null;
+}
+
+// A label boolean as Traefik's decoder reads it (Go strconv.ParseBool).
+function parseBool(raw) {
+    const value = String(raw).trim();
     if (/^(1|t|T|TRUE|true|True)$/.test(value)) return true;
     if (/^(0|f|F|FALSE|false|False)$/.test(value)) return false;
     return "invalid";
@@ -202,6 +209,9 @@ function loadFileProvider(root) {
         for (const router of Object.keys(document.http?.routers ?? {})) {
             if (routerNames.has(router)) failures.push(`${RULES_DIR}/${name}: duplicate router ${router}`);
             routerNames.add(router);
+        }
+        for (const router of Object.keys(document.http?.routers ?? {}).filter(isReservedHttpName)) {
+            failures.push(`${RULES_DIR}/${name}: HTTP router ${router} uses the reserved prefix ${TCP_PREFIX}`);
         }
         for (const [router, definition] of Object.entries(document.http?.routers ?? {})) {
             // Shape it like label properties; unqualified references stay in the file provider.
@@ -597,10 +607,14 @@ const isComposeFile = (name) => BASE_COMPOSE_NAMES.includes(name) || SERVER_COMP
 // on the ClientHello before the handshake), so other routers for the same
 // host cannot weaken them.
 function classifyTcpRouter(router, context) {
-    const flag = (key) => router[key] === undefined ? undefined : /^true$/i.test(String(router[key]).trim());
-    if (flag("tls.passthrough") === true) return "ungated";
-    const tls = flag("tls") ?? Object.keys(router).some((key) => key.startsWith("tls."));
-    if (!tls || flag("tls") === false) return "ungated";
+    // Booleans follow Traefik's decoder; an unreadable value (for example an
+    // interpolation) fails closed.
+    const flag = (key) => router[key] === undefined ? undefined : parseBool(router[key]);
+    const passthrough = flag("tls.passthrough");
+    if (passthrough !== undefined && passthrough !== false) return "ungated";
+    const tlsFlag = flag("tls");
+    if (tlsFlag === false || tlsFlag === "invalid") return "ungated";
+    if (tlsFlag !== true && !Object.keys(router).some((key) => key.startsWith("tls."))) return "ungated";
     const [name, provider] = String(router["tls.options"] ?? "").split("@");
     if (!name || provider !== "file") return "ungated";
     const clientAuth = context.file.tlsOptions[name]?.clientAuth;
@@ -690,6 +704,9 @@ function inspectRouters(root, file, internal, singleConsumer) {
             if (!isEnabled(labels)) continue;
             if (own.has(service) && hasDefaultRouter(labels)) {
                 failures.push(`${relativePath}: service ${service} enables Traefik without an HTTP router, so Traefik creates an ungated default router; declare its routers explicitly`);
+            }
+            for (const routerName of [...routersOf(labels).keys()].filter(isReservedHttpName)) {
+                failures.push(`${relativePath}: service ${service} has HTTP router ${routerName}, which uses the reserved prefix ${TCP_PREFIX}`);
             }
             for (const [routerName, router] of allRoutersOf(labels)) {
                 const location = { file: relativePath, router: routerName };
