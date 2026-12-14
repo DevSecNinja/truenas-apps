@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # Offline tests for services/traefik-forward-auth/config/envsubst.sh and the
 # config templates: the home template offers Entra ID + Pocket ID, the svlazext
-# template stays Entra-only, and missing secrets fail the init container loudly.
+# template stays Entra-only, both serve only DOMAINNAME through server.domains,
+# and missing secrets fail the init container loudly.
 
 setup() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
@@ -62,4 +63,18 @@ teardown() {
 
 @test "svlazext compose override selects the Entra-only template" {
     grep -q 'TFA_CONFIG_TEMPLATE: config.svlazext.yaml' "${TFA_DIR}/compose.svlazext.yaml"
+}
+
+@test "both templates restrict forward auth to DOMAINNAME via server.domains" {
+    for template in config.yaml config.svlazext.yaml; do
+        TFA_CONFIG_TEMPLATE="${template}" run sh "${TFA_DIR}/config/envsubst.sh"
+        [ "${status}" -eq 0 ]
+        run grep -c -- '- domain: ' "${TFA_OUTPUT_DIR}/config.yaml"
+        [ "${output}" = "1" ]
+        grep -qx '    - domain: "example.test"' "${TFA_OUTPUT_DIR}/config.yaml"
+        grep -qx '      authHost: "auth.example.test"' "${TFA_OUTPUT_DIR}/config.yaml"
+        # The deprecated options must not come back: v4 refuses cookies.domain next to server.domains
+        run grep -cE '^\s+(hostname|domain):' "${TFA_OUTPUT_DIR}/config.yaml"
+        [ "${output}" = "0" ]
+    done
 }

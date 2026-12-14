@@ -103,7 +103,7 @@ services:
       - ./data/redis:/redis
 
   dawarich:
-    image: docker.io/freikin/dawarich:1.16.0@sha256:b533e6eac4464d55479d030229cf9487f338972cdb88924e8060ca759d0e28b8
+    image: docker.io/freikin/dawarich:1.24.0@sha256:5634307e9c9a50abf86112dbda896ea20fc4116c51cf90e391b9c8633b563cf1
     container_name: dawarich
     entrypoint:
       - "web-entrypoint.sh"
@@ -235,7 +235,7 @@ services:
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
 
   dawarich-sidekiq:
-    image: docker.io/freikin/dawarich:1.16.0@sha256:b533e6eac4464d55479d030229cf9487f338972cdb88924e8060ca759d0e28b8
+    image: docker.io/freikin/dawarich:1.24.0@sha256:5634307e9c9a50abf86112dbda896ea20fc4116c51cf90e391b9c8633b563cf1
     container_name: dawarich-sidekiq
     entrypoint:
       - "sidekiq-entrypoint.sh"
@@ -454,8 +454,10 @@ services:
       - path: ../shared/env/tz.env
     environment:
       - DATA_SOURCE_NAME=postgresql://dawarich:${DAWARICH_DB_PASSWORD}@dawarich-db:5432/dawarich?sslmode=disable
+    # Drop the exporter's own Go and process series; pg_* metrics remain.
     command:
       - --config.file=/dev/null
+      - --web.disable-exporter-metrics
     user: "65534:65534" # nobody:nogroup
     deploy:
       restart_policy:

@@ -51,6 +51,16 @@ function controlRules(packageName, field, fileName, rules = renovate.packageRule
     assert.ok(typeof packageName === "string" && literal.test(packageName), `${field}: review literal package context`);
     return rules.filter((rule) => {
         if (!Object.hasOwn(rule, field)) return false;
+        if (Object.hasOwn(rule, "matchManagers")) {
+            assert.ok(
+                Array.isArray(rule.matchManagers) && rule.matchManagers.length > 0
+                    && rule.matchManagers.every((name) => typeof name === "string" && /^[a-z0-9][a-z0-9.-]*$/.test(name)),
+                `${field}: review non-literal manager matcher`,
+            );
+            // Compose images come from the docker-compose manager, so a rule
+            // limited to other managers is provably unrelated.
+            if (!rule.matchManagers.includes("docker-compose")) return false;
+        }
         if (Object.hasOwn(rule, "matchFileNames")) {
             assert.ok(
                 Array.isArray(rule.matchFileNames) && rule.matchFileNames.length > 0
@@ -232,6 +242,51 @@ test("renovate_compatibility: the same Pocket packages in another file do not in
     }
 });
 
+test("renovate_compatibility: split rules move their updates off the weekly batch branch", () => {
+    // The shared groups.json5 batch rule sets groupName and groupSlug.
+    // Renovate's applyPackageRules replaces the slug with the slugified
+    // groupName when a later rule sets only groupName, and names a group
+    // branch after the slug. groupName null leaves no group branch at all.
+    const batch = { groupName: "all non-major dependencies", groupSlug: "all-non-major" };
+    const branchGroup = (rule) => {
+        const effective = { ...batch };
+        if (Object.hasOwn(rule, "groupName") && rule.groupName && !Object.hasOwn(rule, "groupSlug")) {
+            effective.groupSlug = rule.groupName.toLowerCase().replaceAll(/\s+/g, "-");
+        }
+        for (const key of ["groupName", "groupSlug"]) {
+            if (Object.hasOwn(rule, key)) effective[key] = rule[key];
+        }
+        return effective.groupName ? effective.groupSlug : null;
+    };
+    const only = (predicate, label) => {
+        const matches = renovate.packageRules.filter(predicate);
+        assert.equal(matches.length, 1, `expected exactly one ${label} rule`);
+        return matches[0];
+    };
+
+    const mise = only((rule) => rule.matchPackageNames?.includes("jdx/mise"), "jdx/mise");
+    assert.deepEqual(mise.matchPackageNames, ["jdx/mise"]);
+    assert.equal(branchGroup(mise), "mise");
+
+    const tools = only((rule) => rule.matchManagers?.includes("mise"), "mise tools");
+    assert.deepEqual(tools.matchManagers, ["mise"], "jdx/mise (custom.regex) must stay out of the tools branch");
+    assert.deepEqual(tools.matchUpdateTypes, ["minor", "patch"]);
+    assert.equal(branchGroup(tools), "mise-tools");
+
+    for (const [app, packageName] of [
+        ["changedetection", "docker.io/dgtlmoon/changedetection.io"],
+        ["dawarich", "docker.io/freikin/dawarich"],
+        ["dozzle", "docker.io/amir20/dozzle"],
+        ["outline", "docker.io/outlinewiki/outline"],
+    ]) {
+        const fileName = `services/${app}/compose.yaml`;
+        assert.ok(composePackages(fileName).includes(packageName), `${fileName}: expected ${packageName}`);
+        const rule = controlRule(packageName, "groupName", fileName);
+        assert.deepEqual(rule.matchUpdateTypes, ["minor", "patch"]);
+        assert.equal(branchGroup(rule), null, `${packageName} must get its own PR`);
+    }
+});
+
 test("renovate_compatibility: only provably unrelated literal files bypass fail-closed selector checks", () => {
     const fileName = "services/pocket-id/compose.yaml";
     const packageName = "docker.io/library/busybox";
@@ -247,6 +302,19 @@ test("renovate_compatibility: only provably unrelated literal files bypass fail-
     assert.deepEqual(controlRules(packageName, "automerge", fileName, [
         { ...fileRule, matchPackageNames: ["docker.io/getmeili/meilisearch"] },
     ]), []);
+    assert.deepEqual(controlRules(packageName, "automerge", fileName, [
+        { matchManagers: ["mise"], automerge: true },
+    ]), []);
+    assert.throws(
+        () => controlRules(packageName, "automerge", fileName, [{ matchManagers: ["docker-compose"], automerge: true }]),
+        /review global override/,
+    );
+    for (const matchManagers of [[], null, "mise", ["/.*/"], ["!mise"], [""]]) {
+        assert.throws(
+            () => controlRules(packageName, "automerge", fileName, [{ matchManagers, automerge: true }]),
+            /review non-literal manager matcher/,
+        );
+    }
 
     for (const matchFileNames of [
         [], null, fileName, [""], [123],

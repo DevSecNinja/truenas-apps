@@ -46,7 +46,7 @@ jobs:
           # Only crane, pinned in .mise.toml, not the whole toolset.
           install_args: aqua:google/go-containerregistry
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.11.16
 
       - name: Check image ages and open issues for stale images
         env:
@@ -86,7 +86,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.11.16
 
       - name: Scan images and build combined SARIF
         env:
