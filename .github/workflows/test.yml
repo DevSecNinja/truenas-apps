@@ -52,7 +52,7 @@ jobs:
         tests/dccd/unit tests/dccd/integration tests/sops-secrets/unit tests/sops-secrets/integration
         tests/truenas-prep-app/integration tests/truenas-destroy-app/integration
         tests/immich tests/pocket-id tests/traefik-forward-auth tests/host
-        tests/trek/integration tests/openclaw
+        tests/trek/integration tests/openclaw tests/dozzle
         tests/workflows tests/homepage
       check-name: "Unit & Integration Tests"
 
