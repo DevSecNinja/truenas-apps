@@ -53,3 +53,8 @@ label() {
 @test "the UI router keeps Forward Auth" {
     [ "$(label traefik.http.routers.dozzle-rtr.middlewares)" = "chain-auth@file" ]
 }
+
+@test "the MCP token is SOPS-encrypted" {
+    grep -Eq '^DOZZLE_MCP_PROXY_TOKEN=ENC\[AES256_GCM,data:[^]]+\]$' \
+        "${REPO_ROOT}/services/dozzle/secret.sops.env"
+}

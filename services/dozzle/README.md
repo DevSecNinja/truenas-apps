@@ -204,7 +204,7 @@ Disposable rootless Podman runs on 2026-12-14 (Dozzle v11.5.0, then v11.6.0) use
 - With an empty secret, requests with an empty header, no header or the old token were all rejected.
 - The MCP server is stateless and issues no `Mcp-Session-Id`.
 
-`tests/dozzle/mcp.bats` checks the router rule, middlewares, the monitoring router's scope and the UI router's Forward Auth statically in CI.
+`tests/dozzle/mcp.bats` checks the router rule, middlewares, the monitoring router's scope, the UI router's Forward Auth and the secret's SOPS encryption statically in CI.
 
 ## Upgrade Notes
 
