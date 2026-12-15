@@ -104,6 +104,27 @@ gatus_path() {
     printf '%s\n' "${path:-/}"
 }
 
+# Prints the base Compose file that override $1 (compose.<server>.yaml) is
+# applied over, using the names dccd.sh deploys. Prints nothing for a base file.
+override_base() {
+    local dir name candidate
+    dir="$(dirname "$1")"
+    name="$(basename "$1")"
+    [[ "${name}" == compose.*.yaml ]] || return 0
+    for candidate in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+        if [ -f "${dir}/${candidate}" ]; then
+            printf '%s\n' "${dir}/${candidate}"
+            return 0
+        fi
+    done
+}
+
+# Prints every Compose file dccd.sh deploys under $1, plus server overrides.
+compose_files() {
+    find "$1" \( -name data -o -name backups \) -prune -o -type f \( -name compose.yaml -o -name compose.yml \
+        -o -name docker-compose.yaml -o -name docker-compose.yml -o -name 'compose.*.yaml' \) -print | sort
+}
+
 # Prints one line per violation and fails when a file cannot be read.
 # Arguments: the Gatus config file, the Traefik file-provider rules directory,
 # then Compose files. An override file (compose.<server>.yaml) is checked
@@ -122,9 +143,9 @@ monitoring_violations() {
         enabled=()
         http_any=()
         l4_any=()
-        base="$(dirname "${file}")/compose.yaml"
+        base="$(override_base "${file}")"
         : >"${BATS_TEST_TMPDIR}/labels.tsv"
-        if [ "${file}" != "${base}" ] && [ -f "${base}" ]; then
+        if [ -n "${base}" ]; then
             compose_labels "${base}" >>"${BATS_TEST_TMPDIR}/labels.tsv" || return 1
         fi
         compose_labels "${file}" >>"${BATS_TEST_TMPDIR}/labels.tsv" || return 1
@@ -280,9 +301,7 @@ monitoring_violations() {
 
 @test "monitoring routers serve only the Gatus health paths" {
     local files
-    shopt -s nullglob
-    files=("${REPO_ROOT}"/services/*/compose*.yaml)
-    shopt -u nullglob
+    mapfile -t files < <(compose_files "${REPO_ROOT}/services")
     [ "${#files[@]}" -gt 20 ]
     # yq warns about merge anchors on stderr; only stdout carries violations.
     run --separate-stderr monitoring_violations "${REPO_ROOT}/services/gatus/config/config.yaml" \
@@ -439,6 +458,31 @@ EOF
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.ext.yaml"
     assert_success
     assert_line --partial "compose.ext.yaml: router l-rtr has no entrypoints label"
+}
+
+@test "every deployed Compose filename is discovered and overrides merge over it" {
+    local root="${BATS_TEST_TMPDIR}/services" rules="${BATS_TEST_TMPDIR}/rules"
+    mkdir -p "${root}/one" "${root}/two" "${root}/three/nested" "${root}/four/data" "${rules}"
+    printf -- '---\nendpoints: []\n' >"${BATS_TEST_TMPDIR}/gatus.yaml"
+    printf -- '---\nservices:\n  a:\n    labels:\n      - "traefik.http.routers.a-rtr.rule=Host(`a.example`)"\n' >"${root}/one/docker-compose.yml"
+    printf -- '---\nservices:\n  b:\n    labels:\n      - "traefik.http.routers.b-rtr.rule=Host(`b.example`)"\n' >"${root}/two/docker-compose.yaml"
+    printf -- '---\nservices:\n  c:\n    labels:\n      - "traefik.http.routers.c-rtr.rule=Host(`c.example`)"\n      - "traefik.http.routers.c-rtr.entrypoints=https"\n' >"${root}/three/nested/compose.yml"
+    printf -- '---\nservices:\n  c:\n    labels: !override\n      - "traefik.http.routers.c-rtr.rule=Host(`c-ext.example`)"\n' >"${root}/three/nested/compose.ext.yaml"
+    printf -- '---\nservices:\n  d:\n    labels:\n      - "traefik.http.routers.d-rtr.rule=Host(`d.example`)"\n' >"${root}/four/data/compose.yaml"
+
+    mapfile -t files < <(compose_files "${root}")
+    [ "${#files[@]}" -eq 4 ]
+    run override_base "${root}/three/nested/compose.ext.yaml"
+    assert_output "${root}/three/nested/compose.yml"
+    run override_base "${root}/three/nested/compose.yml"
+    refute_output
+
+    run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${files[@]}"
+    assert_success
+    assert_line --partial "one/docker-compose.yml: router a-rtr has no entrypoints label"
+    assert_line --partial "two/docker-compose.yaml: router b-rtr has no entrypoints label"
+    assert_line --partial "nested/compose.ext.yaml: router c-rtr has no entrypoints label"
+    [ "${#lines[@]}" -eq 3 ]
 }
 
 @test "unreadable configuration fails instead of passing silently" {
