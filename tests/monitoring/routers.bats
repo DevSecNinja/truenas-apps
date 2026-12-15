@@ -121,8 +121,11 @@ override_base() {
 
 # Prints every Compose file dccd.sh deploys under $1, plus server overrides.
 compose_files() {
-    find "$1" \( -name data -o -name backups \) -prune -o -type f \( -name compose.yaml -o -name compose.yml \
-        -o -name docker-compose.yaml -o -name docker-compose.yml -o -name 'compose.*.yaml' \) -print | sort
+    local out
+    out="$(find "$1" \( -name data -o -name backups \) -prune -o -type f \( -name compose.yaml -o -name compose.yml \
+        -o -name docker-compose.yaml -o -name docker-compose.yml -o -name 'compose.*.yaml' \) -print)" || return 1
+    [ -n "${out}" ] || return 0
+    sort <<<"${out}"
 }
 
 # Prints a violation for each service in Compose file $1 that inherits labels
@@ -163,7 +166,7 @@ monitoring_violations() {
     shift 2
     local file base svc label key name router attr rule ep url host path method found entry problem out
     local -a monitor_rules=()
-    local -A labels=() routers=() tcp_routers=() checks=() enabled=() http_any=() l4_any=()
+    local -A labels=() routers=() tcp_routers=() checks=() enabled=() http_any=() l4_any=() used=()
     for file in "$@"; do
         labels=()
         routers=()
@@ -229,6 +232,10 @@ monitoring_violations() {
             rule="${labels["${attr}.rule"]:-}"
             ep="${labels["${attr}.entrypoints"]:-}"
             ep="${ep//[[:space:]]/}"
+            if [[ "${ep}" == *'$'* ]]; then
+                printf '%s: router %s sets entrypoints through interpolation (%s); set them literally\n' "${file}" "${router}" "${ep}"
+                continue
+            fi
             if [ -z "${ep}" ]; then
                 [[ "${PENDING_ROUTERS}" == *" ${router} "* ]] && continue
                 printf '%s: router %s has no entrypoints label, so it also attaches to monitoring\n' "${file}" "${router}"
@@ -251,7 +258,9 @@ monitoring_violations() {
             router="${key#*|}"
             ep="${labels["${svc}|traefik.tcp.routers.${router}.entrypoints"]:-}"
             ep="${ep//[[:space:]]/}"
-            if [ -z "${ep}" ]; then
+            if [[ "${ep}" == *'$'* ]]; then
+                printf '%s: TCP router %s sets entrypoints through interpolation (%s); set them literally\n' "${file}" "${router}" "${ep}"
+            elif [ -z "${ep}" ]; then
                 printf '%s: TCP router %s has no entrypoints label, so it also attaches to monitoring\n' "${file}" "${router}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
                 printf '%s: TCP router %s must not use the monitoring entrypoint\n' "${file}" "${router}"
@@ -268,8 +277,9 @@ monitoring_violations() {
             found=false
             for entry in "${monitor_rules[@]}"; do
                 [[ "${entry}" == "${file}|${svc}|"* ]] || continue
-                entry="${entry#"${file}|${svc}|"}"
-                if [ "${entry%%|*}" = "*" ] || rule_serves "${entry#*|}" "${host}" "${path}" "${method}"; then
+                rule="${entry#"${file}|${svc}|"}"
+                if [ "${rule%%|*}" = "*" ] || rule_serves "${rule#*|}" "${host}" "${path}" "${method}"; then
+                    used["${entry}"]=1
                     found=true
                     break
                 fi
@@ -281,7 +291,8 @@ monitoring_violations() {
 
     # The file provider loads every file under the directory, recursively.
     local rules_file rules_files
-    rules_files="$(find "${rules_dir}" -type f \( -name '*.yml' -o -name '*.yaml' -o -name '*.toml' \) | sort)" || return 1
+    rules_files="$(find "${rules_dir}" -type f \( -name '*.yml' -o -name '*.yaml' -o -name '*.toml' \))" || return 1
+    [ -z "${rules_files}" ] || rules_files="$(sort <<<"${rules_files}")"
     while IFS= read -r rules_file; do
         [ -n "${rules_file}" ] || continue
         if [[ "${rules_file}" == *.toml ]]; then
@@ -324,6 +335,7 @@ monitoring_violations() {
         found=false
         for entry in "${monitor_rules[@]}"; do
             if rule_serves "${entry#*|*|*|}" "${host}" "${path}" "${method}"; then
+                used["${entry}"]=1
                 found=true
                 break
             fi
@@ -331,11 +343,22 @@ monitoring_violations() {
         "${found}" || printf '%s: Gatus endpoint %s %s (Host %s) has no monitoring router for that path and method\n' \
             "${gatus_config}" "${method}" "${url}" "${host}"
     done <<<"${out}"
+
+    # A scoped monitoring router that no Gatus check requests is an extra
+    # unauthenticated route, not a health check.
+    for entry in "${monitor_rules[@]}"; do
+        router="${entry#*|*|}"
+        router="${router%%|*}"
+        [ "${router}" = "*" ] && continue
+        [ -n "${used["${entry}"]:-}" ] && continue
+        printf '%s: monitoring router %s serves no Gatus check through :8444\n' "${entry%%|*}" "${router}"
+    done
 }
 
 @test "monitoring routers serve only the Gatus health paths" {
-    local files
-    mapfile -t files < <(compose_files "${REPO_ROOT}/services")
+    local files out
+    out="$(compose_files "${REPO_ROOT}/services")"
+    mapfile -t files <<<"${out}"
     [ "${#files[@]}" -gt 20 ]
     # yq warns about merge anchors on stderr; only stdout carries violations.
     run --separate-stderr monitoring_violations "${REPO_ROOT}/services/gatus/config/config.yaml" \
@@ -424,6 +447,20 @@ services:
       - "traefik.http.routers.u-rtr.entrypoints=https, monitoring"
       - "traefik.tcp.routers.v-tcp.rule=HostSNI(`*`)"
       - "traefik.tcp.routers.v-tcp.entrypoints=postgres, monitoring"
+  extraroute:
+    labels:
+      - "traefik.http.routers.x-monitor.rule=Host(`x.example`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.x-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.x-query.rule=Host(`x.example`) && Path(`/query/`) && Method(`GET`)"
+      - "traefik.http.routers.x-query.entrypoints=monitoring"
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=x.example"
+  interpolated:
+    labels:
+      - "traefik.http.routers.y-rtr.rule=Host(`y.example`)"
+      - "traefik.http.routers.y-rtr.entrypoints=${MONITOR_ENTRYPOINT:-monitoring}"
+      - "traefik.tcp.routers.z-tcp.rule=HostSNI(`*`)"
+      - "traefik.tcp.routers.z-tcp.entrypoints=${TCP_ENTRYPOINT:-monitoring}"
   inheritfile:
     extends:
       file: ./shared.yaml
@@ -517,7 +554,13 @@ EOF
     assert_line --partial "service inheritfile inherits labels through extends (./shared.yaml)"
     assert_line --partial "service inheritlocal inherits labels through extends"
     refute_line --partial "service inheritplain"
-    [ "${#lines[@]}" -eq 25 ]
+    assert_line --partial "monitoring router x-query serves no Gatus check"
+    refute_line --partial "monitoring router x-monitor serves no Gatus check"
+    assert_line --partial "monitoring router f-monitor serves no Gatus check"
+    assert_line --partial "monitoring router i-monitor serves no Gatus check"
+    assert_line --partial "router y-rtr sets entrypoints through interpolation"
+    assert_line --partial "TCP router z-tcp sets entrypoints through interpolation"
+    [ "${#lines[@]}" -eq 30 ]
 
     # A replacing override drops the base entrypoints label.
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.ext.yaml"
@@ -551,6 +594,10 @@ EOF
 }
 
 @test "unreadable configuration fails instead of passing silently" {
+    run compose_files "${BATS_TEST_TMPDIR}/missing"
+    assert_failure
+    run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${BATS_TEST_TMPDIR}/missing-rules"
+    assert_failure
     local dir="${BATS_TEST_TMPDIR}/app" rules="${BATS_TEST_TMPDIR}/rules"
     mkdir -p "${dir}" "${rules}"
     printf -- '---\nendpoints: []\n' >"${BATS_TEST_TMPDIR}/gatus.yaml"
