@@ -13,10 +13,10 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 ## Access
 
-| URL                                     | Description                                                                                                                                       |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID; the forwarded email is the OpenClaw identity)                                  |
-| `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (`mobile-ipallowlist` WireGuard and corporate subnets and rate limit, no forward-auth; gateway bootstrap token + device pairing) |
+| URL                                     | Description                                                                                                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `https://openclaw.${DOMAINNAME}`        | Web UI / gateway (Traefik forward-auth with Entra ID or Pocket ID; the forwarded email is the OpenClaw identity)                                              |
+| `https://openclaw-mobile.${DOMAINNAME}` | iOS app endpoint (exact custom-header match, `mobile-ipallowlist`, rate limit, and secure headers; no forward-auth; gateway bootstrap token + device pairing) |
 
 Traefik forward-auth is the access gate on the main hostname. Its provider
 chooser lets you sign in with Entra ID or Pocket ID (see
@@ -26,17 +26,28 @@ ID remains the established option. OpenClaw runs in
 `X-Forwarded-User` header that forward-auth sets (the `email` claim, which is
 the same for both providers) and no longer uses a shared gateway token. The
 iOS app uses a single-use setup-code bootstrap token (10 minute expiry) plus
-device pairing approval instead.
+device pairing approval instead. It must also send the
+mobile proxy header configured below; that header only gates the Traefik route
+and is not OpenClaw authentication or a replacement for setup-code bootstrap
+and device pairing.
 
 <!-- dprint-ignore -->
 !!! warning "The mobile hostname skips Entra"
     `openclaw-mobile.${DOMAINNAME}` uses `chain-no-auth-mobile@file`. The
-    hostname is restricted by the shared `mobile-ipallowlist` (the WireGuard
-    subnet `192.168.2.0/24` and the corporate network `192.168.10.0/24`) and by
-    Traefik rate limiting, but it does not require Entra sign-in. Any client in
-    those subnets can reach the gateway authentication surface without Entra.
-    The host resolves only through the internal Unbound record, and there is no
-    public DNS record.
+    router additionally requires an exact match for the configured mobile
+    proxy header and value; requests without that match do not reach the
+    service. The middleware still applies the shared `mobile-ipallowlist` (the
+    WireGuard subnet `192.168.2.0/24` and the corporate network
+    `192.168.10.0/24`), rate limiting, and secure headers. This endpoint does
+    not require Entra sign-in. The custom header is only a Traefik route gate:
+    it is not OpenClaw gateway authentication and does not replace the
+    single-use setup code or device-pairing approval. The host resolves only
+    through the internal Unbound record, and there is no public DNS record.
+
+    Compose expands `OPENCLAW_MOBILE_PROXY_TOKEN` into a Docker label for
+    Traefik's exact header matcher. The value is therefore readable to users
+    authorized to inspect Docker metadata. Treat Docker access as privileged;
+    this proxy token is not a substitute for gateway authentication.
 
     Traefik preserves real client IPs on `svlnas`. This was verified: a request
     from the phone appeared as `192.168.2.4` in the Traefik access log. Recheck
@@ -47,7 +58,7 @@ device pairing approval instead.
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only))
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
+- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID). The iOS `openclaw-mobile-rtr` requires an exact match for `OPENCLAW_MOBILE_PROXY_HEADER` (default `X-OpenClaw-Proxy-Token`) and `OPENCLAW_MOBILE_PROXY_TOKEN`, then applies `chain-no-auth-mobile@file` (IP allowlist, identity-header stripping, rate limit, secure headers) and strips the proxy header before forwarding to OpenClaw. The proxy token only gates this route; OpenClaw still requires its own setup-code bootstrap and device pairing.
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
@@ -71,14 +82,16 @@ device pairing approval instead.
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                      | Purpose                                                                                                                                                                                                                                                                              |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DOMAINNAME`                  | Base domain for Traefik routing                                                                                                                                                                                                                                                      |
-| `AZURE_OPENAI_API_KEY`        | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                                            |
-| `AZURE_OPENAI_ENDPOINT`       | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                                                       |
-| `COPILOT_GITHUB_TOKEN`        | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                                               |
-| `HOME_ASSISTANT_TOKEN`        | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
-| `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)                          |
+| Variable                       | Purpose                                                                                                                                                                                                                                                                              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DOMAINNAME`                   | Base domain for Traefik routing                                                                                                                                                                                                                                                      |
+| `OPENCLAW_MOBILE_PROXY_HEADER` | Optional mobile router header name; defaults to `X-OpenClaw-Proxy-Token`. Must be a non-reserved header name containing only letters, digits, and hyphens                                                                                                                            |
+| `OPENCLAW_MOBILE_PROXY_TOKEN`  | Required exact-match value for the mobile router header (at least 32 characters). Add your value to `secret.sops.env`; Compose expands it into a Docker label visible to Docker-authorized users. It is not OpenClaw gateway authentication                                          |
+| `AZURE_OPENAI_API_KEY`         | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json`                                                                                                                                                                                                            |
+| `AZURE_OPENAI_ENDPOINT`        | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json`                                                                                                                                                                                                       |
+| `COPILOT_GITHUB_TOKEN`         | Optional headless Copilot fallback; not set by default                                                                                                                                                                                                                               |
+| `HOME_ASSISTANT_TOKEN`         | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
+| `OPENCLAW_STORAGE_PASSPHRASE`  | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup)                          |
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -93,11 +106,42 @@ an environment fallback.
 
 ## First-Run Setup
 
-The aliases must already be sourced from
-`/mnt/vm-pool/apps/scripts/aliases.sh` on `svlnas`. Run all commands on `svlnas`.
 The container name is `openclaw`.
 
+### Prerequisite: mobile proxy token (workstation)
+
+`openclaw-init` checks the mobile header settings before the gateway starts. It
+fails closed if `OPENCLAW_MOBILE_PROXY_TOKEN` is missing, malformed, or shorter
+than 32 characters, so OpenClaw does not start. The token must be merged to
+`main` before any deployment of this change:
+
+- On a fresh install, before the first `dccd-app openclaw` run, because creating
+    the TrueNAS Custom App starts the stack.
+- On an existing installation, before the change that adds the header check is
+    merged. Scheduled dccd deploys merged changes automatically, so adding the
+    token afterwards leaves OpenClaw stopped until the next deploy. Adding the
+    token to `main` first is harmless.
+
+On a workstation, from the repository root, add a random value of at least 32
+characters to the encrypted secret file through SOPS. Generate it with a
+cryptographically secure generator, for example `openssl rand -hex 32`, rather
+than choosing it by hand. The value may contain only `A-Z`, `a-z`, `0-9`, `.`,
+`_`, `~`, `+`, `/`, `=`, and `-`. If you set `OPENCLAW_MOBILE_PROXY_HEADER`, do
+not use `User-Agent` or `Content-Type`; Traefik keeps those in its access log.
+
+```sh
+SOPS_EDITOR='code --wait' mise exec -- sops edit services/openclaw/secret.sops.env
+```
+
+Save and close the editor so SOPS re-encrypts the file. Do not put the value in
+plaintext files or Compose configuration. Commit the encrypted change and merge
+it before continuing.
+
 ### 1. Provisioning
+
+The aliases must already be sourced from
+`/mnt/vm-pool/apps/scripts/aliases.sh` on `svlnas`. Run these commands on
+`svlnas`.
 
 1. Pull the changes and decrypt the SOPS files with the app-scoped alias:
 
@@ -240,7 +284,10 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
     so a plain `dccd-app openclaw` cannot remove the network. The new
     `secret.sops.env` no longer has a token, so the gateway cannot start until
     the offline settings exist. If scheduled dccd already redeployed OpenClaw,
-    the container has exited; the same steps recover it. Run on `svlnas`:
+    the container has exited; the same steps recover it. The
+    [mobile proxy token](#prerequisite-mobile-proxy-token-workstation) must
+    also be in `secret.sops.env`, or `openclaw-init` fails before the gateway
+    starts. Run on `svlnas`:
 
     1. `dccd-app openclaw` to pull the changes and decrypt `.env`. OpenClaw
         may fail to start at this point; that is expected.
@@ -379,6 +426,14 @@ Prerequisites:
     record is internal only.
 - The OpenClaw iOS app is installed from the App Store.
 
+The required `OPENCLAW_MOBILE_PROXY_TOKEN` must be configured as described in
+[the mobile proxy token prerequisite](#prerequisite-mobile-proxy-token-workstation)
+and merged before OpenClaw is deployed. The init
+container fails closed if the token is missing or invalid. The header name
+defaults to `X-OpenClaw-Proxy-Token`; if you set
+`OPENCLAW_MOBILE_PROXY_HEADER` to a different valid name, use that exact name
+in the app.
+
 1. Set the public origin and the device-pair URL. Substitute `<DOMAINNAME>` with
     the real base domain, then restart and generate the setup code:
 
@@ -395,8 +450,16 @@ Prerequisites:
 2. In the `qr --json` output, check that:
     - `urlSource` is `plugins.entries.device-pair.config.publicUrl`
     - `gatewayUrl` is `wss://openclaw-mobile.<DOMAINNAME>`
-3. In the iOS app, open **Settings > Gateway** and either scan the QR code or
-    paste the setup code. For the ASCII QR code, run:
+3. In the iOS app, open **Settings > Gateway**, turn on **Use Manual Gateway**,
+    and enter host `openclaw-mobile.<DOMAINNAME>`, port `443`, with TLS on. Do
+    not tap **Connect** yet. Without the header, Traefik answers with a 404.
+    With TLS on, **Custom Headers** appears for this manual gateway, even on a
+    fresh install with no saved gateway. Add the exact configured header name
+    and the same value you entered as `OPENCLAW_MOBILE_PROXY_TOKEN` in SOPS.
+    Then scan the QR code or paste the setup code. Applying the setup code
+    connects through the same manual host, port, and TLS entry, so the header is
+    sent. This sequence was derived from the upstream iOS source and has not
+    yet been verified on a device. For the ASCII QR code, run:
 
     ```sh
     sudo docker exec openclaw node dist/index.js qr
