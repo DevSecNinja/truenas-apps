@@ -513,8 +513,16 @@ def fetch(client):
         trips.append(detail)
     bucket = client.get("/api/v1/bucket-list")
     stats = client.get("/api/v1/stats")
-    if not isinstance(bucket, dict) or not isinstance(stats, dict):
-        raise ExportError("bucket list or stats: unexpected payload shape")
+    items = bucket.get("items") if isinstance(bucket, dict) else None
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ExportError("GET /api/v1/bucket-list: unexpected payload shape")
+    totals = ("total_trips", "total_countries", "total_cities", "total_places", "total_days", "total_distance_km")
+    if not (
+        isinstance(stats, dict)
+        and all(isinstance(stats.get(name), (int, float)) and not isinstance(stats.get(name), bool) for name in totals)
+        and all(name in stats and (stats[name] is None or isinstance(stats[name], dict)) for name in ("last_trip", "next_trip"))
+    ):
+        raise ExportError("GET /api/v1/stats: unexpected payload shape")
     return trips, bucket, stats
 
 

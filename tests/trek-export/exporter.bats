@@ -79,7 +79,8 @@ state = {
               "21": trip(21, "Zürich Weekend", "2025-03-01", "2025-03-02", archived=True)},
     "bucket": {"items": [{"name": "Example Island", "lat": 10.0, "lng": 20.0, "country_code": "JP",
                           "notes": "someday", "target_date": "2027-02-01"}]},
-    "stats": {"total_trips": 4, "last_trip": None, "next_trip": None},
+    "stats": {"total_trips": 4, "total_countries": 2, "total_cities": 3, "total_places": 2, "total_days": 5,
+              "total_distance_km": 120, "last_trip": None, "next_trip": None},
 }
 json.dump(state, open(sys.argv[1], "w"))
 PY
@@ -368,4 +369,19 @@ GET /api/v1/stats"
     assert_failure
     assert_output --regexp '^dccd\.backup: failed GET /api/v1/trips/12\?include=[a-z,]+: HTTP 403$'
     assert_equal "$(snapshot)" "${before}"
+}
+
+@test "trek_export: a malformed bucket list or stats payload fails without touching the export" {
+    run python3 "${JOB}"
+    assert_success
+    before="$(snapshot)"
+
+    for bad in 's["bucket"] = {"items": None}' 's["bucket"] = {}' 's["stats"] = {}' 's["stats"]["total_trips"] = None' 'del s["stats"]["next_trip"]'; do
+        seed_state
+        mutate "${bad}"
+        run python3 "${JOB}"
+        assert_failure
+        assert_output --regexp '^dccd\.backup: failed GET /api/v1/(bucket-list|stats): unexpected payload shape$'
+        assert_equal "$(snapshot)" "${before}"
+    done
 }
