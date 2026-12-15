@@ -305,6 +305,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | dozzle               | `dozzle-init`               | `./data`                                                                                                                                                                                                                                                                           |
 | frigate              | `frigate-init`              | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                           |
 | gatus                | `gatus-init`                | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`)                                                                                                                                                                                                    |
+| hermes               | `hermes-init`               | `docker.io/library/busybox:1.38.0`; rejects empty, `CHANGE_ME` or `GENERATE` values for all seven secrets, then chowns `./data/hermes` and `./backups/db-backup` → UID/GID `3140:3140` with `u=rwX,g=,o=`; never `./config`                                                        |
 | home-assistant       | `home-assistant-init`       | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                   |
 | homepage             | _(removed)_                 | None — config is git-tracked and read-only; no init needed                                                                                                                                                                                                                         |
 | immich               | `immich-init`               | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache`                                                                                                                                                                                                 |
@@ -559,7 +560,7 @@ advertising a second resolver.
 
 ## Networking: Per-Service Isolation
 
-Each service gets its own frontend network (e.g., `echo-server-frontend`, `homepage-frontend`). Traefik joins approved, activated services' frontend networks individually. A blocked candidate such as Open Archiver does not add its network dependency to shared Traefik before a separately reviewed activation change.
+Each service gets its own frontend network (e.g., `echo-server-frontend`, `homepage-frontend`). Traefik joins approved, activated services' frontend networks individually. A blocked candidate such as Open Archiver or Hermes Agent does not add its network dependency to shared Traefik before a separately reviewed activation change.
 
 **Why not a single shared `traefik-public` network?**
 
@@ -943,6 +944,90 @@ Runtime tests in Podman with internal client networks confirmed:
 `tests/immich/egress-policy.bats` checks these invariants statically in CI.
 Operator procedures (adding a host, troubleshooting, and the `immich-ingress`
 migration) are in the [Immich service documentation](services/immich.md#egress-controls).
+
+### Hermes Network and Egress Model
+
+[Hermes Agent](services/hermes.md) is a blocked candidate pending owner review
+as of 2026-12-14; see its [adoption review](services/hermes.md#adoption-review).
+It follows the Immich pattern: `hermes` joins only internal networks and
+reaches the internet solely through its own Squid sidecar. Hermes shares no
+network with OpenClaw.
+
+**Shared Traefik attachment deferred.** Like Open Archiver, this blocked
+candidate does not add `hermes-frontend` to `services/traefik/compose.yaml`.
+The Hermes stack defines the network, its Traefik labels, the Unbound record
+and the Pocket ID pin; `172.30.100.78` is reserved for Traefik and already
+listed in `dashboard.trusted_proxies`. Until activation the Webapp is not
+routed: there is no browser access, no Gatus check through Traefik, and
+Pocket ID sign-in cannot complete. After the image gate clears and the Custom
+App has created `hermes-frontend`, a normal reviewed PR adds the Traefik
+service attachment with `ipv4_address: 172.30.100.78` and the `external: true`
+network declaration before the final `dccd-all`. Coordinate scheduled full
+redeploys so they cannot apply that dependency before the network exists, and
+do not connect networks manually or use untracked overrides. See the
+[Hermes rollout](services/hermes.md#post-merge-rollout).
+
+| Network           | Members and access                                                                                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hermes-egress`   | `hermes-proxy` only; outbound HTTPS to the provider host                                                                                                                                 |
+| `hermes-frontend` | `hermes`, plus Traefik after activation; internal. Fixed subnet `172.30.100.72/29`, dynamic range `172.30.100.72/30`, `172.30.100.78` reserved for Traefik. Webapp routing and Pocket ID |
+| `hermes-outbound` | `hermes` and `hermes-proxy`; internal HTTP proxy traffic                                                                                                                                 |
+
+`hermes-init` and `hermes-db-backup` use `network_mode: none`. The
+Traefik-facing network is internal from creation, so it keeps the
+`<app>-frontend` name; the [immich-ingress exception](#exception-immich-ingress)
+does not apply.
+
+| Proxy          | Allowlist                                                       | Purpose                                         |
+| -------------- | --------------------------------------------------------------- | ----------------------------------------------- |
+| `hermes-proxy` | One host derived from `AZURE_FOUNDRY_BASE_URL` at proxy startup | Azure AI Foundry model calls for the deployment |
+
+```mermaid
+flowchart LR
+    Traefik["Traefik: chain-auth"] -->|hermes-frontend| Hermes[hermes]
+    Hermes -->|"hermes-frontend, id pinned to .78"| Pocket["Traefik: pocket-id-rtr"]
+    Hermes -->|hermes-outbound| Proxy[hermes-proxy]
+    Proxy -->|hermes-egress| Foundry[Azure AI Foundry host]
+```
+
+- **Proxy policy:** Squid allows only `CONNECT` on port 443 to the host in
+    `/tmp/allowed-domains` and denies private and special-use destinations.
+    The entrypoint receives only `AZURE_FOUNDRY_BASE_URL`, never the API key.
+    It requires `https://` and a host matching `<label>.openai.azure.com`,
+    `<label>.services.ai.azure.com` or `<label>.cognitiveservices.azure.com`,
+    and fails closed otherwise, so the owner's resource name stays out of Git.
+    Hardening matches the [Immich proxies](#immich-network-and-egress-model).
+- **Client settings:** `HTTP_PROXY` and `HTTPS_PROXY` point at
+    `http://hermes-proxy:3128`; `NO_PROXY` is
+    `localhost,127.0.0.1,id.${DOMAINNAME}`.
+- **Pocket ID back-channel:** `extra_hosts` pins `id.${DOMAINNAME}` to
+    `172.30.100.78`, so after activation Hermes reaches the existing
+    `pocket-id-rtr` router on Traefik's `https` entrypoint over the internal
+    `hermes-frontend`. No new route is added. The internal-api gateway (#1278)
+    cannot be used, because the OIDC issuer must stay exactly
+    `https://id.${DOMAINNAME}`. OpenClaw's TREK pin (#1276) is the precedent.
+- **Trusted proxy:** `dashboard.trusted_proxies` in
+    `services/hermes/config/config.yaml` lists only `172.30.100.78`. Keep the
+    subnet, the reserved Traefik `ipv4_address` and that setting in step, as
+    for [OpenClaw](#trusted-proxy-identity-openclaw).
+- **Access (after activation):** `hermes-rtr` uses `chain-auth@file` with
+    access logs disabled; Hermes then requires its own Pocket ID sign-in.
+    `hermes-monitor` exposes only `/api/status` on the `monitoring` entrypoint.
+- **Config changes:** `hermes` sets `config.watch=config`, and both `hermes`
+    and `hermes-proxy` carry `config.sha256`, so any change under
+    `services/hermes/config/` recreates both on the next deploy.
+
+Residual risks: the agent's tools run as the gateway's UID and can read its
+process environment, including the Foundry key and OIDC client secret; the
+allowlisted provider host remains an exfiltration path; Hermes is
+single-owner; internal-network name resolution depends on Docker's embedded
+DNS; and tool subprocesses that ignore the proxy have no route out.
+
+`tests/hermes/compose.bats` checks these invariants statically in CI,
+including that any Traefik attachment to `hermes-frontend` uses
+`172.30.100.78` and an external declaration.
+Operator procedures are in the
+[Hermes service documentation](services/hermes.md#egress-controls).
 
 ### Karakeep Network and Access Model
 

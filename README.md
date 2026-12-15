@@ -47,6 +47,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Excalidraw](https://excalidraw.com/)                                                         | Virtual whiteboard for hand-drawn diagrams                                                                          |
 | [Frigate](https://frigate.video/)                                                             | NVR with real-time AI object detection                                                                              |
 | [Gatus](https://gatus.io/)                                                                    | Uptime monitoring with alerting and a status page                                                                   |
+| [Hermes Agent](services/hermes/README.md)                                                     | Personal AI agent alongside OpenClaw; **blocked candidate pending owner image review**                              |
 | [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                |
 | [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                        |
 | [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                              |
@@ -84,6 +85,16 @@ The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
 generic/unscoped deployment outside TrueNAS mode can start this stack before
 its Custom App exists; do not use those paths before the activation
 prerequisites are complete.
+
+[Hermes Agent](services/hermes/README.md) ([#1343](https://github.com/DevSecNinja/truenas-apps/issues/1343))
+is a **blocked candidate pending owner review** as of 2026-12-14. It runs next
+to OpenClaw and shares no credentials, storage, routes or networks with it.
+The [adoption review](services/hermes/README.md#adoption-review) found known
+fixable HIGH/CRITICAL findings in the Hermes and backup images, and no
+exception is approved. Do not provision its listed dataset or create its
+Custom App until the owner clears the adoption gate. Shared Traefik's
+`hermes-frontend` attachment is deferred to a reviewed activation change, so
+the Webapp is not routed until then.
 
 [Pocket ID](services/pocket-id/README.md), introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), is a user-approved
@@ -172,6 +183,7 @@ vm-pool/apps/services/echo-server
 vm-pool/apps/services/esphome
 vm-pool/apps/services/frigate
 vm-pool/apps/services/gatus
+vm-pool/apps/services/hermes
 vm-pool/apps/services/home-assistant
 vm-pool/apps/services/homepage
 vm-pool/apps/services/immich

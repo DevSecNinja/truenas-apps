@@ -294,6 +294,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                      |
 | 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                      |
 | 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                      |
+| 3140    | `svc-app-hermes`          | hermes, hermes-db-backup process; hermes-init ownership target                                                                | Read-only agent and Squid config (`./config`)           |
 | 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                        |
 | 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                      |
 | 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                      |
@@ -394,6 +395,24 @@ account. Backup's pre-init creates and checks image-local `trekbackup` using
 the same identity, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
 Keep administrative recovery elevated, not enabled by broader group
 access.
+
+#### Hermes Identity
+
+Registry key `hermes` declares the account below (`account_id: 3140`,
+`admin_group_member: false`). `truenas-prep-app.sh hermes` provisions it
+during the [post-merge rollout](services/hermes.md#post-merge-rollout), which
+is gated on the image adoption review; host provisioning was pending as of
+2026-12-14.
+
+| App          | Username         | UID  | Primary group    | Primary GID | Shared memberships | Services using the identity                                                 |
+| ------------ | ---------------- | ---- | ---------------- | ----------- | ------------------ | --------------------------------------------------------------------------- |
+| Hermes Agent | `svc-app-hermes` | 3140 | `svc-app-hermes` | 3140        | None               | `hermes`, `hermes-db-backup` backup process, `hermes-init` ownership target |
+
+`hermes` runs as this account through a direct Compose `user:`. Init and the
+backup supervisor start as root. The backup pre-init creates and checks the
+image-local `hermesbackup` user and group with UID/GID 3140, selected by
+`DBBACKUP_USER`/`DBBACKUP_GROUP`. `hermes-proxy` runs as `65534:65534`, is
+stateless, and needs no TrueNAS account.
 
 #### Pocket ID Candidate Identity Reservation
 
@@ -515,7 +534,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
+changedetection.io, Hermes Agent, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -1299,6 +1318,26 @@ with the original `ENCRYPTION_KEY` and independent `DB_ENC_PASSPHRASE` recovery.
 Verify child snapshots, replication, off-site inclusion and recovery before
 claiming storage-layer coverage; neither provisioning nor production recovery
 is established as of 2026-11-22.
+
+### Hermes Dataset
+
+Registry key `hermes` declares `vm-pool/apps/services/hermes`, listed in the
+setup dataset list. Do not provision it until the
+[adoption gate](services/hermes.md#decision) is cleared. No shared-purpose
+group or SMB access is needed.
+
+| Path                  | Role                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `./backups/db-backup` | GPG/ZSTD SQLite backups of `state.db`, `kanban.db` and `projects.db` with SHA1 sidecars; 48-hour retention |
+| `./config`            | Read-only Git-tracked agent config and Squid policy; never chowned by init                                 |
+| `./data/hermes`       | `HERMES_HOME`: SQLite databases, memories, skills, cron jobs and caches                                    |
+
+`hermes-init` recursively assigns `./data/hermes` and `./backups/db-backup` to
+the [dedicated identity](#hermes-identity) and applies `u=rwX,g=,o=`. Memories,
+skills and other file state rely on the dataset's snapshots, replication and
+off-site sync; see the
+[Hermes state classification](services/hermes.md#persistent-state-classification).
+Verify that coverage for the actual child dataset after deployment.
 
 ## Media Access
 

@@ -1031,7 +1031,7 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. Dawarich, Open Archiver, Pocket ID, and TREK use
+in their compose files today. Dawarich, Hermes Agent, Open Archiver, Pocket ID, and TREK use
 `docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
 `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
@@ -1052,22 +1052,24 @@ deployment, or storage-layer recovery.
 The table describes configured coverage, not proof of deployment or that the
 latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
 TREK's sidecar is configured for post-merge deployment; its evidence is synthetic,
-and host coverage is not yet verified.
+and host coverage is not yet verified. Hermes Agent is a blocked candidate
+pending owner review; its backup evidence is synthetic.
 
-| Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
-| -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
-| Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4    | GPG        | `services/bitwarden/backups/db-backup/`      |
-| Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2 | GPG        | `services/dawarich/backups/db-backup/`       |
-| Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4    | GPG        | `services/gatus/backups/db-backup/`          |
-| Home Assistant | SQLite                                              | `home-assistant-db-backup` | tiredofit v4    | GPG        | `services/home-assistant/backups/db-backup/` |
-| Immich         | PostgreSQL                                          | `immich-db-backup`         | tiredofit v4    | GPG        | `services/immich/backups/db-backup/`         |
-| Karakeep       | SQLite                                              | `karakeep-db-backup`       | tiredofit v4    | GPG        | `services/karakeep/backups/db-backup/`       |
-| Memos          | SQLite                                              | `memos-db-backup`          | tiredofit v4    | GPG        | `services/memos/backups/db-backup/`          |
-| Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02) | `open-archiver-db-backup`  | nfrastack 4.9.2 | GPG        | `services/open-archiver/backups/db-backup/`  |
-| Outline        | PostgreSQL                                          | `outline-db-backup`        | tiredofit v4    | GPG        | `services/outline/backups/db-backup/`        |
-| Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2 | GPG        | `services/pocket-id/backups/db-backup/`      |
-| TREK           | SQLite                                              | `trek-db-backup`           | nfrastack 4.9.2 | GPG        | `services/trek/backups/db-backup/`           |
-| Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
+| Service        | Database                                                           | Backup sidecar             | Image family    | Encryption | Output path                                  |
+| -------------- | ------------------------------------------------------------------ | -------------------------- | --------------- | ---------- | -------------------------------------------- |
+| Bitwarden      | SQLite                                                             | `bitwarden-db-backup`      | tiredofit v4    | GPG        | `services/bitwarden/backups/db-backup/`      |
+| Dawarich       | PostgreSQL                                                         | `dawarich-db-backup`       | nfrastack 4.9.2 | GPG        | `services/dawarich/backups/db-backup/`       |
+| Gatus          | PostgreSQL                                                         | `gatus-db-backup`          | tiredofit v4    | GPG        | `services/gatus/backups/db-backup/`          |
+| Hermes Agent   | SQLite `state.db` (DB01), `kanban.db` (DB02), `projects.db` (DB03) | `hermes-db-backup`         | nfrastack 4.9.2 | GPG        | `services/hermes/backups/db-backup/`         |
+| Home Assistant | SQLite                                                             | `home-assistant-db-backup` | tiredofit v4    | GPG        | `services/home-assistant/backups/db-backup/` |
+| Immich         | PostgreSQL                                                         | `immich-db-backup`         | tiredofit v4    | GPG        | `services/immich/backups/db-backup/`         |
+| Karakeep       | SQLite                                                             | `karakeep-db-backup`       | tiredofit v4    | GPG        | `services/karakeep/backups/db-backup/`       |
+| Memos          | SQLite                                                             | `memos-db-backup`          | tiredofit v4    | GPG        | `services/memos/backups/db-backup/`          |
+| Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02)                | `open-archiver-db-backup`  | nfrastack 4.9.2 | GPG        | `services/open-archiver/backups/db-backup/`  |
+| Outline        | PostgreSQL                                                         | `outline-db-backup`        | tiredofit v4    | GPG        | `services/outline/backups/db-backup/`        |
+| Pocket ID      | SQLite                                                             | `pocket-id-db-backup`      | nfrastack 4.9.2 | GPG        | `services/pocket-id/backups/db-backup/`      |
+| TREK           | SQLite                                                             | `trek-db-backup`           | nfrastack 4.9.2 | GPG        | `services/trek/backups/db-backup/`           |
+| Unifi          | MongoDB                                                            | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
 
 ### Pocket ID Blocked-Candidate Coverage and Future Restore
 
@@ -1391,6 +1393,17 @@ The mapped-identity synthetic run verified output directory ownership
 these historical results predate the runner/checker changes and do not prove
 target-host backup or storage-layer recovery.
 
+Hermes Agent's nfrastack `4.9.2` sidecar uses the same per-job pattern:
+`backup01-now now`, `backup02-now now`, then `backup03-now now`, with
+`MODE=MANUAL` and `MANUAL_RUN_FOREVER=FALSE`. The plain `backup-now` ran only
+the last job in testing. The label `dccd.backup-jobs=01,02,03` requires one
+successful completion per job. The sidecar has no network, runs after `hermes`
+is healthy, and creates the image-local `hermesbackup` identity with UID/GID
+3140 through `DBBACKUP_USER`/`DBBACKUP_GROUP`. Its source mount is writable
+because reading a closed WAL-mode database creates the `-shm` index; a closed
+WAL database failed on a read-only mount in testing. See
+[Hermes Agent Restore](#hermes-agent-restore).
+
 The tiredofit v4 sidecars are configured to produce GPG-encrypted backups.
 Notification behavior is configured per app; Karakeep and Memos disable sidecar notifications and
 rely on the `dccd.sh -B` freshness check.
@@ -1585,6 +1598,108 @@ for PostgreSQL, MongoDB, and SQLite every Saturday. Dawarich's
 nfrastack `4.9.2` compatibility image uses the same proven v4 GPG workflow; its
 runtime-produced dump has also been decrypted and restored into a fresh
 PostgreSQL database.
+
+### Hermes Agent Restore
+
+[Hermes Agent](services/hermes.md) is a blocked candidate pending owner review;
+this procedure applies once it is deployed. Each artifact
+`sqlite3_<name>_<timestamp>.sqlite3.zst.gpg` is a binary SQLite database from
+the Online Backup API, not SQL text. Jobs `01`, `02` and `03` hold `state.db`
+(sessions, messages and the full-text index), `kanban.db` and `projects.db`.
+They are taken in sequence, not as one atomic set, so pick artifacts from the
+same run. Memories, skills, cron job files and other file state are not in
+these dumps; restore them from a ZFS snapshot of `vm-pool/apps/services/hermes`
+when needed.
+
+Upstream's native `hermes backup` zip is unencrypted and includes `auth.json`.
+Use it only for a manual migration, not as a scheduled backup or this restore.
+
+Use Bash on `svlnas` as the deployment user, and run every step in the same
+session. Stop at the first failure.
+
+| Variable  | Example                                                                                         | What to set                            |
+| --------- | ----------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `DB_NAME` | `state`                                                                                         | `state`, `kanban` or `projects`        |
+| `DUMP`    | `/mnt/vm-pool/apps/services/hermes/backups/db-backup/sqlite3_state_<timestamp>.sqlite3.zst.gpg` | Absolute path of the selected artifact |
+
+1. Pause scheduled DCCD runs so nothing restarts Hermes during the restore,
+    and take a protective ZFS snapshot of the dataset. The sidecar prunes
+    artifacts older than 48 hours on its next run, so the scratch copy below
+    is the one to keep.
+
+2. Copy the artifact into private scratch and verify its checksum:
+
+    ```bash
+    set -o pipefail
+    umask 077
+    DB_NAME=state
+    DUMP=/path/to/selected.sqlite3.zst.gpg
+    LIVE=/mnt/vm-pool/apps/services/hermes/data/hermes
+    SCRATCH=${SCRATCH:-$(mktemp -d /tmp/hermes-restore.XXXXXX)}
+    mkdir -p -m 700 "${SCRATCH}/gnupg"
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${SCRATCH}/${DUMP##*/}"
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}.sha1" "${SCRATCH}/${DUMP##*/}.sha1"
+    cd "${SCRATCH}"
+    sha1sum -c "${DUMP##*/}.sha1"
+    ```
+
+    The artifacts are owned by `3140:3140` with mode `0600`, so `sudo install`
+    copies them to the deployment user. SHA1 detects accidental corruption,
+    not tampering.
+
+3. Decrypt, decompress and check the copy. Type `DB_ENC_PASSPHRASE` from the
+    password manager at the prompt; it is written only to the private scratch
+    directory:
+
+    ```bash
+    read -rs -p 'DB_ENC_PASSPHRASE: ' passphrase
+    printf '%s' "${passphrase}" >"${SCRATCH}/passphrase"
+    unset passphrase
+    gpg --homedir "${SCRATCH}/gnupg" --batch --pinentry-mode loopback \
+        --passphrase-file "${SCRATCH}/passphrase" \
+        -d "${SCRATCH}/${DUMP##*/}" | zstd -d >"${SCRATCH}/${DB_NAME}.db"
+    sqlite3 "${SCRATCH}/${DB_NAME}.db" 'PRAGMA integrity_check;'
+    ```
+
+    Continue only if the integrity check prints `ok`.
+
+4. Stop Hermes and move the live database and its WAL and SHM files aside.
+    Those sidecars belong to the old database and must not stay next to the
+    restored one:
+
+    ```bash
+    sudo docker stop hermes
+    STAMP=$(date +%Y%m%d-%H%M%S)
+    for suffix in "" -wal -shm; do
+        if sudo test -e "${LIVE}/${DB_NAME}.db${suffix}"; then
+            sudo mv -- "${LIVE}/${DB_NAME}.db${suffix}" "${LIVE}/${DB_NAME}.db${suffix}.pre-restore-${STAMP}"
+        fi
+    done
+    ```
+
+5. Install the restored file for `svc-app-hermes`:
+
+    ```bash
+    sudo install -o 3140 -g 3140 -m 0600 -- "${SCRATCH}/${DB_NAME}.db" "${LIVE}/${DB_NAME}.db"
+    ```
+
+6. To restore `kanban.db` or `projects.db` as well, repeat steps 2 to 5 with
+    `DB_NAME` and `DUMP` set for that database. The same scratch directory is
+    reused, and stopping the already stopped `hermes` is harmless.
+
+7. Start Hermes through the normal deployment path, resume scheduled DCCD
+    runs, and remove the scratch directory:
+
+    ```bash
+    dccd-app hermes
+    cd /mnt/vm-pool/apps
+    rm -rf -- "${SCRATCH}"
+    ```
+
+    `hermes-init` reapplies ownership and modes, and `hermes-db-backup` takes
+    a fresh backup of the restored state. Check the result with
+    `docker exec hermes hermes sessions list --all`, then delete the
+    `.pre-restore-*` files once you no longer need them.
 
 ---
 
@@ -2378,28 +2493,31 @@ sidecar for their primary database, but several also persist additional
 state on disk that the sidecar does **not** include in its dump (it only
 backs up the named database engine, not arbitrary files on the volume).
 
-| Service        | Persistent path                                                                               | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                               |
-| -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bitwarden      | `./data/logs`                                                                                 | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                            |
-| Dawarich       | `./data/public`, `./data/storage`                                                             | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.                 |
-| Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |
-| Dawarich       | `./data/redis`                                                                                | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                           |
-| Gatus          | `./data/sidecar-config`                                                                       | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                               |
-| Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                                            | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                                         |
-| Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)                                          | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                             |
-| Immich         | `./data/model-cache`                                                                          | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                                   |
-| Karakeep       | `./data/karakeep/assets`                                                                      | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                                    |
-| Karakeep       | `./data/meilisearch`                                                                          | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                                      |
-| Memos          | — (none beyond the covered database)                                                          | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                                |
-| Open Archiver  | `./data/archive`                                                                              | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                                  |
-| Open Archiver  | `./data/meilisearch`                                                                          | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                                       |
-| Open Archiver  | `./data/scratch`                                                                              | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                                     |
-| Open Archiver  | `./data/valkey`                                                                               | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                            |
-| Outline        | `./data/data` (`FILE_STORAGE=local`)                                                          | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                            |
-| TREK           | `./data/app` (key material beside `travel.db`, such as the original JWT/encryption key files) | **Critical mutable file state** (persisted keys)                                                                                             | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore the original keys with the database from the same [coordinated recovery point](#trek-coverage-and-restore); do not rotate `ENCRYPTION_KEY`. |
-| TREK           | `./data/uploads`                                                                              | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK)                                                      | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database.                                                     |
-| Unifi          | `./data/config`                                                                               | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                               |
-| Unifi          | `./backups/autobackup`                                                                        | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo.           |
+| Service        | Persistent path                                                                                                                                 | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                               |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bitwarden      | `./data/logs`                                                                                                                                   | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                            |
+| Dawarich       | `./data/public`, `./data/storage`                                                                                                               | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.                 |
+| Dawarich       | `./data/watched`                                                                                                                                | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |
+| Dawarich       | `./data/redis`                                                                                                                                  | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                           |
+| Gatus          | `./data/sidecar-config`                                                                                                                         | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                               |
+| Hermes Agent   | `./data/hermes` (`memories/`, `skills/`, `cron/` job files, `SOUL.md`, `plugins/`, `hooks/`, and `auth.json`, `pairing/`, `webapp/` if present) | **Critical mutable file state** (agent memory, skills, scheduled jobs, sign-in and pairing state)                                            | vm-pool 3-layer; host verification pending | Not included in `hermes-db-backup`, which covers only `state.db`, `kanban.db` and `projects.db`. See the [Hermes state classification](services/hermes.md#persistent-state-classification).         |
+| Hermes Agent   | `./data/hermes/cron/executions.db`                                                                                                              | Regeneratable history (cron run history; job definitions are files)                                                                          | vm-pool 3-layer; host verification pending | Not backed up by the sidecar; the 4.9.2 image allows at most three `DBnn` jobs without its advanced mode.                                                                                           |
+| Hermes Agent   | `./data/hermes` (`cache/`, `logs/`, `image_cache/`, `audio_cache/`, `installs/`, `.disk_reserve`, lock, PID and socket files)                   | Regeneratable cache                                                                                                                          | vm-pool 3-layer; host verification pending | Safe to lose.                                                                                                                                                                                       |
+| Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                                                                                              | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                                         |
+| Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)                                                                                            | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                             |
+| Immich         | `./data/model-cache`                                                                                                                            | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                                   |
+| Karakeep       | `./data/karakeep/assets`                                                                                                                        | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                                    |
+| Karakeep       | `./data/meilisearch`                                                                                                                            | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                                      |
+| Memos          | — (none beyond the covered database)                                                                                                            | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                                |
+| Open Archiver  | `./data/archive`                                                                                                                                | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                                  |
+| Open Archiver  | `./data/meilisearch`                                                                                                                            | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                                       |
+| Open Archiver  | `./data/scratch`                                                                                                                                | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                                     |
+| Open Archiver  | `./data/valkey`                                                                                                                                 | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                            |
+| Outline        | `./data/data` (`FILE_STORAGE=local`)                                                                                                            | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                            |
+| TREK           | `./data/app` (key material beside `travel.db`, such as the original JWT/encryption key files)                                                   | **Critical mutable file state** (persisted keys)                                                                                             | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore the original keys with the database from the same [coordinated recovery point](#trek-coverage-and-restore); do not rotate `ENCRYPTION_KEY`. |
+| TREK           | `./data/uploads`                                                                                                                                | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK)                                                      | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database.                                                     |
+| Unifi          | `./data/config`                                                                                                                                 | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                               |
+| Unifi          | `./backups/autobackup`                                                                                                                          | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo.           |
 
 ### Inventory — Services With No Database Backup Sidecar
 
@@ -2478,6 +2596,7 @@ state beyond what is already covered above:
 - **Draw.io** — `tmpfs`-only; no bind-mounted writable volume.
 - **Echo Server** — `tmpfs`-only; no bind-mounted writable volume.
 - **Excalidraw** — `tmpfs`-only (static nginx site); no bind-mounted writable volume.
+- **Hermes proxy** (`hermes-proxy`): read-only Squid policy from `services/hermes/config/squid/`, tmpfs-only scratch, and no persistent state. Hermes' own state is covered above.
 - **Homepage** — only mounts `./config:/app/config:ro` (read-only, git-tracked); no writable persistent volume of its own.
 - **Karakeep browser services** (`karakeep-chrome`, `karakeep-browser-proxy`) — the same read-only shared launcher/policy and tmpfs-only scratch, with no persistent browser/proxy state. Karakeep's existing SQLite backup and asset coverage are unchanged.
 - **SQLite Web** — only mounts Home Assistant's database read-only (`../home-assistant/data/config:/data:ro`) as a browser UI; it has no writable state of its own, and the underlying database is already covered in [Covered Databases](#covered-databases).

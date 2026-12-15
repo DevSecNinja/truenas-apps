@@ -15,6 +15,7 @@ full_suite=(
     tests/pocket-id
     tests/traefik-forward-auth
     tests/openclaw
+    tests/hermes
 )
 
 print_only=false
@@ -39,6 +40,7 @@ for file in "$@"; do
     services/pocket-id/* | tests/pocket-id/*) pick "tests/pocket-id" ;;
     services/traefik-forward-auth/* | tests/traefik-forward-auth/*) pick "tests/traefik-forward-auth" ;;
     services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
+    services/hermes/* | tests/hermes/*) pick "tests/hermes" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
     *) full=true ;;
     esac

@@ -277,6 +277,16 @@
       groupName: null,
     },
     {
+      // Every Hermes release needs the Trivy adoption review and a check of
+      // config.yaml against the new schema: HERMES_SKIP_CONFIG_MIGRATION=1
+      // stops Hermes migrating the read-only, git-managed file at boot.
+      description: "Require exact-artifact and config review for every Hermes image update",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/nousresearch/hermes-agent"],
+      automerge: false,
+      groupName: null,
+    },
+    {
       description: "Require exact-artifact review for every Trek image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/trek/compose.yaml"],

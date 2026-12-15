@@ -1,0 +1,66 @@
+---
+# Hermes Agent configuration, mounted read-only at /opt/data/config.yaml.
+# Git is the source of truth: the agent's own tools run as the same UID as the
+# gateway, so a writable config would let a prompt-injected agent loosen its
+# own sign-in, approval, or install settings. Change settings here, not in the
+# Webapp. ${VAR} references resolve from the container environment
+# (secret.sops.env), so no hostname or credential is committed.
+# Reviewed against hermes-agent v1.0.4 (config schema 59). Recheck on upgrades:
+# HERMES_SKIP_CONFIG_MIGRATION=1 stops Hermes migrating this file at boot.
+_config_version: 59
+
+database:
+  journal_mode: "wal" # Local ZFS dataset; WAL is crash-safe here
+
+model:
+  provider: "azure-foundry"
+  # https://<resource>.openai.azure.com/openai/v1 (Azure AI Foundry, API key)
+  base_url: "${AZURE_FOUNDRY_BASE_URL}"
+  api_mode: "chat_completions" # GPT-5.x deployments auto-upgrade to Responses
+  default: "${AZURE_FOUNDRY_DEPLOYMENT}"
+
+terminal:
+  backend: "local" # Commands run inside this hardened container; no Docker socket
+
+approvals:
+  mode: "smart"
+
+agent:
+  # Browser needs Chromium and arbitrary web egress; web needs a search backend.
+  # Both stay off until an allowlist decision adds their hosts to hermes-proxy.
+  disabled_toolsets:
+    - browser
+    - web
+
+security:
+  allow_lazy_installs: false # No PyPI/npm/GitHub installs at boot or on first use
+  redact_secrets: true
+
+plugins:
+  auto_apply: false
+
+updates:
+  check: false # Renovate tracks releases; the image is immutable
+
+auth:
+  adopt_external_logins: false
+
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+
+webapp:
+  enabled: true
+  host: "0.0.0.0" # Traefik reaches it over the internal hermes-frontend network
+  port: 9120
+  public_url: "https://hermes.${DOMAINNAME}"
+
+dashboard:
+  # Address reserved for shared Traefik on hermes-frontend; Traefik joins it in
+  # the reviewed activation change. Only it may supply X-Forwarded-Proto/For.
+  trusted_proxies:
+    - "172.30.100.78"
+  oauth:
+    # Pocket ID; issuer, client ID and secret come from HERMES_DASHBOARD_OIDC_*.
+    provider: "self-hosted"
