@@ -19,13 +19,13 @@ setup() {
 @test "shared scripts fall back to the full suite" {
     run "${SCRIPT}" --print scripts/sops-common.sh tests/immich/a.bats
     [ "${status}" -eq 0 ]
-    [ "$(printf '%s\n' "${output}" | wc -l)" -eq 6 ]
+    [ "$(printf '%s\n' "${output}" | wc -l)" -eq 7 ]
 }
 
 @test "unknown paths fall back to the full suite" {
     run "${SCRIPT}" --print tests/setup_libs.sh
     [ "${status}" -eq 0 ]
-    [ "$(printf '%s\n' "${output}" | wc -l)" -eq 6 ]
+    [ "$(printf '%s\n' "${output}" | wc -l)" -eq 7 ]
 }
 
 @test "changes covered by other hooks select nothing" {

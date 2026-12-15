@@ -34,15 +34,15 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 TREK settings as configured in Compose:
 
-| Setting                      | Value                                                                                               |
-| ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| Application                  | `https://trek.${DOMAINNAME}`                                                                        |
-| Issuer / discovery           | `https://id.${DOMAINNAME}` / `https://id.${DOMAINNAME}/.well-known/openid-configuration`            |
-| Exact callback               | `https://trek.${DOMAINNAME}/api/auth/oidc/callback`                                                 |
-| Client                       | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects |
-| TREK scopes / username claim | `openid email profile` / `preferred_username`                                                       |
-| Authentication               | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping                             |
-| Proxy                        | HTTPS, `chain-no-auth-trek@file` (rate limit and shared headers, TREK's own CSP); no Forward Auth   |
+| Setting                      | Value                                                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Application                  | `https://trek.${DOMAINNAME}`                                                                                                    |
+| Issuer / discovery           | `https://id.${DOMAINNAME}` / `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                        |
+| Exact callback               | `https://trek.${DOMAINNAME}/api/auth/oidc/callback`                                                                             |
+| Client                       | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects                             |
+| TREK scopes / username claim | `openid email profile` / `preferred_username`                                                                                   |
+| Authentication               | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping                                                         |
+| Proxy                        | HTTPS, `chain-no-auth-trek@file` (encoded-characters exemption, rate limit and shared headers, TREK's own CSP); no Forward Auth |
 
 The [svlnas TFA template at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/services/traefik-forward-auth/config/config.yaml)
 offers Entra and Pocket in default portal `main`;
@@ -56,7 +56,12 @@ These are separate confidential clients:
 
 Do not reuse the TFA client or add `chain-auth`: Forward Auth does not establish
 a native TREK identity and may cause two logins. Keep `OIDC_ONLY=true` and
-`chain-no-auth-trek@file`. That chain is `chain-no-auth` with
+`chain-no-auth-trek@file`. That chain starts with
+`middlewares-encoded-characters-trek`, which allows the `%2F`, `%3B`, `%3F`
+and `%23` that TREK puts in packing and todo category paths and rejects the
+other encodings (see
+[Encoded Characters in Request Paths](../ARCHITECTURE.md#encoded-characters-in-request-paths)).
+Otherwise it is `chain-no-auth` with
 `middlewares-trek-secure-headers`, which keeps the shared HSTS, frame, sniffing,
 referrer and permissions headers but does not replace TREK's own CSP. The shared
 `connect-src 'self'` would block the tile, geocoding, routing and weather hosts
