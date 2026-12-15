@@ -107,7 +107,7 @@ services:
     labels:
       - homepage.group=Productivity
       - homepage.name=changedetection.io
-      - homepage.icon=changedetection.svg
+      - homepage.icon=sh-changedetection-light
       - homepage.href=https://changedetection.${DOMAINNAME}
       - homepage.description=Website Change Monitoring
       - "traefik.enable=true"

@@ -80,31 +80,46 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
 
 ## Homepage Dashboard Icons
 
-Homepage (dark theme, slate colour) builds service tiles from each service's `homepage.icon=` Docker label and from `icon:` keys in `services/homepage/config/services.yaml`. Every tile uses the project's official logo, looked up in this order:
+Homepage (dark theme, slate colour, over a blurred photo background at 50% brightness) shows icons on service tiles (each service's `homepage.icon=` Docker label and `icon:` keys in `services/homepage/config/services.yaml`), on bookmarks (`services/homepage/config/bookmarks.yaml`), and on group headings (the `layout:` block in `services/homepage/config/settings.yaml`). Service tiles and bookmarks use the target's official logo, looked up in this order:
 
 1. [selfh.st icons](https://selfh.st/icons/): `sh-<name>`, served from `https://cdn.jsdelivr.net/gh/selfhst/icons@main/png/<name>.png`
 2. [homarr-labs dashboard-icons](https://github.com/homarr-labs/dashboard-icons): `<name>.svg` or `<name>.png` (bare `<name>` also loads the PNG), served from `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/<ext>/<name>.<ext>`
-3. The project's own repository or site: an absolute URL pinned to an immutable commit (`https://cdn.jsdelivr.net/gh/<owner>/<repo>@<full-commit-sha>/<path>`), with a comment above the label stating where the file comes from
+3. The project's own repository or site: an absolute URL pinned to an immutable commit (`https://cdn.jsdelivr.net/gh/<owner>/<repo>@<full-commit-sha>/<path>`), with a comment above the label stating where the file comes from. A bookmark to a hosted website with no source repository may use the site's own icon URL (e.g. `https://adblock.turtlecute.org/assets/adblock/icon.svg` or a favicon); prefer SVG or the largest PNG the site publishes.
 
 **Key rules:**
 
-- Pick the variant that reads well on the dark theme. When the default logo is black or very dark, use the light/white variant (e.g. `sh-pocket-id-light`). Check the actual file: the `-light`/`-dark` suffixes are not consistent across catalogues (selfh.st `-light` files are white, while dashboard-icons `cloudflared-light.svg` is black).
-- Confirm the exact URL Homepage will load returns HTTP 200, e.g. `curl -sfo /dev/null -w '%{http_code}' <url>`.
-- Use a generic `mdi-`/`si-` glyph only when the project has no logo, and state the reason on the same line with a `# generic-icon: <reason>` comment.
-- `tests/homepage/icons.bats` enforces the generic-icon rule in the `homepage-icon-tests` lefthook pre-commit command and in the Tests workflow. It fails on any `mdi-`/`si-` icon in `services/*/compose*.yaml` or `services/homepage/config/services.yaml` without a same-line reason. There are no line-number allowlists.
-- Bookmarks in `services/homepage/config/bookmarks.yaml` (external links such as GitHub and crontab.guru) are out of scope of the rule and the test.
+- The logo must stand out on the dark slate theme and the dimmed background. Thin dark glyphs fail this (e.g. the default changedetection.io and Mosquitto logos), so use the light/white variant (`sh-changedetection-light`, `sh-mosquitto-light`). An opaque light-coloured square tile also reads poorly. Check the actual file: the `-light`/`-dark` suffixes are not consistent across catalogues (selfh.st `-light` files are white, while dashboard-icons `cloudflared-light.svg` is black).
+- Confirm the exact URL Homepage will load returns HTTP 200, e.g. `curl -sfo /dev/null -w '%{http_code}' <url>`. Then render the dashboard and look at it: copy `settings.yaml` and `bookmarks.yaml` into a scratch config directory, convert the compose labels to `services.yaml` entries, and run the pinned `ghcr.io/gethomepage/homepage` image with `HOMEPAGE_ALLOWED_HOSTS` set. Homepage caches the server-rendered page, so restart the container after each config change before taking a screenshot.
+- A generic `mdi-`/`si-` glyph needs a same-line `# generic-icon: <reason>` comment and is allowed only when:
+    - The project has no logo.
+    - Every official mark is unusable on the dark theme. Use a coloured `mdi-` glyph and name the rejected marks in the reason, e.g. `mdi-gauge-#38bdf8 # generic-icon: wmbusmeters only publishes opaque white-square marks (add-on M-Bus tile, org avatar)`.
+    - The icon is a group heading. Headings are categories, not projects, and share one style: Material Design Icons with a Tailwind 400 accent colour suffix (e.g. `mdi-briefcase-variant-#60a5fa`) and `# generic-icon: group heading, not a project`.
+- `tests/homepage/icons.bats` enforces the generic-icon rule in the `homepage-icon-tests` lefthook pre-commit command and in the Tests workflow. It fails on any `mdi-`/`si-` icon without a same-line reason in `services/*/compose*.yaml` and in `services.yaml`, `bookmarks.yaml`, and the `layout:` group `icon:` keys of `settings.yaml` under `services/homepage/config/`. There are no line-number allowlists.
 
 ```yaml
 labels:
   # Project logo: selfh.st light variant for the dark theme
   - homepage.icon=sh-pocket-id-light
-  # Project logo: neither catalogue carries it; official add-on icon, pinned to a commit
-  - homepage.icon=https://cdn.jsdelivr.net/gh/wmbusmeters/wmbusmeters-ha-addon@28a3ce89a7832a58249570357e95cdd80ba59922/wmbusmeters-ha-addon/icon.png
+  # Project logo: neither catalogue carries it; official file, pinned to a commit
+  - homepage.icon=https://cdn.jsdelivr.net/gh/<owner>/<repo>@<full-commit-sha>/<path>
   # Generic fallback: reason on the same line
   - homepage.icon=mdi-test-tube-#ffffff # generic-icon: mendhak/http-https-echo has no project logo
 ```
 
-The snippet shows three alternatives side by side; each service sets exactly one `homepage.icon` label.
+The snippet shows three alternatives side by side; each service sets exactly one `homepage.icon` label. Bookmarks and group headings use `icon:` keys:
+
+```yaml
+# bookmarks.yaml: the target's own logo
+- Homelab:
+    - GitHub Repository:
+        - icon: sh-github-light
+          href: https://github.com/DevSecNinja/truenas-apps
+
+# settings.yaml: a generic glyph for a group heading
+layout:
+  Productivity:
+    icon: mdi-briefcase-variant-#60a5fa # generic-icon: group heading, not a project
+```
 
 ## Image Selection: Upstream Dependency Maintenance
 

@@ -4,24 +4,27 @@
 
 # Inspiration: https://technotim.live/posts/homepage-dashboard/
 
+# Icons follow docs/ARCHITECTURE.md#homepage-dashboard-icons: the target's own
+# logo, with a site icon URL when neither catalogue carries it.
+
 - Homelab:
     - Homelab Docs:
         - abbr: Docs
-          icon: si-materialformkdocs-#e5e7eb
+          icon: mdi-server-network-#60a5fa # generic-icon: the docs site's own logo is this Material icon (mkdocs.yml theme.logo)
           href: https://homelab.devsecninja.com/
     - GitHub Repository:
         - abbr: GH
-          icon: si-github-#e5e7eb
+          icon: sh-github-light
           href: https://github.com/DevSecNinja/truenas-apps
     - Renovate Dashboard:
         - abbr: Reno
-          icon: si-renovatebot
+          icon: renovate.svg
           href: https://github.com/DevSecNinja/truenas-apps/issues/3
     - Renovate Jobs:
-        - icon: si-renovatebot
+        - icon: renovate.svg
           href: https://developer.mend.io/github/DevSecNinja/truenas-apps
     - Grafana Cloud Dashboard:
-        - icon: si-grafana
+        - icon: sh-grafana
           href: https://grafana.com/
 
 - Tools:
@@ -29,27 +32,28 @@
         - href: https://speed.cloudflare.com
           icon: cloudflare
     - Photopea:
-        - icon: si-photopea-#e5e7eb
+        - icon: sh-photopea
           href: https://www.photopea.com/
     - Cronjob Schedule Maker:
-        - icon: mdi-clock-outline-#e5e7eb
+        - icon: sh-crontab-guru-light
           href: https://crontab.guru/
     - Ad Blocker Tester:
         - href: https://adblock.turtlecute.org/
-          icon: si-adblock-#e5e7eb
+          # Site icon; it switches to white under prefers-color-scheme: dark.
+          icon: https://adblock.turtlecute.org/assets/adblock/icon.svg
     - Certificate Search:
         - href: https://crt.sh
-          icon: si-letsencrypt-#e5e7eb
+          icon: sh-crt-sh
     - AdGuard Temporary Email:
         - abbr: temp-mail
           icon: adguard-home.svg
           href: https://adguard.com/en/adguard-temp-mail/overview.html
     - Typing Club:
-        - icon: mdi-keyboard-outline-#e5e7eb
+        - icon: https://static.typingclub.com/m/corp2/img/favicon.png
           href: https://www.typingclub.com/
     - Typing Test:
-        - icon: mdi-keyboard-outline-#e5e7eb
+        - icon: https://typingtest.now/favicon.ico
           href: https://typingtest.now/
     - Monkey Type:
-        - icon: mdi-keyboard-outline-#e5e7eb
+        - icon: monkeytype.svg
           href: https://monkeytype.com/
