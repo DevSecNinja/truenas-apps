@@ -125,6 +125,17 @@ services:
       # Rejected recovery-token paths must not enter proxy access logs.
       - "traefik.http.routers.pocket-id-rtr.observability.accesslogs=false"
       - "traefik.http.services.pocket-id.loadbalancer.server.port=1411"
+      ## Monitoring (Gatus — no auth, internal entrypoint only, /healthz only)
+      - "traefik.http.routers.pocket-id-monitor.rule=Host(`id.${DOMAINNAME}`) && Path(`/healthz`)"
+      - "traefik.http.routers.pocket-id-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.pocket-id-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.pocket-id-monitor.service=pocket-id"
+      - "traefik.http.routers.pocket-id-monitor.observability.accesslogs=false"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - "gatus.headers.Host=id.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 204", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
   # Pocket ID backup-only risk exception expires 2026-12-21; see README.
   # TODO: [pocket-id] @DevSecNinja review the exact backup exception before 2026-12-21; replace or explicitly re-review it without silently renewing or stopping backups.

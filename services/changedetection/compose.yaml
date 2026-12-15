@@ -117,6 +117,17 @@ services:
       - "traefik.http.routers.changedetection-rtr.middlewares=chain-auth@file"
       - "traefik.http.routers.changedetection-rtr.service=changedetection-svc"
       - "traefik.http.services.changedetection-svc.loadbalancer.server.port=5000"
+      ## Monitoring (Gatus — no auth, internal entrypoint only). The exact
+      ## Path() exposes one bundled static asset, never the UI, API or watch data.
+      - "traefik.http.routers.changedetection-monitor.rule=Host(`changedetection.${DOMAINNAME}`) && Path(`/static/favicons/favicon-32x32.png`)"
+      - "traefik.http.routers.changedetection-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.changedetection-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.changedetection-monitor.service=changedetection-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/static/favicons/favicon-32x32.png"
+      - "gatus.headers.Host=changedetection.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 2000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
   # Public-only browser with a fail-closed Chromium version guard.
   changedetection-chrome:
