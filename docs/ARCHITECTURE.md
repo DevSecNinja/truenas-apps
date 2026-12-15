@@ -1431,6 +1431,26 @@ Third-party clients may send API keys in query strings. Because query strings
 can be recorded in proxy access logs, access to those logs must be restricted
 and exposed keys must be rotated.
 
+### Dozzle MCP Router
+
+The `dozzle-mcp-rtr` router takes priority over the UI router `dozzle-rtr`
+(`chain-auth@file`) and lets Copilot app agents reach Dozzle's read-only MCP
+server without Forward Auth, but only on exactly `/api/mcp` with `POST` or
+`GET` (Dozzle's handler is stateless, so `DELETE` is not routed) and an
+`X-Dozzle-Mcp-Token` header equal to the SOPS-encrypted
+`DOZZLE_MCP_PROXY_TOKEN`. After a match, `chain-no-auth-mobile@file` limits the
+source to `mobile-ipallowlist` (LAN and VPN) and strips identity headers, and
+`dozzle-mcp-strip` removes the token before the request reaches Dozzle.
+Requests that do not match fall through to Forward Auth. A `HeaderRegexp`
+guard that requires 128 hex characters makes the router unmatchable if the
+secret is missing at deploy. The `dozzle-monitor` router serves only
+`GET /healthcheck`, so the monitoring entrypoint cannot reach the UI or the
+MCP endpoint. The token is for the owner's desktop Copilot app only, never for
+OpenClaw, Hermes, Paperclip or other automated agents. Dozzle's own `DOZZLE_MCP_TOKEN` is not used
+because Dozzle ignores it without an auth provider; the
+[Dozzle MCP server documentation](services/dozzle.md#mcp-server) covers the
+reasoning, data exposure decision, client setup and validation.
+
 ### Cloudflare Tunnel through Traefik
 
 Services that need internet exposure without opening inbound ports use **Cloudflare Tunnel** (`cloudflared`) combined with Traefik. The cloudflared agent establishes an outbound-only connection to Cloudflare's edge network, then forwards requests to Traefik over the shared Docker network. Traefik applies its standard label-based routing and middleware chain before reaching the backend service.
@@ -1486,7 +1506,7 @@ All three layers must be defeated for a container on another frontend network to
 - **`traefik-rtr` (dashboard):** sets `entrypoints=https` on svlnas and svlazext. A router without an `entrypoints` label attaches to every entrypoint, including `monitoring` and `metrics`. Before this fix, the svlazext dashboard router had no such label.
 - **Test:** `tests/traefik/config.bats` asserts that every `api@internal` router in any compose file is https-only.
 
-**Why not a shared secret header instead of an IP allowlist?** Any container with a socket proxy (Dozzle, Homepage) could read the secret from `docker inspect` labels, so the secret is only as strong as the weakest socket-proxy consumer. The IP allowlist is infrastructure-derived, not stored anywhere a container can read it, and cannot be brute-forced.
+**Why not a shared secret header instead of an IP allowlist?** Any container with a socket proxy (Dozzle, Homepage) could read the secret from `docker inspect` labels, so the secret is only as strong as the weakest socket-proxy consumer. Dozzle's MCP server also returns labels to MCP clients (`list_containers` with `include_labels`), so header secrets stored in labels are readable by agents that use it. The IP allowlist is infrastructure-derived, not stored anywhere a container can read it, and cannot be brute-forced.
 
 **Traffic flow comparison:**
 

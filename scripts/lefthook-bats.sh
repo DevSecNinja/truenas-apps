@@ -16,6 +16,7 @@ full_suite=(
     tests/traefik-forward-auth
     tests/traefik
     tests/openclaw
+    tests/dozzle
 )
 
 print_only=false
@@ -41,6 +42,7 @@ for file in "$@"; do
     services/traefik-forward-auth/* | tests/traefik-forward-auth/*) pick "tests/traefik-forward-auth" ;;
     tests/traefik/*) pick "tests/traefik" ;;
     services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
+    services/dozzle/* | tests/dozzle/*) pick "tests/dozzle" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
     *) full=true ;;
     esac

@@ -47,6 +47,10 @@ services:
       - path: ../shared/env/tz.env
     environment:
       - DOZZLE_NO_ANALYTICS=true
+      # Read-only MCP tools at /api/mcp for Copilot app agents. Dozzle has no
+      # auth provider, so it ignores DOZZLE_MCP_TOKEN; Traefik enforces the
+      # token on dozzle-mcp-rtr instead (see README "MCP Server").
+      - DOZZLE_ENABLE_MCP=true
     user: "3109:3109" # svc-app-dozzle
     deploy:
       update_config:
@@ -97,8 +101,28 @@ services:
       - "traefik.http.routers.dozzle-rtr.entrypoints=https"
       - "traefik.http.routers.dozzle-rtr.service=dozzle-svc"
       - "traefik.http.services.dozzle-svc.loadbalancer.server.port=8080"
-      ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.dozzle-monitor.rule=Host(`logs.${DOMAINNAME}`)"
+      ## MCP for Copilot app agents, which cannot pass Forward Auth. Header
+      ## secret on the exact MCP path, LAN/VPN only. The HeaderRegexp guard
+      ## never matches if the secret is missing at deploy (empty Header value).
+      ## Dozzle's MCP handler is stateless with JSON responses: POST carries
+      ## every call; GET only returns 405 (the spec's "no SSE stream" signal)
+      ## and DELETE is unused without sessions, so it is not routed.
+      ## Any other request falls through to dozzle-rtr (Forward Auth).
+      - >-
+        traefik.http.routers.dozzle-mcp-rtr.rule=Host(`logs.${DOMAINNAME}`) &&
+        Path(`/api/mcp`) &&
+        Header(`X-Dozzle-Mcp-Token`, `${DOZZLE_MCP_PROXY_TOKEN}`) &&
+        HeaderRegexp(`X-Dozzle-Mcp-Token`, `^[0-9a-f]{128}$`) &&
+        (Method(`POST`) || Method(`GET`))
+      - "traefik.http.routers.dozzle-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.dozzle-mcp-rtr.priority=110"
+      - "traefik.http.routers.dozzle-mcp-rtr.middlewares=chain-no-auth-mobile@file,dozzle-mcp-strip"
+      - "traefik.http.routers.dozzle-mcp-rtr.service=dozzle-svc"
+      ## Remove the token before forwarding to Dozzle.
+      - "traefik.http.middlewares.dozzle-mcp-strip.headers.customrequestheaders.X-Dozzle-Mcp-Token="
+      ## Monitoring (Gatus — no auth, internal entrypoint only). Scoped to the
+      ## Gatus check so the monitoring entrypoint cannot reach the UI, API or MCP.
+      - "traefik.http.routers.dozzle-monitor.rule=Host(`logs.${DOMAINNAME}`) && Path(`/healthcheck`) && Method(`GET`)"
       - "traefik.http.routers.dozzle-monitor.entrypoints=monitoring"
       - "traefik.http.routers.dozzle-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.dozzle-monitor.service=dozzle-svc"
