@@ -125,6 +125,35 @@ compose_files() {
         -o -name docker-compose.yaml -o -name docker-compose.yml -o -name 'compose.*.yaml' \) -print | sort
 }
 
+# Prints a violation for each service in Compose file $1 that inherits labels
+# through `extends`. The guard does not resolve inherited labels, so it fails
+# closed instead of skipping routers it cannot see. Fails when a file cannot
+# be read.
+inherited_labels() {
+    local dir out svc kind ref target count
+    dir="$(dirname "$1")"
+    out="$(yq -r '.services // {} | to_entries | .[] | .key + "\t" + (.value.extends | kind) + "\t" +
+        (.value.extends.file // "") + "\t" + (.value.extends.service // "")' "$1")" || return 1
+    while IFS=$'\t' read -r svc kind ref target; do
+        case "${kind}" in
+        scalar) target="$(SVC="${svc}" yq -r '.services[strenv(SVC)].extends' "$1")" || return 1 ;;
+        map) ;;
+        *) continue ;;
+        esac
+        [ -n "${target}" ] || continue
+        if [ -n "${ref}" ]; then
+            ref="${dir}/${ref}"
+        else
+            ref="$1"
+        fi
+        count="$(TARGET="${target}" yq -r '.services[strenv(TARGET)].labels // [] | length' "${ref}")" || return 1
+        if [ "${count}" != 0 ]; then
+            printf '%s: service %s inherits labels through extends (%s), which this guard cannot check; declare them locally\n' \
+                "$1" "${svc}" "${ref#"${dir}/"}"
+        fi
+    done <<<"${out}"
+}
+
 # Prints one line per violation and fails when a file cannot be read.
 # Arguments: the Gatus config file, the Traefik file-provider rules directory,
 # then Compose files. An override file (compose.<server>.yaml) is checked
@@ -149,6 +178,7 @@ monitoring_violations() {
             compose_labels "${base}" >>"${BATS_TEST_TMPDIR}/labels.tsv" || return 1
         fi
         compose_labels "${file}" >>"${BATS_TEST_TMPDIR}/labels.tsv" || return 1
+        inherited_labels "${file}" || return 1
         while IFS=$'\t' read -r svc label; do
             if [ "${label}" = '!replace' ]; then
                 for key in "${!labels[@]}"; do
@@ -198,6 +228,7 @@ monitoring_violations() {
             attr="${svc}|traefik.http.routers.${router}"
             rule="${labels["${attr}.rule"]:-}"
             ep="${labels["${attr}.entrypoints"]:-}"
+            ep="${ep//[[:space:]]/}"
             if [ -z "${ep}" ]; then
                 [[ "${PENDING_ROUTERS}" == *" ${router} "* ]] && continue
                 printf '%s: router %s has no entrypoints label, so it also attaches to monitoring\n' "${file}" "${router}"
@@ -219,6 +250,7 @@ monitoring_violations() {
             svc="${key%%|*}"
             router="${key#*|}"
             ep="${labels["${svc}|traefik.tcp.routers.${router}.entrypoints"]:-}"
+            ep="${ep//[[:space:]]/}"
             if [ -z "${ep}" ]; then
                 printf '%s: TCP router %s has no entrypoints label, so it also attaches to monitoring\n' "${file}" "${router}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
@@ -259,6 +291,7 @@ monitoring_violations() {
         out="$(file_routers "${rules_file}" http)" || return 1
         while IFS=$'\t' read -r name ep rule; do
             [ -n "${name}" ] || continue
+            ep="${ep//[[:space:]]/}"
             if [ "${ep}" = - ]; then
                 printf '%s: router %s has no entryPoints, so it also attaches to monitoring\n' "${rules_file}" "${name}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
@@ -273,6 +306,7 @@ monitoring_violations() {
         out="$(file_routers "${rules_file}" tcp)" || return 1
         while IFS=$'\t' read -r name ep rule; do
             [ -n "${name}" ] || continue
+            ep="${ep//[[:space:]]/}"
             if [ "${ep}" = - ]; then
                 printf '%s: TCP router %s has no entryPoints, so it also attaches to monitoring\n' "${rules_file}" "${name}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
@@ -384,6 +418,32 @@ services:
     labels:
       - "traefik.http.routers.t-monitor.rule=Host(`t.example`) && PathPrefix(`/health/`) && Method(`GET`)"
       - "traefik.http.routers.t-monitor.entrypoints=monitoring"
+  spaced:
+    labels:
+      - "traefik.http.routers.u-rtr.rule=Host(`u.example`)"
+      - "traefik.http.routers.u-rtr.entrypoints=https, monitoring"
+      - "traefik.tcp.routers.v-tcp.rule=HostSNI(`*`)"
+      - "traefik.tcp.routers.v-tcp.entrypoints=postgres, monitoring"
+  inheritfile:
+    extends:
+      file: ./shared.yaml
+      service: labelled
+  inheritlocal:
+    extends: hostonly
+  inheritplain:
+    extends:
+      file: ./shared.yaml
+      service: plain
+EOF
+    cat >"${dir}/shared.yaml" <<'EOF'
+---
+services:
+  labelled:
+    labels:
+      - "traefik.http.routers.w-monitor.rule=Host(`w.example`)"
+      - "traefik.http.routers.w-monitor.entrypoints=monitoring"
+  plain:
+    image: example
 EOF
     cat >"${dir}/compose.ext.yaml" <<'EOF'
 ---
@@ -452,7 +512,12 @@ EOF
     assert_line --partial "nested/deep.yaml: monitoring router deep rule must be"
     assert_line --partial "legacy.toml: TOML dynamic configuration is not checked"
     assert_line --partial "Gatus endpoint GET http://172.30.100.6:8444/portal/ (Host h.example)"
-    [ "${#lines[@]}" -eq 21 ]
+    assert_line --partial "monitoring router u-rtr rule must be"
+    assert_line --partial "TCP router v-tcp must not use the monitoring entrypoint"
+    assert_line --partial "service inheritfile inherits labels through extends (./shared.yaml)"
+    assert_line --partial "service inheritlocal inherits labels through extends"
+    refute_line --partial "service inheritplain"
+    [ "${#lines[@]}" -eq 25 ]
 
     # A replacing override drops the base entrypoints label.
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.ext.yaml"
