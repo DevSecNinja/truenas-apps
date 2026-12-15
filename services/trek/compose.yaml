@@ -100,6 +100,19 @@ services:
       OIDC_ONLY: "true"
       OIDC_SCOPE: openid email profile
       OIDC_USERNAME_CLAIM: preferred_username
+      # Booking mail import over IMAP (outbound only). Off until the owner adds
+      # MAIL_INGEST_TRANSPORT=imap and the IMAP values to secret.sops.env. A set
+      # variable overrides its Admin dialog field; an empty one leaves the field
+      # to the dialog. The webhook transport is not wired: it needs a public
+      # inbound route and refuses requests without MAIL_INGEST_WEBHOOK_SECRET.
+      MAIL_INGEST_TRANSPORT: ${MAIL_INGEST_TRANSPORT:-off}
+      MAIL_INGEST_IMAP_HOST: ${MAIL_INGEST_IMAP_HOST:-}
+      MAIL_INGEST_IMAP_PORT: ${MAIL_INGEST_IMAP_PORT:-}
+      MAIL_INGEST_IMAP_TLS: ${MAIL_INGEST_IMAP_TLS:-}
+      MAIL_INGEST_IMAP_USER: ${MAIL_INGEST_IMAP_USER:-}
+      MAIL_INGEST_IMAP_PASS: ${MAIL_INGEST_IMAP_PASS:-}
+      MAIL_INGEST_IMAP_MAILBOX: ${MAIL_INGEST_IMAP_MAILBOX:-}
+      MAIL_INGEST_ADDRESS_TEMPLATE: ${MAIL_INGEST_ADDRESS_TEMPLATE:-}
       LOG_LEVEL: info
     # TREK logs request paths verbatim, including live invite tokens (reviewed
     # in 5.1.4; no 5.2/5.3 fix noted), and Alloy exports container logs

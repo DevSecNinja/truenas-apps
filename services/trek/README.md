@@ -197,6 +197,21 @@ receives `DB_ENC_PASSPHRASE`. It does not inherit `.env`, raw `DB_ENC_PASSPHRASE
 OIDC secrets, or application/JWT keys as environment variables. Its source mount still contains
 persisted key files; environment minimization is not file isolation.
 
+The keys below are optional and configure [Booking Mail Import](#booking-mail-import).
+Without them `MAIL_INGEST_TRANSPORT` defaults to `off` and the import stays
+disabled. Init does not validate them, and only the app receives them.
+
+| Variable                       | Purpose                                                          |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `MAIL_INGEST_ADDRESS_TEMPLATE` | Personal forwarding address template; optional, else set in TREK |
+| `MAIL_INGEST_IMAP_HOST`        | IMAP server of the dedicated mailbox                             |
+| `MAIL_INGEST_IMAP_MAILBOX`     | Folder to read; only when not `INBOX`                            |
+| `MAIL_INGEST_IMAP_PASS`        | Mailbox password or app password                                 |
+| `MAIL_INGEST_IMAP_PORT`        | IMAP port; only when not `993`                                   |
+| `MAIL_INGEST_IMAP_TLS`         | `tls` or `starttls`; only when not `tls`                         |
+| `MAIL_INGEST_IMAP_USER`        | Mailbox login                                                    |
+| `MAIL_INGEST_TRANSPORT`        | `imap` enables the import; unset or `off` disables it            |
+
 ## First-Run Setup
 
 ### Post-Merge Deployment
@@ -311,6 +326,131 @@ These items are tracked after merge; none blocks merging PR #954.
 
 Pocket ID's separate backup exception (**2026-12-21**) covers Pocket ID only.
 Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
+
+## Booking Mail Import
+
+TREK `5.3.0` can read booking confirmations (flights, hotels, booking sites)
+forwarded to a personal address and add them to trips, so bookings do not have
+to be entered by hand. This deployment uses TREK's built-in
+[Booking Mail Import](https://github.com/liketrek/TREK/blob/v5.3.0/wiki/Booking-Mail-Import.md)
+over IMAP, with **Read with AI** off.
+
+- TREK checks a dedicated mailbox every two minutes over outbound IMAPS. No
+    inbound route is opened; the app already has normal egress through the
+    non-internal `trek-frontend` bridge.
+- The webhook transport is not wired: it needs a public inbound route to TREK,
+    which conflicts with this repository's outer-gate rule. Compose does not pass
+    `MAIL_INGEST_WEBHOOK_SECRET`, so the webhook route returns `404`.
+- The import is fail-closed: `MAIL_INGEST_TRANSPORT` defaults to `off` until
+    the owner sets `imap` in `secret.sops.env`.
+
+### Configuration
+
+Compose passes these [environment variables](https://github.com/liketrek/TREK/blob/v5.3.0/wiki/Environment-Variables.md#booking-mail-import)
+from the decrypted `.env` to the `trek` service only; `trek-init` and
+`trek-db-backup` do not receive them. A set variable overrides its field in
+**Admin → Settings → Booking mail import**, so a value set there in the dialog
+has no effect. An empty value counts as unset and leaves the field to the dialog.
+
+| Variable                       | Compose default | When empty                                         |
+| ------------------------------ | --------------- | -------------------------------------------------- |
+| `MAIL_INGEST_ADDRESS_TEMPLATE` | empty           | Set in the dialog; must contain `{token}` and `@`  |
+| `MAIL_INGEST_IMAP_HOST`        | empty           | Set in the dialog                                  |
+| `MAIL_INGEST_IMAP_MAILBOX`     | empty           | TREK uses `INBOX`                                  |
+| `MAIL_INGEST_IMAP_PASS`        | empty           | Set in the dialog                                  |
+| `MAIL_INGEST_IMAP_PORT`        | empty           | TREK uses `993`                                    |
+| `MAIL_INGEST_IMAP_TLS`         | empty           | TREK uses `tls`                                    |
+| `MAIL_INGEST_IMAP_USER`        | empty           | Set in the dialog                                  |
+| `MAIL_INGEST_TRANSPORT`        | `off`           | Compose substitutes `off`, so the import stays off |
+
+### Owner Setup
+
+1. Pick a dedicated mailbox at a provider that allows IMAP login with a password
+    or app password and supports `+` sub-addressing (or a catch-all). Microsoft 365
+    and Outlook.com mailboxes do not work here: they allow only OAuth for IMAP,
+    and TREK supports only password login.
+
+2. Add the values to the encrypted secret from PowerShell on Windows, using the
+    dotfiles `DotfilesHelpers` module:
+
+    | Variable                       | Example                           | What to set                                                      |
+    | ------------------------------ | --------------------------------- | ---------------------------------------------------------------- |
+    | `MAIL_INGEST_TRANSPORT`        | `imap`                            | Required to enable the import                                    |
+    | `MAIL_INGEST_IMAP_HOST`        | The provider's IMAP host          | Required                                                         |
+    | `MAIL_INGEST_IMAP_USER`        | The mailbox login                 | Required                                                         |
+    | `MAIL_INGEST_IMAP_PASS`        | An app password                   | Required                                                         |
+    | `MAIL_INGEST_IMAP_PORT`        | `993`                             | Only when the provider uses another port                         |
+    | `MAIL_INGEST_IMAP_TLS`         | `tls` or `starttls`               | Only when the provider does not use `tls`                        |
+    | `MAIL_INGEST_IMAP_MAILBOX`     | `INBOX`                           | Only when the provider uses another folder                       |
+    | `MAIL_INGEST_ADDRESS_TEMPLATE` | `trek+{token}@<your mail domain>` | Only if you prefer it in SOPS rather than in the dialog (step 4) |
+
+    ```powershell
+    Invoke-SopsOp -File services/trek/secret.sops.env -Variable MAIL_INGEST_TRANSPORT, MAIL_INGEST_IMAP_HOST, MAIL_INGEST_IMAP_USER, MAIL_INGEST_IMAP_PASS
+    ```
+
+    Add any optional variable to the `-Variable` list as needed, then commit the
+    encrypted file.
+
+3. After the change is on `main`, deploy on `svlnas` with the aliases from
+    `/mnt/vm-pool/apps/scripts/aliases.sh` sourced:
+
+    ```sh
+    dccd-app trek
+    ```
+
+4. In TREK, open **Admin → Settings → Booking mail import**. Switch Import on,
+    set the address template (for example `trek+{token}@<your mail domain>`)
+    unless `MAIL_INGEST_ADDRESS_TEMPLATE` sets it, and press **Test connection**.
+    Values set by environment variables win over the dialog.
+
+5. In **Settings → Integrations → Booking mails**, decide on **Add on its own**
+    before forwarding anything. TREK 5.3.0 turns it on for every user who has
+    never changed it, so bookings that pass every check are added to trips
+    automatically, with Undo available for 7 days. To review each booking first,
+    switch it off; bookings then wait under **Pending bookings**.
+
+6. On the same page, copy your personal address and add a forwarding rule in
+    your mail account for booking senders (airlines, hotels, booking sites).
+    Treat the address like a password; **New address** replaces it. Gmail
+    forwarding confirmation codes appear under **Pending bookings**.
+
+### Mailbox Data and Limits
+
+<!-- dprint-ignore -->
+!!! warning "The mailbox keeps personal booking data"
+    TREK moves read mails to `TREK/processed` and never deletes them. Restrict
+    who can access the mailbox and consider a provider-side retention or cleanup
+    rule. Do not forward identity or health documents.
+
+- Mails TREK cannot take yet move to `TREK/deferred`.
+- TREK stores forwarded mails encrypted for up to 30 days, or 7 days once a
+    booking is added.
+- **Read with AI** stays off: it needs the AI Parsing add-on and an AI
+    connection, neither of which is set up. Without AI, TREK reads only mails
+    with machine-readable booking data (structured data, wallet passes, calendar
+    files); the rest waits under **Pending bookings** for manual handling.
+
+### Verification
+
+- BATS compose tests: the default render has transport `off`, empty IMAP fields,
+    and no webhook secret; supplied synthetic values reach the app only, not
+    init or backup.
+- Disposable Podman run of the real Compose file with synthetic values: TREK
+    `5.3.0` became healthy (readiness `200`) with transport `off` and empty IMAP
+    fields, and with transport `imap`. Outbound TLS to a public IMAPS server on
+    port `993` succeeded from `trek-frontend`.
+- Not covered: a real mailbox login and the TrueNAS host's own egress path.
+    **Test connection** in step 4 checks both after deployment.
+
+### Rollback
+
+1. In **Admin → Settings → Booking mail import**, switch Import off. TREK 5.3.0
+    keeps processing mails it already fetched while Import is on, even with the
+    transport off, so this step stops queued mails from being added to trips.
+2. Remove the forwarding rule from your mail account.
+3. Remove `MAIL_INGEST_TRANSPORT` from `secret.sops.env` (or set it to `off`),
+    commit, and redeploy with `dccd-app trek`. This stops TREK from reading the
+    mailbox.
 
 ## Backup
 

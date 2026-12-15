@@ -316,6 +316,48 @@ render_trek_compose() {
 	assert_dir_not_exists "${TEST_ROOT}/services/trek/backups"
 }
 
+@test "compose: booking mail import stays off and reaches only the app unless IMAP inputs are supplied" {
+	render_trek_compose
+	assert_success
+	run node -e '
+		const assert = require("node:assert/strict");
+		const { services } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+		const app = services.trek.environment;
+		assert.equal(app.MAIL_INGEST_TRANSPORT, "off");
+		for (const key of ["HOST", "PORT", "TLS", "USER", "PASS", "MAILBOX"]) {
+			assert.equal(app[`MAIL_INGEST_IMAP_${key}`], "", `IMAP ${key} must default empty`);
+		}
+		assert.equal(app.MAIL_INGEST_ADDRESS_TEMPLATE, "");
+		assert.equal(Object.hasOwn(app, "MAIL_INGEST_WEBHOOK_SECRET"), false);
+		console.log("true");
+	' <<<"${output}"
+	assert_success
+	assert_output true
+
+	render_trek_compose MAIL_INGEST_TRANSPORT=imap MAIL_INGEST_IMAP_HOST=imap.example.invalid \
+		MAIL_INGEST_IMAP_USER=trek@example.invalid MAIL_INGEST_IMAP_PASS=synthetic-imap-pass \
+		'MAIL_INGEST_ADDRESS_TEMPLATE=trek+{token}@example.invalid'
+	assert_success
+	run node -e '
+		const assert = require("node:assert/strict");
+		const { services } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+		const app = services.trek.environment;
+		assert.equal(app.MAIL_INGEST_TRANSPORT, "imap");
+		assert.equal(app.MAIL_INGEST_IMAP_HOST, "imap.example.invalid");
+		assert.equal(app.MAIL_INGEST_IMAP_USER, "trek@example.invalid");
+		assert.equal(app.MAIL_INGEST_IMAP_PASS, "synthetic-imap-pass");
+		assert.equal(app.MAIL_INGEST_ADDRESS_TEMPLATE, "trek+{token}@example.invalid");
+		for (const name of ["trek-init", "trek-db-backup"]) {
+			const env = JSON.stringify(services[name].environment ?? {});
+			assert.equal(env.includes("MAIL_INGEST"), false, `${name} must not receive mail inputs`);
+			assert.equal(env.includes("synthetic-imap-pass"), false, `${name} must not receive the IMAP password`);
+		}
+		console.log("true");
+	' <<<"${output}"
+	assert_success
+	assert_output true
+}
+
 @test "compose: a shell-exported placeholder reaches init exactly as it reaches the app" {
 	render_trek_compose OIDC_CLIENT_SECRET=CHANGE_ME
 	assert_success
