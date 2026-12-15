@@ -14,6 +14,7 @@ full_suite=(
     tests/immich
     tests/pocket-id
     tests/traefik-forward-auth
+    tests/traefik
     tests/openclaw
     tests/dozzle
 )
@@ -39,6 +40,7 @@ for file in "$@"; do
     services/immich/* | tests/immich/*) pick "tests/immich" ;;
     services/pocket-id/* | tests/pocket-id/*) pick "tests/pocket-id" ;;
     services/traefik-forward-auth/* | tests/traefik-forward-auth/*) pick "tests/traefik-forward-auth" ;;
+    tests/traefik/*) pick "tests/traefik" ;;
     services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
     services/dozzle/* | tests/dozzle/*) pick "tests/dozzle" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;

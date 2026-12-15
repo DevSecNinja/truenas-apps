@@ -135,7 +135,9 @@ services:
       - "traefik.http.routers.openclaw-rtr.rule=Host(`openclaw.${DOMAINNAME}`)"
       - "traefik.http.routers.openclaw-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.openclaw-rtr.middlewares=chain-auth@file"
+      # chain-auth plus OpenClaw's encoded-characters exemption: Control UI
+      # deep links encode scoped plugin names ("/" as %2F).
+      - "traefik.http.routers.openclaw-rtr.middlewares=chain-auth-openclaw@file"
       ## HTTP Services
       - "traefik.http.routers.openclaw-rtr.service=openclaw-svc"
       - "traefik.http.services.openclaw-svc.loadbalancer.server.port=18789"
