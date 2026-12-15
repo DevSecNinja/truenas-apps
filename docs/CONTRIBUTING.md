@@ -178,22 +178,31 @@ This is a capacity-only change: the `rebaseWhen: "never"` frozen cohort, groupin
 
 Creation timing is separate from merge eligibility. Native `minimumReleaseAge` checks remain in place where configured and trusted release timestamps are available. Independently, the required `pr-cooldown` check on `renovate/docker-gated-*` branches still waits 14 days from the HEAD committer time. The age policies are:
 
-| Update type   | Manager / datasource                                                           | Minimum age           | Merge        |
-| ------------- | ------------------------------------------------------------------------------ | --------------------- | ------------ |
-| minor / patch | `actions/*` GitHub Actions                                                     | 3 days                | Auto-merged  |
-| minor / patch | All other GitHub Actions                                                       | 14 days               | Auto-merged  |
-| minor / patch | Docker images                                                                  | 14 days               | Auto-merged  |
-| minor / patch | GitHub Releases                                                                | 14 days               | Auto-merged  |
-| minor / patch | `mise` tools                                                                   | 14 days               | Auto-merged  |
-| digest        | Docker images pinned to `:latest` / `:beta` or explicitly matched rolling tags | 0 (native; see below) | Auto-merged  |
-| digest        | GitHub Actions refs pinned to `main`                                           | 14 days               | Auto-merged  |
-| major         | Everything                                                                     | 14 days               | Manual merge |
+| Update type   | Manager / datasource                                                                  | Minimum age                                                          | Merge        |
+| ------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------ |
+| minor / patch | `actions/*` GitHub Actions                                                            | 3 days                                                               | Auto-merged  |
+| minor / patch | All other GitHub Actions                                                              | 14 days                                                              | Auto-merged  |
+| minor / patch | Docker images                                                                         | 14 days                                                              | Auto-merged  |
+| minor / patch | GitHub Releases                                                                       | 14 days                                                              | Auto-merged  |
+| minor / patch | `mise` tools                                                                          | 14 days                                                              | Auto-merged  |
+| digest        | Docker images pinned to `:latest` / `:beta` or explicitly matched rolling tags        | 0 (native; see below)                                                | Auto-merged  |
+| digest        | Docker images from Docker Official Images, linuxserver and pgautoupgrade (exact tags) | 14 days (from the newest rebuild; lscr.io/ghcr.io via `pr-cooldown`) | Auto-merged  |
+| digest        | GitHub Actions refs pinned to `main`                                                  | 14 days                                                              | Auto-merged  |
+| major         | Everything                                                                            | 14 days                                                              | Manual merge |
 
 The existing Docker mutable-channel and rolling-tag digest rules set `minimumReleaseAge: "0"`. Docker Hub digest updates covered by these rules are outside the Docker-gated scope and can flow sooner, subject to other required checks and queue limits; not every update waits 14 days. This native age exception does not bypass `pr-cooldown` on Docker-gated branches.
 
 Auto-merged PRs require CI to pass and carry the `[automerge]` commit-message suffix. Most rules use `automergeType: "pr"` with `platformAutomerge: true`, so GitHub merges the PR itself once every required check is green, regardless of the creation window; Renovate's `automergeSchedule` is not enforced with platform automerge. The 3-day `actions/*` exception uses `automergeType: "branch"` (direct push, no PR). **Major** updates always require a manual merge, regardless of datasource.
 
 Digest-only updates are **disabled by the shared preset** to reduce PR noise and to avoid auto-merging a hijacked mutable tag. This repository re-enables them in `renovate.json5` for mutable Docker channels (`:latest` / `:beta`), explicitly matched rolling Docker version tags, and GitHub Actions / reusable-workflow refs pinned to `main` (#636).
+
+It also re-enables them for exact version tags from publishers that rebuild a tag to pick up base OS package fixes: Docker Official Images (`docker.io/library/**`), linuxserver (`docker.io`, `lscr.io` and `ghcr.io`) and `docker.io/pgautoupgrade/pgautoupgrade` (#1270). Of 301 exact tags ever pinned on `main`, 35 were later re-pushed under the same tag, 31 of them by these publishers. Without digest updates, a pinned image kept its pin-time packages until the next version bump. The rule sets only `enabled: true`, so the shared presets still apply:
+
+- **Soak:** the 14-day `minimumReleaseAge` is checked against the tag's `tag_last_pushed` on Docker Hub, so it starts at the newest rebuild. A tag rebuilt more often than every 14 days waits until rebuilds pause. Renovate's default `minimumReleaseAgeBehaviour: "timestamp-required"` holds a digest without a timestamp instead of skipping the soak.
+- **`lscr.io` / `ghcr.io`:** these registries expose no timestamps, so the shared Docker-gated rule applies and the required `pr-cooldown` check enforces the 14 days (see [Enforcing the soak without a trusted timestamp](#enforcing-the-soak-without-a-trusted-timestamp)). The rule must not set `groupName`, which would break that separate `renovate/docker-gated-*` branch.
+- **Merge:** automerge and the weekly all non-major dependencies group apply. The Pocket ID and Trek review rules still win (`automerge: false`, `groupName: null`), so a rebuild of their BusyBox init image arrives as its own PR for manual review.
+- **Not included:** Docker Hardened Images (`dhi.io`), whose rebuild cadence could not be measured. They are a candidate for a follow-up.
+- **Enforcement:** `tests/renovate/digest_policy.bats` runs a source-policy test that checks the allowlist and that the rule overrides nothing but `enabled`.
 
 ### Grouping exceptions
 
