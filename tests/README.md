@@ -171,6 +171,80 @@ The mocks validate the command sequence only. The `midclt` `app.delete`, `user.d
 `group.delete` payloads have not been confirmed on a real TrueNAS host, so use `--dry-run` first on
 the first real run.
 
+### Outer-gate tests (`tests/outer-gate/`)
+
+`tests/outer-gate/outer-gate.bats` holds 19 offline tests for
+`scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
+against the repository; the others write synthetic compose fixtures, Traefik
+rules, and SOPS secret files to a temporary directory and check that:
+
+- a no-auth router without an exception fails;
+- Forward Auth, header-secret (backtick or double-quoted), deny-all,
+  `noop@internal`, and internal-entrypoint routers need no exception;
+- a header secret is not a gate when a top-level alternative or a parenthesis
+  inside a double-quoted string can bypass it, when the value is a literal, or
+  when its variable is missing from `secret.sops.env` or stored there as
+  plaintext;
+- a `compose.<server>.yaml` override whose `labels: !override` drops Forward
+  Auth is ungated, while a plain label merge keeps the base gate;
+- an approval needs `DevSecNinja`, dates, and an unexpired review;
+- only routes in the checker's `PENDING_BASELINE` can be `pending-owner-review`,
+  whatever their `recorded` date, and a stale exception fails;
+- an entrypoint is internal only with a file-provider IP allowlist and an
+  unpublished port, so a published or non-allowlisted entrypoint stays
+  client-facing, including a port published inside a range such as
+  `8440-8450:8440-8450/tcp`, and a non-literal port target such as
+  `8444:${MONITOR_PORT:-8444}` fails;
+- a router on a shared internal entrypoint must match `ClientIP`, `Method`, and a
+  path matcher in every alternative of its rule;
+- a request must stay `requested`, and a single-consumer entrypoint must be a
+  derived internal entrypoint;
+- mixed-case labels are inspected, a service that enables Traefik without an
+  HTTP router fails (Traefik would create an ungated default router) unless it
+  is TCP-only, a TCP service with HTTP service labels or with only TCP
+  middleware labels still fails, `traefik.enable=1` and `traefik.enable=T`
+  count as enabled, an interpolated value such as `${TRAEFIK_ENABLED:-true}`
+  fails as not a literal boolean, and ungated
+  routers in `services/traefik/config/rules/`, including a nested file such as
+  `rules/apps/open.yml`, are reported while gated ones pass; a `.TOML` rules
+  file and a middleware name duplicated in a `.YAML` rules file fail;
+- header secrets follow dccd's secret-file selection: an override cannot borrow
+  a variable from `secret.sops.env` when `secret.<server>.sops.env` exists, and
+  a base Compose file needs the variable encrypted in every
+  `secret*.sops.env` in its directory;
+- a middleware-only override that swaps Forward Auth out of an inherited router
+  is reported under the override file, not the base file, for both a
+  `compose.yaml` and a `compose.yml` base;
+- a client certificate gates a router when a plaintext monitoring router shares
+  its host, but not once any rule is unreadable (a Go escape such as
+  `Host("cert\u002eexample")`), a second TLS router for the same host uses the
+  default TLS options (also when that router writes the host as
+  `host("CERT.example")` or `!!Host(...)`), two routers spell the same host as
+  `vars.${DOMAIN}` and `vars.$DOMAIN`, two hosts with crossing variables such
+  as `cross.${DOMAIN}` and `${PREFIX}.example` may match, or an override
+  changes only that router's `tls.options`;
+- the Docker provider fails when `exposedByDefault` is `true` or missing;
+- a router in a `docker-compose.yaml` file is inspected, and a disabled
+  sidecar's `forwardauth` middleware labels do not gate an enabled service's
+  router;
+- labels inherited through `extends` from `config/base.yml` are inspected, an
+  `extends` that cannot be resolved fails the whole check, and a service-level
+  `svc: !override` that drops Forward Auth is reported under the override file;
+- a router without `entrypoints` on an internal entrypoint marked
+  `asDefault: true` must still match `ClientIP`, `Method`, and a path matcher,
+  and a same-file `extends: {service: base}` resolves and keeps the base gate;
+- a top-level `include` fails, a `labels: !reset []` in an intermediate
+  `extends` template drops the Forward Auth it would inherit, and a router on a
+  service with `traefik.enable=false` is not inspected.
+
+```sh
+mise exec -- bats tests/outer-gate
+```
+
+CI runs the suite from `.github/workflows/test.yml`. The Lefthook pre-commit
+command `outer-gate-check` runs the checker directly. See the
+[Outer-Gate Policy](../docs/ARCHITECTURE.md#outer-gate-policy).
+
 ### E2E tests (`tests/dccd/e2e/`)
 
 End-to-end tests use **real Docker containers** — no mocks. They create temporary compose stacks,

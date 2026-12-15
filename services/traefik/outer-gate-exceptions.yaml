@@ -1,0 +1,188 @@
+---
+# Traefik routers without an outer gate. Policy and approval rules:
+# docs/ARCHITECTURE.md#outer-gate-policy. scripts/check-outer-gates.mjs
+# fails when a router on a client entrypoint has no Forward Auth, header
+# secret or client certificate and is not listed here, or when an entry is
+# stale, expired, or approved by anyone other than the owner.
+#
+# status:
+#   approved              The owner approved it personally. Requires
+#                         approved_by (owner handle), approved_on and
+#                         review_by. Only the owner fills in these fields.
+#   pending-owner-review  One of the routes without an outer gate when the
+#                         policy started on 2026-12-13 (PENDING_BASELINE in the
+#                         checker); still awaits the owner's decision. New
+#                         routes cannot use this status.
+#
+# Keep reasons and controls generic: this repository is public.
+#
+# single_consumer_entrypoints: internal entrypoints (file IP allowlist and
+# unpublished port) whose allowlist admits one consumer. Routers on any other
+# internal entrypoint must match ClientIP, Method and Path in every
+# alternative of their rule.
+#
+# requests: exception requests awaiting the owner's decision. They describe
+# clients or routes that are blocked today; status is always "requested".
+# Once the owner chooses an option, the request is removed and any resulting
+# route is recorded under exceptions (or needs none if it has an outer gate).
+single_consumer_entrypoints:
+  - entrypoint: monitoring
+    consumer: Gatus
+    reason: The allowlist admits only the Gatus network; routers serve health checks.
+  - entrypoint: metrics
+    consumer: Alloy
+    reason: The allowlist admits only the Alloy network; it serves Traefik metrics.
+requests:
+  - id: trek-mobile-app
+    service: trek
+    status: requested
+    summary: The official TREK mobile app cannot pass Forward Auth and cannot send a header secret, so it is blocked.
+    options:
+      - Client certificate (mTLS) for the whole TREK host; every browser and device then needs its own certificate.
+      - Try the app's in-app proxy sign-in against Forward Auth; untested and likely to fail.
+      - Exception without an outer gate; would reopen the whole host because a separate hostname breaks sign-in. Not recommended.
+    recorded: 2026-12-13
+  - id: trek-desktop-mcp-clients
+    service: trek
+    status: requested
+    summary: Desktop MCP clients that use TREK's OAuth flow from a workstation reach the machine paths through Forward Auth
+      and are refused; only the browser consent step works.
+    options:
+      - Source address allowlist for one workstation address reservation or a dedicated network, on the machine paths only.
+        An address is a compensating control, not an outer gate, so this needs an approved exception.
+      - Header secret on the machine paths, if the client sends a configured header on every MCP, OAuth and discovery request.
+        Support is unknown.
+      - Client certificate (mTLS), if the client supports one. Support is unknown; a separate hostname may conflict with the
+        OAuth issuer and resource bound to the TREK host.
+      - No desktop access; only the source-restricted OpenClaw path stays open.
+    recorded: 2026-12-13
+  - id: trek-calendar-feeds
+    service: trek
+    status: requested
+    summary: Calendar apps subscribe to TREK's per-trip and all-trips ICS feeds with a secret token in the URL and cannot
+      complete Forward Auth, so subscriptions stop updating. The feeds include booking confirmation numbers and notes.
+    options:
+      - A dedicated router for GET on exactly the two feed path patterns, limited to the home and VPN source ranges, rate
+        limited, with access logs off because the token is in the URL. The URL token is the only credential, so this needs
+        an approved exception.
+      - Subscriptions stop working; use the one-time ICS download from the signed-in web interface instead.
+    recorded: 2026-12-14
+exceptions:
+  - file: services/bitwarden/compose.yaml
+    router: bitwarden-rtr
+    status: pending-owner-review
+    reason: Native clients and browser extensions authenticate to the API directly and cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - Application login
+      - The admin path has its own Forward Auth router
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/dawarich/compose.yaml
+    router: dawarich-ingest-rtr
+    status: pending-owner-review
+    reason: Third-party location trackers post points with an API key and cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - POST only, to three exact ingestion paths
+      - Dawarich API key required by the application
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/gatus/compose.yaml
+    router: gatus-rtr
+    status: pending-owner-review
+    reason: Browser route recorded before the policy; owner decision pending.
+    compensating_controls:
+      - Read-only status page
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/home-assistant/compose.yaml
+    router: home-assistant-rtr
+    status: pending-owner-review
+    reason: The Companion app uses Home Assistant's own OAuth flow, which a Forward Auth redirect would break.
+    compensating_controls:
+      - Application login with multi-factor authentication and long-lived tokens
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/homepage/compose.yaml
+    router: homepage-rtr
+    status: pending-owner-review
+    reason: Browser route recorded before the policy; owner decision pending.
+    compensating_controls:
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/immich/compose.yaml
+    router: immich-mobile-rtr
+    status: pending-owner-review
+    reason: Separate mobile hostname for the native app, which cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - Application login
+      - Rate limiting and Immich security headers
+      - A header-secret gate is proposed in a separate pull request
+    recorded: 2026-12-13
+  - file: services/openclaw/compose.yaml
+    router: openclaw-mobile-rtr
+    status: pending-owner-review
+    reason: Separate mobile hostname for the native app, which cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - Source address allowlist for the home and VPN networks
+      - Application device pairing and identity-header stripping
+      - A header-secret gate is proposed in a separate pull request
+    recorded: 2026-12-13
+  - file: services/plex/compose.yaml
+    router: plex-rtr
+    status: pending-owner-review
+    reason: Plex clients authenticate through the vendor's account service and cannot complete a Forward Auth redirect.
+    compensating_controls:
+      - Application login through the vendor account service
+      - Rate limiting and Plex security headers
+    recorded: 2026-12-13
+  - file: services/pocket-id/compose.yaml
+    router: pocket-id-rtr
+    status: pending-owner-review
+    reason: The identity provider must be reachable before any user can sign in, including through Forward Auth.
+    compensating_controls:
+      - Passkey sign-in at the identity provider
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/traefik-forward-auth/compose.svlazext.yaml
+    router: traefik-forward-auth-rtr
+    status: pending-owner-review
+    reason: The Forward Auth callback endpoint cannot sit behind itself.
+    compensating_controls:
+      - Serves only the sign-in redirect and callback
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/traefik-forward-auth/compose.yaml
+    router: traefik-forward-auth-rtr
+    status: pending-owner-review
+    reason: The Forward Auth callback endpoint cannot sit behind itself.
+    compensating_controls:
+      - Serves only the sign-in redirect and callback
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/trek/compose.yaml
+    router: trek-mcp-rtr
+    status: pending-owner-review
+    reason: OpenClaw's MCP client completes TREK's OAuth flow and calls MCP as a machine client, which cannot pass Forward
+      Auth.
+    compensating_controls:
+      - Matches only OpenClaw's source range on its own Docker network
+      - Exact MCP, OAuth client and discovery paths and methods; everything else falls through to Forward Auth
+      - TREK OAuth bearer tokens with user consent and read-only scopes
+      - Rate limiting and TREK security headers
+    recorded: 2026-12-13
+  - file: services/unifi/compose.yaml
+    router: unifi-guest-rtr
+    status: pending-owner-review
+    reason: The guest portal must be reachable by guests before they sign in.
+    compensating_controls:
+      - Guest portal only
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13
+  - file: services/unifi/compose.yaml
+    router: unifi-rtr
+    status: pending-owner-review
+    reason: The controller relies on its own login.
+    compensating_controls:
+      - Application login
+      - Rate limiting and shared security headers
+    recorded: 2026-12-13

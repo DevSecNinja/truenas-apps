@@ -144,13 +144,28 @@ services:
       - "traefik.docker.network=trek-frontend"
       - "traefik.http.routers.trek-rtr.rule=Host(`trek.${DOMAINNAME}`)"
       - "traefik.http.routers.trek-rtr.entrypoints=https"
-      # TREK authenticates with Pocket ID; no Entra forward-auth dependency.
-      # chain-no-auth-trek keeps TREK's own CSP so map tiles are not blocked.
-      - "traefik.http.routers.trek-rtr.middlewares=chain-no-auth-trek@file"
+      # Outer gate: Forward Auth, then TREK's native Pocket ID sign-in.
+      # chain-auth-trek keeps TREK's own CSP so map tiles are not blocked.
+      # The official mobile app cannot send a header secret, so it stays
+      # behind this gate until the owner decides (README: Mobile App Access).
+      - "traefik.http.routers.trek-rtr.middlewares=chain-auth-trek@file"
       # Rejected OIDC callbacks/invitations must not enter query-bearing proxy logs.
       - "traefik.http.routers.trek-rtr.observability.accesslogs=false"
       - "traefik.http.routers.trek-rtr.service=trek"
       - "traefik.http.services.trek.loadbalancer.server.port=3000"
+      # Machine-only MCP path for OpenClaw: only its dynamic range on
+      # openclaw-frontend (172.30.100.26/31) matches, with exact MCP, OAuth
+      # client and discovery paths. Every other client falls through to
+      # trek-rtr. The browser consent step (/oauth/authorize) stays there.
+      # Recorded in services/traefik/outer-gate-exceptions.yaml.
+      - "traefik.http.routers.trek-mcp-rtr.rule=Host(`trek.${DOMAINNAME}`) && ClientIP(`172.30.100.26/31`) && (((Path(`/mcp`)
+        || PathPrefix(`/mcp/`)) && (Method(`GET`) || Method(`POST`) || Method(`DELETE`))) || (Method(`POST`) && (Path(`/oauth/register`)
+        || Path(`/oauth/token`) || Path(`/oauth/revoke`))) || (Method(`GET`) && PathPrefix(`/.well-known/oauth-`)))"
+      - "traefik.http.routers.trek-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.trek-mcp-rtr.priority=100"
+      - "traefik.http.routers.trek-mcp-rtr.middlewares=chain-no-auth-trek@file"
+      - "traefik.http.routers.trek-mcp-rtr.observability.accesslogs=false"
+      - "traefik.http.routers.trek-mcp-rtr.service=trek"
       # Defence in depth: <=5.2.2 let the first anonymous password registrant
       # become admin even with OIDC_ONLY=true (GHSA-g6cr-f6rq-3vcv, fixed in
       # 5.3.0). Deny native registration (Express routes are case-insensitive

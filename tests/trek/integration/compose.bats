@@ -110,12 +110,40 @@ render_trek_compose() {
 	assert_compose_value '.services.trek.environment.ALLOWED_ORIGINS' 'https://trek.${DOMAINNAME}'
 }
 
-@test "compose: candidate routing does not reintroduce shared forward authentication" {
+@test "compose: browsers and other clients reach TREK only through Forward Auth" {
 	assert_compose_value '.services.trek.labels[] |
     select(test("^traefik.http.routers.trek-rtr.middlewares="))' \
-		'traefik.http.routers.trek-rtr.middlewares=chain-no-auth-trek@file'
-	assert_compose_value '[... | select(tag == "!!str") |
-    select(test("traefik-forward-auth|chain-auth@file"))] | length' '0'
+		'traefik.http.routers.trek-rtr.middlewares=chain-auth-trek@file'
+	run yq -r '.http.middlewares."chain-auth-trek".chain.middlewares | join(",")' \
+		"${TREK_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
+	assert_success
+	assert_output 'middlewares-rate-limit,middlewares-trek-secure-headers,middlewares-forward-auth'
+	# Only the source-restricted machine MCP router and internal monitoring skip it.
+	assert_compose_value '[.services.trek.labels[] |
+    select(test("^traefik.http.routers.[^.]+.middlewares=")) |
+    select(test("chain-auth-trek@file|trek-deny-all|^traefik.http.routers.trek-monitor.") | not) |
+    sub("=.*"; "")] | join(",")' 'traefik.http.routers.trek-mcp-rtr.middlewares'
+}
+
+@test "compose: the MCP router admits only OpenClaw's source range and exact machine paths" {
+	local label key rule
+	rule='traefik.http.routers.trek-mcp-rtr.rule=Host(`trek.${DOMAINNAME}`) && ClientIP(`172.30.100.26/31`) && (((Path(`/mcp`) || PathPrefix(`/mcp/`)) && (Method(`GET`) || Method(`POST`) || Method(`DELETE`))) || (Method(`POST`) && (Path(`/oauth/register`) || Path(`/oauth/token`) || Path(`/oauth/revoke`))) || (Method(`GET`) && PathPrefix(`/.well-known/oauth-`)))'
+	for label in \
+		"${rule}" \
+		'traefik.http.routers.trek-mcp-rtr.entrypoints=https' \
+		'traefik.http.routers.trek-mcp-rtr.priority=100' \
+		'traefik.http.routers.trek-mcp-rtr.middlewares=chain-no-auth-trek@file' \
+		'traefik.http.routers.trek-mcp-rtr.observability.accesslogs=false' \
+		'traefik.http.routers.trek-mcp-rtr.service=trek'; do
+		key="${label%%=*}"
+		assert_compose_value ".services.trek.labels[] | select((split(\"=\") | .[0]) == \"${key}\")" "${label}"
+	done
+	# The /31 is the dynamic range of openclaw-frontend (.24/29, ip_range .24/30,
+	# gateway .25); Traefik's static .30 and the gateway stay outside it.
+	run yq -r '.networks."openclaw-frontend".ipam.config[0] | .subnet + " " + .ip_range' \
+		"${TREK_REPO_ROOT}/services/openclaw/compose.yaml"
+	assert_success
+	assert_output '172.30.100.24/29 172.30.100.24/30'
 }
 
 @test "compose: the TREK header chain keeps the app CSP and the shared protections" {
