@@ -47,6 +47,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Excalidraw](https://excalidraw.com/)                                                         | Virtual whiteboard for hand-drawn diagrams                                                                          |
 | [Frigate](https://frigate.video/)                                                             | NVR with real-time AI object detection                                                                              |
 | [Gatus](https://gatus.io/)                                                                    | Uptime monitoring with alerting and a status page                                                                   |
+| [Gitea](services/gitea/README.md)                                                             | Private pull mirrors of owned GitHub repositories; **blocked candidate, not deployed**                              |
 | [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                |
 | [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                        |
 | [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                              |
@@ -84,6 +85,12 @@ The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
 generic/unscoped deployment outside TrueNAS mode can start this stack before
 its Custom App exists; do not use those paths before the activation
 prerequisites are complete.
+
+[Gitea](services/gitea/README.md) is also a blocked candidate, not a running
+service. Do not provision its dataset or create its Custom App until the
+[activation gates](services/gitea/README.md#activation-gates) are met: the
+shared AGE backup recipient, the SOPS secrets, and a separate reviewed
+activation PR. The owner cleared the image review on 2026-12-12.
 
 [Pocket ID](services/pocket-id/README.md), introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), is a user-approved
@@ -172,6 +179,7 @@ vm-pool/apps/services/echo-server
 vm-pool/apps/services/esphome
 vm-pool/apps/services/frigate
 vm-pool/apps/services/gatus
+vm-pool/apps/services/gitea
 vm-pool/apps/services/home-assistant
 vm-pool/apps/services/homepage
 vm-pool/apps/services/immich

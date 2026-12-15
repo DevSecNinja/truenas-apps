@@ -26,6 +26,7 @@ teardown() {
     "dozzle|3109|false"
     "drawio|3119|false"
     "gatus|3103|false"
+    "gitea|3136|false"
     "homepage|3102|false"
     "karakeep|3130|false"
     "memos|3129|false"

@@ -1032,8 +1032,9 @@ database sidecars' 48-hour cleanup policy.
 
 The following stateful databases have application-consistent backup sidecars
 in their compose files today. Dawarich, Open Archiver, Pocket ID, and TREK use
-`docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
-`tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
+`docker.io/nfrastack/db-backup:4.9.2`; the Gitea candidate uses
+`docker.io/nfrastack/db-backup:5.1.2` as the [v5 pilot](#gitea-v5-pilot); the
+other stacks currently use `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
 point that a raw filesystem snapshot may not guarantee (especially for
 PostgreSQL WAL consistency). **Not every service with an embedded database has
@@ -1054,20 +1055,25 @@ latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
 TREK's sidecar is configured for post-merge deployment; its evidence is synthetic,
 and host coverage is not yet verified.
 
-| Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
-| -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
-| Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4    | GPG        | `services/bitwarden/backups/db-backup/`      |
-| Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2 | GPG        | `services/dawarich/backups/db-backup/`       |
-| Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4    | GPG        | `services/gatus/backups/db-backup/`          |
-| Home Assistant | SQLite                                              | `home-assistant-db-backup` | tiredofit v4    | GPG        | `services/home-assistant/backups/db-backup/` |
-| Immich         | PostgreSQL                                          | `immich-db-backup`         | tiredofit v4    | GPG        | `services/immich/backups/db-backup/`         |
-| Karakeep       | SQLite                                              | `karakeep-db-backup`       | tiredofit v4    | GPG        | `services/karakeep/backups/db-backup/`       |
-| Memos          | SQLite                                              | `memos-db-backup`          | tiredofit v4    | GPG        | `services/memos/backups/db-backup/`          |
-| Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02) | `open-archiver-db-backup`  | nfrastack 4.9.2 | GPG        | `services/open-archiver/backups/db-backup/`  |
-| Outline        | PostgreSQL                                          | `outline-db-backup`        | tiredofit v4    | GPG        | `services/outline/backups/db-backup/`        |
-| Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2 | GPG        | `services/pocket-id/backups/db-backup/`      |
-| TREK           | SQLite                                              | `trek-db-backup`           | nfrastack 4.9.2 | GPG        | `services/trek/backups/db-backup/`           |
-| Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
+Gitea is a blocked candidate, not deployed; its sidecar refuses to run until
+[#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083) adds the AGE
+recipient.
+
+| Service        | Database                                            | Backup sidecar             | Image family               | Encryption | Output path                                  |
+| -------------- | --------------------------------------------------- | -------------------------- | -------------------------- | ---------- | -------------------------------------------- |
+| Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4               | GPG        | `services/bitwarden/backups/db-backup/`      |
+| Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2            | GPG        | `services/dawarich/backups/db-backup/`       |
+| Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4               | GPG        | `services/gatus/backups/db-backup/`          |
+| Gitea          | SQLite                                              | `gitea-db-backup`          | nfrastack 5.1.2 (v5 pilot) | AGE        | `services/gitea/backups/db-backup/`          |
+| Home Assistant | SQLite                                              | `home-assistant-db-backup` | tiredofit v4               | GPG        | `services/home-assistant/backups/db-backup/` |
+| Immich         | PostgreSQL                                          | `immich-db-backup`         | tiredofit v4               | GPG        | `services/immich/backups/db-backup/`         |
+| Karakeep       | SQLite                                              | `karakeep-db-backup`       | tiredofit v4               | GPG        | `services/karakeep/backups/db-backup/`       |
+| Memos          | SQLite                                              | `memos-db-backup`          | tiredofit v4               | GPG        | `services/memos/backups/db-backup/`          |
+| Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02) | `open-archiver-db-backup`  | nfrastack 4.9.2            | GPG        | `services/open-archiver/backups/db-backup/`  |
+| Outline        | PostgreSQL                                          | `outline-db-backup`        | tiredofit v4               | GPG        | `services/outline/backups/db-backup/`        |
+| Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2            | GPG        | `services/pocket-id/backups/db-backup/`      |
+| TREK           | SQLite                                              | `trek-db-backup`           | nfrastack 4.9.2            | GPG        | `services/trek/backups/db-backup/`           |
+| Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4               | GPG        | `services/unifi/backups/db-backup/`          |
 
 ### Pocket ID Blocked-Candidate Coverage and Future Restore
 
@@ -1189,6 +1195,33 @@ The checker recognizes v5 records only in the fail-closed form described under
 [#1055](https://github.com/DevSecNinja/truenas-apps/pull/1055). Recognizing the
 log format alone does not establish encryption or recoverability, and does not
 approve a v5 migration.
+
+### Gitea v5 Pilot
+
+Gitea is the db-backup v5 pilot, replacing the on-hold Gatus pilot
+([#80](https://github.com/DevSecNinja/truenas-apps/issues/80)). It is a
+blocked candidate and has not run on the host.
+
+- A Renovate rule allows the 5.x line only for `services/gitea/compose.yaml`.
+    Every other stack keeps the v4 constraint above.
+- The Pocket ID backup-only exception does not apply.
+- 5.1.2 (`sha256:e168f1cdbee194465b694e38311ad87a993d00e739e9f59c06ae25ea92111bfa`)
+    is pinned. It uses the same configuration shape as the 5.1.0 run proven by
+    `scripts/gha-backup-restore-test-v5.sh`
+    ([#1054](https://github.com/DevSecNinja/truenas-apps/issues/1054),
+    [#1080](https://github.com/DevSecNinja/truenas-apps/issues/1080)), scans
+    with no HIGH/CRITICAL findings, and passed the Gitea synthetic
+    backup/restore test on 2026-12-12. Re-run that test before accepting a
+    later v5 update.
+- `config/db-backup.yml` defines one job `db01`: SQLite source mounted
+    read-only, zstd, SHA1, AGE encryption to `DB_BACKUP_AGE_RECIPIENT` from
+    `services/shared/env/db-backup.env`, and `within: 2880m` retention.
+    Without a recipient the sidecar exits `1`.
+- `dccd.backup-jobs=01` opts into the fail-closed v5 checks under
+    [How They Run](#how-they-run).
+
+See the [Gitea service guide](services/gitea.md#database-backup) and
+[Restore Gitea](#restore-gitea).
 
 ### October 2026 Backup Incidents
 
@@ -1426,6 +1459,7 @@ TrueNAS host.
 
 For Open Archiver, use [Restore Open Archiver](#restore-open-archiver)
 instead of restoring only its SQL dump with this generic procedure.
+For Gitea's AGE-encrypted dumps, use [Restore Gitea](#restore-gitea).
 
 1. Locate the dump file (locally or download from Azure Blob — see [Layer 3 restore](#restore-from-azure-blob)):
 
@@ -1585,6 +1619,203 @@ for PostgreSQL, MongoDB, and SQLite every Saturday. Dawarich's
 nfrastack `4.9.2` compatibility image uses the same proven v4 GPG workflow; its
 runtime-produced dump has also been decrypted and restored into a fresh
 PostgreSQL database.
+
+---
+
+## Restore Gitea
+
+**Blocked candidate; not deployed.** This procedure passed only in the
+[synthetic test](services/gitea.md#synthetic-test-evidence-2026-12-12) with a
+throwaway AGE key. It has not run on the TrueNAS host.
+
+| Recovery input             | Source                                                                                                                            |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Database dump              | `services/gitea/backups/db-backup/*.sql.zst.age` (48-hour local retention), or the same path in a snapshot, replica or Azure copy |
+| AGE identity               | Private key in 1Password ([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)); never stored on the NAS              |
+| Repositories and `app.ini` | ZFS snapshot of `vm-pool/apps/services/gitea` closest to the dump                                                                 |
+| `GITEA_SECRET_KEY`         | `services/gitea/secret.sops.env`                                                                                                  |
+
+Gitea pull mirrors prune. Upstream force-pushes, branch and tag deletions and
+history rewrites reach the mirror at the next fetch (within 1 hour). Recovering
+overwritten history depends on [Layer 1](#layer-1-zfs-periodic-snapshots)
+retention (about 3 months on vm-pool) and the replica, not on Gitea. A
+restored mirror prunes that history again at its next sync, so step 5
+extracts it before mirroring resumes. Cloud Sync copies current state, not
+history. Mirrors also omit issues, pull requests and release assets; see
+[Mirroring Limits](services/gitea.md#mirroring-limits).
+
+Treat the decrypted SQL, the database, and every copy of `./data` as
+sensitive: repository remotes hold the GitHub token.
+
+1. Suspend scheduled dccd deployments and stop the `gitea` Custom App so no
+    process holds the database open.
+2. On a workstation with `age`, `zstd` and `sqlite3`, rebuild the database in
+    a private scratch directory outside the checkout:
+
+    | Variable   | Example                    | What to set                               |
+    | ---------- | -------------------------- | ----------------------------------------- |
+    | `DUMP`     | `./gitea-dump.sql.zst.age` | Selected dump file                        |
+    | `IDENTITY` | `./gitea-backup.key`       | AGE identity file exported from 1Password |
+    | `SCRATCH`  | `./gitea-restore`          | New empty directory                       |
+
+    ```sh
+    DUMP=./gitea-dump.sql.zst.age
+    IDENTITY=./gitea-backup.key
+    SCRATCH=./gitea-restore
+    (
+        set -euo pipefail
+        umask 077
+        mkdir "${SCRATCH}"
+        age -d -i "${IDENTITY}" -o "${SCRATCH}/gitea.sql.zst" "${DUMP}"
+        zstd -d "${SCRATCH}/gitea.sql.zst" -o "${SCRATCH}/gitea.sql"
+        test -s "${SCRATCH}/gitea.sql"
+        sqlite3 -bail "${SCRATCH}/gitea.db" <"${SCRATCH}/gitea.sql"
+        test "$(sqlite3 "${SCRATCH}/gitea.db" "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'repository';")" = 1
+        test "$(sqlite3 "${SCRATCH}/gitea.db" "PRAGMA integrity_check;")" = ok
+        echo "restore ok"
+    )
+    ```
+
+    The subshell stops at the first failed step, and `restore ok` prints only
+    when the dump decrypted, decompressed, loaded without errors into a new
+    database that has Gitea's `repository` table, and passed the integrity
+    check. A dump taken before the first mirror sync legitimately has no
+    repositories, so the check does not require any rows.
+    Continue only after `restore ok`. Python's `sqlite3` module with
+    `executescript` is an alternative loader. Delete the identity copy when
+    done.
+3. Copy `gitea.db` to a private location on `svlnas`. Take a protective
+    snapshot, remove the stale WAL and SHM files, and install the database:
+
+    | Variable   | Example                       | What to set                         |
+    | ---------- | ----------------------------- | ----------------------------------- |
+    | `RESTORED` | `/tmp/gitea-restore/gitea.db` | Rebuilt database copied to the host |
+
+    ```sh
+    RESTORED=/tmp/gitea-restore/gitea.db
+    APP_DIR=/mnt/vm-pool/apps/services/gitea
+    DB_DIR="${APP_DIR}/data/gitea/data"
+    (
+        set -euo pipefail
+        test -s "${RESTORED}"
+        sudo zfs snapshot vm-pool/apps/services/gitea@pre-restore
+        sudo zfs list -t snapshot vm-pool/apps/services/gitea@pre-restore >/dev/null
+        sudo rm -f "${DB_DIR}/gitea.db-wal" "${DB_DIR}/gitea.db-shm"
+        sudo install -m 0600 -o 3136 -g 3136 "${RESTORED}" "${DB_DIR}/gitea.db"
+        echo "database installed"
+    )
+    ```
+
+    The subshell changes no database file unless the protective snapshot was
+    created and is listed. Continue only after `database installed`.
+
+4. If repositories or `app.ini` are damaged or missing, restore only the
+    damaged component from the matching snapshot. Each block resets ownership
+    of what it restored, because `gitea-init` does not recurse. The blocks
+    reuse `APP_DIR` from step 3.
+
+    | Variable   | Example                 | What to set                  |
+    | ---------- | ----------------------- | ---------------------------- |
+    | `SNAPSHOT` | `auto-2026-12-12_00-00` | Snapshot closest to the dump |
+
+    Set the snapshot once:
+
+    ```sh
+    SNAPSHOT=auto-2026-12-12_00-00
+    SNAP="${APP_DIR}/.zfs/snapshot/${SNAPSHOT}"
+    ```
+
+    Only if repositories are damaged or missing: `rsync --delete` replaces the
+    whole repository tree, so repositories created after the snapshot are
+    removed.
+
+    ```sh
+    (
+        set -euo pipefail
+        sudo test -d "${SNAP}/data/gitea/git/repositories"
+        sudo rsync -a --delete "${SNAP}/data/gitea/git/" "${APP_DIR}/data/gitea/git/"
+        sudo chown -R 3136:3136 "${APP_DIR}/data/gitea/git"
+        echo "repositories restored"
+    )
+    ```
+
+    Only if `app.ini` is damaged or missing:
+
+    ```sh
+    (
+        set -euo pipefail
+        sudo test -s "${SNAP}/data/etc/app.ini"
+        sudo cp -p "${SNAP}/data/etc/app.ini" "${APP_DIR}/data/etc/app.ini"
+        sudo chown 3136:3136 "${APP_DIR}/data/etc/app.ini"
+        echo "app.ini restored"
+    )
+    ```
+
+    Continue only after the marker of each block you ran.
+
+5. If the goal is to recover history that upstream deleted or rewrote,
+    extract it from the snapshot into a separate, disconnected repository
+    before starting the app. The live mirror prunes those refs again at its
+    next sync, so the recovery repository, not the Gitea mirror, is the
+    durable copy. Keep `RECOVERY` outside `services/gitea`, in a private
+    directory the sync never touches, and on snapshot-covered storage if the
+    copy must be kept. The block reuses `SNAP` from step 4; set it as in
+    step 4 if you skipped that step. Repeat for each affected repository.
+
+    | Variable   | Example                               | What to set                                                                 |
+    | ---------- | ------------------------------------- | --------------------------------------------------------------------------- |
+    | `REPO`     | `devsecninja/<repo>`                  | Lowercase owner and repository name; Gitea stores repositories in lowercase |
+    | `RECOVERY` | `/mnt/vm-pool/<private-recovery-dir>` | Private directory outside `services/gitea`                                  |
+
+    ```sh
+    REPO=devsecninja/<repo>
+    RECOVERY=/mnt/vm-pool/<private-recovery-dir>
+    SNAP_REPO="${SNAP}/data/gitea/git/repositories/${REPO}.git"
+    (
+        set -euo pipefail
+        sudo test -d "${SNAP_REPO}"
+        sudo install -d -m 0700 "${RECOVERY}"
+        sudo git -c safe.directory="${SNAP_REPO}" clone --mirror "${SNAP_REPO}" "${RECOVERY}/${REPO##*/}.git"
+        sudo git -C "${RECOVERY}/${REPO##*/}.git" config --remove-section remote.origin
+        sudo git -C "${RECOVERY}/${REPO##*/}.git" fsck --no-progress
+        echo "history extracted"
+    )
+    ```
+
+    The `safe.directory` override is needed because the snapshot repository
+    is owned by UID 3136; without it git refuses with "dubious ownership".
+    The clone has no remote afterwards, so it holds no GitHub token. A local
+    VM test on 2026-12-13 against a bare repository owned by UID 3136 with an
+    extra branch copied every ref, passed `fsck`, and left no remote.
+    Continue only after `history extracted`.
+
+6. Reset the sync job's cached state, which is newer than the restored
+    database: the bot token file may name a token the restored database does
+    not know, and the fingerprint would skip the credential refresh the
+    restored mirrors need.
+
+    ```sh
+    sudo rm -f "${APP_DIR}/data/mirror-sync/gitea-token" "${APP_DIR}/data/mirror-sync/state.json"
+    ```
+
+    On the next start `gitea-bootstrap` issues a new bot token, and the job
+    treats the missing fingerprint as a change and refreshes every mirror's
+    credentials with the current GitHub token. Revoke the bot's older tokens
+    in Gitea afterwards.
+7. Start the app with `dccd-app gitea`, which also runs the discovery job and
+    a fresh backup.
+8. Verify: sign in and check the `DevSecNinja` organization's repositories
+    and topics (or list them through the API), run `git fsck` on a
+    representative repository, and trigger **Synchronize Now** on one mirror.
+
+    ```sh
+    sudo docker exec gitea git -C /var/lib/gitea/git/repositories/devsecninja/<repo>.git fsck
+    ```
+
+9. Check `docker logs gitea-mirror-sync` for errors and a non-zero
+    `credentials_updated` count, resume automation, and confirm the next
+    `dccd-all` backup check passes. Delete the scratch plaintext and the
+    `@pre-restore` snapshot once recovery is accepted.
 
 ---
 
@@ -2385,6 +2616,10 @@ backs up the named database engine, not arbitrary files on the volume).
 | Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |
 | Dawarich       | `./data/redis`                                                                                | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                           |
 | Gatus          | `./data/sidecar-config`                                                                       | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                               |
+| Gitea          | `./data/etc/app.ini`                                                                          | **Critical mutable file state** (generated `INTERNAL_TOKEN` and JWT secrets)                                                                 | vm-pool 3-layer; not deployed              | Not in `gitea-db-backup`. `SECRET_KEY` comes from SOPS.                                                                                                                                             |
+| Gitea          | `./data/gitea/git/repositories`                                                               | **Critical mutable file state** (local copy of upstream repositories; LFS is not mirrored; remotes hold the GitHub token)                    | vm-pool 3-layer; not deployed              | Not in the dump. Pull mirrors prune, so overwritten history survives only in ZFS snapshots; see [Restore Gitea](#restore-gitea).                                                                    |
+| Gitea          | `./data/mirror-sync`                                                                          | Regeneratable (bot token and token fingerprint)                                                                                              | vm-pool 3-layer; not deployed              | Delete `gitea-token` and `state.json` after any database restore (see [Restore Gitea](#restore-gitea)).                                                                                             |
+| Gitea          | `./data/gitea/tmp`; sessions and queues under `./data/gitea/data`                             | Regeneratable cache                                                                                                                          | vm-pool 3-layer; not deployed              | Safe to lose while Gitea is stopped.                                                                                                                                                                |
 | Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                                            | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                                         |
 | Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)                                          | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                             |
 | Immich         | `./data/model-cache`                                                                          | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                                   |
@@ -2532,17 +2767,18 @@ state beyond what is already covered above:
 
 These credentials must be stored securely outside the NAS (password manager) to enable full disaster recovery:
 
-| Secret                                        | Purpose                                                                              | Used by                                                             |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| Age private key (`age.key`)                   | Decrypts all `secret.sops.env` files                                                 | SOPS / `dccd.sh`                                                    |
-| Cloud Sync encryption password + salt         | Decrypts Azure Blob backups                                                          | rclone crypt / TrueNAS Cloud Sync                                   |
-| `DB_ENC_PASSPHRASE`                           | Decrypts database dump files                                                         | tiredofit v4 and nfrastack 4.9.2                                    |
-| `OPENCLAW_STORAGE_PASSPHRASE`                 | Decrypts OpenClaw backup archives in `./backups`                                     | OpenClaw native backup (pending operator rollout)                   |
-| Azure Storage credential                      | Authenticates to Azure Blob                                                          | TrueNAS Cloud Sync tasks                                            |
-| ZFS encryption passphrase                     | Unlocks `vm-pool/apps` dataset                                                       | TrueNAS (on boot or manual unlock)                                  |
-| Shared home dataset encryption key/passphrase | Unlocks the actual shared `homes` encryption root                                    | TrueNAS; not inherited from the `apps` sibling                      |
-| Personal identity and SSH recovery inventory  | Preserves UID/GID, home/share/ACL settings, dataset/user quotas, and access recovery | Secure operator inventory; client private keys backed up separately |
-| TrueNAS system config (`.tar` file)           | Restores TrueNAS host configuration                                                  | TrueNAS System → Manage Config                                      |
+| Secret                                        | Purpose                                                                              | Used by                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Age private key (`age.key`)                   | Decrypts all `secret.sops.env` files                                                 | SOPS / `dccd.sh`                                                                             |
+| Cloud Sync encryption password + salt         | Decrypts Azure Blob backups                                                          | rclone crypt / TrueNAS Cloud Sync                                                            |
+| `DB_ENC_PASSPHRASE`                           | Decrypts database dump files                                                         | tiredofit v4 and nfrastack 4.9.2                                                             |
+| db-backup AGE identity (private key)          | Decrypts nfrastack v5 `.age` database dumps                                          | Gitea v5 pilot; key pending [#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083) |
+| `OPENCLAW_STORAGE_PASSPHRASE`                 | Decrypts OpenClaw backup archives in `./backups`                                     | OpenClaw native backup (pending operator rollout)                                            |
+| Azure Storage credential                      | Authenticates to Azure Blob                                                          | TrueNAS Cloud Sync tasks                                                                     |
+| ZFS encryption passphrase                     | Unlocks `vm-pool/apps` dataset                                                       | TrueNAS (on boot or manual unlock)                                                           |
+| Shared home dataset encryption key/passphrase | Unlocks the actual shared `homes` encryption root                                    | TrueNAS; not inherited from the `apps` sibling                                               |
+| Personal identity and SSH recovery inventory  | Preserves UID/GID, home/share/ACL settings, dataset/user quotas, and access recovery | Secure operator inventory; client private keys backed up separately                          |
+| TrueNAS system config (`.tar` file)           | Restores TrueNAS host configuration                                                  | TrueNAS System → Manage Config                                                               |
 
 All secrets are stored in an **online password manager** (cloud-synced), ensuring they remain accessible during a total site loss — even if the NAS, local network, and all on-premises devices are unavailable. The password manager is accessible from any device with internet access (phone, borrowed laptop, etc.), breaking the circular dependency where encrypted backups require keys stored on the same hardware that failed.
 

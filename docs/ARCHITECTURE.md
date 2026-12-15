@@ -177,7 +177,7 @@ candidate**, not a deployable service; gate any documented rollout commands.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/traefik/compose.yaml`.
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/gitea/compose.yaml` (python, blocked candidate), `services/traefik/compose.yaml`.
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
@@ -305,6 +305,8 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | dozzle               | `dozzle-init`               | `./data`                                                                                                                                                                                                                                                                           |
 | frigate              | `frigate-init`              | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                           |
 | gatus                | `gatus-init`                | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`)                                                                                                                                                                                                    |
+| gitea                | `gitea-init`                | `docker.io/library/busybox:1.38.0`; validates required inputs, creates `./data`, `./data/gitea`, `./data/etc`, `./data/mirror-sync` → UID/GID `3136:3136`, mode `0700`, non-recursive; never `./config`; blocked candidate                                                         |
+| gitea                | `gitea-bootstrap`           | Gitea CLI one-shot as `3136:3136`, no network, no chown; creates the `mirror-bot` account and its token file under `./data/mirror-sync` if missing                                                                                                                                 |
 | home-assistant       | `home-assistant-init`       | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                   |
 | homepage             | _(removed)_                 | None — config is git-tracked and read-only; no init needed                                                                                                                                                                                                                         |
 | immich               | `immich-init`               | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache`                                                                                                                                                                                                 |
@@ -878,6 +880,41 @@ apply to this stack; arbitrary per-watch proxy overrides are not covered.
 
 Operational setup and file-state backup limitations are documented in the
 [changedetection.io service guide](services/changedetection.md).
+
+### Gitea Network and Egress Model
+
+**Blocked candidate; not deployed.** Gitea mirrors owned GitHub repositories
+([service guide](services/gitea.md)). Its frontend network is `internal: true`
+from the start; the reviewed activation PR attaches Traefik to it. Until then
+the routers are inert.
+
+- **Egress:** Gitea and the `gitea-mirror-sync` job join only internal
+    networks. Each reaches GitHub through its own Squid proxy, following the
+    [Immich pattern](#immich-network-and-egress-model): `gitea-proxy` allows
+    only `github.com` (Git LFS is not mirrored yet), and
+    `gitea-mirror-sync-proxy` allows only `api.github.com`. Private and
+    special-use destinations are denied. Init, bootstrap and backup have no
+    network.
+- **Git router:** git clients cannot complete Forward Auth, so the
+    priority-100 git router requires the `X-Gitea-Proxy-Token` header secret
+    (`GITEA_GIT_PROXY_TOKEN`), which Traefik strips before Gitea, and matches
+    only `GET`/`HEAD` on `info/refs` and `POST` on `git-upload-pack`.
+    Everything else, including requests without the header, pushes, every LFS
+    path and `/api`, stays behind Forward Auth. `REQUIRE_SIGNIN_VIEW` and
+    `ENABLE_BASIC_AUTHENTICATION=false` make Gitea require a personal access
+    token on every request; account passwords are not accepted over HTTP.
+- **UI and API:** `chain-auth@file` (Traefik Forward Auth), then Gitea sign-in
+    through Pocket ID OIDC with auto-registration off. Gitea reaches
+    `id.${DOMAINNAME}` through a Traefik network alias on `gitea-frontend`
+    added at activation. There is no SSH and no published port.
+- **One-shot job:** `gitea-mirror-sync` runs once per full deployment. Its
+    health check passes while it runs, and `MIN_RUNTIME_SECONDS` keeps a fast
+    success alive past the first check so `docker compose up --wait` accepts
+    it. Failures after that check appear only in logs, or in Gatus once the
+    heartbeat is wired. Compose scheduled jobs are deferred to
+    [issue #1227](https://github.com/DevSecNinja/truenas-apps/issues/1227).
+
+`tests/gitea/compose-policy.bats` checks these invariants statically in CI.
 
 ### Immich Network and Egress Model
 

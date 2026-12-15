@@ -294,6 +294,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                      |
 | 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                      |
 | 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                      |
+| 3136    | `svc-app-gitea`           | gitea, gitea-bootstrap, gitea-mirror-sync, gitea-db-backup process; gitea-init ownership target (declared, not provisioned)   | Read-only job script and proxy configs (`./config`)     |
 | 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                        |
 | 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                      |
 | 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                      |
@@ -348,6 +349,23 @@ root, then maps `USER_DBBACKUP` and `GROUP_DBBACKUP` to `3130` so the backup
 process uses this identity. `karakeep-chrome` uses DHI's `65532:65532`,
 while its proxy uses `65534:65534`.
 Neither needs a new TrueNAS account or shared-group membership.
+
+#### Gitea Identity
+
+**Declared, not provisioned; [blocked candidate](services/gitea.md#status).**
+
+| Username        | UID  | Primary group   | Primary GID | Shared memberships | Services using the identity                                                           |
+| --------------- | ---- | --------------- | ----------- | ------------------ | ------------------------------------------------------------------------------------- |
+| `svc-app-gitea` | 3136 | `svc-app-gitea` | 3136        | None               | Gitea, bootstrap CLI, mirror-sync job, backup process, init `./data` ownership target |
+
+Registry key `gitea` sets `admin_group_member=false`. Gitea, the bootstrap
+CLI and the DHI Python job run directly as `3136:3136` through Compose
+`user:`. The backup supervisor starts as root and creates the image-local
+`giteabackup` user and group with the same UID and primary GID through
+`CONTAINER_INIT_PRE_COMMAND`. `gitea-init` starts as root to assign the
+`./data` roots. Both Squid proxies run as `65534:65534` and need no account.
+UID `3136` was verified free on `main` and open PRs on 2026-12-12; recheck
+before provisioning.
 
 #### Open Archiver Identity
 
@@ -515,7 +533,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
+changedetection.io, Gitea, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -548,7 +566,7 @@ JSON registry and construct TrueNAS API payloads.
 
 The registry currently declares **20 app stacks** using the existing dedicated
 account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
-`dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
+`dozzle`, `drawio`, `gatus`, `gitea`, `homepage`, `karakeep`, `memos`, `mosquitto`,
 `open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `unifi`, and
 `wmbusmeters`.
 
@@ -1187,6 +1205,26 @@ pre-owned child when the image resets the read-write mount root to root
 ownership, so host output remains exactly `./backups/db-backup`. ZFS snapshots,
 replication, and off-site sync protect the full child dataset, including saved
 assets and the regeneratable search index that are outside the SQLite backup.
+
+### Gitea Dataset
+
+Registry key `gitea` declares `vm-pool/apps/services/gitea`. **Blocked
+candidate; not provisioned.** Follow the gated
+[rollout](services/gitea.md#rollout-after-activation) only after the
+[activation gates](services/gitea.md#activation-gates) are met. No shared
+group or SMB access is needed.
+
+| Path                  | Classification and protection                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `./backups/db-backup` | AGE-encrypted SQLite dumps with JSON sidecars; 48-hour local retention                                              |
+| `./config`            | Tracked job script, Squid allowlists and backup config, mounted read-only; never an ownership target                |
+| `./data`              | SQLite database, repositories, `app.ini` secrets and the bot token; init sets the roots to `3136:3136`, mode `0700` |
+
+`gitea-init` sets ownership and mode `0700` on `./data`, `./data/gitea`,
+`./data/etc` and `./data/mirror-sync` without recursion. Gitea stores the
+GitHub token with each mirror remote, so `./data`, its snapshots, replicas and
+off-site copies all contain it. Keep the dataset private. See
+[Restore Gitea](BACKUP.md#restore-gitea).
 
 ### Open Archiver Dataset
 
