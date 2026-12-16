@@ -155,6 +155,7 @@ services:
     networks:
       - dawarich-frontend
       - dawarich-backend
+      - api-dawarich # Internal; TREK integration via Traefik's internal-api entrypoint
     mem_limit: ${MEM_LIMIT:-2048m}
     pids_limit: 200
     shm_size: 256mb
@@ -316,6 +317,7 @@ services:
     networks:
       - dawarich-frontend # Outbound access for reverse geocoding and remote imports
       - dawarich-backend
+      - api-dawarich # Internal; the TREK sync jobs run here
     mem_limit: ${SIDEKIQ_MEM_LIMIT:-4096m}
     pids_limit: 200
     shm_size: 256mb
@@ -534,3 +536,6 @@ networks:
   dawarich-backend:
     name: dawarich-backend
     external: true # Created by _bootstrap before Alloy and Dawarich deploy
+  api-dawarich:
+    name: api-dawarich
+    external: true # Created by _bootstrap; Internal API gateway consumer network
