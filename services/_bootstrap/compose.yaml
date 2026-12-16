@@ -130,7 +130,10 @@ services:
       openclaw-home-assistant:
       api-trek:
       api-trek-export:
+      # Static, outside the /30 dynamic pool: Dawarich's web and Sidekiq
+      # containers take both of its usable addresses (.58 and .59).
       api-dawarich:
+        ipv4_address: 172.30.100.61
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -195,7 +198,8 @@ networks:
   # Internal API gateway consumer network for Dawarich: its TREK integration
   # (web connection check and Sidekiq sync) reaches TREK's read-only Public
   # API v1 only through Traefik's internal-api entrypoint (router
-  # trek-api-dawarich). Traefik takes 172.30.100.62.
+  # trek-api-dawarich). Traefik takes 172.30.100.62 and arr-egress-init
+  # 172.30.100.61, both outside the dynamic range.
   api-dawarich:
     name: api-dawarich
     driver: bridge

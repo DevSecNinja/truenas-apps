@@ -197,11 +197,13 @@ Behaviour, checked against the Dawarich `1.24.0` source
 
 <!-- dprint-ignore -->
 !!! warning "Do not use the public TREK URL"
-    `https://trek.${DOMAINNAME}` would also reach TREK, but through the public
-    `https` router, which exposes TREK's whole API with no path or source
-    scoping, and with a round trip through LAN DNS and TLS. Service-to-service
-    calls go through the Internal API gateway, where `trek-api-dawarich` admits
-    only Dawarich's two `GET` paths from `api-dawarich`.
+    `trek.${DOMAINNAME}` does not resolve from inside the Dawarich containers.
+    It would only work with a pinned IP or an `extra_hosts` entry, and would
+    then land on TREK's public `https` router, which exposes the whole API with
+    no path or source scoping. `trek.internal-api` does not depend on external
+    DNS: it is Traefik's Docker network alias on `api-dawarich`, resolved by
+    Docker's embedded DNS, and `trek-api-dawarich` admits only Dawarich's two
+    `GET` paths from that network.
 
 #### TREK Import Setup
 

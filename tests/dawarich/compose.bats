@@ -136,8 +136,10 @@ valid_init_env() {
     local traefik="${REPO_ROOT}/services/traefik/compose.yaml"
     run yq -o=json -I=0 '.networks."api-dawarich"' "${bootstrap}"
     assert_output '{"name":"api-dawarich","driver":"bridge","internal":true,"ipam":{"config":[{"subnet":"172.30.100.56/29","ip_range":"172.30.100.56/30"}]}}'
-    run yq -r '.services."arr-egress-init".networks | has("api-dawarich")' "${bootstrap}"
-    assert_output true
+    # The two Dawarich containers fill the /30 dynamic pool, so the bootstrap
+    # endpoint needs a static address outside it.
+    run yq -o=json -I=0 '.services."arr-egress-init".networks."api-dawarich"' "${bootstrap}"
+    assert_output '{"ipv4_address":"172.30.100.61"}'
     run yq -o=json -I=0 '.services.traefik.networks."api-dawarich"' "${traefik}"
     assert_output '{"ipv4_address":"172.30.100.62","aliases":["trek.internal-api"]}'
     run yq -o=json -I=0 '.networks."api-dawarich"' "${COMPOSE}"

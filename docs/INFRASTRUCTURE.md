@@ -1187,7 +1187,9 @@ TREK and the other Dawarich containers do not join it. It has the fixed subnet
 `172.30.100.56/29` (dynamic range `172.30.100.56/30`) from the reserved
 `172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist`.
 Traefik takes the static address `172.30.100.62` with alias
-`trek.internal-api`. On rollout, run `dccd-app _bootstrap` before `dccd-all`
+`trek.internal-api`, and `arr-egress-init` takes the static address
+`172.30.100.61`: the two Dawarich containers fill the `/30` dynamic range, so
+the bootstrap endpoint must sit outside it. On rollout, run `dccd-app _bootstrap` before `dccd-all`
 so the network exists before Traefik or Dawarich redeploys; a full `dccd.sh`
 run processes `_bootstrap` first on a fresh host. No dataset, UID, GID, secret,
 or DNS changes are involved. See
