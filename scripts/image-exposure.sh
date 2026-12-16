@@ -59,10 +59,10 @@ missing="$(jq -r --slurpfile reg "${tmp}/registry.json" \
     'keys[] | select(($reg[0].hosts // {})[.] == null)' "${tmp}/servers.json")"
 [[ -z "${missing}" ]] || die "servers.yaml hosts missing from image-exposure.yaml: ${missing//$'\n'/ }"
 
-# Traefik context: entrypoints Traefik publishes, Forward Auth middlewares and
-# chains, and mTLS options.
+# Traefik context: entrypoint ports, Forward Auth middlewares and chains, and
+# mTLS options. Which entrypoints a host publishes comes from that host's
+# rendered Traefik stack below.
 traefik_dir="${root}/services/traefik"
-render "${tmp}/traefik.json" "${traefik_dir}/compose.yaml"
 tool yq -o=json '.entryPoints // {} | map_values(.address // "")' \
     "${traefik_dir}/config/traefik.yml" >"${tmp}/entrypoints.json"
 shopt -s nullglob
@@ -121,8 +121,11 @@ def routers($labels):
 def gates($fa; $mtls):
   [ (if (.middlewares | csv | map(strip_provider) | any(.[]; . as $m | ($fa | index($m)) != null))
        then "forward-auth" else empty end),
-    # Only a header in a plain conjunction: an alternative (||) or negation (!) makes it optional.
-    (if ((.rule // "") | test("Header(Regexp)?\\(") and (test("\\|\\||!") | not))
+    # Only a header in a plain conjunction: an alternative (||) or negation (!)
+    # makes it optional. Quoted literals are removed first, so a Path value
+    # that contains "Header(" is not a matcher.
+    (if ((.rule // "") | gsub("`[^`]*`"; "") | gsub("\"[^\"]*\""; "")
+         | test("Header(Regexp)?\\(") and (test("\\|\\||!") | not))
        then "header-secret" else empty end),
     (if (((."tls.options" // "") | strip_provider) as $o | ($mtls | index($o)) != null)
        then "mtls" else empty end) ];
@@ -132,15 +135,17 @@ def gates($fa; $mtls):
 | forward_auth_names($mw) as $fa
 | [($rules[0].tls.options // {}) | to_entries[]
     | select(.value.clientAuth.clientAuthType == "RequireAndVerifyClientCert") | .key] as $mtls
-| [$traefik[0].services[]?.ports[]?.target | tostring] as $published
-| [$entrypoints[0] | to_entries[] | select((.value | sub("^.*:"; "")) as $p | ($published | index($p)) != null) | .key]
-  as $client_eps
+| ($entrypoints[0] | to_entries | map(.value |= sub("^.*:"; ""))) as $ep_ports
+# Client entrypoints per host: those whose port the Traefik stack of that host publishes.
+| ([$renders[] | select(.app == "traefik")
+    | {key: .host, value: [.config.services[]?.ports[]?.target | tostring]}] | from_entries) as $published
 | [$renders[].config.networks // {} | to_entries[] | .value
     | select(.external != true and .name != null) | {key: .name, value: (.internal == true)}]
   | from_entries as $internal
 
 | [ $renders[] as $r
     | $reg.hosts[$r.host].reach as $reach
+    | [$ep_ports[] | select(.value as $p | ($published[$r.host] // []) | index($p) != null) | .key] as $client_eps
     | ($r.config.networks // {}) as $netdefs
     | ($r.config.services // {}) | to_entries[] | .key as $svc | .value as $s
     | ($s.network_mode // "") as $nm
@@ -208,7 +213,6 @@ def gates($fa; $mtls):
 jq -n \
     --slurpfile registry "${tmp}/registry.json" \
     --slurpfile rules "${tmp}/rules.json" \
-    --slurpfile traefik "${tmp}/traefik.json" \
     --slurpfile entrypoints "${tmp}/entrypoints.json" \
     --slurpfile renders "${tmp}/renders.jsonl" \
     "${classify}" >"${tmp}/result.json"

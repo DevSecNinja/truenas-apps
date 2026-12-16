@@ -77,6 +77,26 @@ EOF
     [[ "${output}" == *"Exposure must start with a tier"* ]]
 }
 
+@test "an exception block without a dated KEV and EPSS check fails the README check" {
+    cat >"${WORK}/README.md" <<'EOF'
+# App
+
+```text
+Status:            PROPOSED - NOT APPROVED
+Image:             example.test/app:1@sha256:0000
+Impact:            Remote code execution in the parser.
+Exposure:          private (app-rtr on svlnas)
+Reachability:      Parser runs on every upload.
+Exploitation:      unknown
+Likelihood:        medium
+Risk:              medium
+```
+EOF
+    run bash "${REPO_ROOT}/scripts/check-exception-statements.sh" "${WORK}/README.md"
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"Exploitation must state KEV and EPSS with the date checked"* ]]
+}
+
 @test "a complete exception block passes the README check" {
     cat >"${WORK}/README.md" <<'EOF'
 # App

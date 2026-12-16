@@ -177,17 +177,17 @@ Derivation rules:
     `network_mode: host`. A router without `entrypoints` counts, because Traefik
     attaches it to every entrypoint. `traefik.enable=true` without a router
     counts as an ungated default router.
-- **Client entrypoints.** An entrypoint counts when Traefik publishes its port,
-    derived from `services/traefik/config/traefik.yml` and Traefik's published
-    ports. Routers on the internal `monitoring` (:8444) and `metrics` (:8082)
+- **Client entrypoints.** An entrypoint counts on a host when that host's
+    rendered Traefik stack publishes its port, derived from
+    `services/traefik/config/traefik.yml` and the host's Traefik ports. Routers on the internal `monitoring` (:8444) and `metrics` (:8082)
     entrypoints do not count; see
     [Gatus Internal Monitoring Entrypoint](#gatus-internal-monitoring-entrypoint)
     and [Alloy Metrics Scrape Entrypoint](#alloy-metrics-scrape-entrypoint).
 - **Outer gates.** A router is gated when it has Forward Auth (any middleware
     that is `forwardAuth`, directly or through nested chains in
     `services/traefik/config/rules/*.yml`), a `Header(` or `HeaderRegexp(` rule
-    matcher in a rule without `||` or `!` (header secret; an alternative or a
-    negation makes the header optional), or a TLS option with
+    matcher in a rule without `||` or `!` outside quoted literals (header
+    secret; an alternative or a negation makes the header optional), or a TLS option with
     `clientAuth.clientAuthType: RequireAndVerifyClientCert` (mTLS). These are the
     gates of the outer-gate policy proposed in PR #1280.
 - **Shared namespace.** Containers joined by `network_mode: service:X` are one
@@ -386,7 +386,7 @@ Drop the image-level `--vex <file>` for an image without its own document (check
 
 ### Image Risk Report
 
-The scan gate uses `--ignore-unfixed`, so a CRITICAL finding without a fixed version never opens an alert, even in a reachable image. The image risk report ([`scripts/gha-image-risk-report.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/gha-image-risk-report.sh)) lists those findings, so a workaround such as a WAF rule, a config switch or disabling the affected feature can be applied until a patch ships. It ranks findings by exploitation evidence from CISA KEV and FIRST EPSS, not by CVSS severity alone.
+The scan gate uses `--ignore-unfixed`, so a CRITICAL finding without a fixed version never opens an alert, even in a reachable image. The image risk report (`scripts/gha-image-risk-report.sh`) lists those findings, so a workaround such as a WAF rule, a config switch or disabling the affected feature can be applied until a patch ships. It ranks findings by exploitation evidence from CISA KEV and FIRST EPSS, not by CVSS severity alone.
 
 - **Input.** One extra JSON scan per image with `--severity HIGH,CRITICAL` and no `--ignore-unfixed`, using the same `.trivyignore.yaml`, the same DHI VEX arguments for `dhi.io` images, and `--show-suppressed`. These scans run after the gate loop, only for images whose gate scan succeeded, so their extra registry pulls cannot rate-limit a gate scan. Exposure comes from `scripts/image-exposure.sh`, derived once per run after the gate loop.
 - **Rows.** Every CRITICAL finding, fixed or not, plus HIGH findings that are in CISA KEV or have an EPSS score at or above `EPSS_THRESHOLD` (default 0.1). One row per image and vulnerability; sibling packages collapse into one row. Columns: Likelihood, Tier, Image, Vulnerability, Severity, Fix (or `none (<status>)`), KEV (date added, known ransomware use), EPSS (score and percentile), Package and Containers.
@@ -395,7 +395,7 @@ The scan gate uses `--ignore-unfixed`, so a CRITICAL finding without a fixed ver
 - **Exception exposure check.** A second section lists each `.trivyignore.yaml` suppression with the image's derived tier and the entry's declared `likelihood.exposure`. The result is `ok`, `under-declared` or `missing exposure`; anything other than `ok` raises a warning. One more warning summarises the High likelihood rows.
 - **Non-blocking.** The gate is unchanged: the SARIF scan still runs `--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml`. A failed exposure derivation, risk scan or report only raises a warning; it never fails the job or changes which code scanning alerts open or close. Without exposure data, every image ranks as `unknown`.
 
-The report is in the job summary of the "Trivy image vulnerability scan" job in the Image Security workflow (`.github/workflows/image-security.yml`). Locally, `bash scripts/gha-image-risk-report.sh EXPOSURE_JSON [IMAGE TRIVY_JSON]...` prints it to stdout.
+The report is in the job summary of the "Trivy image vulnerability scan" job in the Image Security workflow (`.github/workflows/image-security.yml`). The workflow enables it with `IMAGE_RISK_REPORT=true`; without it, the scan script runs the gate only. Locally, `bash scripts/gha-image-risk-report.sh EXPOSURE_JSON [IMAGE TRIVY_JSON]...` prints it to stdout.
 
 ## Image Selection: Registry Preference
 

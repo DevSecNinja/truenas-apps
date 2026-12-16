@@ -140,9 +140,13 @@ def likelihood($tier; $evidence):
           containers: ($byimage[$f.image].containers // [])}
 ]
 | group_by([.image, .id])
-| map(.[0] + {
+# The CRITICAL occurrence represents the group, and an unfixed CRITICAL
+# package keeps the row unfixed even when sibling packages have a fix.
+| map((sort_by(if .severity == "CRITICAL" then 0 else 1 end) | .[0]) + {
     packages: (map("\(.pkg) \(.installed)") | unique),
     fixed: (map(.fixed | select(. != "")) | unique | join(", ")),
+    unfixed_pkgs: (map(select(.fixed == "") | .pkg) | unique),
+    unfixed_critical: any(.[]; .severity == "CRITICAL" and .fixed == ""),
     status: (map(.status) | unique | join(", "))})
 | sort_by([-(.likelihood as $l | levels | index($l)), (if .kev then 0 else 1 end),
            -(.tier | rank), -(.epss.score // 0), .id, .image]) as $rows
@@ -178,7 +182,9 @@ rows="$(jq -r '
     def list: if length > 3 then (.[:3] | join(", ")) + ", +\(length - 3) more" else join(", ") end;
     .rows[] | [
       .likelihood, .tier, .image, .id, .severity,
-      (if .fixed == "" then "none (\(.status))" else .fixed end),
+      (if .fixed == "" then "none (\(.status))"
+       elif (.unfixed_pkgs | length) > 0 then "\(.fixed); none for \(.unfixed_pkgs | join(", "))"
+       else .fixed end),
       (if .kev then "yes, \(.kev.added)" + (if .kev.ransomware then ", ransomware" else "" end) else "no" end),
       (if .epss then "\(.epss.score * 1000 | round / 1000) (p\(.epss.percentile * 100 | round))" else "n/a" end),
       (.packages | list), (.containers | list)
@@ -193,7 +199,7 @@ count() { jq -r "$1" "${tmp}/report.json"; }
 total="$(count '.rows | length')"
 high="$(count '[.rows[] | select(.likelihood == "High")] | length')"
 medium="$(count '[.rows[] | select(.likelihood == "Medium")] | length')"
-unfixed="$(count '[.rows[] | select(.severity == "CRITICAL" and .fixed == "")] | length')"
+unfixed="$(count '[.rows[] | select(.unfixed_critical)] | length')"
 in_kev="$(count '[.rows[] | select(.kev)] | length')"
 drift="$(count '[.checks[] | select(.result != "ok")] | length')"
 

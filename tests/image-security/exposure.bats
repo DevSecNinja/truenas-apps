@@ -49,6 +49,14 @@ derive() {
     derive
     [ "$(entry edge portal-header)" = "public-gated direct derived" ]
     [ "$(entry edge portal-optional)" = "public-open direct derived" ]
+    # "Header(" inside a quoted Path value is not a matcher.
+    [ "$(entry edge portal-literal)" = "public-open direct derived" ]
+}
+
+@test "client entrypoints come from each host's own Traefik stack" {
+    derive
+    [ "$(entry home portal-admin)" = "isolated direct derived" ]
+    [ "$(entry edge portal-admin)" = "public-open direct derived" ]
 }
 
 @test "a shared network namespace is one unit with the routers of every member" {

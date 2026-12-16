@@ -6,7 +6,15 @@
       "Vulnerabilities": [
         {"VulnerabilityID": "CVE-2026-0001", "PkgName": "libfoo", "InstalledVersion": "1.0", "FixedVersion": "1.1", "Status": "fixed", "Severity": "HIGH"},
         {"VulnerabilityID": "CVE-2026-0002", "PkgName": "libbar", "InstalledVersion": "2.0", "Status": "affected", "Severity": "HIGH"},
-        {"VulnerabilityID": "CVE-2026-0003", "PkgName": "libbaz", "InstalledVersion": "3.0", "Status": "affected", "Severity": "HIGH"}
+        {"VulnerabilityID": "CVE-2026-0003", "PkgName": "libbaz", "InstalledVersion": "3.0", "Status": "affected", "Severity": "HIGH"},
+        {"VulnerabilityID": "CVE-2026-0006", "PkgName": "libmixed", "InstalledVersion": "6.0", "FixedVersion": "6.1", "Status": "fixed", "Severity": "HIGH"}
+      ]
+    },
+    {
+      "Target": "app/package-lock.json",
+      "Class": "lang-pkgs",
+      "Vulnerabilities": [
+        {"VulnerabilityID": "CVE-2026-0006", "PkgName": "mixed-js", "InstalledVersion": "6.0.0", "Status": "affected", "Severity": "CRITICAL"}
       ]
     },
     {

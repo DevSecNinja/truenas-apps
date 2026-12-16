@@ -97,6 +97,8 @@ jobs:
           # the dhi.io images are listed as unscanned.
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          # Non-blocking KEV/EPSS risk report after the gate scans.
+          IMAGE_RISK_REPORT: "true"
         run: bash scripts/gha-trivy-image-scan.sh
 
       - name: Upload combined SARIF to GitHub Security tab

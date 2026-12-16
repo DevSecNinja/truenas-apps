@@ -40,6 +40,7 @@ rows() {
     report
     [ "${status}" -eq 0 ]
     [ "$(rows)" = "High public-open CVE-2026-0001
+High public-open CVE-2026-0006
 High public-open CVE-2026-0002
 Medium private CVE-2026-0004
 Medium unknown CVE-2026-0005" ]
@@ -47,11 +48,11 @@ Medium unknown CVE-2026-0005" ]
 
 @test "unfixed CRITICAL findings are listed; HIGH needs KEV or EPSS at the threshold" {
     report
-    [[ "${output}" == *"::warning::2 high-likelihood image finding(s)"* ]]
+    [[ "${output}" == *"::warning::3 high-likelihood image finding(s)"* ]]
     grep -q '| CVE-2026-0004 | CRITICAL | none (affected) | yes, 2026-11-02 | n/a | libqux 4.0, libqux-dev 4.0 |' \
         "${GITHUB_STEP_SUMMARY}"
     grep -q '| CVE-2026-0001 | HIGH | 1.1 | yes, 2026-12-01, ransomware | 0.9 (p99) |' "${GITHUB_STEP_SUMMARY}"
-    grep -q '4 finding(s): 2 High, 2 Medium likelihood; 1 unfixed CRITICAL; 2 in KEV.' "${GITHUB_STEP_SUMMARY}"
+    grep -q '5 finding(s): 3 High, 2 Medium likelihood; 2 unfixed CRITICAL; 2 in KEV.' "${GITHUB_STEP_SUMMARY}"
     run ! grep -q 'CVE-2026-0003' "${GITHUB_STEP_SUMMARY}"
 }
 
@@ -68,7 +69,7 @@ Medium unknown CVE-2026-0005" ]
 @test "EPSS is requested once for the CVEs found" {
     report
     [ "$(grep -c 'epss' "${FAKE_CURL_LOG}")" -eq 1 ]
-    grep -q 'cve=CVE-2026-0001,CVE-2026-0002,CVE-2026-0003,CVE-2026-0004,CVE-2026-0005$' "${FAKE_CURL_LOG}"
+    grep -q 'cve=CVE-2026-0001,CVE-2026-0002,CVE-2026-0003,CVE-2026-0004,CVE-2026-0005,CVE-2026-0006$' "${FAKE_CURL_LOG}"
 }
 
 @test "an unavailable feed is reported and does not fail the report" {
@@ -80,5 +81,12 @@ Medium unknown CVE-2026-0005" ]
     grep -q 'Feeds: CISA KEV unavailable, FIRST EPSS incomplete.' "${GITHUB_STEP_SUMMARY}"
     # Without exploitation data only the CRITICAL rows remain.
     [ "$(rows)" = "Medium unknown CVE-2026-0005
+Medium public-open CVE-2026-0006
 Low private CVE-2026-0004" ]
+}
+
+@test "a CVE group keeps its CRITICAL severity and names packages still without a fix" {
+    report
+    grep -q '| High | public-open | example.test/proxy:1 | CVE-2026-0006 | CRITICAL | 6.1; none for mixed-js |' \
+        "${GITHUB_STEP_SUMMARY}"
 }

@@ -39,7 +39,8 @@
 # registry pulls cannot affect a gate scan. scripts/gha-image-risk-report.sh joins
 # with each image's exposure tier (scripts/image-exposure.sh), the CISA KEV
 # catalog and FIRST EPSS scores. Failures there only raise warnings: the
-# report must never fail the scan or change which alerts open or close.
+# report must never fail the scan or change which alerts open or close. The
+# report is opt-in with IMAGE_RISK_REPORT=true, which the workflow sets.
 
 set -euo pipefail
 
@@ -271,6 +272,7 @@ fi
 # exit status or the SARIF output.
 run_risk_report() {
     local exposure_file="sarif-tmp/exposure.json" image slug report risk_reports=() scanner vex_args
+    [[ "${IMAGE_RISK_REPORT:-false}" == true ]] || return 0
     # Without exposure every image ranks as unknown, which the report treats as public-open.
     if ! bash "${_TRIVY_SCAN_DIR}/image-exposure.sh" >"${exposure_file}"; then
         echo "::warning::Image exposure derivation failed; the risk report ranks every image as unknown"

@@ -22,3 +22,14 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.portal-optional-rtr.rule=Host(`o.example.test`) || Header(`X-Key`, `v`)"
+  portal-literal:
+    image: example.test/portal-literal:1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal-literal-rtr.rule=Host(`l.example.test`) && Path(`/Header(foo`)"
+  portal-admin:
+    image: example.test/portal-admin:1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal-admin-rtr.rule=Host(`a.example.test`)"
+      - "traefik.http.routers.portal-admin-rtr.entrypoints=admin"

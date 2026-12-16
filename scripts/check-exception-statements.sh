@@ -29,6 +29,8 @@ for readme in "$@"; do
                     printf "%d: missing %s:\n", start, fields[f]
             if (val["Exposure"] != "" && val["Exposure"] !~ /^(isolated|private|public-gated|public-app-auth|public-open)([ ,;:(]|$)/)
                 printf "%d: Exposure must start with a tier\n", start
+            if (val["Exploitation"] != "" && !(val["Exploitation"] ~ /KEV/ && val["Exploitation"] ~ /EPSS/ && val["Exploitation"] ~ /\([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)/))
+                printf "%d: Exploitation must state KEV and EPSS with the date checked (YYYY-MM-DD)\n", start
             if (val["Likelihood"] != "" && tolower(val["Likelihood"]) !~ /^(low|medium|high)([ ,;:(]|$)/)
                 printf "%d: Likelihood must start with low, medium or high\n", start
             if (val["Risk"] != "" && tolower(val["Risk"]) !~ /^(low|medium|high)([ ,;:(]|$)/)
