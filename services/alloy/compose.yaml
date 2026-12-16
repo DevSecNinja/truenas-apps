@@ -182,6 +182,9 @@ services:
       - NETWORKS=1 # Required: discovery.docker queries /networks to compute network labels
       - PING=1 # Required: socket-proxy healthcheck endpoint
       - VERSION=1 # Required: Docker API version negotiation
+      # Required: loki.source.docker tails /containers/{id}/logs. socket-proxy
+      # 3.4.3+ denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
+      - ALLOW_LOGS=1
       - POST=0 # Disallow any POST operations (effectively read-only)
     security_opt:
       - no-new-privileges=true

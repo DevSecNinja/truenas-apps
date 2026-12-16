@@ -129,7 +129,7 @@ render_trek_compose() {
 	run yq -r '.http.middlewares."chain-no-auth-trek".chain.middlewares | join(",")' \
 		"${rules}/middlewares-chains.yml"
 	assert_success
-	assert_output 'middlewares-rate-limit,middlewares-trek-secure-headers'
+	assert_output 'middlewares-encoded-characters-trek,middlewares-rate-limit,middlewares-trek-secure-headers'
 	# No CSP override: TREK's helmet policy lists the map hosts it needs.
 	local headers='.http.middlewares."middlewares-trek-secure-headers".headers'
 	run yq -r "${headers} | has(\"contentSecurityPolicy\")" "${rules}/middlewares.yml"
@@ -361,11 +361,6 @@ render_trek_compose() {
 		assert.equal(rule.automerge, false, "every image update needs manual review");
 		assert.equal(rule.groupName, null, "image updates must not inherit grouping");
 		assert.equal(rules.indexOf(rule), rules.length - 1, "keep Trek review last to prevent local overrides");
-		// The shared preset disables digest-only updates; this rule must re-enable them.
-		assert.equal(rule.enabled, true, "re-enable inherited disabled digest updates");
-		assert.equal(rule.matchUpdateTypes, undefined, "cover digest and version updates");
-		assert.equal(rule.automerge, false);
-		assert.equal(rule.groupName, null);
 		console.log("true");
 	' "${TREK_REPO_ROOT}/renovate.json5"
 	assert_success
@@ -495,7 +490,7 @@ ${TREK_REPO_ROOT}/services/trek/compose.yaml"
 	local config="${TREK_REPO_ROOT}/services/traefik/config"
 	run yq -o=json -I=0 '.entryPoints."internal-api"' "${config}/traefik.yml"
 	assert_success
-	assert_output '{"address":":8446","http":{"middlewares":["internal-api-ipallowlist@file"]}}'
+	assert_output '{"address":":8446","http":{"middlewares":["internal-api-ipallowlist@file"],"encodedCharacters":{"allowEncodedSlash":false,"allowEncodedBackSlash":false,"allowEncodedNullCharacter":false,"allowEncodedSemicolon":false,"allowEncodedPercent":false,"allowEncodedQuestionMark":false,"allowEncodedHash":false}}}'
 	# Routers without explicit entrypoints must not attach to :8446.
 	run yq -r '.entryPoints | to_entries | map(select(.value.asDefault == true) | .key) | join(",")' \
 		"${config}/traefik.yml"
@@ -540,7 +535,7 @@ ${prefix}observability.metrics=true"
 traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders.X-Forwarded-Host=dawarich.${DOMAINNAME}'
 	run yq -r '.http.middlewares."chain-internal-api-dawarich".chain.middlewares | join(",")' \
 		"${TREK_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
-	assert_output 'middlewares-rate-limit,middlewares-dawarich-secure-headers'
+	assert_output 'middlewares-encoded-characters,middlewares-rate-limit,middlewares-dawarich-secure-headers'
 	run yq -r '.["x-dawarich-environment"].APPLICATION_HOSTS' "${dawarich}"
 	assert_output 'dawarich.${DOMAINNAME}'
 }

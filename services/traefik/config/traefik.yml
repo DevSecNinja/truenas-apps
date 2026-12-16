@@ -7,15 +7,41 @@ ping: {}
 global:
   checkNewVersion: false
   sendAnonymousUsage: false
+  # Default for every entry point, including the implicit traefik entry point
+  # (:8080, ping) and any added later. Backends that normalize header names
+  # read X_Forwarded_User or X.Forwarded.User as X-Forwarded-User, but Traefik
+  # middlewares (forwardAuth authResponseHeaders,
+  # middlewares-strip-identity-headers) only manage the dash form. delete
+  # removes every request header whose name has a character other than a
+  # letter, digit or dash before routing, so such aliases never reach a
+  # backend. No service here uses such header names; reject would answer 400.
+  aliasHeadersStrategy: delete
 
 # Routers that declare no entrypoints attach to every asDefault entrypoint.
 # The four public/internal entrypoints below keep that behavior; internal-api
 # is deliberately not a default so only its explicit routers are served there.
 entryPoints:
+  # Encoded characters in request paths: https and http reject %00 (NUL) and
+  # %5C (backslash) for every router. No deployed service generates them, and
+  # backends that decode them can truncate the path or treat "\" as "/". The
+  # other five stay allowed here because a middleware can only add denials
+  # after the entrypoint check: MeTube, TREK, Home Assistant and OpenClaw
+  # generate some of them. middlewares-encoded-characters (middlewares.yml)
+  # rejects all five again for every other router. Omitted keys default to
+  # true (allowed), so every key is set explicitly. See docs/ARCHITECTURE.md
+  # (Encoded Characters in Request Paths).
   http:
     address: ":80"
     asDefault: true
     http:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
       redirections:
         entryPoint:
           to: https
@@ -26,11 +52,33 @@ entryPoints:
     asDefault: true
     http:
       tls: {}
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
+    # Traefik v3 defaults readTimeout to 60s, and it covers reading the whole
+    # request body. Immich mobile uploads of large videos took longer and
+    # failed with a 502 after exactly 60s. 600s gives each request ten times
+    # that budget (about 750 MB at 10 Mbit/s) while still closing stalled
+    # clients. writeTimeout stays 0s (no limit): it also spans the body read,
+    # and long downloads and streams (Plex, Immich) need it unbounded.
+    # idleTimeout keeps the 180s default. See docs/ARCHITECTURE.md
+    # (Entrypoint Timeouts).
+    transport:
+      respondingTimeouts:
+        readTimeout: 600s
+        writeTimeout: 0s
+        idleTimeout: 180s
   # Internal-only entrypoint for Gatus health checks. Not published to the host
   # (no ports: entry in compose.yaml), so it is only reachable from containers
   # that share a Docker network with Traefik. An entrypoint-level ipAllowList
   # restricts access to the gatus-frontend subnet (172.30.100.0/29), ensuring
   # no other container can use this entrypoint to bypass forward-auth.
+  # Health checks use fixed paths, so every encoded character is rejected.
   monitoring:
     address: ":8444"
     asDefault: true
@@ -39,12 +87,21 @@ entryPoints:
     http:
       middlewares:
         - monitoring-ipallowlist@file
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
   # Internal-only entrypoint for Prometheus metrics scraping by Alloy. Not
   # published to the host; only reachable via the alloy-frontend Docker
   # network. An entrypoint-level ipAllowList restricts access to the
   # alloy-frontend subnet (172.30.100.8/29) so that no other container on a
   # frontend network Traefik joins can scrape /metrics (which exposes router,
-  # service, and entrypoint topology).
+  # service, and entrypoint topology). Alloy only requests /metrics, so every
+  # encoded character is rejected.
   metrics:
     address: ":8082"
     asDefault: true
@@ -53,6 +110,14 @@ entryPoints:
     http:
       middlewares:
         - metrics-ipallowlist@file
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
   # Internal API gateway (docs/ARCHITECTURE.md, Internal API gateway). Lets
   # internal consumers call allowlisted provider API paths without the
   # browser Forward Auth hop. Not published to the host; reachable only over
@@ -61,15 +126,33 @@ entryPoints:
   # <provider>-api-<consumer> and pins ClientIP, a <provider>.internal-api
   # host, and an explicit method and path allowlist. Access logs and metrics
   # stay on (the global accessLog drops all request headers except the
-  # listed safe ones, so API keys are never logged).
+  # listed safe ones, so API keys are never logged). Provider paths are
+  # fixed API routes, so every encoded character is rejected.
   internal-api:
     address: ":8446"
     http:
       middlewares:
         - internal-api-ipallowlist@file
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
 
 metrics:
   prometheus:
+    # The /metrics router is defined in rules/routers-internal.yml instead of
+    # being generated by the internal provider. The generated router
+    # (prometheus@internal) inherits the metrics entrypoint's
+    # metrics-ipallowlist@file middleware, but the internal provider can be
+    # applied before the file provider's first configuration. Traefik then
+    # disables the router and logs "middleware metrics-ipallowlist@file does
+    # not exist" until the file configuration arrives. Defining the router in
+    # the file provider loads it in the same configuration as the middleware.
+    manualRouting: true
     entryPoint: metrics
     addRoutersLabels: true
     addServicesLabels: true

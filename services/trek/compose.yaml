@@ -142,9 +142,11 @@ services:
       retries: 5
       start_period: 60s
     labels:
+      # logging.driver none has no log reader; Alloy skips the tail (config.alloy).
+      - alloy.logs=false
       - homepage.group=Productivity
       - homepage.name=TREK
-      - homepage.icon=mdi-map-marker-path
+      - homepage.icon=sh-trek-light
       - homepage.href=https://trek.${DOMAINNAME}
       - homepage.description=Collaborative Travel Planning
       - "traefik.enable=true"

@@ -36,15 +36,15 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 TREK settings as configured in Compose:
 
-| Setting                      | Value                                                                                               |
-| ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| Application                  | `https://trek.${DOMAINNAME}`                                                                        |
-| Issuer / discovery           | `https://id.${DOMAINNAME}` / `https://id.${DOMAINNAME}/.well-known/openid-configuration`            |
-| Exact callback               | `https://trek.${DOMAINNAME}/api/auth/oidc/callback`                                                 |
-| Client                       | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects |
-| TREK scopes / username claim | `openid email profile` / `preferred_username`                                                       |
-| Authentication               | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping                             |
-| Proxy                        | HTTPS, `chain-no-auth-trek@file` (rate limit and shared headers, TREK's own CSP); no Forward Auth   |
+| Setting                      | Value                                                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Application                  | `https://trek.${DOMAINNAME}`                                                                                                    |
+| Issuer / discovery           | `https://id.${DOMAINNAME}` / `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                        |
+| Exact callback               | `https://trek.${DOMAINNAME}/api/auth/oidc/callback`                                                                             |
+| Client                       | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects                             |
+| TREK scopes / username claim | `openid email profile` / `preferred_username`                                                                                   |
+| Authentication               | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping                                                         |
+| Proxy                        | HTTPS, `chain-no-auth-trek@file` (encoded-characters exemption, rate limit and shared headers, TREK's own CSP); no Forward Auth |
 
 The [svlnas TFA template at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/services/traefik-forward-auth/config/config.yaml)
 offers Entra and Pocket in default portal `main`;
@@ -58,7 +58,12 @@ These are separate confidential clients:
 
 Do not reuse the TFA client or add `chain-auth`: Forward Auth does not establish
 a native TREK identity and may cause two logins. Keep `OIDC_ONLY=true` and
-`chain-no-auth-trek@file`. That chain is `chain-no-auth` with
+`chain-no-auth-trek@file`. That chain starts with
+`middlewares-encoded-characters-trek`, which allows the `%2F`, `%3B`, `%3F`
+and `%23` that TREK puts in packing and todo category paths and rejects the
+other encodings (see
+[Encoded Characters in Request Paths](../ARCHITECTURE.md#encoded-characters-in-request-paths)).
+Otherwise it is `chain-no-auth` with
 `middlewares-trek-secure-headers`, which keeps the shared HSTS, frame, sniffing,
 referrer and permissions headers but does not replace TREK's own CSP. The shared
 `connect-src 'self'` would block the tile, geocoding, routing and weather hosts
@@ -140,6 +145,8 @@ the Dawarich add-on has a dedicated [integration path](#dawarich-integration).
     The cost is no `docker logs` output or Grafana Cloud application logs for TREK;
     diagnose with the health check, Gatus, and records TREK keeps under `./data/app`,
     which stay local. Re-enable only after upstream path-token redaction is verified.
+    The service also carries `alloy.logs=false`, so Alloy does not retry a tail
+    it cannot read (see [Alloy](alloy.md#alloylogsfalse-opt-out-label)).
 
 Native TREK OIDC sign-in was not live-tested before merge (user decision
 2026-12-12); the logging change is not a claim of blanket log privacy.
@@ -616,8 +623,12 @@ was not exercised.
 known _fixable_ relevant HIGH/CRITICAL findings block adoption, and none exist in
 this artifact. The unfixed findings, including the libxml2 parser exposure, are
 accepted with the mitigations above. Remediation stays upstream (Debian security
-updates rebuilt into a TREK image); Renovate proposes each new TREK digest for
-manual review. The owner's "Image is cleared." statement (2026-12-12) predates the
+updates rebuilt into a TREK image). Renovate proposes new TREK versions for manual
+review. TREK's images all use exact version tags, so a same-tag rebuild opens no
+PR: the shared preset disables digest-only updates, and this repository re-enables
+them only for `latest`/`beta` and a few rolling tags (`renovate.json5`; evaluation:
+[#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270)). The owner's
+"Image is cleared." statement (2026-12-12) predates the
 version change; this review is the `5.3.0` evidence.
 
 | Image        | Maintenance / confidence | Notes                                                                                                         |
@@ -825,7 +836,10 @@ job outside an accepted exception. See [post-merge step 7](#post-merge-deploymen
 
 ## Upgrade Notes
 
-Every app/init/backup update, including digest-only changes, requires manual exact-artifact review.
+Every app/init/backup update Renovate proposes, including digest changes that come with a
+version bump, requires manual exact-artifact review. Same-tag rebuilds of TREK's exact
+version tags are not proposed: the shared preset disables digest-only updates, and the local
+re-enable rules cover only `latest`/`beta` and a few rolling tags (evaluation: [#1270](https://github.com/DevSecNinja/truenas-apps/issues/1270)).
 The scoped Renovate rule for `services/trek/compose.yaml` sets `automerge: false`, `groupName: null`.
 After approval, preserve coordinated recovery points and repeat OIDC/permissions/backup/restore
 checks under the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).

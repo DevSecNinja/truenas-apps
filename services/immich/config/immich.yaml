@@ -56,11 +56,32 @@ image:
     quality: 80
     size: 250
 
+# Library integrity reports (Administration > Maintenance): untracked files,
+# missing files, and checksum mismatches. Pinned here rather than relying on
+# Immich's defaults, and moved from 03:00 to 04:00 so the reads on archive-pool
+# start after the 03:00 ZFS replication. The checksum job stops after one hour
+# (timeLimit, ms) and resumes the next night until the whole library
+# (percentageLimit 1 = 100%) has been checked.
+integrityChecks:
+  checksumFiles:
+    cronExpression: 0 04 * * *
+    enabled: true
+    percentageLimit: 1
+    timeLimit: 3600000
+  missingFiles:
+    cronExpression: 0 04 * * *
+    enabled: true
+  untrackedFiles:
+    cronExpression: 0 04 * * *
+    enabled: true
+
 job:
   backgroundTask:
     concurrency: 5
   faceDetection:
     concurrency: 2
+  integrityCheck:
+    concurrency: 1
   library:
     concurrency: 5
   metadataExtraction:
@@ -169,9 +190,12 @@ oauth:
   mobileOverrideEnabled: true
   mobileRedirectUri: https://photos-mobile.${DOMAINNAME}/api/oauth/mobile-redirect
   profileSigningAlgorithm: none
-  # roleClaim is intentionally omitted: Entra ID emits app roles as a JSON array ["admin"],
-  # but Immich's getClaim validator requires a scalar string — the check silently fails and
-  # falls back to 'user'. Admin access is managed manually via the Immich web UI instead.
+  # Immich 3.1+ re-evaluates this claim on every OAuth login and accepts a string or an
+  # array. "admin" grants admin, "user" revokes it, and a missing claim (or any other
+  # value) leaves the stored role unchanged, so a new account is never an admin unless
+  # the identity provider sends "admin". Pocket ID sends it from per-group custom
+  # claims (see README "Role Sync"); Entra ID does not emit immich_role.
+  roleClaim: immich_role
   scope: openid email profile
   signingAlgorithm: RS256
   storageLabelClaim: preferred_username
