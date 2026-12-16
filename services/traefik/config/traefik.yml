@@ -55,6 +55,19 @@ entryPoints:
         allowEncodedPercent: true
         allowEncodedQuestionMark: true
         allowEncodedHash: true
+    # Traefik v3 defaults readTimeout to 60s, and it covers reading the whole
+    # request body. Immich mobile uploads of large videos took longer and
+    # failed with a 502 after exactly 60s. 600s gives each request ten times
+    # that budget (about 750 MB at 10 Mbit/s) while still closing stalled
+    # clients. writeTimeout stays 0s (no limit): it also spans the body read,
+    # and long downloads and streams (Plex, Immich) need it unbounded.
+    # idleTimeout keeps the 180s default. See docs/ARCHITECTURE.md
+    # (Entrypoint Timeouts).
+    transport:
+      respondingTimeouts:
+        readTimeout: 600s
+        writeTimeout: 0s
+        idleTimeout: 180s
   # Internal-only entrypoint for Gatus health checks. Not published to the host
   # (no ports: entry in compose.yaml), so it is only reachable from containers
   # that share a Docker network with Traefik. An entrypoint-level ipAllowList

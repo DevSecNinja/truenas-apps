@@ -171,11 +171,11 @@ disable/sanitize environment setting in this version; see
 [router logging](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/router_bootstrap.go#L401-L460)
 and [observability setup](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/observability_boostrap.go#L82-L160).
 
-| Boundary         | Required configured control                                                                                 |
-| ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| App console      | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export               |
-| App telemetry    | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                      |
-| Pocket ID router | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections |
+| Boundary         | Required configured control                                                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App console      | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export. The service also carries `alloy.logs=false`, so Alloy does not retry a tail it cannot read |
+| App telemetry    | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                                                                                                    |
+| Pocket ID router | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections                                                                               |
 
 App console and Pocket ID proxy access diagnostics are lost; health checks,
 container state and separate backup receipt logs remain. Do not re-enable

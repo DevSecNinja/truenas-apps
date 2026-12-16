@@ -108,6 +108,8 @@ services:
       retries: 3
       start_period: 15s
     labels:
+      # logging.driver none has no log reader; Alloy skips the tail (config.alloy).
+      - alloy.logs=false
       - homepage.group=Infrastructure
       - homepage.name=Pocket ID
       - homepage.icon=sh-pocket-id-light

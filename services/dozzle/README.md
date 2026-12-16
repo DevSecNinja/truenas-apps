@@ -26,17 +26,19 @@ When debugging container issues, tailing logs via `docker logs` on the CLI is sl
 
 ### Services
 
-| Container             | Role                                                                                                                    |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `dozzle-init`         | One-shot init: chowns `./data` to `3109:3109`                                                                           |
-| `dozzle`              | Log viewer web UI and read-only MCP server; connects to Docker via socket proxy                                         |
-| `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `ALLOW_LOGS=1`, `POST=0`) |
+| Container             | Role                                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `dozzle-init`         | One-shot init: chowns `./data` to `3109:3109`                                                                                         |
+| `dozzle`              | Log viewer web UI and read-only MCP server; connects to Docker via socket proxy                                                       |
+| `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `ALLOW_LOGS=1`, `POST=0`) |
 
 ### Docker Socket Proxy
 
 Dozzle never mounts the Docker socket directly. A dedicated [LinuxServer socket-proxy](https://github.com/linuxserver/docker-socket-proxy) instance provides read-only API access on the internal backend network. This limits the blast radius if Dozzle were compromised.
 
 Dozzle streams container logs through `/containers/{id}/logs`. Since socket-proxy 3.4.3 the proxy denies that path unless `ALLOW_LOGS=1` is set, even with `CONTAINERS=1`, so the proxy enables it. The other `ALLOW_*` options stay off.
+
+The proxy also sets `NETWORKS=1`. Dozzle v11.6.0's network panel calls Docker NetworkInspect (`GET /networks/{name}`), and without the flag the proxy answers 403 (seen for `adguard-backend` and `adguard-frontend`). Upstream's minimal socket-proxy example lists only `CONTAINERS`, `INFO` and `EVENTS`. Access stays read-only because `POST=0` blocks every network change.
 
 ## Secrets
 

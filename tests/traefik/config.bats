@@ -38,6 +38,14 @@ setup() {
     refute_output --partial "8082"
 }
 
+@test "the https entrypoint allows slow uploads but keeps bounded idle connections" {
+    # The 60s default readTimeout covers the request body and cut off Immich
+    # mobile uploads with a 502. writeTimeout also spans the body read, so a
+    # non-zero value would reintroduce the cut-off.
+    run yq -r '.entryPoints.https.transport.respondingTimeouts | [.readTimeout, .writeTimeout, .idleTimeout] | join(",")' "${TRAEFIK_YML}"
+    assert_output "600s,0s,180s"
+}
+
 @test "https and http reject encoded NUL and backslash for every router" {
     local ep
     for ep in https http; do
