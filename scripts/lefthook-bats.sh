@@ -17,6 +17,7 @@ full_suite=(
     tests/traefik
     tests/openclaw
     tests/dozzle
+    tests/dawarich
 )
 
 print_only=false
@@ -47,6 +48,7 @@ for file in "$@"; do
     tests/traefik/*) pick "tests/traefik" ;;
     services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
     services/dozzle/* | tests/dozzle/*) pick "tests/dozzle" ;;
+    services/dawarich/* | tests/dawarich/*) pick "tests/dawarich" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
     services/adguard/compose*.yaml | services/alloy/compose*.yaml) pick "tests/dccd/unit" ;;
     *) full=true ;;
