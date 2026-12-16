@@ -8,12 +8,18 @@ Check all compose stack health at once:
 sudo docker ps --format "table {{.Names}}\t{{.Status}}"
 ```
 
-To list only containers that need attention, use the `dps-bad` helper from
+To list only containers that need attention, run the `dps-bad` helper from
 `scripts/aliases.sh`:
 
 ```sh
-dps-bad        # list problem containers
-dps-bad -l 50  # also print the last 50 log lines of each (default: 20)
+dps-bad
+```
+
+To also print the last log lines of each listed container, add `-l` with an
+optional line count (default 20):
+
+```sh
+dps-bad -l 50
 ```
 
 It reports containers that are `unhealthy`, `restarting`, `dead`, exited with a
