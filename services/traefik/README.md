@@ -53,6 +53,8 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 | `config/rules/routers-internal.yml`   | File-provider router for Prometheus `/metrics` on the `metrics` entrypoint (`manualRouting: true`) |
 | `data/acme/acme.json`                 | Let's Encrypt certificate store (runtime, `600` permissions)                                       |
 
+The `https` entrypoint raises `readTimeout` to `600s` so large uploads (Immich videos) are not cut off at Traefik's 60s default, and keeps `writeTimeout` at `0s` (no limit) for long downloads and streams. See [Entrypoint Timeouts](../ARCHITECTURE.md#entrypoint-timeouts).
+
 ### Encoded Characters
 
 Traefik rejects some percent-encoded characters in the request path, so a backend cannot decode a different path than the one Traefik routed or authorized. The check covers the escaped path only, never the query string. A rejected request gets a bare `400`. Rationale, upstream evidence and the watch list: [Encoded Characters in Request Paths](../ARCHITECTURE.md#encoded-characters-in-request-paths).

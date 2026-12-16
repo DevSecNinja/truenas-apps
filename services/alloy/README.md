@@ -138,6 +138,12 @@ Container logs **leave the network** to Grafana Cloud. The default `loki.source.
 
 If a service must never have its logs leave the network, exclude it temporarily by adding a `discovery.relabel` drop rule against `__meta_docker_container_name` in `config.alloy`.
 
+### `alloy.logs=false` Opt-Out Label
+
+`discovery.relabel "containers"` drops every target whose Docker label `alloy.logs` is `false` (`__meta_docker_container_label_alloy_logs`) before any tail starts. Logs of a labelled container stay on the host and never reach Grafana Cloud.
+
+Any service with Docker `logging.driver: none` (Pocket ID, TREK) must carry `alloy.logs=false` on the same service. That driver has no log reader, so each tail attempt fails with HTTP 501 and Alloy retries every few seconds, about 620 `alloy-docker-proxy` access-log lines per minute. Docker discovery does not expose the logging driver, so the opt-out is a label. `tests/alloy/logging.bats` fails when a service in `services/*/compose*.yaml` sets `logging.driver: none` without the label, and it checks that the drop rule exists. It runs in CI and in the `alloy-logging-tests` pre-commit hook.
+
 ## Reference
 
 - Alloy components: <https://grafana.com/docs/alloy/latest/reference/components/>

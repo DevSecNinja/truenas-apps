@@ -141,6 +141,8 @@ No community-sharing consent or add-on enablement is granted.
     The cost is no `docker logs` output or Grafana Cloud application logs for TREK;
     diagnose with the health check, Gatus, and records TREK keeps under `./data/app`,
     which stay local. Re-enable only after upstream path-token redaction is verified.
+    The service also carries `alloy.logs=false`, so Alloy does not retry a tail
+    it cannot read (see [Alloy](alloy.md#alloylogsfalse-opt-out-label)).
 
 Native TREK OIDC sign-in was not live-tested before merge (user decision
 2026-12-12); the logging change is not a claim of blanket log privacy.

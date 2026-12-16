@@ -600,6 +600,13 @@ connectivity. Despite its name, this init container also creates networks
 needed by active Dawarich, IoT, and OpenClaw services; it is not part of the
 retirement.
 
+The egress check logs only `OK` or `FAIL` with a fixed reason. It never prints
+the DDNS hostname or either public IP, because Alloy ships container logs to
+Grafana Cloud unredacted. It reads `DDNS_DOMAIN` from its environment at run
+time, so the hostname is not stored in the container's `Cmd` either. It counts
+only the A records in the answer. Before this, BusyBox `nslookup`'s own resolver
+`Address:` line let an unresolvable name pass the check.
+
 **Plex remains active** with its existing frontend network, authentication
 policy, monitoring, and read-only media mount. `_bootstrap`'s `content-init` still prepares the
 shared content tree for Plex and the other media consumers; dataset retention
@@ -1763,6 +1770,23 @@ and `metrics` entrypoints have none, so 400s there do not appear.
 5. Update `tests/traefik/config.bats`. It pins the allowed set per middleware
     and which routers use exemption chains.
 6. Add the app to the exemption table above.
+
+### Entrypoint Timeouts
+
+The `https` entrypoint sets `transport.respondingTimeouts` explicitly. Only
+`https` changes: `http` only redirects, and the `monitoring` and `metrics`
+entrypoints serve tiny requests. svlazext uses the same `traefik.yml`.
+
+| Setting        | Value           | Traefik v3 default | Reason                                                                                                                                                                                                                     |
+| -------------- | --------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `readTimeout`  | `600s`          | `60s`              | Covers reading the whole request body. Immich iOS uploads of large videos failed with HTTP 502 after exactly 60s (39 failures, the same 3 assets). 600s allows about 750 MB at 10 Mbit/s and still closes stalled clients. |
+| `writeTimeout` | `0s` (no limit) | `0s`               | Spans from the end of the header read to the end of the response write, so it includes the body read. Long downloads and streams (Plex, Immich) need it unbounded.                                                         |
+| `idleTimeout`  | `180s`          | `180s`             | Default, set explicitly.                                                                                                                                                                                                   |
+
+**Evidence.** A Podman reproduction with Traefik v3.7.19 and the repository's
+`traefik.yml` uploaded 800 KB at 10 KB/s. Before the change it got a 502 at
+60.6s. After the change it got a 200 at 78s with all bytes received.
+`tests/traefik/config.bats` pins the three values.
 
 ## Docker Socket Proxy
 

@@ -155,6 +155,11 @@ services:
       - CONTAINERS=1 # Allow access to viewing containers
       - EVENTS=1 # Enabled by default
       - INFO=1 # Allow providing system information
+      # Read-only GET /networks/{name}: Dozzle 11.6's network panel
+      # (InspectNetwork) lists a network's subnets and attached containers.
+      # Without it the proxy answers 403 when the panel opens. POST=0 below
+      # still blocks every network change.
+      - NETWORKS=1
       # Required: Dozzle streams /containers/{id}/logs. socket-proxy 3.4.3+
       # denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
       - ALLOW_LOGS=1
