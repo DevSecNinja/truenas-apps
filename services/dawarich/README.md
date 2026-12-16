@@ -142,6 +142,120 @@ metrics in Grafana Cloud. See
 [Internal API observability](../ARCHITECTURE.md#internal-api-observability) and
 [TREK: Dawarich integration](trek.md#dawarich-integration).
 
+### TREK Integration (Internal API Consumer)
+
+This is the reverse direction of the [TREK integration](#trek-integration)
+above: Dawarich imports trips from [TREK](trek.md). Two containers call TREK
+through router `trek-api-dawarich` on the
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway):
+
+- `dawarich`: the **Settings → Integrations → TREK** connect and
+    trip-selection pages.
+- `dawarich-sidekiq`: `Trek::SyncSchedulingJob`, `Trek::SyncJob` and
+    `Trek::ImportTripsJob`, on the `imports` queue.
+
+`dawarich-redis`, `dawarich-db`, `dawarich-db-backup` and
+`dawarich-db-exporter` do not join `api-dawarich`.
+
+| Setting        | Value                                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TREK URL       | `http://trek.internal-api:8446`, without a path; Dawarich strips whitespace and a trailing slash                                                                                           |
+| Network        | Internal `api-dawarich`, owned by `_bootstrap`, subnet `172.30.100.56/29`; Traefik has static address `172.30.100.62` and alias `trek.internal-api`                                        |
+| Match          | ``Host(`trek.internal-api`)``, ``ClientIP(`172.30.100.56/29`)`` (the `api-dawarich` subnet) and `GET` only, on the `internal-api` entrypoint only                                          |
+| Paths          | Exactly `/api/v1/trips` and `/api/v1/trips/{id}` (numeric id)                                                                                                                              |
+| Middlewares    | `chain-internal-api-trek@file` (encoded-characters check, identity-header strip, rate limit and `middlewares-trek-secure-headers`, which sets `X-Forwarded-Proto: https`); no Host rewrite |
+| Authentication | The user's read-only TREK API key on every request                                                                                                                                         |
+
+Behaviour, checked against the Dawarich `1.24.0` source
+(`app/services/trek/client.rb` and `app/services/concerns/url_validatable.rb`):
+
+- **Calls:** the TREK client makes only `GET /api/v1/trips` and
+    `GET /api/v1/trips/{id}`, with `Authorization: Bearer <key>`,
+    `Accept: application/json` and a 10 s timeout.
+- **No redirects:** Dawarich refuses a `3xx` and asks the user to save the
+    final URL. TREK sets `FORCE_HTTPS=true` and answers plain HTTP with a `301`
+    unless `X-Forwarded-Proto` is `https`, so the header middleware is
+    required. TREK does not check `Host`, so there is no Host rewrite.
+- **URL guard:** Dawarich blocks private (RFC 1918) addresses only when it is
+    not self-hosted. The stack sets `SELF_HOSTED: "true"`, so the internal URL
+    is accepted without an extra setting. Cloud-metadata, multicast, reserved,
+    `0.0.0.0/8` and link-local IPv6 addresses stay blocked.
+- **Proxy variables:** `Net::HTTP` honours `HTTP_PROXY`, `HTTPS_PROXY` and
+    `NO_PROXY`. The stack sets none, and a BATS guard keeps it that way. If a
+    proxy is ever added, `trek.internal-api` must be in `NO_PROXY`.
+- **Data read:** from the trip detail, Dawarich reads `days` (date, day
+    number, title, notes), `places` per day and `unplanned_places` (name,
+    address, coordinates, time, end time, duration, category, transport mode,
+    notes), `day_notes` (text, time), `reservations` per day and
+    `unscheduled_reservations`, `accommodations` (name, address, coordinates,
+    start and end dates, check-in and check-out, notes) and `travellers` (name,
+    owner). It does not use the bucket list or stats.
+- **Errors:** a `401` from TREK disables the source in Dawarich and records
+    the error. A `404` on a trip stops that trip.
+- **Schedule:** sync runs on Dawarich's schedule (`Trek::SyncSchedulingJob`)
+    and on **Sync now**.
+
+<!-- dprint-ignore -->
+!!! warning "Do not use the public TREK URL"
+    `trek.${DOMAINNAME}` does not resolve from inside the Dawarich containers.
+    It would only work with a pinned IP or an `extra_hosts` entry, and would
+    then land on TREK's public `https` router, which exposes the whole API with
+    no path or source scoping. `trek.internal-api` does not depend on external
+    DNS: it is Traefik's Docker network alias on `api-dawarich`, resolved by
+    Docker's embedded DNS, and `trek-api-dawarich` admits only Dawarich's two
+    `GET` paths from that network.
+
+#### TREK Import Setup
+
+No secrets, DNS records, or datasets are needed. Traefik and Dawarich reference
+`api-dawarich` as an external network, so it must exist before either
+redeploys. With the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced:
+
+1. Create the network:
+
+    ```sh
+    dccd-app _bootstrap
+    ```
+
+2. Redeploy all apps. This recreates Traefik on `api-dawarich`, applies TREK's
+    `trek-api-dawarich` router labels, and redeploys Dawarich onto the new
+    network:
+
+    ```sh
+    dccd-all
+    ```
+
+3. In TREK (`https://trek.${DOMAINNAME}`), open
+    **Settings → Integrations → API Keys → Create key** in the desktop layout.
+    Name it `Dawarich` and tick exactly these seven scopes: `trips`, `days`,
+    `places`, `notes`, `reservations`, `accommodations`, `travellers`. Leave
+    `bucket-list` and `stats` unticked; the router does not expose those paths.
+    Copy the key; TREK shows it once.
+4. In Dawarich (`https://dawarich.${DOMAINNAME}`), open
+    **Settings → Integrations → TREK**. Set the URL to
+    `http://trek.internal-api:8446`, paste the TREK key, and leave
+    **Skip SSL certificate verification** off (it applies only to `https`
+    URLs; the gateway is plain HTTP on an internal network).
+5. Connect, then choose the trips to import.
+6. Verify:
+    - Traefik metrics count requests for the router in
+        `traefik_router_requests_total{router="trek-api-dawarich@docker"}`,
+        and denied or failed calls appear in Traefik's access log under
+        `trek-api-dawarich@docker`.
+    - Dawarich's TREK card shows a last-synced time and no error.
+
+<!-- dprint-ignore -->
+!!! warning "A narrowed key gives incomplete trips, not an error"
+    Dawarich calls `/api/v1/trips/{id}` without `?include=`. Measured against
+    TREK `5.3.0` for the exporter, a key that lacks a section scope does not
+    fail: TREK returns `200` and leaves that section out (see the
+    [TREK exporter live measurement](trek-export.md#live-measurement-trek-530-synthetic-data)).
+    If places, notes or bookings are missing in Dawarich, recreate the key
+    with all seven scopes.
+
+See [TREK Trip Import Errors](#trek-trip-import-errors) for troubleshooting and
+[Internal API observability](../ARCHITECTURE.md#internal-api-observability).
+
 ## Pocket ID Sign-In
 
 Dawarich 1.24.0 signs users in with native Pocket ID OIDC. The settings live in
@@ -294,7 +408,7 @@ factor at the next sign-in.
     higher-priority mobile and third-party ingestion routers using
     `chain-no-auth@file`, and the internal-only [TREK router](#trek-integration)
 - **Networks**: `dawarich-frontend` and the external, internal
-    `dawarich-backend`
+    `dawarich-backend` and `api-dawarich`
 
 ### Services
 
@@ -319,10 +433,11 @@ The Sidekiq health check uses the image's Ruby interpreter to inspect
 
 ### Networks
 
-| Network             | Members and purpose                                                                                  |
-| ------------------- | ---------------------------------------------------------------------------------------------------- |
-| `dawarich-frontend` | Traefik reaches the web application; the app and worker also use it for outbound requests            |
-| `dawarich-backend`  | External internal network for the app, worker, PostGIS, Redis, DB backup, exporter, and Alloy scrape |
+| Network             | Members and purpose                                                                                                                                                                                         |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dawarich-frontend` | Traefik reaches the web application; the app and worker also use it for outbound requests                                                                                                                   |
+| `dawarich-backend`  | External internal network for the app, worker, PostGIS, Redis, DB backup, exporter, and Alloy scrape                                                                                                        |
+| `api-dawarich`      | External internal network for the app, worker, and Traefik only; reaches TREK only through router `trek-api-dawarich` ([TREK integration (internal API consumer)](#trek-integration-internal-api-consumer)) |
 
 `_bootstrap` creates `dawarich-backend` before Alloy and Dawarich deploy. This
 ordering lets both stacks reference the external network on a fresh deployment
@@ -498,6 +613,10 @@ those backends are healthy.
     `api-trek` subnet, only on the internal `internal-api` entrypoint whose
     `ipAllowList` admits the consumer subnets. Dawarich API-key authentication
     still applies; see [TREK integration](#trek-integration).
+- In the other direction, the app and worker join the internal `api-dawarich`
+    network and reach TREK only through router `trek-api-dawarich` (`GET` on
+    two read-only paths); TREK API-key authentication still applies. See
+    [TREK integration (internal API consumer)](#trek-integration-internal-api-consumer).
 - Forward Auth reduces exposure of the seeded demo administrator but does not
     replace rotating `demo@dawarich.app` / `safepassword` immediately.
 - SOPS encrypts credentials at rest in Git. Decrypted `.env` files and all
@@ -632,6 +751,17 @@ The chain uses the loose rate limit (average 500, burst 300). Under the default
 limit, Dawarich 1.24 JS asset loads returned 429 responses, which can leave
 pages, including the sign-in page, without scripts or styles. If 429 responses
 return, check the Traefik logs for the Dawarich host and the affected paths.
+
+### TREK Trip Import Errors
+
+| Symptom                                | Cause                                                                    | Fix                                                                                                                        |
+| -------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `404` for every call                   | Wrong URL path, or the container is not on `api-dawarich`                | Set the URL to exactly `http://trek.internal-api:8446`; check that `dawarich` and `dawarich-sidekiq` joined `api-dawarich` |
+| "TREK URL was rejected"                | `SELF_HOSTED` is not `true`, so the URL guard blocks the private address | Keep `SELF_HOSTED: "true"` in Compose and redeploy                                                                         |
+| Redirect error (HTTP 301)              | `X-Forwarded-Proto: https` is missing, so TREK's `FORCE_HTTPS` redirects | Check that the router uses `chain-internal-api-trek@file`                                                                  |
+| `401`, or the source shows as disabled | The TREK key was revoked, rotated or mistyped                            | Create a new key with the seven scopes and save it in Dawarich                                                             |
+| `403`                                  | The `trips` scope is missing                                             | Recreate the key with all seven scopes                                                                                     |
+| Places, notes or bookings missing      | The key lacks a section scope; TREK leaves the section out with `200`    | Recreate the key with all seven scopes                                                                                     |
 
 ## Upgrade Notes
 

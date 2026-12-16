@@ -590,9 +590,9 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `api-trek`, `api-trek-export`, `arr-egress`,
+On full deployment, `_bootstrap` still creates `api-dawarich`, `api-trek`, `api-trek-export`, `arr-egress`,
 `arr-stack-backend`, `dawarich-backend`, `iot-backend`, and `openclaw-home-assistant`
-through `arr-egress-init`, which attaches to all seven networks. Its egress validation
+through `arr-egress-init`, which attaches to all eight networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
@@ -697,6 +697,11 @@ The TREK exporter is a second consumer, with TREK as provider: router
 `trek-api-trek-export` and chain `chain-internal-api-trek`. See
 [TREK exporter: network and router](services/trek-export.md#network-and-router).
 
+Dawarich is a third consumer, also with TREK as provider: router
+`trek-api-dawarich` on the same `chain-internal-api-trek` chain, for
+Dawarich's TREK trip import. See
+[Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer).
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
@@ -705,6 +710,9 @@ flowchart LR
     EXP["trek-export"] -->|"api-trek-export"| EP
     EP --> RTR2["trek-api-trek-export: ClientIP, GET, four paths"]
     RTR2 -->|"trek-frontend"| TK["trek: API key"]
+    DWC["dawarich, dawarich-sidekiq"] -->|"api-dawarich"| EP
+    EP --> RTR3["trek-api-dawarich: ClientIP, GET, two paths"]
+    RTR3 -->|"trek-frontend"| TK
 ```
 
 #### Internal API layered controls
@@ -743,7 +751,7 @@ static block base + 6 address, outside the dynamic range.
 | `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek`        | Allocated |
 | `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` |                   | Free      |
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
-| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` |                   | Free      |
+| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich`    | Allocated |
 
 #### Internal API observability
 
@@ -813,10 +821,11 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer      | Provider | Router                 | Allowed                                                                                         | Consumer URL                        | Purpose                    |
-| ------------- | -------- | ---------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
-| TREK          | Dawarich | `dawarich-api-trek`    | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))        | `http://dawarich.internal-api:8446` | Read-only location history |
-| TREK exporter | TREK     | `trek-api-trek-export` | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router)) | `http://trek.internal-api:8446`     | Read-only trip export      |
+| Consumer      | Provider | Router                 | Allowed                                                                                                                                              | Consumer URL                        | Purpose                    |
+| ------------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
+| Dawarich      | TREK     | `trek-api-dawarich`    | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`     | Read-only trip import      |
+| TREK          | Dawarich | `dawarich-api-trek`    | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446` | Read-only location history |
+| TREK exporter | TREK     | `trek-api-trek-export` | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`     | Read-only trip export      |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -1794,6 +1803,9 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 | `services/_bootstrap/compose.yaml`              | `api-trek-export` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml`                 | Traefik `api-trek-export` `ipv4_address` (`172.30.100.54`)       |
 | `services/trek/compose.yaml`                    | `trek-api-trek-export` router `ClientIP` matcher                 |
+| `services/_bootstrap/compose.yaml`              | `api-dawarich` network `ipam.config[0].subnet` and `ip_range`    |
+| `services/traefik/compose.yaml`                 | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`)          |
+| `services/trek/compose.yaml`                    | `trek-api-dawarich` router `ClientIP` matcher                    |
 
 ### Encoded Characters in Request Paths
 

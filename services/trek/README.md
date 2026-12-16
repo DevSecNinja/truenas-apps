@@ -27,11 +27,12 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 - `services/trek/compose.yaml`: init, app, and backup.
 - `services/trek/config/backup.sh`: fail-closed backup verifier.
-- `services/traefik/compose.yaml`: joins the external `trek-frontend` and `api-trek` networks.
+- `services/traefik/compose.yaml`: joins the external `trek-frontend`, `api-trek`, `api-trek-export` and `api-dawarich` networks.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `trek.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
 - `services/_bootstrap/compose.yaml`: owns the internal `api-trek` network ([Dawarich integration](#dawarich-integration)).
 - `services/trek-export/compose.yaml`: TREK exporter, consumer of router `trek-api-trek-export` ([TREK exporter](#trek-exporter-internal-api-provider)).
 - `services/dawarich/compose.yaml`: `dawarich-api-trek` router labels for the TREK integration.
+- `services/dawarich/compose.yaml`: Dawarich (`dawarich` and `dawarich-sidekiq`), consumer of router `trek-api-dawarich` ([Dawarich trip import](#dawarich-trip-import-internal-api-provider)).
 
 ## Access
 
@@ -245,6 +246,20 @@ headers, adds rate limiting and `X-Forwarded-Proto: https`, which `FORCE_HTTPS=t
 check `Host`, so no Host rewrite is needed. Every request still needs the
 user's read-only TREK API key. See
 [TREK exporter: network and router](trek-export.md#network-and-router).
+
+### Dawarich Trip Import (Internal API Provider)
+
+This is the reverse direction of the [Dawarich integration](#dawarich-integration)
+above: Dawarich calls TREK to import trips. `dawarich` (web, connection check
+and trip selection) and `dawarich-sidekiq` (sync jobs) call
+`http://trek.internal-api:8446` from their own `api-dawarich` network; TREK
+joins no new network. Router `trek-api-dawarich` on this service matches
+``Host(`trek.internal-api`)``, ``ClientIP(`172.30.100.56/29`)`` and `GET` only
+on `/api/v1/trips` and `/api/v1/trips/{id}` (numeric id), on the `internal-api`
+entrypoint only, with the same `chain-internal-api-trek@file` as the exporter.
+Access logs and metrics are on. Every request still needs the user's read-only
+TREK API key. Owner steps, key scopes and troubleshooting are in
+[Dawarich: TREK integration (internal API consumer)](dawarich.md#trek-integration-internal-api-consumer).
 
 ### State
 

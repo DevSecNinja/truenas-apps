@@ -1177,6 +1177,25 @@ so the network exists before Traefik redeploys; a full `dccd.sh` run processes
 [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
 [TREK exporter guide](services/trek-export.md#network-and-router).
 
+### Internal API Gateway Consumer Network (api-dawarich)
+
+The internal `api-dawarich` network is Dawarich's consumer network for the
+Internal API gateway, used by Dawarich's TREK trip import. It is owned by
+`_bootstrap` (attached to `arr-egress-init` so Docker creates it) and
+referenced as external by `dawarich`, `dawarich-sidekiq` and `traefik` only;
+TREK and the other Dawarich containers do not join it. It has the fixed subnet
+`172.30.100.56/29` (dynamic range `172.30.100.56/30`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist`.
+Traefik takes the static address `172.30.100.62` with alias
+`trek.internal-api`, and `arr-egress-init` takes the static address
+`172.30.100.61`: the two Dawarich containers fill the `/30` dynamic range, so
+the bootstrap endpoint must sit outside it. On rollout, run `dccd-app _bootstrap` before `dccd-all`
+so the network exists before Traefik or Dawarich redeploys; a full `dccd.sh`
+run processes `_bootstrap` first on a fresh host. No dataset, UID, GID, secret,
+or DNS changes are involved. See
+[Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[Dawarich guide](services/dawarich.md#trek-integration-internal-api-consumer).
+
 ### Karakeep Dataset
 
 `vm-pool/apps/services/karakeep` is the child dataset containing the

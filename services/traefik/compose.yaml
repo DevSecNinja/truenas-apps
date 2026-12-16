@@ -95,6 +95,11 @@ services:
         ipv4_address: 172.30.100.54
         aliases:
           - trek.internal-api
+      # Internal API gateway for Dawarich's TREK integration (read-only TREK Public API).
+      api-dawarich:
+        ipv4_address: 172.30.100.62
+        aliases:
+          - trek.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -279,6 +284,9 @@ networks:
     external: true
   api-trek-export:
     name: api-trek-export
+    external: true
+  api-dawarich:
+    name: api-dawarich
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to
