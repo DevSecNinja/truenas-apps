@@ -54,11 +54,11 @@ setup() {
     done
 }
 
-@test "monitoring and metrics entrypoints reject every encoded character" {
+@test "monitoring, metrics and internal-api entrypoints reject every encoded character" {
     local ep
-    for ep in monitoring metrics; do
+    for ep in monitoring metrics internal-api; do
         # Omitted keys default to allowed, so all seven must be present.
-        run yq -r ".entryPoints.${ep}.http.encodedCharacters | to_entries | map(select(.value == false)) | length" "${TRAEFIK_YML}"
+        run yq -r ".entryPoints.\"${ep}\".http.encodedCharacters | to_entries | map(select(.value == false)) | length" "${TRAEFIK_YML}"
         assert_output "7"
     done
 }

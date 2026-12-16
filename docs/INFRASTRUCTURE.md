@@ -1146,6 +1146,21 @@ prerequisite. No dataset, UID, or GID changes are involved. See
 [Architecture](ARCHITECTURE.md#exception-openclaw-home-assistant) and the
 [OpenClaw guide](services/openclaw.md#home-assistant-access-read-only).
 
+### Internal API Gateway Consumer Network (api-trek)
+
+The internal `api-trek` network is TREK's consumer network for the
+Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by `trek`
+and `traefik` only; providers such as Dawarich do not join it. It has the fixed
+subnet `172.30.100.32/29` (dynamic range `172.30.100.32/30`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist` on
+Traefik's unpublished `:8446` entrypoint.
+On rollout, run `dccd-app _bootstrap` before `dccd-all` so the network exists
+before Traefik or TREK redeploys; a full `dccd.sh` run processes `_bootstrap`
+first on a fresh host. No dataset, UID, GID, secret, or DNS changes are
+involved. See [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[TREK guide](services/trek.md#dawarich-integration-setup).
+
 ### Karakeep Dataset
 
 `vm-pool/apps/services/karakeep` is the child dataset containing the

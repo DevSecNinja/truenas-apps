@@ -104,6 +104,20 @@ http:
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
           - "middlewares-forward-auth"
+    # Internal API gateway chain for Dawarich as a provider (internal-api
+    # entrypoint only; one chain-internal-api-<provider> per provider).
+    # Identity headers are stripped like in every shared chain. Dawarich
+    # authenticates every request with the user's API key; the
+    # Dawarich headers middleware supplies X-Forwarded-Proto: https so Rails'
+    # force_ssl does not redirect. Each router adds the provider's Host
+    # rewrite (<provider>-internal-api-host).
+    chain-internal-api-dawarich:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-dawarich-secure-headers"
     chain-auth:
       chain:
         middlewares:

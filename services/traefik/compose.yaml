@@ -82,6 +82,14 @@ services:
       metube-frontend:
       memos-frontend:
       trek-frontend:
+      # Internal API gateway (internal-api entrypoint, :8446) for TREK.
+      # Consumers address providers as http://<provider>.internal-api:8446;
+      # add one alias per provider this consumer may reach. The static
+      # address keeps Traefik outside the subnet's dynamic range.
+      api-trek:
+        ipv4_address: 172.30.100.38
+        aliases:
+          - dawarich.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -259,6 +267,10 @@ networks:
     external: true
   trek-frontend:
     name: trek-frontend
+    external: true
+  # Created by _bootstrap, which deploys before Traefik.
+  api-trek:
+    name: api-trek
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to

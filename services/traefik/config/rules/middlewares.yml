@@ -17,6 +17,16 @@ http:
       ipAllowList:
         sourceRange:
           - "172.30.100.8/29"
+    # Restricts the internal-api entrypoint (:8446) to the union of the
+    # Internal API gateway consumer subnets (api-<consumer> networks in
+    # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27).
+    # Applied at the entrypoint level in traefik.yml. This is the single
+    # list of consumers; each router still pins its own consumer with
+    # ClientIP. Add a consumer's /29 here when adding its network.
+    internal-api-ipallowlist:
+      ipAllowList:
+        sourceRange:
+          - "172.30.100.32/29" # api-trek
     # Encoded characters in the request path (Traefik checks the escaped path
     # only, never the query string). The https and http entrypoints reject
     # %00 and %5C for every router; traefik.yml documents why the other five
