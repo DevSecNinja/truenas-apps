@@ -8,6 +8,32 @@ Check all compose stack health at once:
 sudo docker ps --format "table {{.Names}}\t{{.Status}}"
 ```
 
+To list only containers that need attention, run the `dps-bad` helper from
+`scripts/aliases.sh`:
+
+```sh
+dps-bad
+```
+
+To also print the last log lines of each listed container, add `-l` with an
+optional line count (default 20):
+
+```sh
+dps-bad -l 50
+```
+
+It reports containers that are `unhealthy`, `restarting`, `dead`, exited with a
+non-zero code (including 137/143 from a manual `docker stop`), or still
+`starting` after 5 minutes or more. One-shot init containers that exited 0
+(such as `*-init` and `content-init`) are skipped. Output columns are NAME,
+PROBLEM, EXIT (exit code or `-`), and STATUS, sorted by name.
+
+When nothing matches, it prints `All containers healthy.` and returns 0. It
+returns 1 when anything is listed, so scripts can test it, and 2 on a
+usage error or when `docker ps` fails. A shell that loaded the older alias keeps
+it until you re-source the helper, as described in
+[Deploying Multiple Apps](#deploying-multiple-apps).
+
 ## Deploying Multiple Apps
 
 `dccd-app dozzle drawio` force-deploys only those apps, in argument order.
