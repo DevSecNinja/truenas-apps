@@ -100,6 +100,12 @@ services:
       OIDC_ONLY: "true"
       OIDC_SCOPE: openid email profile
       OIDC_USERNAME_CLAIM: preferred_username
+      # Global switch: lets the strict outbound guard reach private addresses
+      # for every user integration (Dawarich, Immich, AirTrail, webhooks...).
+      # Needed for http://dawarich.internal-api:8446. TREK has no per-host allowlist;
+      # acceptable while the only TREK user is the admin. Loopback and
+      # link-local/metadata addresses stay blocked.
+      ALLOW_INTERNAL_NETWORK: "true"
       LOG_LEVEL: info
     # TREK logs request paths verbatim, including live invite tokens (reviewed
     # in 5.1.4; no 5.2/5.3 fix noted), and Alloy exports container logs
@@ -109,6 +115,7 @@ services:
     restart: on-failure:3
     networks:
       - trek-frontend
+      - api-trek # Internal; reaches only Traefik's internal-api entrypoint (Internal API gateway)
     mem_limit: ${MEM_LIMIT:-1024m}
     pids_limit: 100
     security_opt:
@@ -135,6 +142,8 @@ services:
       retries: 5
       start_period: 60s
     labels:
+      # logging.driver none has no log reader; Alloy skips the tail (config.alloy).
+      - alloy.logs=false
       - homepage.group=Productivity
       - homepage.name=TREK
       - homepage.icon=sh-trek-light
@@ -166,6 +175,23 @@ services:
       - "traefik.http.routers.trek-monitor.entrypoints=monitoring"
       - "traefik.http.routers.trek-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.trek-monitor.service=trek"
+      # Internal API gateway: TREK exporter -> TREK (docs/ARCHITECTURE.md,
+      # Internal API gateway). The exporter calls http://trek.internal-api:8446
+      # over its api-trek-export network. GET only, on exactly the read-only
+      # Public API v1 paths it uses; TREK still requires the read-only API key.
+      - >-
+        traefik.http.routers.trek-api-trek-export.rule=Host(`trek.internal-api`) &&
+        ClientIP(`172.30.100.48/29`) &&
+        Method(`GET`) &&
+        (Path(`/api/v1/trips`) ||
+        PathRegexp(`^/api/v1/trips/[0-9]+$`) ||
+        Path(`/api/v1/bucket-list`) ||
+        Path(`/api/v1/stats`))
+      - "traefik.http.routers.trek-api-trek-export.entrypoints=internal-api"
+      - "traefik.http.routers.trek-api-trek-export.middlewares=chain-internal-api-trek@file"
+      - "traefik.http.routers.trek-api-trek-export.service=trek"
+      - "traefik.http.routers.trek-api-trek-export.observability.accesslogs=true"
+      - "traefik.http.routers.trek-api-trek-export.observability.metrics=true"
       - "gatus.url=http://172.30.100.6:8444/api/health/ready"
       - "gatus.headers.Host=trek.${DOMAINNAME}"
       - 'gatus.client={"ignore-redirect": true}'
@@ -259,3 +285,7 @@ networks:
   trek-frontend:
     name: trek-frontend
     driver: bridge
+  # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist).
+  api-trek:
+    name: api-trek
+    external: true

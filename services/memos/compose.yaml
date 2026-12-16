@@ -76,7 +76,7 @@ services:
       # Homepage
       - homepage.group=Productivity
       - homepage.name=Memos
-      - homepage.icon=memos.svg
+      - homepage.icon=sh-memos
       - homepage.href=https://memos.${DOMAINNAME}
       - homepage.description=Private Notes and Knowledge
       # Traefik

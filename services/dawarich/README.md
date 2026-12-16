@@ -17,26 +17,46 @@ so each component can be isolated and operated independently.
 
 ## Access
 
-| Route                                                       | Authentication                                | Description                                    |
-| ----------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------- |
-| `https://dawarich.${DOMAINNAME}` and all unspecified routes | Traefik Forward Auth, then Dawarich account   | Web UI and default route                       |
-| `/api/v1/health`                                            | `X-Dawarich-Proxy-Token`                      | iOS discovery; returns no user data            |
-| Other allowlisted official mobile API routes                | `X-Dawarich-Proxy-Token` and Dawarich API key | Official iOS mobile data                       |
-| `POST /api/v1/overland/batches`                             | Dawarich API key                              | Overland ingestion                             |
-| `POST /api/v1/owntracks/points`                             | Dawarich API key                              | OwnTracks, GPSLogger, and PhoneTrack ingestion |
-| `POST /api/v1/traccar/points`                               | Dawarich API key                              | Traccar ingestion                              |
+| Route                                                                | Authentication                                             | Description                                                      |
+| -------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
+| `https://dawarich.${DOMAINNAME}` and all unspecified routes          | Traefik Forward Auth, then Pocket ID or Dawarich password  | Web UI and default route                                         |
+| `/users/auth/openid_connect/callback` and `/auth/account_link`       | Traefik Forward Auth, then Pocket ID or account-link token | Pocket ID callback and emailed account-link URL; access logs off |
+| `/api/v1/health`                                                     | `X-Dawarich-Proxy-Token`                                   | iOS discovery; returns no user data                              |
+| Other allowlisted official mobile API routes                         | `X-Dawarich-Proxy-Token` and Dawarich API key              | Official iOS mobile data                                         |
+| `POST /api/v1/overland/batches`                                      | Dawarich API key                                           | Overland ingestion                                               |
+| `POST /api/v1/owntracks/points`                                      | Dawarich API key                                           | OwnTracks, GPSLogger, and PhoneTrack ingestion                   |
+| `POST /api/v1/traccar/points`                                        | Dawarich API key                                           | Traccar ingestion                                                |
+| `GET` on six read-only paths via `http://dawarich.internal-api:8446` | Dawarich API key                                           | TREK integration; internal entrypoint only                       |
 
 The main router uses `chain-auth-dawarich@file` as defense in depth because
-upstream seeds a demo administrator. The chain combines rate limiting, Forward
-Auth, and `middlewares-dawarich-secure-headers`. Its restrictive CSP permits
-`connect-src 'self' https: wss:`. HTTPS permits upstream's user-configurable
-vector, raster, and style basemap URLs; custom basemap endpoints must use HTTPS,
-and HTTP custom origins remain intentionally blocked. Explicit `wss:` permits
-ActionCable updates for the live map, family locations, tracks, and
-notifications because browsers do not consistently treat `'self'` as
-authorizing WSS. `worker-src` remains limited to `'self' blob:` for MapLibre.
+upstream seeds a demo administrator. The chain combines the loose rate limit,
+Forward Auth, and `middlewares-dawarich-secure-headers`. The secure headers set
+a restrictive CSP that permits `connect-src 'self' https: wss:`. HTTPS permits
+upstream's user-configurable vector, raster, and style basemap URLs; custom
+basemap endpoints must use HTTPS, and HTTP custom origins remain intentionally
+blocked. Explicit `wss:` permits ActionCable updates for the live map, family
+locations, tracks, and notifications because browsers do not consistently treat
+`'self'` as authorizing WSS. `worker-src` remains limited to `'self' blob:` for
+MapLibre.
 
-With `SELF_HOSTED=true` on Dawarich 1.14.2, `/sidekiq` requires a signed-in
+The chain uses `middlewares-rate-limit-loose` (average 500, burst 300), the
+same limit as Immich and Home Assistant, instead of the default
+`middlewares-rate-limit` (average 100, burst 50). The 1.24 upgrade increased
+the number of JS chunks per page. On 2026-12-16, Dawarich accounted for 1,116 of the 1,162
+Traefik 429 responses in the previous 24 hours, all on JS assets. Failing
+asset loads may also have broken the sign-in page. The mobile and ingestion
+routers keep the default limit through `chain-no-auth@file`.
+
+The `dawarich-auth-rtr` router (priority 90) matches exactly
+`/users/auth/openid_connect/callback` and `/auth/account_link`. It uses the
+same `chain-auth-dawarich@file` and sets `observability.accesslogs=false`. The
+Pocket ID callback carries `code` and `state` in the query string, and the
+emailed account-link URL carries `token`, a one-time credential that signs the
+clicker in. Traefik logs 4xx and 5xx requests with their query string, which
+would record these credentials. No sign-in route is opened without Forward
+Auth. See [Pocket ID Sign-In](#pocket-id-sign-in).
+
+With `SELF_HOSTED=true` on Dawarich 1.24.0, `/sidekiq` requires a signed-in
 Dawarich administrator account. No separate Sidekiq dashboard credentials are
 configured.
 
@@ -91,15 +111,188 @@ API-key authentication.
     logs. Restrict access to those logs, avoid sharing raw request URLs, and
     rotate an API key if it may have been exposed.
 
+### TREK Integration
+
+[TREK](trek.md)'s read-only Dawarich add-on uses a separate router,
+`dawarich-api-trek`, attached only to Traefik's `internal-api` entrypoint
+(`:8446`, not published) of the
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway). It does not
+change the public routers above.
+
+| Setting     | Value                                                                                                                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TREK URL    | `http://dawarich.internal-api:8446` (TREK appends `/api/v1`)                                                                                                                             |
+| Match       | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)`` (the `api-trek` subnet) and `GET` only                                                                               |
+| Paths       | Exactly `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`, `/api/v1/points`, `/api/v1/countries/visited_cities`, `/api/v1/locations`                                                |
+| Middlewares | `chain-internal-api-dawarich@file` (identity-header strip, rate limit and `middlewares-dawarich-secure-headers`, which sets `X-Forwarded-Proto: https`) and `dawarich-internal-api-host` |
+| Source      | Entrypoint-level `internal-api-ipallowlist@file`; only `trek` and `traefik` join the `api-trek` network                                                                                  |
+
+`dawarich-internal-api-host` rewrites `Host` and `X-Forwarded-Host` to
+`dawarich.${DOMAINNAME}`, so Rails host authorization accepts the request and
+`APPLICATION_HOSTS` stays unchanged. The header middleware supplies
+`X-Forwarded-Proto: https`, which `force_ssl` requires. The router skips
+Forward Auth, but Dawarich still requires each user's API key. Dawarich itself
+does not join `api-trek`.
+
+The router has access logs and metrics enabled. Failed calls it handles (for
+example `401` for a wrong key) appear in Traefik's logs under
+`dawarich-api-trek`, and off-list requests appear as `404` from the `api-trek`
+source address. Successful calls are counted in Traefik's Prometheus router
+metrics in Grafana Cloud. See
+[Internal API observability](../ARCHITECTURE.md#internal-api-observability) and
+[TREK: Dawarich integration](trek.md#dawarich-integration).
+
+## Pocket ID Sign-In
+
+Dawarich 1.24.0 signs users in with native Pocket ID OIDC. The settings live in
+the shared environment anchor, so the web application and Sidekiq use the same
+values.
+
+| Setting               | Value                                                                                     |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| Issuer                | `https://id.${DOMAINNAME}` (`OIDC_ISSUER`, used for discovery)                            |
+| Callback URL          | `https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback` (`OIDC_REDIRECT_URI`) |
+| Launch URL            | `https://dawarich.${DOMAINNAME}`                                                          |
+| Provider name         | `Pocket ID` (`OIDC_PROVIDER_NAME`, the sign-in button label)                              |
+| PKCE                  | On (`OIDC_PKCE_ENABLED=true`, S256)                                                       |
+| Auto-register         | Off (`OIDC_AUTO_REGISTER=false`)                                                          |
+| Password login        | On as break-glass (`ALLOW_EMAIL_PASSWORD_LOGIN=true`)                                     |
+| Password registration | Off (`ALLOW_EMAIL_PASSWORD_REGISTRATION=false`)                                           |
+
+Dawarich strips a pasted `/.well-known/openid-configuration` suffix from the
+issuer. Password login stays on while OIDC is new. A follow-up sets
+`ALLOW_EMAIL_PASSWORD_LOGIN` to `false` once Pocket ID sign-in is proven.
+
+### Authentication Tiers
+
+1. Traefik Forward Auth (`chain-auth-dawarich@file`) gates every browser route,
+    including the Pocket ID callback and the account-link URL.
+2. Dawarich then signs the user in with Pocket ID OIDC, or with email and
+    password while the break-glass stays on.
+
+The OIDC flow works through Forward Auth because the browser returns from
+Pocket ID in the same session and already holds the Forward Auth session cookie
+for `dawarich.${DOMAINNAME}`. If the Forward Auth session expired during the
+flow, reload Dawarich and start again.
+
+Discovery runs at sign-in, not at boot. A wrong issuer does not stop Dawarich
+from starting, but the sign-in shows "provider unavailable". The `dawarich`
+container reaches `https://id.${DOMAINNAME}` over `dawarich-frontend`, in the
+same way TREK reaches Pocket ID.
+
+### Account Linking
+
+Dawarich 1.24.0 resolves a Pocket ID sign-in in this order:
+
+1. An existing link for the Pocket ID identity (provider and subject) signs the
+    user in.
+2. Otherwise, an existing Dawarich user with the same email starts the link
+    flow.
+3. Otherwise, `OIDC_AUTO_REGISTER` applies. With `false`, Dawarich reports that
+    the account requires an administrator and creates no account.
+
+Auto-register off still links the owner's existing account, which makes it the
+safest setting.
+
+The link flow requires the OIDC `email_verified` claim to be true. Pocket ID v2
+sends this claim per user. If the user's Pocket ID email is not verified,
+Dawarich rejects the sign-in; see
+[Email Not Verified](#openid-connect-email-not-verified).
+
+On the first Pocket ID sign-in, Dawarich redirects to the link challenge page
+(`/auth/account_link/challenge`, valid for 15 minutes). Choose one option:
+
+- Enter the current Dawarich password (5 attempts).
+- Request the link email (one per hour per user). The link
+    (`/auth/account_link?token=...`) is single use. Clicking it links the Pocket
+    ID identity and signs in. Use this option when the password is unknown.
+    SMTP is already configured.
+
+If the Dawarich account has 2FA enabled, linking still requires the second
+factor at the next sign-in.
+
+### Owner Setup
+
+1. In Pocket ID (`https://id.${DOMAINNAME}`), open **Administration → Clients →
+    Add client** and set:
+
+    - Name: `Dawarich`
+    - **Callback URLs**:
+        `https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback`
+    - **PKCE**: on
+    - **Public Client**: off
+    - **Logout Callback URLs**: leave empty. Dawarich 1.24.0 has no RP-initiated
+        logout, so signing out of Dawarich ends only the Dawarich session;
+        Pocket ID and Forward Auth stay signed in.
+    - **Logo**, **Light** slot (shown on the light theme): paste
+        `https://cdn.jsdelivr.net/gh/selfhst/icons/svg/dawarich.svg` (colour)
+        into **Search icons or paste an image URL** and choose **Use as light
+        logo**.
+    - **Logo**, **Dark** slot (shown on the dark theme): paste
+        `https://cdn.jsdelivr.net/gh/selfhst/icons/svg/dawarich-light.svg`
+        (white) and choose **Use as dark logo**.
+
+    Pocket ID accepts SVG logos. If a URL is rejected, use the PNG versions
+    under `/png/` instead:
+    `https://cdn.jsdelivr.net/gh/selfhst/icons/png/dawarich.png` and
+    `https://cdn.jsdelivr.net/gh/selfhst/icons/png/dawarich-light.png`.
+
+    Create the client and copy the Client ID and Client secret. Pocket ID shows
+    the secret only once. Set **Client Launch URL** to
+    `https://dawarich.${DOMAINNAME}` and save. On the **Access** tab, under
+    **Allowed User Groups**, tick only the group that may use Dawarich (the owner's
+    own group, not **All users**) and save.
+
+    Then, for every Pocket ID user who will sign in to Dawarich, mark the email
+    address as verified **before their first sign-in**. Dawarich only links an
+    existing account when the `email_verified` claim is true, and Pocket ID
+    sends `false` until the address is verified. Open **Administration →
+    Users**, select the user, click **Mark as verified** (newer Pocket ID
+    releases show an **Email address is verified** checkbox instead), and click
+    **Save**. With
+    Pocket ID emails turned on, the user can verify through the emailed link
+    instead; see
+    [Email verification](https://pocket-id.org/docs/setup/user-management#email-verification).
+    Also confirm that the Pocket ID email matches the Dawarich account email.
+
+    Do not turn on Pocket ID's **Emails verified by default** to skip this. It
+    would assert email ownership that nobody checked, for Dawarich and every
+    other Pocket ID client. Dawarich keys accounts on email, but 1.24.0 still
+    asks for the existing account's password or emailed link before linking,
+    so the override would not hand over an account on its own. It would only
+    remove the ownership check that this step exists for. Verify each user on
+    purpose instead.
+2. Before merging, from the repository root on the workstation, run
+    `mise install`, then store both values:
+
+    ```powershell
+    Invoke-SopsOp -File services/dawarich/secret.sops.env -Variable OIDC_CLIENT_ID,OIDC_CLIENT_SECRET
+    ```
+
+    The command prompts for each value and writes it SOPS-encrypted to
+    `secret.sops.env`. Commit the re-encrypted file to the PR branch.
+3. After merging, deploy on svlnas:
+
+    ```sh
+    dccd-app dawarich
+    ```
+
+4. Open `https://dawarich.${DOMAINNAME}`, pass Forward Auth, and click
+    **Pocket ID** on the sign-in page. Complete Pocket ID, then on the link page
+    either enter the Dawarich password or request the link email and click the
+    link within its validity. Confirm that you land signed in and that the next
+    Pocket ID sign-in skips the link step.
+
 ## Architecture
 
-- **Images**: Dawarich `1.14.2`, PostGIS `17-3.5-alpine`, Redis
-    `7.4-alpine`, nfrastack/db-backup `4.9.2`, and postgres_exporter `v0.20.1`;
+- **Images**: Dawarich `1.24.0`, PostGIS `17-3.5-alpine`, Redis
+    `8.10-alpine`, nfrastack/db-backup `4.9.2`, and postgres_exporter `v0.21.1`;
     Compose pins each image by digest
 - **Application user/group**: `3128:3128` (`svc-app-dawarich`)
-- **Reverse proxy**: Traefik with `chain-auth-dawarich@file` by default, plus
-    separate higher-priority mobile and third-party ingestion routers using
-    `chain-no-auth@file`
+- **Reverse proxy**: Traefik with `chain-auth-dawarich@file` on the default
+    router and the `dawarich-auth-rtr` sign-in router, plus separate
+    higher-priority mobile and third-party ingestion routers using
+    `chain-no-auth@file`, and the internal-only [TREK router](#trek-integration)
 - **Networks**: `dawarich-frontend` and the external, internal
     `dawarich-backend`
 
@@ -162,32 +355,42 @@ All persistent paths remain inside the
 Secrets are managed in `secret.sops.env`, committed SOPS-encrypted, and
 decrypted to `.env` during deployment.
 
-| Variable                           | Purpose                                          |
-| ---------------------------------- | ------------------------------------------------ |
-| `DOMAINNAME`                       | Base domain for Traefik routing                  |
-| `DAWARICH_SECRET_KEY_BASE`         | Rails secret key base                            |
-| `DAWARICH_DB_PASSWORD`             | PostGIS password for the Dawarich database user  |
-| `DAWARICH_REDIS_PASSWORD`          | Redis authentication password                    |
-| `DAWARICH_OTP_PRIMARY_KEY`         | Primary key for encrypted OTP attributes         |
-| `DAWARICH_OTP_DETERMINISTIC_KEY`   | Deterministic key for encrypted OTP attributes   |
-| `DAWARICH_OTP_KEY_DERIVATION_SALT` | Key-derivation salt for encrypted OTP attributes |
-| `DAWARICH_ARCHIVE_ENCRYPTION_KEY`  | Dawarich archive encryption key                  |
-| `DAWARICH_MOBILE_PROXY_TOKEN`      | Official mobile router header secret             |
-| `NOTIFICATIONS_EMAIL_FROM`         | Sender address for Dawarich application email    |
-| `NOTIFICATIONS_EMAIL_HOST`         | SMTP server for Dawarich application email       |
-| `NOTIFICATIONS_EMAIL_DOMAIN`       | SMTP HELO domain for Dawarich application email  |
-| `NOTIFICATIONS_EMAIL_USERNAME`     | SMTP username for Dawarich application email     |
-| `NOTIFICATIONS_EMAIL_PASSWORD`     | SMTP password for Dawarich application email     |
-| `NOTIFICATIONS_EMAIL_PORT`         | SMTP port for Dawarich application email         |
-| `DB_ENC_PASSPHRASE`                | GPG passphrase for database backup files         |
+| Variable                           | Purpose                                                                                                             |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `DOMAINNAME`                       | Base domain for Traefik routing                                                                                     |
+| `DAWARICH_SECRET_KEY_BASE`         | Rails secret key base                                                                                               |
+| `DAWARICH_DB_PASSWORD`             | PostGIS password for the Dawarich database user                                                                     |
+| `DAWARICH_REDIS_PASSWORD`          | Redis authentication password                                                                                       |
+| `DAWARICH_OTP_PRIMARY_KEY`         | Primary key for encrypted OTP attributes                                                                            |
+| `DAWARICH_OTP_DETERMINISTIC_KEY`   | Deterministic key for encrypted OTP attributes                                                                      |
+| `DAWARICH_OTP_KEY_DERIVATION_SALT` | Key-derivation salt for encrypted OTP attributes                                                                    |
+| `DAWARICH_ARCHIVE_ENCRYPTION_KEY`  | Dawarich archive encryption key                                                                                     |
+| `DAWARICH_MOBILE_PROXY_TOKEN`      | Official mobile router header secret                                                                                |
+| `OIDC_CLIENT_ID`                   | Client ID of the dedicated confidential Pocket ID client **Dawarich**; do not reuse the Forward Auth or TREK client |
+| `OIDC_CLIENT_SECRET`               | Client secret of the same Pocket ID client **Dawarich**                                                             |
+| `NOTIFICATIONS_EMAIL_FROM`         | Sender address for Dawarich application email                                                                       |
+| `NOTIFICATIONS_EMAIL_HOST`         | SMTP server for Dawarich application email                                                                          |
+| `NOTIFICATIONS_EMAIL_DOMAIN`       | SMTP HELO domain for Dawarich application email                                                                     |
+| `NOTIFICATIONS_EMAIL_USERNAME`     | SMTP username for Dawarich application email                                                                        |
+| `NOTIFICATIONS_EMAIL_PASSWORD`     | SMTP password for Dawarich application email                                                                        |
+| `NOTIFICATIONS_EMAIL_PORT`         | SMTP port for Dawarich application email                                                                            |
+| `DB_ENC_PASSPHRASE`                | GPG passphrase for database backup files                                                                            |
 
 `dawarich-init` checks every required decrypted value before changing runtime
 permissions. It exits unsuccessfully if any value is empty or equals
 `CHANGE_ME`, which blocks deployment with placeholder domain, SMTP, database,
-Redis, mobile proxy, application, or backup settings. PostGIS and Redis require
-successful init completion before startup, so a placeholder database password
-cannot initialize PostGIS; the application and worker start only after those
-backends are healthy.
+Redis, mobile proxy, OIDC, application, or backup settings. PostGIS and Redis
+require successful init completion before startup, so a placeholder database
+password cannot initialize PostGIS; the application and worker start only after
+those backends are healthy.
+
+<!-- dprint-ignore -->
+!!! warning "Store the OIDC secrets before merging"
+    `dawarich-init` rejects an empty or `CHANGE_ME` `OIDC_CLIENT_ID` or
+    `OIDC_CLIENT_SECRET`. If either value is missing when the change deploys,
+    init fails and the whole stack stays down: web UI, Sidekiq, PostGIS, Redis,
+    and mobile and third-party ingestion. Complete steps 1 and 2 of
+    [Owner Setup](#owner-setup) before merging.
 
 <!-- dprint-ignore -->
 !!! danger "Encryption keys are data dependencies"
@@ -215,20 +418,25 @@ backends are healthy.
 2. Manually add a unique, high-entropy `DAWARICH_MOBILE_PROXY_TOKEN`, replace
     every shared `CHANGE_ME` value in `secret.sops.env`, then re-encrypt the file
     with SOPS. Do not reuse a Dawarich API key as the proxy token.
-3. Run a full `dccd.sh` deployment so `_bootstrap` creates
+3. Create the Pocket ID client and store `OIDC_CLIENT_ID` and
+    `OIDC_CLIENT_SECRET` as described in steps 1 and 2 of
+    [Owner Setup](#owner-setup). `dawarich-init` fails without them.
+4. Run a full `dccd.sh` deployment so `_bootstrap` creates
     `dawarich-backend` before Alloy and Dawarich.
-4. Confirm `dawarich-init` validates the decrypted values and completes before
+5. Confirm `dawarich-init` validates the decrypted values and completes before
     PostGIS or Redis starts; the application and worker then wait for the
     backends to become healthy.
-5. Open `https://dawarich.${DOMAINNAME}` through Traefik Forward Auth and sign
+6. Open `https://dawarich.${DOMAINNAME}` through Traefik Forward Auth and sign
     in with the upstream seeded
     account.
-6. **Immediately change the seeded `demo@dawarich.app` / `safepassword`
+7. **Immediately change the seeded `demo@dawarich.app` / `safepassword`
     credentials before importing data or configuring a GPS client.**
-7. Create a separate Dawarich API key for each GPS client.
-8. For the official iOS app 2.5 or later, configure the server URL, API key,
+8. Link the account to Pocket ID with step 4 of [Owner Setup](#owner-setup).
+    The Dawarich account email must match the verified Pocket ID email.
+9. Create a separate Dawarich API key for each GPS client.
+10. For the official iOS app 2.5 or later, configure the server URL, API key,
     and custom proxy header described under [Official iOS App](#official-ios-app).
-9. Configure third-party clients to use only the applicable exact ingestion
+11. Configure third-party clients to use only the applicable exact ingestion
     endpoint. GPSLogger and PhoneTrack use `/api/v1/owntracks/points`. These
     endpoints bypass Forward Auth only for `POST` and still require Dawarich
     API-key authentication.
@@ -253,7 +461,7 @@ backends are healthy.
     join the frontend network. Only the web application is routed through
     Traefik.
 - The web UI and unspecified routes use `chain-auth-dawarich@file`, combining
-    rate limiting, Forward Auth, and Dawarich-specific secure headers. Its CSP
+    the loose rate limit, Forward Auth, and Dawarich-specific secure headers. Its CSP
     permits `connect-src 'self' https: wss:`. HTTPS supports upstream's
     user-configurable vector, raster, and style basemap URLs; custom endpoints
     must use HTTPS because HTTP custom origins remain blocked. Explicit `wss:`
@@ -261,7 +469,20 @@ backends are healthy.
     notifications because browsers do not consistently treat `'self'` as
     authorizing WSS. `worker-src 'self' blob:` stays unchanged, and the other
     directives remain restrictive.
-- With `SELF_HOSTED=true` on Dawarich 1.14.2, `/sidekiq` requires a signed-in
+- The chain uses `middlewares-rate-limit-loose` because Dawarich 1.24 page
+    loads tripped the default limit with 429 responses on JS assets. The
+    encoded-characters check, Forward Auth, and secure headers are unchanged.
+- Inside Forward Auth, Dawarich signs users in with Pocket ID OIDC using PKCE
+    (S256). `OIDC_AUTO_REGISTER=false` lets a Pocket ID sign-in link an
+    existing Dawarich account with the same verified email but never create
+    one. The Pocket ID client allows only the owner's group.
+- `ALLOW_EMAIL_PASSWORD_LOGIN=true` keeps password sign-in as break-glass while
+    OIDC is new. A follow-up sets it to `false` once Pocket ID sign-in is
+    proven. Password registration stays off.
+- `dawarich-auth-rtr` serves the Pocket ID callback and the account-link URL
+    through the same `chain-auth-dawarich@file`, with access logs off because
+    their query strings carry one-time credentials.
+- With `SELF_HOSTED=true` on Dawarich 1.24.0, `/sidekiq` requires a signed-in
     Dawarich administrator account rather than separate dashboard credentials.
 - The official mobile router uses `chain-no-auth@file` only when the request
     has the configured `X-Dawarich-Proxy-Token` and targets an allowlisted mobile
@@ -273,6 +494,10 @@ backends are healthy.
     `/api/v1/traccar/points`; Dawarich API-key authentication still applies.
     Login, registration, `/api-docs`, all other methods and endpoints, and mobile
     requests without the proxy token stay behind Forward Auth.
+- The TREK router accepts only `GET` on six read-only paths from the
+    `api-trek` subnet, only on the internal `internal-api` entrypoint whose
+    `ipAllowList` admits the consumer subnets. Dawarich API-key authentication
+    still applies; see [TREK integration](#trek-integration).
 - Forward Auth reduces exposure of the seeded demo administrator but does not
     replace rotating `demo@dawarich.app` / `safepassword` immediately.
 - SOPS encrypts credentials at rest in Git. Decrypted `.env` files and all
@@ -329,6 +554,84 @@ For a restore:
 Prefer the application-level PostgreSQL dump for database recovery; use a
 whole-dataset rollback only when all runtime paths must return to the same
 point in time.
+
+## Troubleshooting
+
+### Password Sign-In Fails or the Account Is Locked
+
+Dawarich 1.24.0 uses Devise lockable with `maximum_attempts = 10` and
+`unlock_strategy = :both`: an unlock email, or automatic unlock after
+`unlock_in = 1.hour`. The 7 failed sign-ins logged on 2026-12-15 around 22:21
+are below the threshold, and the account may not be locked.
+
+Try these options in order:
+
+1. Wait one hour. A lock expires on its own.
+2. Use **Forgot your password?** on the sign-in page. Dawarich emails a reset
+    link, and resetting the password also unlocks the account.
+3. As an administrator, set the user's password in **Settings → Users**. The
+    1.24.0 release notes state that this also unlocks the account.
+4. Use the Rails fallback on svlnas. Replace the email address.
+
+    Unlock the account:
+
+    ```sh
+    sudo docker exec dawarich bin/rails runner 'User.find_by!(email: "you@example.com").unlock_access!'
+    ```
+
+    Email a password reset link:
+
+    ```sh
+    sudo docker exec dawarich bin/rails runner 'User.find_by!(email: "you@example.com").send_reset_password_instructions'
+    ```
+
+    Both commands run as the container user with the container environment. No
+    password appears in shell history.
+
+    If the reset email does not arrive, set a new password directly. `read -rs`
+    keeps it off the screen and out of shell history, and stdin keeps it out of
+    the process list. This also unlocks the account:
+
+    ```sh
+    read -rsp 'New Dawarich password: ' pw && echo && printf '%s\n' "$pw" | sudo docker exec -i dawarich bin/rails runner 'u = User.find_by!(email: "you@example.com"); u.password = u.password_confirmation = $stdin.gets.chomp; u.save!; u.unlock_access!; puts "password set"'; unset pw
+    ```
+
+### Pocket ID Sign-In Errors
+
+#### OpenID Connect Email Not Verified
+
+Dawarich shows:
+
+> Your OpenID Connect email is not verified. Verify it with the provider, then
+> try again — or sign in with your existing password.
+
+Pocket ID sent `email_verified=false` for this user. In Pocket ID, open
+**Administration → Users**, select the user, click **Mark as verified** (or tick
+**Email address is verified** on newer releases), and click **Save**. Then
+sign in with Pocket ID again. With Pocket ID emails turned on, the user can
+instead verify through the emailed link; see
+[Email verification](https://pocket-id.org/docs/setup/user-management#email-verification).
+Do not enable **Emails verified by default** as a shortcut: it would mark
+unchecked addresses as verified for every Pocket ID client, so verify each user
+individually.
+
+#### Other Errors
+
+| Symptom                                                  | Cause                                                                 | Fix                                                                                                  |
+| -------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Redirect URI mismatch                                    | The Pocket ID callback URL differs from `OIDC_REDIRECT_URI`           | Set the callback to exactly `https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback`      |
+| PKCE error                                               | PKCE is off on one side                                               | Turn PKCE on in the Pocket ID client and keep `OIDC_PKCE_ENABLED=true`                               |
+| Account "requires an administrator"                      | No Dawarich account has the Pocket ID email, and auto-register is off | Make the Pocket ID email match the existing Dawarich account email                                   |
+| "Provider unavailable"                                   | Discovery against `OIDC_ISSUER` failed                                | Check that the `dawarich` container can reach `https://id.${DOMAINNAME}`                             |
+| No **Pocket ID** button                                  | `OIDC_CLIENT_ID` or `OIDC_CLIENT_SECRET` is missing                   | Store both values with step 2 of [Owner Setup](#owner-setup); `dawarich-init` would also have failed |
+| Forward Auth sign-in appears again or the callback fails | The Forward Auth session expired during the flow                      | Reload Dawarich and start again                                                                      |
+
+### HTTP 429 or Unstyled Pages
+
+The chain uses the loose rate limit (average 500, burst 300). Under the default
+limit, Dawarich 1.24 JS asset loads returned 429 responses, which can leave
+pages, including the sign-in page, without scripts or styles. If 429 responses
+return, check the Traefik logs for the Dawarich host and the affected paths.
 
 ## Upgrade Notes
 

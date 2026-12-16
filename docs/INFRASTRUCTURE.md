@@ -308,6 +308,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                        |
 | 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                           |
 | 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                   |
+| 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                             |
 | 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                      |
 | 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                      |
 | 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                        |
@@ -546,10 +547,10 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **20 app stacks** using the existing dedicated
+The registry currently declares **21 app stacks** using the existing dedicated
 account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `unifi`, and
+`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`, and
 `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
@@ -1146,6 +1147,36 @@ prerequisite. No dataset, UID, or GID changes are involved. See
 [Architecture](ARCHITECTURE.md#exception-openclaw-home-assistant) and the
 [OpenClaw guide](services/openclaw.md#home-assistant-access-read-only).
 
+### Internal API Gateway Consumer Network (api-trek)
+
+The internal `api-trek` network is TREK's consumer network for the
+Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by `trek`
+and `traefik` only; providers such as Dawarich do not join it. It has the fixed
+subnet `172.30.100.32/29` (dynamic range `172.30.100.32/30`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist` on
+Traefik's unpublished `:8446` entrypoint.
+On rollout, run `dccd-app _bootstrap` before `dccd-all` so the network exists
+before Traefik or TREK redeploys; a full `dccd.sh` run processes `_bootstrap`
+first on a fresh host. No dataset, UID, GID, secret, or DNS changes are
+involved. See [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[TREK guide](services/trek.md#dawarich-integration-setup).
+
+### Internal API Gateway Consumer Network (api-trek-export)
+
+The internal `api-trek-export` network is the TREK exporter's consumer network
+for the Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by
+`trek-export` and `traefik` only; TREK does not join it. It has the fixed
+subnet `172.30.100.48/29` (dynamic range `172.30.100.48/30`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist`.
+Traefik takes the static address `172.30.100.54` with alias
+`trek.internal-api`. On rollout, run `dccd-app _bootstrap` before `dccd-all`
+so the network exists before Traefik redeploys; a full `dccd.sh` run processes
+`_bootstrap` first on a fresh host. No DNS record is involved. See
+[Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[TREK exporter guide](services/trek-export.md#network-and-router).
+
 ### Karakeep Dataset
 
 `vm-pool/apps/services/karakeep` is the child dataset containing the
@@ -1279,6 +1310,35 @@ off-site recovery for the actual child dataset before claiming protection.
 Restore the database, original keys, and uploads as one consistent set; see
 [TREK coverage and restore](BACKUP.md#trek-coverage-and-restore).
 
+### TREK Exporter Dataset
+
+Registry key `trek-export` declares the account below (`account_id: 3137`,
+`admin_group_member: false`) and the `vm-pool/apps/services/trek-export`
+dataset. Host provisioning is pending the
+[exporter rollout](services/trek-export.md#rollout).
+
+| Username              | UID  | Primary group         | Primary GID | Shared memberships | Services using the identity                        |
+| --------------------- | ---- | --------------------- | ----------- | ------------------ | -------------------------------------------------- |
+| `svc-app-trek-export` | 3137 | `svc-app-trek-export` | 3137        | None               | `trek-export`; `trek-export-init` ownership target |
+
+| Path            | Role                                                                         |
+| --------------- | ---------------------------------------------------------------------------- |
+| `./config`      | Git-tracked exporter script, mounted read-only; never chowned by init        |
+| `./data/export` | Organized trip export; `_deleted/` holds tombstones of trips deleted in TREK |
+| `./data/state`  | `manifest.json` and `last-run.json`                                          |
+
+`trek-export-init` creates both data children owned by `3137:3137` with mode
+`0700`. Provision the account and dataset before creating the Custom App:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo bash scripts/truenas-prep-app.sh trek-export
+```
+
+The child dataset falls under the existing recursive vm-pool snapshots,
+replication and off-site Task A; see the exporter's
+[persistent state](services/trek-export.md#persistent-state).
+
 ### Pocket ID Dataset
 
 Registry key `pocket-id` declares `vm-pool/apps/services/pocket-id`.
@@ -1393,7 +1453,7 @@ Create the `archive-pool/content` dataset via the TrueNAS GUI as a **Dataset** (
 
 Do **not** create child datasets beneath it — everything under `content/` must be plain directories on the same filesystem for hardlinks and atomic moves to work.
 
-The `content-init` container (in the `_bootstrap` service) creates the full directory tree, sets group ownership to `media` (GID 3200), and applies the setgid bit (`2775`) on all directories on every deploy. The `_bootstrap` service deploys first because its directory name sorts before all other services alphabetically. No manual shell setup is needed after the dataset exists.
+The `content-init` container (in the `_bootstrap` service) creates the full directory tree, sets group ownership to `media` (GID 3200), and applies the setgid bit (`2775`) on all directories on every deploy. The `_bootstrap` service deploys first because its directory name sorts before all other services alphabetically. No manual shell setup is needed after the dataset exists. It runs `mkdir` and `chown` quietly and prints one summary line, `OK: content tree ready (group 3200, directories 2775)`; errors still go to stderr.
 
 The **setgid bit** (`2775`) on every directory causes new files and subdirectories to inherit the `media` group automatically. `UMASK=002` in writing services ensures new files are created as `664` (group-readable).
 
@@ -1732,7 +1792,11 @@ Some apps (notably Traefik) need different configurations per server. Server-spe
 services/<app>/compose.<server>.yaml
 ```
 
-When `dccd.sh -S <server>` detects a matching override file, it automatically applies it using Docker Compose's multi-file syntax (`-f compose.yaml -f compose.<server>.yaml`). Docker Compose's list-replacement semantics mean the override cleanly replaces sections like the network list.
+When `dccd.sh -S <server>` detects a matching override file, it automatically applies it using Docker Compose's multi-file syntax (`-f compose.yaml -f compose.<server>.yaml`). Docker Compose merges most lists and labels from the override into the base by default. The overrides use the `!override` YAML tag to replace a section such as the network or label list instead.
+
+<!-- dprint-ignore -->
+!!! warning "`labels: !override` drops the config-change labels"
+    An overridden label list no longer contains `config.sha256=${CONFIG_HASH:-}` (or `config.watch`) from the base, so the container stops being recreated on config changes. Repeat these labels in the override. See [Config-Change Container Recreation](ARCHITECTURE.md#config-change-container-recreation). `tests/dccd/unit/server_override_config_hash.bats` fails when an override loses them.
 
 **Example**: Traefik on svlnas joins 25+ app frontend networks, but Traefik on svlazext only needs `adguard-frontend`. The override at `services/traefik/compose.svlazext.yaml` replaces the network list and adjusts labels.
 

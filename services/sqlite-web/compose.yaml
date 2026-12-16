@@ -51,7 +51,7 @@ services:
       # Homepage
       - homepage.group=IoT
       - homepage.name=SQLite Web
-      - homepage.icon=mdi-database-search-#ffffff
+      - homepage.icon=mdi-database-search-#ffffff # generic-icon: coleifer/sqlite-web has no project logo
       - homepage.href=https://sqlite-web.${DOMAINNAME}
       - homepage.description=SQLite database browser for Home Assistant
       # Traefik
