@@ -4,11 +4,14 @@ http:
     # Every chain starts with an encoded-characters middleware so a rejected
     # path gets 400 before rate limiting, headers or forward-auth run. Chains
     # use the strict middlewares-encoded-characters unless a service has a
-    # documented need (middlewares.yml).
+    # documented need (middlewares.yml). Every chain also strips client-supplied
+    # identity headers before forward-auth runs (fail closed: a backend only
+    # sees identity headers set by the forward-auth response).
     chain-no-auth:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
     # For mobile app endpoints that skip forward-auth. Allowed source ranges
@@ -25,24 +28,28 @@ http:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-plex-secure-headers"
     chain-no-auth-immich:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-immich-secure-headers"
     chain-no-auth-home-assistant:
       chain:
         middlewares:
           - "middlewares-encoded-characters-home-assistant"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-secure-headers"
     chain-auth-immich:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-immich-secure-headers"
           - "middlewares-forward-auth"
@@ -50,6 +57,7 @@ http:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-bitwarden-secure-headers"
     # TREK authenticates natively with Pocket ID and keeps its own CSP.
@@ -57,20 +65,25 @@ http:
       chain:
         middlewares:
           - "middlewares-encoded-characters-trek"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-trek-secure-headers"
     chain-auth-bitwarden:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-bitwarden-secure-headers"
           - "middlewares-forward-auth"
+    # Dawarich 1.24 loads many JS chunks per page, which tripped the default
+    # rate limit with 429s. It uses the loose limit, like Immich.
     chain-auth-dawarich:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
-          - "middlewares-rate-limit"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
           - "middlewares-dawarich-secure-headers"
           - "middlewares-forward-auth"
     # chain-auth with MeTube's encoded-characters exemption.
@@ -78,6 +91,7 @@ http:
       chain:
         middlewares:
           - "middlewares-encoded-characters-metube"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
           - "middlewares-forward-auth"
@@ -86,12 +100,14 @@ http:
       chain:
         middlewares:
           - "middlewares-encoded-characters-openclaw"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
           - "middlewares-forward-auth"
     # Internal API gateway chain for Dawarich as a provider (internal-api
     # entrypoint only; one chain-internal-api-<provider> per provider).
-    # Dawarich authenticates every request with the user's API key; the
+    # Identity headers are stripped like in every shared chain. Dawarich
+    # authenticates every request with the user's API key; the
     # Dawarich headers middleware supplies X-Forwarded-Proto: https so Rails'
     # force_ssl does not redirect. Each router adds the provider's Host
     # rewrite (<provider>-internal-api-host).
@@ -99,12 +115,14 @@ http:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-dawarich-secure-headers"
     chain-auth:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
           - "middlewares-forward-auth"

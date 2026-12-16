@@ -128,3 +128,62 @@ setup() {
         done < <(yq -r '.services[] | (.labels // []) | .[] | select(test("^traefik.http.routers.[^.]+.service=api@internal$")) | capture("routers.(?P<r>[^.]+).service").r' "${file}")
     done
 }
+
+@test "every shared chain strips identity headers before forward-auth" {
+    # Stripping after forward-auth would delete the X-Forwarded-User it set.
+    run yq -r '.http.middlewares | to_entries[] | select(.value.chain) | .key + " " + ((.value.chain.middlewares | to_entries | map(select(.value == "middlewares-strip-identity-headers")) | .[0].key // -1) | tostring) + " " + ((.value.chain.middlewares | to_entries | map(select(.value == "middlewares-forward-auth")) | .[0].key // 99) | tostring)' "${RULES}/middlewares-chains.yml"
+    assert_success
+    refute_output ""
+    local chain strip auth
+    while read -r chain strip auth; do
+        ((strip >= 0)) || fail "${chain} does not strip identity headers"
+        ((strip < auth)) || fail "${chain} strips identity headers after forward-auth"
+    done <<<"${output}"
+}
+
+@test "the strip middleware covers every forwarded and trusted identity header" {
+    run yq -r '.http.middlewares["middlewares-strip-identity-headers"].headers.customRequestHeaders | to_entries[] | select(.value == "") | .key | downcase' "${RULES}/middlewares.yml"
+    assert_success
+    local stripped="${output}" header
+    # Proxy-auth header names that backends commonly trust (Dozzle forward-proxy
+    # reads the Remote-* set), plus every header forward-auth can emit or forward.
+    local required=(
+        x-forwarded-user x-forwarded-displayname x-authenticated-user x-forwarded-email
+        x-forwarded-groups x-forwarded-preferred-username remote-user remote-email
+        remote-name remote-groups remote-filter remote-roles x-remote-user x-webauth-user
+    )
+    # yq separates the results of several files with "---".
+    mapfile -t -O "${#required[@]}" required < <({
+        yq -r '.http.middlewares[] | select(.forwardAuth) | .forwardAuth.authResponseHeaders[] | downcase' "${RULES}/middlewares.yml"
+        yq -r '(.portals // [])[] | (.headers // [])[] | .name | downcase' "${REPO_ROOT}"/services/traefik-forward-auth/config/config*.yaml
+        yq -r '.services[] | (.labels // []) | .[] | select(test("forwardauth.authResponseHeaders=")) | sub("^[^=]+="; "") | split(",")[] | downcase' "${REPO_ROOT}"/services/*/compose*.yaml
+    } | grep -vxF -- '---')
+    for header in "${required[@]}"; do
+        grep -qxF "${header}" <<<"${stripped}" || fail "middlewares-strip-identity-headers does not strip ${header}"
+    done
+}
+
+@test "every router to a backend starts with a shared chain that strips identity headers" {
+    # Routers that never reach a backend, with the only middleware they may use.
+    local -A exempt=(
+        [svlnas-rtr]="middlewares-redirect-to-nas-mgmt"
+        [trek-register-deny]="trek-deny-all"
+    )
+    local chains file router mw first failures=()
+    chains="$(yq -r '.http.middlewares | keys | .[]' "${RULES}/middlewares-chains.yml")"
+    for file in "${REPO_ROOT}"/services/*/compose*.yaml; do
+        while IFS= read -r router; do
+            [[ -n "${router}" ]] || continue
+            mw="$(yq -r ".services[] | (.labels // []) | .[] | select(test(\"^traefik.http.routers.${router}.middlewares=\")) | sub(\"^[^=]+=\"; \"\")" "${file}")"
+            if [[ -v "exempt[${router}]" ]]; then
+                [[ "${mw}" == "${exempt[${router}]}" ]] || failures+=("${file#"${REPO_ROOT}/"} ${router}: exempt router uses '${mw}'")
+                continue
+            fi
+            first="${mw%%,*}"
+            if [[ ! "${first}" =~ ^(chain-[a-z-]+)@file$ ]] || ! grep -qxF "${BASH_REMATCH[1]}" <<<"${chains}"; then
+                failures+=("${file#"${REPO_ROOT}/"} ${router}: '${mw}'")
+            fi
+        done < <(yq -r '.services[] | (.labels // []) | .[] | select(test("^traefik.http.routers.[^.]+.rule=")) | capture("routers.(?P<r>[^.]+).rule").r' "${file}")
+    done
+    assert_equal "${failures[*]-}" ""
+}
