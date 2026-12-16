@@ -255,10 +255,13 @@ factor at the next sign-in.
     [Email verification](https://pocket-id.org/docs/setup/user-management#email-verification).
     Also confirm that the Pocket ID email matches the Dawarich account email.
 
-    Do not turn on Pocket ID's **Emails verified by default** to skip this.
-    Dawarich keys accounts on email, so a blanket override would let an
-    unchecked Pocket ID address link to, and sign in as, the Dawarich account
-    with that email. Verify each user on purpose instead.
+    Do not turn on Pocket ID's **Emails verified by default** to skip this. It
+    would assert email ownership that nobody checked, for Dawarich and every
+    other Pocket ID client. Dawarich keys accounts on email, but 1.24.0 still
+    asks for the existing account's password or emailed link before linking,
+    so the override would not hand over an account on its own. It would only
+    remove the ownership check that this step exists for. Verify each user on
+    purpose instead.
 2. Before merging, from the repository root on the workstation, run
     `mise install`, then store both values:
 
@@ -608,8 +611,9 @@ Pocket ID sent `email_verified=false` for this user. In Pocket ID, open
 sign in with Pocket ID again. With Pocket ID emails turned on, the user can
 instead verify through the emailed link; see
 [Email verification](https://pocket-id.org/docs/setup/user-management#email-verification).
-Do not enable **Emails verified by default** as a shortcut: Dawarich keys
-accounts on email, so every user is verified individually.
+Do not enable **Emails verified by default** as a shortcut: it would mark
+unchecked addresses as verified for every Pocket ID client, so verify each user
+individually.
 
 #### Other Errors
 
