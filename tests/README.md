@@ -24,6 +24,8 @@ tests/
 │   ├── run.sh                 # Runner: list, plan, run, clean, check
 │   ├── run.bats               # Runner guards, mocked (runs in CI)
 │   └── db-backup-v5/          # One directory per scenario
+├── image-security/            # Exposure derivation, risk report and exception-statement checks
+│   └── fixtures/              # Fixture repository, Trivy JSON and KEV/EPSS feed responses
 ├── sops-secrets/
 │   ├── helpers/               # Shared fixtures and command mocks
 │   ├── unit/                  # Mocked secret-generation tests (21 tests)

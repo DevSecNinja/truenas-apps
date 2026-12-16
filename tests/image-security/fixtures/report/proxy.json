@@ -1,0 +1,21 @@
+{
+  "Results": [
+    {
+      "Target": "example.test/proxy:1 (debian 13)",
+      "Class": "os-pkgs",
+      "Vulnerabilities": [
+        {"VulnerabilityID": "CVE-2026-0001", "PkgName": "libfoo", "InstalledVersion": "1.0", "FixedVersion": "1.1", "Status": "fixed", "Severity": "HIGH"},
+        {"VulnerabilityID": "CVE-2026-0002", "PkgName": "libbar", "InstalledVersion": "2.0", "Status": "affected", "Severity": "HIGH"},
+        {"VulnerabilityID": "CVE-2026-0003", "PkgName": "libbaz", "InstalledVersion": "3.0", "Status": "affected", "Severity": "HIGH"}
+      ]
+    },
+    {
+      "Target": "usr/local/bin/helper",
+      "Class": "lang-pkgs",
+      "ExperimentalModifiedFindings": [
+        {"Type": "vulnerability", "Status": "ignored", "Source": ".trivyignore.yaml",
+         "Finding": {"VulnerabilityID": "CVE-2026-0009", "PkgName": "stdlib"}}
+      ]
+    }
+  ]
+}

@@ -7,6 +7,20 @@
 # used. Scope every entry to the exact in-image path. Give it a statement and
 # an expired_at about 90 days out. When an entry expires, Trivy reports the
 # finding again: re-check it, then renew the entry or drop it.
+#
+# Every entry also states its risk, per
+# docs/ARCHITECTURE.md#exception-risk-statements:
+#   impact      what the CVE allows if the vulnerable code runs.
+#   likelihood  exposure: the highest tier of any image the entry covers
+#                 (scripts/image-exposure.sh), from isolated through
+#                 public-open. The weekly risk report warns when an image's
+#                 derived tier is higher.
+#               reachability: whether our use of the image reaches the
+#                 vulnerable code.
+#               exploitation: CISA KEV listing and FIRST EPSS score, dated.
+#               rating: low, medium or high.
+#   risk        low, medium or high: impact combined with likelihood.
+# Trivy ignores these extra keys; trivyignore.schema.json requires them.
 vulnerabilities:
   # gosu (tianon/gosu) is the setuid helper that database entrypoints run once
   # at container start to drop root. Its crypto/tls finding comes from the Go
@@ -19,6 +33,18 @@ vulnerabilities:
     statement: >-
       gosu only drops privileges at container start and never uses crypto/tls;
       stdlib CVE not reachable. Vendor images bundle gosu, upstream 1.20 fixes it.
+    impact: >-
+      A TLS client or server can resume a session it should have refused after
+      its trusted CAs changed, so a peer could skip certificate checks.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: gosu execs the database process at start and never opens
+        a TLS connection. The MongoDB and PostgreSQL images verified on
+        2026-12-16 are isolated; private covers vendor images not yet checked.
+      exploitation: Not in CISA KEV; EPSS 0.009 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   # tempio (home-assistant/tempio) renders config files from container env at
   # start in a Home Assistant base image. This build uses Go 1.17. It makes no
@@ -30,6 +56,18 @@ vulnerabilities:
     statement: >-
       tempio renders local config templates at container start and never uses crypto/tls;
       stdlib CVE not reachable. Vendor base image bundles an old tempio.
+    impact: >-
+      A TLS client or server can resume a session it should have refused after
+      its trusted CAs changed, so a peer could skip certificate checks.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio runs once at start on trusted container env and
+        never opens a TLS connection. Home Assistant base images run on svlnas
+        only.
+      exploitation: Not in CISA KEV; EPSS 0.009 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   - id: CVE-2024-24790
     paths:
@@ -37,6 +75,17 @@ vulnerabilities:
     statement: >-
       net/netip Is* methods with IPv4-mapped IPv6 addresses; tempio does no IP
       address checks. Vendor base image bundles an old tempio.
+    impact: >-
+      IsPrivate, IsLoopback and related checks misclassify IPv4-mapped IPv6
+      addresses, which can bypass an IP-based access decision.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio makes no IP address decisions and receives no
+        network input. Home Assistant base images run on svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.020 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   - id: CVE-2023-24540
     paths:
@@ -44,6 +93,18 @@ vulnerabilities:
     statement: >-
       html/template JavaScript escaping; tempio renders config files from trusted
       container env, not HTML. Vendor base image bundles an old tempio.
+    impact: >-
+      Attacker-controlled input rendered into JavaScript by html/template can
+      escape its context, giving cross-site scripting in a browser.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio renders config files from trusted container env
+        and never serves HTML or JavaScript. Home Assistant base images run on
+        svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.016 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   - id: CVE-2023-24538
     paths:
@@ -51,6 +112,18 @@ vulnerabilities:
     statement: >-
       html/template backtick handling; tempio renders config files from trusted
       container env, not HTML. Vendor base image bundles an old tempio.
+    impact: >-
+      Attacker-controlled input in a JavaScript template literal rendered by
+      html/template can inject script, giving cross-site scripting.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio renders config files from trusted container env
+        and never serves HTML or JavaScript. Home Assistant base images run on
+        svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.023 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   - id: CVE-2022-23806
     paths:
@@ -58,4 +131,15 @@ vulnerabilities:
     statement: >-
       crypto/elliptic IsOnCurve; tempio does no elliptic-curve cryptography.
       Vendor base image bundles an old tempio.
+    impact: >-
+      IsOnCurve accepts some invalid points, so code that validates
+      attacker-supplied elliptic-curve points can panic or accept bad input.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio does no elliptic-curve cryptography and receives
+        no network input. Home Assistant base images run on svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.031 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22

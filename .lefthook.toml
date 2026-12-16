@@ -77,6 +77,22 @@ glob = ["servers.yaml", "services/**/compose.yaml", "scripts/validate-server-app
 run = "mise exec -- check-jsonschema --schemafile truenas-apps.schema.json truenas-apps.json"
 glob = ["truenas-apps.json", "truenas-apps.schema.json"]
 
+[pre-commit.commands.validate-image-exposure-schema]
+run = "mise exec -- check-jsonschema --schemafile image-exposure.schema.json image-exposure.yaml"
+glob = ["image-exposure.yaml", "image-exposure.schema.json"]
+
+[pre-commit.commands.validate-trivyignore-schema]
+run = "mise exec -- check-jsonschema --schemafile trivyignore.schema.json .trivyignore.yaml"
+glob = [".trivyignore.yaml", "trivyignore.schema.json"]
+
+[pre-commit.commands.exception-statements]
+run = "bash scripts/check-exception-statements.sh"
+glob = ["services/*/README.md", "scripts/check-exception-statements.sh"]
+
+[pre-commit.commands.image-security-tests]
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/image-security"
+glob = ["scripts/image-exposure.sh", "scripts/gha-image-risk-report.sh", "scripts/check-exception-statements.sh", "image-exposure.yaml", "image-exposure.schema.json", ".trivyignore.yaml", "trivyignore.schema.json", "tests/image-security/**"]
+
 [pre-commit.commands.validate-truenas-app-directories]
 run = "jq -er '.apps | keys[]' truenas-apps.json >/dev/null && jq -r '.apps | keys[]' truenas-apps.json | while IFS= read -r app; do app=${app%$'\\r'}; test -f services/${app}/compose.yaml || { echo ERROR: App ${app} in truenas-apps.json has no services/${app}/compose.yaml; exit 1; }; done"
 glob = ["truenas-apps.json", "services/**/compose.yaml"]

@@ -32,6 +32,14 @@
 # repository alone misses image-level statements. A failed VEX download fails
 # the dhi.io scans. Every suppressed finding is listed in the job summary
 # ($GITHUB_STEP_SUMMARY), or on stdout outside GitHub Actions.
+#
+# The SARIF scan above is the gate and stays CRITICAL and fixable only. After
+# the gate loop, each image that passed it gets a non-blocking JSON scan
+# (HIGH,CRITICAL, fixed or not, with the same ignore file and VEX), so the extra
+# registry pulls cannot affect a gate scan. scripts/gha-image-risk-report.sh joins
+# with each image's exposure tier (scripts/image-exposure.sh), the CISA KEV
+# catalog and FIRST EPSS scores. Failures there only raise warnings: the
+# report must never fail the scan or change which alerts open or close.
 
 set -euo pipefail
 
@@ -142,6 +150,11 @@ if [[ "${have_dhi_credentials}" == true && " ${images[*]} " == *" dhi.io/"* ]]; 
 fi
 
 scan_args=(--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml)
+risk_scan_args=(--scanners vuln --severity "HIGH,CRITICAL" --ignorefile .trivyignore.yaml --show-suppressed)
+# Images whose gate scan succeeded, and the image-level DHI VEX document of
+# each dhi.io one, for the risk scans after the gate loop.
+risk_images=()
+declare -A risk_vex=()
 
 for full_image in "${images[@]}"; do
     scanner=(mise exec -- trivy)
@@ -197,6 +210,10 @@ for full_image in "${images[@]}"; do
         failed+=("${full_image}")
         continue
     fi
+    risk_images+=("${full_image}")
+    if [[ "${full_image}" == dhi.io/* ]]; then
+        risk_vex["${full_image}"]="${image_vex}"
+    fi
     # Same scan as JSON with the suppressed findings, for the audit summary.
     # SARIF would carry them as results and open alerts for them.
     if [[ "${#vex_args[@]}" -gt 0 ]]; then
@@ -249,11 +266,46 @@ if [ "${#suppressed_reports[@]}" -gt 0 ]; then
     write_suppressed_summary
 fi
 
+# Non-blocking risk report. It runs only after every gate scan, so its extra
+# registry pulls cannot rate-limit a gate scan, and nothing in it changes the
+# exit status or the SARIF output.
+run_risk_report() {
+    local exposure_file="sarif-tmp/exposure.json" image slug report risk_reports=() scanner vex_args
+    # Without exposure every image ranks as unknown, which the report treats as public-open.
+    if ! bash "${_TRIVY_SCAN_DIR}/image-exposure.sh" >"${exposure_file}"; then
+        echo "::warning::Image exposure derivation failed; the risk report ranks every image as unknown"
+        printf '[]\n' >"${exposure_file}"
+    fi
+    for image in "${risk_images[@]}"; do
+        scanner=(mise exec -- trivy)
+        vex_args=()
+        if [[ "${image}" == dhi.io/* ]]; then
+            scanner=(trivy_with_dhi_vex)
+            vex_args=(--vex repo --skip-vex-repo-update)
+            [[ -z "${risk_vex["${image}"]:-}" ]] || vex_args+=(--vex "${risk_vex["${image}"]}")
+        fi
+        slug=$(echo "${image}" | tr '/:@' '_' | tr -cd '[:alnum:]_-')
+        report="sarif-tmp/${slug}.risk.json"
+        log_state "Risk scan ${image}"
+        if "${scanner[@]}" image "${risk_scan_args[@]}" "${vex_args[@]}" \
+            --format json --output "${report}" "${image}" &&
+            jq -e '.Results | type == "array" or . == null' "${report}" >/dev/null 2>&1; then
+            risk_reports+=("${image}" "${report}")
+        else
+            echo "::warning::Risk report scan failed for ${image}; it is missing from the image risk report"
+        fi
+    done
+    if ! bash "${_TRIVY_SCAN_DIR}/gha-image-risk-report.sh" "${exposure_file}" "${risk_reports[@]}"; then
+        echo "::warning::Image risk report failed; the scan result is unaffected"
+    fi
+}
+
 if [ "${#unscanned[@]}" -gt 0 ]; then
     echo "::warning::Not scanned, no dhi.io credentials (set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN): ${unscanned[*]}"
 fi
 
 if [ "${#failed[@]}" -gt 0 ]; then
+    run_risk_report || true
     echo "::error::${#failed[@]} image scan(s) failed; not writing the merged SARIF, so no alert closes on a partial scan: ${failed[*]}"
     exit 1
 fi
@@ -312,6 +364,8 @@ if [ "${#unscanned[@]}" -eq 0 ]; then
         write_empty_sarif sarif-output/trivy-images-dhi.sarif
     fi
 fi
+
+run_risk_report || true
 
 # Remove the per-image working files; sarif-output/ now has only the merged files.
 rm -rf sarif-tmp

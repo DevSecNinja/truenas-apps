@@ -6,8 +6,11 @@ on:
     paths:
       - .github/workflows/image-security.yml
       - scripts/gha-image-age-check.sh
+      - scripts/gha-image-risk-report.sh
       - scripts/gha-renovate-health-check.sh
       - scripts/gha-trivy-image-scan.sh
+      - scripts/image-exposure.sh
+      - image-exposure.yaml
   schedule:
     - cron: "0 2 * * 6"
   workflow_dispatch:
