@@ -195,8 +195,9 @@ Auto-register off still links the owner's existing account, which makes it the
 safest setting.
 
 The link flow requires the OIDC `email_verified` claim to be true. Pocket ID v2
-sends this claim per user. If the owner's Pocket ID email is not verified,
-Dawarich shows an "email not verified" error.
+sends this claim per user. If the user's Pocket ID email is not verified,
+Dawarich rejects the sign-in; see
+[Email Not Verified](#openid-connect-email-not-verified).
 
 On the first Pocket ID sign-in, Dawarich redirects to the link challenge page
 (`/auth/account_link/challenge`, valid for 15 minutes). Choose one option:
@@ -240,8 +241,24 @@ factor at the next sign-in.
     the secret only once. Set **Client Launch URL** to
     `https://dawarich.${DOMAINNAME}` and save. On the **Access** tab, under
     **Allowed User Groups**, tick only the group that may use Dawarich (the owner's
-    own group, not **All users**) and save. Confirm that the owner's Pocket ID
-    user has a verified email that matches the Dawarich account email.
+    own group, not **All users**) and save.
+
+    Then, for every Pocket ID user who will sign in to Dawarich, mark the email
+    address as verified **before their first sign-in**. Dawarich only links an
+    existing account when the `email_verified` claim is true, and Pocket ID
+    sends `false` until the address is verified. Open **Administration →
+    Users**, select the user, click **Mark as verified** (newer Pocket ID
+    releases show an **Email address is verified** checkbox instead), and click
+    **Save**. With
+    Pocket ID emails turned on, the user can verify through the emailed link
+    instead; see
+    [Email verification](https://pocket-id.org/docs/setup/user-management#email-verification).
+    Also confirm that the Pocket ID email matches the Dawarich account email.
+
+    Do not turn on Pocket ID's **Emails verified by default** to skip this.
+    Dawarich keys accounts on email, so a blanket override would let an
+    unchecked Pocket ID address link to, and sign in as, the Dawarich account
+    with that email. Verify each user on purpose instead.
 2. Before merging, from the repository root on the workstation, run
     `mise install`, then store both values:
 
@@ -578,9 +595,26 @@ Try these options in order:
 
 ### Pocket ID Sign-In Errors
 
+#### OpenID Connect Email Not Verified
+
+Dawarich shows:
+
+> Your OpenID Connect email is not verified. Verify it with the provider, then
+> try again — or sign in with your existing password.
+
+Pocket ID sent `email_verified=false` for this user. In Pocket ID, open
+**Administration → Users**, select the user, click **Mark as verified** (or tick
+**Email address is verified** on newer releases), and click **Save**. Then
+sign in with Pocket ID again. With Pocket ID emails turned on, the user can
+instead verify through the emailed link; see
+[Email verification](https://pocket-id.org/docs/setup/user-management#email-verification).
+Do not enable **Emails verified by default** as a shortcut: Dawarich keys
+accounts on email, so every user is verified individually.
+
+#### Other Errors
+
 | Symptom                                                  | Cause                                                                 | Fix                                                                                                  |
 | -------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| "Email not verified"                                     | Pocket ID sends `email_verified` as false for the user                | In Pocket ID, verify the user's email or mark it verified as an administrator                        |
 | Redirect URI mismatch                                    | The Pocket ID callback URL differs from `OIDC_REDIRECT_URI`           | Set the callback to exactly `https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback`      |
 | PKCE error                                               | PKCE is off on one side                                               | Turn PKCE on in the Pocket ID client and keep `OIDC_PKCE_ENABLED=true`                               |
 | Account "requires an administrator"                      | No Dawarich account has the Pocket ID email, and auto-register is off | Make the Pocket ID email match the existing Dawarich account email                                   |
