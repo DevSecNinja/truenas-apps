@@ -121,7 +121,7 @@ valid_init_env() {
 
 @test "chain-auth-dawarich uses the loose rate limit and keeps Forward Auth and headers" {
     run yq -r '.http.middlewares["chain-auth-dawarich"].chain.middlewares | join(",")' "${CHAINS}"
-    assert_output "middlewares-encoded-characters,middlewares-rate-limit-loose,middlewares-dawarich-secure-headers,middlewares-forward-auth"
+    assert_output "middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit-loose,middlewares-dawarich-secure-headers,middlewares-forward-auth"
 }
 
 @test "the OIDC client credentials are SOPS-encrypted" {
