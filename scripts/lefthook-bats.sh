@@ -17,6 +17,7 @@ full_suite=(
     tests/traefik
     tests/openclaw
     tests/dozzle
+    tests/dawarich
 )
 
 print_only=false
@@ -43,6 +44,7 @@ for file in "$@"; do
     tests/traefik/*) pick "tests/traefik" ;;
     services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
     services/dozzle/* | tests/dozzle/*) pick "tests/dozzle" ;;
+    services/dawarich/* | tests/dawarich/*) pick "tests/dawarich" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
     *) full=true ;;
     esac
@@ -69,4 +71,4 @@ if [[ "${print_only}" == true ]]; then
 fi
 
 export TERM="${TERM:-dumb}"
-exec timeout 300 mise exec -- bats "${dirs[@]}"
+exec timeout "${LEFTHOOK_BATS_TIMEOUT:-900}" mise exec -- bats "${dirs[@]}"
