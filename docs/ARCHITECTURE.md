@@ -1397,16 +1397,29 @@ OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-F
 
 Dawarich's main HTTPS router uses `chain-auth-dawarich@file` as defense in depth
 for the web UI, including protection against exposure of the upstream seeded
-demo administrator. The chain combines rate limiting, Forward Auth, and
-`middlewares-dawarich-secure-headers`. Its restrictive CSP permits
-`connect-src 'self' https: wss:`. HTTPS permits upstream's user-configurable
-vector, raster, and style basemap URLs; custom basemap endpoints must use HTTPS,
-and HTTP custom origins remain intentionally blocked. Explicit `wss:` permits
-ActionCable updates for the live map, family locations, tracks, and
-notifications because browsers do not consistently treat `'self'` as
-authorizing WSS. `worker-src` stays limited to `'self' blob:` for MapLibre, and
-the other directives remain restrictive. All requests use this router unless
-one of two higher-priority, `chain-no-auth@file` routers matches:
+demo administrator. The chain combines the loose rate limit, Forward Auth, and
+`middlewares-dawarich-secure-headers`. It uses `middlewares-rate-limit-loose`,
+like Immich and Home Assistant, because Dawarich 1.24 loads many JS chunks per
+page and tripped the default limit with 429 responses. The secure headers set a
+restrictive CSP that permits `connect-src 'self' https: wss:`. HTTPS permits
+upstream's user-configurable vector, raster, and style basemap URLs; custom
+basemap endpoints must use HTTPS, and HTTP custom origins remain intentionally
+blocked. Explicit `wss:` permits ActionCable updates for the live map, family
+locations, tracks, and notifications because browsers do not consistently treat
+`'self'` as authorizing WSS. `worker-src` stays limited to `'self' blob:` for
+MapLibre, and the other directives remain restrictive.
+
+Behind Forward Auth, Dawarich signs users in with native Pocket ID OIDC (see
+[Pocket ID Sign-In](services/dawarich.md#pocket-id-sign-in)). The
+`dawarich-auth-rtr` router (priority 90) matches exactly
+`/users/auth/openid_connect/callback` and `/auth/account_link`, uses the same
+`chain-auth-dawarich@file`, and sets `observability.accesslogs=false`. Their
+query strings carry one-time credentials (`code` and `state`, or the emailed
+account-link `token`), and Traefik logs 4xx and 5xx requests with the query,
+which would record them.
+
+All other requests use the main router unless one of two higher-priority,
+`chain-no-auth@file` routers matches:
 
 | Router                | Match                                                                                                 | Application authentication |
 | --------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------- |
@@ -1426,7 +1439,7 @@ mobile data endpoint requires both the proxy token and the user's Dawarich API
 key.
 
 The main router also covers `/sidekiq`. With `SELF_HOSTED=true` on Dawarich
-1.14.2, that dashboard requires a signed-in Dawarich administrator account
+1.24.0, that dashboard requires a signed-in Dawarich administrator account
 rather than separate dashboard credentials.
 
 ```mermaid

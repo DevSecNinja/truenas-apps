@@ -76,12 +76,14 @@ http:
           - "middlewares-rate-limit"
           - "middlewares-bitwarden-secure-headers"
           - "middlewares-forward-auth"
+    # Dawarich 1.24 loads many JS chunks per page, which tripped the default
+    # rate limit with 429s. It uses the loose limit, like Immich.
     chain-auth-dawarich:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
           - "middlewares-strip-identity-headers"
-          - "middlewares-rate-limit"
+          - "middlewares-rate-limit-loose"
           - "middlewares-dawarich-secure-headers"
           - "middlewares-forward-auth"
     # chain-auth with MeTube's encoded-characters exemption.
