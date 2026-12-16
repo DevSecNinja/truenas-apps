@@ -14,6 +14,8 @@
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
 #   - api-trek: internal network shared only by TREK and Traefik's
 #     internal-api entrypoint (Internal API gateway consumer network)
+#   - api-trek-export: internal network shared only by the TREK exporter and
+#     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -125,6 +127,7 @@ services:
       iot-backend:
       openclaw-home-assistant:
       api-trek:
+      api-trek-export:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -175,3 +178,14 @@ networks:
       config:
         - subnet: 172.30.100.32/29
           ip_range: 172.30.100.32/30
+  # Internal API gateway consumer network for the TREK exporter: it reaches
+  # TREK's read-only Public API v1 only through Traefik's internal-api
+  # entrypoint (router trek-api-trek-export). Traefik takes 172.30.100.54.
+  api-trek-export:
+    name: api-trek-export
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.100.48/29
+          ip_range: 172.30.100.48/30

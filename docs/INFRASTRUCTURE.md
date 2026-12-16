@@ -308,6 +308,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                        |
 | 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                           |
 | 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                   |
+| 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                             |
 | 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                      |
 | 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                      |
 | 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                        |
@@ -546,10 +547,10 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **20 app stacks** using the existing dedicated
+The registry currently declares **21 app stacks** using the existing dedicated
 account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `unifi`, and
+`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`, and
 `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
@@ -1161,6 +1162,21 @@ first on a fresh host. No dataset, UID, GID, secret, or DNS changes are
 involved. See [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
 [TREK guide](services/trek.md#dawarich-integration-setup).
 
+### Internal API Gateway Consumer Network (api-trek-export)
+
+The internal `api-trek-export` network is the TREK exporter's consumer network
+for the Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by
+`trek-export` and `traefik` only; TREK does not join it. It has the fixed
+subnet `172.30.100.48/29` (dynamic range `172.30.100.48/30`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist`.
+Traefik takes the static address `172.30.100.54` with alias
+`trek.internal-api`. On rollout, run `dccd-app _bootstrap` before `dccd-all`
+so the network exists before Traefik redeploys; a full `dccd.sh` run processes
+`_bootstrap` first on a fresh host. No DNS record is involved. See
+[Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[TREK exporter guide](services/trek-export.md#network-and-router).
+
 ### Karakeep Dataset
 
 `vm-pool/apps/services/karakeep` is the child dataset containing the
@@ -1293,6 +1309,35 @@ After deployment, verify recursive snapshots, replication, and
 off-site recovery for the actual child dataset before claiming protection.
 Restore the database, original keys, and uploads as one consistent set; see
 [TREK coverage and restore](BACKUP.md#trek-coverage-and-restore).
+
+### TREK Exporter Dataset
+
+Registry key `trek-export` declares the account below (`account_id: 3137`,
+`admin_group_member: false`) and the `vm-pool/apps/services/trek-export`
+dataset. Host provisioning is pending the
+[exporter rollout](services/trek-export.md#rollout).
+
+| Username              | UID  | Primary group         | Primary GID | Shared memberships | Services using the identity                        |
+| --------------------- | ---- | --------------------- | ----------- | ------------------ | -------------------------------------------------- |
+| `svc-app-trek-export` | 3137 | `svc-app-trek-export` | 3137        | None               | `trek-export`; `trek-export-init` ownership target |
+
+| Path            | Role                                                                         |
+| --------------- | ---------------------------------------------------------------------------- |
+| `./config`      | Git-tracked exporter script, mounted read-only; never chowned by init        |
+| `./data/export` | Organized trip export; `_deleted/` holds tombstones of trips deleted in TREK |
+| `./data/state`  | `manifest.json` and `last-run.json`                                          |
+
+`trek-export-init` creates both data children owned by `3137:3137` with mode
+`0700`. Provision the account and dataset before creating the Custom App:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo bash scripts/truenas-prep-app.sh trek-export
+```
+
+The child dataset falls under the existing recursive vm-pool snapshots,
+replication and off-site Task A; see the exporter's
+[persistent state](services/trek-export.md#persistent-state).
 
 ### Pocket ID Dataset
 

@@ -118,6 +118,20 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-dawarich-secure-headers"
+    # Internal API gateway chain for TREK as a provider. TREK authenticates
+    # every /api/v1 request with the user's read-only API key. With
+    # FORCE_HTTPS=true it answers plain HTTP with a 301 unless
+    # X-Forwarded-Proto is https, which the TREK headers middleware supplies.
+    # TREK does not check Host, so no Host rewrite is needed. Fixed API
+    # paths take the strict encoded-characters default, and identity headers
+    # are stripped like in every shared chain.
+    chain-internal-api-trek:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-trek-secure-headers"
     chain-auth:
       chain:
         middlewares:

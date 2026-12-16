@@ -30,6 +30,7 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 - `services/traefik/compose.yaml`: joins the external `trek-frontend` and `api-trek` networks.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `trek.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
 - `services/_bootstrap/compose.yaml`: owns the internal `api-trek` network ([Dawarich integration](#dawarich-integration)).
+- `services/trek-export/compose.yaml`: TREK exporter, consumer of router `trek-api-trek-export` ([TREK exporter](#trek-exporter-internal-api-provider)).
 - `services/dawarich/compose.yaml`: `dawarich-api-trek` router labels for the TREK integration.
 
 ## Access
@@ -229,6 +230,21 @@ repository's `traefik.yml`, rules, and Dawarich labels:
 Not covered: the DHI Traefik image itself, TrueNAS host networking, and a live
 TREK UI session. Setup is in
 [Dawarich integration setup](#dawarich-integration-setup).
+
+### TREK Exporter (Internal API Provider)
+
+TREK is also a provider on the
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway). The
+[TREK exporter](trek-export.md) calls `http://trek.internal-api:8446` from its
+own `api-trek-export` network; TREK joins no new network. Router
+`trek-api-trek-export` on this service matches ``Host(`trek.internal-api`)``,
+``ClientIP(`172.30.100.48/29`)`` and `GET` only on `/api/v1/trips`,
+`/api/v1/trips/{id}`, `/api/v1/bucket-list` and `/api/v1/stats`. Its chain
+`chain-internal-api-trek@file` rejects encoded characters, strips identity
+headers, adds rate limiting and `X-Forwarded-Proto: https`, which `FORCE_HTTPS=true` requires. TREK does not
+check `Host`, so no Host rewrite is needed. Every request still needs the
+user's read-only TREK API key. See
+[TREK exporter: network and router](trek-export.md#network-and-router).
 
 ### State
 

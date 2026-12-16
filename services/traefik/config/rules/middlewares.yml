@@ -27,6 +27,7 @@ http:
       ipAllowList:
         sourceRange:
           - "172.30.100.32/29" # api-trek
+          - "172.30.100.48/29" # api-trek-export
     # Encoded characters in the request path (Traefik checks the escaped path
     # only, never the query string). The https and http entrypoints reject
     # %00 and %5C for every router; traefik.yml documents why the other five
