@@ -1732,7 +1732,11 @@ Some apps (notably Traefik) need different configurations per server. Server-spe
 services/<app>/compose.<server>.yaml
 ```
 
-When `dccd.sh -S <server>` detects a matching override file, it automatically applies it using Docker Compose's multi-file syntax (`-f compose.yaml -f compose.<server>.yaml`). Docker Compose's list-replacement semantics mean the override cleanly replaces sections like the network list.
+When `dccd.sh -S <server>` detects a matching override file, it automatically applies it using Docker Compose's multi-file syntax (`-f compose.yaml -f compose.<server>.yaml`). Docker Compose merges most lists and labels from the override into the base by default. The overrides use the `!override` YAML tag to replace a section such as the network or label list instead.
+
+<!-- dprint-ignore -->
+!!! warning "`labels: !override` drops the config-change labels"
+    An overridden label list no longer contains `config.sha256=${CONFIG_HASH:-}` (or `config.watch`) from the base, so the container stops being recreated on config changes. Repeat these labels in the override. See [Config-Change Container Recreation](ARCHITECTURE.md#config-change-container-recreation). `tests/dccd/unit/server_override_config_hash.bats` fails when an override loses them.
 
 **Example**: Traefik on svlnas joins 25+ app frontend networks, but Traefik on svlazext only needs `adguard-frontend`. The override at `services/traefik/compose.svlazext.yaml` replaces the network list and adjusts labels.
 

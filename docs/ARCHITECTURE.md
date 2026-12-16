@@ -1918,6 +1918,16 @@ prove that old containers or their monitoring labels have disappeared.
 !!! note "Generated Config and Git-Tracked Paths"
     CONFIG_HASH computation itself does not write files. Services that are recreated by this mechanism must write any generated or substituted config only under ignored runtime paths such as `./data/` or `./backups/`, never under `./config/` or other git-tracked paths. Since `services/**/data/` and `services/**/backups/` are gitignored, generated outputs (e.g., Unbound's `./data/unbound/`) will not block `git pull` when containers are restarted.
 
+<!-- dprint-ignore -->
+!!! warning "Server overrides must repeat the config-change labels"
+    `labels: !override` or `labels: !reset` in a `compose.<server>.yaml` override replaces the whole base label list. Without the `config.sha256=${CONFIG_HASH:-}` label in the override, the container on that server is never recreated when `./config` changes. Repeat `config.sha256=${CONFIG_HASH:-}` in every overridden label list, and also `config.watch` when the base sets it. `dccd.sh` still finds `config.watch` by grepping the base `compose.yaml` first, so the hash itself is correct, but the effective container labels should match across servers.
+
+    The duplication is deliberate. Compose merges list-form labels by key but cannot remove single inherited keys, and the overrides must drop server-specific labels such as the svlnas redirect router in Traefik. YAML anchors do not work across compose files.
+
+    `tests/dccd/unit/server_override_config_hash.bats` renders every `services/*/compose.*.yaml` override with its base (`docker compose -f compose.yaml -f compose.<server>.yaml config --format json`) and fails when a service that has `config.sha256` in the base loses it, or gets a different `config.watch`, in the merged model. The pre-commit bats hook runs this suite when any `services/*/compose.*.yaml` file changes.
+
+    Apps that do not watch their config files rely on this label for config changes to take effect. Alloy only reloads `config.alloy` on `SIGHUP` or a `POST` to `/-/reload` ([Grafana docs](https://grafana.com/docs/alloy/latest/reference/cli/run/#update-the-configuration-file)), so the `config.sha256` label is what applies config edits on each deploy.
+
 ## Directory Conventions
 
 Each service follows a consistent layout:
