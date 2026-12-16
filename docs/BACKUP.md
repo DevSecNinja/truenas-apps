@@ -1052,8 +1052,8 @@ deployment, or storage-layer recovery.
 The table describes configured coverage, not proof of deployment or that the
 latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
 TREK's sidecar is configured for post-merge deployment; its evidence is synthetic,
-and host coverage is not yet verified. AirTrail is a blocked candidate and not
-deployed; its sidecar is configured only, with synthetic evidence.
+and host coverage is not yet verified. AirTrail is not deployed yet (pending
+PR #1397); its sidecar is configured only, with synthetic evidence.
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
@@ -1592,10 +1592,11 @@ PostgreSQL database.
 
 ## AirTrail Backup and Restore
 
-**Blocked candidate, not deployed as of 2026-12-16.** The sidecar is
-configured, but nothing runs until the
-[image gate clears](services/airtrail.md#adoption-status-blocked-candidate-2026-12-16)
-and the [owner rollout](services/airtrail.md#rollout-owner-steps) is done.
+**Not deployed yet as of 2026-12-16.** The image gate is cleared by an
+owner-accepted exception (see
+[adoption status](services/airtrail.md#adoption-status-2026-12-16)). The
+sidecar is configured, but nothing runs until the pull request merges and the
+[owner rollout](services/airtrail.md#rollout-owner-steps) is done.
 
 AirTrail's nfrastack `4.9.2` compatibility sidecar, `airtrail-db-backup`, runs
 `backup-now` with `MODE=MANUAL` and `MANUAL_RUN_FOREVER=FALSE` once per full

@@ -286,7 +286,7 @@ An SMB password is still required when SSH is public-key-only.
 | UID/GID | TrueNAS user              | Service(s)                                                                                                                    | Git-tracked config?                                                         |
 | ------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | 3101    | `svc-app-adguard`         | adguard, adguard-init, adguard-unbound-init                                                                                   | No (`./data/conf`)                                                          |
-| 3140    | `svc-app-airtrail`        | airtrail, airtrail-db-backup process; airtrail-init ownership target (blocked candidate, not provisioned)                     | Read-only Squid config for the egress proxy (`./config`); no runtime writes |
+| 3140    | `svc-app-airtrail`        | airtrail, airtrail-db-backup process; airtrail-init ownership target (not provisioned yet)                                    | Read-only Squid config for the egress proxy (`./config`); no runtime writes |
 | 3125    | `svc-app-alloy`           | alloy, alloy-init                                                                                                             | Yes (`./config`)                                                            |
 | 3126    | `svc-app-bitwarden`       | bitwarden                                                                                                                     | No                                                                          |
 | 3131    | `svc-app-changedetection` | changedetection; changedetection-init ownership target                                                                        | No (`./data`)                                                               |
@@ -322,8 +322,8 @@ It does not replace the main application's image-internal identity:
 `./data/data` to `1000:1000`. See:
 https://github.com/outline/outline/discussions/9452
 
-The registry's `svc-app-airtrail` account (key `airtrail`, blocked candidate,
-not provisioned) has UID and primary GID `3140`, no shared-purpose group
+The registry's `svc-app-airtrail` account (key `airtrail`, not
+provisioned yet) has UID and primary GID `3140`, no shared-purpose group
 memberships, and `admin_group_member: false`. The app runs directly as
 `3140:3140`, and `airtrail-init` assigns `./data/uploads` to it. The
 nfrastack `4.9.2` backup supervisor starts as root, then creates and checks the
@@ -1035,11 +1035,11 @@ not by broad dataset-level permission resets:
 
 ### AirTrail Dataset
 
-**Blocked candidate: nothing is provisioned yet (2026-12-16).** Registry key
+**Nothing is provisioned yet (2026-12-16).** Registry key
 `airtrail` declares the child dataset `vm-pool/apps/services/airtrail`, listed
-in the setup dataset list. Do not create it until the
-[image gate clears](services/airtrail.md#adoption-status-blocked-candidate-2026-12-16)
-and the pull request merges. Then the
+in the setup dataset list. The image gate is cleared by an owner-accepted
+exception (see [adoption status](services/airtrail.md#adoption-status-2026-12-16)).
+Do not create the dataset until the pull request merges. Then the
 [after-merge rollout](services/airtrail.md#after-merge) provisions it with:
 
 ```sh
@@ -1801,7 +1801,11 @@ Some apps (notably Traefik) need different configurations per server. Server-spe
 services/<app>/compose.<server>.yaml
 ```
 
-When `dccd.sh -S <server>` detects a matching override file, it automatically applies it using Docker Compose's multi-file syntax (`-f compose.yaml -f compose.<server>.yaml`). Docker Compose's list-replacement semantics mean the override cleanly replaces sections like the network list.
+When `dccd.sh -S <server>` detects a matching override file, it automatically applies it using Docker Compose's multi-file syntax (`-f compose.yaml -f compose.<server>.yaml`). Docker Compose merges most lists and labels from the override into the base by default. The overrides use the `!override` YAML tag to replace a section such as the network or label list instead.
+
+<!-- dprint-ignore -->
+!!! warning "`labels: !override` drops the config-change labels"
+    An overridden label list no longer contains `config.sha256=${CONFIG_HASH:-}` (or `config.watch`) from the base, so the container stops being recreated on config changes. Repeat these labels in the override. See [Config-Change Container Recreation](ARCHITECTURE.md#config-change-container-recreation). `tests/dccd/unit/server_override_config_hash.bats` fails when an override loses them.
 
 **Example**: Traefik on svlnas joins 25+ app frontend networks, but Traefik on svlazext only needs `adguard-frontend`. The override at `services/traefik/compose.svlazext.yaml` replaces the network list and adjusts labels.
 

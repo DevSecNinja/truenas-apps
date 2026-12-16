@@ -314,7 +314,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | _bootstrap           | `content-init`              | `/mnt/archive-pool/content` (full tree: mkdir + chown `:3200` + setgid `2775`)                                                                                                                                                                                                     |
 | adguard              | `adguard-init`              | `./data/work`, `./data/conf`                                                                                                                                                                                                                                                       |
 | adguard              | `adguard-unbound-init`      | `./data/unbound` (generated template output)                                                                                                                                                                                                                                       |
-| airtrail             | `airtrail-init`             | `docker.io/library/busybox:1.38.0`; blocked candidate, not deployed. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config`                         |
+| airtrail             | `airtrail-init`             | `docker.io/library/busybox:1.38.0`; not deployed yet (pending PR #1397). Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config`                     |
 | alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                             |
 | changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                    |
 | dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                  |
@@ -807,10 +807,10 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer | Provider | Router              | Allowed                                                                                    | Consumer URL                        | Purpose                                                                       |
-| -------- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------- |
-| TREK     | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key); blocked candidate, not deployed |
-| TREK     | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))   | `http://dawarich.internal-api:8446` | Read-only location history                                                    |
+| Consumer | Provider | Router              | Allowed                                                                                    | Consumer URL                        | Purpose                                                                           |
+| -------- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------- |
+| TREK     | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key); not deployed yet (pending PR #1397) |
+| TREK     | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))   | `http://dawarich.internal-api:8446` | Read-only location history                                                        |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -995,11 +995,12 @@ native-code compromise containment. See the
 
 ### AirTrail Network and Access Model
 
-**Blocked candidate, not deployed (2026-12-16).** [AirTrail](services/airtrail.md)
-`v3.15.1` fails the image gate; see its
-[adoption status](services/airtrail.md#adoption-status-blocked-candidate-2026-12-16).
-The wiring below is in the repository but nothing runs until the gate clears
-and the [owner rollout](services/airtrail.md#rollout-owner-steps) is done.
+**Not deployed yet (2026-12-16).** The image gate for
+[AirTrail](services/airtrail.md) `v3.15.1` is cleared by an owner-accepted
+exception; see its
+[adoption status](services/airtrail.md#adoption-status-2026-12-16).
+The wiring below is in the repository but nothing runs until the pull request
+merges and the [owner rollout](services/airtrail.md#rollout-owner-steps) is done.
 Unbound resolves `airtrail.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik
 joins the external `airtrail-frontend` network, and registry key `airtrail`
 declares the account and dataset. No service has a Compose profile.
@@ -1608,7 +1609,7 @@ flowchart LR
 OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). The trust boundary has four parts:
 
 - **Source IP:** `openclaw-frontend` has the fixed subnet `172.30.100.24/29` (dynamic range `.24/30`). Traefik's static address on it is `172.30.100.30`, the only entry in `gateway.trustedProxies`. Keep the subnet, the Traefik `ipv4_address` and the OpenClaw setting in step.
-- **Header origin:** on `chain-auth`, Traefik overwrites `X-Forwarded-User` from the forward-auth response (`authResponseHeaders`). Routers that skip forward-auth (`openclaw-mobile-rtr`, `openclaw-monitor`) use `middlewares-strip-identity-headers@file`, which blanks the identity headers, so a client cannot supply one. Traefik deletes request headers with aliasing names on every entry point (`global.aliasHeadersStrategy: delete` in `services/traefik/config/traefik.yml`), so a normalizing backend cannot read a client-supplied alias of an identity header.
+- **Header origin:** every shared chain runs `middlewares-strip-identity-headers@file` before `middlewares-forward-auth`, so client-supplied identity headers are deleted on both Forward Auth routes (`openclaw-rtr` on `chain-auth-openclaw`) and routes that skip it (`openclaw-mobile-rtr`, `openclaw-monitor`). Forward Auth then sets `X-Forwarded-User` from its response (`authResponseHeaders`). Stripping after Forward Auth would delete that value. `tests/traefik/config.bats` enforces the order, the strip list and that every Docker-label router to a backend starts with a `chain-*@file`. Traefik deletes request headers with aliasing names on every entry point (`global.aliasHeadersStrategy: delete` in `services/traefik/config/traefik.yml`), so a normalizing backend cannot read a client-supplied alias of an identity header.
 - **Authorisation:** `allowUsers` in OpenClaw (exact, case-sensitive). The Pocket ID client group and the Entra enterprise-app assignment gate sign-in. No `?if=` condition is used because Entra ID has no group claim here.
 - **Shared token:** removed. OpenClaw refuses to start in this mode while a token is set. Recovery is a switch back to `token` mode (see the [service README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)).
 
@@ -1616,16 +1617,29 @@ OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-F
 
 Dawarich's main HTTPS router uses `chain-auth-dawarich@file` as defense in depth
 for the web UI, including protection against exposure of the upstream seeded
-demo administrator. The chain combines rate limiting, Forward Auth, and
-`middlewares-dawarich-secure-headers`. Its restrictive CSP permits
-`connect-src 'self' https: wss:`. HTTPS permits upstream's user-configurable
-vector, raster, and style basemap URLs; custom basemap endpoints must use HTTPS,
-and HTTP custom origins remain intentionally blocked. Explicit `wss:` permits
-ActionCable updates for the live map, family locations, tracks, and
-notifications because browsers do not consistently treat `'self'` as
-authorizing WSS. `worker-src` stays limited to `'self' blob:` for MapLibre, and
-the other directives remain restrictive. All requests use this router unless
-one of two higher-priority, `chain-no-auth@file` routers matches:
+demo administrator. The chain combines the loose rate limit, Forward Auth, and
+`middlewares-dawarich-secure-headers`. It uses `middlewares-rate-limit-loose`,
+like Immich and Home Assistant, because Dawarich 1.24 loads many JS chunks per
+page and tripped the default limit with 429 responses. The secure headers set a
+restrictive CSP that permits `connect-src 'self' https: wss:`. HTTPS permits
+upstream's user-configurable vector, raster, and style basemap URLs; custom
+basemap endpoints must use HTTPS, and HTTP custom origins remain intentionally
+blocked. Explicit `wss:` permits ActionCable updates for the live map, family
+locations, tracks, and notifications because browsers do not consistently treat
+`'self'` as authorizing WSS. `worker-src` stays limited to `'self' blob:` for
+MapLibre, and the other directives remain restrictive.
+
+Behind Forward Auth, Dawarich signs users in with native Pocket ID OIDC (see
+[Pocket ID Sign-In](services/dawarich.md#pocket-id-sign-in)). The
+`dawarich-auth-rtr` router (priority 90) matches exactly
+`/users/auth/openid_connect/callback` and `/auth/account_link`, uses the same
+`chain-auth-dawarich@file`, and sets `observability.accesslogs=false`. Their
+query strings carry one-time credentials (`code` and `state`, or the emailed
+account-link `token`), and Traefik logs 4xx and 5xx requests with the query,
+which would record them.
+
+All other requests use the main router unless one of two higher-priority,
+`chain-no-auth@file` routers matches:
 
 | Router                | Match                                                                                                 | Application authentication |
 | --------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------- |
@@ -1645,7 +1659,7 @@ mobile data endpoint requires both the proxy token and the user's Dawarich API
 key.
 
 The main router also covers `/sidekiq`. With `SELF_HOSTED=true` on Dawarich
-1.14.2, that dashboard requires a signed-in Dawarich administrator account
+1.24.0, that dashboard requires a signed-in Dawarich administrator account
 rather than separate dashboard credentials.
 
 ```mermaid
@@ -1891,7 +1905,9 @@ The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
 `chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich` and `chain-internal-api-airtrail`. A rejected path gets its 400
-before rate limiting, headers or Forward Auth run.
+before rate limiting, headers or Forward Auth run. Every shared chain also runs
+`middlewares-strip-identity-headers` before Forward Auth (see
+[Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).
 
 ```mermaid
 flowchart LR
@@ -2147,6 +2163,16 @@ prove that old containers or their monitoring labels have disappeared.
 <!-- dprint-ignore -->
 !!! note "Generated Config and Git-Tracked Paths"
     CONFIG_HASH computation itself does not write files. Services that are recreated by this mechanism must write any generated or substituted config only under ignored runtime paths such as `./data/` or `./backups/`, never under `./config/` or other git-tracked paths. Since `services/**/data/` and `services/**/backups/` are gitignored, generated outputs (e.g., Unbound's `./data/unbound/`) will not block `git pull` when containers are restarted.
+
+<!-- dprint-ignore -->
+!!! warning "Server overrides must repeat the config-change labels"
+    `labels: !override` or `labels: !reset` in a `compose.<server>.yaml` override replaces the whole base label list. Without the `config.sha256=${CONFIG_HASH:-}` label in the override, the container on that server is never recreated when `./config` changes. Repeat `config.sha256=${CONFIG_HASH:-}` in every overridden label list, and also `config.watch` when the base sets it. `dccd.sh` still finds `config.watch` by grepping the base `compose.yaml` first, so the hash itself is correct, but the effective container labels should match across servers.
+
+    The duplication is deliberate. Compose merges list-form labels by key but cannot remove single inherited keys, and the overrides must drop server-specific labels such as the svlnas redirect router in Traefik. YAML anchors do not work across compose files.
+
+    `tests/dccd/unit/server_override_config_hash.bats` renders every `services/*/compose.*.yaml` override with its base (`docker compose -f compose.yaml -f compose.<server>.yaml config --format json`) and fails when a service that has `config.sha256` in the base loses it, or gets a different `config.watch`, in the merged model. The pre-commit bats hook runs this suite when any `services/*/compose.*.yaml` file changes.
+
+    Apps that do not watch their config files rely on this label for config changes to take effect. Alloy only reloads `config.alloy` on `SIGHUP` or a `POST` to `/-/reload` ([Grafana docs](https://grafana.com/docs/alloy/latest/reference/cli/run/#update-the-configuration-file)), so the `config.sha256` label is what applies config edits on each deploy.
 
 ## Directory Conventions
 

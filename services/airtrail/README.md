@@ -6,11 +6,15 @@ per-user statistics. In this repository it also serves as a read-only flight
 source for [TREK](trek.md).
 
 <!-- dprint-ignore -->
-!!! danger "Blocked candidate: do not deploy"
-    AirTrail `v3.15.1` fails the image gate (57 fixable HIGH/CRITICAL findings,
-    scan 2026-12-16). The stack is built and held in its pull request. Do not
-    merge, provision, or roll it out until the gate clears. See
-    [Adoption Status](#adoption-status-blocked-candidate-2026-12-16).
+!!! warning "Image gate cleared by an owner-accepted exception"
+    AirTrail `v3.15.1` has 57 fixable HIGH/CRITICAL findings (scan
+    2026-12-16). The owner accepted all 57 on 2026-12-16 (chat instruction),
+    and `.trivyignore.yaml` scopes each one to its exact in-image path and
+    package version until 2027-03-16. The owner still fills in the approval
+    fields of the [accepted exception](#accepted-exception) personally, and
+    still has to decide on the
+    [`nfrastack/db-backup` 4.9.2 sidecar](#open-decision-db-backup-sidecar).
+    See [Adoption Status](#adoption-status-2026-12-16).
 
 ## Why
 
@@ -21,7 +25,7 @@ source for [TREK](trek.md).
 - Supersedes the stale draft PR
     [#489](https://github.com/DevSecNinja/truenas-apps/pull/489).
 
-## Adoption Status: Blocked Candidate (2026-12-16)
+## Adoption Status (2026-12-16)
 
 ### Image Scan
 
@@ -31,18 +35,27 @@ on `linux/amd64`
 (`sha256:ae3173e842799f4b70be04e7f6358b552316ace7aa56824fbbf375d487142e60`),
 HIGH and CRITICAL with a fixed version only. It reported **57 findings**.
 
-| Layer                                                            | Rows | Packages and CVEs                                                                                                                                                                                                                                                                                                                                                                       | Applicability                                                                                     |
-| ---------------------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Debian 12.15 base (`node:22-slim`)                               | 18   | util-linux family CVE-2026-53613 (`bsdutils`, `libblkid1`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`, `util-linux-extra`); glibc CVE-2026-136270 (`libc6`, `libc-bin`); PAM CVE-2025-6020 (`libpam0g`, `libpam-modules`, `libpam-modules-bin`, `libpam-runtime`); shadow CVE-2026-150246 (`login`, `passwd`); `zlib1g` CVE-2026-85091; `libzstd1` CVE-2026-124851 | glibc, zlib and zstd are loaded by Node; the rest are unused CLI tools. These block in every path |
-| npm bundled in the base image (`usr/local/lib/node_modules/npm`) | 33   | `tar` 7.5.22 (21 CVEs, CVE-2026-140118 to CVE-2026-140252); `brace-expansion` 2.0.2 (5); `cross-spawn` 7.0.6 (CVE-2026-137197 and CVE-2026-137198 HIGH, CVE-2026-137199 CRITICAL); `pacote` 19.0.2/20.0.1 (CVE-2026-9496); `sigstore` 3.1.0 (CVE-2026-48815); `picomatch` 4.0.3 (CVE-2026-33671); `ip-address` 10.1.0 (CVE-2026-69192)                                                  | The entrypoint never runs npm                                                                     |
-| App `node_modules`                                               | 6    | 4 CVEs: `cross-spawn` 7.0.6 (CVE-2026-137199 CRITICAL, CVE-2026-137198, CVE-2026-137197) and `body-parser` 2.3.0 (CVE-2026-111181), both transitive through `@modelcontextprotocol/sdk` 1.32.2                                                                                                                                                                                          | No static import path from the AirTrail build (below)                                             |
+| Layer                                                            | Rows | Packages and CVEs                                                                                                                                                                                                                                                                                                                                                                       | Applicability                                                                                                                          |
+| ---------------------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Debian 12.15 base (`node:22-slim`)                               | 18   | util-linux family CVE-2026-53613 (`bsdutils`, `libblkid1`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`, `util-linux-extra`); glibc CVE-2026-136270 (`libc6`, `libc-bin`); PAM CVE-2025-6020 (`libpam0g`, `libpam-modules`, `libpam-modules-bin`, `libpam-runtime`); shadow CVE-2026-150246 (`login`, `passwd`); `zlib1g` CVE-2026-85091; `libzstd1` CVE-2026-124851 | Node loads glibc; it bundles its own zlib 1.4 and zstd 1.6.0, so `zlib1g` and `libzstd1` are not loaded. The rest are unused CLI tools |
+| npm bundled in the base image (`usr/local/lib/node_modules/npm`) | 35   | `tar` 7.5.22 (22 CVEs, CVE-2026-140118 to CVE-2026-140252); `brace-expansion` 2.0.2 (5); `cross-spawn` 7.0.6 (CVE-2026-137197 and CVE-2026-137198 HIGH, CVE-2026-137199 CRITICAL); `pacote` 19.0.2/20.0.1 (CVE-2026-9496); `sigstore` 3.1.0 (CVE-2026-48815); `picomatch` 4.0.3 (CVE-2026-33671); `ip-address` 10.1.0 (CVE-2026-69192)                                                  | The entrypoint never runs npm                                                                                                          |
+| App `node_modules`                                               | 4    | 4 CVEs: `cross-spawn` 7.0.6 (CVE-2026-137199 CRITICAL, CVE-2026-137198, CVE-2026-137197) and `body-parser` 2.3.0 (CVE-2026-111181), both transitive through `@modelcontextprotocol/sdk` 1.32.2                                                                                                                                                                                          | No static import path from the AirTrail build (below)                                                                                  |
 
 Static reachability evidence for the app layer: the AirTrail build imports only
 `@modelcontextprotocol/sdk/server/mcp.js` and
 `server/webStandardStreamableHttp.js`. Their 18-module static import graph
 never reaches `cross-spawn`, `express`, `body-parser` or `client/stdio`.
 `cross-spawn` is required only by the SDK's `client/stdio.js`, and
-`body-parser` only by `express`. This is not proof against dynamic loading.
+`body-parser` only by `express`. A runtime check agrees: importing both entry
+modules in the pinned image loads 136 CommonJS modules, none of them
+`express`, `body-parser` or `cross-spawn`.
+
+Runtime linkage of the base libraries, checked in the pinned image: `ldd` on
+`/usr/local/bin/node` lists `libc.so.6`, `libm`, `libdl`, `libpthread`,
+`libstdc++` and `libgcc_s` only. `process.versions` reports the bundled
+`zlib` `1.4-02826db` and `zstd` `1.6.0`, and no native module under
+`node_modules` links the system `libz` or `libzstd`. The earlier note that
+Node loads the system zlib and zstd was wrong.
 
 An upstream rebuild alone does not clear the gate. A fresh `node:22-slim`
 (2026-12-09) still gives 18 + 35 findings, and `node:24-trixie-slim` gives
@@ -64,46 +77,78 @@ updates are not automated, which is consistent with the findings above.
 
 ### Owner Decisions
 
-- Build the stack now and hold the pull request.
+- Build the stack now and hold the pull request (earlier decision).
 - No upstream issue is filed (owner decision).
-- The owner is open to a narrow exception. Agents only propose it and never
-    approve it. The repository's `.trivyignore.yaml` is not edited, because an
-    entry there would make the exception effective.
+- 2026-12-16, chat instruction: accept the exception for the 35 npm findings
+    and the 4 app findings ("Lets accept the exception for airtrail for now"),
+    then the 18 Debian base findings as well ("Except them too").
 
-### What Clears the Gate
+### Image Gate Result
 
-Either of these, followed by a fresh scan of the exact digest:
+With the entries in `.trivyignore.yaml`, Trivy `0.76.0` on the pinned digest
+reports **0** fixable HIGH or CRITICAL findings for the AirTrail image, and the
+repository's `scripts/gha-trivy-image-scan.sh` (CRITICAL) reports none for it.
 
-1. **Upstream release.** An upstream AirTrail release (rebuilt by upstream)
-    re-scans with no fixable HIGH/CRITICAL findings, and Compose is re-pinned
-    to its digest.
-2. **Approved exception plus upstream Debian fixes.** The owner approves the
-    proposed exception below **and** the 18 Debian base findings are fixed
-    upstream. The exception does not cover them.
+The other sidecar images use the exact digests already running in other
+stacks on `main`. `postgres` 18.6 and `pgautoupgrade` 18.4 (Alpine
+`brotli-libs` CVE-2026-111497 and others) and `ubuntu/squid` 7.2 are
+repository baseline images, not adoption blockers for AirTrail. Main's weekly
+Image Security scan already reports their CRITICAL findings, and no Renovate
+pull request updates these digests yet. The exception does not cover them.
 
+#### Open Decision: db-backup Sidecar
+
+`airtrail-db-backup` adds `docker.io/nfrastack/db-backup:4.9.2` to a new
+stack. That image has its own CRITICAL findings (bundled `influxdb`, Go
+`stdlib` and `grpc`, Alpine `perl` and `brotli-libs`) and needs the same owner
+decision as the warehouse stack's proposed backup exception (pull request
+#1342). Agents do not approve it. The owner either approves a dated exception
+for it, or waits for the db-backup v5 migration, which the AGE key rotation in
+issue #1083 unblocks.
+
+The exception expires on 2027-03-16. Trivy then reports the findings again;
+re-scan, then renew or drop each entry. A new AirTrail digest changes package
+versions, so its findings are reported again and need a fresh gate scan.
 Remediation stays upstream, per the
 [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
 
-### Proposed Exception
+### Accepted Exception
 
-Not approved. The approval fields stay empty until the owner fills them in.
+The approval fields stay empty until the owner fills them in personally.
 
 ```text
-Status:            PROPOSED - NOT APPROVED
+Status:            ACCEPTED BY OWNER 2026-12-16 (chat instruction)
 Image:             docker.io/johly/airtrail:v3.15.1@sha256:0d81f5f09affe6ece156cdd504a9dc573cac45014ddf73555a5ef1da65c4654b
                    (linux/amd64 sha256:ae3173e842799f4b70be04e7f6358b552316ace7aa56824fbbf375d487142e60)
-Covers:            33 findings in usr/local/lib/node_modules/npm (npm bundled in node:22-slim; never executed)
-                   4 findings in app/node_modules/cross-spawn 7.0.6 and app/node_modules/body-parser 2.3.0
-                   (MCP SDK transitives; no static import path from the AirTrail build)
-Does not cover:    the 18 Debian 12 base findings (glibc, zlib, zstd, util-linux, PAM, shadow): these still block
-Compensating:      non-root 3140, read-only root, cap_drop ALL, no-new-privileges; no direct internet
-                   (internal networks + Squid domain allowlist); Forward Auth outside, Pocket ID OIDC inside;
-                   TREK gateway route GET-only on 3 paths with a flight.read.own key
-Proposed expiry:   2027-03-16 (90 days) or the next AirTrail release, whichever is first
+Covers:            all 57 HIGH/CRITICAL fixable findings, as 41 entries in .trivyignore.yaml:
+                   35 in usr/local/lib/node_modules/npm (npm bundled in node:22-slim; never executed)
+                   4 in app/node_modules/cross-spawn 7.0.6 and app/node_modules/body-parser 2.3.0
+                   (MCP SDK transitives; not loaded by the AirTrail build)
+                   18 in the Debian 12.15 base: glibc CVE-2026-136270, zlib CVE-2026-85091,
+                   zstd CVE-2026-124851, util-linux CVE-2026-53613, PAM CVE-2025-6020,
+                   shadow CVE-2026-150246
+Scope:             each entry pinned to the exact in-image path (language packages) and the exact
+                   package version via purls; Trivy cannot scope an ignore to one image
+Compensating:      svlnas only (LAN or WireGuard); Forward Auth outside, Pocket ID OIDC inside;
+                   non-root 3140, read-only root, cap_drop ALL, no-new-privileges; no direct internet
+                   (internal networks + Squid domain allowlist); TREK gateway route GET-only on 3 paths
+                   with a flight.read.own key
+Expiry:            2027-03-16 (90 days) or the next AirTrail release, whichever is first
 Approved by:
 Approval date:
 Review date:
 ```
+
+#### Debian Base Findings, CVE by CVE
+
+| CVE             | Packages                                                                                                                      | Impact                                                                             | Likelihood here                                                                                                                  |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| CVE-2026-136270 | `libc6`, `libc-bin` 2.36-9+deb12u14                                                                                           | glibc passes `OUTPUT_CHARSET` to setuid (AT_SECURE) programs: privilege escalation | Very low. Node loads glibc, but the flaw needs a setuid program; `no-new-privileges` makes setuid bits inert, and `cap_drop ALL` |
+| CVE-2026-85091  | `zlib1g` 1:1.2.13.dfsg-1                                                                                                      | Heap overflow in `gz_write()` after a failed `write()`: code execution             | None at runtime. Node uses its bundled zlib; nothing loads the system `libz`                                                     |
+| CVE-2026-124851 | `libzstd1` 1.5.4+dfsg2-5                                                                                                      | Crafted compressed data discloses a 64 KiB buffer                                  | None at runtime. Node uses its bundled zstd; nothing loads the system `libzstd`                                                  |
+| CVE-2026-53613  | `bsdutils`, `libblkid1`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`, `util-linux-extra` 2.38.1-5+deb12u3 | setuid `mount` TOCTOU for fstab `user` entries: root                               | None. No such fstab entries, setuid inert, no `CAP_SYS_ADMIN`                                                                    |
+| CVE-2025-6020   | `libpam0g`, `libpam-modules`, `libpam-modules-bin`, `libpam-runtime` 1.5.2-6+deb12u2                                          | `pam_namespace` symlink races: root                                                | None. Nothing authenticates through PAM; setuid `su`/`login` inert                                                               |
+| CVE-2026-150246 | `login`, `passwd` 1:4.13+dfsg1-1+deb12u2                                                                                      | `usermod --prefix` confusion with a privileged caller: root                        | None. No account management or privileged caller in the container                                                                |
 
 ## Compose Files
 
@@ -368,19 +413,27 @@ first-run `/setup` flow.
 ## Rollout (Owner Steps)
 
 <!-- dprint-ignore -->
-!!! danger "Only after the gate clears"
-    Do not run any step below while AirTrail is a blocked candidate. Both
-    phases assume the [gate has cleared](#what-clears-the-gate); the second
-    phase also requires the pull request to have merged.
+!!! note "Remaining owner steps"
+    The image gate is cleared by the
+    [accepted exception](#accepted-exception). Before merge the owner still
+    decides on the [db-backup sidecar](#open-decision-db-backup-sidecar),
+    fills in the exception's approval fields, creates the Pocket ID client and
+    stores the secrets. The second phase requires the pull request to have merged.
 
 ### Before Merge
 
-Run these on this PR branch, after the gate clears.
+Run these on this PR branch.
 
-1. In Pocket ID, create the confidential client **AirTrail** with PKCE,
+1. Decide on the [db-backup sidecar](#open-decision-db-backup-sidecar): approve
+    a dated exception, as proposed for the warehouse stack in pull request
+    #1342, or wait for the db-backup v5 migration (issue #1083).
+2. Fill in **Approved by** and **Approval date** of the
+    [accepted exception](#accepted-exception) personally. Agents never fill
+    approval fields.
+3. In Pocket ID, create the confidential client **AirTrail** with PKCE,
     callback `https://airtrail.${DOMAINNAME}/login`, and an owner-only allowed
     group. See [Pocket ID Sign-In](#pocket-id-sign-in).
-2. Fill the secrets from the workstation: `Add-SopsGeneratedEnvSecret` for
+4. Fill the secrets from the workstation: `Add-SopsGeneratedEnvSecret` for
     `AIRTRAIL_DB_PASSWORD` and `DB_ENC_PASSPHRASE`, then
     `Invoke-SopsOp -File services/airtrail/secret.sops.env -Variable DOMAINNAME,AIRTRAIL_OAUTH_CLIENT_ID,AIRTRAIL_OAUTH_CLIENT_SECRET`.
     Commit the encrypted `secret.sops.env` to the branch.

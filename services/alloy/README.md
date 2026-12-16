@@ -64,7 +64,7 @@ has started; see the [AirTrail rollout](airtrail.md#rollout-owner-steps).
 
 ### Volumes
 
-- `./config:/etc/alloy:ro` — `config.alloy` (git-tracked, read-only)
+- `./config:/etc/alloy:ro` — `config.alloy` (git-tracked, read-only). Alloy does not watch this file and only reloads on `SIGHUP` or a `POST` to `/-/reload`, so the `alloy` service carries the `config.sha256=${CONFIG_HASH:-}` label (base and svlazext override). Edits to `config.alloy` recreate Alloy on the next dccd deploy. See [Config-Change Container Recreation](../ARCHITECTURE.md#config-change-container-recreation).
 - `./data:/var/lib/alloy` — Alloy state directory; Alloy creates `data/` (WAL + queue) and `remotecfg/` subdirectories at startup (gitignored, chowned by init container)
 - `/:/host/rootfs:ro,rslave`, `/proc:/host/proc:ro`, `/sys:/host/sys:ro` — host filesystem visibility for `prometheus.exporter.unix`
 - `/var/log/journal:/var/log/journal:ro`, `/run/log/journal:/run/log/journal:ro`, `/etc/machine-id:/etc/machine-id:ro` — host systemd journal access for `loki.source.journal` (read-only; readability granted via `group_add` with the host's `systemd-journal` GID)

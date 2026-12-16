@@ -129,7 +129,7 @@ render_trek_compose() {
 	run yq -r '.http.middlewares."chain-no-auth-trek".chain.middlewares | join(",")' \
 		"${rules}/middlewares-chains.yml"
 	assert_success
-	assert_output 'middlewares-encoded-characters-trek,middlewares-rate-limit,middlewares-trek-secure-headers'
+	assert_output 'middlewares-encoded-characters-trek,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-trek-secure-headers'
 	# No CSP override: TREK's helmet policy lists the map hosts it needs.
 	local headers='.http.middlewares."middlewares-trek-secure-headers".headers'
 	run yq -r "${headers} | has(\"contentSecurityPolicy\")" "${rules}/middlewares.yml"
@@ -535,7 +535,7 @@ ${prefix}observability.metrics=true"
 traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders.X-Forwarded-Host=dawarich.${DOMAINNAME}'
 	run yq -r '.http.middlewares."chain-internal-api-dawarich".chain.middlewares | join(",")' \
 		"${TREK_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
-	assert_output 'middlewares-encoded-characters,middlewares-rate-limit,middlewares-dawarich-secure-headers'
+	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-dawarich-secure-headers'
 	run yq -r '.["x-dawarich-environment"].APPLICATION_HOSTS' "${dawarich}"
 	assert_output 'dawarich.${DOMAINNAME}'
 }

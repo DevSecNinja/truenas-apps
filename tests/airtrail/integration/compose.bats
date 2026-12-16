@@ -213,7 +213,7 @@ teardown() {
 	run yq -r '.http.middlewares."chain-internal-api-airtrail".chain.middlewares | join(",")' \
 		"${AIRTRAIL_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
 	assert_success
-	assert_output 'middlewares-encoded-characters,middlewares-rate-limit'
+	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit'
 }
 
 @test "egress_proxy: the only domain allowlist names exactly the six AirTrail data hosts" {

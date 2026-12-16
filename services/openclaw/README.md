@@ -313,11 +313,12 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
     Entra enterprise-app assignment. No extra `?if=` condition is used on the
     middleware: Entra ID has no group claim here (only app roles), so a
     uniform `Group()` condition does not work for both providers.
-- **Spoofing**: `chain-auth` copies `X-Forwarded-User` only from the
-    forward-auth response, replacing any client value. The mobile router
-    (`chain-no-auth-mobile`) and the `openclaw-monitor` router strip the
-    identity headers (`middlewares-strip-identity-headers`), so a client on
-    those routes cannot become a proxy user. OpenClaw only accepts the header
+- **Spoofing**: every shared chain, including `chain-auth-openclaw`, strips
+    the identity headers (`middlewares-strip-identity-headers`) before
+    forward-auth runs. Forward-auth then sets `X-Forwarded-User` from its
+    response. The mobile router (`chain-no-auth-mobile`) and the
+    `openclaw-monitor` router strip them too, so a client on any OpenClaw
+    route cannot become a proxy user. OpenClaw only accepts the header
     from `172.30.100.30` (`gateway.trustedProxies`) and rejects loopback and
     its own interface addresses.
 - **No shared token**: OpenClaw refuses to start in this mode while
