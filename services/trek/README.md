@@ -31,6 +31,7 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `trek.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
 - `services/_bootstrap/compose.yaml`: owns the internal `api-trek` network ([Dawarich integration](#dawarich-integration)).
 - `services/dawarich/compose.yaml`: `dawarich-api-trek` router labels for the TREK integration.
+- `services/airtrail/compose.yaml`: `airtrail-api-trek` router labels for the TREK integration (blocked candidate; [AirTrail integration](#airtrail-integration)).
 
 ## Access
 
@@ -187,13 +188,13 @@ flowchart LR
     RTR -->|"Host rewrite + X-Forwarded-Proto"| DW["dawarich: API key required"]
 ```
 
-| Layer                      | Control                                                                                                                                                                                               |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api-trek` network         | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it                                                                |
-| Traefik entrypoint         | `internal-api` on `:8446`, not published; entrypoint-level `internal-api-ipallowlist@file` allows only consumer subnets. Traefik has static address `172.30.100.38` and alias `dawarich.internal-api` |
-| Router `dawarich-api-trek` | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, six exact paths (below), on the `internal-api` entrypoint only                                                       |
-| Middlewares                | `chain-internal-api-dawarich@file` (rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-internal-api-host`, which rewrites `Host` and `X-Forwarded-Host`      |
-| Dawarich                   | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                                               |
+| Layer                      | Control                                                                                                                                                                                                                             |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api-trek` network         | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it                                                                                              |
+| Traefik entrypoint         | `internal-api` on `:8446`, not published; entrypoint-level `internal-api-ipallowlist@file` allows only consumer subnets. Traefik has static address `172.30.100.38` and aliases `dawarich.internal-api` and `airtrail.internal-api` |
+| Router `dawarich-api-trek` | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, six exact paths (below), on the `internal-api` entrypoint only                                                                                     |
+| Middlewares                | `chain-internal-api-dawarich@file` (rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-internal-api-host`, which rewrites `Host` and `X-Forwarded-Host`                                    |
+| Dawarich                   | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                                                                             |
 
 Allowed paths: `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`,
 `/api/v1/points`, `/api/v1/countries/visited_cities`, and `/api/v1/locations`.
@@ -229,6 +230,43 @@ repository's `traefik.yml`, rules, and Dawarich labels:
 Not covered: the DHI Traefik image itself, TrueNAS host networking, and a live
 TREK UI session. Setup is in
 [Dawarich integration setup](#dawarich-integration-setup).
+
+### AirTrail Integration
+
+<!-- dprint-ignore -->
+!!! warning "AirTrail is a blocked candidate"
+    [AirTrail](airtrail.md) fails the image gate and is not deployed. Configure
+    this integration only after its
+    [gate clears](airtrail.md#adoption-status-blocked-candidate-2026-12-16)
+    and the AirTrail rollout is done.
+
+TREK `5.3.0`'s AirTrail add-on uses the same gateway and the same `api-trek`
+network as Dawarich; no new subnet is needed. Users point it at
+`http://airtrail.internal-api:8446` (TREK appends `/api`). **Owner decision:
+read-only.**
+
+```mermaid
+flowchart LR
+    TREK["trek"] -->|"api-trek network"| EP["Traefik :8446 internal-api + ipAllowList"]
+    EP --> RTR["airtrail-api-trek: ClientIP, GET, three paths"]
+    RTR -->|"airtrail-frontend"| AT["airtrail: API key required"]
+```
+
+| Layer                      | Control                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Traefik alias              | `airtrail.internal-api` on `api-trek`; AirTrail does not join `api-trek`                                                             |
+| Router `airtrail-api-trek` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, three paths (below), `internal-api` entrypoint only |
+| Middlewares                | `chain-internal-api-airtrail@file` (encoded-characters and rate limit); no Host rewrite                                              |
+| AirTrail                   | Every request needs the user's AirTrail API key; the TREK key has scope `flight.read.own` only                                       |
+
+Allowed paths: `/api/v1` (discovery), `/api/v1/flights` (list), and
+`/api/v1/flights/{id}` with a numeric ID. TREK's write-back toggle
+(**Write changes back to AirTrail**) stays off; the gateway does not route the
+write-back paths. `ALLOW_INTERNAL_NETWORK` is already `"true"` (see the
+warning under [Dawarich integration](#dawarich-integration)). Details and
+the 2026-12-16 synthetic evidence are in
+[AirTrail: TREK integration](airtrail.md#trek-integration). Setup is in
+[AirTrail integration setup](#airtrail-integration-setup).
 
 ### State
 
@@ -424,6 +462,28 @@ for a wrong API key) in Traefik's logs, and counts successful calls in
 Traefik's Prometheus metrics in Grafana Cloud. TREK sends the API key as an
 `Authorization: Bearer` header, which is never logged. See
 [Internal API observability](../ARCHITECTURE.md#internal-api-observability).
+
+### AirTrail Integration Setup
+
+Only after the AirTrail
+[gate clears](airtrail.md#adoption-status-blocked-candidate-2026-12-16), its
+pull request merges, and the AirTrail [after-merge rollout](airtrail.md#after-merge)
+has created the **TREK** API key (Read only template, `flight.read.own`). No
+TREK secrets, DNS records, or networks are needed; `api-trek` already exists,
+and the AirTrail rollout's `dccd-all` adds the Traefik alias.
+
+In the TREK UI:
+
+1. **Admin → Addons**: enable the AirTrail add-on.
+2. **Settings → Integrations → AirTrail**: set the instance URL to
+    `http://airtrail.internal-api:8446`, paste the API key, leave self-signed
+    certificates off, and leave **Write changes back to AirTrail** off.
+3. Press **Test connection**; it should report "Connected. N flights found".
+4. Import flights into a trip with **Import from AirTrail**. TREK then syncs
+    linked flights every 5 minutes and when the trip opens.
+
+The `airtrail-api-trek` router logs denied or failed calls and counts
+successful calls, as for Dawarich.
 
 ## Backup
 

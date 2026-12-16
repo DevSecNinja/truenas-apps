@@ -474,7 +474,7 @@ render_trek_compose() {
 	run yq -r '.services."arr-egress-init".networks | has("api-trek")' "${bootstrap}"
 	assert_output true
 	run yq -o=json -I=0 '.services.traefik.networks."api-trek"' "${traefik}"
-	assert_output '{"ipv4_address":"172.30.100.38","aliases":["dawarich.internal-api"]}'
+	assert_output '{"ipv4_address":"172.30.100.38","aliases":["dawarich.internal-api","airtrail.internal-api"]}'
 	run yq -r '.networks."api-trek" | [.name, .external] | join(",")' "${traefik}"
 	assert_output 'api-trek,true'
 	run grep -rlE '^[[:space:]]+- api-trek([[:space:]]|$)|^[[:space:]]+api-trek:[[:space:]]*$' \

@@ -101,6 +101,15 @@ http:
           - "middlewares-encoded-characters"
           - "middlewares-rate-limit"
           - "middlewares-dawarich-secure-headers"
+    # Internal API gateway chain for AirTrail as a provider (internal-api
+    # entrypoint only). AirTrail authenticates every request with the
+    # user's scoped API key and ignores Host for API calls, so no Host
+    # rewrite is needed.
+    chain-internal-api-airtrail:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-rate-limit"
     chain-auth:
       chain:
         middlewares:

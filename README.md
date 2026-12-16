@@ -35,6 +35,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | App                                                                                           | Purpose                                                                                                             |
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html)                             | DNS filtering and ad blocking with Unbound resolver                                                                 |
+| [AirTrail](services/airtrail/README.md)                                                       | Self-hosted flight log with a read-only TREK integration; **blocked candidate, not deployed**                       |
 | [Alloy](https://grafana.com/oss/alloy/)                                                       | Telemetry collector — host metrics, container metrics, logs                                                         |
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/)                         | Self-hosted password manager (SQLite-backed, single container)                                                      |
 | [changedetection.io](https://changedetection.io/)                                             | Website change monitoring with browser fetching and notifications                                                   |
@@ -79,6 +80,11 @@ app-first sequence: `dccd-app open-archiver`, preparation, then Custom App
 creation. Let the Custom App create its network before applying the reviewed,
 tracked Traefik network entries and running the final `dccd-all`. Coordinate
 scheduled redeploys to prevent Traefik from referencing a missing network.
+
+AirTrail is also a blocked candidate. Do not provision its dataset or create
+its Custom App until its
+[adoption gate](services/airtrail/README.md#adoption-status-blocked-candidate-2026-12-16)
+clears and its pull request merges.
 
 The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
 generic/unscoped deployment outside TrueNAS mode can start this stack before
@@ -162,6 +168,7 @@ Create a nested dataset hierarchy in the TrueNAS UI for granular snapshot and ba
 vm-pool/apps          # root — holds the git repo
 vm-pool/apps/services      # parent for all app datasets
 vm-pool/apps/services/adguard
+vm-pool/apps/services/airtrail      # blocked candidate; not provisioned
 vm-pool/apps/services/alloy
 vm-pool/apps/services/bitwarden
 vm-pool/apps/services/changedetection

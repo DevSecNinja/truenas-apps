@@ -277,6 +277,15 @@
       groupName: null,
     },
     {
+      // Blocked candidate: each new AirTrail digest must re-pass the image
+      // gate (services/airtrail/README.md, Adoption Status) before merging.
+      description: "Require exact-artifact review for every AirTrail image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/airtrail/compose.yaml"],
+      automerge: false,
+      groupName: null,
+    },
+    {
       description: "Require exact-artifact review for every Trek image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/trek/compose.yaml"],

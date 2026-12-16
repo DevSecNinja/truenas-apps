@@ -314,6 +314,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | _bootstrap           | `content-init`              | `/mnt/archive-pool/content` (full tree: mkdir + chown `:3200` + setgid `2775`)                                                                                                                                                                                                     |
 | adguard              | `adguard-init`              | `./data/work`, `./data/conf`                                                                                                                                                                                                                                                       |
 | adguard              | `adguard-unbound-init`      | `./data/unbound` (generated template output)                                                                                                                                                                                                                                       |
+| airtrail             | `airtrail-init`             | `docker.io/library/busybox:1.38.0`; blocked candidate, not deployed. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config`                         |
 | alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                             |
 | changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                    |
 | dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                  |
@@ -760,8 +761,9 @@ TREK's browser router.
     must send keys in headers. TREK sends `Authorization: Bearer`.
 
 Where to look: Traefik container logs (`docker logs traefik`, also forwarded by
-Alloy to Grafana Cloud Loki) filtered on `dawarich-api-trek` or on sources from
-the `api-*` subnets, and the Grafana metrics for the router.
+Alloy to Grafana Cloud Loki) filtered on the pair's router (`dawarich-api-trek`
+or `airtrail-api-trek`) or on sources from the `api-*` subnets, and the Grafana
+metrics for the router.
 
 #### Adding an internal API consumer
 
@@ -805,9 +807,10 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer | Provider | Router              | Allowed                                                                                  | Consumer URL                        | Purpose                    |
-| -------- | -------- | ------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
-| TREK     | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
+| Consumer | Provider | Router              | Allowed                                                                                    | Consumer URL                        | Purpose                                                                       |
+| -------- | -------- | ------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------- |
+| TREK     | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key); blocked candidate, not deployed |
+| TREK     | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))   | `http://dawarich.internal-api:8446` | Read-only location history                                                    |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -989,6 +992,77 @@ unpatched image, not the newly verified `153.0.8010.52` build, and do not
 close the DNS-rebinding assurance gap or prove
 native-code compromise containment. See the
 [test-runtime requirement](INFRASTRUCTURE.md#stateless-browser-proxies).
+
+### AirTrail Network and Access Model
+
+**Blocked candidate, not deployed (2026-12-16).** [AirTrail](services/airtrail.md)
+`v3.15.1` fails the image gate; see its
+[adoption status](services/airtrail.md#adoption-status-blocked-candidate-2026-12-16).
+The wiring below is in the repository but nothing runs until the gate clears
+and the [owner rollout](services/airtrail.md#rollout-owner-steps) is done.
+Unbound resolves `airtrail.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik
+joins the external `airtrail-frontend` network, and registry key `airtrail`
+declares the account and dataset. No service has a Compose profile.
+
+```mermaid
+flowchart LR
+    User["Browser"] --> FA["Traefik https: chain-auth"]
+    Gatus["Gatus"] --> Mon["Traefik monitoring: GET /api/ping"]
+    TREK["trek"] --> GW["Traefik internal-api: airtrail-api-trek"]
+    FA --> App["airtrail: Pocket ID OIDC"]
+    Mon --> App
+    GW --> App
+    App -->|"airtrail-frontend"| PID["Pocket ID via Traefik alias"]
+    App -->|"airtrail-egress"| Squid["airtrail-egress-proxy"]
+    Squid -->|"airtrail-proxy-out"| Net["Allowlisted public hosts"]
+    App -->|"airtrail-backend"| DB["airtrail-db"]
+```
+
+| Network              | Type             | Members and access                                                                                    |
+| -------------------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
+| `airtrail-frontend`  | `internal: true` | `airtrail` and Traefik; browser, monitor and gateway routers, and the issuer alias. No internet route |
+| `airtrail-backend`   | `internal: true` | App, PostgreSQL, backup, exporter, and Alloy's `postgres_airtrail` scrape                             |
+| `airtrail-egress`    | `internal: true` | App and egress proxy only                                                                             |
+| `airtrail-proxy-out` | Normal bridge    | Egress proxy only; the stack's single route to the internet                                           |
+
+`airtrail-init` and `airtrail-db-upgrade` run with `network_mode: none`. No
+container publishes a host port.
+
+**Egress.** AirTrail fetches reference data and lookups on the server side.
+`NODE_USE_ENV_PROXY=1` makes Node's `fetch` honour `HTTP_PROXY`/`HTTPS_PROXY`,
+so those requests leave only through Squid. Its `dstdomain` allowlist is
+`davidmegginson.github.io`, `raw.githubusercontent.com`, `api.github.com`,
+`codeload.github.com`, `api.adsbdb.com` and `aviationweather.gov`; it also
+denies private and special-use addresses and ports other than 80 and 443. The
+[service documentation](services/airtrail.md#networks-and-egress) lists what
+each host is for. Map tiles load in the browser, and aircraft photos are
+disabled.
+
+**Issuer path.** AirTrail has no direct internet route, so Traefik carries the
+alias `id.${DOMAINNAME}` on `airtrail-frontend`. AirTrail reaches the Pocket ID
+issuer through Traefik, and `NO_PROXY` lists that host so the request skips
+Squid.
+
+| Router              | Entrypoint     | Match and middleware                                                                                                                                  | Purpose               |
+| ------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `airtrail-rtr`      | `https`        | ``Host(`airtrail.${DOMAINNAME}`)``; `chain-auth@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280))     | Browser UI            |
+| `airtrail-monitor`  | `monitoring`   | Host, exact ``Path(`/api/ping`)`` and `GET`; `chain-no-auth@file` (exact-path form, [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364)) | Gatus, expects `pong` |
+| `airtrail-api-trek` | `internal-api` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET`, three exact paths; `chain-internal-api-airtrail@file`                     | TREK, read-only       |
+
+The gateway pair reuses TREK's `api-trek` network and Traefik's alias
+`airtrail.internal-api`; AirTrail does not join `api-trek`. AirTrail still
+requires the user's API key, and TREK's key has scope `flight.read.own` only.
+See [Internal API gateway](#internal-api-gateway) and
+[AirTrail: TREK integration](services/airtrail.md#trek-integration).
+
+**Sign-in.** Behind Forward Auth, AirTrail uses native Pocket ID OIDC: a
+dedicated confidential client, PKCE S256, callback
+`https://airtrail.${DOMAINNAME}/login`, scopes `openid profile email`,
+auto-registration on, and the password login form hidden. The instance owner
+can be created only on `/setup` before any other user exists; see
+[Owner Bootstrap](services/airtrail.md#owner-bootstrap-setup). AirTrail links
+OAuth sign-ins to existing accounts by username, which relies on Pocket ID
+being a trusted IdP.
 
 ### changedetection.io Network and Access Model
 
@@ -1767,6 +1841,7 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 | `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)       |
 | `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`        |
 | `services/dawarich/compose.yaml`                | `dawarich-api-trek` router `ClientIP` matcher             |
+| `services/airtrail/compose.yaml`                | `airtrail-api-trek` router `ClientIP` matcher             |
 
 ### Encoded Characters in Request Paths
 
@@ -1815,7 +1890,7 @@ decision is visible.
 The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
-`chain-auth-bitwarden`, `chain-auth-dawarich` and `chain-internal-api-dawarich`. A rejected path gets its 400
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich` and `chain-internal-api-airtrail`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run.
 
 ```mermaid

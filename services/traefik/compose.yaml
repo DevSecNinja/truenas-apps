@@ -82,6 +82,11 @@ services:
       metube-frontend:
       memos-frontend:
       trek-frontend:
+      # Internal network: AirTrail reaches the Pocket ID issuer through
+      # Traefik here (it has no direct route out; NO_PROXY lists the host).
+      airtrail-frontend:
+        aliases:
+          - id.${DOMAINNAME}
       # Internal API gateway (internal-api entrypoint, :8446) for TREK.
       # Consumers address providers as http://<provider>.internal-api:8446;
       # add one alias per provider this consumer may reach. The static
@@ -90,6 +95,7 @@ services:
         ipv4_address: 172.30.100.38
         aliases:
           - dawarich.internal-api
+          - airtrail.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -267,6 +273,10 @@ networks:
     external: true
   trek-frontend:
     name: trek-frontend
+    external: true
+  # Internal network owned by the AirTrail stack.
+  airtrail-frontend:
+    name: airtrail-frontend
     external: true
   # Created by _bootstrap, which deploys before Traefik.
   api-trek:
