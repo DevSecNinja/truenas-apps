@@ -92,6 +92,8 @@ Traefik runs on multiple servers with compose overrides:
 - **svlnas** (TrueNAS) — primary instance, joins all service frontend networks
 - **svlazext** — Azure VM, joins AdGuard and public app backend frontend networks
 
+Changes to `config/traefik.yml` recreate Traefik on both hosts through the `config.watch=config/traefik.yml` and `config.sha256=${CONFIG_HASH:-}` labels. `compose.svlazext.yaml` uses `labels: !override`, so it must repeat both labels. Before this was fixed, svlazext needed a manual restart after static config changes. See [Config-Change Container Recreation](../ARCHITECTURE.md#config-change-container-recreation).
+
 ## Secrets
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):

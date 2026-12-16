@@ -33,3 +33,9 @@ setup() {
     [ "${status}" -eq 0 ]
     [ -z "${output}" ]
 }
+
+@test "server compose overrides also select the dccd unit suite" {
+    run "${SCRIPT}" --print services/traefik-forward-auth/compose.svlazext.yaml services/alloy/compose.svlazext.yaml
+    [ "${status}" -eq 0 ]
+    [ "${output}" = $'tests/dccd/unit\ntests/traefik-forward-auth' ]
+}
