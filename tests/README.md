@@ -91,6 +91,33 @@ bats tests/ --recursive
 bats tests/dccd/integration/quiet_mode.bats
 ```
 
+### Shell helper tests
+
+The shared helper implementations are `scripts/aliases.sh` for Bash and Zsh, and the native
+Fish implementation is `scripts/aliases.fish`. The shell-matrix workflow is configured in
+`.github/workflows/test.yml` for Bash, Zsh, and Fish; it passes `SHELL_UNDER_TEST` to the reusable
+BATS workflow, which installs the selected shell on each runner (Zsh and Fish are installed only
+in their respective matrix jobs, pinned to exact Ubuntu package versions through the
+`shell-version` matrix value; Bash is already available).
+
+Run the shared shell-helper suite locally with all three shells installed:
+
+```sh
+mise exec -- bats tests/aliases/alias_matrix.bats
+```
+
+By default, the harness tests Bash, Zsh, and Fish in one run. If a selected shell is unavailable
+locally, the BATS cases are skipped rather than running a partial matrix. To run against a single
+shell instead, set `SHELL_UNDER_TEST`:
+
+```sh
+SHELL_UNDER_TEST=zsh mise exec -- bats tests/aliases/alias_matrix.bats
+```
+
+CI runs the same BATS cases in a Bash/Zsh/Fish matrix, setting `SHELL_UNDER_TEST` to one shell per
+job. The suite uses the shared harness in `tests/aliases/helpers/harness.bash` to exercise Bash
+and Zsh via `scripts/aliases.sh`, and Fish via `scripts/aliases.fish`.
+
 ## Test Categories
 
 ### Unit tests (`tests/dccd/unit/`)

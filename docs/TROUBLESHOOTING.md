@@ -24,15 +24,32 @@ not also deploy `traefik-forward-auth`.
 Older helpers rely on scalar word splitting, which passes multiple names as
 one app in default Zsh. Updating the checked-out file does not replace functions
 already loaded in your shell. Once the checkout contains the fix, re-source the
-helper on TrueNAS before retrying:
+helper before retrying. Bash and Zsh use `scripts/aliases.sh`; Fish uses its
+native implementation, `scripts/aliases.fish`.
+
+For Bash or Zsh on TrueNAS:
 
 ```sh
 source /mnt/vm-pool/apps/scripts/aliases.sh
 dccd-app dozzle drawio
 ```
 
-On other servers, source `/opt/apps/scripts/aliases.sh` instead. To check what
-your current shell actually runs, use `type dccd-app` and `type dccd_app`.
+On other servers, source `/opt/apps/scripts/aliases.sh` instead. For Fish on
+TrueNAS, source `/mnt/vm-pool/apps/scripts/aliases.fish`; on other servers,
+source `/opt/apps/scripts/aliases.fish`. Fish's usual persistent configuration
+file is `~/.config/fish/config.fish`; add the appropriate `source` line there
+to load the helpers in new Fish sessions.
+
+To re-source the Fish helper in the current session:
+
+```fish
+source /mnt/vm-pool/apps/scripts/aliases.fish
+dccd-app dozzle drawio
+```
+
+Use the corresponding `/opt/apps/scripts/aliases.fish` path on other servers.
+To check what Bash or Zsh currently runs, use `type dccd-app` and `type dccd_app`;
+in Fish, use `type -a dccd-app`.
 
 When DCCD pulls updates, the "New commits available" log line includes the
 short SHA and subject of up to five incoming commits, newest first, followed by
