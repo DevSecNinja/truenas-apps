@@ -88,7 +88,7 @@ ${prefix}observability.accesslogs=true
 ${prefix}observability.metrics=true"
     run yq -r '.http.middlewares."chain-internal-api-trek".chain.middlewares | join(",")' \
         "${REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
-    assert_output 'middlewares-rate-limit,middlewares-trek-secure-headers'
+    assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-trek-secure-headers'
     # TREK's FORCE_HTTPS redirects plain HTTP unless the gateway says https.
     run yq -r '.http.middlewares."middlewares-trek-secure-headers".headers.customRequestHeaders."X-Forwarded-Proto"' \
         "${REPO_ROOT}/services/traefik/config/rules/middlewares.yml"

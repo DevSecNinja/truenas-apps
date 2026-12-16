@@ -47,7 +47,7 @@ device pairing approval instead.
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
 - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only))
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware on the main router (forward-auth provider chooser: Entra ID or Pocket ID), and `chain-no-auth-mobile@file` (`mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
+- **Reverse proxy**: Traefik with `chain-auth-openclaw@file` middleware on the main router (`chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%2F` in Control UI plugin deep links; forward-auth provider chooser: Entra ID or Pocket ID), and the strict `chain-no-auth-mobile@file` (encoded-characters check, `mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
@@ -313,11 +313,12 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
     Entra enterprise-app assignment. No extra `?if=` condition is used on the
     middleware: Entra ID has no group claim here (only app roles), so a
     uniform `Group()` condition does not work for both providers.
-- **Spoofing**: `chain-auth` copies `X-Forwarded-User` only from the
-    forward-auth response, replacing any client value. The mobile router
-    (`chain-no-auth-mobile`) and the `openclaw-monitor` router strip the
-    identity headers (`middlewares-strip-identity-headers`), so a client on
-    those routes cannot become a proxy user. OpenClaw only accepts the header
+- **Spoofing**: every shared chain, including `chain-auth-openclaw`, strips
+    the identity headers (`middlewares-strip-identity-headers`) before
+    forward-auth runs. Forward-auth then sets `X-Forwarded-User` from its
+    response. The mobile router (`chain-no-auth-mobile`) and the
+    `openclaw-monitor` router strip them too, so a client on any OpenClaw
+    route cannot become a proxy user. OpenClaw only accepts the header
     from `172.30.100.30` (`gateway.trustedProxies`) and rejects loopback and
     its own interface addresses.
 - **No shared token**: OpenClaw refuses to start in this mode while
