@@ -67,7 +67,8 @@ full = trip(12, "Alps | Loop", "2026-06-14", "2026-06-15", description="Syntheti
             accommodations=[{"name": "Hotel Synthetic", "address": None, "lat": 46.55, "lng": 8.15,
                              "start_date": "2026-06-14", "end_date": "2026-06-15", "check_in": "15:00",
                              "check_out": "11:00", "notes": None}],
-            unplanned_places=[dict(place, name="Unplanned Cafe", time=None, duration_minutes=None)],
+            unplanned_places=[dict(place, name="Unplanned Cafe", lat=0.00001, lng=-0.00002, time=None,
+                                    duration_minutes=None)],
             unscheduled_reservations=[{"type": "restaurant", "title": "Loose booking", "location": None,
                                        "time": None, "end_time": None, "status": "pending", "notes": None},
                                       {"type": "hotel", "title": "Dated stay", "location": None,
@@ -139,6 +140,10 @@ snapshot() {
     assert_output --partial '## Unscheduled bookings'
     run grep -c '<wpt ' "${dir}/trip.gpx"
     assert_output "3"
+    run grep -F '<wpt lat="0.00001" lon="-0.00002">' "${dir}/trip.gpx"
+    assert_success
+    run grep -c 'e-0' "${dir}/trip.gpx"
+    assert_output "0"
 }
 
 @test "trek_export: trips.ics is CRLF iCalendar with floating times and deterministic stamps" {

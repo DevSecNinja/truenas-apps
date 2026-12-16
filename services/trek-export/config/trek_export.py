@@ -11,6 +11,7 @@ The last stdout line is the DCCD backup marker ("dccd.backup: complete ..." or
 """
 
 import datetime
+import decimal
 import json
 import os
 import re
@@ -194,10 +195,15 @@ def has_coordinates(item):
     return all(isinstance(item.get(key), (int, float)) and not isinstance(item.get(key), bool) for key in ("lat", "lng"))
 
 
+def coordinate(value):
+    """Fixed-point text for a coordinate; GPX xsd:decimal forbids exponents like 1e-05."""
+    return format(decimal.Decimal(repr(value)), "f")
+
+
 def osm_link(item):
     if not has_coordinates(item):
         return None
-    lat, lng = item["lat"], item["lng"]
+    lat, lng = coordinate(item["lat"]), coordinate(item["lng"])
     return f"[map](https://www.openstreetmap.org/?mlat={lat}&mlon={lng}#map=16/{lat}/{lng})"
 
 
@@ -315,7 +321,7 @@ def render_gpx(trip):
             continue
         description = join([context, item.get("address"), item.get("notes")], " | ")
         out += [
-            f'  <wpt lat="{item["lat"]}" lon="{item["lng"]}">',
+            f'  <wpt lat="{coordinate(item["lat"])}" lon="{coordinate(item["lng"])}">',
             f"    <name>{xml_escape(item.get('name') or kind)}</name>",
             f"    <desc>{xml_escape(description)}</desc>",
             f"    <type>{xml_escape(kind)}</type>",
