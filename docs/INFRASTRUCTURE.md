@@ -54,13 +54,13 @@ The operator has added this small record set to the gateway. Maintain the exact
 hostname each consumer uses, not just a friendly alias, through UniFi's persistent
 **DNS Records** UI. Never edit generated dnsmasq files.
 
-| Hostname role                   | Destination                                                           | Known consumer                                                                             |
-| ------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                                                       |
-| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                                                                 |
-| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                                                         |
-| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access                                   |
-| Pocket ID hostname              | `${IP_SVLNAS}`                                                        | traefik-forward-auth server-side OIDC token, JWKS and userinfo calls to `id.${DOMAINNAME}` |
+| Hostname role                   | Destination                                                           | Known consumer                                                                                                   |
+| ------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                                                                             |
+| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                                                                                       |
+| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                                                                               |
+| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access                                                         |
+| Pocket ID hostname              | `${IP_SVLNAS}`                                                        | traefik-forward-auth and Dozzle server-side OIDC discovery, token, JWKS and userinfo calls to `id.${DOMAINNAME}` |
 
 Keep the NAS, Gatus, Home Assistant, and Pocket ID records in Unbound's tracked
 `services/adguard/config/unbound/conf.d/a-records.conf` as well. Update the gateway
@@ -71,7 +71,8 @@ deleting them when an app stops: DNS availability does not imply service
 availability.
 
 The Pocket ID record must be created in the UniFi **DNS Records** UI as well as in
-Unbound. Containers on Docker's default DNS, such as traefik-forward-auth, do not
+Unbound. Containers on Docker's default DNS, such as traefik-forward-auth and
+Dozzle, do not
 query Unbound; they resolve through the host and gateway path, so an Unbound-only
 record is invisible to them.
 

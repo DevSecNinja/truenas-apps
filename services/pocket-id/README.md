@@ -229,7 +229,9 @@ scope are unchanged. Only app/init load per-app `.env`; all three load
 Each OIDC client needs its own encrypted credentials and an exact redirect
 allowlist, stored with the consuming app. Do not reuse or modify active
 Entra/client credentials. The Traefik Forward Auth client is described in
-[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client).
+[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client). Dozzle
+is also a Pocket ID OIDC client; its client settings, claims and recovery are
+in the [Dozzle README](dozzle.md#authentication-and-authorization).
 
 ### Database Backup
 
