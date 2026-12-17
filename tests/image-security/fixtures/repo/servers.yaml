@@ -1,0 +1,12 @@
+---
+servers:
+  home:
+    description: "LAN host; runs every app"
+    age_public_key: ""
+  edge:
+    description: "Internet-facing host"
+    age_public_key: ""
+    apps:
+      - traefik
+      - web
+      - portal

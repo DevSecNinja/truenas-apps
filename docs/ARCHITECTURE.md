@@ -180,7 +180,8 @@ An exception must identify the approving reviewer and date, exact image
 digest/platform and findings, applicability analysis, narrow deployment scope,
 mitigations, residual risk, upstream tracking, and an expiry/review date with
 exit criteria. It must not waive all future findings or silently carry across
-image changes.
+image changes. Its risk statement follows
+[Exception Risk Statements](#exception-risk-statements).
 
 **Remediation belongs upstream.** Seek upstream dependency updates and rebuilt
 releases, then verify the fixes in the exact replacement artifact and rerun
@@ -189,6 +190,203 @@ locks or forks as an adoption workaround. Local packaging/startup wrappers do
 not replace upstream dependency maintenance. Without an acceptable upstream
 artifact or approved exception, retain the integration as a **blocked
 candidate**, not a deployable service; gate any documented rollout commands.
+
+### Exposure Tiers and Likelihood
+
+Likelihood depends on who can reach a container. `scripts/image-exposure.sh`
+derives an exposure tier for every container on every host that runs it. The
+[image risk report](#image-risk-report) ranks findings by it, and every
+[exception risk statement](#exception-risk-statements) cites it. Tiers, from
+low to high:
+
+| Tier              | Who can reach it                           | Derived when                                                                                                         |
+| ----------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `isolated`        | Peer containers only                       | No listener: no network, only internal Docker networks, or only frontend networks without a router or published port |
+| `private`         | Clients on the host's private networks     | Listener on a host with `reach: private`                                                                             |
+| `public-gated`    | The internet, through an outer gate        | Public host, and every client router has an outer gate                                                               |
+| `public-app-auth` | The internet; the app authenticates itself | Only through an override                                                                                             |
+| `public-open`     | The internet, without an outer gate        | Public host with an ungated client router, a published port or host networking                                       |
+
+Derivation rules:
+
+- **Rendering.** Each app is rendered per host with
+    `docker compose config --profile '*' --format json`, including the host's
+    `compose.<host>.yaml` override, as `scripts/dccd.sh` deploys it. Every
+    profile is enabled, so profiled services such as Frigate are included. A
+    server without an `apps` list in `servers.yaml` (svlnas, TrueNAS mode) runs
+    every app.
+- **Listener.** A container is a listener when it has a Traefik router on a
+    client entrypoint, a published port not bound to loopback, or
+    `network_mode: host`. A router without `entrypoints` counts, because Traefik
+    attaches it to every entrypoint. `traefik.enable=true` without a router
+    counts as an ungated default router.
+- **Client entrypoints.** An entrypoint counts on a host when that host's
+    rendered Traefik stack publishes its port, derived from
+    `services/traefik/config/traefik.yml` and the host's Traefik ports. Routers on the internal `monitoring` (:8444) and `metrics` (:8082)
+    entrypoints do not count; see
+    [Gatus Internal Monitoring Entrypoint](#gatus-internal-monitoring-entrypoint)
+    and [Alloy Metrics Scrape Entrypoint](#alloy-metrics-scrape-entrypoint).
+- **Outer gates.** A router is gated when it has Forward Auth (any middleware
+    that is `forwardAuth`, directly or through nested chains in
+    `services/traefik/config/rules/*.yml`), a `Header(` or `HeaderRegexp(` rule
+    matcher in a rule without `||` or `!` outside quoted literals (header
+    secret; an alternative or a negation makes the header optional), or a TLS option with
+    `clientAuth.clientAuthType: RequireAndVerifyClientCert` (mTLS). These are the
+    gates of the outer-gate policy proposed in PR #1280.
+- **Shared namespace.** Containers joined by `network_mode: service:X` are one
+    unit: each member gets the highest tier of any member, after overrides, and
+    the routers and ports of all members, because Traefik routes to labels on
+    either side.
+
+`image-exposure.yaml` (schema `image-exposure.schema.json`) holds the facts
+Compose does not show. Every server in `servers.yaml` needs a host entry with
+`reach` and `reason`:
+
+| Host       | Reach     | Reason                                                                                                   |
+| ---------- | --------- | -------------------------------------------------------------------------------------------------------- |
+| `svlazext` | `public`  | Azure VM with a public IP; Traefik publishes 80 and 443 to the internet                                  |
+| `svlnas`   | `private` | No inbound port forward and no public DNS record; reachable from the LAN and over the WireGuard VPN only |
+
+An override sets the tier of one container (`app`, `service`, optional `host`)
+where the labels do not show its real exposure. Each override needs a reason
+that names the control the labels do not show. The only override sets
+`traefik-forward-auth` on svlazext to `public-app-auth`: it is the Forward Auth
+service itself, so its router cannot sit behind Forward Auth, and it only
+serves the OIDC login and callback flow.
+
+The derivation fails closed. A server missing from `image-exposure.yaml`, an
+app that does not render, or an override that matches no container is an
+error, so an override cannot go stale silently.
+
+No firewall or Azure NSG fact is encoded. A published port on a public host
+derives as `public-open`, which is why `adguard` (DNS on 53 tcp/udp) is
+`public-open` on svlazext next to `traefik` (80 and 443). If the NSG restricts
+port 53, record that as an override with the reason.
+
+Each entry also carries an egress attribute. It is informational: it shapes
+the impact after a compromise, not the tier.
+
+| Egress   | Derived when                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------- |
+| `none`   | `network_mode: none`, or internal networks only without a proxy                                   |
+| `proxy`  | Internal networks only, with `HTTP_PROXY` or `HTTPS_PROXY` set (the Squid egress sidecar pattern) |
+| `direct` | Any non-internal network, or host networking                                                      |
+
+Likelihood combines the tier with exploitation evidence. KEV takes precedence
+over EPSS; the EPSS threshold is `EPSS_THRESHOLD` in
+`scripts/gha-image-risk-report.sh` (default 0.1).
+
+| Tier              | In CISA KEV | EPSS at or above threshold | Neither |
+| ----------------- | ----------- | -------------------------- | ------- |
+| `isolated`        | Low         | Low                        | Low     |
+| `private`         | Medium      | Low                        | Low     |
+| `public-gated`    | Medium      | Medium                     | Low     |
+| `public-app-auth` | High        | Medium                     | Medium  |
+| `public-open`     | High        | High                       | Medium  |
+
+**A tier is a likelihood input, not proof that the vulnerable code is
+unreachable.** An `isolated` container still processes what its peer
+containers send it, and a gate only limits who can send a request. Assess
+reachability separately, as the adoption gate requires.
+
+To list the derived tiers locally, install the mise tools (`docker-compose`
+plugin and `yq`) and have `jq` on `PATH`:
+
+```sh
+bash scripts/image-exposure.sh |
+    jq -r '.[] | select(.tier != "isolated") | [.tier, .host, .app, .service, .egress] | @tsv'
+```
+
+Each entry also lists the client routers with their gates, the published
+ports and the source (`derived` or `override`).
+
+### Exception Risk Statements
+
+Every exception and risk statement states its impact, its likelihood and the
+resulting risk. This covers a `.trivyignore.yaml` entry, a proposed or approved
+exception in a service README, and a risk acceptance in a PR.
+
+| Field        | What to state                                                                           |
+| ------------ | --------------------------------------------------------------------------------------- |
+| Impact       | What the CVE allows if the vulnerable code runs                                         |
+| Exposure     | The tier from `scripts/image-exposure.sh`, then the routes, ports or networks behind it |
+| Reachability | Whether our use of the image reaches the vulnerable code, and why                       |
+| Exploitation | CISA KEV listing (yes or no) and the FIRST EPSS score, with the date checked            |
+| Likelihood   | `low`, `medium` or `high`, from exposure, reachability and exploitation                 |
+| Risk         | `low`, `medium` or `high`: impact combined with likelihood                              |
+
+Start the likelihood from the [matrix](#exposure-tiers-and-likelihood), then
+weigh reachability. Unknown reachability does not lower it.
+
+In `.trivyignore.yaml`, the fields sit next to Trivy's own keys, which Trivy
+ignores. `likelihood.exposure` is the highest tier of any image the entry
+covers:
+
+```yaml
+vulnerabilities:
+  - id: CVE-2024-24790
+    paths:
+      - usr/local/tempio/bin/tempio
+    statement: >-
+      net/netip Is* methods with IPv4-mapped IPv6 addresses; tempio does no IP
+      address checks. Vendor base image bundles an old tempio.
+    impact: >-
+      IsPrivate, IsLoopback and related checks misclassify IPv4-mapped IPv6
+      addresses, which can bypass an IP-based access decision.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio makes no IP address decisions and receives no
+        network input. Home Assistant base images run on svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.020 (2026-12-16).
+      rating: low
+    risk: low
+    expired_at: 2027-02-22
+```
+
+A service README records a proposed or approved exception in a `text` block:
+
+```text
+Status:            PROPOSED - NOT APPROVED
+Image:             <registry/name:tag@sha256:...> (<platform> <platform digest>)
+Covers:            <findings and exact in-image paths>
+Does not cover:    <findings that still block>
+Impact:            <what the CVEs allow if the vulnerable code runs>
+Exposure:          <tier from scripts/image-exposure.sh, then the routes, ports or networks behind it>
+Reachability:      <whether our use reaches the vulnerable code, and why>
+Exploitation:      <CISA KEV yes/no; EPSS score (YYYY-MM-DD)>
+Likelihood:        <low/medium/high, from exposure, reachability and exploitation>
+Risk:              <low/medium/high: impact combined with likelihood>
+Compensating:      <controls>
+Proposed expiry:   <date about 90 days out, or the next upstream release>
+Approved by:
+Approval date:
+Review date:
+```
+
+Checks that enforce the statements:
+
+- **`.trivyignore.yaml`.** `trivyignore.schema.json` requires `impact`,
+    `likelihood` (`exposure`, `reachability`, `exploitation`, `rating`) and
+    `risk`. `exposure` must be a tier, `rating` and `risk` must be `low`,
+    `medium` or `high`, and `exploitation` must mention KEV and EPSS with a
+    `(YYYY-MM-DD)` date. Lefthook (`validate-trivyignore-schema`) and the lint
+    workflow job "validate servers.yaml" run the check.
+- **Service READMEs.** `scripts/check-exception-statements.sh` treats every
+    `text` block in `services/*/README.md` with a `Status:` and an `Image:` line
+    as an exception record. It requires non-empty `Impact:`, `Exposure:`,
+    `Reachability:`, `Exploitation:`, `Likelihood:` and `Risk:`; `Exposure:` must
+    start with a tier, `Likelihood:` and `Risk:` with low, medium or high.
+    Lefthook (`exception-statements`) and the same lint job run it.
+- **Declared exposure.** The weekly [image risk report](#image-risk-report)
+    warns when a `.trivyignore.yaml` entry declares a lower exposure than the
+    derived tier of the image it suppresses a finding in.
+
+Agents only propose exceptions. They leave the approval fields
+(`Approved by`, `Approval date`, `Review date`) empty; only the owner fills
+them in, and the checks do not inspect them. An entry in `.trivyignore.yaml`
+makes an exception effective in the scan, so a proposed exception for a
+blocked candidate stays in the service README until it is approved.
 
 ## Image Selection: Docker Hardened Images
 
@@ -228,6 +426,19 @@ mise exec -- env XDG_DATA_HOME="${vex_home}" trivy image --scanners vuln \
 ```
 
 Drop the image-level `--vex <file>` for an image without its own document (check `index.json` for `pkg:oci/<name>?repository_url=dhi.io`). Without the scan's `--severity CRITICAL --ignore-unfixed` filters, the output lists every suppression, not only those the weekly scan would report.
+
+### Image Risk Report
+
+The scan gate uses `--ignore-unfixed`, so a CRITICAL finding without a fixed version never opens an alert, even in a reachable image. The image risk report (`scripts/gha-image-risk-report.sh`) lists those findings, so a workaround such as a WAF rule, a config switch or disabling the affected feature can be applied until a patch ships. It ranks findings by exploitation evidence from CISA KEV and FIRST EPSS, not by CVSS severity alone.
+
+- **Input.** One extra JSON scan per image with `--severity HIGH,CRITICAL` and no `--ignore-unfixed`, using the same `.trivyignore.yaml`, the same DHI VEX arguments for `dhi.io` images, and `--show-suppressed`. These scans run after the gate loop, only for images whose gate scan succeeded, so their extra registry pulls cannot rate-limit a gate scan. Exposure comes from `scripts/image-exposure.sh`, derived once per run after the gate loop.
+- **Rows.** Every CRITICAL finding, fixed or not, plus HIGH findings that are in CISA KEV or have an EPSS score at or above `EPSS_THRESHOLD` (default 0.1). One row per image and vulnerability; sibling packages collapse into one row. Columns: Likelihood, Tier, Image, Vulnerability, Severity, Fix (or `none (<status>)`), KEV (date added, known ransomware use), EPSS (score and percentile), Package and Containers.
+- **Ranking.** The tier is the image's highest tier across its containers and hosts. An image missing from the exposure data shows `unknown` and ranks as `public-open`. Likelihood follows the [matrix](#exposure-tiers-and-likelihood). Rows sort by likelihood, then KEV listings first, then tier, then EPSS score. The report does not assess whether the vulnerable code is reachable; that stays a human analysis.
+- **Feeds.** The [CISA KEV catalog](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json) and the [FIRST EPSS API](https://api.first.org/data/v1/epss), queried in batches of 100 CVEs. A feed failure raises a warning, and the summary marks KEV `unavailable` or EPSS `incomplete`. Rows then rank without that evidence.
+- **Exception exposure check.** A second section lists each `.trivyignore.yaml` suppression with the image's derived tier and the entry's declared `likelihood.exposure`. The result is `ok`, `under-declared` or `missing exposure`; anything other than `ok` raises a warning. One more warning summarises the High likelihood rows.
+- **Non-blocking.** The gate is unchanged: the SARIF scan still runs `--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml`. A failed exposure derivation, risk scan or report only raises a warning; it never fails the job or changes which code scanning alerts open or close. Without exposure data, every image ranks as `unknown`.
+
+The report is in the job summary of the "Trivy image vulnerability scan" job in the Image Security workflow (`.github/workflows/image-security.yml`). The workflow enables it with `IMAGE_RISK_REPORT=true`; without it, the scan script runs the gate only. Locally, `bash scripts/gha-image-risk-report.sh EXPOSURE_JSON [IMAGE TRIVY_JSON]...` prints it to stdout.
 
 ## Image Selection: Registry Preference
 

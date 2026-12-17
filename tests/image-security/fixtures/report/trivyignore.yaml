@@ -1,0 +1,14 @@
+---
+vulnerabilities:
+  - id: CVE-2026-0009
+    paths:
+      - usr/local/bin/helper
+    statement: Helper never reaches the vulnerable code.
+    impact: Example impact statement.
+    likelihood:
+      exposure: private
+      reachability: Example reachability statement.
+      exploitation: Not in CISA KEV; EPSS 0.001 (2026-12-16).
+      rating: low
+    risk: low
+    expired_at: 2027-03-01

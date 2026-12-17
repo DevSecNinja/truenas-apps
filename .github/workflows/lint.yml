@@ -133,6 +133,15 @@ jobs:
       - name: Validate truenas-apps.json schema
         run: mise exec -- check-jsonschema --schemafile truenas-apps.schema.json truenas-apps.json
 
+      - name: Validate image-exposure.yaml schema
+        run: mise exec -- check-jsonschema --schemafile image-exposure.schema.json image-exposure.yaml
+
+      - name: Validate .trivyignore.yaml risk statements
+        run: mise exec -- check-jsonschema --schemafile trivyignore.schema.json .trivyignore.yaml
+
+      - name: Validate README exception risk statements
+        run: bash scripts/check-exception-statements.sh
+
       - name: Validate server app directories exist
         run: bash scripts/gha-validate-app-directories.sh servers
 

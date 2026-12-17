@@ -1,0 +1,27 @@
+---
+http:
+  middlewares:
+    rate-limit:
+      rateLimit:
+        average: 10
+    forward-auth:
+      forwardAuth:
+        address: "http://auth:4181"
+    chain-inner:
+      chain:
+        middlewares:
+          - rate-limit
+          - forward-auth
+    chain-auth:
+      chain:
+        middlewares:
+          - chain-inner
+    chain-no-auth:
+      chain:
+        middlewares:
+          - rate-limit
+tls:
+  options:
+    client-cert:
+      clientAuth:
+        clientAuthType: RequireAndVerifyClientCert

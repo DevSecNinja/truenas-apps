@@ -64,6 +64,9 @@ To auto-fix formatting, replace `--diff` / `check` / `-lint` with the write vari
 dprint.json             # dprint config (Markdown plugin only)
 trivy.yaml              # Trivy config (skips age.key)
 .trivyignore.yaml       # Reviewed, expiring Trivy image-scan ignores (path-scoped)
+trivyignore.schema.json # Schema for .trivyignore.yaml (requires impact, likelihood, risk)
+image-exposure.yaml     # Host reach and tier overrides for image exposure tiers
+image-exposure.schema.json # Schema for image-exposure.yaml
 renovate.json           # Renovate config (digest-pinning, grouped Postgres updates)
 cog.toml                # cocogitto config (bump hooks, tag prefix)
 cliff.toml              # git-cliff config (changelog template and commit groups)
@@ -83,6 +86,9 @@ scripts/
   dccd.sh               # Continuous deployment script (cron-driven on TrueNAS)
   gha-image-age-check.sh    # CI: flags stale container images
   gha-trivy-image-scan.sh   # CI: Trivy vulnerability scan of all images
+  image-exposure.sh         # Derives each container's exposure tier per host (JSON)
+  gha-image-risk-report.sh  # CI: non-blocking image risk report (KEV/EPSS likelihood)
+  check-exception-statements.sh # Lint: README exception blocks state impact, likelihood, risk
 
 docs/
   ARCHITECTURE.md        # Compose patterns, container security, networking, directory conventions
@@ -141,6 +147,11 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
   explicitly reviewed and narrowly excepted under the Architecture policy.
   Investigate reachability/applicability; do not impose blind global zero-CVE
   requirements or treat successful runtime tests as security approval.
+- Every exception and risk statement states Impact, Likelihood (exposure tier
+  from `scripts/image-exposure.sh`, reachability, CISA KEV/EPSS with date) and
+  Risk; see
+  [Exception Risk Statements](../docs/ARCHITECTURE.md#exception-risk-statements).
+  Agents only propose exceptions and never fill in the approval fields.
 - Keep remediation upstream, not in downstream patched dependency locks or
   forks. A blocked implementation remains a candidate; do not provide a
   deploy-now handoff before its adoption gate is cleared.
@@ -269,6 +280,7 @@ Use the skill at `.github/skills/retire-docker-app/SKILL.md` as a checklist. Key
 - **`-S <server>` flag**: Deploys only apps assigned to a server. Mutually exclusive with `-a` and `-t`. Requires `yq` on PATH.
 - **Compose overrides**: `services/<app>/compose.<server>.yaml` files are auto-detected and applied as Docker Compose overrides. Use these for server-specific network lists, labels, or ports.
 - **Per-server Age keys**: `.sops.yaml` creation_rules scope decryption access per server. Run `scripts/generate-sops-rules.sh` after changing server-app mappings.
+- **`image-exposure.yaml`**: A new server in `servers.yaml` also needs a host entry (`reach` and `reason`) here. `scripts/image-exposure.sh` fails without it.
 
 ## Key Gotchas
 
