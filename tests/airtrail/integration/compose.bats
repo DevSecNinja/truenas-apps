@@ -237,14 +237,15 @@ tiles.openfreemap.org'
 @test "egress_proxy: only refused requests are logged, without paths or queries" {
 	run awk '$1 == "access_log"' "${AIRTRAIL_SQUID_CONF}"
 	assert_success
-	assert_output 'access_log stdio:/dev/stdout logformat=airtrail_denied denied_by_proxy'
+	# !localhost keeps the healthcheck's expected 403 (every 15 s) out of the log.
+	assert_output 'access_log stdio:/dev/stdout logformat=airtrail_denied denied_by_proxy !localhost'
 	run grep -xE 'acl[[:space:]]+denied_by_proxy[[:space:]]+squid_error[[:space:]]+ERR_ACCESS_DENIED' "${AIRTRAIL_SQUID_CONF}"
 	assert_success
+	# The exact format: method, domain, port and client only. Any other field,
+	# such as the URL (%ru), path (%>rp) or Referer header, could carry a query.
 	run awk '$1 == "logformat" && $2 == "airtrail_denied"' "${AIRTRAIL_SQUID_CONF}"
 	assert_success
-	assert_output --partial '%>rd:%>rP'
-	# The full URL (%ru, %>ru) or path (%>rp) could carry query secrets.
-	refute_output --regexp '%[<>]?r[up]'
+	assert_output 'logformat airtrail_denied DENIED %rm %>rd:%>rP from %>a'
 }
 
 @test "egress_proxy: private, special-use and non-web destinations are denied before the only allow" {
