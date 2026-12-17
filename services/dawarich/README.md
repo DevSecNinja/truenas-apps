@@ -253,6 +253,16 @@ redeploys. With the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced:
     If places, notes or bookings are missing in Dawarich, recreate the key
     with all seven scopes.
 
+<!-- dprint-ignore -->
+!!! note "Known limitation: Open in TREK links"
+    Dawarich 1.24 builds the **Open in TREK** link on an imported trip from the
+    same saved TREK URL (`trek_trip_url` in `app/helpers/trips_helper.rb`), so
+    the link points to `http://trek.internal-api:8446/trips/{id}`. That address
+    exists only on the Docker network, and `trek-api-dawarich` does not route
+    `/trips/{id}`, so the link does not open in a browser. Imports and sync are
+    not affected. Dawarich 1.24 has no separate public-URL setting for TREK
+    sources; open the trip in TREK at `https://trek.${DOMAINNAME}` instead.
+
 See [TREK Trip Import Errors](#trek-trip-import-errors) for troubleshooting and
 [Internal API observability](../ARCHITECTURE.md#internal-api-observability).
 
@@ -754,14 +764,16 @@ return, check the Traefik logs for the Dawarich host and the affected paths.
 
 ### TREK Trip Import Errors
 
-| Symptom                                | Cause                                                                    | Fix                                                                                                                        |
-| -------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `404` for every call                   | Wrong URL path, or the container is not on `api-dawarich`                | Set the URL to exactly `http://trek.internal-api:8446`; check that `dawarich` and `dawarich-sidekiq` joined `api-dawarich` |
-| "TREK URL was rejected"                | `SELF_HOSTED` is not `true`, so the URL guard blocks the private address | Keep `SELF_HOSTED: "true"` in Compose and redeploy                                                                         |
-| Redirect error (HTTP 301)              | `X-Forwarded-Proto: https` is missing, so TREK's `FORCE_HTTPS` redirects | Check that the router uses `chain-internal-api-trek@file`                                                                  |
-| `401`, or the source shows as disabled | The TREK key was revoked, rotated or mistyped                            | Create a new key with the seven scopes and save it in Dawarich                                                             |
-| `403`                                  | The `trips` scope is missing                                             | Recreate the key with all seven scopes                                                                                     |
-| Places, notes or bookings missing      | The key lacks a section scope; TREK leaves the section out with `200`    | Recreate the key with all seven scopes                                                                                     |
+| Symptom                                                    | Cause                                                                                                    | Fix                                                                                                                        |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `404` for every call                                       | Wrong URL path, or the container is not on `api-dawarich`                                                | Set the URL to exactly `http://trek.internal-api:8446`; check that `dawarich` and `dawarich-sidekiq` joined `api-dawarich` |
+| "TREK URL was rejected"                                    | `SELF_HOSTED` is not `true`, so the URL guard blocks the private address                                 | Keep `SELF_HOSTED: "true"` in Compose and redeploy                                                                         |
+| Redirect error (HTTP 301)                                  | `X-Forwarded-Proto: https` is missing, so TREK's `FORCE_HTTPS` redirects                                 | Check that the router uses `chain-internal-api-trek@file`                                                                  |
+| `401`, or the source shows as disabled                     | The TREK key was revoked, rotated or mistyped                                                            | Create a new key with the seven scopes and save it in Dawarich                                                             |
+| `403`                                                      | The `trips` scope is missing                                                                             | Recreate the key with all seven scopes                                                                                     |
+| Places, notes or bookings missing                          | The key lacks a section scope; TREK leaves the section out with `200`                                    | Recreate the key with all seven scopes                                                                                     |
+| `404` on every call although the URL and network are right | `api-dawarich` has an IPv6 subnet; Ruby connects from an `fdd0::` address that `ClientIP` does not match | Recreate the network IPv4-only: [Recreating networks](../ARCHITECTURE.md#recreating-networks-after-a-configuration-change) |
+| **Open in TREK** does not open                             | Dawarich builds the link from the internal TREK URL                                                      | Known limitation; open the trip in TREK at `https://trek.${DOMAINNAME}`                                                    |
 
 ## Upgrade Notes
 

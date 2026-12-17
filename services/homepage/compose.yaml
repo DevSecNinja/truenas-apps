@@ -126,8 +126,10 @@ services:
 networks:
   homepage-frontend:
     name: homepage-frontend
+    enable_ipv6: false
     driver: bridge
   homepage-backend:
     name: homepage-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

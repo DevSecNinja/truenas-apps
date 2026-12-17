@@ -69,6 +69,7 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
     When choosing a variant, verify it provides the required functionality (some Alpine builds omit optional compiled modules). Document any exception in a comment in the compose file.
 
     If an image publishes additional non-standard variant suffixes (e.g., `-openssl`, `-jdk`, `-bookworm`, `-ubi9`) that are not covered by the priority order above, **ask the user which variant is preferred** before selecting one — the implications (library compatibility, licence, FIPS compliance, etc.) are context-dependent.
+- Every network the compose file defines sets `enable_ipv6: false`, including the implicit `default` network when a service uses it ([IPv4-Only Networks](#ipv4-only-networks); `tests/traefik/networks.bats` enforces it)
 - `read_only: true` with `tmpfs` mounts for writable paths
 - `no-new-privileges` on every container, no exceptions
 - `cap_drop: ALL` on every container — this is a hard security requirement. If a container needs a specific capability, declare `cap_add` with only the minimum required capability and add a comment on the container in the compose file explaining why the exception is necessary
@@ -583,6 +584,80 @@ Network-level isolation. With per-service networks, containers cannot communicat
 
 Services that need Docker API access get a dedicated **internal** backend network with a socket proxy (e.g., `homepage-backend`). The same pattern applies to databases and other backing services — they sit on an internal backend network with `internal: true`, preventing external routing and ensuring only the application container can reach them.
 
+### IPv4-Only Networks
+
+Every network a compose file defines sets `enable_ipv6: false`, including
+`_bootstrap`'s shared networks and a stack's implicit `default` network
+(`tests/traefik/networks.bats` enforces it). The TrueNAS Docker daemon
+otherwise gives new networks an IPv6 subnet from its default pool
+(`fdd0::/..`). A client that prefers the AAAA answer then connects over IPv6,
+and every IPv4 rule stops matching: `ClientIP` routers, `ipAllowList`
+middlewares, static `ipv4_address` assumptions and trusted-proxy lists. On
+2026-12-16 Dawarich's Ruby client reached TREK's gateway from
+`fdd0:0:0:3d::2`, and every call returned `404`.
+
+#### Recreating Networks After a Configuration Change
+
+Docker cannot change `enable_ipv6` or IPAM on an existing network. Compose
+then tries to recreate it, but only disconnects containers of its own project,
+so `up` fails with "network is being used" while Traefik, Alloy or a consumer
+from another project is attached (checked with Compose 5.5 on Podman
+2026-12-16; a plain `up` of the other project afterwards recreates its container
+and reattaches it). Remove the changed networks explicitly, then redeploy.
+Every app is unreachable until its redeploy finishes; pause the scheduled DCCD
+job first or run the steps promptly.
+
+On `svlnas`, with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`
+sourced, after the change has merged:
+
+```sh
+cd /mnt/vm-pool/apps
+# 1. Every network the repository defines (external references excluded).
+nets=$(for f in services/*/compose.yaml; do
+    sudo docker compose -f "$f" config --format json 2>/dev/null |
+        jq -r '.networks // {} | to_entries[] | select(.value.external != true) | .value.name'
+done | sort -u)
+# 2. Detach every container and remove each existing network.
+for n in $nets; do
+    sudo docker network inspect "$n" >/dev/null 2>&1 || continue
+    for c in $(sudo docker network inspect "$n" --format '{{range .Containers}}{{.Name}} {{end}}'); do
+        sudo docker network disconnect -f "$n" "$c"
+    done
+    sudo docker network rm "$n"
+done
+# 3. Redeploy everything; Compose recreates the networks and reattaches containers.
+dccd-all
+# 4. Verify: prints nothing when every network is IPv4-only.
+for n in $nets; do
+    sudo docker network inspect "$n" --format '{{.Name}} ipv6={{.EnableIPv6}}' 2>/dev/null
+done | grep -v 'ipv6=false'
+```
+
+On `svlazext`, the same with its apps and overrides, then its documented
+forced deploy:
+
+```sh
+cd /opt/apps
+nets=$(for a in $(yq -r '.servers.svlazext.apps[]' servers.yaml); do
+    for f in "services/$a/compose.yaml" "services/$a/compose.svlazext.yaml"; do
+        [ -f "$f" ] && yq -r '.networks // {} | to_entries[] | select(.value.external != true) | .value.name // .key' "$f"
+    done
+done | sort -u)
+for n in $nets; do
+    sudo docker network inspect "$n" >/dev/null 2>&1 || continue
+    for c in $(sudo docker network inspect "$n" --format '{{range .Containers}}{{.Name}} {{end}}'); do
+        sudo docker network disconnect -f "$n" "$c"
+    done
+    sudo docker network rm "$n"
+done
+bash scripts/dccd.sh -d /opt/apps -S svlazext -k /opt/apps/age.key -x shared -f
+for n in $nets; do
+    sudo docker network inspect "$n" --format '{{.Name}} ipv6={{.EnableIPv6}}' 2>/dev/null
+done | grep -v 'ipv6=false'
+```
+
+For a change to a single network, limit `nets` to that network.
+
 ### Retired Arr Stack
 
 Bazarr, Lidarr, Prowlarr, qBittorrent, Radarr, SABnzbd, Sonarr, and Spottarr
@@ -746,6 +821,14 @@ Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
+Every `api-*` network sets `enable_ipv6: false`, like every network in the
+repository ([IPv4-Only Networks](#ipv4-only-networks)). The TrueNAS Docker daemon
+otherwise gives new networks an IPv6 subnet from its default pool (`fdd0::/..`).
+A client that prefers the AAAA answer for `<provider>.internal-api` then
+reaches Traefik from an `fdd0::` address, the IPv4 `ClientIP` matcher does not
+match, and every call returns `404`. Dawarich's Ruby client does this; TREK's
+Node client happened to use IPv4.
+
 | Block              | Dynamic `ip_range` | Traefik address | Network           | Status    |
 | ------------------ | ------------------ | --------------- | ----------------- | --------- |
 | `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek`        | Allocated |
@@ -784,8 +867,8 @@ the `api-*` subnets, and the Grafana metrics for the router.
 1. Allocate the next free `/29` from
     [Internal API subnet ranges](#internal-api-subnet-ranges).
 2. In `services/_bootstrap/compose.yaml`, add `api-<consumer>` as an
-    `internal: true` bridge with `ipam.config` `subnet` and `ip_range`, and
-    attach it to `arr-egress-init` like the other networks.
+    `internal: true` bridge with `enable_ipv6: false`, `ipam.config` `subnet`
+    and `ip_range`, and attach it to `arr-egress-init` like the other networks.
 3. In `services/traefik/compose.yaml`, add the network to Traefik with
     `ipv4_address` base + 6 and the `<provider>.internal-api` aliases the
     consumer needs, and declare it `external: true`.

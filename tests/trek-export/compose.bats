@@ -57,7 +57,7 @@ setup() {
     local bootstrap="${REPO_ROOT}/services/_bootstrap/compose.yaml"
     local traefik="${REPO_ROOT}/services/traefik/compose.yaml"
     run yq -o=json -I=0 '.networks."api-trek-export"' "${bootstrap}"
-    assert_output '{"name":"api-trek-export","driver":"bridge","internal":true,"ipam":{"config":[{"subnet":"172.30.100.48/29","ip_range":"172.30.100.48/30"}]}}'
+    assert_output '{"name":"api-trek-export","driver":"bridge","internal":true,"enable_ipv6":false,"ipam":{"config":[{"subnet":"172.30.100.48/29","ip_range":"172.30.100.48/30"}]}}'
     run yq -r '.services."arr-egress-init".networks | has("api-trek-export")' "${bootstrap}"
     assert_output true
     run yq -o=json -I=0 '.services.traefik.networks."api-trek-export"' "${traefik}"

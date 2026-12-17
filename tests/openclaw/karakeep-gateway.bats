@@ -20,7 +20,7 @@ setup() {
 @test "api-openclaw is an internal /29 consumer network created by _bootstrap" {
   run yq -o=json -I=0 '.networks."api-openclaw"' "${BOOTSTRAP}"
   assert_success
-  assert_output '{"name":"api-openclaw","driver":"bridge","internal":true,"ipam":{"config":[{"subnet":"172.30.100.40/29","ip_range":"172.30.100.40/30"}]}}'
+  assert_output '{"name":"api-openclaw","driver":"bridge","internal":true,"enable_ipv6":false,"ipam":{"config":[{"subnet":"172.30.100.40/29","ip_range":"172.30.100.40/30"}]}}'
   run yq -r '.services."arr-egress-init".networks | has("api-openclaw")' "${BOOTSTRAP}"
   assert_output true
 }
