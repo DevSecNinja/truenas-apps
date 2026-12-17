@@ -65,7 +65,7 @@ The setup follows
 | [TREK](services/trek.md)                                                                      | Collaborative travel planner with native Pocket ID OIDC; **active, first deployment pending**                         |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
-| [Warehouse](services/warehouse.md)                                                            | Personal data warehouse on PostgreSQL 18, one schema per export source; **TripIt loader; initial deployment pending** |
+| [Warehouse](services/warehouse.md)                                                            | Personal data warehouse on PostgreSQL 18, one schema per source; **TripIt and Untappd loaders; first deploy pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
 Open Archiver is listed as a candidate, not a running service. Do not provision
