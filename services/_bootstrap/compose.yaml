@@ -14,6 +14,8 @@
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
 #   - api-trek: internal network shared only by TREK and Traefik's
 #     internal-api entrypoint (Internal API gateway consumer network)
+#   - api-openclaw: internal network shared only by OpenClaw and Traefik's
+#     internal-api entrypoint (Internal API gateway consumer network)
 #   - api-trek-export: internal network shared only by the TREK exporter and
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
@@ -129,6 +131,7 @@ services:
       iot-backend:
       openclaw-home-assistant:
       api-trek:
+      api-openclaw:
       api-trek-export:
       # Static, outside the /30 dynamic pool: Dawarich's web and Sidekiq
       # containers take both of its usable addresses (.58 and .59).
@@ -192,6 +195,19 @@ networks:
       config:
         - subnet: 172.30.100.32/29
           ip_range: 172.30.100.32/30
+  # Internal API gateway consumer network for OpenClaw (same pattern as
+  # api-trek). OpenClaw's stdio Karakeep MCP server calls
+  # http://karakeep.internal-api:8446; Traefik's static address is
+  # 172.30.100.46. It can later also carry other OpenClaw provider hops.
+  api-openclaw:
+    name: api-openclaw
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.40/29
+          ip_range: 172.30.100.40/30
   # Internal API gateway consumer network for the TREK exporter: it reaches
   # TREK's read-only Public API v1 only through Traefik's internal-api
   # entrypoint (router trek-api-trek-export). Traefik takes 172.30.100.54.
