@@ -76,3 +76,4 @@ services:
 networks:
   drawio-frontend:
     name: drawio-frontend
+    enable_ipv6: false

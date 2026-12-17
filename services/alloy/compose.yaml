@@ -214,6 +214,7 @@ services:
 networks:
   alloy-frontend:
     name: alloy-frontend
+    enable_ipv6: false
     driver: bridge
     # Pinned subnet so Traefik's metrics-ipallowlist middleware (in
     # config/rules/middlewares.yml) can restrict :8082 (Prometheus metrics
@@ -223,6 +224,7 @@ networks:
         - subnet: 172.30.100.8/29
   alloy-backend:
     name: alloy-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   dawarich-backend:

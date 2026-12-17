@@ -128,6 +128,45 @@ http:
           - "middlewares-encoded-characters"
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
+    # Internal API gateway chain for Karakeep as a provider. Karakeep
+    # authenticates every request with the caller's API key and needs no Host
+    # rewrite, so there is no karakeep-internal-api-host middleware. Fixed API
+    # paths take the strict encoded-characters default, and identity headers
+    # are stripped like in every shared chain.
+    chain-internal-api-karakeep:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-secure-headers"
+    # Internal API gateway chain for TREK as a provider. TREK authenticates
+    # every /api/v1 request with the user's read-only API key. With
+    # FORCE_HTTPS=true it answers plain HTTP with a 301 unless
+    # X-Forwarded-Proto is https, which the TREK headers middleware supplies.
+    # TREK does not check Host, so no Host rewrite is needed. Fixed API
+    # paths take the strict encoded-characters default, and identity headers
+    # are stripped like in every shared chain.
+    chain-internal-api-trek:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-trek-secure-headers"
+    # Internal API gateway chain for Immich as a provider. Immich
+    # authenticates every request with the user's API key and does not check
+    # Host, so no Host rewrite is needed. TREK proxies every thumbnail of a
+    # gallery from one address, so the loose rate limit applies, as on
+    # Immich's other chains. Identity headers are stripped like in every
+    # shared chain.
+    chain-internal-api-immich:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
+          - "middlewares-immich-secure-headers"
     chain-auth:
       chain:
         middlewares:

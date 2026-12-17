@@ -187,8 +187,10 @@ services:
 networks:
   dozzle-frontend:
     name: dozzle-frontend
+    enable_ipv6: false
     driver: bridge
   dozzle-backend:
     name: dozzle-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

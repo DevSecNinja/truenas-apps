@@ -404,16 +404,20 @@ networks:
   # alias so the app reaches the Pocket ID issuer through Traefik.
   airtrail-frontend:
     name: airtrail-frontend
+    enable_ipv6: false
     driver: bridge
     internal: true
   airtrail-backend:
     name: airtrail-backend
+    enable_ipv6: false
     internal: true
   # AirTrail to its egress proxy only.
   airtrail-egress:
     name: airtrail-egress
+    enable_ipv6: false
     internal: true
   # The proxy's route out; no other container joins it.
   airtrail-proxy-out:
     name: airtrail-proxy-out
+    enable_ipv6: false
     driver: bridge

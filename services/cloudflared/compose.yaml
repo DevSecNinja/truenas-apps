@@ -54,3 +54,8 @@ services:
       - homepage.name=Cloudflared
       - homepage.icon=cloudflare.svg
       - homepage.description=Cloudflare Tunnel Agent
+
+# The implicit default network, IPv4-only like every network in this repository.
+networks:
+  default:
+    enable_ipv6: false

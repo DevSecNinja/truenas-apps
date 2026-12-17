@@ -384,6 +384,8 @@ services:
 networks:
   outline-frontend:
     name: outline-frontend
+    enable_ipv6: false
   outline-backend:
     name: outline-backend
+    enable_ipv6: false
     internal: true

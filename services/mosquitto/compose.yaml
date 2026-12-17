@@ -95,6 +95,7 @@ services:
 networks:
   mosquitto-frontend:
     name: mosquitto-frontend
+    enable_ipv6: false
     driver: bridge
     # NOT internal — required for Docker to publish port 1883 to the host.
     # iot-backend is internal:true, so a second non-internal network is needed.
