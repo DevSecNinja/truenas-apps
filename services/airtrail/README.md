@@ -299,9 +299,11 @@ allow that host; see [Access](#access).
 
 Squid logs each request it refuses to stdout, so it shows in Dozzle as
 `DENIED <method> <domain>:<port> from <client>`. Paths and queries are never
-logged, and allowed requests are not logged at all. A new `DENIED` line
+logged. Allowed requests are not logged at all, and neither is the Compose
+healthcheck's expected `403` from `127.0.0.1` every 15 seconds. A new `DENIED` line
 after an AirTrail upgrade usually means a new data host belongs on the
 allowlist.
+
 Aircraft photos are disabled (`INTEGRATIONS_AIRCRAFT_PHOTOS_ENABLED=false`).
 
 ## Access
