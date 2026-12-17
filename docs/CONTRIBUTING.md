@@ -401,6 +401,8 @@ mise install && mise exec -- lefthook run pre-commit
 Direct `lefthook run` invocations bypass the generated hook launcher and its
 setup step.
 
+A `pre-push` hook (`scripts/pre-push-conflict-check.sh`, synced from DevSecNinja/.github) blocks a push whose branch conflicts with its PR's base branch and lists the conflicting files.
+
 Lefthook runs both the DCCD and SOPS secret unit suites before every commit. CI and the Taskfile also
 include both projects' unit and integration tests; DCCD E2E tests run separately with Docker.
 
