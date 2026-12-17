@@ -280,9 +280,24 @@ Squid allows these `dstdomain` entries:
 | `codeload.github.com`       | Redirect target of that tarball                    |
 | `api.adsbdb.com`            | Flight lookup (default provider)                   |
 | `aviationweather.gov`       | METAR weather                                      |
+| `tiles.openfreemap.org`     | Basemap style for the globe (default provider)     |
 
 Squid also denies private and special-use addresses and any port other than
-80 and 443. Map tiles load in the browser (OpenFreeMap), not on the server.
+80 and 443.
+
+The globe's basemap is split between server and browser. The server fetches
+only the OpenFreeMap style document (`/styles/positron` or `/styles/dark`)
+for `/api/map-styles/airport/style.json`; without it, AirTrail logs
+`Configured basemap provider failed` and falls back to a plain background.
+The browser then loads the tiles, glyphs and sprites from
+`tiles.openfreemap.org` directly, which AirTrail's CSP
+(`frame-ancestors` only) and Traefik's secure headers allow.
+
+Squid logs each request it refuses to stdout, so it shows in Dozzle as
+`DENIED <method> <domain>:<port> from <client>`. Paths and queries are never
+logged, and allowed requests are not logged at all. A new `DENIED` line
+after an AirTrail upgrade usually means a new data host belongs on the
+allowlist.
 Aircraft photos are disabled (`INTEGRATIONS_AIRCRAFT_PHOTOS_ENABLED=false`).
 
 ## Access
