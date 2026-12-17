@@ -149,6 +149,28 @@ services:
       - "traefik.http.routers.airtrail-rtr.middlewares=chain-auth@file"
       - "traefik.http.routers.airtrail-rtr.service=airtrail-svc"
       - "traefik.http.services.airtrail-svc.loadbalancer.server.port=3000"
+      ## MCP for Copilot app agents, which cannot pass Forward Auth (README
+      ## "MCP Server"). Outer gate: header secret on the exact MCP path,
+      ## LAN/VPN only; the HeaderRegexp guard never matches if the secret is
+      ## missing at deploy (empty Header value). Inner gate: AirTrail checks
+      ## the agent's API key in Authorization, which passes through. The
+      ## handler is stateless with JSON responses: POST carries every call,
+      ## GET returns discovery JSON or 405 for SSE; DELETE is unused. Any
+      ## other request falls through to airtrail-rtr (Forward Auth).
+      - >-
+        traefik.http.routers.airtrail-mcp-rtr.rule=Host(`airtrail.${DOMAINNAME}`) &&
+        Path(`/api/mcp`) &&
+        Header(`X-Airtrail-Mcp-Token`, `${AIRTRAIL_MCP_PROXY_TOKEN}`) &&
+        HeaderRegexp(`X-Airtrail-Mcp-Token`, `^[0-9a-f]{128}$`) &&
+        (Method(`POST`) || Method(`GET`))
+      - "traefik.http.routers.airtrail-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.airtrail-mcp-rtr.priority=110"
+      - "traefik.http.routers.airtrail-mcp-rtr.middlewares=chain-no-auth-mobile@file,airtrail-mcp-strip"
+      - "traefik.http.routers.airtrail-mcp-rtr.service=airtrail-svc"
+      - "traefik.http.routers.airtrail-mcp-rtr.observability.accesslogs=true"
+      - "traefik.http.routers.airtrail-mcp-rtr.observability.metrics=true"
+      ## Remove the header secret before forwarding to AirTrail.
+      - "traefik.http.middlewares.airtrail-mcp-strip.headers.customrequestheaders.X-Airtrail-Mcp-Token="
       ## Monitoring (Gatus, internal entrypoint, exact health path only)
       - "traefik.http.routers.airtrail-monitor.rule=Host(`airtrail.${DOMAINNAME}`) && Path(`/api/ping`) && Method(`GET`)"
       - "traefik.http.routers.airtrail-monitor.entrypoints=monitoring"

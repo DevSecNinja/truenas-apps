@@ -152,7 +152,7 @@ teardown() {
 	refute_line --regexp '^[[:space:]]*([*.]|airtrail-egress-proxy)'
 }
 
-@test "compose_routing: the browser router requires Forward Auth on https and only three routers exist" {
+@test "compose_routing: the browser router requires Forward Auth on https and only four routers exist" {
 	assert_label airtrail traefik.docker.network airtrail-frontend
 	assert_label airtrail traefik.http.routers.airtrail-rtr.rule 'Host(`airtrail.${DOMAINNAME}`)'
 	assert_label airtrail traefik.http.routers.airtrail-rtr.entrypoints https
@@ -162,7 +162,44 @@ teardown() {
 	run yq -r '[.services[] | (.labels // []) | .[] | select(test("^traefik[.]http[.]routers[.]")) |
 		capture("^traefik[.]http[.]routers[.](?P<r>[^.]+)[.]").r] | unique | sort | join(",")' "${AIRTRAIL_COMPOSE}"
 	assert_success
-	assert_output 'airtrail-api-trek,airtrail-monitor,airtrail-rtr'
+	assert_output 'airtrail-api-trek,airtrail-mcp-rtr,airtrail-monitor,airtrail-rtr'
+}
+
+@test "compose_routing: the MCP router needs the exact path, the SOPS header secret and its length guard" {
+	local rule methods
+	rule='Host(`airtrail.${DOMAINNAME}`) && Path(`/api/mcp`) && Header(`X-Airtrail-Mcp-Token`, `${AIRTRAIL_MCP_PROXY_TOKEN}`) && HeaderRegexp(`X-Airtrail-Mcp-Token`, `^[0-9a-f]{128}$`) && (Method(`POST`) || Method(`GET`))'
+	assert_label airtrail traefik.http.routers.airtrail-mcp-rtr.rule "${rule}"
+	# Only the method group may use ||; anything else could bypass the secret.
+	methods='(Method(`POST`) || Method(`GET`))'
+	[[ "${rule//"${methods}"/}" != *'||'* ]]
+	assert_label airtrail traefik.http.routers.airtrail-mcp-rtr.entrypoints https
+	assert_label airtrail traefik.http.routers.airtrail-mcp-rtr.priority 110
+	assert_label airtrail traefik.http.routers.airtrail-mcp-rtr.service airtrail-svc
+	assert_label airtrail traefik.http.routers.airtrail-mcp-rtr.observability.accesslogs true
+	assert_label airtrail traefik.http.routers.airtrail-mcp-rtr.observability.metrics true
+}
+
+@test "compose_routing: the MCP router is LAN/VPN-gated, strips its secret and passes the API key through" {
+	assert_label airtrail traefik.http.routers.airtrail-mcp-rtr.middlewares 'chain-no-auth-mobile@file,airtrail-mcp-strip'
+	run yq -r '.services.airtrail.labels[] | select(test("^traefik[.]http[.]middlewares[.]airtrail-mcp-strip[.]"))' \
+		"${AIRTRAIL_COMPOSE}"
+	assert_success
+	assert_output 'traefik.http.middlewares.airtrail-mcp-strip.headers.customrequestheaders.X-Airtrail-Mcp-Token='
+	# AirTrail's inner gate is the API key in Authorization; no chain may drop it.
+	run grep -nEi 'Authorization' "${AIRTRAIL_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml" \
+		"${AIRTRAIL_REPO_ROOT}/services/traefik/config/rules/middlewares.yml"
+	assert_failure 1
+	run yq -r '.http.middlewares."chain-no-auth-mobile".chain.middlewares | join(",")' \
+		"${AIRTRAIL_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
+	assert_success
+	assert_output 'middlewares-encoded-characters,mobile-ipallowlist,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-secure-headers'
+}
+
+@test "compose_routing: the MCP header secret is SOPS-encrypted" {
+	run grep -cE '^AIRTRAIL_MCP_PROXY_TOKEN=ENC\[AES256_GCM,data:[^]]+\]$' \
+		"${AIRTRAIL_REPO_ROOT}/services/airtrail/secret.sops.env"
+	assert_success
+	assert_output 1
 }
 
 @test "compose_routing: the monitor router serves exactly GET /api/ping and Gatus expects pong" {
