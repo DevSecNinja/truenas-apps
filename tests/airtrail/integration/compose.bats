@@ -216,7 +216,7 @@ teardown() {
 	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit'
 }
 
-@test "egress_proxy: the only domain allowlist names exactly the six AirTrail data hosts" {
+@test "egress_proxy: the only domain allowlist names exactly the seven AirTrail data hosts" {
 	run awk '$1 == "acl" && $3 ~ /^(dstdomain|dstdom_regex|url_regex|urlpath_regex|ssl::server_name|ssl::server_name_regex)$/ { print $2, $3 }' \
 		"${AIRTRAIL_SQUID_CONF}"
 	assert_success
@@ -230,7 +230,21 @@ api.github.com
 aviationweather.gov
 codeload.github.com
 davidmegginson.github.io
-raw.githubusercontent.com'
+raw.githubusercontent.com
+tiles.openfreemap.org'
+}
+
+@test "egress_proxy: only refused requests are logged, without paths or queries" {
+	run awk '$1 == "access_log"' "${AIRTRAIL_SQUID_CONF}"
+	assert_success
+	assert_output 'access_log stdio:/dev/stdout logformat=airtrail_denied denied_by_proxy'
+	run grep -xE 'acl[[:space:]]+denied_by_proxy[[:space:]]+squid_error[[:space:]]+ERR_ACCESS_DENIED' "${AIRTRAIL_SQUID_CONF}"
+	assert_success
+	run awk '$1 == "logformat" && $2 == "airtrail_denied"' "${AIRTRAIL_SQUID_CONF}"
+	assert_success
+	assert_output --partial '%>rd:%>rP'
+	# The full URL (%ru, %>ru) or path (%>rp) could carry query secrets.
+	refute_output --regexp '%[<>]?r[up]'
 }
 
 @test "egress_proxy: private, special-use and non-web destinations are denied before the only allow" {
