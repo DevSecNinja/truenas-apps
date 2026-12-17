@@ -474,7 +474,7 @@ render_trek_compose() {
 	run yq -r '.services."arr-egress-init".networks | has("api-trek")' "${bootstrap}"
 	assert_output true
 	run yq -o=json -I=0 '.services.traefik.networks."api-trek"' "${traefik}"
-	assert_output '{"ipv4_address":"172.30.100.38","aliases":["dawarich.internal-api"]}'
+	assert_output '{"ipv4_address":"172.30.100.38","aliases":["dawarich.internal-api","immich.internal-api"]}'
 	run yq -r '.networks."api-trek" | [.name, .external] | join(",")' "${traefik}"
 	assert_output 'api-trek,true'
 	run grep -rlE '^[[:space:]]+- api-trek([[:space:]]|$)|^[[:space:]]+api-trek:[[:space:]]*$' \
@@ -550,6 +550,28 @@ traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders
 	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-dawarich-secure-headers'
 	run yq -r '.["x-dawarich-environment"].APPLICATION_HOSTS' "${dawarich}"
 	assert_output 'dawarich.${DOMAINNAME}'
+}
+
+@test "compose_activation: the Immich router for TREK is read-only on TREK's exact paths from api-trek" {
+	local immich="${TREK_REPO_ROOT}/services/immich/compose.yaml"
+	local prefix='traefik.http.routers.immich-api-trek.'
+	local uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+	run yq -r ".services.\"immich-server\".labels[] | select(test(\"^${prefix}rule=\"))" "${immich}"
+	assert_success
+	# GET reads plus POST metadata search; TREK's opt-in POST /api/assets upload is excluded.
+	assert_output "${prefix}rule=Host(\`immich.internal-api\`) && ClientIP(\`172.30.100.32/29\`) && ((Method(\`GET\`) && (Path(\`/api/users/me\`) || Path(\`/api/timeline/buckets\`) || Path(\`/api/albums\`) || PathRegexp(\`^/api/albums/${uuid}\$\`) || PathRegexp(\`^/api/assets/${uuid}(/thumbnail|/original|/video/playback)?\$\`))) || (Method(\`POST\`) && Path(\`/api/search/metadata\`)))"
+	run yq -r ".services.\"immich-server\".labels[] | select(test(\"^${prefix}(entrypoints|middlewares|service|observability)\"))" "${immich}"
+	assert_output "${prefix}entrypoints=internal-api
+${prefix}middlewares=chain-internal-api-immich@file
+${prefix}service=immich
+${prefix}observability.accesslogs=true
+${prefix}observability.metrics=true"
+	# Immich does not check Host, so no immich-internal-api-host rewrite exists.
+	run yq -r '.services."immich-server".labels[] | select(test("^traefik.http.middlewares.immich-internal-api-host."))' "${immich}"
+	assert_output ""
+	run yq -r '.http.middlewares."chain-internal-api-immich".chain.middlewares | join(",")' \
+		"${TREK_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
+	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit-loose,middlewares-immich-secure-headers'
 }
 
 @test "compose_activation: Unbound resolves only trek.DOMAINNAME to svlnas" {

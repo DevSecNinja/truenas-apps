@@ -17,6 +17,13 @@ Google Photos and iCloud lock your personal photos into proprietary ecosystems w
 | `https://photos.${DOMAINNAME}`        | Web UI (Traefik forward-auth + Immich OAuth)                                          |
 | `https://photos-mobile.${DOMAINNAME}` | Mobile app endpoint (no Traefik forward-auth — Immich handles its own authentication) |
 
+TREK's Immich photo provider uses the internal-only router `immich-api-trek` on
+Traefik's `internal-api` entrypoint (`:8446`, not published) at
+`http://immich.internal-api:8446`. It allows a read-only path list, and every
+request still needs the user's Immich API key. See
+[TREK: Immich integration](trek.md#immich-integration) and
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway).
+
 ## Architecture
 
 - **Images**: [immich-app/immich-server](https://github.com/immich-app/immich), [immich-app/immich-machine-learning](https://github.com/immich-app/immich), [immich-app/postgres](https://github.com/immich-app/immich) (custom Postgres with pgvecto.rs + vectorchord extensions), [valkey/valkey](https://github.com/valkey-io/valkey)
