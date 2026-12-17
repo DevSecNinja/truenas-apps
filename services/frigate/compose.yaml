@@ -127,6 +127,7 @@ services:
 networks:
   frigate-frontend:
     name: frigate-frontend
+    enable_ipv6: false
     driver: bridge
   iot-backend:
     name: iot-backend

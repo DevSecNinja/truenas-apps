@@ -447,9 +447,11 @@ services:
 networks:
   karakeep-frontend:
     name: karakeep-frontend
+    enable_ipv6: false
     driver: bridge
   karakeep-backend:
     name: karakeep-backend
+    enable_ipv6: false
     internal: true
   karakeep-browser:
     name: karakeep-browser
@@ -458,4 +460,5 @@ networks:
     internal: true
   karakeep-browser-egress:
     name: karakeep-browser-egress
+    enable_ipv6: false
     driver: bridge

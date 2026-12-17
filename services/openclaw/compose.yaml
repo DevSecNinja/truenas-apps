@@ -161,6 +161,7 @@ services:
 networks:
   openclaw-frontend:
     name: openclaw-frontend
+    enable_ipv6: false
     driver: bridge
     ipam:
       # Fixed subnet so Traefik's static address (.30) can be the only entry in

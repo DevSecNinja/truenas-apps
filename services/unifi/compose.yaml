@@ -225,8 +225,10 @@ services:
 networks:
   unifi-frontend:
     name: unifi-frontend
+    enable_ipv6: false
     driver: bridge
   unifi-backend:
     name: unifi-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

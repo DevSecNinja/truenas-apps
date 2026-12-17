@@ -152,4 +152,5 @@ services:
 networks:
   memos-frontend:
     name: memos-frontend
+    enable_ipv6: false
     driver: bridge

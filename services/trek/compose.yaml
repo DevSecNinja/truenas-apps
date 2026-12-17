@@ -300,6 +300,7 @@ services:
 networks:
   trek-frontend:
     name: trek-frontend
+    enable_ipv6: false
     driver: bridge
   # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist).
   api-trek:

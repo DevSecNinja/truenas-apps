@@ -145,6 +145,7 @@ services:
 networks:
   arr-egress:
     name: arr-egress
+    enable_ipv6: false
     driver: macvlan
     driver_opts:
       parent: ${EGRESS_PARENT_INTERFACE}
@@ -155,23 +156,29 @@ networks:
           gateway: ${EGRESS_GATEWAY}
   arr-stack-backend:
     name: arr-stack-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # No internet access — arr apps egress via the shared arr-egress macvlan
   dawarich-backend:
     name: dawarich-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — Dawarich data services and Alloy metrics
   iot-backend:
     name: iot-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — IoT services (HA, Mosquitto, ESPHome, Frigate, wmbusmeters) communicate here
   openclaw-home-assistant:
     name: openclaw-home-assistant
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — read-only OpenClaw to the svlnas Home Assistant. No route to any other network (never VLAN50 or the production HA)
   # Internal API gateway consumer network for TREK (docs/ARCHITECTURE.md,
   # Internal API gateway). One api-<consumer> network per consumer, each a
-  # /29 from the reserved 172.30.100.32/27 block. TREK reaches provider APIs
+  # /29 from the reserved 172.30.100.32/27 block, IPv4-only: the TrueNAS
+  # daemon otherwise adds an IPv6 subnet, clients that prefer IPv6 then reach
+  # Traefik from an fdd0:: address, and the IPv4 ClientIP matchers return 404. TREK reaches provider APIs
   # only through Traefik's internal-api entrypoint (:8446); the subnet is
   # listed in internal-api-ipallowlist (traefik/config/rules/middlewares.yml)
   # and in each <provider>-api-trek router's ClientIP matcher. Traefik's
@@ -180,6 +187,7 @@ networks:
     name: api-trek
     driver: bridge
     internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
     ipam:
       config:
         - subnet: 172.30.100.32/29
@@ -191,6 +199,7 @@ networks:
     name: api-trek-export
     driver: bridge
     internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
     ipam:
       config:
         - subnet: 172.30.100.48/29
@@ -204,6 +213,7 @@ networks:
     name: api-dawarich
     driver: bridge
     internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
     ipam:
       config:
         - subnet: 172.30.100.56/29

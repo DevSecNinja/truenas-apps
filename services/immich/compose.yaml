@@ -575,23 +575,29 @@ networks:
   # ingress; replaces the former non-internal immich-frontend network.
   immich-ingress:
     name: immich-ingress
+    enable_ipv6: false
     driver: bridge
     internal: true
   immich-backend:
     name: immich-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   immich-server-outbound:
     name: immich-server-outbound
+    enable_ipv6: false
     driver: bridge
     internal: true
   immich-server-egress:
     name: immich-server-egress
+    enable_ipv6: false
     driver: bridge
   immich-ml-outbound:
     name: immich-ml-outbound
+    enable_ipv6: false
     driver: bridge
     internal: true
   immich-ml-egress:
     name: immich-ml-egress
+    enable_ipv6: false
     driver: bridge

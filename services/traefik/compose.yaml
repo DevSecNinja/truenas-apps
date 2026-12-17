@@ -234,6 +234,7 @@ services:
 networks:
   traefik-backend:
     name: traefik-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   echo-server-frontend:

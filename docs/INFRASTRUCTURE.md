@@ -1153,7 +1153,7 @@ The internal `api-trek` network is TREK's consumer network for the
 Internal API gateway. It is owned by `_bootstrap` (attached to
 `arr-egress-init` so Docker creates it) and referenced as external by `trek`
 and `traefik` only; providers such as Dawarich do not join it. It has the fixed
-subnet `172.30.100.32/29` (dynamic range `172.30.100.32/30`) from the reserved
+subnet `172.30.100.32/29` (dynamic range `172.30.100.32/30`), IPv4-only (`enable_ipv6: false`) from the reserved
 `172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist` on
 Traefik's unpublished `:8446` entrypoint.
 On rollout, run `dccd-app _bootstrap` before `dccd-all` so the network exists
@@ -1168,7 +1168,7 @@ The internal `api-trek-export` network is the TREK exporter's consumer network
 for the Internal API gateway. It is owned by `_bootstrap` (attached to
 `arr-egress-init` so Docker creates it) and referenced as external by
 `trek-export` and `traefik` only; TREK does not join it. It has the fixed
-subnet `172.30.100.48/29` (dynamic range `172.30.100.48/30`) from the reserved
+subnet `172.30.100.48/29` (dynamic range `172.30.100.48/30`), IPv4-only (`enable_ipv6: false`) from the reserved
 `172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist`.
 Traefik takes the static address `172.30.100.54` with alias
 `trek.internal-api`. On rollout, run `dccd-app _bootstrap` before `dccd-all`
@@ -1184,7 +1184,7 @@ Internal API gateway, used by Dawarich's TREK trip import. It is owned by
 `_bootstrap` (attached to `arr-egress-init` so Docker creates it) and
 referenced as external by `dawarich`, `dawarich-sidekiq` and `traefik` only;
 TREK and the other Dawarich containers do not join it. It has the fixed subnet
-`172.30.100.56/29` (dynamic range `172.30.100.56/30`) from the reserved
+`172.30.100.56/29` (dynamic range `172.30.100.56/30`), IPv4-only (`enable_ipv6: false`) from the reserved
 `172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist`.
 Traefik takes the static address `172.30.100.62` with alias
 `trek.internal-api`, and `arr-egress-init` takes the static address

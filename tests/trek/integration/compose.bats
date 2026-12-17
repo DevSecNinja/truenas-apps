@@ -470,7 +470,7 @@ render_trek_compose() {
 	local traefik="${TREK_REPO_ROOT}/services/traefik/compose.yaml"
 	run yq -o=json -I=0 '.networks."api-trek"' "${bootstrap}"
 	assert_success
-	assert_output '{"name":"api-trek","driver":"bridge","internal":true,"ipam":{"config":[{"subnet":"172.30.100.32/29","ip_range":"172.30.100.32/30"}]}}'
+	assert_output '{"name":"api-trek","driver":"bridge","internal":true,"enable_ipv6":false,"ipam":{"config":[{"subnet":"172.30.100.32/29","ip_range":"172.30.100.32/30"}]}}'
 	run yq -r '.services."arr-egress-init".networks | has("api-trek")' "${bootstrap}"
 	assert_output true
 	run yq -o=json -I=0 '.services.traefik.networks."api-trek"' "${traefik}"
@@ -507,6 +507,18 @@ ${TREK_REPO_ROOT}/services/trek/compose.yaml"
 	run yq -r '.services.traefik.ports[] | select(test("8446"))' \
 		"${TREK_REPO_ROOT}/services/traefik/compose.yaml"
 	assert_output ""
+}
+
+@test "compose_activation: every api-* consumer network is IPv4-only" {
+	# ClientIP matchers list IPv4 subnets. With IPv6 enabled, a client that
+	# prefers the AAAA answer (Dawarich's Ruby client) arrives from an fdd0::
+	# address and every router returns 404.
+	run yq -r '.networks | to_entries | map(select(.key | test("^api-"))) | map(.key + "=" + (.value.enable_ipv6 | tostring)) | join(",")' \
+		"${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml"
+	assert_success
+	assert_output --regexp '^api-[a-z-]+=false(,api-[a-z-]+=false)*$'
+	refute_output --partial '=true'
+	refute_output --partial '=null'
 }
 
 @test "compose_activation: Traefik access logs keep only safe request headers" {
