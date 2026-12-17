@@ -288,6 +288,16 @@
       groupName: null,
     },
     {
+      // Each new AirTrail digest must re-pass the image gate before merging:
+      // the owner-accepted .trivyignore.yaml entries are pinned to the
+      // current package versions (services/airtrail/README.md, Adoption Status).
+      description: "Require exact-artifact review for every AirTrail image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/airtrail/compose.yaml"],
+      automerge: false,
+      groupName: null,
+    },
+    {
       description: "Require exact-artifact review for every Trek image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/trek/compose.yaml"],

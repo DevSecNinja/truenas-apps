@@ -1031,7 +1031,7 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. Dawarich, Open Archiver, Pocket ID, and TREK use
+in their compose files today. AirTrail, Dawarich, Open Archiver, Pocket ID, and TREK use
 `docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
 `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
@@ -1052,10 +1052,12 @@ deployment, or storage-layer recovery.
 The table describes configured coverage, not proof of deployment or that the
 latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
 TREK's sidecar is configured for post-merge deployment; its evidence is synthetic,
-and host coverage is not yet verified.
+and host coverage is not yet verified. AirTrail is not deployed yet (pending
+PR #1397); its sidecar is configured only, with synthetic evidence.
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
+| AirTrail       | PostgreSQL                                          | `airtrail-db-backup`       | nfrastack 4.9.2 | GPG        | `services/airtrail/backups/db-backup/`       |
 | Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4    | GPG        | `services/bitwarden/backups/db-backup/`      |
 | Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2 | GPG        | `services/dawarich/backups/db-backup/`       |
 | Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4    | GPG        | `services/gatus/backups/db-backup/`          |
@@ -1608,6 +1610,72 @@ for PostgreSQL, MongoDB, and SQLite every Saturday. Dawarich's
 nfrastack `4.9.2` compatibility image uses the same proven v4 GPG workflow; its
 runtime-produced dump has also been decrypted and restored into a fresh
 PostgreSQL database.
+
+---
+
+## AirTrail Backup and Restore
+
+**Not deployed yet as of 2026-12-16.** The image gate is cleared by an
+owner-accepted exception (see
+[adoption status](services/airtrail.md#adoption-status-2026-12-16)). The
+sidecar is configured, but nothing runs until the pull request merges and the
+[owner rollout](services/airtrail.md#rollout-owner-steps) is done.
+
+AirTrail's nfrastack `4.9.2` compatibility sidecar, `airtrail-db-backup`, runs
+`backup-now` with `MODE=MANUAL` and `MANUAL_RUN_FOREVER=FALSE` once per full
+`dccd.sh` deployment, after `airtrail` is healthy.
+It uses `DEFAULT_COMPRESSION=ZSTD`, `DEFAULT_CHECKSUM=SHA1`,
+`DEFAULT_ENCRYPT=TRUE`, and `DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE}`
+to write a ZSTD-compressed, GPG-encrypted PostgreSQL dump of `airtrail` with a
+SHA1 sidecar to `./backups/db-backup`. `DEFAULT_CLEANUP_TIME=2880` retains
+artifacts for 48 hours. `ENABLE_NOTIFICATIONS=FALSE` keeps the job on
+`airtrail-backend` only.
+
+The backup identity follows the named-identity pattern of
+[Open Archiver](INFRASTRUCTURE.md#open-archiver-identity) and TREK rather
+than `USER_DBBACKUP`, because this image ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
+([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)).
+`CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `airtrailbackup`
+(`3140:3140`), selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`. The
+[v4 compatibility constraint](#v4-compatibility-constraint) applies.
+
+The dump covers only the database. `./data/uploads` (airline icons and any
+custom uploads) is protected only by the ZFS storage layers; see the
+[Persistent State Inventory](#additional-persistent-paths-in-covered-database-apps).
+
+Synthetic evidence (2026-12-16, rootless Podman): the job exited `0` and wrote
+a `.sql.zst.gpg` owned by `3140`. The dump was decrypted, decompressed and
+restored into a scratch PostgreSQL 18.6, which held 1 flight, 86,551 airports
+and 2 API keys. No restore has been run on the TrueNAS host.
+
+To restore:
+
+1. Stop `airtrail` so nothing writes to the database.
+2. Pick the newest
+    `./backups/db-backup/pgsql_airtrail_airtrail-db_*.sql.zst.gpg` and verify
+    its SHA1 sidecar.
+3. Decrypt with `DB_ENC_PASSPHRASE`, decompress, and pipe the SQL into
+    `psql -h airtrail-db -U airtrail -d airtrail`:
+
+    ```sh
+    gpg --batch --pinentry-mode loopback --passphrase "<DB_ENC_PASSPHRASE>" \
+      -d pgsql_airtrail_airtrail-db_<timestamp>.sql.zst.gpg \
+      | zstd -dc \
+      | psql -h airtrail-db -U airtrail -d airtrail
+    ```
+
+    `psql` must run where `airtrail-db` resolves, on `airtrail-backend`. The
+    synthetic test restored into an empty scratch database; restoring over
+    existing tables was not tested.
+
+4. Restore into the same or a newer AirTrail version; missing migrations apply
+    on start.
+5. Restore `./data/uploads` from a ZFS snapshot if the icons or custom uploads
+    are needed.
+6. Start the stack and check the health endpoint, sign-in and flights.
+
+Upstream documents its own
+[backup guidance](https://airtrail.johan.ohly.dk/docs/administration/backup).
 
 ---
 
@@ -2403,6 +2471,7 @@ backs up the named database engine, not arbitrary files on the volume).
 
 | Service        | Persistent path                                                                               | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                               |
 | -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AirTrail       | `./data/uploads`                                                                              | **Critical mutable file state** (airline icons, re-downloaded from upstream, and any custom uploads; small)                                  | vm-pool 3-layer; not deployed              | **Not** included in `airtrail-db-backup`'s PostgreSQL dump. Protected only by the ZFS storage layers; see [AirTrail backup and restore](#airtrail-backup-and-restore).                              |
 | Bitwarden      | `./data/logs`                                                                                 | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                            |
 | Dawarich       | `./data/public`, `./data/storage`                                                             | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.                 |
 | Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |

@@ -84,6 +84,7 @@ services:
       # joins those networks to scrape the exporters' :9187 endpoint. These
       # apps run on svlnas only — compose.svlazext.yaml drops these networks
       # via `networks: !override`.
+      - airtrail-backend
       - dawarich-backend
       - immich-backend
       - outline-backend
@@ -231,6 +232,9 @@ networks:
     external: true
   immich-backend:
     name: immich-backend
+    external: true
+  airtrail-backend:
+    name: airtrail-backend
     external: true
   outline-backend:
     name: outline-backend
