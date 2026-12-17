@@ -6,7 +6,7 @@
 # - HOSTNAME_OVERRIDE so metrics/logs from this host get the correct
 #   `host="svlazext"` label in Grafana Cloud.
 # - Labels: route Traefik via the svlazext-only DNS name (alloy-ext.*) and
-#   distinguish the Homepage tile.
+#   distinguish the Homepage tile, keeping the config.sha256 label.
 services:
   alloy:
     environment:
@@ -51,3 +51,6 @@ services:
       - "gatus.headers.Host=alloy-ext.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+      # Config hash: `!override` drops the base label, so repeat it here.
+      # tests/dccd/unit/server_override_config_hash.bats enforces it.
+      - "config.sha256=${CONFIG_HASH:-}"

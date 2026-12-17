@@ -129,6 +129,7 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
 - **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`.
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: All stacks reference `../shared/env/tz.env` for timezone.
+- **Homepage icons**: Service tiles (`homepage.icon` labels, `services.yaml`) and bookmarks (`bookmarks.yaml`) use the target's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA; a bookmark to a hosted site with no source repository may use the site's own icon URL. The logo must stand out on the dark slate theme: use the light/white variant for dark or thin glyphs (e.g. `sh-mosquitto-light`), avoid opaque light-coloured square tiles, check the actual file because `-light`/`-dark` meanings differ between catalogues, confirm the URL returns HTTP 200, and render the dashboard to look at it. `mdi-`/`si-` icons need a same-line `# generic-icon: <reason>` comment and are allowed only when the project has no logo, when every official mark is unusable on the dark theme (coloured glyph, reason names the rejected marks), or for `settings.yaml` `layout:` group headings (`mdi-<name>-#<tailwind-400-hex>`). `tests/homepage/icons.bats` enforces this. See [Homepage Dashboard Icons](../docs/ARCHITECTURE.md#homepage-dashboard-icons).
 
 ### Upstream Dependency Maintenance
 

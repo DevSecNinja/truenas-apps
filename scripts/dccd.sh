@@ -749,6 +749,9 @@ done'
 # Verify every Compose-managed database backup container has exited successfully
 # within the configured freshness window. Active jobs are allowed to finish for
 # up to WAIT_TIMEOUT seconds, shared across all backup containers.
+# Other one-shot services opt in with the label dccd.backup=oneshot: they get
+# the same exit, timestamp and freshness checks and must log exactly one
+# "dccd.backup: complete" line (and no "dccd.backup: failed" line) per run.
 # Optional $1 scopes discovery to a Compose project; empty checks all projects.
 check_backup_jobs() {
     local all_containers backup_containers
@@ -760,13 +763,15 @@ check_backup_jobs() {
         ${SUDO} docker ps -a \
             --filter "label=com.docker.compose.service" \
             "${project_filter[@]}" \
-            --format '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Label "dccd.backup-jobs"}}' \
+            --format '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Label "dccd.backup-jobs"}}\t{{.Label "dccd.backup"}}' \
             2>/dev/null
     ); then
         log_error "Unable to discover database backup containers"
         return 1
     fi
-    backup_containers=$(printf '%s\n' "${all_containers}" | awk -F '\t' '$3 ~ /-db-backup$/')
+    # Empty fields become "-": read collapses consecutive tab separators.
+    backup_containers=$(printf '%s\n' "${all_containers}" | awk 'BEGIN { FS = OFS = "\t" }
+        $3 ~ /-db-backup$/ || $5 != "" { for (i = 1; i <= 5; i++) if ($i == "") $i = "-"; print }')
 
     if [ -z "${backup_containers}" ]; then
         log_warn "No database backup containers found; skipping backup freshness check"
@@ -781,10 +786,19 @@ check_backup_jobs() {
 
     local checked=0
     local failed=0
-    local container_id container_name service_name expected_jobs
-    while IFS=$'\t' read -r container_id container_name service_name expected_jobs; do
+    local container_id container_name service_name expected_jobs backup_mode
+    while IFS=$'\t' read -r container_id container_name service_name expected_jobs backup_mode; do
         [ -z "${container_id}" ] && continue
         checked=$((checked + 1))
+        [ "${expected_jobs}" = "-" ] && expected_jobs=""
+        # The -db-backup naming convention wins; otherwise the label decides.
+        if [[ "${service_name}" == *-db-backup ]]; then
+            backup_mode=""
+        elif [ "${backup_mode}" != "oneshot" ]; then
+            log_error "${container_name}: invalid dccd.backup label (only oneshot is supported)"
+            failed=$((failed + 1))
+            continue
+        fi
 
         local state exit_code started_at finished_at
         local inspect_output=""
@@ -861,6 +875,34 @@ check_backup_jobs() {
             ); then
                 log_error "${container_name}: unable to read backup logs"
                 failed=$((failed + 1))
+                continue
+            fi
+
+            local age_display
+            if [ "${age_seconds}" -lt 3600 ]; then
+                age_display="$((age_seconds / 60))m"
+            else
+                age_display="$((age_seconds / 60 / 60))h"
+            fi
+
+            if [ "${backup_mode}" = "oneshot" ]; then
+                local oneshot_line oneshot_completions=0 oneshot_failed=0
+                while IFS= read -r oneshot_line; do
+                    if [[ "${oneshot_line}" =~ ^dccd\.backup:\ complete([[:space:]]|$) ]]; then
+                        oneshot_completions=$((oneshot_completions + 1))
+                    elif [[ "${oneshot_line}" =~ ^dccd\.backup:\ failed([[:space:]]|$) ]]; then
+                        oneshot_failed=1
+                    fi
+                done <<<"${backup_logs}"
+                if [ "${oneshot_failed}" -eq 1 ]; then
+                    log_error "${container_name}: backup job reported a failure"
+                    failed=$((failed + 1))
+                elif [ "${oneshot_completions}" -ne 1 ]; then
+                    log_error "${container_name}: expected one 'dccd.backup: complete' line in this run, found ${oneshot_completions}"
+                    failed=$((failed + 1))
+                else
+                    log_result "${service_name}: successful backup job confirmed in logs (${age_display} ago)"
+                fi
                 continue
             fi
 
@@ -973,12 +1015,6 @@ check_backup_jobs() {
                 continue
             fi
 
-            local age_display
-            if [ "${age_seconds}" -lt 3600 ]; then
-                age_display="$((age_seconds / 60))m"
-            else
-                age_display="$((age_seconds / 60 / 60))h"
-            fi
             log_result "${service_name}: successful backup confirmed in logs (${age_display} ago)"
         fi
     done <<<"${backup_containers}"
@@ -1967,7 +2003,7 @@ usage() {
     Options:
       -a <name>       Only deploy the specified app (optional - matches directory name)
       -b <name>       Specify the remote branch to track (default: main)
-      -B              Check database backup jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the app when -a is used)
+      -B              Check database backup jobs and dccd.backup=oneshot jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the app when -a is used)
       -d <path>       Specify the base directory of the git repository (required)
       -D              Decrypt-only: git sync then decrypt all SOPS secret files, skip deploying
       -f              Force redeploy, skip the hash comparison check (optional)

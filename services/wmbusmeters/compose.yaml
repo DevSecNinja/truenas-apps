@@ -85,7 +85,7 @@ services:
       # Homepage
       - homepage.group=IoT
       - homepage.name=wmbusmeters
-      - homepage.icon=mdi-gauge-#ffffff
+      - homepage.icon=mdi-gauge-#38bdf8 # generic-icon: wmbusmeters only publishes opaque white-square marks (add-on M-Bus tile, org avatar)
       - homepage.description=Wireless M-Bus smart meter reader
       # Config hash — triggers container recreation when ./config changes
       - "config.sha256=${CONFIG_HASH:-}"
