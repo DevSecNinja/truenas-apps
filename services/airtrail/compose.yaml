@@ -106,6 +106,8 @@ services:
       OAUTH_AUTO_REGISTER: "true"
       OAUTH_BUTTON_TEXT: Log in with Pocket ID
       OAUTH_HIDE_PASSWORD_FORM: "true"
+      # Redirect /login straight to Pocket ID; /login?autoLogin=false skips it.
+      OAUTH_AUTO_LOGIN: "true"
     restart: on-failure:3
     networks:
       - airtrail-frontend
