@@ -198,7 +198,8 @@ services:
     networks:
       - airtrail-egress
       - airtrail-proxy-out
-    mem_limit: ${PROXY_MEM_LIMIT:-128m}
+    # Squid is OOM-killed at startup below 256m on TrueNAS Docker (#1439).
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
     pids_limit: 100
     security_opt:
       - no-new-privileges=true
