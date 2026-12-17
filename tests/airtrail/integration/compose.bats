@@ -156,13 +156,37 @@ teardown() {
 	assert_label airtrail traefik.docker.network airtrail-frontend
 	assert_label airtrail traefik.http.routers.airtrail-rtr.rule 'Host(`airtrail.${DOMAINNAME}`)'
 	assert_label airtrail traefik.http.routers.airtrail-rtr.entrypoints https
-	assert_label airtrail traefik.http.routers.airtrail-rtr.middlewares chain-auth@file
+	assert_label airtrail traefik.http.routers.airtrail-rtr.middlewares chain-auth-airtrail@file
 	assert_label airtrail traefik.http.routers.airtrail-rtr.service airtrail-svc
 	assert_label airtrail traefik.http.services.airtrail-svc.loadbalancer.server.port 3000
 	run yq -r '[.services[] | (.labels // []) | .[] | select(test("^traefik[.]http[.]routers[.]")) |
 		capture("^traefik[.]http[.]routers[.](?P<r>[^.]+)[.]").r] | unique | sort | join(",")' "${AIRTRAIL_COMPOSE}"
 	assert_success
 	assert_output 'airtrail-api-trek,airtrail-monitor,airtrail-rtr'
+}
+
+@test "compose_routing: the browser chain swaps in AirTrail's headers and keeps every other shared step" {
+	local rules="${AIRTRAIL_REPO_ROOT}/services/traefik/config/rules"
+	run yq -r '.http.middlewares["chain-auth-airtrail"].chain.middlewares | join(",")' "${rules}/middlewares-chains.yml"
+	assert_success
+	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-airtrail-secure-headers,middlewares-forward-auth'
+	# Identical to the shared headers apart from the CSP and the
+	# Permissions-Policy, which uses the standard syntax browsers accept.
+	run yq -o=json -I=0 '.http.middlewares["middlewares-airtrail-secure-headers"].headers | del(.customResponseHeaders["Content-Security-Policy"]) | del(.permissionsPolicy)' "${rules}/middlewares.yml"
+	assert_success
+	local airtrail="${output}"
+	run yq -o=json -I=0 '.http.middlewares["middlewares-secure-headers"].headers | del(.customResponseHeaders["Content-Security-Policy"]) | del(.permissionsPolicy)' "${rules}/middlewares.yml"
+	assert_success
+	assert_equal "${airtrail}" "${output}"
+	run yq -r '.http.middlewares["middlewares-airtrail-secure-headers"].headers.permissionsPolicy' "${rules}/middlewares.yml"
+	assert_output 'camera=(), geolocation=(), microphone=(), payment=(), usb=()'
+}
+
+@test "compose_routing: the AirTrail CSP opens only the globe's tile hosts and same-origin workers" {
+	run yq -r '.http.middlewares["middlewares-airtrail-secure-headers"].headers.customResponseHeaders["Content-Security-Policy"]' \
+		"${AIRTRAIL_REPO_ROOT}/services/traefik/config/rules/middlewares.yml"
+	assert_success
+	assert_output "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org https://services.arcgisonline.com https://api.rainviewer.com https://tilecache.rainviewer.com; worker-src 'self'; frame-ancestors 'none'"
 }
 
 @test "compose_routing: the monitor router serves exactly GET /api/ping and Gatus expects pong" {

@@ -290,8 +290,8 @@ only the OpenFreeMap style document (`/styles/positron` or `/styles/dark`)
 for `/api/map-styles/airport/style.json`; without it, AirTrail logs
 `Configured basemap provider failed` and falls back to a plain background.
 The browser then loads the tiles, glyphs and sprites from
-`tiles.openfreemap.org` directly, which AirTrail's CSP
-(`frame-ancestors` only) and Traefik's secure headers allow.
+`tiles.openfreemap.org` directly. The Traefik CSP on the browser router must
+allow that host; see [Access](#access).
 
 Squid logs each request it refuses to stdout, so it shows in Dozzle as
 `DENIED <method> <domain>:<port> from <client>`. Paths and queries are never
@@ -302,16 +302,48 @@ Aircraft photos are disabled (`INTEGRATIONS_AIRCRAFT_PHOTOS_ENABLED=false`).
 
 ## Access
 
-| Route                                                            | Entrypoint                            | Authentication                                        | Purpose                   |
-| ---------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------- | ------------------------- |
-| `https://airtrail.${DOMAINNAME}`                                 | `https`                               | `chain-auth@file` (Forward Auth), then Pocket ID OIDC | Web UI                    |
-| `GET /api/ping` on `airtrail.${DOMAINNAME}`                      | `monitoring` (`:8444`, not published) | `chain-no-auth@file`, exact path and method           | Gatus                     |
-| `GET` on three API paths via `http://airtrail.internal-api:8446` | `internal-api` (not published)        | AirTrail API key                                      | [TREK](#trek-integration) |
+| Route                                                            | Entrypoint                            | Authentication                                                 | Purpose                   |
+| ---------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------------- | ------------------------- |
+| `https://airtrail.${DOMAINNAME}`                                 | `https`                               | `chain-auth-airtrail@file` (Forward Auth), then Pocket ID OIDC | Web UI                    |
+| `GET /api/ping` on `airtrail.${DOMAINNAME}`                      | `monitoring` (`:8444`, not published) | `chain-no-auth@file`, exact path and method                    | Gatus                     |
+| `GET` on three API paths via `http://airtrail.internal-api:8446` | `internal-api` (not published)        | AirTrail API key                                               | [TREK](#trek-integration) |
 
 Forward Auth is the outer gate
 ([#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280)); the
 monitor router uses the exact-path form from
 [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364).
+
+`chain-auth-airtrail@file` is `chain-auth@file` with
+`middlewares-airtrail-secure-headers` in place of the shared headers. Its
+Content Security Policy is the shared one plus what the MapLibre globe needs,
+checked in the `v3.15.1` source:
+
+| Directive     | Added                                                            | Why                                                                    |
+| ------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `connect-src` | `https://tiles.openfreemap.org`                                  | Default basemap: TileJSON, vector and raster tiles, glyphs and sprites |
+| `connect-src` | `https://services.arcgisonline.com`                              | Satellite basemap tiles                                                |
+| `connect-src` | `https://api.rainviewer.com`, `https://tilecache.rainviewer.com` | Optional weather radar layer                                           |
+| `img-src`     | `blob:`                                                          | Icon upload previews and OpenAIP symbols                               |
+| `worker-src`  | `'self'`                                                         | MapLibre's same-origin worker                                          |
+
+With the shared `connect-src 'self'`, the browser could not load the
+OpenFreeMap tiles, and the globe stayed blank. The middleware also sends the
+standard `Permissions-Policy` syntax (`camera=(), geolocation=(), ...`); the
+shared middleware's older form is rejected by browsers.
+
+Expected console messages, left blocked on purpose:
+
+- `Failed to check for new versions`: the in-app release check calls
+    `api.github.com`. AirTrail has no setting to turn it off; Renovate tracks
+    releases instead.
+- A blocked `fonts.googleapis.com` stylesheet: AirTrail's CSS imports Public
+    Sans from Google Fonts. No third-party font requests are made; the system
+    font fallback applies.
+- `GET /airport-overlay.pmtiles 404`: an upstream image bug in `v3.15.1`. The
+    Dockerfile copies the file into `build/client` after `bun run build`, and
+    adapter-node only serves files in its build-time asset manifest. The
+    "Detailed" airport overlay (the default) does not load; the rest of the
+    map does.
 
 ### Pocket ID Sign-In
 

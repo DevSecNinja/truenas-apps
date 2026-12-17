@@ -146,7 +146,7 @@ services:
       ## Browser access: Forward Auth outside, Pocket ID OIDC inside.
       - "traefik.http.routers.airtrail-rtr.rule=Host(`airtrail.${DOMAINNAME}`)"
       - "traefik.http.routers.airtrail-rtr.entrypoints=https"
-      - "traefik.http.routers.airtrail-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.airtrail-rtr.middlewares=chain-auth-airtrail@file"
       - "traefik.http.routers.airtrail-rtr.service=airtrail-svc"
       - "traefik.http.services.airtrail-svc.loadbalancer.server.port=3000"
       ## Monitoring (Gatus, internal entrypoint, exact health path only)
