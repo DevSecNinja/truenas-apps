@@ -12,8 +12,8 @@ source for [TREK](trek.md).
     and `.trivyignore.yaml` scopes each one to its exact in-image path and
     package version until 2027-03-16. On 2026-12-17 the owner also accepted
     the [`nfrastack/db-backup` 4.9.2 sidecar](#db-backup-sidecar-exception)
-    with a dated exception. The owner still fills in the approval fields of
-    both exceptions personally. See
+    with a dated exception. The owner's chat decisions are recorded as the
+    approval of both exceptions. See
     [Adoption Status](#adoption-status-2026-12-16).
 
 ## Why
@@ -85,6 +85,9 @@ updates are not automated, which is consistent with the findings above.
 - 2026-12-17, chat instruction: accept a dated exception for the db-backup
     sidecar ("Backup sidecar is fine for now with a dated exception"). See
     [db-backup Sidecar Exception](#db-backup-sidecar-exception).
+- 2026-12-17, chat instruction: the owner's explicit chat decisions count as
+    the approval of both exception records, instead of signing them himself
+    ("Nah I'm not going to fill in those records. Bit too bureaucratic"). An agent recorded them.
 
 ### Image Gate Result
 
@@ -101,7 +104,8 @@ pull request updates these digests yet. The exception does not cover them.
 
 ### Accepted Exception
 
-The approval fields stay empty until the owner fills them in personally.
+The approval fields record the owner's chat decisions; an agent filled them
+in at the owner's direction.
 
 ```text
 Status:            ACCEPTED BY OWNER 2026-12-16 (chat instruction)
@@ -121,8 +125,8 @@ Compensating:      svlnas only (LAN or WireGuard); Forward Auth outside, Pocket 
                    (internal networks + Squid domain allowlist); TREK gateway route GET-only on 3 paths
                    with a flight.read.own key
 Expiry:            2027-03-16 (90 days) or the next AirTrail release, whichever is first
-Approved by:
-Approval date:
+Approved by:       owner (chat decision, recorded by agent)
+Approval date:     2026-12-16
 Review date:
 ```
 
@@ -174,8 +178,8 @@ Residual:          root s6 with a writable root filesystem and default capabilit
                    that AirTrail itself uses
 Remediation:       the db-backup v5 migration, unblocked by the AGE key rotation in issue #1083
 Expiry:            2027-03-16, or when the v5 migration lands, whichever is first
-Approved by:
-Approval date:
+Approved by:       owner (chat decision, recorded by agent)
+Approval date:     2026-12-17
 Review date:
 ```
 
@@ -315,15 +319,15 @@ monitor router uses the exact-path form from
 
 ### Pocket ID Sign-In
 
-| Setting     | Value                                                                                                          |
-| ----------- | -------------------------------------------------------------------------------------------------------------- |
-| Client      | Dedicated confidential client **AirTrail**; owner-only allowed group                                           |
-| Discovery   | `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                                    |
-| Callback    | `https://airtrail.${DOMAINNAME}/login`                                                                         |
-| Scopes      | `openid profile email`                                                                                         |
-| PKCE        | S256, automatic                                                                                                |
-| Credentials | `AIRTRAIL_OAUTH_CLIENT_ID` and `AIRTRAIL_OAUTH_CLIENT_SECRET` from SOPS                                        |
-| Behaviour   | Auto-register on; button "Log in with Pocket ID"; password login form hidden (`OAUTH_HIDE_PASSWORD_FORM=true`) |
+| Setting     | Value                                                                                                                                                                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client      | Dedicated confidential client **AirTrail**; owner-only allowed group                                                                                                                                                                                 |
+| Discovery   | `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                                                                                                                                                                          |
+| Callback    | `https://airtrail.${DOMAINNAME}/login`                                                                                                                                                                                                               |
+| Scopes      | `openid profile email`                                                                                                                                                                                                                               |
+| PKCE        | S256, automatic                                                                                                                                                                                                                                      |
+| Credentials | `AIRTRAIL_OAUTH_CLIENT_ID` and `AIRTRAIL_OAUTH_CLIENT_SECRET` from SOPS                                                                                                                                                                              |
+| Behaviour   | Auto-register on; button "Log in with Pocket ID"; password login form hidden (`OAUTH_HIDE_PASSWORD_FORM=true`); `/login` redirects straight to Pocket ID (`OAUTH_AUTO_LOGIN=true`, [#1441](https://github.com/DevSecNinja/truenas-apps/issues/1441)) |
 
 The environment values lock the matching fields under **Settings → OAuth**.
 AirTrail links an OAuth sign-in to an existing account by username
@@ -332,14 +336,64 @@ is the only configured IdP.
 
 ### Owner Bootstrap (`/setup`)
 
+The instance owner (`isOwner`, no role) can be created only on the setup page
+`/setup` (`/api/users/setup`). It needs a username and password, and it closes
+as soon as any user exists. Until then `/login` redirects to `/setup`, so the
+Pocket ID button is not reachable. OAuth auto-registration and OAuth role
+mapping create role users, never the owner, and no environment option creates
+one (checked in the AirTrail `v3.15.1` source, 2026-12-17).
+
+The least manual path takes one form and one password entry:
+
+1. On `/setup`, use **the same username as your Pocket ID
+    `preferred_username`** and a long random password stored in 1Password.
+2. Choose **Log in with Pocket ID**. AirTrail finds the local account by
+    username and asks for that password once ("Log in with your AirTrail
+    password to link this OAuth account"), even though the password form is
+    otherwise hidden. The accounts are then linked; no step under
+    **Settings → Security** is needed.
+3. From then on, Pocket ID signs you straight in.
+
+AirTrail cannot remove a password, so keep it in 1Password. The login page
+does not offer it (`OAUTH_HIDE_PASSWORD_FORM=true`), and Forward Auth stays in
+front.
+
 <!-- dprint-ignore -->
-!!! warning "Create the owner on `/setup` before anyone signs in with Pocket ID"
-    The instance owner (`is_owner`, no role) can be created only on the setup
-    page `/setup` (`/api/users/setup`), which refuses once any user exists.
-    OAuth auto-registration creates regular role users, not the owner. Create
-    the owner on `/setup` first, then link Pocket ID under **Settings**.
-    The setup form is separate from the hidden login password form; this
-    was not verified in the synthetic test.
+!!! warning "Finish `/setup` before anyone signs in with Pocket ID"
+    If an OAuth user were created first, `/setup` would close and the
+    instance would have no owner; only the SQL console or direct database
+    access could repair that.
+
+### Sign-In When Pocket ID Is Down
+
+Checked in the AirTrail `v3.15.1` source (2026-12-17); not exercised in a
+test.
+
+1. **Forward Auth:** the outer gate does not depend on Pocket ID. Its chooser
+    also offers Microsoft Entra ID on svlnas (see
+    [Traefik Forward Auth](traefik-forward-auth.md#identity-providers)).
+2. **Skip the redirect:** open `https://airtrail.${DOMAINNAME}/login?autoLogin=false`.
+    The login page skips auto-login when the URL contains `autoLogin=false`,
+    and a failed OAuth callback sends you there itself.
+3. **Sign in with the owner password:** the form stays hidden, because
+    `OAUTH_HIDE_PASSWORD_FORM=true` comes from the environment and locks the
+    UI setting. The login endpoint still accepts the password, since it does
+    not check that setting. On the `/login?autoLogin=false` page, open the
+    browser console and run:
+
+    ```js
+    const f = new FormData();
+    f.set('username', prompt('AirTrail username'));
+    f.set('password', prompt('AirTrail password'));
+    await fetch('/api/users/login', { method: 'POST', body: f });
+    location.href = '/';
+    ```
+
+The owner password is the one set on `/setup`; keep it in 1Password (see
+[Owner Bootstrap](#owner-bootstrap-setup)). There is no environment toggle
+that bypasses OAuth. To show the form instead, set
+`OAUTH_HIDE_PASSWORD_FORM` to `"false"` in `compose.yaml` and redeploy; DCCD
+resets manual host edits, so this needs a commit.
 
 ## TREK Integration
 
@@ -487,21 +541,13 @@ first-run `/setup` flow.
 !!! note "Remaining owner steps"
     The image gate is cleared by the
     [accepted exception](#accepted-exception) and the
-    [db-backup sidecar exception](#db-backup-sidecar-exception). The Pocket ID
-    client and the secrets are done. Before merge the owner still fills in
-    the approval fields of both exceptions. The second phase requires the pull
-    request to have merged.
+    [db-backup sidecar exception](#db-backup-sidecar-exception), both
+    approved. The Pocket ID client and the secrets are done. The remaining
+    steps require the pull request to have merged.
 
 ### Before Merge
 
-Run these on this PR branch.
-
-1. Fill in **Approved by** and **Approval date** of the
-    [accepted exception](#accepted-exception) and the
-    [db-backup sidecar exception](#db-backup-sidecar-exception) personally.
-    Agents never fill approval fields.
-
-Done on 2026-12-17: the owner accepted the db-backup sidecar exception,
+Nothing remains. Done on 2026-12-17: the owner accepted the db-backup sidecar exception,
 created the Pocket ID client **AirTrail** (confidential, PKCE, callback
 `https://airtrail.${DOMAINNAME}/login`, owner-only group; see
 [Pocket ID Sign-In](#pocket-id-sign-in)), and filled
@@ -550,8 +596,9 @@ scheduled DCCD job before merging, or run the steps promptly after merge.
     ```
 
 5. First run: open `https://airtrail.${DOMAINNAME}` (Forward Auth), create the
-    owner on `/setup` (see [Owner Bootstrap](#owner-bootstrap-setup)), then
-    link Pocket ID under **Settings**. Wait for the airport import. Under
+    owner on `/setup` with your Pocket ID username, then choose **Log in with
+    Pocket ID** and enter the setup password once to link the accounts (see
+    [Owner Bootstrap](#owner-bootstrap-setup)). Wait for the airport import. Under
     **Settings → Security → API Keys**, create a key named **TREK** with the
     **Read only** template (`flight.read.own`).
 
