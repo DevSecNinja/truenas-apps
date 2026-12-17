@@ -3,7 +3,8 @@
 [AirTrail](https://github.com/johanohly/AirTrail) is a self-hosted flight log.
 It records past and planned flights, shows them on a world map, and keeps
 per-user statistics. In this repository it also serves as a read-only flight
-source for [TREK](trek.md).
+source for [TREK](trek.md) and for the owner's GitHub Copilot app through its
+[MCP server](#mcp-server).
 
 <!-- dprint-ignore -->
 !!! warning "Image gate cleared by an owner-accepted exception"
@@ -22,6 +23,8 @@ source for [TREK](trek.md).
 - Let TREK import flights into trips through the
     [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway), read-only,
     without placing TREK behind Forward Auth.
+- Let agents in the owner's GitHub Copilot app read the flight log through
+    AirTrail's [MCP server](#mcp-server) with a read-only API key.
 - Supersedes the stale draft PR
     [#489](https://github.com/DevSecNinja/truenas-apps/pull/489).
 
@@ -123,7 +126,8 @@ Scope:             each entry pinned to the exact in-image path (language packag
 Compensating:      svlnas only (LAN or WireGuard); Forward Auth outside, Pocket ID OIDC inside;
                    non-root 3140, read-only root, cap_drop ALL, no-new-privileges; no direct internet
                    (internal networks + Squid domain allowlist); TREK gateway route GET-only on 3 paths
-                   with a flight.read.own key
+                   with a flight.read.own key; /api/mcp (MCP SDK path) gated by a header secret and
+                   the LAN/VPN allowlist instead of Forward Auth, then a read-only API key
 Expiry:            2027-03-16 (90 days) or the next AirTrail release, whichever is first
 Approved by:       owner (chat decision, recorded by agent)
 Approval date:     2026-12-16
@@ -308,16 +312,18 @@ Aircraft photos are disabled (`INTEGRATIONS_AIRCRAFT_PHOTOS_ENABLED=false`).
 
 ## Access
 
-| Route                                                            | Entrypoint                            | Authentication                                                 | Purpose                   |
-| ---------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------------- | ------------------------- |
-| `https://airtrail.${DOMAINNAME}`                                 | `https`                               | `chain-auth-airtrail@file` (Forward Auth), then Pocket ID OIDC | Web UI                    |
-| `GET /api/ping` on `airtrail.${DOMAINNAME}`                      | `monitoring` (`:8444`, not published) | `chain-no-auth@file`, exact path and method                    | Gatus                     |
-| `GET` on three API paths via `http://airtrail.internal-api:8446` | `internal-api` (not published)        | AirTrail API key                                               | [TREK](#trek-integration) |
+| Route                                                            | Entrypoint                            | Authentication                                                                 | Purpose                        |
+| ---------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------ |
+| `https://airtrail.${DOMAINNAME}`                                 | `https`                               | `chain-auth-airtrail@file` (Forward Auth), then Pocket ID OIDC                 | Web UI                         |
+| `POST` or `GET` `https://airtrail.${DOMAINNAME}/api/mcp`         | `https`                               | Header secret and `chain-no-auth-mobile@file` (LAN/VPN), then AirTrail API key | [Copilot app MCP](#mcp-server) |
+| `GET /api/ping` on `airtrail.${DOMAINNAME}`                      | `monitoring` (`:8444`, not published) | `chain-no-auth@file`, exact path and method                                    | Gatus                          |
+| `GET` on three API paths via `http://airtrail.internal-api:8446` | `internal-api` (not published)        | AirTrail API key                                                               | [TREK](#trek-integration)      |
 
-Forward Auth is the outer gate
-([#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280)); the
-monitor router uses the exact-path form from
-[#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364).
+Forward Auth is the outer gate for the web UI
+([#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280)). The MCP
+router uses the header-secret form of that rule with the LAN/VPN allowlist
+instead; see [MCP Server](#mcp-server). The monitor router uses the exact-path
+form from [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364).
 
 `chain-auth-airtrail@file` is `chain-auth@file` with
 `middlewares-airtrail-secure-headers` in place of the shared headers. Its
@@ -469,6 +475,346 @@ metrics enabled, like every `internal-api` router; see
 [Internal API observability](../ARCHITECTURE.md#internal-api-observability).
 TREK-side setup is in [TREK: AirTrail integration](trek.md#airtrail-integration).
 
+## MCP Server
+
+AirTrail's built-in
+[MCP server](https://airtrail.johan.ohly.dk/docs/api/model-context-protocol)
+lets agents in the GitHub Copilot app read the owner's flight log. It uses
+stateless Streamable HTTP at `/api/mcp` with JSON responses to `POST` and
+offers 27 tools. `tools/list` always shows all 27, whatever the key's scopes.
+AirTrail checks scopes on each call and answers a missing scope with the tool
+error "The credential requires `<scope>`". Every call also needs the user's
+role permission. Facts below were checked against the upstream source at tag
+`v3.15.1` (`src/lib/api/v1/operations.ts`, `src/lib/api/v1/scopes.ts`,
+`src/lib/server/mcp/server.ts`, `src/routes/api/mcp/+server.ts`) and the
+[API keys documentation](https://airtrail.johan.ohly.dk/docs/features/api-keys).
+
+<!-- dprint-ignore -->
+!!! danger "Owner's desktop client only"
+    The header secret and the API key are for the owner's GitHub Copilot app
+    on the desktop. Never configure them for OpenClaw, Hermes, Paperclip or
+    any other automated or shared agent: every caller reads the owner's
+    flight history.
+
+The 15 read tools and the scopes each one needs:
+
+| Tools                                                                                                                                                       | Required scopes                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `airtrail_get_profile` and the resource `airtrail://profile`                                                                                                | `profile.read`                      |
+| `airtrail_list_flights`, `airtrail_get_flight`                                                                                                              | `flight.read.own`                   |
+| `airtrail_export_flights`                                                                                                                                   | `flight.export.own`                 |
+| `airtrail_get_flight_track`                                                                                                                                 | `tracks.read` and `flight.read.own` |
+| `airtrail_get_stats`                                                                                                                                        | `stats.read` and `flight.read.own`  |
+| `airtrail_search_airports`, `airtrail_get_airport`, `airtrail_search_airlines`, `airtrail_get_airline`, `airtrail_search_aircraft`, `airtrail_get_aircraft` | `reference_data.read`               |
+| `airtrail_list_custom_fields`                                                                                                                               | `custom_fields.read`                |
+| `airtrail_list_visited_countries`                                                                                                                           | `visited_countries.read`            |
+| `airtrail_list_shares`                                                                                                                                      | `shares.read`                       |
+
+A `scope=user` or `scope=all` argument that selects another user's flights
+needs the `.any` scopes, which the [Copilot MCP key](#copilot-mcp-key) does
+not get.
+
+The 12 write tools all fail with that key:
+
+| Tools                                                                                                     | Required scopes                        |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `airtrail_create_flight`                                                                                  | `flight.create.own`                    |
+| `airtrail_update_flight`, `airtrail_lookup_flight_details` (writes the looked-up details into the flight) | `flight.update.own`                    |
+| `airtrail_delete_flight`                                                                                  | `flight.delete.own`                    |
+| `airtrail_set_flight_track`, `airtrail_delete_flight_track`                                               | `tracks.write` and `flight.update.own` |
+| `airtrail_update_preferences`                                                                             | `preferences.write`                    |
+| `airtrail_set_visited_country`, `airtrail_remove_visited_country`                                         | `visited_countries.write`              |
+| `airtrail_create_share`, `airtrail_update_share`, `airtrail_delete_share`                                 | `shares.write`                         |
+
+### How the Gate Works
+
+AirTrail's `/api/mcp` authenticates from the `Authorization` header only,
+never from cookies. The Copilot app cannot complete Forward Auth, but it can
+send custom headers. Two gates apply.
+
+**Outer gate (Traefik).** The `airtrail-mcp-rtr` router (priority 110) matches
+only when all of these hold:
+
+- Host is `airtrail.${DOMAINNAME}` and the path is exactly `/api/mcp`
+- Method is `POST` or `GET`
+- `X-Airtrail-Mcp-Token` equals `${AIRTRAIL_MCP_PROXY_TOKEN}` and is 128
+    lowercase hex characters
+
+After a match, `chain-no-auth-mobile@file` applies the `mobile-ipallowlist`
+source allowlist (LAN and VPN), strips identity headers, rate limits and sets
+secure headers. The `airtrail-mcp-strip` middleware then removes
+`X-Airtrail-Mcp-Token`, so AirTrail never sees the header secret. Any request
+without the right header, on another path or with another method falls through
+to `airtrail-rtr` and Forward Auth. Because `airtrail-rtr` matches the whole
+host, such requests reach Forward Auth rather than a 404.
+
+**Inner gate (AirTrail).** `Authorization: Bearer <AirTrail API key>` passes
+through Traefik untouched. AirTrail checks the key, then the key's scopes and
+the user's role on every tool call.
+
+`POST` carries every MCP call. A `GET` without `Accept: text/event-stream`
+returns AirTrail's public discovery JSON, which needs no key. A `GET` with
+that header needs the key and then gets 405, which tells the client there is
+no SSE stream. `DELETE` also needs the key and returns 405; it is not routed.
+The TREK router `airtrail-api-trek` is unchanged and still returns 404 for
+`/api/mcp`.
+
+```mermaid
+flowchart LR
+    Client["Copilot app"] --> Match{"airtrail-mcp-rtr: header secret, path and method match?"}
+    Match -->|No| FA["airtrail-rtr: Forward Auth"]
+    Match -->|Yes| Source{"LAN or VPN source?"}
+    Source -->|No| Deny["403"]
+    Source -->|Yes| Key{"AirTrail: valid API key?"}
+    Key -->|No| Unauth["401"]
+    Key -->|Yes| Tools["MCP tools: scope and role checked per call"]
+```
+
+### Why a Header Secret and Not AirTrail OAuth
+
+AirTrail also supports OAuth for MCP clients (dynamic client registration,
+PKCE). Its OAuth endpoints (`/.well-known/oauth-protected-resource/api/mcp`
+and `/oauth/...`) stay behind Forward Auth, which the Copilot app cannot pass.
+The edge still needs an outer gate, and the repository's outer-gate rule
+([#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280)) recognises a
+header secret only as an exact ``Header(`Name`, `${VAR}`)`` matcher with a
+SOPS-encrypted `VAR`. The design follows the Dozzle precedent: a header-secret
+router ([#1359](https://github.com/DevSecNinja/truenas-apps/pull/1359)) with
+a bearer credential as the inner gate
+([#1412](https://github.com/DevSecNinja/truenas-apps/pull/1412)).
+
+With a wrong or missing key, AirTrail answers 401 with an OAuth
+`WWW-Authenticate` challenge. A client that then tries OAuth discovery reaches
+only Forward Auth and fails without harm. Keep the key in the client correct.
+
+### Fail-Closed Guard
+
+If `AIRTRAIL_MCP_PROXY_TOKEN` is missing at deploy, the header matcher renders
+with an empty value:
+
+```text
+Header(`X-Airtrail-Mcp-Token`, ``)
+```
+
+The ``HeaderRegexp(`X-Airtrail-Mcp-Token`, `^[0-9a-f]{128}$`)`` matcher
+requires a 128-character value at the same time, which makes the router
+unmatchable. Every request then goes to Forward Auth. `airtrail-init` does not
+check this secret on purpose: a missing value only closes the MCP route and
+must not stop AirTrail.
+
+### Copilot MCP Key
+
+The API key named **Copilot MCP** gets exactly these nine read scopes:
+`profile.read`, `flight.read.own`, `flight.export.own`, `tracks.read`,
+`stats.read`, `reference_data.read`, `custom_fields.read`,
+`visited_countries.read` and `shares.read`. This is AirTrail's own OAuth MCP
+default scope set (`MCP_DEFAULT_SCOPES`) plus `flight.export.own`.
+
+`flight.read.own` alone is not enough. It covers only `airtrail_list_flights`
+and `airtrail_get_flight`; `airtrail_get_profile` then fails with "The
+credential requires profile.read".
+
+<!-- dprint-ignore -->
+!!! warning "Do not use the Read only template as it is"
+    For the owner, AirTrail's **Read only** access template selects every read
+    scope the role allows, which adds `flight.read.any`, `flight.export.any`
+    and `users.directory.read`. Start from **Read only** and untick
+    **All flights** (read and export) and **Users**, or pick the nine rows by
+    hand.
+
+Keep this key separate from TREK's key so each can be revoked alone. The write
+tools stay unusable until the owner deliberately creates a key with write
+scopes, which is a separate, later decision.
+
+### Data Exposure
+
+<!-- dprint-ignore -->
+!!! warning "What the Copilot MCP key exposes"
+    - The owner's own flights (routes, dates, seats, notes, the names of passengers on those flights, custom fields), tracks, statistics, visited countries, profile, and public-share settings including share links.
+    - Tool output is sent to the model provider behind the Copilot app, so this data leaves the home network.
+    - The header secret sits in container labels, like the Karakeep, Dawarich and Dozzle tokens. `docker inspect` and Dozzle's MCP `list_containers` with `include_labels` can read it (see [Gatus Internal Monitoring Entrypoint](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint)). The AirTrail API key is the real inner gate for that reason.
+    - To revoke access, see [Rotate or Revoke](#rotate-or-revoke).
+
+### Logging and Metrics
+
+The router enables access logs and metrics. The global access log keeps only
+status codes 400 to 599. `accessLog.fields.headers` keeps only `User-Agent`
+and `Content-Type` and drops `Authorization`; unlisted headers, including
+`X-Airtrail-Mcp-Token`, are dropped by default. Neither the header secret nor
+the API key is logged. Denied calls are logged with router
+`airtrail-mcp-rtr@docker`, and successful calls are counted in
+`traefik_router_requests_total{router="airtrail-mcp-rtr@docker"}`.
+
+### Image Exception Impact
+
+The [Image Scan](#image-scan) analysis already covers this endpoint: the build
+imports only `@modelcontextprotocol/sdk/server/mcp.js` and
+`server/webStandardStreamableHttp.js`, whose import graph never loads
+`cross-spawn`, `express` or `body-parser`. `/api/mcp` is exactly that code
+path, so the 4 app findings stay not loaded.
+
+`/api/mcp` is the one path that skips Forward Auth. The compensating controls
+of the [accepted exception](#accepted-exception) therefore name the MCP route's
+own outer gate: the header secret with the LAN/VPN allowlist, an accepted outer
+gate under the repository's rule
+([#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280)) like Dozzle's,
+followed by the read-only API key.
+
+### Owner Setup
+
+Generate the header secret once, from the repository root on a workstation
+with the SOPS age key, on the pull request branch before merge.
+`Invoke-SopsOp` comes from the dotfiles `DotfilesHelpers` module:
+
+```powershell
+Invoke-SopsOp -Mode Generate -File services/airtrail/secret.sops.env -Variable AIRTRAIL_MCP_PROXY_TOKEN=64
+```
+
+This stores 64 random bytes as 128 lowercase hex characters. On other
+platforms, follow
+[Generating Random SOPS Secrets](../CONTRIBUTING.md#generating-random-sops-secrets)
+with `AIRTRAIL_MCP_PROXY_TOKEN=64`.
+
+To read the value for the client, open the decrypted file in VS Code:
+
+```powershell
+Invoke-SopsOp -File services/airtrail/secret.sops.env
+```
+
+Copy the `AIRTRAIL_MCP_PROXY_TOKEN` value, close the file without changes and
+store the value in the password manager.
+
+After deploying (`dccd-app airtrail` on svlnas, or as part of the
+[AirTrail rollout](#after-merge)), create the API key in AirTrail:
+
+1. Open **Settings → Security → API Keys** and choose **Create**.
+2. Name it `Copilot MCP` and select the nine scopes from
+    [Copilot MCP Key](#copilot-mcp-key).
+3. Copy the key when it is shown. AirTrail stores only a hash and cannot show
+    it again.
+
+### Client Configuration
+
+Add an MCP server entry to the Copilot app's global MCP settings, or to
+`~/.copilot/mcp-config.json` for the Copilot CLI. Replace `<domain>` with the
+`DOMAINNAME` value and the placeholders with the header secret and the API
+key:
+
+```json
+{
+    "mcpServers": {
+        "airtrail": {
+            "type": "http",
+            "url": "https://airtrail.<domain>/api/mcp",
+            "headers": {
+                "X-Airtrail-Mcp-Token": "<AIRTRAIL_MCP_PROXY_TOKEN value>",
+                "Authorization": "Bearer <AirTrail API key>"
+            },
+            "tools": ["*"]
+        }
+    }
+}
+```
+
+The client must be on the LAN (`192.168.2.0/24`) or the corporate/VPN range
+(`192.168.10.0/24`) allowed by `mobile-ipallowlist`. A request with the right
+header and key from any other source gets a 403.
+
+### Verification
+
+After deploying with `dccd-app airtrail` on svlnas, set `domain` to the
+`DOMAINNAME` value and send a request without the header:
+
+```sh
+domain='<domain>'
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://airtrail.${domain}/api/mcp"
+```
+
+The result must be the Forward Auth redirect or 401, never 200. Then check in
+the Copilot app:
+
+1. An agent can call `airtrail_get_profile` and `airtrail_list_flights`.
+2. `airtrail_create_flight` returns "The credential requires
+    flight.create.own".
+
+### Rotate or Revoke
+
+Header secret:
+
+1. Replace `AIRTRAIL_MCP_PROXY_TOKEN`: unset it and generate it again with
+    `Invoke-SopsOp`, or edit it through the
+    [SOPS workflow](../CONTRIBUTING.md#generating-random-sops-secrets).
+2. Deploy with `dccd-app airtrail`.
+3. Update the header value in every client.
+
+The old value stops working when the deployment takes effect. Removing only
+the secret also closes the agent route, because the
+[guard](#fail-closed-guard) makes the router unmatchable.
+
+API key: delete it under **Settings → Security → API Keys**, which takes effect
+immediately. Create a new key with the same scopes and update the
+`Authorization` value in the client.
+
+To disable the MCP route entirely, remove the `airtrail-mcp-rtr` and
+`airtrail-mcp-strip` labels from `compose.yaml`, then deploy. `/api/mcp` then
+stays reachable only behind Forward Auth.
+
+### Validation Evidence
+
+Disposable rootless Podman run `atmcp-5c1e` on 2026-12-17 on a shared machine:
+the real `compose.yaml` plus a test override (unique names; backup and
+exporter disabled), upstream Traefik v3.7.19 with the Docker provider, the
+repository's own `middlewares.yml` and `middlewares-chains.yml` (only
+`mobile-ipallowlist` pointed at a test LAN subnet), the production access-log
+settings, a Forward Auth stub that denies everything, and curl clients on an
+allowlisted LAN network, a non-allowlisted network and a TREK `api-trek`
+network (`172.30.100.32/29`). AirTrail v3.15.1 imported 86,581 airports
+through the egress proxy. **55/55 checks passed**, and every test resource was
+removed afterwards.
+
+- With the header and the nine-scope read key, `initialize` and `tools/list`
+    (27 tools) worked. `get_profile`, `list_flights`, `get_flight`,
+    `get_stats`, `export_flights`, `list_visited_countries`, `list_shares`,
+    `list_custom_fields` and `search_airports` returned data;
+    `get_flight_track` returned null for a flight without a track (no error).
+- With the read key, `create_flight`, `set_visited_country` and
+    `update_preferences` returned "The credential requires ..." tool errors.
+    A `flight.read.own`-only key got "The credential requires profile.read"
+    from `get_profile`.
+- With the header but a wrong or missing API key, AirTrail returned 401.
+- No header, a wrong 128-hex value, an empty header and the uppercased secret
+    all fell through to the Forward Auth stub (403).
+- With the header and key, `/`, `/api/v1`, `/api/v1/flights`, `/api/mcp/`,
+    `/api/mcpx`, `/api/ping`, `/.well-known/oauth-protected-resource/api/mcp`,
+    `/login`, and `PUT`, `DELETE`, `PATCH` and `OPTIONS` on `/api/mcp` all
+    went to Forward Auth (403), not a 404, because `airtrail-rtr` matches the
+    whole host.
+- `GET /api/mcp` with the header returned AirTrail's discovery JSON; `GET`
+    with `Accept: text/event-stream` and the key returned 405.
+- The right header and key from a non-allowlisted source got Traefik's 403
+    Forbidden.
+- The TREK route was unchanged: `GET /api/v1/flights` through
+    `http://airtrail.internal-api:8446` with a `flight.read.own` key returned
+    200, and `GET` and `POST` `/api/mcp` there (even with the header) returned
+    404.
+- A whoami mirror of the rendered router and strip labels showed the header
+    secret and a spoofed `X-Forwarded-User` removed and `Authorization` passed
+    through.
+- With an empty secret at deploy, the rule rendered the empty header matcher
+    shown under [Fail-Closed Guard](#fail-closed-guard). An empty header, the
+    old secret and no header all fell through to Forward Auth; restoring the
+    secret restored access.
+- The header secret and all three API keys never appeared in Traefik or
+    AirTrail logs. Denied calls were logged with router
+    `airtrail-mcp-rtr@docker`, and Traefik reported no configuration errors.
+
+Not covered: real Forward Auth and Pocket ID, the DHI Traefik image,
+production TLS, TrueNAS networking, and a real Copilot app client.
+
+`tests/airtrail/integration/compose.bats` checks the router rule, the LAN/VPN
+chain with the strip middleware and `Authorization` pass-through, and the
+secret's SOPS encryption statically in CI, and expects four routers.
+
 ## Monitoring and Homepage
 
 - **Gatus**: `http://172.30.100.6:8444/api/ping` with `Host: airtrail.${DOMAINNAME}`;
@@ -496,19 +842,23 @@ See the [Persistent State Inventory](../BACKUP.md#additional-persistent-paths-in
 
 ## Secrets
 
-Status checked on 2026-12-17 without decrypting: the file holds exactly
-these five keys, each one an encrypted, non-empty value, with no `GENERATE`
-sentinel left.
+Status checked on 2026-12-17 without decrypting: the file holds the five keys
+other than `AIRTRAIL_MCP_PROXY_TOKEN`, each one an encrypted, non-empty value,
+with no `GENERATE` sentinel left.
 
-| Variable                       | Purpose                                   | Status                                                    |
-| ------------------------------ | ----------------------------------------- | --------------------------------------------------------- |
-| `DOMAINNAME`                   | Base domain                               | Set by the owner                                          |
-| `AIRTRAIL_DB_PASSWORD`         | PostgreSQL password, embedded in `DB_URL` | Generated as hex, which is alphanumeric as AirTrail needs |
-| `AIRTRAIL_OAUTH_CLIENT_ID`     | Pocket ID client ID                       | Set by the owner                                          |
-| `AIRTRAIL_OAUTH_CLIENT_SECRET` | Pocket ID client secret                   | Set by the owner                                          |
-| `DB_ENC_PASSPHRASE`            | GPG passphrase for database dumps         | Generated                                                 |
+| Variable                       | Purpose                                                                                                         | Status                                                                                    |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `DOMAINNAME`                   | Base domain                                                                                                     | Set by the owner                                                                          |
+| `AIRTRAIL_DB_PASSWORD`         | PostgreSQL password, embedded in `DB_URL`                                                                       | Generated as hex, which is alphanumeric as AirTrail needs                                 |
+| `AIRTRAIL_MCP_PROXY_TOKEN`     | Header secret for the MCP router (64 random bytes, 128 lowercase hex characters); see [MCP Server](#mcp-server) | Generated by the owner with `Invoke-SopsOp` before merge; see [Owner Setup](#owner-setup) |
+| `AIRTRAIL_OAUTH_CLIENT_ID`     | Pocket ID client ID                                                                                             | Set by the owner                                                                          |
+| `AIRTRAIL_OAUTH_CLIENT_SECRET` | Pocket ID client secret                                                                                         | Set by the owner                                                                          |
+| `DB_ENC_PASSPHRASE`            | GPG passphrase for database dumps                                                                               | Generated                                                                                 |
 
-`airtrail-init` fails closed until every value is filled.
+`airtrail-init` fails closed until every value except
+`AIRTRAIL_MCP_PROXY_TOKEN` is filled. It skips that one on purpose: a missing
+header secret only closes the MCP route through the
+[fail-closed guard](#fail-closed-guard) and must not stop AirTrail.
 
 <!-- dprint-ignore -->
 !!! danger "`DB_ENC_PASSPHRASE` is a data dependency"
@@ -639,7 +989,18 @@ scheduled DCCD job before merging, or run the steps promptly after merge.
 6. TREK: follow [TREK: AirTrail integration setup](trek.md#airtrail-integration-setup)
     and expect "Connected. N flights found".
 
-7. Verify: the Gatus AirTrail check is green, the Homepage tile shows, and
+7. Copilot MCP: if AirTrail already runs, deploy this change with
+    `dccd-app airtrail`. Under **Settings → Security → API Keys**, create a
+    key named **Copilot MCP** with exactly nine read scopes: `profile.read`,
+    `flight.read.own`, `flight.export.own`, `tracks.read`, `stats.read`,
+    `reference_data.read`, `custom_fields.read`, `visited_countries.read` and
+    `shares.read`. Starting from the **Read only** template, untick
+    `flight.read.any`, `flight.export.any` and `users.directory.read`
+    (**All flights** read and export, and **Users**). Then configure the
+    client per [Client Configuration](#client-configuration) and run the
+    [Verification](#verification).
+
+8. Verify: the Gatus AirTrail check is green, the Homepage tile shows, and
     `airtrail-db-backup` has a fresh dump after `dccd-all`.
 
 ## Upgrade Notes

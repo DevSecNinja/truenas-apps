@@ -1193,9 +1193,11 @@ declares the account and dataset. No service has a Compose profile.
 ```mermaid
 flowchart LR
     User["Browser"] --> FA["Traefik https: chain-auth"]
+    Copilot["Copilot app"] --> MCP["Traefik https: airtrail-mcp-rtr"]
     Gatus["Gatus"] --> Mon["Traefik monitoring: GET /api/ping"]
     TREK["trek"] --> GW["Traefik internal-api: airtrail-api-trek"]
     FA --> App["airtrail: Pocket ID OIDC"]
+    MCP --> App
     Mon --> App
     GW --> App
     App -->|"airtrail-frontend"| PID["Pocket ID via Traefik alias"]
@@ -1204,12 +1206,12 @@ flowchart LR
     App -->|"airtrail-backend"| DB["airtrail-db"]
 ```
 
-| Network              | Type             | Members and access                                                                                    |
-| -------------------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
-| `airtrail-frontend`  | `internal: true` | `airtrail` and Traefik; browser, monitor and gateway routers, and the issuer alias. No internet route |
-| `airtrail-backend`   | `internal: true` | App, PostgreSQL, backup, exporter, and Alloy's `postgres_airtrail` scrape                             |
-| `airtrail-egress`    | `internal: true` | App and egress proxy only                                                                             |
-| `airtrail-proxy-out` | Normal bridge    | Egress proxy only; the stack's single route to the internet                                           |
+| Network              | Type             | Members and access                                                                                         |
+| -------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `airtrail-frontend`  | `internal: true` | `airtrail` and Traefik; browser, MCP, monitor and gateway routers, and the issuer alias. No internet route |
+| `airtrail-backend`   | `internal: true` | App, PostgreSQL, backup, exporter, and Alloy's `postgres_airtrail` scrape                                  |
+| `airtrail-egress`    | `internal: true` | App and egress proxy only                                                                                  |
+| `airtrail-proxy-out` | Normal bridge    | Egress proxy only; the stack's single route to the internet                                                |
 
 `airtrail-init` and `airtrail-db-upgrade` run with `network_mode: none`. No
 container publishes a host port.
@@ -1229,11 +1231,12 @@ alias `id.${DOMAINNAME}` on `airtrail-frontend`. AirTrail reaches the Pocket ID
 issuer through Traefik, and `NO_PROXY` lists that host so the request skips
 Squid.
 
-| Router              | Entrypoint     | Match and middleware                                                                                                                                                                                | Purpose               |
-| ------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `airtrail-rtr`      | `https`        | ``Host(`airtrail.${DOMAINNAME}`)``; `chain-auth-airtrail@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280); AirTrail CSP for the globe's tile hosts) | Browser UI            |
-| `airtrail-monitor`  | `monitoring`   | Host, exact ``Path(`/api/ping`)`` and `GET`; `chain-no-auth@file` (exact-path form, [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364))                                               | Gatus, expects `pong` |
-| `airtrail-api-trek` | `internal-api` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET`, three exact paths; `chain-internal-api-airtrail@file`                                                                   | TREK, read-only       |
+| Router              | Entrypoint     | Match and middleware                                                                                                                                                                                                | Purpose                                                                      |
+| ------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `airtrail-rtr`      | `https`        | ``Host(`airtrail.${DOMAINNAME}`)``; `chain-auth-airtrail@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280); AirTrail CSP for the globe's tile hosts)                 | Browser UI                                                                   |
+| `airtrail-mcp-rtr`  | `https`        | Host, exact ``Path(`/api/mcp`)``, `POST` or `GET`, header `X-Airtrail-Mcp-Token` equal to SOPS `AIRTRAIL_MCP_PROXY_TOKEN` with a 128-hex guard; `chain-no-auth-mobile@file` and `airtrail-mcp-strip` (priority 110) | Copilot app MCP, read-only key ([AirTrail MCP Router](#airtrail-mcp-router)) |
+| `airtrail-monitor`  | `monitoring`   | Host, exact ``Path(`/api/ping`)`` and `GET`; `chain-no-auth@file` (exact-path form, [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364))                                                               | Gatus, expects `pong`                                                        |
+| `airtrail-api-trek` | `internal-api` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET`, three exact paths; `chain-internal-api-airtrail@file`                                                                                   | TREK, read-only                                                              |
 
 The gateway pair reuses TREK's `api-trek` network and Traefik's alias
 `airtrail.internal-api`; AirTrail does not join `api-trek`. AirTrail still
@@ -1899,6 +1902,34 @@ OpenClaw, Hermes, Paperclip or other automated agents. Dozzle's own `DOZZLE_MCP_
 because Dozzle ignores it without an auth provider; the
 [Dozzle MCP server documentation](services/dozzle.md#mcp-server) covers the
 reasoning, data exposure decision, client setup and validation.
+
+### AirTrail MCP Router
+
+The `airtrail-mcp-rtr` router (priority 110) takes priority over the browser
+router `airtrail-rtr` (`chain-auth-airtrail@file`) and lets Copilot app agents reach
+AirTrail's MCP server without Forward Auth, but only on exactly `/api/mcp`
+with `POST` or `GET` and an `X-Airtrail-Mcp-Token` header equal to the
+SOPS-encrypted `AIRTRAIL_MCP_PROXY_TOKEN`. After a match,
+`chain-no-auth-mobile@file` limits the source to `mobile-ipallowlist` (LAN and
+VPN) and strips identity headers, and `airtrail-mcp-strip` removes the header
+secret before the request reaches AirTrail. Requests that do not match fall
+through to Forward Auth. A `HeaderRegexp` guard that requires 128 hex
+characters makes the router unmatchable if the secret is missing at deploy.
+`airtrail-init` does not check the secret, so a missing value closes only the
+MCP route and AirTrail still starts.
+
+AirTrail is the inner gate. `Authorization: Bearer <AirTrail API key>` passes
+through, AirTrail's `/api/mcp` authenticates from that header only, and every
+tool call needs the key's scopes and the user's role permission. The
+**Copilot MCP** key holds nine read scopes, so the write tools fail. Header
+secrets in labels are readable through `docker inspect` and Dozzle's MCP
+server (see [Gatus Internal Monitoring Entrypoint](#gatus-internal-monitoring-entrypoint)),
+which makes the API key the gate that matters. The header secret and the key
+are for the owner's desktop Copilot app only, never for OpenClaw, Hermes,
+Paperclip or other automated agents. The TREK router `airtrail-api-trek`
+still returns 404 for `/api/mcp`. The
+[AirTrail MCP server documentation](services/airtrail.md#mcp-server) covers
+the scopes, data exposure, client setup and validation.
 
 ### Cloudflare Tunnel through Traefik
 
