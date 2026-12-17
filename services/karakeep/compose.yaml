@@ -1,6 +1,9 @@
 ---
 x-karakeep-environment: &karakeep-environment
   API_URL: http://karakeep:3000
+  # Trust only the published URL for sign-in and post-auth redirects. The
+  # default "*" also trusts any Host the request was sent to.
+  AUTH_TRUSTED_ORIGINS: https://karakeep.${DOMAINNAME}
   BROWSER_WEB_URL: http://karakeep-chrome:9222
   CRAWLER_HEADLESS_BROWSER: "true"
   DATA_DIR: /data

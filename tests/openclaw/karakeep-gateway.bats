@@ -74,5 +74,5 @@ ${prefix}observability.accesslogs=true
 ${prefix}observability.metrics=true"
   run yq -r '.http.middlewares."chain-internal-api-karakeep".chain.middlewares | join(",")' \
     "${RULES}/middlewares-chains.yml"
-  assert_output 'middlewares-rate-limit,middlewares-secure-headers'
+  assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-secure-headers'
 }

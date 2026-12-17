@@ -28,6 +28,73 @@ http:
         sourceRange:
           - "172.30.100.32/29" # api-trek
           - "172.30.100.40/29" # api-openclaw
+          - "172.30.100.48/29" # api-trek-export
+          - "172.30.100.56/29" # api-dawarich
+    # Encoded characters in the request path (Traefik checks the escaped path
+    # only, never the query string). The https and http entrypoints reject
+    # %00 and %5C for every router; traefik.yml documents why the other five
+    # stay allowed there. A middleware can only add denials after the
+    # entrypoint check, so the strict default below rejects all seven and
+    # goes first in every shared chain. The variants below it re-allow only
+    # what one service generates, each with upstream evidence. Omitted keys
+    # mean "reject", but all seven are listed so each decision is visible.
+    # See docs/ARCHITECTURE.md (Encoded Characters in Request Paths).
+    middlewares-encoded-characters:
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+    # MeTube download links put the file path relative to the download dir in
+    # the URL with encodeURIComponent. Default playlist and channel templates
+    # add a folder ("/" as %2F), and yt-dlp keeps "#", "%" and ";" in titles.
+    middlewares-encoded-characters-metube:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: false
+        allowEncodedHash: true
+    # TREK puts packing and todo category names in the path with
+    # encodeURIComponent (e.g. "Clothes/Shoes", "Why?", "#1").
+    middlewares-encoded-characters-trek:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
+    # Home Assistant Media Browser URLs encodeURIComponent the whole
+    # media-source ID, folder names included ("/" as %2F; "#", "?" and ";"
+    # in folder names as %23, %3F and %3B), and local media URLs quote()
+    # file names ("%" as %25).
+    middlewares-encoded-characters-home-assistant:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
+    # OpenClaw Control UI deep links encode scoped plugin names
+    # ("@openclaw/calendar" becomes %40openclaw%2Fcalendar).
+    middlewares-encoded-characters-openclaw:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
     # Restricts mobile app endpoints (routers that skip forward-auth because the
     # native app cannot complete the browser redirect) to the WireGuard VPN
     # and corporate subnets. This list is the single place to add more LAN or VPN subnets
@@ -40,15 +107,29 @@ http:
           # Corporate network
           - "192.168.10.0/24"
     # Removes client-supplied identity headers (an empty value deletes a request header).
-    # Required on every route to a backend that trusts X-Forwarded-User and does not sit
-    # behind forward-auth (OpenClaw mobile and monitoring routers), so the header can only
-    # be set by the forward-auth response (middlewares-forward-auth.authResponseHeaders).
+    # Every shared chain runs it before forward-auth, so a backend only sees an identity
+    # header that the forward-auth response set (middlewares-forward-auth.authResponseHeaders).
+    # Running it after forward-auth would delete X-Forwarded-User. The list covers the
+    # headers traefik-forward-auth emits plus the common proxy-auth names backends trust
+    # (Dozzle forward-proxy reads Remote-User, Remote-Email, Remote-Name, Remote-Filter
+    # and Remote-Roles). tests/traefik/config.bats enforces the order and the list.
     middlewares-strip-identity-headers:
       headers:
         customRequestHeaders:
           X-Forwarded-User: ""
           X-Forwarded-DisplayName: ""
           X-Authenticated-User: ""
+          X-Forwarded-Email: ""
+          X-Forwarded-Groups: ""
+          X-Forwarded-Preferred-Username: ""
+          Remote-User: ""
+          Remote-Email: ""
+          Remote-Name: ""
+          Remote-Groups: ""
+          Remote-Filter: ""
+          Remote-Roles: ""
+          X-Remote-User: ""
+          X-WEBAUTH-USER: ""
     middlewares-rate-limit:
       rateLimit:
         average: 100
@@ -121,8 +202,9 @@ http:
             'self' data:; connect-src 'self' https://*.plex.tv wss://*.plex.tv https://*.plex.direct https://*.plex.media;
             frame-ancestors 'none'"
     # Standalone Immich-specific headers middleware — replaces middlewares-secure-headers
-    # for Immich. CSP is intentionally open (home-only, not public-facing) to avoid
-    # maintenance as Immich adds new script hashes or external sources with each release.
+    # for Immich. It deliberately sets no Content-Security-Policy: immich-server sends
+    # its own release-maintained CSP (IMMICH_HELMET_FILE=true), and a CSP here would
+    # overwrite it.
     middlewares-immich-secure-headers:
       headers:
         accessControlAllowMethods:
@@ -145,7 +227,6 @@ http:
         customResponseHeaders:
           X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
           server: ""
-          Content-Security-Policy: "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:"
     # Standalone Dawarich headers middleware. The map UI fetches its default
     # vector tiles and user-configured basemaps over HTTPS; MapLibre uses workers.
     middlewares-dawarich-secure-headers:
@@ -249,6 +330,8 @@ http:
         address: "http://traefik-forward-auth:4181"
         trustForwardHeader: true
         maxResponseBodySize: 1048576 # 1 MiB — prevents DoS via unbounded response
+        # X-Authenticated-User (sub) is emitted but deliberately not forwarded: no app
+        # reads it, and middlewares-strip-identity-headers removes the client's copy.
         authResponseHeaders:
           - "X-Forwarded-User"
           - "X-Forwarded-DisplayName"

@@ -29,7 +29,7 @@ services:
       - ./data/data:/data
 
   outline:
-    image: docker.io/outlinewiki/outline:1.11.0@sha256:08ee9ffdb847e1bd35ded30ee832090dd06a7f93f67422687db59e70bc7f5393
+    image: docker.io/outlinewiki/outline:1.13.0@sha256:4583bb244dbb4464d8a632c75044d3b2f9fe44382b6a4b84d97995f473b823e4
     container_name: outline
     depends_on:
       outline-init:
@@ -111,7 +111,7 @@ services:
       # Homepage
       - homepage.group=Productivity
       - homepage.name=Outline
-      - homepage.icon=si-outline
+      - homepage.icon=sh-outline-light
       - homepage.href=https://docs.${DOMAINNAME}
       - homepage.description=Documentation
       # Traefik
@@ -355,8 +355,11 @@ services:
     # parses as empty YAML) so the exporter does not log a startup warning
     # about the missing optional auth_modules config. This deployment uses a
     # single DATA_SOURCE_NAME, so no auth_modules config is needed.
+    # --web.disable-exporter-metrics drops the exporter's own Go and process
+    # series; pg_* and the scrape-status metrics are still exported.
     command:
       - --config.file=/dev/null
+      - --web.disable-exporter-metrics
     user: "65534:65534" # nobody:nogroup
     deploy:
       restart_policy:

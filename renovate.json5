@@ -247,6 +247,47 @@
       addLabels: ["merge: manual"],
     },
     {
+      // The weekly batch (shared groups.json5) also takes the `min_version`
+      // pin in .mise.toml, a custom.regex dependency named jdx/mise. Renovate
+      // hands every updated dependency of .mise.toml to `mise lock`, which
+      // rejects jdx/mise because it is not a [tools] entry. mise.lock then
+      // keeps the old versions and every CI job fails to install the bumped
+      // tools ("not in the lockfile"). A branch with only jdx/mise has no
+      // mise-manager update, so Renovate never runs `mise lock` for it.
+      // Renovate already derives the slug from a later groupName; setting
+      // it explicitly keeps the branch name independent of that behaviour.
+      description: "Update the mise version pin on its own branch, apart from the mise tools",
+      matchPackageNames: ["jdx/mise"],
+      groupName: "mise",
+      groupSlug: "mise",
+    },
+    {
+      // A broken tool release or lock file update then only blocks this
+      // branch, not every image update in the weekly batch. Majors keep their
+      // own PRs.
+      description: "Update mise tools and mise.lock on their own branch",
+      matchManagers: ["mise"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "mise tools",
+      groupSlug: "mise-tools",
+    },
+    {
+      // Security updates for these apps must not wait on an unrelated failure
+      // in the weekly batch. Dawarich and changedetection.io also ship large
+      // releases with data migrations that are easier to review on their own.
+      // The 14-day soak and automerge are unchanged.
+      description: "Update security-relevant and fast-moving apps in their own PR",
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "docker.io/amir20/dozzle",
+        "docker.io/dgtlmoon/changedetection.io",
+        "docker.io/freikin/dawarich",
+        "docker.io/outlinewiki/outline",
+      ],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: null,
+    },
+    {
       description: "Require exact-artifact review for every Trek image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/trek/compose.yaml"],
