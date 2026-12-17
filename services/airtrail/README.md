@@ -321,14 +321,33 @@ is the only configured IdP.
 
 ### Owner Bootstrap (`/setup`)
 
+The instance owner (`isOwner`, no role) can be created only on the setup page
+`/setup` (`/api/users/setup`). It needs a username and password, and it closes
+as soon as any user exists. Until then `/login` redirects to `/setup`, so the
+Pocket ID button is not reachable. OAuth auto-registration and OAuth role
+mapping create role users, never the owner, and no environment option creates
+one (checked in the AirTrail `v3.15.1` source, 2026-12-17).
+
+The least manual path takes one form and one password entry:
+
+1. On `/setup`, use **the same username as your Pocket ID
+    `preferred_username`** and a long random password stored in 1Password.
+2. Choose **Log in with Pocket ID**. AirTrail finds the local account by
+    username and asks for that password once ("Log in with your AirTrail
+    password to link this OAuth account"), even though the password form is
+    otherwise hidden. The accounts are then linked; no step under
+    **Settings → Security** is needed.
+3. From then on, Pocket ID signs you straight in.
+
+AirTrail cannot remove a password, so keep it in 1Password. The login page
+does not offer it (`OAUTH_HIDE_PASSWORD_FORM=true`), and Forward Auth stays in
+front.
+
 <!-- dprint-ignore -->
-!!! warning "Create the owner on `/setup` before anyone signs in with Pocket ID"
-    The instance owner (`is_owner`, no role) can be created only on the setup
-    page `/setup` (`/api/users/setup`), which refuses once any user exists.
-    OAuth auto-registration creates regular role users, not the owner. Create
-    the owner on `/setup` first, then link Pocket ID under **Settings**.
-    The setup form is separate from the hidden login password form; this
-    was not verified in the synthetic test.
+!!! warning "Finish `/setup` before anyone signs in with Pocket ID"
+    If an OAuth user were created first, `/setup` would close and the
+    instance would have no owner; only the SQL console or direct database
+    access could repair that.
 
 ## TREK Integration
 
@@ -531,8 +550,9 @@ scheduled DCCD job before merging, or run the steps promptly after merge.
     ```
 
 5. First run: open `https://airtrail.${DOMAINNAME}` (Forward Auth), create the
-    owner on `/setup` (see [Owner Bootstrap](#owner-bootstrap-setup)), then
-    link Pocket ID under **Settings**. Wait for the airport import. Under
+    owner on `/setup` with your Pocket ID username, then choose **Log in with
+    Pocket ID** and enter the setup password once to link the accounts (see
+    [Owner Bootstrap](#owner-bootstrap-setup)). Wait for the airport import. Under
     **Settings → Security → API Keys**, create a key named **TREK** with the
     **Read only** template (`flight.read.own`).
 
