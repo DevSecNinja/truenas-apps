@@ -39,3 +39,9 @@ setup() {
     [ "${status}" -eq 0 ]
     [ "${output}" = $'tests/dccd/unit\ntests/traefik-forward-auth' ]
 }
+
+@test "the Outline compose file selects the OpenClaw gateway tests" {
+    run "${SCRIPT}" --print services/outline/compose.yaml
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "tests/openclaw" ]
+}

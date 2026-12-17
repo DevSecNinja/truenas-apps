@@ -130,6 +130,20 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
+    # Internal API gateway chain for Outline as a provider (OpenClaw's
+    # read-only MCP hop). Outline sets FORCE_HTTPS, and the secure headers
+    # middleware supplies X-Forwarded-Proto: https so the plain HTTP hop is
+    # accepted. Outline still requires the caller's scoped API key; the
+    # router adds the Host rewrite (outline-internal-api-host). The fixed
+    # /mcp path takes the strict encoded-characters default, and identity
+    # headers are stripped like in every shared chain.
+    chain-internal-api-outline:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-secure-headers"
     # Internal API gateway chain for TREK as a provider. TREK authenticates
     # every /api/v1 request with the user's read-only API key. With
     # FORCE_HTTPS=true it answers plain HTTP with a 301 unless

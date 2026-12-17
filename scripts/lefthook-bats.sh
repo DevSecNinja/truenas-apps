@@ -46,7 +46,7 @@ for file in "$@"; do
     services/pocket-id/* | tests/pocket-id/*) pick "tests/pocket-id" ;;
     services/traefik-forward-auth/* | tests/traefik-forward-auth/*) pick "tests/traefik-forward-auth" ;;
     tests/traefik/*) pick "tests/traefik" ;;
-    services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
+    services/openclaw/* | services/outline/compose.yaml | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
     services/dozzle/* | tests/dozzle/*) pick "tests/dozzle" ;;
     services/dawarich/* | tests/dawarich/*) pick "tests/dawarich" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;

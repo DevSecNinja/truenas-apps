@@ -129,6 +129,24 @@ services:
       - "traefik.http.routers.outline-monitor.entrypoints=monitoring"
       - "traefik.http.routers.outline-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.outline-monitor.service=outline-svc"
+      ## Internal API gateway: OpenClaw -> Outline MCP (docs/ARCHITECTURE.md,
+      ## Internal API gateway). OpenClaw calls http://outline.internal-api:8446/mcp
+      ## over its api-openclaw network. POST on exactly /mcp, the stateless
+      ## streamable HTTP MCP endpoint; Outline still requires the scoped API key
+      ## of a Viewer user. The chain adds X-Forwarded-Proto: https (FORCE_HTTPS)
+      ## and the Host rewrite keeps the public name for issuer and URLs.
+      - >-
+        traefik.http.routers.outline-api-openclaw.rule=Host(`outline.internal-api`) &&
+        ClientIP(`172.30.100.40/29`) &&
+        Method(`POST`) &&
+        Path(`/mcp`)
+      - "traefik.http.routers.outline-api-openclaw.entrypoints=internal-api"
+      - "traefik.http.routers.outline-api-openclaw.middlewares=chain-internal-api-outline@file,outline-internal-api-host"
+      - "traefik.http.routers.outline-api-openclaw.service=outline-svc"
+      - "traefik.http.routers.outline-api-openclaw.observability.accesslogs=true"
+      - "traefik.http.routers.outline-api-openclaw.observability.metrics=true"
+      - "traefik.http.middlewares.outline-internal-api-host.headers.customrequestheaders.Host=docs.${DOMAINNAME}"
+      - "traefik.http.middlewares.outline-internal-api-host.headers.customrequestheaders.X-Forwarded-Host=docs.${DOMAINNAME}"
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/_health"
       - "gatus.headers.Host=docs.${DOMAINNAME}"

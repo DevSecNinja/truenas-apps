@@ -724,7 +724,7 @@ flowchart LR
 | Entrypoint allowlist | `internal-api-ipallowlist@file` admits the union of all consumer subnets and is the single list of consumers                                              |
 | Router source pin    | Each router matches `ClientIP` on its consumer's subnet, so another consumer admitted by the entrypoint cannot use this pair's router                     |
 | Host                 | Each router matches ``Host(`<provider>.internal-api`)``; Traefik carries that alias on each consumer network allowed to reach the provider                |
-| Method and path      | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default                                                                       |
+| Method and path      | Explicit `Method` plus `Path` or `PathPrefix` allowlist; read-only `GET` by default, `POST` only where the protocol needs it (MCP)                        |
 | Middlewares          | `chain-internal-api-<provider>@file` (rate limit and provider headers) and, when the app checks `Host`, `<provider>-internal-api-host`                    |
 | App auth             | The provider still authenticates each request; the gateway never replaces its API keys                                                                    |
 | Not a default        | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `internal-api` does not, so routers that declare no entrypoint never attach to `:8446` |
@@ -765,6 +765,10 @@ TREK's browser router.
     are logged with source IP, method and path, plus the router name when a
     router matched (`401` lines show `dawarich-api-trek@docker`; unmatched
     `404` lines show `-`).
+- **MCP stream probes:** OpenClaw's streamable HTTP MCP client opens an
+    optional `GET /mcp`. The `POST`-only `outline-api-openclaw` router does
+    not match it, so Traefik logs a `404` from the `api-openclaw` source.
+    These lines are expected.
 - **Metrics:** successful calls are not access-logged. They are counted in
     `traefik_router_requests_total{router="dawarich-api-trek@docker"}` and
     `traefik_entrypoint_requests_total{entrypoint="internal-api"}`, which Alloy
@@ -821,12 +825,13 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer      | Provider | Router                  | Allowed                                                                                                                                              | Consumer URL                        | Purpose                                                      |
-| ------------- | -------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
-| Dawarich      | TREK     | `trek-api-dawarich`     | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`     | Read-only trip import                                        |
-| OpenClaw      | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only))                         | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
-| TREK          | Dawarich | `dawarich-api-trek`     | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446` | Read-only location history                                   |
-| TREK exporter | TREK     | `trek-api-trek-export`  | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`     | Read-only trip export                                        |
+| Consumer      | Provider | Router                  | Allowed                                                                                                                                              | Consumer URL                           | Purpose                                                      |
+| ------------- | -------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------ |
+| Dawarich      | TREK     | `trek-api-dawarich`     | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`        | Read-only trip import                                        |
+| OpenClaw      | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only))                         | `http://karakeep.internal-api:8446`    | Read-only bookmark search (stdio MCP server inside OpenClaw) |
+| OpenClaw      | Outline  | `outline-api-openclaw`  | `POST` on `/mcp` ([OpenClaw: Outline Access](services/openclaw.md#outline-access-read-only))                                                         | `http://outline.internal-api:8446/mcp` | Read-only wiki search (MCP)                                  |
+| TREK          | Dawarich | `dawarich-api-trek`     | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446`    | Read-only location history                                   |
+| TREK exporter | TREK     | `trek-api-trek-export`  | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`        | Read-only trip export                                        |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -1810,6 +1815,7 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 | `services/_bootstrap/compose.yaml`              | `api-openclaw` network `ipam.config[0].subnet` and `ip_range`    |
 | `services/traefik/compose.yaml`                 | Traefik `api-openclaw` `ipv4_address` (`172.30.100.46`)          |
 | `services/karakeep/compose.yaml`                | `karakeep-api-openclaw` router `ClientIP` matcher                |
+| `services/outline/compose.yaml`                 | `outline-api-openclaw` router `ClientIP` matcher                 |
 | `services/_bootstrap/compose.yaml`              | `api-dawarich` network `ipam.config[0].subnet` and `ip_range`    |
 | `services/traefik/compose.yaml`                 | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`)          |
 | `services/trek/compose.yaml`                    | `trek-api-dawarich` router `ClientIP` matcher                    |
@@ -1861,7 +1867,7 @@ decision is visible.
 The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
-`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich`, `chain-internal-api-karakeep`, `chain-internal-api-outline` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
 [Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).
