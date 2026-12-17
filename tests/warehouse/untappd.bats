@@ -25,7 +25,7 @@ code() {
     [ "$(conf FORMAT)" = "json" ]
     [ "$(conf FILE_GLOB)" = "*.json" ]
     [ "$(conf SNAPSHOT)" = "full" ]
-    [ "$(conf RECORDS_PATH)" = '$[*]' ]
+    [ "$(conf RECORDS_PATH)" = 'strict $[*]' ]
     [ "$(conf KEY_EXPR)" = "q.rec ->> 'checkin_id'" ]
 }
 

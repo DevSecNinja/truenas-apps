@@ -549,8 +549,20 @@ put_untappd() {
 .[1].created_at = "yesterday"|without beer_name, brewery_name or a valid created_at
 .[0].checkin_id = "abc"|without a positive integer checkin_id
 .[0].checkin_id = .[1].checkin_id|records repeat a key
-{checkins: .}|records have no key
+{checkins: .}|failed while extracting records
+.[0]|failed while extracting records
 EOF
+}
+
+@test "venues that differ only in which location field is missing stay separate" {
+    jq '.[0] += {venue_city: "Victoria", venue_state: null, venue_country: "Australia"}
+        | .[3] += {venue_city: null, venue_state: "Victoria", venue_country: "Australia"}' \
+        "${UNTAPPD_FIXTURES}/untappd-legacy-export.json" | put_untappd venues.json '2026-06-01 12:00:00'
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    grep -q 'untappd: checkins=5 deleted=0 beers=4 breweries=2 venues=3' <<<"${output}"
+    [ "$(sql "SELECT count(DISTINCT venue_key) FROM untappd.checkin WHERE venue_name = 'Test Taproom'")" = "2" ]
 }
 
 @test "the backup runs only after a successful load and waits for a running loader" {

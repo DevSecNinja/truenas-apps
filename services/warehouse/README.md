@@ -349,8 +349,9 @@ beers and breweries over time.
 - `beer_key` is `bid` (or `beer_id`) and `brewery_key` is `brewery_id`. When
     an id is missing, the key falls back to a hash of the names.
 - `venue_key` is always a hash of venue name, city, state, and country,
-    because the export has no venue id. Check-ins without a venue have no
-    `venue_key` and are not in `untappd.venue`.
+    because the export has no venue id. Each field keeps its position in the
+    hash, so a missing city or state cannot merge two venues. Check-ins without
+    a venue have no `venue_key` and are not in `untappd.venue`.
 - Tagged friends appear only as `tagged_friend_count`, comments and photos
     only as `has_comment` and `has_photo`; see
     [Untappd Privacy](#untappd-privacy).
@@ -373,7 +374,9 @@ Insiders can use the separate `untappd-exporter` skill in ai-toolkit, which
 writes the same shape.
 
 The file is a top-level JSON array of flat objects, one per check-in
-(`RECORDS_PATH=$[*]`), keyed by `checkin_id`. Keys:
+(`RECORDS_PATH=strict $[*]`), keyed by `checkin_id`. Strict mode makes a
+bare object fail the load; in lax mode it would become a one-record snapshot
+and flag every other check-in deleted. Keys:
 
 - **Beer:** `bid`, `beer_name`, `beer_type`, `beer_abv`, `beer_ibu`,
     `beer_url`
@@ -562,7 +565,7 @@ letter, use only lowercase letters, digits, and underscores, and must not be
 | `FILE_GLOB`    | File pattern within `inbox/<name>/`; case-sensitive                                          | `*.json`           | `*.json`                 |
 | `FORMAT`       | Input format; only `json` is supported                                                       | `json`             | `json`                   |
 | `KEY_EXPR`     | SQL expression over `q.rec` that yields the natural key                                      | `q.rec ->> 'uuid'` | `q.rec ->> 'checkin_id'` |
-| `RECORDS_PATH` | SQL/JSON path to the records, lax mode                                                       | `$.trips[*]`       | `$[*]`                   |
+| `RECORDS_PATH` | SQL/JSON path to the records; lax mode unless it starts with `strict`                        | `$.trips[*]`       | `strict $[*]`            |
 | `SNAPSHOT`     | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full`             | `full`                   |
 
 Inside a load transaction, assertions run as `dw_loader`. They can read only
@@ -1061,9 +1064,10 @@ The Untappd layer adds `tests/warehouse/untappd.bats`, which checks offline
 the source contract, the privacy rules of the views, and the fixtures. It
 also adds Untappd cases to `tests/warehouse/e2e/loader.bats`: landing and
 counts, personal fields kept out of typed views, marts, and logs, equal typed
-rows across export shapes, deleted check-ins, and contract violations that
-never become current. A disposable Podman run of the whole e2e file on
-2026-12-17 passed 23 cases and skipped the 2 local-only acceptance cases.
+rows across export shapes, deleted check-ins, contract violations that never
+become current, and venues that differ only in a missing location field. A
+disposable Podman run of the whole e2e file on 2026-12-17 passed 24 cases and
+skipped the 2 local-only acceptance cases.
 
 The fixtures are synthetic and hold the same five check-ins in three shapes:
 

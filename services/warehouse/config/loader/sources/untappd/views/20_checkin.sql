@@ -8,7 +8,8 @@
 --
 -- The export has no venue id, and the beer or brewery id can be missing in
 -- other tools' output, so beer_key, brewery_key and venue_key fall back to a
--- hash of the names.
+-- hash of the names. The hashed JSON array keeps each field's position, so a
+-- missing city or state cannot make two venues collide.
 CREATE VIEW untappd.checkin AS
 WITH parsed AS (
     SELECT
@@ -33,7 +34,7 @@ SELECT
     untappd.id(p.r -> 'checkin_id') AS checkin_id,
     untappd.instant(p.r -> 'created_at') AS checked_in_at,
     (untappd.instant(p.r -> 'created_at') AT TIME ZONE 'UTC')::date AS checkin_date,
-    coalesce(p.beer_id::text, 'n:' || md5(lower(concat_ws('|', p.brewery_name, p.beer_name)))) AS beer_key,
+    coalesce(p.beer_id::text, 'n:' || md5(lower(jsonb_build_array(p.brewery_name, p.beer_name)::text))) AS beer_key,
     p.beer_id,
     p.beer_name,
     untappd.str(p.r -> 'beer_type') AS beer_style,
@@ -47,7 +48,7 @@ SELECT
     untappd.str(p.r -> 'brewery_country') AS brewery_country,
     CASE
         WHEN p.venue_name IS NOT NULL
-            THEN md5(lower(concat_ws('|', p.venue_name, p.venue_city, p.venue_state, p.venue_country)))
+            THEN md5(lower(jsonb_build_array(p.venue_name, p.venue_city, p.venue_state, p.venue_country)::text))
     END AS venue_key,
     p.venue_name,
     p.venue_city,
