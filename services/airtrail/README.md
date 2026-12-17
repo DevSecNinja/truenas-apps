@@ -10,11 +10,11 @@ source for [TREK](trek.md).
     AirTrail `v3.15.1` has 57 fixable HIGH/CRITICAL findings (scan
     2026-12-16). The owner accepted all 57 on 2026-12-16 (chat instruction),
     and `.trivyignore.yaml` scopes each one to its exact in-image path and
-    package version until 2027-03-16. The owner still fills in the approval
-    fields of the [accepted exception](#accepted-exception) personally, and
-    still has to decide on the
-    [`nfrastack/db-backup` 4.9.2 sidecar](#open-decision-db-backup-sidecar).
-    See [Adoption Status](#adoption-status-2026-12-16).
+    package version until 2027-03-16. On 2026-12-17 the owner also accepted
+    the [`nfrastack/db-backup` 4.9.2 sidecar](#db-backup-sidecar-exception)
+    with a dated exception. The owner still fills in the approval fields of
+    both exceptions personally. See
+    [Adoption Status](#adoption-status-2026-12-16).
 
 ## Why
 
@@ -82,6 +82,9 @@ updates are not automated, which is consistent with the findings above.
 - 2026-12-16, chat instruction: accept the exception for the 35 npm findings
     and the 4 app findings ("Lets accept the exception for airtrail for now"),
     then the 18 Debian base findings as well ("Except them too").
+- 2026-12-17, chat instruction: accept a dated exception for the db-backup
+    sidecar ("Backup sidecar is fine for now with a dated exception"). See
+    [db-backup Sidecar Exception](#db-backup-sidecar-exception).
 
 ### Image Gate Result
 
@@ -95,22 +98,6 @@ stacks on `main`. `postgres` 18.6 and `pgautoupgrade` 18.4 (Alpine
 repository baseline images, not adoption blockers for AirTrail. Main's weekly
 Image Security scan already reports their CRITICAL findings, and no Renovate
 pull request updates these digests yet. The exception does not cover them.
-
-#### Open Decision: db-backup Sidecar
-
-`airtrail-db-backup` adds `docker.io/nfrastack/db-backup:4.9.2` to a new
-stack. That image has its own CRITICAL findings (bundled `influxdb`, Go
-`stdlib` and `grpc`, Alpine `perl` and `brotli-libs`) and needs the same owner
-decision as the warehouse stack's proposed backup exception (pull request
-#1342). Agents do not approve it. The owner either approves a dated exception
-for it, or waits for the db-backup v5 migration, which the AGE key rotation in
-issue #1083 unblocks.
-
-The exception expires on 2027-03-16. Trivy then reports the findings again;
-re-scan, then renew or drop each entry. A new AirTrail digest changes package
-versions, so its findings are reported again and need a fresh gate scan.
-Remediation stays upstream, per the
-[adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
 
 ### Accepted Exception
 
@@ -149,6 +136,73 @@ Review date:
 | CVE-2026-53613  | `bsdutils`, `libblkid1`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`, `util-linux-extra` 2.38.1-5+deb12u3 | setuid `mount` TOCTOU for fstab `user` entries: root                               | None. No such fstab entries, setuid inert, no `CAP_SYS_ADMIN`                                                                    |
 | CVE-2025-6020   | `libpam0g`, `libpam-modules`, `libpam-modules-bin`, `libpam-runtime` 1.5.2-6+deb12u2                                          | `pam_namespace` symlink races: root                                                | None. Nothing authenticates through PAM; setuid `su`/`login` inert                                                               |
 | CVE-2026-150246 | `login`, `passwd` 1:4.13+dfsg1-1+deb12u2                                                                                      | `usermod --prefix` confusion with a privileged caller: root                        | None. No account management or privileged caller in the container                                                                |
+
+The exception expires on 2027-03-16. Trivy then reports the findings again;
+re-scan, then renew or drop each entry. A new AirTrail digest changes package
+versions, so its findings are reported again and need a fresh gate scan.
+Remediation stays upstream, per the
+[adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
+
+### db-backup Sidecar Exception
+
+`airtrail-db-backup` uses the same
+`docker.io/nfrastack/db-backup:4.9.2` digest that already runs for Dawarich,
+Open Archiver, Pocket ID and TREK on `main`. Adding it to a new stack still
+needs its own owner decision, which follows the
+[warehouse proposal](https://github.com/DevSecNinja/truenas-apps/pull/1342).
+
+This exception is recorded here only. It adds no `.trivyignore.yaml`
+entries: Trivy cannot scope an ignore to one stack, so a path or purl entry
+for this digest would also hide the findings for the four existing stacks,
+and main's weekly Image Security scan keeps reporting them.
+
+```text
+Status:            ACCEPTED BY OWNER 2026-12-17 (chat instruction: "Backup sidecar is fine for now
+                   with a dated exception.")
+Image:             docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+                   (linux/amd64), as airtrail-db-backup only
+Covers:            all 316 HIGH/CRITICAL fixable findings (8 CRITICAL), Trivy 0.76.0, 2026-12-17,
+                   per path in the table below
+Scope:             manual one-shot job 01: pg_dump of database airtrail over airtrail-backend,
+                   GPG passphrase encryption, ZSTD, SHA1, 2880-minute retention, output only to
+                   ./backups/db-backup
+Compensating:      internal airtrail-backend network only (no egress, no published ports), no
+                   Docker socket or other host paths, run-and-exit lifecycle, no-new-privileges,
+                   encrypted output, restore into a scratch instance first
+Residual:          root s6 with a writable root filesystem and default capabilities (s6-overlay
+                   must start as root); the job connects as airtrail, the PostgreSQL superuser
+                   that AirTrail itself uses
+Remediation:       the db-backup v5 migration, unblocked by the AGE key rotation in issue #1083
+Expiry:            2027-03-16, or when the v5 migration lands, whichever is first
+Approved by:
+Approval date:
+Review date:
+```
+
+#### db-backup Findings, Path by Path
+
+Which code job `01` runs was checked in the pinned image:
+`/container/functions/10-dbbackup` calls `pg_dump` through
+`sudo -Eu airtrailbackup`, then `zstd`, `gpg -c` and `sha1sum`, and the base
+scripts call GNU `grep -P`. `ldd` shows `pg_dump` loading `libpq`, `libssl`,
+`libcrypto`, `libz`, `libzstd` and `liblz4`, and `gpg` loading `libz`, `libbz2`
+and `libsqlite3`. "Not exercised" rests on that inspection, not on proof that
+no path reaches the code.
+
+| Path                                                                                                                                                                                                                                               | Findings        | Impact                                                                                                                                                                                                             | Likelihood here                                                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `postgresql18-client`, `libpq` 18.6-r0 (fixed in 18.7-r0)                                                                                                                                                                                          | 76 HIGH         | Most describe server-side code (PL/Perl, PL/Tcl, planner, `dblink`). CVE-2026-116318 (constraint quoting) and CVE-2026-116330 (predictable restriction key) let a crafted dump run SQL or code when it is restored | Low. Both need an attacker who can already create objects in `airtrail`, which means control of AirTrail's own superuser connection, and both fire only on restore. Restore into a scratch instance first and inspect |
+| `libssl3`, `libcrypto3`, `openssl` 3.5.7-r0                                                                                                                                                                                                        | 9 HIGH          | Denial of service in QUIC frame and stream handling                                                                                                                                                                | None. `pg_dump` loads OpenSSL, but no QUIC is negotiated, and `airtrail-db` has no TLS                                                                                                                                |
+| `pcre2` 10.47-r1                                                                                                                                                                                                                                   | 4 HIGH          | Out-of-bounds write through a crafted regular expression                                                                                                                                                           | Very low. GNU `grep -P` runs only fixed patterns from the image's own scripts over environment and config text                                                                                                        |
+| `sqlite-libs` 3.53.4-r0                                                                                                                                                                                                                            | 4 HIGH          | FTS5, session changeset and `.recover` bugs: code execution with crafted databases                                                                                                                                 | None. `gpg -c` (symmetric) loads the library but opens no attacker-supplied database, FTS5 index or changeset                                                                                                         |
+| `musl`, `musl-utils` 1.2.6-r2                                                                                                                                                                                                                      | 2 HIGH          | Integer overflow in `regcomp`: code execution with a crafted pattern                                                                                                                                               | Very low. Only the image's fixed patterns are compiled                                                                                                                                                                |
+| `busybox`, `busybox-binsh`, `ssl_client` 1.37.0-r31                                                                                                                                                                                                | 6 HIGH          | `httpd` document-root disclosure; heap overflow in `ash` field splitting (denial of service)                                                                                                                       | Very low. `httpd` never runs; the job's scripts run in bash and their input is Compose environment                                                                                                                    |
+| `zlib` 1.3.2-r0                                                                                                                                                                                                                                    | 1 HIGH          | Heap overflow in `gz_vacate()` after a failed write: code execution                                                                                                                                                | Very low. `pg_dump` writes plain SQL to a `zstd` pipe, so the `gz*` file API is not used                                                                                                                              |
+| `sudo` 1.9.17_p2-r1                                                                                                                                                                                                                                | 1 HIGH          | `TZ` bypasses `NOTBEFORE`/`NOTAFTER` time limits in sudoers                                                                                                                                                        | None. Root calls `sudo` to drop to `airtrailbackup`, and the image's sudoers has no time limits                                                                                                                       |
+| `/usr/sbin/influxd` (`influxdb` CVE-2019-20933 and `grpc` CVE-2026-33186 CRITICAL; old `x/crypto`, `x/net`, `x/text`, Go `stdlib` 1.26.3 and others)                                                                                               | 67 HIGH, 2 CRIT | InfluxDB authentication bypass and gRPC authorization bypass in a server that would listen on the network                                                                                                          | None. `influxd` is never started; it is only there for InfluxDB jobs                                                                                                                                                  |
+| `/usr/sbin/influx` (Go `stdlib` 1.21.9: CVE-2024-24790 and CVE-2025-68121 CRITICAL; `x/text`)                                                                                                                                                      | 33 HIGH, 2 CRIT | IPv4-mapped address checks and TLS session-resumption certificate validation in the InfluxDB client                                                                                                                | None. Runs only for `DB01_TYPE=influx`                                                                                                                                                                                |
+| `/usr/local/bin/age` (`x/crypto` v0.45.0, Go `stdlib` 1.27.0)                                                                                                                                                                                      | 20 HIGH         | Library flaws in SSH, TLS, HTTP and parser code                                                                                                                                                                    | None. Runs only for AGE encryption; this job uses a GPG passphrase                                                                                                                                                    |
+| Alpine packages the job does not load: `perl` (CVE-2026-13221, CVE-2026-42496, CVE-2026-8376 CRITICAL), `brotli-libs` (CVE-2026-111497 CRITICAL), `git`, `python3`, `mariadb-*`, `curl`, `krb5-libs`, `libexpat`, `sqlite`, `libblkid`, `libmount` | 85 HIGH, 4 CRIT | Mixed, up to code execution in the affected tool                                                                                                                                                                   | None for job `01`. `curl` and `brotli` serve notifications and the version check, both disabled; `krb5` and `expat` are not in the `ldd` output of `pg_dump` or `gpg`                                                 |
 
 ## Compose Files
 
@@ -339,15 +393,17 @@ See the [Persistent State Inventory](../BACKUP.md#additional-persistent-paths-in
 
 ## Secrets
 
-Status is from the handoff; no secrets were decrypted for this documentation.
+Status checked on 2026-12-17 without decrypting: the file holds exactly
+these five keys, each one an encrypted, non-empty value, with no `GENERATE`
+sentinel left.
 
-| Variable                       | Purpose                                   | Status                                                                          |
-| ------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------- |
-| `DOMAINNAME`                   | Base domain                               | Empty                                                                           |
-| `AIRTRAIL_DB_PASSWORD`         | PostgreSQL password, embedded in `DB_URL` | `GENERATE`; the generator emits hex, which is alphanumeric as AirTrail requires |
-| `AIRTRAIL_OAUTH_CLIENT_ID`     | Pocket ID client ID                       | Empty                                                                           |
-| `AIRTRAIL_OAUTH_CLIENT_SECRET` | Pocket ID client secret                   | Empty                                                                           |
-| `DB_ENC_PASSPHRASE`            | GPG passphrase for database dumps         | `GENERATE`                                                                      |
+| Variable                       | Purpose                                   | Status                                                    |
+| ------------------------------ | ----------------------------------------- | --------------------------------------------------------- |
+| `DOMAINNAME`                   | Base domain                               | Set by the owner                                          |
+| `AIRTRAIL_DB_PASSWORD`         | PostgreSQL password, embedded in `DB_URL` | Generated as hex, which is alphanumeric as AirTrail needs |
+| `AIRTRAIL_OAUTH_CLIENT_ID`     | Pocket ID client ID                       | Set by the owner                                          |
+| `AIRTRAIL_OAUTH_CLIENT_SECRET` | Pocket ID client secret                   | Set by the owner                                          |
+| `DB_ENC_PASSPHRASE`            | GPG passphrase for database dumps         | Generated                                                 |
 
 `airtrail-init` fails closed until every value is filled.
 
@@ -415,28 +471,27 @@ first-run `/setup` flow.
 <!-- dprint-ignore -->
 !!! note "Remaining owner steps"
     The image gate is cleared by the
-    [accepted exception](#accepted-exception). Before merge the owner still
-    decides on the [db-backup sidecar](#open-decision-db-backup-sidecar),
-    fills in the exception's approval fields, creates the Pocket ID client and
-    stores the secrets. The second phase requires the pull request to have merged.
+    [accepted exception](#accepted-exception) and the
+    [db-backup sidecar exception](#db-backup-sidecar-exception). The Pocket ID
+    client and the secrets are done. Before merge the owner still fills in
+    the approval fields of both exceptions. The second phase requires the pull
+    request to have merged.
 
 ### Before Merge
 
 Run these on this PR branch.
 
-1. Decide on the [db-backup sidecar](#open-decision-db-backup-sidecar): approve
-    a dated exception, as proposed for the warehouse stack in pull request
-    #1342, or wait for the db-backup v5 migration (issue #1083).
-2. Fill in **Approved by** and **Approval date** of the
-    [accepted exception](#accepted-exception) personally. Agents never fill
-    approval fields.
-3. In Pocket ID, create the confidential client **AirTrail** with PKCE,
-    callback `https://airtrail.${DOMAINNAME}/login`, and an owner-only allowed
-    group. See [Pocket ID Sign-In](#pocket-id-sign-in).
-4. Fill the secrets from the workstation: `Add-SopsGeneratedEnvSecret` for
-    `AIRTRAIL_DB_PASSWORD` and `DB_ENC_PASSPHRASE`, then
-    `Invoke-SopsOp -File services/airtrail/secret.sops.env -Variable DOMAINNAME,AIRTRAIL_OAUTH_CLIENT_ID,AIRTRAIL_OAUTH_CLIENT_SECRET`.
-    Commit the encrypted `secret.sops.env` to the branch.
+1. Fill in **Approved by** and **Approval date** of the
+    [accepted exception](#accepted-exception) and the
+    [db-backup sidecar exception](#db-backup-sidecar-exception) personally.
+    Agents never fill approval fields.
+
+Done on 2026-12-17: the owner accepted the db-backup sidecar exception,
+created the Pocket ID client **AirTrail** (confidential, PKCE, callback
+`https://airtrail.${DOMAINNAME}/login`, owner-only group; see
+[Pocket ID Sign-In](#pocket-id-sign-in)), and filled
+`secret.sops.env` (`Add-SopsGeneratedEnvSecret` for `AIRTRAIL_DB_PASSWORD`
+and `DB_ENC_PASSPHRASE`, `Invoke-SopsOp` for the other three).
 
 ### After Merge
 
