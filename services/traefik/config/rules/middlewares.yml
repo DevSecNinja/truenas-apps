@@ -255,6 +255,48 @@ http:
           Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
             'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https: wss:; worker-src
             'self' blob:; frame-ancestors 'none'"
+    # Standalone AirTrail headers middleware, replacing middlewares-secure-headers
+    # (see the Plex note on chain ordering). Same protections and CSP, except
+    # the MapLibre globe (AirTrail v3.15.1) needs:
+    #   - connect-src tiles.openfreemap.org: the default basemap's TileJSON,
+    #     vector and raster tiles, glyphs and sprites (fetched, not <img>)
+    #   - connect-src services.arcgisonline.com: the Satellite basemap tiles
+    #   - connect-src api.rainviewer.com, tilecache.rainviewer.com: the
+    #     optional weather radar layer (metadata, then tiles)
+    #   - img-src blob:: icon upload previews and OpenAIP symbols
+    #   - worker-src 'self': MapLibre's same-origin module worker (setWorkerUrl)
+    # Deliberately not allowed: the in-app release check (api.github.com;
+    # Renovate tracks releases) and Google Fonts (fonts.googleapis.com; no
+    # third-party font requests, the system font fallback applies).
+    middlewares-airtrail-secure-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "OPTIONS"
+          - "PUT"
+        accessControlMaxAge: 100
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        customFrameOptionsValue: "DENY"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "same-origin"
+        # Standard Permissions-Policy syntax; browsers reject the shared Feature-Policy
+        # form. AirTrail uses none of these features.
+        permissionsPolicy: "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+        customResponseHeaders:
+          X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
+          server: ""
+          Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
+            'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org
+            https://services.arcgisonline.com https://api.rainviewer.com https://tilecache.rainviewer.com; worker-src 'self';
+            frame-ancestors 'none'"
     # Standalone TREK headers middleware. Same protections as
     # middlewares-secure-headers, but no Content-Security-Policy override:
     # TREK's helmet CSP already lists the tile, geocoding, routing and weather
