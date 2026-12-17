@@ -38,6 +38,24 @@ other path falls through to the standard SSO-protected router.
     proxy token as a secret because discovery and API-key exchange routes are
     public upstream.
 
+### Trusted Sign-In Origins
+
+`AUTH_TRUSTED_ORIGINS` is set to `https://karakeep.${DOMAINNAME}`, the same
+value as `NEXTAUTH_URL`. Karakeep's sign-in flow accepts requests and
+post-authentication redirects only from trusted origins: `NEXTAUTH_URL` and the
+`karakeep://` mobile deep link are always trusted, and `AUTH_TRUSTED_ORIGINS`
+adds to that list. The upstream default of `*` trusts whichever host the
+request was addressed to, based on the `Host` or `X-Forwarded-Host` header.
+Pinning the value limits sign-in to the published URL.
+
+- Web sign-in works only at `https://karakeep.${DOMAINNAME}`. Reaching the web
+    UI through a LAN IP or another hostname no longer allows signing in. This
+    stack publishes only the Traefik hostname.
+- The official mobile app is unaffected. API-key exchange and data calls use
+    tRPC/API-key authentication and send no browser `Origin` header.
+- Both routers are unchanged: `karakeep-rtr` stays behind `chain-auth@file`
+    and `karakeep-mobile-rtr` keeps its proxy token gate.
+
 ### Mobile Route Envelope
 
 The bypass, audited against official mobile app 1.11.1 at the pinned upstream

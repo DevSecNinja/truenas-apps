@@ -48,13 +48,13 @@ The `outlinewiki/outline` image does not support custom PUID/PGID — it runs as
 
 OpenClaw's read-only `outline` agent uses the MCP server built into Outline 1.11.0 (source-derived, `server/routes/mcp`; no new image or package). It reaches Outline through a separate router, `outline-api-openclaw`, attached only to Traefik's `internal-api` entrypoint (`:8446`, not published) of the [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway). It does not change the public router above.
 
-| Setting      | Value                                                                                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| OpenClaw URL | `http://outline.internal-api:8446/mcp`                                                                                                                 |
-| Match        | ``Host(`outline.internal-api`)``, ``ClientIP(`172.30.100.40/29`)`` (the `api-openclaw` subnet), `POST` only and exactly ``Path(`/mcp`)``               |
-| Service      | `outline-svc`, the same service as the public router                                                                                                   |
-| Middlewares  | `chain-internal-api-outline@file` (rate limit and `middlewares-secure-headers`, which sets `X-Forwarded-Proto: https`) and `outline-internal-api-host` |
-| Source       | Entrypoint-level `internal-api-ipallowlist@file`; only `openclaw` and `traefik` join the `api-openclaw` network                                        |
+| Setting      | Value                                                                                                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenClaw URL | `http://outline.internal-api:8446/mcp`                                                                                                                                                                  |
+| Match        | ``Host(`outline.internal-api`)``, ``ClientIP(`172.30.100.40/29`)`` (the `api-openclaw` subnet), `POST` only and exactly ``Path(`/mcp`)``                                                                |
+| Service      | `outline-svc`, the same service as the public router                                                                                                                                                    |
+| Middlewares  | `chain-internal-api-outline@file` (encoded-characters check, identity header strip, rate limit and `middlewares-secure-headers`, which sets `X-Forwarded-Proto: https`) and `outline-internal-api-host` |
+| Source       | Entrypoint-level `internal-api-ipallowlist@file`; only `openclaw` and `traefik` join the `api-openclaw` network                                                                                         |
 
 `FORCE_HTTPS=true` makes Outline refuse a plain-HTTP `POST` without `X-Forwarded-Proto: https`, which the chain supplies. `outline-internal-api-host` rewrites `Host` and `X-Forwarded-Host` to `docs.${DOMAINNAME}`, so the issuer and URLs in responses use the public name. The router skips forward-auth, but Outline still requires an API key on every request. Outline itself does not join `api-openclaw`, and the REST API under `/api` is not routed.
 

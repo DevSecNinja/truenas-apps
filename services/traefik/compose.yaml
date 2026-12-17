@@ -96,6 +96,16 @@ services:
         aliases:
           - karakeep.internal-api
           - outline.internal-api
+      # Internal API gateway for the TREK exporter (read-only TREK Public API).
+      api-trek-export:
+        ipv4_address: 172.30.100.54
+        aliases:
+          - trek.internal-api
+      # Internal API gateway for Dawarich's TREK integration (read-only TREK Public API).
+      api-dawarich:
+        ipv4_address: 172.30.100.62
+        aliases:
+          - trek.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -158,12 +168,15 @@ services:
       - "traefik.http.routers.traefik-rtr.entrypoints=https"
       - "traefik.http.routers.traefik-rtr.service=api@internal"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.traefik-monitor.rule=Host(`traefik.${DOMAINNAME}`)"
+      # ping@internal only: this router skips forward-auth, so it must not
+      # expose api@internal, whose rawdata lists every router rule
+      # (including Header() secrets) to anything in the Gatus subnet.
+      - "traefik.http.routers.traefik-monitor.rule=Host(`traefik.${DOMAINNAME}`) && Path(`/ping`) && Method(`GET`)"
       - "traefik.http.routers.traefik-monitor.entrypoints=monitoring"
       - "traefik.http.routers.traefik-monitor.middlewares=chain-no-auth@file"
-      - "traefik.http.routers.traefik-monitor.service=api@internal"
+      - "traefik.http.routers.traefik-monitor.service=ping@internal"
       ## Gatus
-      - "gatus.url=http://172.30.100.6:8444/api/overview"
+      - "gatus.url=http://172.30.100.6:8444/ping"
       - "gatus.headers.Host=traefik.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
@@ -278,6 +291,12 @@ networks:
   # Created by _bootstrap, which deploys before Traefik.
   api-openclaw:
     name: api-openclaw
+    external: true
+  api-trek-export:
+    name: api-trek-export
+    external: true
+  api-dawarich:
+    name: api-dawarich
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to

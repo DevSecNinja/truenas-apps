@@ -40,7 +40,7 @@ ${prefix}observability.metrics=true"
 @test "the Outline chain sets X-Forwarded-Proto https and the Host is rewritten to the public name" {
   run yq -r '.http.middlewares."chain-internal-api-outline".chain.middlewares | join(",")' \
     "${RULES}/middlewares-chains.yml"
-  assert_output 'middlewares-rate-limit,middlewares-secure-headers'
+  assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-secure-headers'
   run yq -r '.http.middlewares."middlewares-secure-headers".headers.customRequestHeaders."X-Forwarded-Proto"' \
     "${RULES}/middlewares.yml"
   assert_output 'https'
