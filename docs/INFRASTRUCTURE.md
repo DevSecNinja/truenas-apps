@@ -302,7 +302,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3107    | `svc-app-metube`          | metube, metube-init                                                                                                           | No                                                      |
 | 3122    | `svc-app-mosquitto`       | mosquitto, mosquitto-init                                                                                                     | Yes (`./config`)                                        |
 | 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes |
-| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init                                                                                                       | No                                                      |
+| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init, openclaw-mcp-install                                                                                 | No                                                      |
 | 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                      |
 | 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                     |
 | 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                        |
@@ -1146,6 +1146,24 @@ production Home Assistant on VLAN50, because OpenClaw keeps egress through its
 prerequisite. No dataset, UID, or GID changes are involved. See
 [Architecture](ARCHITECTURE.md#exception-openclaw-home-assistant) and the
 [OpenClaw guide](services/openclaw.md#home-assistant-access-read-only).
+
+### Internal API Gateway Consumer Network (api-openclaw)
+
+The internal `api-openclaw` network is OpenClaw's consumer network for the
+Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by
+`openclaw` and `traefik` only; providers such as Karakeep do not join it. It
+has the fixed subnet `172.30.100.40/29` (dynamic range `172.30.100.40/30`) from
+the reserved `172.30.100.32/27` consumer block, listed in
+`internal-api-ipallowlist` on Traefik's unpublished `:8446` entrypoint.
+OpenClaw's stdio Karakeep MCP server uses it to reach the
+`karakeep-api-openclaw` router.
+On rollout, run `dccd-app _bootstrap` before `dccd-all` so the network exists
+before Traefik or OpenClaw redeploys; a full `dccd.sh` run processes
+`_bootstrap` first on a fresh host. No dataset, UID, GID, secret, or DNS
+changes are involved; the `./mcp` install directory stays inside the `openclaw`
+dataset. See [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[OpenClaw guide](services/openclaw.md#karakeep-access-read-only).
 
 ### Internal API Gateway Consumer Network (api-trek)
 

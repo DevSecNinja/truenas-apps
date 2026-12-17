@@ -236,6 +236,17 @@
       addLabels: ["merge: manual"],
     },
     {
+      // OpenClaw runs this MCP server with a Karakeep API key. Review every
+      // bump (release notes, tool list, toolFilter names) before merging, and
+      // keep it on the same version as the deployed Karakeep server image.
+      description: "Require owner review for the OpenClaw Karakeep MCP server package",
+      matchManagers: ["npm"],
+      matchFileNames: ["services/openclaw/karakeep-mcp/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
       // The weekly batch (shared groups.json5) also takes the `min_version`
       // pin in .mise.toml, a custom.regex dependency named jdx/mise. Renovate
       // hands every updated dependency of .mise.toml to `mise lock`, which
