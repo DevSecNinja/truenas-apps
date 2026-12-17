@@ -1233,7 +1233,7 @@ Squid.
 
 | Router              | Entrypoint     | Match and middleware                                                                                                                                                                                                | Purpose                                                                      |
 | ------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `airtrail-rtr`      | `https`        | ``Host(`airtrail.${DOMAINNAME}`)``; `chain-auth@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280))                                                                   | Browser UI                                                                   |
+| `airtrail-rtr`      | `https`        | ``Host(`airtrail.${DOMAINNAME}`)``; `chain-auth-airtrail@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280); AirTrail CSP for the globe's tile hosts)                 | Browser UI                                                                   |
 | `airtrail-mcp-rtr`  | `https`        | Host, exact ``Path(`/api/mcp`)``, `POST` or `GET`, header `X-Airtrail-Mcp-Token` equal to SOPS `AIRTRAIL_MCP_PROXY_TOKEN` with a 128-hex guard; `chain-no-auth-mobile@file` and `airtrail-mcp-strip` (priority 110) | Copilot app MCP, read-only key ([AirTrail MCP Router](#airtrail-mcp-router)) |
 | `airtrail-monitor`  | `monitoring`   | Host, exact ``Path(`/api/ping`)`` and `GET`; `chain-no-auth@file` (exact-path form, [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364))                                                               | Gatus, expects `pong`                                                        |
 | `airtrail-api-trek` | `internal-api` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET`, three exact paths; `chain-internal-api-airtrail@file`                                                                                   | TREK, read-only                                                              |
@@ -1906,7 +1906,7 @@ reasoning, data exposure decision, client setup and validation.
 ### AirTrail MCP Router
 
 The `airtrail-mcp-rtr` router (priority 110) takes priority over the browser
-router `airtrail-rtr` (`chain-auth@file`) and lets Copilot app agents reach
+router `airtrail-rtr` (`chain-auth-airtrail@file`) and lets Copilot app agents reach
 AirTrail's MCP server without Forward Auth, but only on exactly `/api/mcp`
 with `POST` or `GET` and an `X-Airtrail-Mcp-Token` header equal to the
 SOPS-encrypted `AIRTRAIL_MCP_PROXY_TOKEN`. After a match,
@@ -2135,7 +2135,7 @@ decision is visible.
 The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
-`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
 [Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).

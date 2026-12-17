@@ -1,11 +1,10 @@
 ---
 # AirTrail: self-hosted flight log (https://github.com/johanohly/AirTrail).
 #
-# ADOPTION STATUS: BLOCKED CANDIDATE. The pinned image has fixable HIGH and
-# CRITICAL findings (Debian 12 base, npm bundled in node:22-slim, and the MCP
-# SDK's cross-spawn/body-parser). Do not deploy until the image gate clears or
-# the owner approves the proposed exception. See services/airtrail/README.md
-# (Adoption Status).
+# ADOPTION STATUS: image gate cleared by owner-approved, dated exceptions for
+# the AirTrail image (Debian 12 base, npm bundled in node:22-slim, and the MCP
+# SDK's cross-spawn/body-parser) and the db-backup 4.9.2 sidecar, both expiring
+# 2027-03-16. See services/airtrail/README.md (Adoption Status).
 #
 # Persistent state:
 #   ./data/db       PostgreSQL (database; airtrail-db-backup sidecar)
@@ -107,6 +106,8 @@ services:
       OAUTH_AUTO_REGISTER: "true"
       OAUTH_BUTTON_TEXT: Log in with Pocket ID
       OAUTH_HIDE_PASSWORD_FORM: "true"
+      # Redirect /login straight to Pocket ID; /login?autoLogin=false skips it.
+      OAUTH_AUTO_LOGIN: "true"
     restart: on-failure:3
     networks:
       - airtrail-frontend
@@ -146,7 +147,7 @@ services:
       ## Browser access: Forward Auth outside, Pocket ID OIDC inside.
       - "traefik.http.routers.airtrail-rtr.rule=Host(`airtrail.${DOMAINNAME}`)"
       - "traefik.http.routers.airtrail-rtr.entrypoints=https"
-      - "traefik.http.routers.airtrail-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.airtrail-rtr.middlewares=chain-auth-airtrail@file"
       - "traefik.http.routers.airtrail-rtr.service=airtrail-svc"
       - "traefik.http.services.airtrail-svc.loadbalancer.server.port=3000"
       ## MCP for Copilot app agents, which cannot pass Forward Auth (README
@@ -220,7 +221,8 @@ services:
     networks:
       - airtrail-egress
       - airtrail-proxy-out
-    mem_limit: ${PROXY_MEM_LIMIT:-128m}
+    # Squid is OOM-killed at startup below 256m on TrueNAS Docker (#1439).
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
     pids_limit: 100
     security_opt:
       - no-new-privileges=true

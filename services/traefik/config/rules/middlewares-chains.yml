@@ -86,6 +86,16 @@ http:
           - "middlewares-rate-limit-loose"
           - "middlewares-dawarich-secure-headers"
           - "middlewares-forward-auth"
+    # chain-auth with AirTrail's headers: its CSP lets the MapLibre globe load
+    # OpenFreeMap, satellite and radar tiles.
+    chain-auth-airtrail:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-airtrail-secure-headers"
+          - "middlewares-forward-auth"
     # chain-auth with MeTube's encoded-characters exemption.
     chain-auth-metube:
       chain:
