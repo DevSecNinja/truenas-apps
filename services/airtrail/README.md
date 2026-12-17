@@ -318,7 +318,10 @@ monitor router uses the exact-path form from
 [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364).
 
 `chain-auth-airtrail@file` is `chain-auth@file` with
-`middlewares-airtrail-secure-headers` in place of the shared headers. Its
+`middlewares-airtrail-secure-headers` in place of the shared headers and the
+loose rate limit (`middlewares-rate-limit-loose`, as for Immich and Dawarich):
+a cold page load fetches more than 50 JavaScript and CSS chunks in parallel,
+which exceeded the default burst of 50 and returned `429`. Its
 Content Security Policy is the shared one plus what the MapLibre globe needs,
 checked in the `v3.15.1` source:
 
@@ -332,8 +335,11 @@ checked in the `v3.15.1` source:
 
 With the shared `connect-src 'self'`, the browser could not load the
 OpenFreeMap tiles, and the globe stayed blank. The middleware also sends the
-standard `Permissions-Policy` syntax (`camera=(), geolocation=(), ...`); the
-shared middleware's older form is rejected by browsers.
+standard `Permissions-Policy` syntax; the shared middleware's older form is
+rejected by browsers. It denies camera, microphone, payment and USB, and
+allows geolocation for AirTrail's own origin only (`geolocation=(self)`),
+because the locate button on the main map, the visited-countries map and the
+airport location editor uses it.
 
 Expected console messages, left blocked on purpose:
 

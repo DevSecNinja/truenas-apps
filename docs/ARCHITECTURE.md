@@ -1229,11 +1229,11 @@ alias `id.${DOMAINNAME}` on `airtrail-frontend`. AirTrail reaches the Pocket ID
 issuer through Traefik, and `NO_PROXY` lists that host so the request skips
 Squid.
 
-| Router              | Entrypoint     | Match and middleware                                                                                                                                                                                | Purpose               |
-| ------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `airtrail-rtr`      | `https`        | ``Host(`airtrail.${DOMAINNAME}`)``; `chain-auth-airtrail@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280); AirTrail CSP for the globe's tile hosts) | Browser UI            |
-| `airtrail-monitor`  | `monitoring`   | Host, exact ``Path(`/api/ping`)`` and `GET`; `chain-no-auth@file` (exact-path form, [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364))                                               | Gatus, expects `pong` |
-| `airtrail-api-trek` | `internal-api` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET`, three exact paths; `chain-internal-api-airtrail@file`                                                                   | TREK, read-only       |
+| Router              | Entrypoint     | Match and middleware                                                                                                                                                                                                                                | Purpose               |
+| ------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `airtrail-rtr`      | `https`        | ``Host(`airtrail.${DOMAINNAME}`)``; `chain-auth-airtrail@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280); AirTrail CSP for the globe's tile hosts; loose rate limit for the cold-load chunk burst) | Browser UI            |
+| `airtrail-monitor`  | `monitoring`   | Host, exact ``Path(`/api/ping`)`` and `GET`; `chain-no-auth@file` (exact-path form, [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364))                                                                                               | Gatus, expects `pong` |
+| `airtrail-api-trek` | `internal-api` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET`, three exact paths; `chain-internal-api-airtrail@file`                                                                                                                   | TREK, read-only       |
 
 The gateway pair reuses TREK's `api-trek` network and Traefik's alias
 `airtrail.internal-api`; AirTrail does not join `api-trek`. AirTrail still
