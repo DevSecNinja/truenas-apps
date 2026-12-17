@@ -598,65 +598,128 @@ middlewares, static `ipv4_address` assumptions and trusted-proxy lists. On
 
 #### Recreating Networks After a Configuration Change
 
-Docker cannot change `enable_ipv6` or IPAM on an existing network. Compose
-then tries to recreate it, but only disconnects containers of its own project,
-so `up` fails with "network is being used" while Traefik, Alloy or a consumer
-from another project is attached (checked with Compose 5.5 on Podman
-2026-12-16; a plain `up` of the other project afterwards recreates its container
-and reattaches it). Remove the changed networks explicitly, then redeploy.
-Every app is unreachable until its redeploy finishes; pause the scheduled DCCD
-job first or run the steps promptly.
+Docker cannot change `enable_ipv6`, IPAM/subnet, `internal` or the driver of an
+existing network. Compose then tries to recreate the network, but it only
+disconnects containers of its own project. The 2026-12-17 `svlnas` rollout of
+`enable_ipv6: false` showed every way this goes wrong:
+
+- **A plain deploy takes apps down.** Compose stops the app's containers,
+    fails to remove its network with `network X has active endpoints` because
+    Traefik or Alloy (another project) is still attached, and leaves the app
+    stopped. A scheduled DCCD run does the same as soon as the change merges.
+- **Removing only the networks is not enough.** Stopped containers still
+    reference the deleted network, and the next `up` fails with
+    `container <id> is not connected to the network <net>`.
+- **Order matters.** Alloy and Traefik use external networks owned by apps
+    that deploy after them alphabetically. DCCD now defers an app that fails with
+    `declared as external, but could not be found` and retries it once after the
+    remaining apps, so Alloy and Traefik come up last in the same run.
+
+The working order is: pause DCCD, merge, remove every app's containers, remove
+the leftover networks, deploy, verify, and only then resume DCCD. Every app is
+down from the container removal until its redeploy finishes.
+
+**Before merging** (owner): pause the scheduled DCCD job on every server that
+runs an affected app, and wait for a running deployment to finish
+(`pgrep -af dccd.sh` prints nothing). On `svlnas` the job is under
+**System → Advanced Settings → Cron Jobs**: edit the `dccd.sh` job and clear
+**Enabled**. On `svlazext`, comment out the `dccd.sh -S svlazext` line in the
+crontab that runs it (`crontab -e`). Then merge the PR.
 
 On `svlnas`, with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`
-sourced, after the change has merged:
+sourced:
 
 ```sh
 cd /mnt/vm-pool/apps
-# 1. Every network the repository defines (external references excluded).
-nets=$(for f in services/*/compose.yaml; do
-    sudo docker compose -f "$f" config --format json 2>/dev/null |
+# 1. Pull and decrypt the merged change without deploying.
+dccd-decrypt
+# Repository apps; each runs as Compose project ix-<app> (leading _ stripped).
+apps=$(for d in services/*/; do a=$(basename "$d"); [ "$a" = shared ] || echo "$a"; done)
+# 2. Volume safety check. `down` without -v keeps named and anonymous volumes,
+#    but a recreated container gets a new, empty anonymous volume. Prints each
+#    container with Docker volumes; stop and back up any anonymous volume (a
+#    64-hex name) that holds data. On 2026-12-17 only immich-server and
+#    immich-schema-check had one, an empty /data; all app data is bind-mounted.
+for a in $apps; do
+    sudo docker ps -aq --filter "label=com.docker.compose.project=ix-${a#_}" |
+        xargs -r sudo docker inspect --format \
+            '{{.Name}}{{range .Mounts}}{{if eq .Type "volume"}} {{.Name}}={{.Destination}}{{end}}{{end}}'
+done | awk 'NF > 1'
+# 3. Remove every app's containers. "has active endpoints" errors for apps
+#    before Traefik and Alloy are expected; step 4 removes those networks.
+for a in $apps; do
+    sudo docker compose -p "ix-${a#_}" down --remove-orphans
+done
+# 4. Remove the leftover networks the repository defines (external ones excluded).
+nets=$(for a in $apps; do
+    [ -f "services/$a/compose.yaml" ] || continue
+    sudo docker compose -p "ix-${a#_}" -f "services/$a/compose.yaml" config --format json 2>/dev/null |
         jq -r '.networks // {} | to_entries[] | select(.value.external != true) | .value.name'
 done | sort -u)
-# 2. Detach every container and remove each existing network.
 for n in $nets; do
     sudo docker network inspect "$n" >/dev/null 2>&1 || continue
-    for c in $(sudo docker network inspect "$n" --format '{{range .Containers}}{{.Name}} {{end}}'); do
-        sudo docker network disconnect -f "$n" "$c"
-    done
-    sudo docker network rm "$n"
+    sudo docker network rm "$n" ||
+        sudo docker network inspect "$n" --format '{{.Name}} still used by: {{range .Containers}}{{.Name}} {{end}}'
 done
-# 3. Redeploy everything; Compose recreates the networks and reattaches containers.
+# 5. Deploy everything. Alloy and Traefik are retried after the network owners.
 dccd-all
-# 4. Verify: prints nothing when every network is IPv4-only.
+# 6. Verify: both print nothing when every network is IPv4-only and every
+#    container is healthy.
 for n in $nets; do
     sudo docker network inspect "$n" --format '{{.Name}} ipv6={{.EnableIPv6}}' 2>/dev/null
 done | grep -v 'ipv6=false'
+dps-bad -l
 ```
 
-On `svlazext`, the same with its apps and overrides, then its documented
-forced deploy:
+`dccd-all` must end with `All N app(s) deployed successfully`. A network that
+step 4 reports as still used belongs to a container outside the repository:
+stop or disconnect it, then repeat step 4. If an app fails with
+`is not connected to the network`, run its `down` from step 3 again and then
+`dccd-app <app>`.
+
+On `svlazext`, with `/opt/apps/scripts/aliases.sh` sourced, the same steps use
+its app list from `servers.yaml`, its overrides and its project names. In
+server mode `dccd.sh` runs Compose without `--project-name` and no compose file
+sets `name:`, so each project is named after its directory (`traefik`, not
+`ix-traefik`):
 
 ```sh
 cd /opt/apps
-nets=$(for a in $(yq -r '.servers.svlazext.apps[]' servers.yaml); do
-    for f in "services/$a/compose.yaml" "services/$a/compose.svlazext.yaml"; do
-        [ -f "$f" ] && yq -r '.networks // {} | to_entries[] | select(.value.external != true) | .value.name // .key' "$f"
-    done
+bash scripts/dccd.sh -d /opt/apps -S svlazext -k /opt/apps/age.key -x shared -D
+apps=$(yq -r '.servers.svlazext.apps[]' servers.yaml)
+for a in $apps; do
+    sudo docker ps -aq --filter "label=com.docker.compose.project=$a" |
+        xargs -r sudo docker inspect --format \
+            '{{.Name}}{{range .Mounts}}{{if eq .Type "volume"}} {{.Name}}={{.Destination}}{{end}}{{end}}'
+done | awk 'NF > 1'
+for a in $apps; do
+    sudo docker compose -p "$a" down --remove-orphans
+done
+nets=$(for a in $apps; do
+    o=""
+    [ -f "services/$a/compose.svlazext.yaml" ] && o="-f services/$a/compose.svlazext.yaml"
+    sudo docker compose -p "$a" -f "services/$a/compose.yaml" $o config 2>/dev/null |
+        yq -r '.networks // {} | to_entries[] | select(.value.external != true) | .value.name'
 done | sort -u)
 for n in $nets; do
     sudo docker network inspect "$n" >/dev/null 2>&1 || continue
-    for c in $(sudo docker network inspect "$n" --format '{{range .Containers}}{{.Name}} {{end}}'); do
-        sudo docker network disconnect -f "$n" "$c"
-    done
-    sudo docker network rm "$n"
+    sudo docker network rm "$n" ||
+        sudo docker network inspect "$n" --format '{{.Name}} still used by: {{range .Containers}}{{.Name}} {{end}}'
 done
 bash scripts/dccd.sh -d /opt/apps -S svlazext -k /opt/apps/age.key -x shared -f
 for n in $nets; do
     sudo docker network inspect "$n" --format '{{.Name}} ipv6={{.EnableIPv6}}' 2>/dev/null
 done | grep -v 'ipv6=false'
+dps-bad -l
 ```
 
-For a change to a single network, limit `nets` to that network.
+**Afterwards**: re-enable the cron job on each server only once the
+deployment summary and both checks are clean.
+
+A change to a single network can limit `apps` to the projects with a container
+on that network, always including Traefik and Alloy when they join it, and
+`nets` to that network. Taking every app down is slower but cannot miss a
+consumer.
 
 ### Retired Arr Stack
 
