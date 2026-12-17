@@ -82,7 +82,31 @@ or profile-related manual shutdown is required for this transition.
 | -------------------------------- | --------------------------------------------------------------------------------------- |
 | `changedetection-browser`        | App, Chrome, and browser proxy; private, internal, IPv4-only CDP and HTTP proxy traffic |
 | `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites                   |
-| `changedetection-frontend`       | App and Traefik; UI/API traffic and app egress                                          |
+| `changedetection-frontend`       | App and Traefik; UI/API traffic and direct egress for non-HTTP(S) notifications         |
+
+#### Non-Browser Fetch Egress
+
+The app's `requests`-based fetcher and notification handlers that use HTTP(S)
+(Apprise custom, JSON, and webhook handlers) use the same proxy:
+
+| Variable      | Value                                       | Purpose                                               |
+| ------------- | ------------------------------------------- | ----------------------------------------------------- |
+| `HTTP_PROXY`  | `http://changedetection-browser-proxy:3128` | Requests-based fetcher and notification HTTP traffic  |
+| `HTTPS_PROXY` | `http://changedetection-browser-proxy:3128` | Same paths for HTTPS requests                         |
+| `NO_PROXY`    | `172.30.100.22,localhost,127.0.0.1`         | Keeps the Playwright CDP endpoint and loopback direct |
+
+Because these handlers honor the global `HTTP_PROXY`/`HTTPS_PROXY`, the
+public-only policy applies to them: public HTTPS notification targets work,
+but LAN HTTP(S) webhook targets are denied by the proxy. `NO_PROXY` only
+excludes the Playwright CDP endpoint and loopback. Only non-HTTP(S)
+notification transports (for example SMTP) still egress directly from the app,
+which is why `changedetection-frontend` is intentionally **not**
+`internal: true`. A LAN webhook target needs a policy decision rather than a
+workaround. Per-watch proxy overrides and `extra_proxies` remain outside the
+public-only policy.
+
+The shared `squid.conf` also defines an AI listener on port `3129`. It is
+unused in this stack.
 
 The HTTP CDP endpoint uses the reserved Chrome address. The read-only
 `../shared/config/browser/launch.mjs` checks the version
@@ -134,7 +158,7 @@ Private/reserved destinations and IPv6 transition paths are filtered by the
 
 The proxy runs as `65534:65534`, with a read-only root, `cap_drop: ALL`,
 `no-new-privileges`, a 100-PID limit, and only `/tmp` as writable scratch.
-It has no published ports, persistent state, disk cache, or URL access log.
+It has no published ports, persistent state, or disk cache.
 The bundled Perl health check requires an actual HTTP `403` for a loopback
 destination. Both services watch `../shared/config/browser` through
 `config.watch` and `config.sha256`, covering the launcher and Squid policy
@@ -145,12 +169,33 @@ together for recreation on deployment. No custom image publication is needed.
     Internal-site monitoring is intentionally unsupported. Do not add
     `DIRECT` fallbacks, bypass rules, extra Chrome egress networks, or
     unreviewed per-watch proxy overrides to work around denials. The policy
-    targets browser HTTP(S) redirect/subresource SSRF, not every app fetch
-    path or arbitrary watch proxy override. The launcher uses
+    targets browser HTTP(S) redirect/subresource SSRF plus the proxied
+    app fetch paths, not every notification target or arbitrary watch proxy
+    override. The launcher uses
     `--no-sandbox`; a native-code compromise could reach its app and proxy
     peers on the shared internal control network. This is not full
     native-code compromise containment or protection against browser zero-days.
     Complete DNS-rebinding protection has not been established.
+
+##### Proxy Audit Log
+
+The proxy logs every allowed and denied request to its container log, without
+URL paths, query strings, or bodies. Loopback health checks are excluded.
+Alloy collects container logs, so destination hostnames reach the central log
+store. See the
+[audit log reference](../ARCHITECTURE.md#browser-egress-policy-public-websites-only).
+
+```sh
+sudo docker logs changedetection-browser-proxy
+```
+
+```text
+client=10.89.0.1 method=CONNECT dest=example.com:443 status=403 result=TCP_DENIED/HIER_NONE
+```
+
+Fields are the client IP, request method, destination `host:port`, HTTP status,
+and Squid result code. Use it to diagnose a blocked host: `TCP_DENIED` with
+status `403` means the policy refused that destination.
 
 ## Secrets
 

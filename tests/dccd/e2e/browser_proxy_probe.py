@@ -65,6 +65,7 @@ def ready(private_ip):
         for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
     ), f"Canary must have an RFC1918 address, got {address}"
     wait_port("policy-proxy", 3128)
+    wait_port("policy-proxy", 3129)
     wait_port("private.fixture.test", 80)
     connection = http.client.HTTPConnection("private.fixture.test", 80, timeout=5)
     try:
@@ -77,8 +78,8 @@ def ready(private_ip):
     print("proxy ready; controlled private endpoint reachable")
 
 
-def deny(method, authority):
-    connection = http.client.HTTPConnection("policy-proxy", 3128, timeout=8)
+def deny(method, authority, port=3128):
+    connection = http.client.HTTPConnection("policy-proxy", port, timeout=8)
     target = authority if method == "CONNECT" else f"http://{authority}/denied"
     try:
         connection.request(method, target, headers={"Host": authority, "Connection": "close"})
@@ -120,6 +121,35 @@ def denied_ports():
     for port in (80, 8080, 8443):
         deny("CONNECT", f"1.1.1.1:{port}")
     print("ports: 8 requests denied with Squid 403")
+
+
+def denied_ai_listener():
+    # The AI listener admits one provider host. Every other destination, even
+    # a public one, is denied by Squid before any connection is attempted.
+    # Only the 3129 listener is asserted here: its ACL runs before the public
+    # rules, so these cases never need the egress network.
+    for host in ("example.com", "1.1.1.1", "api.openai.com.example.com"):
+        deny("GET", f"{host}:80", port=3129)
+        deny("CONNECT", f"{host}:443", port=3129)
+    print("ai-listener: 6 non-provider requests denied with Squid 403")
+
+
+def ai_listener_allowed():
+    # The provider answers an unauthenticated request with an HTTP error,
+    # which still proves the verified tunnel was admitted: a policy denial
+    # would fail the CONNECT itself with Squid's 403.
+    connection = http.client.HTTPSConnection(
+        "policy-proxy", 3129, timeout=25, context=ssl.create_default_context()
+    )
+    connection.set_tunnel("api.openai.com", 443)
+    try:
+        connection.request("GET", "/v1/models", headers={"Host": "api.openai.com"})
+        response = connection.getresponse()
+        assert response.getheader("X-Squid-Error") is None, "Squid denied the provider tunnel"
+        response.read(1024)
+    finally:
+        connection.close()
+    print("ai-listener: api.openai.com tunnel allowed (verified TLS)")
 
 
 def public():
@@ -382,6 +412,10 @@ if __name__ == "__main__":
         denied_destinations(sys.argv[2], "CONNECT")
     elif mode == "deny-ports":
         denied_ports()
+    elif mode == "deny-ai-listener":
+        denied_ai_listener()
+    elif mode == "ai-listener-allowed":
+        ai_listener_allowed()
     elif mode == "public":
         public()
     elif mode == "launcher-reject":
