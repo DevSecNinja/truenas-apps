@@ -304,15 +304,15 @@ monitor router uses the exact-path form from
 
 ### Pocket ID Sign-In
 
-| Setting     | Value                                                                                                          |
-| ----------- | -------------------------------------------------------------------------------------------------------------- |
-| Client      | Dedicated confidential client **AirTrail**; owner-only allowed group                                           |
-| Discovery   | `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                                    |
-| Callback    | `https://airtrail.${DOMAINNAME}/login`                                                                         |
-| Scopes      | `openid profile email`                                                                                         |
-| PKCE        | S256, automatic                                                                                                |
-| Credentials | `AIRTRAIL_OAUTH_CLIENT_ID` and `AIRTRAIL_OAUTH_CLIENT_SECRET` from SOPS                                        |
-| Behaviour   | Auto-register on; button "Log in with Pocket ID"; password login form hidden (`OAUTH_HIDE_PASSWORD_FORM=true`) |
+| Setting     | Value                                                                                                                                                                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client      | Dedicated confidential client **AirTrail**; owner-only allowed group                                                                                                                                                                                 |
+| Discovery   | `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                                                                                                                                                                          |
+| Callback    | `https://airtrail.${DOMAINNAME}/login`                                                                                                                                                                                                               |
+| Scopes      | `openid profile email`                                                                                                                                                                                                                               |
+| PKCE        | S256, automatic                                                                                                                                                                                                                                      |
+| Credentials | `AIRTRAIL_OAUTH_CLIENT_ID` and `AIRTRAIL_OAUTH_CLIENT_SECRET` from SOPS                                                                                                                                                                              |
+| Behaviour   | Auto-register on; button "Log in with Pocket ID"; password login form hidden (`OAUTH_HIDE_PASSWORD_FORM=true`); `/login` redirects straight to Pocket ID (`OAUTH_AUTO_LOGIN=true`, [#1441](https://github.com/DevSecNinja/truenas-apps/issues/1441)) |
 
 The environment values lock the matching fields under **Settings → OAuth**.
 AirTrail links an OAuth sign-in to an existing account by username
@@ -348,6 +348,37 @@ front.
     If an OAuth user were created first, `/setup` would close and the
     instance would have no owner; only the SQL console or direct database
     access could repair that.
+
+### Sign-In When Pocket ID Is Down
+
+Checked in the AirTrail `v3.15.1` source (2026-12-17); not exercised in a
+test.
+
+1. **Forward Auth:** the outer gate does not depend on Pocket ID. Its chooser
+    also offers Microsoft Entra ID on svlnas (see
+    [Traefik Forward Auth](traefik-forward-auth.md#identity-providers)).
+2. **Skip the redirect:** open `https://airtrail.${DOMAINNAME}/login?autoLogin=false`.
+    The login page skips auto-login when the URL contains `autoLogin=false`,
+    and a failed OAuth callback sends you there itself.
+3. **Sign in with the owner password:** the form stays hidden, because
+    `OAUTH_HIDE_PASSWORD_FORM=true` comes from the environment and locks the
+    UI setting. The login endpoint still accepts the password, since it does
+    not check that setting. On the `/login?autoLogin=false` page, open the
+    browser console and run:
+
+    ```js
+    const f = new FormData();
+    f.set('username', prompt('AirTrail username'));
+    f.set('password', prompt('AirTrail password'));
+    await fetch('/api/users/login', { method: 'POST', body: f });
+    location.href = '/';
+    ```
+
+The owner password is the one set on `/setup`; keep it in 1Password (see
+[Owner Bootstrap](#owner-bootstrap-setup)). There is no environment toggle
+that bypasses OAuth. To show the form instead, set
+`OAUTH_HIDE_PASSWORD_FORM` to `"false"` in `compose.yaml` and redeploy; DCCD
+resets manual host edits, so this needs a commit.
 
 ## TREK Integration
 
