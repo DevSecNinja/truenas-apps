@@ -118,6 +118,18 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-dawarich-secure-headers"
+    # Internal API gateway chain for Karakeep as a provider. Karakeep
+    # authenticates every request with the caller's API key and needs no Host
+    # rewrite, so there is no karakeep-internal-api-host middleware. Fixed API
+    # paths take the strict encoded-characters default, and identity headers
+    # are stripped like in every shared chain.
+    chain-internal-api-karakeep:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-secure-headers"
     # Internal API gateway chain for TREK as a provider. TREK authenticates
     # every /api/v1 request with the user's read-only API key. With
     # FORCE_HTTPS=true it answers plain HTTP with a 301 unless

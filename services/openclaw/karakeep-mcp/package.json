@@ -1,0 +1,9 @@
+{
+  "name": "openclaw-karakeep-mcp",
+  "private": true,
+  "description": "Pinned Karakeep MCP server that OpenClaw runs over stdio. Keep the version equal to the deployed Karakeep server.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@karakeep/mcp": "0.35.0"
+  }
+}

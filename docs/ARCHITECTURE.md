@@ -330,7 +330,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | metube               | `metube-init`               | `./data/state`                                                                                                                                                                                                                                                                     |
 | mosquitto            | `mosquitto-init`            | `./data/data`, `./data/log`                                                                                                                                                                                                                                                        |
 | open-archiver        | `open-archiver-init`        | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
-| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700)                                                                                                                                                                                            |
+| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install`                                                                                          |
 | outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
 | plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                    |
 | pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`; controlled post-merge pilot                                    |
@@ -665,9 +665,9 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `api-dawarich`, `api-trek`, `api-trek-export`, `arr-egress`,
+On full deployment, `_bootstrap` still creates `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-export`, `arr-egress`,
 `arr-stack-backend`, `dawarich-backend`, `iot-backend`, and `openclaw-home-assistant`
-through `arr-egress-init`, which attaches to all eight networks. Its egress validation
+through `arr-egress-init`, which attaches to all nine networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
@@ -840,7 +840,7 @@ Node client happened to use IPv4.
 | Block              | Dynamic `ip_range` | Traefik address | Network           | Status    |
 | ------------------ | ------------------ | --------------- | ----------------- | --------- |
 | `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek`        | Allocated |
-| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` |                   | Free      |
+| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw`    | Allocated |
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
 | `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich`    | Allocated |
 
@@ -913,12 +913,13 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer      | Provider | Router                 | Allowed                                                                                                                                              | Consumer URL                        | Purpose                    |
-| ------------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
-| Dawarich      | TREK     | `trek-api-dawarich`    | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`     | Read-only trip import      |
-| TREK          | Dawarich | `dawarich-api-trek`    | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446` | Read-only location history |
-| TREK          | Immich   | `immich-api-trek`      | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration))                                 | `http://immich.internal-api:8446`   | Read-only photo library    |
-| TREK exporter | TREK     | `trek-api-trek-export` | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`     | Read-only trip export      |
+| Consumer      | Provider | Router                  | Allowed                                                                                                                                              | Consumer URL                        | Purpose                                                      |
+| ------------- | -------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
+| Dawarich      | TREK     | `trek-api-dawarich`     | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`     | Read-only trip import                                        |
+| OpenClaw      | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only))                         | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
+| TREK          | Dawarich | `dawarich-api-trek`     | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446` | Read-only location history                                   |
+| TREK          | Immich   | `immich-api-trek`       | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration))                                 | `http://immich.internal-api:8446`   | Read-only photo library                                      |
+| TREK exporter | TREK     | `trek-api-trek-export`  | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`     | Read-only trip export                                        |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -930,7 +931,10 @@ Not migrated yet; each needs its own review:
 
 - OpenClaw to Home Assistant, currently the internal
     [`openclaw-home-assistant`](#exception-openclaw-home-assistant) network.
-- Karakeep API access for internal clients.
+    It would become a `home-assistant-api-openclaw` router on the existing
+    `api-openclaw` network.
+- Karakeep API access for internal clients other than OpenClaw, which
+    already uses `karakeep-api-openclaw`.
 - TREK's MCP endpoint for OpenClaw's machine client.
 
 ### Exception: immich-ingress
@@ -1899,6 +1903,9 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 | `services/_bootstrap/compose.yaml`              | `api-trek-export` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml`                 | Traefik `api-trek-export` `ipv4_address` (`172.30.100.54`)       |
 | `services/trek/compose.yaml`                    | `trek-api-trek-export` router `ClientIP` matcher                 |
+| `services/_bootstrap/compose.yaml`              | `api-openclaw` network `ipam.config[0].subnet` and `ip_range`    |
+| `services/traefik/compose.yaml`                 | Traefik `api-openclaw` `ipv4_address` (`172.30.100.46`)          |
+| `services/karakeep/compose.yaml`                | `karakeep-api-openclaw` router `ClientIP` matcher                |
 | `services/_bootstrap/compose.yaml`              | `api-dawarich` network `ipam.config[0].subnet` and `ip_range`    |
 | `services/traefik/compose.yaml`                 | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`)          |
 | `services/trek/compose.yaml`                    | `trek-api-dawarich` router `ClientIP` matcher                    |
@@ -1950,7 +1957,7 @@ decision is visible.
 The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
-`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich`, `chain-internal-api-immich` and `chain-internal-api-trek`. A rejected path gets its 400
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
 [Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).
