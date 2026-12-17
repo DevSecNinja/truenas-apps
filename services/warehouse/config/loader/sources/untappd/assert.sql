@@ -21,11 +21,13 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'assertion failed: untappd check-ins without beer_name, brewery_name or a valid created_at';
     END IF;
-    -- Present values must parse; empty strings and null mean absent.
+    -- Present values must parse; empty strings and null mean absent. An object,
+    -- array or boolean is never a number, so it fails instead of reading as absent.
     IF EXISTS (
         SELECT 1 FROM meta.raw_current AS c
         WHERE c.source = 'untappd'
-            AND untappd.str(c.record -> 'rating_score') IS NOT NULL
+            AND (untappd.str(c.record -> 'rating_score') IS NOT NULL
+                OR jsonb_typeof(c.record -> 'rating_score') IN ('object', 'array', 'boolean'))
             AND coalesce(untappd.num(c.record -> 'rating_score') NOT BETWEEN 0 AND 5, true)
     ) THEN
         RAISE EXCEPTION 'assertion failed: untappd rating_score outside 0 to 5';
@@ -34,9 +36,11 @@ BEGIN
         SELECT 1 FROM meta.raw_current AS c
         WHERE c.source = 'untappd'
             AND (
-                (untappd.str(c.record -> 'venue_lat') IS NOT NULL
+                ((untappd.str(c.record -> 'venue_lat') IS NOT NULL
+                    OR jsonb_typeof(c.record -> 'venue_lat') IN ('object', 'array', 'boolean'))
                     AND coalesce(untappd.num(c.record -> 'venue_lat') NOT BETWEEN -90 AND 90, true))
-                OR (untappd.str(c.record -> 'venue_lng') IS NOT NULL
+                OR ((untappd.str(c.record -> 'venue_lng') IS NOT NULL
+                    OR jsonb_typeof(c.record -> 'venue_lng') IN ('object', 'array', 'boolean'))
                     AND coalesce(untappd.num(c.record -> 'venue_lng') NOT BETWEEN -180 AND 180, true))
             )
     ) THEN

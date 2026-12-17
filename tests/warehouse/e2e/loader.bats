@@ -542,8 +542,11 @@ put_untappd() {
     done <<'EOF'
 .[0].rating_score = "7"|untappd rating_score outside 0 to 5
 .[0].rating_score = "great"|untappd rating_score outside 0 to 5
+.[0].rating_score = {}|untappd rating_score outside 0 to 5
 .[0].venue_lat = "95"|untappd venue_lat or venue_lng out of range
 .[2].venue_lng = -181|untappd venue_lat or venue_lng out of range
+.[0].venue_lat = []|untappd venue_lat or venue_lng out of range
+.[2].venue_lng = true|untappd venue_lat or venue_lng out of range
 .[1].beer_name = ""|without beer_name, brewery_name or a valid created_at
 .[1].brewery_name = null|without beer_name, brewery_name or a valid created_at
 .[1].created_at = "yesterday"|without beer_name, brewery_name or a valid created_at
