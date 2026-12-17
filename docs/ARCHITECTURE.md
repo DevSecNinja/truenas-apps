@@ -777,11 +777,19 @@ Dawarich is a third consumer, also with TREK as provider: router
 Dawarich's TREK trip import. See
 [Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer).
 
+Immich is a second provider for TREK: router `immich-api-trek` and chain
+`chain-internal-api-immich`, for TREK's read-only Immich photo provider.
+Containers cannot resolve the public `photos.${DOMAINNAME}` name, and that
+route is behind Forward Auth. Immich does not check `Host`, so no Host rewrite
+is needed. See [TREK: Immich integration](services/trek.md#immich-integration).
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
     EP --> RTR["dawarich-api-trek: ClientIP, GET, six paths"]
     RTR -->|"dawarich-frontend"| DW["dawarich: API key"]
+    EP --> RTR4["immich-api-trek: ClientIP, GET, POST search"]
+    RTR4 -->|"immich-ingress"| IM["immich-server: API key"]
     EXP["trek-export"] -->|"api-trek-export"| EP
     EP --> RTR2["trek-api-trek-export: ClientIP, GET, four paths"]
     RTR2 -->|"trek-frontend"| TK["trek: API key"]
@@ -799,7 +807,7 @@ flowchart LR
 | Entrypoint allowlist | `internal-api-ipallowlist@file` admits the union of all consumer subnets and is the single list of consumers                                              |
 | Router source pin    | Each router matches `ClientIP` on its consumer's subnet, so another consumer admitted by the entrypoint cannot use this pair's router                     |
 | Host                 | Each router matches ``Host(`<provider>.internal-api`)``; Traefik carries that alias on each consumer network allowed to reach the provider                |
-| Method and path      | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default                                                                       |
+| Method and path      | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default; `POST` only for a read-only query (Immich metadata search)           |
 | Middlewares          | `chain-internal-api-<provider>@file` (rate limit and provider headers) and, when the app checks `Host`, `<provider>-internal-api-host`                    |
 | App auth             | The provider still authenticates each request; the gateway never replaces its API keys                                                                    |
 | Not a default        | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `internal-api` does not, so routers that declare no entrypoint never attach to `:8446` |
@@ -856,7 +864,8 @@ TREK's browser router.
     `Content-Type` and drops `Authorization`. Traefik drops all unlisted headers
     by default, so API keys sent as headers are never logged.
 - **Query strings:** the logged path includes the query string, so consumers
-    must send keys in headers. TREK sends `Authorization: Bearer`.
+    must send keys in headers. TREK sends `Authorization: Bearer` to Dawarich
+    and `x-api-key` to Immich.
 
 Where to look: Traefik container logs (`docker logs traefik`, also forwarded by
 Alloy to Grafana Cloud Loki) filtered on `dawarich-api-trek` or on sources from
@@ -908,6 +917,7 @@ in CI once the outer-gate check from pull request #1280
 | ------------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
 | Dawarich      | TREK     | `trek-api-dawarich`    | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`     | Read-only trip import      |
 | TREK          | Dawarich | `dawarich-api-trek`    | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446` | Read-only location history |
+| TREK          | Immich   | `immich-api-trek`      | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration))                                 | `http://immich.internal-api:8446`   | Read-only photo library    |
 | TREK exporter | TREK     | `trek-api-trek-export` | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`     | Read-only trip export      |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
@@ -1155,7 +1165,10 @@ sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host
 allowlist and denies private and special-use destinations. The proxies are
 per-service and deliberately not shared, so each allowlist stays minimal.
 The database, Redis, exporter, backup, and schema check containers remain on
-`immich-backend` only.
+`immich-backend` only. Traefik also routes TREK's
+[Internal API gateway](#internal-api-gateway) requests (router
+`immich-api-trek`) to the server over `immich-ingress`; the server joins no new
+network.
 
 | Network                  | Members and access                                                                                               |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
@@ -1937,7 +1950,7 @@ decision is visible.
 The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
-`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich` and `chain-internal-api-trek`. A rejected path gets its 400
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich`, `chain-internal-api-immich` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
 [Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).

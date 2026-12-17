@@ -132,6 +132,19 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-trek-secure-headers"
+    # Internal API gateway chain for Immich as a provider. Immich
+    # authenticates every request with the user's API key and does not check
+    # Host, so no Host rewrite is needed. TREK proxies every thumbnail of a
+    # gallery from one address, so the loose rate limit applies, as on
+    # Immich's other chains. Identity headers are stripped like in every
+    # shared chain.
+    chain-internal-api-immich:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
+          - "middlewares-immich-secure-headers"
     chain-auth:
       chain:
         middlewares:

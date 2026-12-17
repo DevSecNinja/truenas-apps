@@ -90,6 +90,7 @@ services:
         ipv4_address: 172.30.100.38
         aliases:
           - dawarich.internal-api
+          - immich.internal-api
       # Internal API gateway for the TREK exporter (read-only TREK Public API).
       api-trek-export:
         ipv4_address: 172.30.100.54
