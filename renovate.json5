@@ -277,6 +277,29 @@
       groupName: null,
     },
     {
+      // requirements-docs.txt pins MkDocs Material for the docs.yml build that
+      // Cloudflare Pages deploys (production and previews); .mise.toml pins it
+      // for local and pre-commit builds. Both are the same PyPI package, so one
+      // PR keeps them equal. It must come after the "mise tools" rule: the
+      // .mise.toml entry also matches the mise manager, and the later rule wins.
+      description: "Update MkDocs Material in .mise.toml and requirements-docs.txt together",
+      matchDatasources: ["pypi"],
+      matchPackageNames: ["mkdocs-material"],
+      groupName: "mkdocs-material",
+      groupSlug: "mkdocs-material",
+    },
+    {
+      // .python-version selects the Python (actions/setup-python) of the
+      // docs.yml build that Cloudflare Pages deploys. Take patch releases only:
+      // moving to a newer Python minor is a deliberate change made by raising
+      // this cap. The pyenv manager reads only .python-version and reports it
+      // as "python".
+      description: "Keep the documentation build Python on the 3.12 line",
+      matchManagers: ["pyenv"],
+      matchPackageNames: ["python"],
+      allowedVersions: "<3.13",
+    },
+    {
       description: "Require exact-artifact review for every Trek image update",
       matchDatasources: ["docker"],
       matchFileNames: ["services/trek/compose.yaml"],

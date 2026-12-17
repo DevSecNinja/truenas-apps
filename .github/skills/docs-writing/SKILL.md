@@ -62,7 +62,7 @@ All new `docs/*.md` files must be added to the `nav:` block in `mkdocs.yml`. Wit
 
 ## docs.yml workflow
 
-The docs CI workflow (`.github/workflows/docs.yml`) runs `mkdocs build --strict` on pull requests and deploys to GitHub Pages on push to `main`.
+The docs CI workflow (`.github/workflows/docs.yml`) runs `mkdocs build --strict` on pull requests and pushes to `main`. It deploys the built site to Cloudflare Pages through the central `pages.yml` workflow in `DevSecNinja/.github`: production from `main` at homelab.devsecninja.com, previews for same-repository pull requests. It pages Grafana IRM when the build or deploy fails on `main`. See [Documentation Hosting](../../../docs/INFRASTRUCTURE.md#documentation-hosting) in `docs/INFRASTRUCTURE.md`.
 
 **`--strict` mode** means any warning (missing nav entry, broken link, etc.) is treated as an error. Always run `mkdocs build --strict` locally before pushing doc changes if MkDocs is installed.
 

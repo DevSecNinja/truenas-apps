@@ -197,11 +197,12 @@ Digest-only updates are **disabled by the shared preset** to reduce PR noise and
 
 ### Grouping exceptions
 
-The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Three local rules near the end of `renovate.json5`, just before the Trek review rule that must stay last, take updates out of the batch:
+The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Four local rules near the end of `renovate.json5`, before the Trek review rule that must stay last, take updates out of the batch:
 
 - **`mise` group:** `jdx/mise` only, which covers the `min_version` pin in `.mise.toml` and the workflow `version:` / `mise-version:` pins (all `custom.regex`).
 - **`mise tools` group (slug `mise-tools`):** minor and patch updates from the `mise` manager, together with `mise.lock`. A broken tool release or lock update blocks only this branch, not the image updates in the weekly batch.
 - **One PR per app (`groupName: null`):** minor and patch updates for `docker.io/amir20/dozzle`, `docker.io/dgtlmoon/changedetection.io`, `docker.io/freikin/dawarich` and `docker.io/outlinewiki/outline`. Security updates for these apps must not wait on an unrelated failure in the batch, and Dawarich and changedetection.io ship large releases with data migrations. The 14-day soak and automerge are unchanged.
+- **`mkdocs-material` group:** `mkdocs-material` in `.mise.toml` and in `requirements-docs.txt`, so the local pin and the documentation build pin move in one PR. The `.mise.toml` entry also matches the `mise tools` rule, so this rule must come after it: the later rule wins.
 
 `jdx/mise` must stay out of the `mise tools` branch. Renovate passes every updated dependency of `.mise.toml` to `mise lock`, which rejects `jdx/mise` because it is not a `[tools]` entry. `mise.lock` then keeps the old versions, Renovate reports an artifact update failure, and every CI job fails to install the bumped tools ("not in the lockfile"), as seen in [#985](https://github.com/DevSecNinja/truenas-apps/pull/985). A branch with only `jdx/mise` has no `mise` manager update, so Renovate never runs `mise lock` for it.
 
@@ -457,3 +458,49 @@ Because MkDocs resolves links relative to `docs/services/` (the symlink location
     ```
 
 4. Commit the symlink and `mkdocs.yml` change together
+
+## Documentation Previews
+
+`.github/workflows/docs.yml` runs `mkdocs build --strict` on every pull request to `main` that changes a watched path: `docs/**`, `mkdocs.yml`, `services/*/README.md`, `requirements-docs.txt`, `.python-version` or `.github/workflows/docs.yml`. It deploys production from `main` to [homelab.devsecninja.com](https://homelab.devsecninja.com/) through Cloudflare Pages, and gives same-repository pull requests a preview.
+
+<!-- dprint-ignore -->
+!!! note "Not active yet"
+    Until the owner finishes [Infrastructure: Documentation Hosting](INFRASTRUCTURE.md#documentation-hosting), no previews are built and homelab.devsecninja.com shows the last GitHub Pages deployment.
+
+In the URLs below, `<subdomain>` is the pages.dev subdomain of the Cloudflare Pages project `homelab-docs`. When that name is taken, Cloudflare may assign a collision-safe subdomain such as `homelab-docs-xyz`.
+
+### When a preview is built
+
+- A pull request from a branch in this repository gets a preview when it changes a watched path. Each push to the pull request updates the preview.
+- The workflow posts one pull request comment, "Preview deployed", with the preview URL. It updates the same comment on each push.
+- Each deployment gets an immutable URL, `https://<hash>.<subdomain>.pages.dev`. The branch alias `https://<branch>.<subdomain>.pages.dev` follows the latest deployment of the branch. The alias uses the branch name in lowercase, with non-alphanumeric characters replaced by hyphens: `fix/api` becomes `fix-api`.
+- Every preview deployment sends `X-Robots-Tag: noindex`.
+- When the pull request closes, the workflow deletes the branch's preview deployments that appear on the first page of Cloudflare's deployment list. Older ones stay until Cloudflare's retention removes them ([DevSecNinja/.github#755](https://github.com/DevSecNinja/.github/issues/755)).
+- Merging a pull request that changes a watched path deploys production.
+
+### When no preview is built
+
+- Pull requests from forks. They receive no repository secrets. They still get the build check.
+- Renovate and Dependabot pull requests. The workflow matches on the pull request author and on the actor, so a human pressing **Update branch** on a Renovate pull request still gets no preview. These pull requests still get the build check.
+- Pull requests that change no watched path. The workflow does not run.
+- Runs without the Cloudflare secrets. The run skips the preview with a notice.
+
+### Branches created before previews
+
+A `pull_request` run builds the merge of the branch with `main`, using the `docs.yml` from `main`. An existing pull request therefore gets a preview on its next push after this setup reaches `main`. The branch does not need `requirements-docs.txt`. A pull request with merge conflicts gets no run at all. Resolve the conflicts by merging `main` into the branch. Never force-push.
+
+### Building locally
+
+`requirements-docs.txt` pins the MkDocs Material version that CI and the Cloudflare deploys build with, and `.mise.toml` pins the same version for local builds. Run the same strict build locally:
+
+```sh
+mise exec -- mkdocs build --strict
+```
+
+For a live local preview, run:
+
+```sh
+mise exec -- mkdocs serve
+```
+
+`task docs:serve` runs the same command.

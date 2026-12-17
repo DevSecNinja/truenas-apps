@@ -1,0 +1,4 @@
+# MkDocs Material for every documentation build: the .github/workflows/docs.yml build that
+# Cloudflare Pages deploys as production and previews (docs/INFRASTRUCTURE.md, Documentation Hosting).
+# Keep the version equal to "pipx:mkdocs-material" in .mise.toml; Renovate updates both in one PR.
+mkdocs-material==9.8.2
