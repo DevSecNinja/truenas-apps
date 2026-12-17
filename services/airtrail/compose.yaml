@@ -1,11 +1,10 @@
 ---
 # AirTrail: self-hosted flight log (https://github.com/johanohly/AirTrail).
 #
-# ADOPTION STATUS: BLOCKED CANDIDATE. The pinned image has fixable HIGH and
-# CRITICAL findings (Debian 12 base, npm bundled in node:22-slim, and the MCP
-# SDK's cross-spawn/body-parser). Do not deploy until the image gate clears or
-# the owner approves the proposed exception. See services/airtrail/README.md
-# (Adoption Status).
+# ADOPTION STATUS: image gate cleared by owner-approved, dated exceptions for
+# the AirTrail image (Debian 12 base, npm bundled in node:22-slim, and the MCP
+# SDK's cross-spawn/body-parser) and the db-backup 4.9.2 sidecar, both expiring
+# 2027-03-16. See services/airtrail/README.md (Adoption Status).
 #
 # Persistent state:
 #   ./data/db       PostgreSQL (database; airtrail-db-backup sidecar)

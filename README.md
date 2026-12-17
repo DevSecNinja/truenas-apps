@@ -82,11 +82,9 @@ creation. Let the Custom App create its network before applying the reviewed,
 tracked Traefik network entries and running the final `dccd-all`. Coordinate
 scheduled redeploys to prevent Traefik from referencing a missing network.
 
-AirTrail's image gate is cleared by an owner-accepted exception, but AirTrail
+AirTrail's image gate is cleared by owner-approved exceptions, but AirTrail
 is not deployed yet. Do not provision its dataset or create its Custom App
-until its pull request (#1397) merges, after the owner has filled in the
-exception's approval fields, created the Pocket ID client and stored the
-secrets. See its
+until its pull request (#1397) merges. See its
 [adoption status](services/airtrail/README.md#adoption-status-2026-12-16).
 
 The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and

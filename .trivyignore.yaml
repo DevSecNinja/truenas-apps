@@ -67,7 +67,7 @@ vulnerabilities:
   # to one image, so every entry is pinned to the exact in-image path (language
   # packages) and the exact package version through purls (Trivy ANDs paths
   # and purls). A changed version or a new finding is reported again. Approval
-  # fields in services/airtrail/README.md stay empty for the owner.
+  # record in services/airtrail/README.md.
   - id: CVE-2026-53613
     purls:
       - "pkg:deb/debian/bsdutils@2.38.1-5%2Bdeb12u3?arch=amd64&distro=debian-12.15&epoch=1"

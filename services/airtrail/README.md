@@ -12,8 +12,8 @@ source for [TREK](trek.md).
     and `.trivyignore.yaml` scopes each one to its exact in-image path and
     package version until 2027-03-16. On 2026-12-17 the owner also accepted
     the [`nfrastack/db-backup` 4.9.2 sidecar](#db-backup-sidecar-exception)
-    with a dated exception. The owner still fills in the approval fields of
-    both exceptions personally. See
+    with a dated exception. The owner's chat decisions are recorded as the
+    approval of both exceptions. See
     [Adoption Status](#adoption-status-2026-12-16).
 
 ## Why
@@ -85,6 +85,9 @@ updates are not automated, which is consistent with the findings above.
 - 2026-12-17, chat instruction: accept a dated exception for the db-backup
     sidecar ("Backup sidecar is fine for now with a dated exception"). See
     [db-backup Sidecar Exception](#db-backup-sidecar-exception).
+- 2026-12-17, chat instruction: the owner's explicit chat decisions count as
+    the approval of both exception records, instead of signing them himself
+    ("Nah I'm not going to fill in those records. Bit too bureaucratic"). An agent recorded them.
 
 ### Image Gate Result
 
@@ -101,7 +104,8 @@ pull request updates these digests yet. The exception does not cover them.
 
 ### Accepted Exception
 
-The approval fields stay empty until the owner fills them in personally.
+The approval fields record the owner's chat decisions; an agent filled them
+in at the owner's direction.
 
 ```text
 Status:            ACCEPTED BY OWNER 2026-12-16 (chat instruction)
@@ -121,8 +125,8 @@ Compensating:      svlnas only (LAN or WireGuard); Forward Auth outside, Pocket 
                    (internal networks + Squid domain allowlist); TREK gateway route GET-only on 3 paths
                    with a flight.read.own key
 Expiry:            2027-03-16 (90 days) or the next AirTrail release, whichever is first
-Approved by:
-Approval date:
+Approved by:       owner (chat decision, recorded by agent)
+Approval date:     2026-12-16
 Review date:
 ```
 
@@ -174,8 +178,8 @@ Residual:          root s6 with a writable root filesystem and default capabilit
                    that AirTrail itself uses
 Remediation:       the db-backup v5 migration, unblocked by the AGE key rotation in issue #1083
 Expiry:            2027-03-16, or when the v5 migration lands, whichever is first
-Approved by:
-Approval date:
+Approved by:       owner (chat decision, recorded by agent)
+Approval date:     2026-12-17
 Review date:
 ```
 
@@ -472,21 +476,13 @@ first-run `/setup` flow.
 !!! note "Remaining owner steps"
     The image gate is cleared by the
     [accepted exception](#accepted-exception) and the
-    [db-backup sidecar exception](#db-backup-sidecar-exception). The Pocket ID
-    client and the secrets are done. Before merge the owner still fills in
-    the approval fields of both exceptions. The second phase requires the pull
-    request to have merged.
+    [db-backup sidecar exception](#db-backup-sidecar-exception), both
+    approved. The Pocket ID client and the secrets are done. The remaining
+    steps require the pull request to have merged.
 
 ### Before Merge
 
-Run these on this PR branch.
-
-1. Fill in **Approved by** and **Approval date** of the
-    [accepted exception](#accepted-exception) and the
-    [db-backup sidecar exception](#db-backup-sidecar-exception) personally.
-    Agents never fill approval fields.
-
-Done on 2026-12-17: the owner accepted the db-backup sidecar exception,
+Nothing remains. Done on 2026-12-17: the owner accepted the db-backup sidecar exception,
 created the Pocket ID client **AirTrail** (confidential, PKCE, callback
 `https://airtrail.${DOMAINNAME}/login`, owner-only group; see
 [Pocket ID Sign-In](#pocket-id-sign-in)), and filled
