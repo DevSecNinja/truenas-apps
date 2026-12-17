@@ -315,6 +315,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard              | `adguard-init`              | `./data/work`, `./data/conf`                                                                                                                                                                                                                                                       |
 | adguard              | `adguard-unbound-init`      | `./data/unbound` (generated template output)                                                                                                                                                                                                                                       |
 | alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                             |
+| bitwarden            | `bitwarden-init`            | `docker.io/library/busybox:1.38.0`; chowns `./data` (includes `./data/logs`) → PUID/PGID `3126:3126` (+ `DAC_OVERRIDE` to traverse `0700` directories owned by `3126`, such as an older data-protection key directory)                                                             |
 | changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                    |
 | dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                  |
 | dozzle               | `dozzle-init`               | `./data`                                                                                                                                                                                                                                                                           |
@@ -344,6 +345,12 @@ OIDC credentials, before changing permissions. It validates
 the encryption key's 32-byte hex encoding. The app uses a direct `user:`
 identity, not PUID/PGID environment variables. See the
 [TREK access model](#trek-network-and-access-model).
+
+`bitwarden-init` runs before every start because the rootless Bitwarden Lite
+entrypoint exits when any file under `/etc/bitwarden` or `/var/log/bitwarden`
+is not owned by the running UID/GID. The app itself uses a direct `user:`
+identity with a read-only root filesystem and no added capabilities; only a
+`/tmp` tmpfs and the `./data` mounts are writable.
 
 `changedetection-init` validates that `DOMAINNAME` is populated and is neither
 `CHANGE_ME` nor `GENERATE` before touching permissions. It runs without a
@@ -453,7 +460,6 @@ Some images cannot use `read_only: true` or `user:` because their init system (s
 - **ghcr.io/home-assistant/home-assistant** — uses s6-overlay (confirmed by `s6-rc` log lines). Omit `user:` and `read_only:`. Add back `CHOWN`, `SETUID`, `SETGID`, `SETPCAP` via `cap_add` (standard s6-overlay set). Also add `NET_RAW` — required by HA's built-in DHCP watcher integration, which opens raw `AF_PACKET` sockets to track devices; without it HA logs `[Errno 1] Operation not permitted` at startup and the DHCP integration stops working. No TrueNAS service account or init container is required — s6-overlay manages `/config` ownership internally.
 - **ghcr.io/esphome/esphome** — compiles C++ firmware at runtime using platformio, downloading platform packages and managing build artifacts across `/config/.esphome/`. Requires extensive filesystem writes; omit `user:` and `read_only:`. `cap_drop: ALL` is applied; no additional capabilities are needed.
 - **ghcr.io/blakeblackshear/frigate** — runs as root; manages its own internal processes (nginx, go2rtc, detector workers) and requires access to hardware devices (GPU, optional Coral TPU). Omit `user:` and `read_only:`. `cap_drop: ALL` is applied; no additional capabilities are needed.
-- **ghcr.io/bitwarden/lite** — bundles nginx + multiple .NET services (admin, api, identity, icons, notifications, sso, scim, events) under `supervisord`. The entrypoint runs as root to generate the IdentityServer PFX certificate, create the in-container `bitwarden` user from `PUID`/`PGID`, chown `/etc/bitwarden` and the nginx/supervisor paths, then `exec su-exec` into supervisord as the runtime user. Omit `user:` and `read_only:`. Add `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`, and `SETPCAP` via `cap_add` (chown chain + privilege drop).
 
 Each exception is documented with a comment block in the compose file explaining why the deviation is necessary.
 

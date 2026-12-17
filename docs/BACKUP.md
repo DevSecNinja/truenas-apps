@@ -1069,6 +1069,11 @@ and host coverage is not yet verified.
 | TREK           | SQLite                                              | `trek-db-backup`           | nfrastack 4.9.2 | GPG        | `services/trek/backups/db-backup/`           |
 | Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
 
+Bitwarden's `bitwarden-db-backup` sidecar is its single application-level
+backup; the image's built-in Lite backup is disabled with `BACKUP_DB=0`. The
+dump holds `vault.db` only. It does not include the data-protection key ring
+that a restore also needs; see [Restore Bitwarden](#restore-bitwarden).
+
 ### Pocket ID Blocked-Candidate Coverage and Future Restore
 
 **Current coverage: controlled post-merge pilot, not deployed as of 2026-11-22.**
@@ -1448,7 +1453,9 @@ consumer: the [TREK exporter](services/trek-export.md#how-it-runs).
 ### Restore a Database Dump
 
 For Open Archiver, use [Restore Open Archiver](#restore-open-archiver)
-instead of restoring only its SQL dump with this generic procedure.
+instead of restoring only its SQL dump with this generic procedure. For
+Bitwarden, use [Restore Bitwarden](#restore-bitwarden), which also covers the
+data-protection key ring the dump depends on.
 
 1. Locate the dump file (locally or download from Azure Blob — see [Layer 3 restore](#restore-from-azure-blob)):
 
@@ -1505,7 +1512,7 @@ instead of restoring only its SQL dump with this generic procedure.
       --archive=/tmp/restore.archive
     ```
 
-    **SQLite** (Home Assistant, Karakeep, Memos) — binary copy via the SQLite
+    **SQLite** (Bitwarden, Home Assistant, Karakeep, Memos) — binary copy via the SQLite
     Online Backup API. The `.sqlite3`/`.db` file is a complete database, not a
     `.dump`, so it can replace the live DB while the application is stopped:
 
@@ -1608,6 +1615,123 @@ for PostgreSQL, MongoDB, and SQLite every Saturday. Dawarich's
 nfrastack `4.9.2` compatibility image uses the same proven v4 GPG workflow; its
 runtime-produced dump has also been decrypted and restored into a fresh
 PostgreSQL database.
+
+#### Restore Bitwarden
+
+The Bitwarden dump covers `vault.db` only. Bitwarden encrypts user keys and
+master password hashes at rest with the ASP.NET Core data-protection key ring
+in `./data/data-protection`. A restored database therefore needs a key ring
+copy **at least as new as the dump**. ASP.NET Core keeps retired keys in the
+ring, so a newer ring can still unprotect older data; an older ring may lack a
+key created after it. A restore with the wrong key ring starts normally, but
+nobody can log in or decrypt a vault.
+
+Bitwarden has `admin_group_member=false` and its `./data` tree belongs to
+`svc-app-bitwarden` (`3126:3126`), so the file operations below need `sudo`.
+Run them from `/mnt/vm-pool/apps` on `svlnas` with
+`/mnt/vm-pool/apps/scripts/aliases.sh` sourced. TrueNAS runs the app as the
+Compose project `ix-bitwarden`; the `dccd-down` and `dccd-app` aliases use
+that project name, so a plain `docker compose -f ... down` would leave the
+live vault running.
+
+1. Pause the scheduled DCCD cron job in the TrueNAS UI and wait until no
+    deployment is running (`pgrep -af dccd.sh` prints nothing). A scheduled
+    run would otherwise redeploy `main` and reopen or back up a half-restored
+    vault. Then stop the app so nothing holds `vault.db` or its WAL open:
+
+    ```sh
+    dccd-down bitwarden
+    sudo docker ps --filter name=bitwarden --format '{{.Names}} {{.Status}}'
+    ```
+
+    The second command must print nothing.
+
+2. Preserve the current state. Take a ZFS snapshot of the dataset (or copy
+    `services/bitwarden/data` aside). This is the rollback point:
+
+    ```sh
+    sudo zfs snapshot vm-pool/apps/services/bitwarden@pre-restore-<timestamp>
+    ```
+
+3. Make sure `./data/data-protection` comes from a copy at least as new as the
+    dump. The live key ring normally qualifies. If it is lost, first restore
+    `./data/data-protection`, `./data/identity.pfx` and `./data/licenses` from
+    a [ZFS snapshot](#selective-file-restore), the
+    [local replica](#restore-from-replica) or the
+    [off-site copy](#restore-from-azure-blob), choosing a recovery point at
+    least as new as the dump:
+
+    ```sh
+    SNAP=/mnt/vm-pool/apps/services/bitwarden/.zfs/snapshot/<snapshot-name>/data
+    sudo cp -a "$SNAP/data-protection" "$SNAP/identity.pfx" "$SNAP/licenses" \
+      services/bitwarden/data/
+    ```
+
+    Attachments are never in the dump and need a different recovery point.
+    The restored `vault.db` can reference attachment files that were deleted
+    after the dump was taken, so neither the live tree nor a newer snapshot
+    is guaranteed to have them. Keep the live `./data/attachments` tree, and
+    merge in missing files from a snapshot taken close to the dump without
+    overwriting existing files:
+
+    ```sh
+    ASNAP=/mnt/vm-pool/apps/services/bitwarden/.zfs/snapshot/<snapshot-near-dump>/data
+    sudo rsync -a --ignore-existing "$ASNAP/attachments/" \
+      services/bitwarden/data/attachments/
+    ```
+
+    Attachment files added after the chosen snapshot and not present in the
+    live tree cannot be recovered.
+
+4. Decrypt and decompress the dump in a restricted scratch directory outside
+    the Git checkout. File names follow the tiredofit pattern
+    `sqlite3_vault_YYYYMMDD-HHMMSS.sqlite3.zst.gpg`, each with a `.sha1`
+    sidecar; replace `<dump>` with the actual base name:
+
+    ```sh
+    sha1sum -c <dump>.sqlite3.zst.gpg.sha1
+    # Read the passphrase without echo and pass it on a file descriptor, so
+    # it stays out of shell history and the process list. Works in bash and zsh.
+    printf 'DB_ENC_PASSPHRASE: '; stty -echo; IFS= read -r BW_PASS; stty echo; echo
+    printf '%s' "$BW_PASS" | gpg --batch --pinentry-mode loopback \
+      --passphrase-fd 0 --output <dump>.sqlite3.zst \
+      --decrypt <dump>.sqlite3.zst.gpg
+    unset BW_PASS
+    zstd -d <dump>.sqlite3.zst
+    ```
+
+5. Replace the database. Remove the stale `vault.db-wal` and `vault.db-shm`
+    files, which belong to the old database. `vault.db.bak` alone lacks the
+    removed WAL contents, so the step 2 snapshot remains the real rollback
+    point:
+
+    ```sh
+    sudo mv services/bitwarden/data/vault.db{,.bak}
+    sudo rm -f services/bitwarden/data/vault.db-wal \
+      services/bitwarden/data/vault.db-shm
+    sudo cp <dump>.sqlite3 services/bitwarden/data/vault.db
+
+    # Verify integrity before starting.
+    sudo sqlite3 services/bitwarden/data/vault.db "PRAGMA integrity_check;"
+
+    # bitwarden-init re-applies this on start; the rootless entrypoint
+    # refuses to start if any file is owned by another UID/GID.
+    sudo chown -R 3126:3126 services/bitwarden/data
+    ```
+
+6. Start the app after `integrity_check` returns `ok`:
+
+    ```sh
+    dccd-app bitwarden
+    ```
+
+7. Log in to the web vault as an existing user and open an item. This is the
+    only meaningful check: a healthy container and a passing
+    `integrity_check` do not show that the key ring matches the dump. If
+    login fails, stop the app with `dccd-down bitwarden` and check the key
+    ring before changing anything else. Then download one attachment, since
+    item reads do not check attachment files. Re-enable the DCCD cron job
+    only after these checks succeed.
 
 ---
 
@@ -2403,6 +2527,9 @@ backs up the named database engine, not arbitrary files on the volume).
 
 | Service        | Persistent path                                                                               | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                               |
 | -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bitwarden      | `./data/data-protection`                                                                      | **Critical mutable file state** (ASP.NET Core data-protection key ring)                                                                      | vm-pool 3-layer                            | **Not** included in `bitwarden-db-backup`. Without a key ring at least as new as the dump, nobody can log in or decrypt a vault; see [Restore Bitwarden](#restore-bitwarden).                       |
+| Bitwarden      | `./data/attachments`                                                                          | **Critical mutable file state** (file attachments, including Send files under `attachments/send`)                                            | vm-pool 3-layer                            | **Not** included in `bitwarden-db-backup`. Keep the live tree and merge in missing files from a snapshot close to the dump; see [Restore Bitwarden](#restore-bitwarden).                            |
+| Bitwarden      | `./data/identity.pfx`, `./data/licenses`                                                      | **Critical mutable file state** (IdentityServer signing certificate and license files)                                                       | vm-pool 3-layer                            | **Not** included in `bitwarden-db-backup`. Losing `identity.pfx` signs every client out but loses no vault data.                                                                                    |
 | Bitwarden      | `./data/logs`                                                                                 | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                            |
 | Dawarich       | `./data/public`, `./data/storage`                                                             | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.                 |
 | Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |

@@ -1,29 +1,57 @@
 ---
 services:
+  # The rootless entrypoint refuses to start when any file under /etc/bitwarden
+  # or /var/log/bitwarden is not owned by the runtime user, so hand ./data
+  # (which also holds ./data/logs) to svc-app-bitwarden before every start.
+  bitwarden-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: bitwarden-init
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to chown ./data to 3126:3126 (svc-app-bitwarden)
+      # Directories under ./data can be mode 0700 and owned by 3126 (e.g. a
+      # data-protection key directory created by an older image, or a restored
+      # copy); root needs DAC_OVERRIDE to traverse them while re-chowning.
+      - DAC_OVERRIDE
+    read_only: true
+    command:
+      - "sh"
+      - "-c"
+      - chown -R 3126:3126 /data
+    volumes:
+      - ./data:/data
+
   # Bitwarden Lite (formerly "Bitwarden Unified") is the official single-image
   # self-hosted Bitwarden server, intended for personal use and home-labs.
   # The image bundles nginx + multiple .NET services (api, identity, admin,
   # icons, notifications, sso, scim, events) orchestrated by supervisord.
   #
-  # The entrypoint script must run as root: it generates an Identity PFX
-  # certificate via openssl, creates the in-container `bitwarden` user from
-  # PUID/PGID, chowns /etc/bitwarden + nginx + supervisor paths, and finally
-  # `exec su-exec`s into supervisord as PUID:PGID. Therefore:
-  #   - no `user:` directive (root → drops via su-exec)
-  #   - no `read_only:` (entrypoint writes nginx/supervisor/cert files)
-  #   - cap_drop: ALL is applied; CHOWN/SETUID/SETGID/SETPCAP/DAC_OVERRIDE/FOWNER
-  #     are re-added because they are required by adduser/addgroup, the chown
-  #     chain in entrypoint.sh, and the final su-exec privilege drop.
+  # Runs rootless with a read-only root filesystem, which the pinned image's
+  # entrypoint supports: started as non-root, it skips user creation and the
+  # chown chain, and supervisord/nginx keep their sockets, pids and temp files
+  # under /tmp/bitwarden. Only /tmp (tmpfs) and the ./data mounts are writable.
   bitwarden:
     image: ghcr.io/bitwarden/lite:2026.11.0@sha256:89c1844364fa6fe09e145e73b035c0e01d6194d317fb10853e30bc672a4648fb
     container_name: bitwarden
+    depends_on:
+      bitwarden-init:
+        condition: service_completed_successfully
     env_file:
       - path: .env # Decrypted from secret.sops.env
         required: false
       - path: ../shared/env/tz.env
+    user: "3126:3126" # svc-app-bitwarden
     environment:
-      - PUID=3126 # svc-app-bitwarden
-      - PGID=3126 # svc-app-bitwarden
       - BW_DOMAIN=vault.${DOMAINNAME}
       # SQLite — the entrypoint auto-creates /etc/bitwarden/vault.db
       - BW_DB_PROVIDER=sqlite
@@ -66,6 +94,10 @@ services:
       - globalSettings__IdentityServer__AbsoluteRefreshTokenLifetimeSeconds=2592000
       # bitwarden-frontend network is IPv4-only — disable the IPv6 nginx listener.
       - BW_ENABLE_IPV6=false
+      # The bitwarden-db-backup sidecar is the single backup source of truth
+      # (encrypted, checked by dccd.sh -B). Disable the image's built-in daily
+      # backup loop, which would otherwise expect a writable /backups mount.
+      - BACKUP_DB=0
     deploy:
       update_config:
         order: start-first
@@ -84,25 +116,15 @@ services:
       - no-new-privileges=true
     cap_drop:
       - ALL
-    cap_add:
-      - CHOWN # Entrypoint chowns /etc/bitwarden, /var/log, nginx + supervisor dirs
-      - DAC_OVERRIDE # Traverse bind-mount paths owned by host users (e.g. truenas_admin)
-      - FOWNER # chown chain across multiple owners (root, runtime user)
-      - SETGID # adduser/addgroup + su-exec privilege drop
-      - SETUID # adduser/addgroup + su-exec privilege drop
-      - SETPCAP # su-exec capability transition
+    read_only: true
     volumes:
       - ./data:/etc/bitwarden
       - ./data/logs:/var/log/bitwarden
-    # Runtime-only writable paths backed by tmpfs. The image rootfs cannot be
-    # set read_only: true because the entrypoint addgroup/adduser writes to
-    # /etc/passwd and /etc/group, but isolating these working dirs to tmpfs
-    # still narrows the writable surface and clears them on every restart.
+    # supervisord, nginx and the entrypoint write only under /tmp/bitwarden.
+    # Size matches upstream: nginx buffers request bodies here, and the
+    # attachment limit (client_max_body_size) is 505m.
     tmpfs:
-      - /tmp
-      - /run
-      - /var/run/nginx
-      - /var/lib/nginx/tmp
+      - /tmp:rw,noexec,nosuid,nodev,size=768m
     labels:
       # Homepage
       - homepage.group=Infrastructure
@@ -163,8 +185,13 @@ services:
   # MODE=MANUAL + MANUAL_RUN_FOREVER=FALSE makes the container run one backup
   # and exit cleanly. The nightly CD script (dccd.sh) starts it fresh each run.
   #
-  # Backs up the Bitwarden SQLite vault database via sqlite3 .dump, producing a
-  # consistent snapshot even while Bitwarden is running (WAL mode).
+  # Backs up the Bitwarden SQLite vault database with the SQLite Online Backup
+  # API, producing a consistent snapshot even while Bitwarden is running (WAL
+  # mode). This is the only application-level backup (BACKUP_DB=0 above). It
+  # covers vault.db alone: the data-protection key ring, attachments and the
+  # IdentityServer certificate in ./data are covered by the dataset's ZFS
+  # snapshot, replication and off-site layers. Restore a dump only together
+  # with a key ring at least as new as the dump; see docs/BACKUP.md.
   bitwarden-db-backup:
     image: docker.io/tiredofit/db-backup:4.1.100@sha256:78e3cb669ee9648c1a4ab7e8421c6e89d01b659bfa5963f7611a2347b2009eab
     container_name: bitwarden-db-backup
@@ -207,7 +234,7 @@ services:
       # Encryption
       - DEFAULT_ENCRYPT=TRUE
       - DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE}
-      # Database — sqlite3 .dump for consistent backup of the Bitwarden vault DB
+      # Database: SQLite Online Backup API snapshot of the Bitwarden vault DB
       - DB01_TYPE=sqlite3
       - DB01_HOST=/bw-data/vault.db
     restart: "no"
