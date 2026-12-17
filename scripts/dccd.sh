@@ -55,6 +55,7 @@ _DEPLOY_RESTARTED=0    # Count of containers restarted/recreated during deployme
 _DEPLOY_FAILED_APPS=() # Names of failed apps
 _DEPLOY_DEFERRED=()    # Apps waiting for an external network created later in the run
 _DEPLOY_RETRY_PASS=0   # Set to 1 while deferred apps are retried
+_COMPOSE_UP_OUTPUT=""  # Compose output of the last failed compose_up_wait_tolerant
 _DHI_LOGIN_OK=0        # Set to 1 by auto_login_dhi when dhi.io login succeeded (skips file-based check)
 # renovate: datasource=github-releases depName=getsops/sops
 SOPS_VERSION="v3.13.3" # SOPS version for secret decryption
@@ -1266,15 +1267,14 @@ deploy_truenas_app() {
             _DEPLOY_FAILED_APPS+=("${app_name}")
         fi
     else
-        local deploy_output
         # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-        if ! deploy_output=$(compose_up_wait_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}"); then
+        if ! compose_up_wait_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}" >/dev/null; then
             # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
-            if defer_missing_external_network "${app_name}" "${app_dir}" "${deploy_output}"; then
+            if defer_missing_external_network "${app_name}" "${app_dir}" "${_COMPOSE_UP_OUTPUT}"; then
                 return 0
             fi
             log_error "${app_name} deployment failed - see Compose error and container diagnostics"
-            log_missing_external_network_hint "${deploy_output}"
+            log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
             dump_project_logs_tail "${project_name}"
             _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
             _DEPLOY_FAILED_APPS+=("${app_name}")
@@ -1486,12 +1486,17 @@ pull_compose_images_tolerant() {
 # Args: $1 = app_name (for log messages); $2…$N = compose flag args
 #       (e.g. --project-name X --file Y --file Z)
 # Globals: SUDO, WAIT_TIMEOUT, COMPOSE_PROFILE_ARGS (via run_compose_command)
-# Outputs: deploy output to stdout on real failure; nothing on success
+# Outputs: deploy output to stdout and _COMPOSE_UP_OUTPUT on real failure;
+#          nothing on success. Callers that classify the failure should call
+#          this in the current shell and read _COMPOSE_UP_OUTPUT: capturing
+#          stdout with $(...) runs it in a subshell and loses the
+#          _DEPLOY_RESTARTED update from record_container_restarts.
 # Returns: 0 on success (incl. healthcheck-fallback success), 1 on real failure
 compose_up_wait_tolerant() {
     local app_name=$1
     shift
     local out rc
+    _COMPOSE_UP_OUTPUT=""
     out=$(run_compose_command "$@" up -d --build --quiet-pull --wait --wait-timeout "${WAIT_TIMEOUT}" 2>&1)
     rc=$?
     if [ "${rc}" -eq 0 ]; then
@@ -1517,7 +1522,8 @@ compose_up_wait_tolerant() {
 
     # Cron may hide stdout; keep the actual Compose failure on stderr.
     printf '%s\n' "${out}" | log_data ERROR "${app_name}: Docker Compose failed (exit ${rc})"
-    # Preserve stdout for callers that classify specific Compose errors.
+    # Preserve the output for callers that classify specific Compose errors.
+    _COMPOSE_UP_OUTPUT="${out}"
     echo "${out}"
     return 1
 }
@@ -1588,16 +1594,15 @@ redeploy_compose_file() {
         if grep -q "Recreate" "${TMPRESTART}"; then
             log_info "Redeploying compose file for ${file}"
             _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-            local deploy_output
             # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-            if ! deploy_output=$(compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}"); then
+            if ! compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}" >/dev/null; then
                 # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
-                if defer_missing_external_network "${app_name}" "${file}" "${deploy_output}"; then
+                if defer_missing_external_network "${app_name}" "${file}" "${_COMPOSE_UP_OUTPUT}"; then
                     _DEPLOY_CHANGED=$((_DEPLOY_CHANGED - 1))
                     return 0
                 fi
                 log_error "Failed to deploy ${file} - containers may be unhealthy"
-                log_missing_external_network_hint "${deploy_output}"
+                log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
                 _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
                 _DEPLOY_FAILED_APPS+=("${app_name}")
             fi
@@ -1608,16 +1613,15 @@ redeploy_compose_file() {
     else
         log_state "Redeploying compose file for ${file}"
         _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-        local deploy_output
         # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-        if ! deploy_output=$(compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}"); then
+        if ! compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}" >/dev/null; then
             # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
-            if defer_missing_external_network "${app_name}" "${file}" "${deploy_output}"; then
+            if defer_missing_external_network "${app_name}" "${file}" "${_COMPOSE_UP_OUTPUT}"; then
                 _DEPLOY_CHANGED=$((_DEPLOY_CHANGED - 1))
                 return 0
             fi
             log_error "Failed to deploy ${file} - containers may be unhealthy"
-            log_missing_external_network_hint "${deploy_output}"
+            log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
             _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
             _DEPLOY_FAILED_APPS+=("${app_name}")
         fi

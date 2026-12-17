@@ -26,6 +26,7 @@ case " $* " in
         echo 'network immich-backend declared as external, but could not be found'
         exit 1
     fi
+    echo 'Container alloy-1 Recreated'
     ;;
 *immich*" up -d "*) touch "${NETWORK_MARKER}" ;;
 esac
@@ -69,6 +70,8 @@ up_count() {
     assert_equal "${#_DEPLOY_FAILED_APPS[@]}" 0
     assert_equal "${#_DEPLOY_DEFERRED[@]}" 0
     assert_equal "${_DEPLOY_RETRY_PASS}" 0
+    # The retry runs in the current shell, so its restart count is kept.
+    assert_equal "${_DEPLOY_RESTARTED}" 1
     assert_equal "$(up_count ix-alloy)" 2
     assert_equal "$(up_count ix-immich)" 1
     # The retry runs after immich, not immediately.
@@ -119,6 +122,7 @@ up_count() {
     assert_equal "${_DEPLOY_ERRORS}" 0
     assert_equal "${_DEPLOY_ATTEMPTED}" 2
     assert_equal "${_DEPLOY_CHANGED}" 2
+    assert_equal "${_DEPLOY_RESTARTED}" 1
     assert_equal "${#_DEPLOY_FAILED_APPS[@]}" 0
     assert_equal "$(up_count alloy)" 2
     run cat "${BASE_DIR}/log"

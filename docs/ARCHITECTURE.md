@@ -626,8 +626,16 @@ runs an affected app, and wait for a running deployment to finish
 **Enabled**. On `svlazext`, comment out the `dccd.sh -S svlazext` line in the
 crontab that runs it (`crontab -e`). Then merge the PR.
 
-On `svlnas`, with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`
-sourced:
+Run both procedures in Bash. The login shell on the hosts may be Zsh, which
+does not word-split `and`, so the loops would treat the whole list
+as one name. Start Bash and source the aliases first:
+
+```sh
+bash
+source /mnt/vm-pool/apps/scripts/aliases.sh # svlazext: /opt/apps/scripts/aliases.sh
+```
+
+On `svlnas`:
 
 ```sh
 cd /mnt/vm-pool/apps
@@ -677,8 +685,7 @@ stop or disconnect it, then repeat step 4. If an app fails with
 `is not connected to the network`, run its `down` from step 3 again and then
 `dccd-app <app>`.
 
-On `svlazext`, with `/opt/apps/scripts/aliases.sh` sourced, the same steps use
-its app list from `servers.yaml`, its overrides and its project names. In
+On `svlazext`, the same steps use its app list from `servers.yaml`, its overrides and its project names. In
 server mode `dccd.sh` runs Compose without `--project-name` and no compose file
 sets `name:`, so each project is named after its directory (`traefik`, not
 `ix-traefik`):
