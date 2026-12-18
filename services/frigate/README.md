@@ -25,7 +25,7 @@ Traditional NVRs record continuously and leave you to scrub through hours of foo
 
 - **Image**: [blakeblackshear/frigate](https://github.com/blakeblackshear/frigate)
 - **Networks**: `frigate-frontend` (Traefik-facing), `iot-backend` (internal IoT communication — connects to Mosquitto for MQTT events)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth-frigate@file` middleware (`chain-auth` with `middlewares-frigate-secure-headers`, whose Permissions-Policy allows `microphone=(self)` for two-way talk in the WebRTC live view, see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy))
 
 ### Root Container Exception
 

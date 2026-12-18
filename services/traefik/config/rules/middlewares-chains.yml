@@ -44,7 +44,7 @@ http:
           - "middlewares-encoded-characters-home-assistant"
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
-          - "middlewares-secure-headers"
+          - "middlewares-home-assistant-secure-headers"
     chain-auth-immich:
       chain:
         middlewares:
@@ -105,14 +105,41 @@ http:
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
           - "middlewares-forward-auth"
-    # chain-auth with OpenClaw's encoded-characters exemption.
+    # chain-auth with OpenClaw's encoded-characters exemption and its camera
+    # and microphone grant.
     chain-auth-openclaw:
       chain:
         middlewares:
           - "middlewares-encoded-characters-openclaw"
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
-          - "middlewares-secure-headers"
+          - "middlewares-openclaw-secure-headers"
+          - "middlewares-forward-auth"
+    # chain-auth with a Permissions-Policy grant for one app's feature
+    # (middlewares.yml documents the evidence).
+    chain-auth-frigate:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-frigate-secure-headers"
+          - "middlewares-forward-auth"
+    chain-auth-esphome:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-esphome-secure-headers"
+          - "middlewares-forward-auth"
+    chain-auth-memos:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-memos-secure-headers"
           - "middlewares-forward-auth"
     # Internal API gateway chain for Dawarich as a provider (internal-api
     # entrypoint only; one chain-internal-api-<provider> per provider).

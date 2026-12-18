@@ -47,7 +47,7 @@ device pairing approval instead.
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
     - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `api-openclaw` (internal [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) consumer network, `172.30.100.40/29`, shared only with Traefik, see [Karakeep Access (Read-Only)](#karakeep-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
-- **Reverse proxy**: Traefik with `chain-auth-openclaw@file` middleware on the main router (`chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%2F` in Control UI plugin deep links; forward-auth provider chooser: Entra ID or Pocket ID), and the strict `chain-no-auth-mobile@file` (encoded-characters check, `mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
+- **Reverse proxy**: Traefik with `chain-auth-openclaw@file` middleware on the main router (`chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%2F` in Control UI plugin deep links and `middlewares-openclaw-secure-headers`, whose [Permissions-Policy](../ARCHITECTURE.md#permissions-policy) allows camera and microphone; forward-auth provider chooser: Entra ID or Pocket ID), and the strict `chain-no-auth-mobile@file` (encoded-characters check, `mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 
 - **State**: `./data` is mounted at `/home/node/.openclaw`
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
@@ -351,8 +351,16 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
     (`OPENCLAW_GATEWAY_PASSWORD` in `secret.sops.env`) as the internal caller
     credential. This is **unverified** on this host.
 - **HTTP headers**: Traefik owns the response security headers
-    (`middlewares-secure-headers`: HSTS, frame, nosniff, referrer, permissions
-    policy and CSP). The gateway has one configurable response header,
+    (`middlewares-openclaw-secure-headers`: HSTS, frame, nosniff, referrer,
+    permissions policy and CSP). It is a copy of `middlewares-secure-headers`
+    whose Permissions-Policy allows `camera=(self)` and `microphone=(self)`
+    for the Control UI's chat camera capture and Talk mode. Traefik replaces
+    the gateway's own Permissions-Policy
+    (`camera=(self), microphone=*, geolocation=*, clipboard-write=*`):
+    `geolocation` is denied (location lookup is IP-based), and
+    `clipboard-write`, which Traefik does not list, keeps the browser default.
+    See [Permissions-Policy](../ARCHITECTURE.md#permissions-policy).
+    The gateway has one configurable response header,
     `gateway.http.securityHeaders.strictTransportSecurity`, and upstream says
     to set HSTS at the proxy when the proxy terminates TLS, so it is left unset
     here to avoid a second, different HSTS policy. The gateway's other
