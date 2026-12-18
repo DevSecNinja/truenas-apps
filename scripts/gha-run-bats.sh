@@ -17,8 +17,9 @@ if [[ ! "${bats_jobs}" =~ ^[1-9][0-9]{0,3}$ ]]; then
 fi
 
 # BATS_JOBS is the only way to set parallelism: a --jobs in BATS_ARGS would
-# override it and bypass the serial fallback.
-read -ra extra_args <<<"${BATS_ARGS:-}"
+# override it and bypass the serial fallback. The array is split on every
+# space, tab and newline, and bats receives exactly the words checked here.
+read -r -d '' -a extra_args <<<"${BATS_ARGS:-}" || true
 for arg in "${extra_args[@]}"; do
     case "${arg}" in
     -j | -j* | --jobs | --jobs=*)
@@ -43,11 +44,11 @@ if ((bats_jobs > 1)); then
     fi
 fi
 
-# shellcheck disable=SC2086 # Both inputs are intentionally word-split.
+# shellcheck disable=SC2086 # TEST_DIRS is intentionally word-split.
 mise exec -- bats \
     --formatter tap \
     --report-formatter junit \
     --output . \
     "${jobs_args[@]}" \
-    ${BATS_ARGS:-} \
+    "${extra_args[@]}" \
     ${TEST_DIRS:-}

@@ -74,6 +74,21 @@ run_script() {
     done
 }
 
+@test "a --jobs flag on a later line or after a tab in BATS_ARGS is also rejected" {
+    for args in $'--filter x\n--jobs 8' $'--filter x\n\n-j8\n' $'--filter x\t--jobs=8'; do
+        BATS_JOBS=1 BATS_ARGS="${args}" run_script
+        [ "${status}" -eq 2 ]
+        [[ "${output}" == *"::error::Set parallelism with the jobs input"* ]]
+        [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
+    done
+}
+
+@test "bats receives every word of a multiline BATS_ARGS exactly as checked" {
+    BATS_ARGS=$'--filter x\n--filter-tags unit\t--print-output-on-failure\n' run_script
+    [ "${status}" -eq 0 ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/bats.args")" = "exec -- bats --formatter tap --report-formatter junit --output . --filter x --filter-tags unit --print-output-on-failure tests/a tests/b" ]
+}
+
 @test "status lines go to stderr so stdout stays pure TAP" {
     stub_parallel "GNU parallel 20231122"
     BATS_JOBS=4 run --separate-stderr env PATH="${STUBS}" "${BASH}" "${SCRIPT}"
