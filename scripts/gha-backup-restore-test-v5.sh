@@ -426,8 +426,14 @@ SQL
 mkdir -p "${LOG_DIR}"
 [[ "${BACKUP_IDS}" =~ ^[0-9]+:[0-9]+$ ]] || die "V5_BACKUP_UID must be <uid>:<gid> with numeric values, got '${BACKUP_IDS}'"
 ensure_age
-age-keygen -o "${WORK_DIR}/identity.txt" 2>/dev/null
+# db-backup 5.1.0 encrypts with an age library that rejects post-quantum
+# (age1pq1) recipients, which age-keygen 1.4+ generates by default. Fall back
+# for age-keygen before 1.3, which has no -pq flag and only makes X25519 keys.
+age-keygen -pq=false -o "${WORK_DIR}/identity.txt" 2>/dev/null ||
+    age-keygen -o "${WORK_DIR}/identity.txt" 2>/dev/null
 AGE_RECIPIENT="$(age-keygen -y "${WORK_DIR}/identity.txt")"
+[[ "${AGE_RECIPIENT}" == age1* && "${AGE_RECIPIENT}" != age1pq1* ]] ||
+    die "expected an X25519 age recipient, got '${AGE_RECIPIENT:0:12}...'"
 for name in "${PG_SOURCE}" "${PG_RESTORE}"; do
     if docker container inspect "${name}" >/dev/null 2>&1; then
         die "container ${name} already exists (another run?); set V5_PREFIX to a unique value"
