@@ -39,6 +39,7 @@ teardown() {
     "trek|3134|false"
     "trek-export|3137|false"
     "unifi|3108|false"
+    "warehouse|3139|false"
     "wmbusmeters|3123|false"
   )
 
