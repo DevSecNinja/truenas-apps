@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 # Offline source/model checks only: no daemon, pulls, secret files or lifecycle claims.
 
+bats_require_minimum_version 1.5.0
+
 load 'helpers/common'
 
 setup_file() {
@@ -82,11 +84,11 @@ pocket_compose_config() {
 }
 
 @test "pocket_pilot_config: default selection includes exactly three services with init and healthy backup ordering" {
-  run pocket_compose_config services -f "${POCKET_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config services -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local selected="${output}"
 
-  run pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local document="${output}"
 
@@ -120,7 +122,7 @@ pocket_compose_config() {
   assert_success
   assert_output "true"
 
-  run pocket_compose_config services --profile surveillance -f "${POCKET_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config services --profile surveillance -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local selected="${output}"
   run jq -Rsc 'split("\n") | map(select(length > 0)) | sort' <<<"${selected}"
@@ -131,7 +133,7 @@ pocket_compose_config() {
 @test "pocket_pilot_config: app uses registry UID 3133 with private persistence and no published ports" {
   assert_dir_exists "${POCKET_REPO_ROOT}/services/pocket-id"
   assert_file_exists "${POCKET_COMPOSE_FILE}"
-  run pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local document="${output}"
   run jq -e --arg root "${POCKET_CONFIG_TMPDIR}" \
@@ -162,7 +164,7 @@ pocket_compose_config() {
 }
 
 @test "pocket_pilot_config: backup retains the bounded guard, dccd job label and read-only source and config" {
-  run pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local document="${output}"
   run jq -e --arg root "${POCKET_CONFIG_TMPDIR}" '
@@ -193,7 +195,7 @@ pocket_compose_config() {
 }
 
 @test "pocket_pilot_config: app Docker and OTEL logging are disabled without disabling backup receipt logging" {
-  run pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local document="${output}"
   run jq -e '
@@ -207,7 +209,7 @@ pocket_compose_config() {
 }
 
 @test "pocket_pilot_config: the router matching the Pocket ID hostname disables access logs" {
-  run pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local document="${output}"
   run jq -e '
@@ -264,7 +266,7 @@ pocket_compose_config() {
 
   # Unlike the source-only helper mode, this loads service env_file entries and
   # supplies interpolation solely from the synthetic .env, not shell variables.
-  run pocket_compose_config json-with-env -f "${app_directory}/compose.yaml"
+  run --separate-stderr pocket_compose_config json-with-env -f "${app_directory}/compose.yaml"
   assert_success
   local document="${output}"
   run jq -e --argjson fixture "${fixture}" '
@@ -323,7 +325,7 @@ pocket_compose_config() {
 }
 
 @test "pocket_pilot_config: active Traefik joins the app bridge and the ID router avoids an authentication loop" {
-  run pocket_compose_config json -f "${TRAEFIK_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config json -f "${TRAEFIK_COMPOSE_FILE}"
   assert_success
   local traefik="${output}"
   run jq -e '
@@ -334,7 +336,7 @@ pocket_compose_config() {
   assert_success
   assert_output "true"
 
-  run pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
+  run --separate-stderr pocket_compose_config json -f "${POCKET_COMPOSE_FILE}"
   assert_success
   local document="${output}"
   run jq -e '
@@ -366,7 +368,7 @@ pocket_compose_config() {
 
 @test "pocket_pilot_config: svlazext override excludes the Pocket network and the inert fragment is absent" {
   assert_file_not_exists "${POCKET_REPO_ROOT}/services/traefik/compose.pocket-id.yaml"
-  run pocket_compose_config json -f "${TRAEFIK_COMPOSE_FILE}" \
+  run --separate-stderr pocket_compose_config json -f "${TRAEFIK_COMPOSE_FILE}" \
     -f "${POCKET_REPO_ROOT}/services/traefik/compose.svlazext.yaml"
   assert_success
   local document="${output}"
