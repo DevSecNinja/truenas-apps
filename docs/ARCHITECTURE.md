@@ -319,7 +319,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                             |
 | changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                    |
 | dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                  |
-| dozzle               | `dozzle-init`               | `./data`                                                                                                                                                                                                                                                                           |
+| dozzle               | `dozzle-init`               | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data`                                                                                                                                                                                              |
 | frigate              | `frigate-init`              | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                           |
 | gatus                | `gatus-init`                | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`)                                                                                                                                                                                                    |
 | home-assistant       | `home-assistant-init`       | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                   |
@@ -1885,21 +1885,35 @@ above. See [Internal API gateway](#internal-api-gateway).
 
 ### Dozzle MCP Router
 
-The `dozzle-mcp-rtr` router takes priority over the UI router `dozzle-rtr`
-(`chain-auth@file`) and lets Copilot app agents reach Dozzle's read-only MCP
-server without Forward Auth, but only on exactly `/api/mcp` with `POST` or
-`GET` (Dozzle's handler is stateless, so `DELETE` is not routed) and an
-`X-Dozzle-Mcp-Token` header equal to the SOPS-encrypted
-`DOZZLE_MCP_PROXY_TOKEN`. After a match, `chain-no-auth-mobile@file` limits the
-source to `mobile-ipallowlist` (LAN and VPN) and strips identity headers, and
-`dozzle-mcp-strip` removes the token before the request reaches Dozzle.
-Requests that do not match fall through to Forward Auth. A `HeaderRegexp`
+The UI router `dozzle-rtr` keeps `chain-auth@file` on the whole host. Behind
+Forward Auth, Dozzle signs users in with native Pocket ID OIDC
+(`DOZZLE_AUTH_PROVIDER=oidc`) and takes roles and filters from Pocket ID custom
+claims (see
+[Authentication and Authorization](services/dozzle.md#authentication-and-authorization)).
+
+The `dozzle-mcp-rtr` router takes priority over `dozzle-rtr` and lets Copilot
+app agents reach Dozzle's read-only MCP server without Forward Auth, but only on
+exactly `/api/mcp` with `POST` or `GET` (Dozzle's handler is stateless, so
+`DELETE` is not routed) and an `X-Dozzle-Mcp-Token` header equal to the
+SOPS-encrypted `DOZZLE_MCP_PROXY_TOKEN`. After a match,
+`chain-no-auth-mobile@file` limits the source to `mobile-ipallowlist` (LAN and
+VPN) and strips identity headers, and `dozzle-mcp-strip` removes the header
+secret before the request reaches Dozzle. The router passes `Authorization`
+through: because an auth provider is set, Dozzle requires
+`Authorization: Bearer` with the SOPS-encrypted `DOZZLE_MCP_TOKEN` as an inner
+gate. Requests that do not match fall through to Forward Auth. A `HeaderRegexp`
 guard that requires 128 hex characters makes the router unmatchable if the
 secret is missing at deploy. The `dozzle-monitor` router serves only
 `GET /healthcheck`, so the monitoring entrypoint cannot reach the UI or the
-MCP endpoint. The token is for the owner's desktop Copilot app only, never for
-OpenClaw, Hermes, Paperclip or other automated agents. Dozzle's own `DOZZLE_MCP_TOKEN` is not used
-because Dozzle ignores it without an auth provider; the
+MCP endpoint.
+
+Dozzle's own MCP OAuth and discovery endpoints (`/.well-known/*` and
+`/api/oauth/*`) and its `/api/auth/*` login paths have no router of their own
+and stay behind Forward Auth. Dozzle-native MCP OAuth is app-native, so it does
+not count as a gate under the outer-gate rule from
+[#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280). The tokens are
+for the owner's desktop Copilot app only, never for OpenClaw, Hermes, Paperclip
+or other automated agents. The
 [Dozzle MCP server documentation](services/dozzle.md#mcp-server) covers the
 reasoning, data exposure decision, client setup and validation.
 
