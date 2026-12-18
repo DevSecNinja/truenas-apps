@@ -20,6 +20,7 @@
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#   - warehouse-backend: internal network shared by the warehouse stack and Alloy
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -137,6 +138,7 @@ services:
       # containers take both of its usable addresses (.58 and .59).
       api-dawarich:
         ipv4_address: 172.30.100.61
+      warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -234,3 +236,8 @@ networks:
       config:
         - subnet: 172.30.100.56/29
           ip_range: 172.30.100.56/30
+  warehouse-backend:
+    name: warehouse-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true # Internal only: warehouse database, backup, exporter and Alloy metrics
