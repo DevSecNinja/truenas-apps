@@ -63,6 +63,7 @@ nav:
       - Infrastructure: INFRASTRUCTURE.md
       - Performance: PERFORMANCE.md
   - Guides:
+      - Authentication: AUTHENTICATION.md
       - Backup Strategy: BACKUP.md
       - Contributing: CONTRIBUTING.md
       - Database Upgrades: DATABASE-UPGRADES.md
