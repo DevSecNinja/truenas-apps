@@ -24,6 +24,7 @@ tests/
 │   ├── run.sh                 # Runner: list, plan, run, clean, check
 │   ├── run.bats               # Runner guards, mocked (runs in CI)
 │   └── db-backup-v5/          # One directory per scenario
+├── repo/                      # Offline Git index guards for symlinks, paths and dprint hook scope
 ├── sops-secrets/
 │   ├── helpers/               # Shared fixtures and command mocks
 │   ├── unit/                  # Mocked secret-generation tests (21 tests)
@@ -195,6 +196,28 @@ DCCD_E2E=1 mise exec -- bats tests/dccd/e2e/
 ```
 
 In CI, E2E tests run in a separate workflow job with Docker available.
+
+### Repository path tests (`tests/repo/`)
+
+This offline suite reads the Git index, so pre-commit checks the staged state and CI checks the
+checked-out commit. `paths.bats` requires every `docs/services` entry to be a symlink to
+`../../services/<name>/README.md`, rejects symlink targets with line breaks or untracked
+destinations, blocks staged changes that retype or retarget an existing symlink (deleting one is
+allowed), and rejects tracked paths containing `*`, `?` or `[`. `dprint_scope.bats` checks that the
+dprint hook covers root-level and nested Markdown, keeps `stage_fixed` and
+`--allow-no-files -- {staged_files}`, and that `docs/dprint.json` excludes `services/**`.
+
+On a `core.symlinks=false` checkout the `docs/services` links are plain text files, and a formatter
+appending a newline would commit a broken link target. Lefthook's `stage_fixed` re-stages files
+with `git add --force -- <paths>`, which expands `*`, `?` and `[` as pathspec globs and could stage
+unrelated changes.
+
+Lefthook runs the suite on every commit (`repo-path-tests`) and CI runs it from
+`.github/workflows/test.yml`. Run it locally with:
+
+```sh
+mise exec -- bats tests/repo
+```
 
 ### Host tests (`tests/host/`)
 

@@ -455,6 +455,8 @@ bash scripts/generate-docs-symlinks.sh
 
 The symlinks are committed to Git. Git stores them as text files containing the relative target path, so they work across clones on all platforms that support symlinks.
 
+dprint skips these links because `docs/dprint.json`, which owns the `docs/` subtree, excludes `services/**`. `tests/repo/paths.bats` fails a commit or PR when a `docs/services` link is retyped, retargeted or gets a line break; fix it by rerunning `bash scripts/generate-docs-symlinks.sh` or restoring the link with `git checkout HEAD -- <path>`.
+
 ### Link paths in service READMEs
 
 Because MkDocs resolves links relative to `docs/services/` (the symlink location), cross-references to other docs must use paths relative to that directory — **not** relative to `services/<app>/`. For example, use `[Infrastructure](../INFRASTRUCTURE.md)` (not `../../docs/INFRASTRUCTURE.md`). These links work in MkDocs strict mode; on GitHub the README content is still readable even though the relative link won't resolve from the `services/<app>/` path.

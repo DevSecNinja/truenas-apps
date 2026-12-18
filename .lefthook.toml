@@ -49,10 +49,10 @@ glob = ["services/**/compose.yaml", "services/**/compose.yml", "services/**/dock
 [pre-commit.commands.dprint]
 # --allow-no-files: dprint.json excludes some Markdown (e.g. CHANGELOG.md, .github/skills/**); without it a commit staging only those exits 14.
 # "*.md" is listed separately because lefthook's default glob matcher needs a directory for "**/".
-# docs/services/*.md are symlinks; with core.symlinks=false dprint would add a newline to the link target and stage_fixed would commit it.
+# docs/dprint.json excludes the docs/services/*.md symlinks: with core.symlinks=false dprint would add a newline to the link target and stage_fixed would commit it.
+# tests/repo guards these settings, symlink integrity and paths that git would expand as pathspec globs.
 run = "mise exec -- dprint fmt --allow-no-files -- {staged_files}"
 glob = ["*.md", "**/*.md"]
-exclude = ["docs/services/*.md"]
 stage_fixed = true
 
 [pre-commit.commands.mkdocs-build]
@@ -108,6 +108,12 @@ glob = ["services/*/compose*.yaml", "services/alloy/config/config.alloy", "tests
 # Fast offline guard: generic mdi-/si- Homepage icons need a generic-icon reason.
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/homepage"
 glob = ["services/*/compose*.yaml", "services/homepage/config/services.yaml", "services/homepage/config/bookmarks.yaml", "services/homepage/config/settings.yaml", "tests/homepage/**"]
+
+[pre-commit.commands.repo-path-tests]
+# Fast offline guard on the staged index: symlinks keep their type and target, no path holds
+# pathspec glob characters (stage_fixed would expand them), and the dprint hook scope holds.
+# No glob: any staged path can introduce a glob character or retype a symlink.
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/repo"
 
 # Scoped like truenas-prep-app-tests so the shared bats hook stays within its timeout.
 [pre-commit.commands.trek-export-tests]
