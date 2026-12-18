@@ -87,13 +87,15 @@ http:
           - "middlewares-dawarich-secure-headers"
           - "middlewares-forward-auth"
     # chain-auth with AirTrail's headers: its CSP lets the MapLibre globe load
-    # OpenFreeMap, satellite and radar tiles.
+    # OpenFreeMap, satellite and radar tiles. A cold SvelteKit load fires more
+    # than 50 parallel /_app/immutable requests, which tripped the default
+    # burst with 429s, so it uses the loose limit, like Immich and Dawarich.
     chain-auth-airtrail:
       chain:
         middlewares:
           - "middlewares-encoded-characters"
           - "middlewares-strip-identity-headers"
-          - "middlewares-rate-limit"
+          - "middlewares-rate-limit-loose"
           - "middlewares-airtrail-secure-headers"
           - "middlewares-forward-auth"
     # chain-auth with MeTube's encoded-characters exemption.

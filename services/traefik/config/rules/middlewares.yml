@@ -286,8 +286,9 @@ http:
         browserXssFilter: true
         referrerPolicy: "same-origin"
         # Standard Permissions-Policy syntax; browsers reject the shared Feature-Policy
-        # form. AirTrail uses none of these features.
-        permissionsPolicy: "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
+        # form. Geolocation stays same-origin: MapLibre's GeolocateControl (main
+        # map, visited countries, airport location editor) needs it.
+        permissionsPolicy: "camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
         customRequestHeaders:
           X-Forwarded-Proto: https
         customResponseHeaders:

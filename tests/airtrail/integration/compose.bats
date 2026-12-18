@@ -206,7 +206,8 @@ teardown() {
 	local rules="${AIRTRAIL_REPO_ROOT}/services/traefik/config/rules"
 	run yq -r '.http.middlewares["chain-auth-airtrail"].chain.middlewares | join(",")' "${rules}/middlewares-chains.yml"
 	assert_success
-	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-airtrail-secure-headers,middlewares-forward-auth'
+	# The loose limit: a cold load fetches more than 50 chunks in parallel (#1454).
+	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit-loose,middlewares-airtrail-secure-headers,middlewares-forward-auth'
 	# Identical to the shared headers apart from the CSP and the
 	# Permissions-Policy, which uses the standard syntax browsers accept.
 	run yq -o=json -I=0 '.http.middlewares["middlewares-airtrail-secure-headers"].headers | del(.customResponseHeaders["Content-Security-Policy"]) | del(.permissionsPolicy)' "${rules}/middlewares.yml"
@@ -216,7 +217,7 @@ teardown() {
 	assert_success
 	assert_equal "${airtrail}" "${output}"
 	run yq -r '.http.middlewares["middlewares-airtrail-secure-headers"].headers.permissionsPolicy' "${rules}/middlewares.yml"
-	assert_output 'camera=(), geolocation=(), microphone=(), payment=(), usb=()'
+	assert_output 'camera=(), geolocation=(self), microphone=(), payment=(), usb=()'
 }
 
 @test "compose_routing: the AirTrail CSP opens only the globe's tile hosts and same-origin workers" {
