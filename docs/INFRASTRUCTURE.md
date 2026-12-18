@@ -250,12 +250,12 @@ Every full run of `host-init.sh` (Post Init or by hand) therefore arms a watcher
 - **Convergence:** unrelated writes in `/etc/avahi` and the script's own edits also trigger a run. That run finds the config already fixed and `avahi-daemon` active, and does nothing.
 - **Lifetime:** the units are transient. They disappear at reboot and the next Post Init run creates them again. A run that finds `host-init-avahi.path` already active does not re-arm it. If `systemd-run` is missing or fails, the script logs a warning and the rest of the run continues.
 
-When the config does not exist yet, the boot run logs `/etc/avahi/avahi-daemon.conf not found yet; host-init-avahi.path applies the Avahi fix once TrueNAS writes it`. To inspect the watcher and its runs:
+When the config does not exist yet, the boot run logs `/etc/avahi/avahi-daemon.conf not found yet; host-init-avahi.path applies the Avahi fix once TrueNAS writes it`. To inspect the watcher and its runs, check that the watcher is armed, then read all host-init log lines from this boot, then only the watcher-triggered runs:
 
 ```sh
-systemctl status host-init-avahi.path       # is the watcher armed?
-journalctl -t host-init -b                  # all host-init log lines this boot
-journalctl -u host-init-avahi.service -b    # watcher-triggered runs only
+systemctl status host-init-avahi.path
+journalctl -t host-init -b
+journalctl -u host-init-avahi.service -b
 ```
 
 #### Recovery from a port 5353 conflict
