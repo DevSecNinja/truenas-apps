@@ -52,8 +52,8 @@ DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.1.0@sha256:ba22f39d350e84a0f
 # Used only when age is not on PATH (the TrueNAS host). Renovate bumps the
 # version; update AGE_SHA256 from the release's linux-amd64 asset digest.
 # renovate: datasource=github-releases depName=FiloSottile/age
-AGE_VERSION="v1.3.2"
-AGE_SHA256="cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
+AGE_VERSION="v1.4.0"
+AGE_SHA256="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 
 PREFIX="${V5_PREFIX:-backup-v5}"
 LABEL="${V5_LABEL:-io.github.devsecninja.test=backup-v5}"
@@ -426,8 +426,14 @@ SQL
 mkdir -p "${LOG_DIR}"
 [[ "${BACKUP_IDS}" =~ ^[0-9]+:[0-9]+$ ]] || die "V5_BACKUP_UID must be <uid>:<gid> with numeric values, got '${BACKUP_IDS}'"
 ensure_age
-age-keygen -o "${WORK_DIR}/identity.txt" 2>/dev/null
+# db-backup 5.1.0 encrypts with an age library that rejects post-quantum
+# (age1pq1) recipients, which age-keygen 1.4+ generates by default. Fall back
+# for age-keygen before 1.3, which has no -pq flag and only makes X25519 keys.
+age-keygen -pq=false -o "${WORK_DIR}/identity.txt" 2>/dev/null ||
+    age-keygen -o "${WORK_DIR}/identity.txt" 2>/dev/null
 AGE_RECIPIENT="$(age-keygen -y "${WORK_DIR}/identity.txt")"
+[[ "${AGE_RECIPIENT}" == age1* && "${AGE_RECIPIENT}" != age1pq1* ]] ||
+    die "expected an X25519 age recipient, got '${AGE_RECIPIENT:0:12}...'"
 for name in "${PG_SOURCE}" "${PG_RESTORE}"; do
     if docker container inspect "${name}" >/dev/null 2>&1; then
         die "container ${name} already exists (another run?); set V5_PREFIX to a unique value"
