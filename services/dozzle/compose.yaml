@@ -173,7 +173,7 @@ services:
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   dozzle-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: dozzle-docker-proxy
     deploy:
       update_config:

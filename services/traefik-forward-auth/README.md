@@ -56,10 +56,9 @@ The sign-in and profile pages show the portal's `displayName` as their title and
 The svlazext portal has one provider, so it skips the chooser and redirects to Entra ID, but its profile page still shows the display name. Change only `displayName` to rename what users see. The portal `name` stays `main`: it is part of the `/portals/main/...` URLs and `defaultPortal`, so renaming it breaks those links and existing sessions. Changing `displayName` keeps sessions, because the cookie prefix, portal name and signing key stay the same.
 
 <!-- dprint-ignore -->
-!!! warning "Pocket ID is a pilot"
-    Pocket ID is not approved for production reliance (see the
-    [Pocket ID](https://github.com/DevSecNinja/truenas-apps/blob/main/services/pocket-id/README.md) page). It is now a login option for every
-    `chain-auth` app. The Pocket ID credentials are required to deploy, even
+!!! note "Pocket ID dependency"
+    [Pocket ID](https://github.com/DevSecNinja/truenas-apps/blob/main/services/pocket-id/README.md)
+    is a login option for every `chain-auth` app. The Pocket ID credentials are required to deploy, even
     for Entra-only users, because the init container fails without them. Once
     running, Entra sign-in does not depend on Pocket ID being reachable (startup
     with Pocket ID down is unverified, see the checks below). Passkeys and
@@ -136,7 +135,7 @@ The Pocket ID variables belong only in `secret.sops.env`. Do not add them to `se
 
 ## Pocket ID Manual Setup
 
-These steps are manual and have not been run on a host. Complete them before the change is merged and deployed. Replace `<DOMAINNAME>` with the real base domain. Pocket ID itself must already be running and bootstrapped as described in the [Pocket ID runbook](https://github.com/DevSecNinja/truenas-apps/blob/main/services/pocket-id/README.md#controlled-post-merge-operator-handoff).
+These manual steps are done on svlnas. Repeat them when you rebuild Pocket ID or replace the client. Replace `<DOMAINNAME>` with the real base domain. Pocket ID itself must already be running and bootstrapped as described in the [Pocket ID runbook](https://github.com/DevSecNinja/truenas-apps/blob/main/services/pocket-id/README.md#fresh-deployment-runbook).
 
 **Prerequisite:** the UniFi **DNS Records** UI must have an `id.<DOMAINNAME>` record pointing to `${IP_SVLNAS}` before the first deploy. Containers on Docker's default DNS resolve through the gateway, not Unbound. See [Manual Infrastructure Records](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/INFRASTRUCTURE.md#manual-infrastructure-records).
 
@@ -152,7 +151,7 @@ These steps are manual and have not been run on a host. Complete them before the
 
     Use the exact callback URL. Keep the client's access on **Selected user groups** with only that group ticked. **All Users** lets every Pocket ID user sign in. **Selected user groups** with no group ticked denies everyone; new clients start in that mode, so tick the group before the first login ([`IsUserGroupAllowedToAuthorize`](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/oidc/authorization_service.go#L938-L952), v2.19.3).
 3. Copy the client ID and client secret from the new client.
-4. Add both values to the svlnas secret file before merging. Do not use `secret.svlazext.sops.env`:
+4. Add both values to the svlnas secret file and commit the change through a pull request. Do not use `secret.svlazext.sops.env`:
 
     ```sh
     sops edit services/traefik-forward-auth/secret.sops.env
@@ -163,7 +162,7 @@ These steps are manual and have not been run on a host. Complete them before the
     | `POCKET_ID_CLIENT_ID`     | Client ID from step 3     |
     | `POCKET_ID_CLIENT_SECRET` | Client secret from step 3 |
 
-5. Merge the change. On svlnas, redeploy the app (the aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`):
+5. After the pull request merges, redeploy the app on svlnas (the aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`):
 
     ```sh
     dccd-app traefik-forward-auth

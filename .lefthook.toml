@@ -126,5 +126,10 @@ glob = ["services/trek-export/**", "tests/trek-export/**", "tests/setup_libs.sh"
 run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.host-init-tests]
+# Mocked Avahi block and re-apply watcher in scripts/host-init.sh.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/host-init"
+glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tests/setup_libs.sh"]
+
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify --file '{1}'"
