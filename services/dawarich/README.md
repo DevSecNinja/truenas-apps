@@ -37,7 +37,10 @@ basemap endpoints must use HTTPS, and HTTP custom origins remain intentionally
 blocked. Explicit `wss:` permits ActionCable updates for the live map, family
 locations, tracks, and notifications because browsers do not consistently treat
 `'self'` as authorizing WSS. `worker-src` remains limited to `'self' blob:` for
-MapLibre.
+MapLibre. The permissions policy allows `geolocation=(self)` because the
+onboarding "use my location" step for the home area calls
+`navigator.geolocation` (see
+[Permissions-Policy](../ARCHITECTURE.md#permissions-policy)).
 
 The chain uses `middlewares-rate-limit-loose` (average 500, burst 300), the
 same limit as Immich and Home Assistant, instead of the default

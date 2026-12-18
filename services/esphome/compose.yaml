@@ -54,7 +54,7 @@ services:
       - "traefik.http.routers.esphome-rtr.rule=Host(`esphome.${DOMAINNAME}`)"
       - "traefik.http.routers.esphome-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.esphome-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.esphome-rtr.middlewares=chain-auth-esphome@file"
       ## HTTP Services
       - "traefik.http.routers.esphome-rtr.service=esphome"
       - "traefik.http.services.esphome.loadbalancer.server.port=6052"

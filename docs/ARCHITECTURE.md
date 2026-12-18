@@ -2088,6 +2088,88 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 | `services/traefik/compose.yaml` | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`) |
 | `services/trek/compose.yaml` | `trek-api-dawarich` router `ClientIP` matcher |
 
+### Permissions-Policy
+
+Every headers middleware in `services/traefik/config/rules/middlewares.yml`
+sets `permissionsPolicy`. Browsers parse `Permissions-Policy` as a
+structured-field dictionary (`feature=(allowlist)`) and drop the whole header
+on any parse error. Until [#1447](https://github.com/DevSecNinja/truenas-apps/issues/1447)
+the middlewares sent the old Feature-Policy form
+(`camera 'none'; geolocation 'none'; ...`), which browsers ignored, so nothing
+was enforced. `vr` was dropped because it is no longer a policy-controlled
+feature.
+
+Traefik's headers middleware replaces (`Header.Set`) any `Permissions-Policy`
+the backend sends, so Traefik's value is the effective one. For example, the
+OpenClaw gateway sends `camera=(self), microphone=*, geolocation=*, clipboard-write=*`,
+but the browser only sees `middlewares-openclaw-secure-headers`. Features
+Traefik does not list, such as `clipboard-write`, fall back to the browser
+default.
+
+**Rule:**
+
+- **Default (deny-all):** `camera=(), geolocation=(), microphone=(), payment=(), usb=()`
+    on `middlewares-secure-headers`, `middlewares-plex-secure-headers` and
+    `middlewares-bitwarden-secure-headers`.
+- **Grants:** `(self)` only, and only when upstream source shows the app's web
+    UI uses the feature at the pinned version. Record the evidence in a comment
+    above the middleware.
+- **How:** copy `middlewares-secure-headers` into a standalone
+    `middlewares-<app>-secure-headers` that differs only in `permissionsPolicy`,
+    and add a `chain-<auth|no-auth>-<app>` that swaps it in. Do not chain an
+    override after the shared middleware (see the Plex note on response header
+    order in `middlewares.yml`).
+- **Never** loosen the shared `middlewares-secure-headers`.
+
+**Grants:**
+
+| App                                  | Middleware                                  | Chain                                       | Grant                                 | Evidence                                                                                                 |
+| ------------------------------------ | ------------------------------------------- | ------------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Dawarich 1.24.0                      | `middlewares-dawarich-secure-headers`       | `chain-auth-dawarich`                       | `geolocation`                         | Onboarding "use my location" calls `navigator.geolocation` (`onboarding_modal_controller.js`)            |
+| ESPHome 2026.11.2                    | `middlewares-esphome-secure-headers`        | `chain-auth-esphome`                        | `usb`                                 | Device Builder frontend 0.1.387 Raspberry Pi Pico installer uses WebUSB                                  |
+| Frigate 0.18.3                       | `middlewares-frigate-secure-headers`        | `chain-auth-frigate`                        | `microphone`                          | Two-way talk in the WebRTC live view (`WebRTCPlayer.tsx`)                                                |
+| Home Assistant (frontend 20261125.5) | `middlewares-home-assistant-secure-headers` | `chain-no-auth-home-assistant`              | `camera`, `geolocation`, `microphone` | QR scanner (`ha-qr-scanner`), Assist voice (`audio-recorder`), onboarding and zone location              |
+| Immich v3.2.4                        | `middlewares-immich-secure-headers`         | `chain-auth-immich`, `chain-no-auth-immich` | `geolocation`                         | Map locate-me button, a MapLibre `GeolocateControl` (`Map.svelte`)                                       |
+| Memos 0.31.0                         | `middlewares-memos-secure-headers`          | `chain-auth-memos`                          | `geolocation`, `microphone`           | Audio memo recorder (`useAudioRecorder`) and insert location                                             |
+| OpenClaw 2026.12.2                   | `middlewares-openclaw-secure-headers`       | `chain-auth-openclaw`                       | `camera`, `microphone`                | Control UI chat camera capture and Talk mode; location lookup is IP-based, so `geolocation` stays denied |
+| TREK 5.3.0                           | `middlewares-trek-secure-headers`           | `chain-no-auth-trek`                        | `geolocation`                         | Client `useGeolocation`                                                                                  |
+
+The Dawarich, Immich and TREK internal API chains reuse the app middleware.
+Their API responses are not documents, so the policy has no effect there. Web
+Serial and Web Bluetooth (ESPHome) are separate features and not restricted.
+
+**Known limitations (left denied on purpose):**
+
+- **draw.io 32.7.4:** chat dictation uses the Web Speech API, which needs the
+    microphone. Accepted loss: the dictate button does not work.
+- **Homepage v2.9.1:** weather widgets can request browser location. This
+    repository's Homepage config has no weather widget (`settings.yaml` only has
+    commented examples), so nothing breaks. If you add one, use fixed
+    coordinates.
+- **Embedded iframes:** a top-level `()` also denies these features to
+    embedded frames, for example Excalidraw custom embeds.
+- **UniFi and Plex:** closed source. No use was found in their public docs,
+    so they stay on the deny-all default. Check the browser console after
+    upgrades.
+
+**Audited without a grant** (shared deny-all): changedetection.io, Dozzle,
+Gatus, AdGuard Home, Excalidraw, MeTube, sqlite-web, Open Archiver,
+traefik-forward-auth, Homepage, TubeSync, Alloy, the Traefik dashboard,
+echo-server, Bitwarden Lite (QR codes are display-only, billing uses Stripe card
+elements rather than PaymentRequest, and WebAuthn is not `usb`), Pocket ID
+(WebAuthn, not WebUSB), Karakeep, Outline, Plex and UniFi.
+
+**Tests.** `tests/traefik/config.bats` guards the policy:
+
+- Every `permissionsPolicy` parses as a structured-field dictionary, with no
+    duplicate feature and no `vr`.
+- Each headers middleware has an exact expected policy, so a new grant needs a
+    test change.
+- The per-app copies match `middlewares-secure-headers` apart from
+    `permissionsPolicy`.
+- Only the Frigate, ESPHome, Memos and Home Assistant routers use their
+    chains, and each app chain swaps in its own headers middleware.
+
 ### Encoded Characters in Request Paths
 
 Since v3.6.7, Traefik allows seven percent-encodings in the request path by
@@ -2135,6 +2217,7 @@ decision is visible.
 The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
+`chain-auth-frigate`, `chain-auth-esphome`, `chain-auth-memos`,
 `chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
