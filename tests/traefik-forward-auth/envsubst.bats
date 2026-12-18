@@ -67,15 +67,24 @@ teardown() {
 }
 
 @test "portal keeps the name main and sets a per-server display name" {
+    command -v yq >/dev/null || {
+        printf 'Required tool missing: yq\n' >&2
+        return 1
+    }
     for pair in 'config.yaml|Home Lab' 'config.svlazext.yaml|Home Lab (Azure)'; do
         template="${pair%%|*}"
         display_name="${pair#*|}"
-        TFA_CONFIG_TEMPLATE="${template}" run sh "${TFA_DIR}/config/envsubst.sh"
+        # Called directly, not via run, so BATS shows the renderer's error on failure
+        TFA_CONFIG_TEMPLATE="${template}" sh "${TFA_DIR}/config/envsubst.sh"
+        # Renaming the portal would change its URLs and sign everyone out. Read the
+        # display name from the portal that defaultPortal selects, not any portal.
+        run yq -r '.defaultPortal as $d | [$d] + [.portals[] | select(.name == $d) | .displayName] | join("|")' \
+            "${TFA_OUTPUT_DIR}/config.yaml"
         [ "${status}" -eq 0 ]
-        # Renaming the portal would change its URLs and sign everyone out
-        grep -qx '  - name: "main"' "${TFA_OUTPUT_DIR}/config.yaml"
-        grep -qx 'defaultPortal: "main"' "${TFA_OUTPUT_DIR}/config.yaml"
-        grep -qxF "    displayName: \"${display_name}\"" "${TFA_OUTPUT_DIR}/config.yaml"
+        [ "${output}" = "main|${display_name}" ] || {
+            printf '%s: expected "main|%s", got "%s"\n' "${template}" "${display_name}" "${output}" >&2
+            return 1
+        }
     done
 }
 
