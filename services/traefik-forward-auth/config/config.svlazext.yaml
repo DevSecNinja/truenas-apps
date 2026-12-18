@@ -31,7 +31,10 @@ logs:
   omitHealthChecks: true
 
 portals:
+  # `name` is used in URLs (/portals/main/...), so keep it stable. `displayName`
+  # only sets the page title and heading on the sign-in and profile pages.
   - name: "main"
+    displayName: "Home Lab (Azure)"
     providers:
       - microsoftEntraID:
           tenantID: "${AZURE_TENANT_ID}"

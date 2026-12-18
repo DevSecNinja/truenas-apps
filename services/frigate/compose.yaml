@@ -106,7 +106,7 @@ services:
       - "traefik.http.routers.frigate-rtr.rule=Host(`frigate.${DOMAINNAME}`)"
       - "traefik.http.routers.frigate-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.frigate-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.frigate-rtr.middlewares=chain-auth-frigate@file"
       ## HTTP Services
       - "traefik.http.routers.frigate-rtr.service=frigate"
       - "traefik.http.services.frigate.loadbalancer.server.port=5000"
@@ -127,6 +127,7 @@ services:
 networks:
   frigate-frontend:
     name: frigate-frontend
+    enable_ipv6: false
     driver: bridge
   iot-backend:
     name: iot-backend

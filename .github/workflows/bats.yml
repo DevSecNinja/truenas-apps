@@ -18,6 +18,12 @@ on:
         required: false
         type: string
         default: ""
+      jobs:
+        description: "Test files to run in parallel: a positive integer or 'auto' for every CPU. Falls back to serial without
+          GNU parallel"
+        required: false
+        type: string
+        default: "1"
       check-name:
         description: "Heading of the test results summary"
         required: false
@@ -56,6 +62,7 @@ jobs:
       - name: Run BATS tests
         env:
           BATS_ARGS: ${{ inputs.bats-args }}
+          BATS_JOBS: ${{ inputs.jobs }}
           CI: "true"
           TEST_DIRS: ${{ inputs.test-dirs }}
         run: bash scripts/gha-run-bats.sh

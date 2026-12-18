@@ -154,7 +154,7 @@ Dozzle reaches `https://id.${DOMAINNAME}` server-side through Docker DNS, which 
     If a URL is rejected, use the PNG versions: `https://cdn.jsdelivr.net/gh/selfhst/icons/png/dozzle.png` and `https://cdn.jsdelivr.net/gh/selfhst/icons/png/dozzle-light.png`. The logos come from selfh.st because dashboard-icons has only `dozzle.svg`, with no light variant.
 2. Create the client and copy the Client ID and Client secret. Pocket ID shows the secret only once.
 3. Set **Client Launch URL** to `https://logs.${DOMAINNAME}` and save.
-4. On the **Access** tab, under **Allowed User Groups**, tick only an owner-only group, for example a new `dozzle-users` group that contains only the owner (create it under **Administration → User Groups** first). Do not choose **All users**. An empty list allows every Pocket ID user, so set the group before the first login.
+4. On the **Access** tab, in the **Allowed User Groups** card, choose **Selected user groups** (not **All Users**, which lets any Pocket ID user sign in) and tick only an owner-only group, for example a new `dozzle-users` group that contains only the owner (create it under **Administration → User Groups** first). New clients start in **Selected user groups** mode with no group ticked, which denies everyone, so tick the group before the first login.
 5. Open **Administration → User Groups**, select that group and, under **Custom Claims**, add the key `dozzle_roles` with the value `download`. Save. Do not put `dozzle_*` claims on any other group.
 
 ### Secrets Setup

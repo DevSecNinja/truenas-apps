@@ -211,4 +211,5 @@ services:
 networks:
   pocket-id-frontend:
     name: pocket-id-frontend
+    enable_ipv6: false
     driver: bridge

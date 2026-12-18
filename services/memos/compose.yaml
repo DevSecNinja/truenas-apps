@@ -86,7 +86,7 @@ services:
       - "traefik.http.routers.memos-rtr.rule=Host(`memos.${DOMAINNAME}`)"
       - "traefik.http.routers.memos-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.memos-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.memos-rtr.middlewares=chain-auth-memos@file"
       ## HTTP Services
       - "traefik.http.routers.memos-rtr.service=memos"
       - "traefik.http.services.memos.loadbalancer.server.port=5230"
@@ -152,4 +152,5 @@ services:
 networks:
   memos-frontend:
     name: memos-frontend
+    enable_ipv6: false
     driver: bridge

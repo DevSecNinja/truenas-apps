@@ -32,6 +32,7 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 - `services/_bootstrap/compose.yaml`: owns the internal `api-trek` network ([Dawarich integration](#dawarich-integration)).
 - `services/trek-export/compose.yaml`: TREK exporter, consumer of router `trek-api-trek-export` ([TREK exporter](#trek-exporter-internal-api-provider)).
 - `services/dawarich/compose.yaml`: `dawarich-api-trek` router labels for the TREK integration.
+- `services/airtrail/compose.yaml`: `airtrail-api-trek` router labels for the TREK integration (not deployed yet; [AirTrail integration](#airtrail-integration)).
 - `services/dawarich/compose.yaml`: Dawarich (`dawarich` and `dawarich-sidekiq`), consumer of router `trek-api-dawarich` ([Dawarich trip import](#dawarich-trip-import-internal-api-provider)).
 
 ## Access
@@ -189,13 +190,13 @@ flowchart LR
     RTR -->|"Host rewrite + X-Forwarded-Proto"| DW["dawarich: API key required"]
 ```
 
-| Layer                      | Control                                                                                                                                                                                                                 |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api-trek` network         | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it                                                                                  |
-| Traefik entrypoint         | `internal-api` on `:8446`, not published; entrypoint-level `internal-api-ipallowlist@file` allows only consumer subnets. Traefik has static address `172.30.100.38` and alias `dawarich.internal-api`                   |
-| Router `dawarich-api-trek` | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, six exact paths (below), on the `internal-api` entrypoint only                                                                         |
-| Middlewares                | `chain-internal-api-dawarich@file` (identity-header strip, rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-internal-api-host`, which rewrites `Host` and `X-Forwarded-Host` |
-| Dawarich                   | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                                                                 |
+| Layer                      | Control                                                                                                                                                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `api-trek` network         | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it                                                                                                           |
+| Traefik entrypoint         | `internal-api` on `:8446`, not published; entrypoint-level `internal-api-ipallowlist@file` allows only consumer subnets. Traefik (static `172.30.100.38`) has aliases `dawarich.internal-api`, `airtrail.internal-api` and `immich.internal-api` |
+| Router `dawarich-api-trek` | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, six exact paths (below), on the `internal-api` entrypoint only                                                                                                  |
+| Middlewares                | `chain-internal-api-dawarich@file` (identity-header strip, rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-internal-api-host`, which rewrites `Host` and `X-Forwarded-Host`                          |
+| Dawarich                   | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                                                                                          |
 
 Allowed paths: `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`,
 `/api/v1/points`, `/api/v1/countries/visited_cities`, and `/api/v1/locations`.
@@ -231,6 +232,137 @@ repository's `traefik.yml`, rules, and Dawarich labels:
 Not covered: the DHI Traefik image itself, TrueNAS host networking, and a live
 TREK UI session. Setup is in
 [Dawarich integration setup](#dawarich-integration-setup).
+
+### AirTrail Integration
+
+<!-- dprint-ignore -->
+!!! warning "AirTrail is not deployed yet"
+    The image gate for [AirTrail](airtrail.md) is cleared by an owner-accepted
+    exception, but AirTrail is not deployed. Connect this integration only
+    after its pull request merges and the AirTrail rollout is done. See its
+    [adoption status](airtrail.md#adoption-status-2026-12-16).
+
+TREK `5.3.0`'s AirTrail add-on uses the same gateway and the same `api-trek`
+network as Dawarich; no new subnet is needed. Users point it at
+`http://airtrail.internal-api:8446` (TREK appends `/api`). **Owner decision:
+read-only.**
+
+```mermaid
+flowchart LR
+    TREK["trek"] -->|"api-trek network"| EP["Traefik :8446 internal-api + ipAllowList"]
+    EP --> RTR["airtrail-api-trek: ClientIP, GET, three paths"]
+    RTR -->|"airtrail-frontend"| AT["airtrail: API key required"]
+```
+
+| Layer                      | Control                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Traefik alias              | `airtrail.internal-api` on `api-trek`; AirTrail does not join `api-trek`                                                             |
+| Router `airtrail-api-trek` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, three paths (below), `internal-api` entrypoint only |
+| Middlewares                | `chain-internal-api-airtrail@file` (encoded-characters, identity-header strip and rate limit); no Host rewrite                       |
+| AirTrail                   | Every request needs the user's AirTrail API key; the TREK key has scope `flight.read.own` only                                       |
+
+Allowed paths: `/api/v1` (discovery), `/api/v1/flights` (list), and
+`/api/v1/flights/{id}` with a numeric ID. TREK's write-back toggle
+(**Write changes back to AirTrail**) stays off; the gateway does not route the
+write-back paths. `ALLOW_INTERNAL_NETWORK` is already `"true"` (see the
+warning under [Dawarich integration](#dawarich-integration)). Details and
+the 2026-12-16 synthetic evidence are in
+[AirTrail: TREK integration](airtrail.md#trek-integration). Setup is in
+[AirTrail integration setup](#airtrail-integration-setup).
+
+### Immich Integration
+
+TREK `5.3.0` has an Immich photo provider in its Journey add-on. Users point it
+at `http://immich.internal-api:8446` (TREK appends `/api/...`), the
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) on Traefik,
+rather than at Immich directly:
+
+- Containers cannot resolve the public `photos.${DOMAINNAME}` name.
+- The public Immich route is behind Forward Auth, which TREK cannot complete.
+
+TREK makes every Immich call server-side and proxies image and video streams,
+so the browser never talks to Immich. TREK's outbound guard needs
+`ALLOW_INTERNAL_NETWORK`, which is already `"true"` (see the warning above).
+
+```mermaid
+flowchart LR
+    TREK["trek"] -->|"api-trek network"| EP["Traefik :8446 internal-api + ipAllowList"]
+    EP --> RTR["immich-api-trek: ClientIP, GET read paths, POST search"]
+    RTR -->|"immich-ingress"| IM["immich-server: API key required"]
+```
+
+| Layer                    | Control                                                                                                                                                              |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api-trek` network       | Shared with the Dawarich pair; joined only by `trek` and `traefik`. Immich does not join it                                                                          |
+| Traefik entrypoint       | Same `internal-api` entrypoint and allowlist as the Dawarich pair; Traefik also has alias `immich.internal-api` on `api-trek`                                        |
+| Router `immich-api-trek` | ``Host(`immich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` on eight paths and `POST` on one search path (below), on the `internal-api` entrypoint only |
+| Middlewares              | `chain-internal-api-immich@file` (encoded-character rejection, identity-header strip, loose rate limit and Immich secure headers); no Host rewrite                   |
+| Immich                   | Every request still needs the user's Immich API key, limited to the scopes below                                                                                     |
+
+Immich does not check `Host`, its redirects are relative, and
+`IMMICH_TRUSTED_PROXIES` already trusts Traefik, so no Host rewrite is needed.
+The loose rate limit matches Immich's other chains, because TREK proxies every
+thumbnail of a gallery from one source address.
+
+Allowed requests, where `{id}` is a lowercase UUID: `GET` on `/api/users/me`,
+`/api/timeline/buckets`, `/api/albums`, `/api/albums/{id}`, `/api/assets/{id}`,
+`/api/assets/{id}/thumbnail`, `/api/assets/{id}/original` and
+`/api/assets/{id}/video/playback`, and `POST` on `/api/search/metadata`, a
+read-only search. Query strings such as `?shared=true` and `?size=preview` do
+not affect the match. `/original` is reached only through Immich's redirect:
+`image.fullsize.enabled` is `false` in this repository, so a `size=fullsize`
+thumbnail request for a web-supported image redirects there. TREK follows
+same-origin redirects with the key.
+
+The route is read-only. TREK's only Immich write, `POST /api/assets` for the
+opt-in **Mirror journey photos to Immich on upload** switch (off by default),
+is not allowed. The mirror is best-effort: with the switch on, a journey upload
+still saves locally and Traefik answers `404`, which is logged. Leave the
+switch off. Enabling it needs both a router change (`POST` on exact
+`/api/assets`) and the `asset.upload` scope, which is a separate review.
+
+| TREK feature                                  | Request                               | Immich permission            |
+| --------------------------------------------- | ------------------------------------- | ---------------------------- |
+| Connection test and status                    | `GET /api/users/me`                   | `user.read`                  |
+| Browse timeline                               | `GET /api/timeline/buckets`           | `asset.read`                 |
+| Date search and album contents                | `POST /api/search/metadata`           | `asset.read`                 |
+| Asset info and public-video location check    | `GET /api/assets/{id}`                | `asset.read`                 |
+| Thumbnails, previews and full-size images     | `GET /api/assets/{id}/thumbnail`      | `asset.view`                 |
+| Full-size image redirect                      | `GET /api/assets/{id}/original`       | `asset.download`             |
+| Video playback with `Range`                   | `GET /api/assets/{id}/video/playback` | `asset.view`                 |
+| Album list                                    | `GET /api/albums`                     | `album.read`                 |
+| Album detail                                  | `GET /api/albums/{id}`                | `album.read`                 |
+| Mirror journey photos on upload (not allowed) | `POST /api/assets`                    | `asset.upload` (not granted) |
+
+The API key needs only `user.read`, `asset.read`, `asset.view`,
+`asset.download` and `album.read`. TREK's wiki also lists `timeline.read`, but
+in Immich `v3.2.4` `GET /api/timeline/buckets` checks `asset.read`;
+`timeline.read` applies only to a partner timeline (a `userId` parameter),
+which TREK does not request. If **Test connection** or browsing returns `403`,
+the missing scope shows in the Traefik and Immich logs.
+
+Synthetic verification on 2026-12-17 (rootless Podman, synthetic data, all
+test resources removed) used the pinned Immich `v3.2.4`, Immich Postgres,
+Valkey, DHI Traefik `3.7.19` and TREK `5.3.0` images with the repository's
+`traefik.yml`, rules and Immich labels, on IPv4-only networks with the real
+`api-trek` subnet:
+
+- With a key holding only the five scopes above, TREK's own Immich client
+    passed **Test connection**, saved the URL (with the expected private-IP
+    warning), and browsed the timeline, a date search, the album list and an
+    album's photos.
+- Every allowed request returned `200` (`206` for a video `Range` request),
+    including `size=fullsize` followed to `/original`. Without
+    `asset.download` that redirect returned `403`, so the scope is needed.
+    `timeline.read` was not needed. A wrong or missing key returned `401`.
+- The upload (`POST /api/assets`), other write methods, off-list paths,
+    non-UUID ids, `../` traversal, an encoded slash, the `dawarich.internal-api`
+    host and a source outside `api-trek` all returned `404`.
+- `immich.internal-api` resolved only to Traefik's IPv4 address, and
+    Traefik's logs never contained the API keys.
+
+Not covered: TrueNAS host networking and a live TREK UI session. Setup is in
+[Immich integration setup](#immich-integration-setup).
 
 ### TREK Exporter (Internal API Provider)
 
@@ -454,6 +586,65 @@ The `dawarich-api-trek` router logs denied or failed calls (for example `401`
 for a wrong API key) in Traefik's logs, and counts successful calls in
 Traefik's Prometheus metrics in Grafana Cloud. TREK sends the API key as an
 `Authorization: Bearer` header, which is never logged. See
+[Internal API observability](../ARCHITECTURE.md#internal-api-observability).
+
+### AirTrail Integration Setup
+
+Only after the AirTrail pull request merges (see
+[adoption status](airtrail.md#adoption-status-2026-12-16)) and the AirTrail
+[after-merge rollout](airtrail.md#after-merge) has created the **TREK** API key (Read only template, `flight.read.own`). No
+TREK secrets, DNS records, or networks are needed; `api-trek` already exists,
+and the AirTrail rollout's `dccd-all` adds the Traefik alias.
+
+In the TREK UI:
+
+1. **Admin → Addons**: enable the AirTrail add-on.
+2. **Settings → Integrations → AirTrail**: set the instance URL to
+    `http://airtrail.internal-api:8446`, paste the API key, leave self-signed
+    certificates off, and leave **Write changes back to AirTrail** off.
+3. Press **Test connection**; it should report "Connected. N flights found".
+4. Import flights into a trip with **Import from AirTrail**. TREK then syncs
+    linked flights every 5 minutes and when the trip opens.
+
+The `airtrail-api-trek` router logs denied or failed calls and counts
+successful calls, as for Dawarich.
+
+### Immich Integration Setup
+
+No secrets, DNS records, datasets, or networks are needed. `api-trek` already
+exists, so no `_bootstrap` step is needed. With the aliases from
+`/mnt/vm-pool/apps/scripts/aliases.sh` sourced, redeploy all apps. This
+recreates Traefik (new alias) and redeploys Immich (new labels):
+
+```sh
+dccd-all
+```
+
+Then:
+
+1. In TREK, **Admin → Addons**: under the **Journey** add-on, enable the
+    **Immich** photo provider.
+2. In Immich (`https://photos.${DOMAINNAME}`), open **Account Settings → API
+    Keys → New API key**, name it (for example `TREK`), and grant only
+    `user.read`, `asset.read`, `asset.view`, `asset.download` and `album.read`.
+3. In TREK, **Settings → Integrations → Immich**: set the Server URL to
+    `http://immich.internal-api:8446` and paste the API key. Leave **Skip SSL
+    certificate verification** off (the gateway is plain HTTP) and leave
+    **Mirror journey photos to Immich on upload** off.
+4. Press **Test connection**; it should show Connected with the Immich account
+    name.
+
+TREK records an `immich.private_ip_configured` audit event and shows a
+private-IP warning when the URL is saved; that is expected.
+
+#### Monitoring the Immich connection
+
+The `immich-api-trek` router logs denied or failed calls in Traefik's logs, for
+example `401` for a wrong API key, `403` from Immich for a missing scope, or
+`404` for an off-list path or method such as an upload attempt. Successful
+calls are counted in
+`traefik_router_requests_total{router="immich-api-trek@docker"}`. TREK sends
+the API key in the `x-api-key` header, which is never logged. See
 [Internal API observability](../ARCHITECTURE.md#internal-api-observability).
 
 ## Backup

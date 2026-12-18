@@ -53,6 +53,9 @@ _DEPLOY_CHANGED=0      # Count of apps where containers were recreated/updated
 _DEPLOY_UNCHANGED=0    # Count of apps where no changes were detected
 _DEPLOY_RESTARTED=0    # Count of containers restarted/recreated during deployment
 _DEPLOY_FAILED_APPS=() # Names of failed apps
+_DEPLOY_DEFERRED=()    # Apps waiting for an external network created later in the run
+_DEPLOY_RETRY_PASS=0   # Set to 1 while deferred apps are retried
+_COMPOSE_UP_OUTPUT=""  # Compose output of the last failed compose_up_wait_tolerant
 _DHI_LOGIN_OK=0        # Set to 1 by auto_login_dhi when dhi.io login succeeded (skips file-based check)
 # renovate: datasource=github-releases depName=getsops/sops
 SOPS_VERSION="v3.13.3" # SOPS version for secret decryption
@@ -1135,148 +1138,216 @@ redeploy_truenas_apps() {
         exit 1
     fi
 
+    _DEPLOY_DEFERRED=()
+    local app_dir
     for app_dir in "${src_dir}"/*/; do
-        local app_name
-        app_name=$(basename "${app_dir}")
-
-        # TrueNAS does not allow underscores in app names. Strip leading
-        # underscores so directory names like _bootstrap map to the TrueNAS
-        # app name "bootstrap" while preserving the sort-first behaviour.
-        local truenas_app_name="${app_name#_}"
-        local project_name="ix-${truenas_app_name}"
-        local app_config_dir="${TRUENAS_APPS_BASE}/${truenas_app_name}/versions"
-
-        # If APP_FILTER is set, only deploy the matching app
-        if [ -n "${APP_FILTER}" ] && [ "${app_name}" != "${APP_FILTER}" ]; then
-            continue
-        fi
-
-        # If EXCLUDE is set and the app matches, skip it
-        if [ -n "${EXCLUDE}" ] && [[ "${app_name}" == *"${EXCLUDE}"* ]]; then
-            log_state "Skipping excluded app '${app_name}'"
-            continue
-        fi
-
-        # Skip empty directories (stale dataset mount points after a service is retired)
-        if [ ! -f "${app_dir}/compose.yaml" ] && [ ! -f "${app_dir}/compose.yml" ] &&
-            [ ! -f "${app_dir}/docker-compose.yaml" ] && [ ! -f "${app_dir}/docker-compose.yml" ]; then
-            continue
-        fi
-
-        if [ ! -d "${app_config_dir}" ]; then
-            log_info "TrueNAS app config directory not found: ${app_config_dir}, skipping..."
-            continue
-        fi
-
-        # Auto-detect the version directory (use the latest/only version)
-        local version_dir
-        version_dir=$(find "${app_config_dir}" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-
-        if [ -z "${version_dir}" ]; then
-            log_error "No version directory found in ${app_config_dir}, skipping..."
-            continue
-        fi
-
-        local rendered_dir="${version_dir}/templates/rendered"
-        local compose_file="${rendered_dir}/docker-compose.yaml"
-
-        if [ ! -f "${compose_file}" ]; then
-            log_error "Compose file not found: ${compose_file}, skipping..."
-            continue
-        fi
-
-        local version
-        version=$(basename "${version_dir}")
-
-        # Validate the compose file before touching any running containers
-        if ! ${SUDO} docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-name "${project_name}" --file "${compose_file}" config --quiet 2>/dev/null; then
-            log_warn "${app_name}: Skipping deployment — compose config validation failed"
-            continue
-        fi
-
-        # Skip apps where all services require a profile that isn't active
-        local _services
-        _services=$(${SUDO} docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-name "${project_name}" --file "${compose_file}" config --services 2>/dev/null)
-        if [ -z "${_services}" ]; then
-            log_info "${app_name}: Skipping — no services match active profiles"
-            continue
-        fi
-
-        log_state "Deploying TrueNAS app ${app_name} (version ${version}, project ${project_name})"
-        _DEPLOY_ATTEMPTED=$((_DEPLOY_ATTEMPTED + 1))
-
-        # Compute and export a hash of the app's watched config path so compose.yaml
-        # labels that reference ${CONFIG_HASH:-} change when config files change,
-        # causing Docker Compose to recreate affected containers automatically.
-        # Read the config.watch label from the git-tracked compose file (not the
-        # TrueNAS-rendered one) so the setting is version-controlled with the app.
-        local config_watch
-        local git_compose="${BASE_DIR}/services/${app_name}/compose.yaml"
-        config_watch=$(get_config_watch_path "${git_compose}")
-        CONFIG_HASH=$(compute_config_hash "${BASE_DIR}/services/${app_name}" "${config_watch}")
-        export CONFIG_HASH
-        # Persist CONFIG_HASH to .env for compose interpolation; see write_config_hash_env.
-        write_config_hash_env "${BASE_DIR}/services/${app_name}" "${CONFIG_HASH}"
-
-        # Capture image state before pulling so we can report what changed
-        local img_before
-        # shellcheck disable=SC2310  # || true is intentional; function may fail when no containers exist
-        img_before=$(get_project_image_info "${project_name}") || true
-
-        # Pull images (unless NO_PULL is set)
-        if [ "${NO_PULL}" -eq 0 ]; then
-            pull_compose_images_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}"
-        else
-            log_state "Skipping image pull for ${app_name} (no-pull mode)"
-        fi
-
-        # Deploy
-        log_state "Starting containers for ${app_name}"
-        if [[ "${project_name}" == *bootstrap* ]]; then
-            # One-shot project: run in foreground and abort when the container exits.
-            # --abort-on-container-exit is incompatible with -d, which is fine — we
-            # want to block until the init work is done before deploying later apps.
-            log_info "${app_name} output suppressed — check 'sudo docker compose --project-name ${project_name} logs' if needed"
-            local bootstrap_output
-            # shellcheck disable=SC2310  # set -e disable in `if !` is acceptable here; we handle the failure explicitly
-            if ! bootstrap_output=$(run_compose_command \
-                --project-name "${project_name}" \
-                --file "${compose_file}" \
-                up \
-                --build \
-                --abort-on-container-exit \
-                2>&1); then
-                log_error "${app_name} one-shot container failed - check 'sudo docker compose --project-name ${project_name} logs' for details"
-                printf '%s\n' "${bootstrap_output}" | log_data ERROR "${app_name}: Docker Compose failed"
-                dump_project_logs_tail "${project_name}"
-                _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
-                _DEPLOY_FAILED_APPS+=("${app_name}")
-            fi
-        else
-            # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-            if ! compose_up_wait_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}" >/dev/null; then
-                log_error "${app_name} deployment failed - see Compose error and container diagnostics"
-                dump_project_logs_tail "${project_name}"
-                _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
-                _DEPLOY_FAILED_APPS+=("${app_name}")
-            fi
-        fi
-
-        # Report which images changed (or not) and track changed/unchanged counts
-        local img_after
-        # shellcheck disable=SC2310  # || true is intentional; function may fail when no containers exist
-        img_after=$(get_project_image_info "${project_name}") || true
-        log_image_changes "${app_name}" "${img_before}" "${img_after}"
-        if [ -n "${img_before}" ] && [ -n "${img_after}" ]; then
-            if [ "${img_before}" != "${img_after}" ]; then
-                _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-            else
-                _DEPLOY_UNCHANGED=$((_DEPLOY_UNCHANGED + 1))
-            fi
-        elif [ -z "${img_before}" ] && [ -n "${img_after}" ]; then
-            _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-        fi
+        deploy_truenas_app "${app_dir}"
     done
+    retry_deferred_deploys deploy_truenas_app
+}
+
+# Deploy one TrueNAS Custom App from its services/<app>/ directory.
+# Arguments: $1 = app directory (with trailing slash)
+deploy_truenas_app() {
+    local app_dir=$1
+    local app_name
+    app_name=$(basename "${app_dir}")
+
+    # TrueNAS does not allow underscores in app names. Strip leading
+    # underscores so directory names like _bootstrap map to the TrueNAS
+    # app name "bootstrap" while preserving the sort-first behaviour.
+    local truenas_app_name="${app_name#_}"
+    local project_name="ix-${truenas_app_name}"
+    local app_config_dir="${TRUENAS_APPS_BASE}/${truenas_app_name}/versions"
+
+    # If APP_FILTER is set, only deploy the matching app
+    if [ -n "${APP_FILTER}" ] && [ "${app_name}" != "${APP_FILTER}" ]; then
+        return 0
+    fi
+
+    # If EXCLUDE is set and the app matches, skip it
+    if [ -n "${EXCLUDE}" ] && [[ "${app_name}" == *"${EXCLUDE}"* ]]; then
+        log_state "Skipping excluded app '${app_name}'"
+        return 0
+    fi
+
+    # Skip empty directories (stale dataset mount points after a service is retired)
+    if [ ! -f "${app_dir}/compose.yaml" ] && [ ! -f "${app_dir}/compose.yml" ] &&
+        [ ! -f "${app_dir}/docker-compose.yaml" ] && [ ! -f "${app_dir}/docker-compose.yml" ]; then
+        return 0
+    fi
+
+    if [ ! -d "${app_config_dir}" ]; then
+        log_info "TrueNAS app config directory not found: ${app_config_dir}, skipping..."
+        return 0
+    fi
+
+    # Auto-detect the version directory (use the latest/only version)
+    local version_dir
+    version_dir=$(find "${app_config_dir}" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+
+    if [ -z "${version_dir}" ]; then
+        log_error "No version directory found in ${app_config_dir}, skipping..."
+        return 0
+    fi
+
+    local rendered_dir="${version_dir}/templates/rendered"
+    local compose_file="${rendered_dir}/docker-compose.yaml"
+
+    if [ ! -f "${compose_file}" ]; then
+        log_error "Compose file not found: ${compose_file}, skipping..."
+        return 0
+    fi
+
+    local version
+    version=$(basename "${version_dir}")
+
+    # Validate the compose file before touching any running containers
+    if ! ${SUDO} docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-name "${project_name}" --file "${compose_file}" config --quiet 2>/dev/null; then
+        log_warn "${app_name}: Skipping deployment — compose config validation failed"
+        return 0
+    fi
+
+    # Skip apps where all services require a profile that isn't active
+    local _services
+    _services=$(${SUDO} docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-name "${project_name}" --file "${compose_file}" config --services 2>/dev/null)
+    if [ -z "${_services}" ]; then
+        log_info "${app_name}: Skipping — no services match active profiles"
+        return 0
+    fi
+
+    log_state "Deploying TrueNAS app ${app_name} (version ${version}, project ${project_name})"
+    _DEPLOY_ATTEMPTED=$((_DEPLOY_ATTEMPTED + 1))
+
+    # Compute and export a hash of the app's watched config path so compose.yaml
+    # labels that reference ${CONFIG_HASH:-} change when config files change,
+    # causing Docker Compose to recreate affected containers automatically.
+    # Read the config.watch label from the git-tracked compose file (not the
+    # TrueNAS-rendered one) so the setting is version-controlled with the app.
+    local config_watch
+    local git_compose="${BASE_DIR}/services/${app_name}/compose.yaml"
+    config_watch=$(get_config_watch_path "${git_compose}")
+    CONFIG_HASH=$(compute_config_hash "${BASE_DIR}/services/${app_name}" "${config_watch}")
+    export CONFIG_HASH
+    # Persist CONFIG_HASH to .env for compose interpolation; see write_config_hash_env.
+    write_config_hash_env "${BASE_DIR}/services/${app_name}" "${CONFIG_HASH}"
+
+    # Capture image state before pulling so we can report what changed
+    local img_before
+    # shellcheck disable=SC2310  # || true is intentional; function may fail when no containers exist
+    img_before=$(get_project_image_info "${project_name}") || true
+
+    # Pull images (unless NO_PULL is set)
+    if [ "${NO_PULL}" -eq 0 ]; then
+        pull_compose_images_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}"
+    else
+        log_state "Skipping image pull for ${app_name} (no-pull mode)"
+    fi
+
+    # Deploy
+    log_state "Starting containers for ${app_name}"
+    if [[ "${project_name}" == *bootstrap* ]]; then
+        # One-shot project: run in foreground and abort when the container exits.
+        # --abort-on-container-exit is incompatible with -d, which is fine — we
+        # want to block until the init work is done before deploying later apps.
+        log_info "${app_name} output suppressed — check 'sudo docker compose --project-name ${project_name} logs' if needed"
+        local bootstrap_output
+        # shellcheck disable=SC2310  # set -e disable in `if !` is acceptable here; we handle the failure explicitly
+        if ! bootstrap_output=$(run_compose_command \
+            --project-name "${project_name}" \
+            --file "${compose_file}" \
+            up \
+            --build \
+            --abort-on-container-exit \
+            2>&1); then
+            log_error "${app_name} one-shot container failed - check 'sudo docker compose --project-name ${project_name} logs' for details"
+            printf '%s\n' "${bootstrap_output}" | log_data ERROR "${app_name}: Docker Compose failed"
+            dump_project_logs_tail "${project_name}"
+            _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
+            _DEPLOY_FAILED_APPS+=("${app_name}")
+        fi
+    else
+        # shellcheck disable=SC2310  # failure is handled by the surrounding if block
+        if ! compose_up_wait_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}" >/dev/null; then
+            # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
+            if defer_missing_external_network "${app_name}" "${app_dir}" "${_COMPOSE_UP_OUTPUT}"; then
+                return 0
+            fi
+            log_error "${app_name} deployment failed - see Compose error and container diagnostics"
+            log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
+            dump_project_logs_tail "${project_name}"
+            _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
+            _DEPLOY_FAILED_APPS+=("${app_name}")
+        fi
+    fi
+
+    # Report which images changed (or not) and track changed/unchanged counts
+    local img_after
+    # shellcheck disable=SC2310  # || true is intentional; function may fail when no containers exist
+    img_after=$(get_project_image_info "${project_name}") || true
+    log_image_changes "${app_name}" "${img_before}" "${img_after}"
+    if [ -n "${img_before}" ] && [ -n "${img_after}" ]; then
+        if [ "${img_before}" != "${img_after}" ]; then
+            _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
+        else
+            _DEPLOY_UNCHANGED=$((_DEPLOY_UNCHANGED + 1))
+        fi
+    elif [ -z "${img_before}" ] && [ -n "${img_after}" ]; then
+        _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
+    fi
+}
+
+# Compose rejects a project whose external network does not exist yet. Apps
+# deploy alphabetically, so a consumer such as Alloy or Traefik can run before
+# the app that creates the network, typically after networks were recreated.
+EXTERNAL_NETWORK_MISSING_PATTERN='declared as external, but could not be found'
+
+# Queue an app for one retry after the remaining apps when its deployment
+# failed only because an external network does not exist yet. The attempt is
+# not counted, so the retry is the one that reaches the deployment summary.
+# Arguments: $1 = app name, $2 = argument the retry passes to the deploy function,
+#            $3 = Compose output of the failed deployment
+# Returns: 0 when deferred, 1 when the caller must record the failure
+defer_missing_external_network() {
+    local app_name=$1 retry_arg=$2 deploy_output=$3
+
+    if [ "${_DEPLOY_RETRY_PASS}" -eq 1 ]; then
+        return 1
+    fi
+    if ! grep -qF "${EXTERNAL_NETWORK_MISSING_PATTERN}" <<<"${deploy_output}"; then
+        return 1
+    fi
+
+    log_warn "${app_name}: an external network does not exist yet; retrying after the remaining apps"
+    _DEPLOY_DEFERRED+=("${retry_arg}")
+    _DEPLOY_ATTEMPTED=$((_DEPLOY_ATTEMPTED - 1))
+    return 0
+}
+
+log_missing_external_network_hint() {
+    if grep -qF "${EXTERNAL_NETWORK_MISSING_PATTERN}" <<<"$1"; then
+        log_hint "An external network still did not exist after every other app deployed. Check that the app that creates it deployed successfully."
+    fi
+}
+
+# Retry deferred apps once, in their original order, after every other app.
+# Arguments: $1 = deploy function, called with each deferred argument
+retry_deferred_deploys() {
+    local deploy_fn=$1
+
+    if [ "${#_DEPLOY_DEFERRED[@]}" -eq 0 ]; then
+        return 0
+    fi
+
+    local -a deferred=("${_DEPLOY_DEFERRED[@]}")
+    _DEPLOY_DEFERRED=()
+    log_state "Retrying ${#deferred[@]} app(s) that use an external network created later in this run"
+    _DEPLOY_RETRY_PASS=1
+    local retry_arg
+    for retry_arg in "${deferred[@]}"; do
+        "${deploy_fn}" "${retry_arg}"
+    done
+    _DEPLOY_RETRY_PASS=0
 }
 
 # Remove a compose project by stopping its containers and removing its networks.
@@ -1415,12 +1486,17 @@ pull_compose_images_tolerant() {
 # Args: $1 = app_name (for log messages); $2…$N = compose flag args
 #       (e.g. --project-name X --file Y --file Z)
 # Globals: SUDO, WAIT_TIMEOUT, COMPOSE_PROFILE_ARGS (via run_compose_command)
-# Outputs: deploy output to stdout on real failure; nothing on success
+# Outputs: deploy output to stdout and _COMPOSE_UP_OUTPUT on real failure;
+#          nothing on success. Callers that classify the failure should call
+#          this in the current shell and read _COMPOSE_UP_OUTPUT: capturing
+#          stdout with $(...) runs it in a subshell and loses the
+#          _DEPLOY_RESTARTED update from record_container_restarts.
 # Returns: 0 on success (incl. healthcheck-fallback success), 1 on real failure
 compose_up_wait_tolerant() {
     local app_name=$1
     shift
     local out rc
+    _COMPOSE_UP_OUTPUT=""
     out=$(run_compose_command "$@" up -d --build --quiet-pull --wait --wait-timeout "${WAIT_TIMEOUT}" 2>&1)
     rc=$?
     if [ "${rc}" -eq 0 ]; then
@@ -1446,7 +1522,8 @@ compose_up_wait_tolerant() {
 
     # Cron may hide stdout; keep the actual Compose failure on stderr.
     printf '%s\n' "${out}" | log_data ERROR "${app_name}: Docker Compose failed (exit ${rc})"
-    # Preserve stdout for callers that classify specific Compose errors.
+    # Preserve the output for callers that classify specific Compose errors.
+    _COMPOSE_UP_OUTPUT="${out}"
     echo "${out}"
     return 1
 }
@@ -1517,13 +1594,15 @@ redeploy_compose_file() {
         if grep -q "Recreate" "${TMPRESTART}"; then
             log_info "Redeploying compose file for ${file}"
             _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-            local deploy_output
             # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-            if ! deploy_output=$(compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}"); then
-                log_error "Failed to deploy ${file} - containers may be unhealthy"
-                if echo "${deploy_output}" | grep -q "declared as external, but could not be found"; then
-                    log_hint "An external network has not been created yet. This usually means a dependency app deploys later (alphabetically). Re-run the deployment to resolve this."
+            if ! compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}" >/dev/null; then
+                # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
+                if defer_missing_external_network "${app_name}" "${file}" "${_COMPOSE_UP_OUTPUT}"; then
+                    _DEPLOY_CHANGED=$((_DEPLOY_CHANGED - 1))
+                    return 0
                 fi
+                log_error "Failed to deploy ${file} - containers may be unhealthy"
+                log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
                 _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
                 _DEPLOY_FAILED_APPS+=("${app_name}")
             fi
@@ -1534,17 +1613,62 @@ redeploy_compose_file() {
     else
         log_state "Redeploying compose file for ${file}"
         _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-        local deploy_output
         # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-        if ! deploy_output=$(compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}"); then
-            log_error "Failed to deploy ${file} - containers may be unhealthy"
-            if echo "${deploy_output}" | grep -q "declared as external, but could not be found"; then
-                log_hint "An external network has not been created yet. This usually means a dependency app deploys later (alphabetically). Re-run the deployment to resolve this."
+        if ! compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}" >/dev/null; then
+            # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
+            if defer_missing_external_network "${app_name}" "${file}" "${_COMPOSE_UP_OUTPUT}"; then
+                _DEPLOY_CHANGED=$((_DEPLOY_CHANGED - 1))
+                return 0
             fi
+            log_error "Failed to deploy ${file} - containers may be unhealthy"
+            log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
             _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
             _DEPLOY_FAILED_APPS+=("${app_name}")
         fi
     fi
+}
+
+# Deploy compose files in the given order (standard and server mode), then
+# retry the ones deferred for a missing external network.
+# Arguments: $@ = compose files
+redeploy_compose_files() {
+    _DEPLOY_DEFERRED=()
+    local file
+    for file in "$@"; do
+        deploy_compose_app "${file}"
+    done
+    retry_deferred_deploys deploy_compose_app
+}
+
+# Apply the app filter, exclusion and server override for one compose file,
+# then deploy it.
+# Arguments: $1 = compose file
+deploy_compose_app() {
+    local file=$1
+    local dir
+    dir=$(dirname "${file}")
+
+    # If APP_FILTER is set, only deploy the matching app
+    if [ -n "${APP_FILTER}" ] && [ "${dir##*/}" != "${APP_FILTER}" ]; then
+        return 0
+    fi
+
+    # If EXCLUDE is set and the directory contains the pattern, skip it
+    if [ -n "${EXCLUDE}" ] && [[ "${dir}" == *"${EXCLUDE}"* ]]; then
+        return 0
+    fi
+
+    # Check for a server-specific compose override file
+    local -a override_args=()
+    if [ -n "${SERVER_NAME}" ]; then
+        local override_file="${dir}/compose.${SERVER_NAME}.yaml"
+        if [ -f "${override_file}" ]; then
+            log_info "Applying server override: ${override_file}"
+            override_args=("${override_file}")
+        fi
+    fi
+
+    redeploy_compose_file "${file}" "${override_args[@]}"
 }
 
 # sync_host_init — mirror host-init.sh and its log.sh dependency to unencrypted
@@ -1842,37 +1966,7 @@ update_compose_files() {
                 done < <(discover_compose_files)
             fi
 
-            for file in "${other_files[@]}" "${traefik_files[@]}"; do
-                # Extract the directory containing the file
-                dir=$(dirname "${file}")
-
-                # If APP_FILTER is set, only deploy the matching app
-                if [ -n "${APP_FILTER}" ]; then
-                    if [ "${dir##*/}" != "${APP_FILTER}" ]; then
-                        continue
-                    fi
-                fi
-
-                # If EXCLUDE is set
-                if [ -n "${EXCLUDE}" ]; then
-                    # If the directory does not contain the exclude pattern
-                    if [[ "${dir}" == *"${EXCLUDE}"* ]]; then
-                        continue
-                    fi
-                fi
-
-                # Check for a server-specific compose override file
-                local -a override_args=()
-                if [ -n "${SERVER_NAME}" ]; then
-                    local override_file="${dir}/compose.${SERVER_NAME}.yaml"
-                    if [ -f "${override_file}" ]; then
-                        log_info "Applying server override: ${override_file}"
-                        override_args=("${override_file}")
-                    fi
-                fi
-
-                redeploy_compose_file "${file}" "${override_args[@]}"
-            done
+            redeploy_compose_files "${other_files[@]}" "${traefik_files[@]}"
         fi
     fi
 

@@ -84,6 +84,7 @@ services:
       # joins those networks to scrape the exporters' :9187 endpoint. These
       # apps run on svlnas only — compose.svlazext.yaml drops these networks
       # via `networks: !override`.
+      - airtrail-backend
       - dawarich-backend
       - immich-backend
       - outline-backend
@@ -213,6 +214,7 @@ services:
 networks:
   alloy-frontend:
     name: alloy-frontend
+    enable_ipv6: false
     driver: bridge
     # Pinned subnet so Traefik's metrics-ipallowlist middleware (in
     # config/rules/middlewares.yml) can restrict :8082 (Prometheus metrics
@@ -222,6 +224,7 @@ networks:
         - subnet: 172.30.100.8/29
   alloy-backend:
     name: alloy-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   dawarich-backend:
@@ -229,6 +232,9 @@ networks:
     external: true
   immich-backend:
     name: immich-backend
+    external: true
+  airtrail-backend:
+    name: airtrail-backend
     external: true
   outline-backend:
     name: outline-backend

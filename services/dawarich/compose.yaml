@@ -532,6 +532,7 @@ services:
 networks:
   dawarich-frontend:
     name: dawarich-frontend
+    enable_ipv6: false
     driver: bridge
   dawarich-backend:
     name: dawarich-backend

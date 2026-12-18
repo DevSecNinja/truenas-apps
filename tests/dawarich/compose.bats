@@ -135,7 +135,7 @@ valid_init_env() {
     local bootstrap="${REPO_ROOT}/services/_bootstrap/compose.yaml"
     local traefik="${REPO_ROOT}/services/traefik/compose.yaml"
     run yq -o=json -I=0 '.networks."api-dawarich"' "${bootstrap}"
-    assert_output '{"name":"api-dawarich","driver":"bridge","internal":true,"ipam":{"config":[{"subnet":"172.30.100.56/29","ip_range":"172.30.100.56/30"}]}}'
+    assert_output '{"name":"api-dawarich","driver":"bridge","internal":true,"enable_ipv6":false,"ipam":{"config":[{"subnet":"172.30.100.56/29","ip_range":"172.30.100.56/30"}]}}'
     # The two Dawarich containers fill the /30 dynamic pool, so the bootstrap
     # endpoint needs a static address outside it.
     run yq -o=json -I=0 '.services."arr-egress-init".networks."api-dawarich"' "${bootstrap}"
