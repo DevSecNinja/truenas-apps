@@ -81,6 +81,8 @@ assert_skips() {
     run "${SCRIPT}" --print services/gatus/compose.yaml
     [ "${status}" -eq 0 ]
     assert_selects "${every_compose[@]}"
+    # grep --include='compose*.yaml' scans for exclusive network membership.
+    assert_selects tests/openclaw/karakeep-gateway.bats tests/dawarich/compose.bats
     assert_skips tests/pocket-id tests/traefik
 
     run "${SCRIPT}" --print services/karakeep/compose.yaml services/immich/compose.yaml
@@ -105,6 +107,18 @@ assert_skips() {
     [ "${status}" -eq 0 ]
     assert_selects tests/traefik-forward-auth tests/traefik
     assert_skips tests/pocket-id
+}
+
+@test "shared DNS records and the Alloy config select only the tests that read them" {
+    run "${SCRIPT}" --print services/adguard/config/unbound/conf.d/a-records.conf
+    [ "${status}" -eq 0 ]
+    assert_selects tests/pocket-id tests/airtrail/integration
+    [ "${output}" != "${FULL_SUITE}" ]
+
+    run "${SCRIPT}" --print services/alloy/config/config.alloy
+    [ "${status}" -eq 0 ]
+    assert_selects tests/airtrail/integration
+    [ "${output}" != "${FULL_SUITE}" ]
 }
 
 @test "server compose overrides also select the dccd unit suite" {
@@ -208,4 +222,6 @@ EOF
     grep -Fxq 'mise.lock' <<<"${globs}"
     grep -Fxq 'services/airtrail/**' <<<"${globs}"
     grep -Fxq 'tests/airtrail/**' <<<"${globs}"
+    grep -Fxq 'services/adguard/config/unbound/**' <<<"${globs}"
+    grep -Fxq 'services/alloy/config/config.alloy' <<<"${globs}"
 }

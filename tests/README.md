@@ -364,11 +364,14 @@ Shared helpers (`tests/*/helpers/`), `tests/setup_libs.sh`, tool pins (`.mise.to
 shared scripts and unknown paths select the full unit suite. A change to any file under
 `services/<name>/` also runs every unit directory whose tests or helpers mention `services/<name>`.
 For example, the Immich, Pocket ID and AirTrail tests read Traefik's Compose file, and
-`tests/traefik/config.bats` reads the Traefik Forward Auth config. Every Compose change also runs
-the tests that check every Compose file. Today these are
-`tests/dccd/unit/compose_image_discovery.bats` and `config.bats`, `egress_proxy.bats` and
-`networks.bats` in `tests/traefik/`. The script finds them by their `services/*/compose*.yaml` or
-`*compose*.yaml` glob, which means a new one is picked up automatically. Server overrides
+`tests/traefik/config.bats` reads the Traefik Forward Auth config. The shared DNS records
+(`services/adguard/config/unbound/`) and the Alloy config (`services/alloy/config/config.alloy`)
+run only the tests that read them, such as the Pocket ID and AirTrail tests. Every Compose
+change also runs the tests that check every Compose file. Today these are
+`tests/dccd/unit/compose_image_discovery.bats`, the Traefik `config.bats`, `egress_proxy.bats` and
+`networks.bats`, and the OpenClaw and Dawarich network-membership tests. The script finds them by
+their `services/*/compose*.yaml` or `*compose*.yaml` glob and by a `grep --include='compose*.yaml'`
+scan, which means a new one is picked up automatically. Server overrides
 (`services/<name>/compose.<server>.yaml`) also run `tests/dccd/unit`. The mapper's hang guard is
 900 seconds by default and can be changed with `LEFTHOOK_BATS_TIMEOUT`. The other bats hooks
 (`tests/workflows`, `tests/alloy`, `tests/homepage`, `tests/trek-export`,

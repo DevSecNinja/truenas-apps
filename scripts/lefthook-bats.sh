@@ -24,10 +24,11 @@ full_suite=(
     tests/airtrail/integration
 )
 # Tests that check every Compose file (image discovery, Traefik router policy,
-# networks, egress proxies) glob services/*/compose*.yaml or *compose*.yaml.
+# networks, egress proxies, exclusive network membership) glob
+# services/*/compose*.yaml or *compose*.yaml, or grep --include='compose*.yaml'.
 # Any Compose change runs them; finding them by that pattern means a new one is
 # picked up automatically.
-compose_wide_pattern='services/\*/compose|\*compose\*\.ya?ml'
+compose_wide_pattern='services/\*/compose|\*compose\*\.ya?ml|--include=.?compose\*\.ya?ml'
 
 print_only=false
 if [[ "${1:-}" == "--print" ]]; then
@@ -91,6 +92,8 @@ for file in "$@"; do
     services/airtrail/* | tests/airtrail/*) pick "tests/airtrail/integration" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
     services/adguard/compose*.yaml | services/alloy/compose*.yaml) pick "tests/dccd/unit" ;;
+    # Shared DNS records and the Alloy config: only the tests that read them.
+    services/adguard/config/unbound/* | services/alloy/config/config.alloy) ;;
     services/*/compose*.yaml | services/*/compose*.yml | services/*/docker-compose*.yaml | services/*/docker-compose*.yml) ;; # readers and Compose-wide tests only
     *) full=true ;;
     esac
