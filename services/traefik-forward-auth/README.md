@@ -44,6 +44,17 @@ flowchart LR
 
 Access restriction for Pocket ID users is done only in Pocket ID. The OIDC client is limited to one allowed user group, so other Pocket ID users cannot sign in. No Traefik Forward Auth `?if=` condition is used. Entra ID access is unchanged.
 
+### Portal Display Name
+
+The sign-in and profile pages show the portal's `displayName` as their title and heading. Without it, Traefik Forward Auth falls back to the portal `name`, which is why the pages used to read "main". Each template sets its own value so the two instances are easy to tell apart:
+
+| Template                      | Used on  | `displayName`      |
+| ----------------------------- | -------- | ------------------ |
+| `config/config.yaml`          | svlnas   | `Home Lab`         |
+| `config/config.svlazext.yaml` | svlazext | `Home Lab (Azure)` |
+
+The svlazext portal has one provider, so it skips the chooser and redirects to Entra ID, but its profile page still shows the display name. Change only `displayName` to rename what users see. The portal `name` stays `main`: it is part of the `/portals/main/...` URLs and `defaultPortal`, so renaming it breaks those links and existing sessions. Changing `displayName` keeps sessions, because the cookie prefix, portal name and signing key stay the same.
+
 <!-- dprint-ignore -->
 !!! warning "Pocket ID is a pilot"
     Pocket ID is not approved for production reliance (see the

@@ -2,6 +2,7 @@
 # Offline tests for services/traefik-forward-auth/config/envsubst.sh and the
 # config templates: the home template offers Entra ID + Pocket ID, the svlazext
 # template stays Entra-only, both serve only DOMAINNAME through server.domains,
+# both keep the portal name "main" with a per-server display name,
 # and missing secrets fail the init container loudly.
 
 setup() {
@@ -63,6 +64,19 @@ teardown() {
 
 @test "svlazext compose override selects the Entra-only template" {
     grep -q 'TFA_CONFIG_TEMPLATE: config.svlazext.yaml' "${TFA_DIR}/compose.svlazext.yaml"
+}
+
+@test "portal keeps the name main and sets a per-server display name" {
+    for pair in 'config.yaml|Home Lab' 'config.svlazext.yaml|Home Lab (Azure)'; do
+        template="${pair%%|*}"
+        display_name="${pair#*|}"
+        TFA_CONFIG_TEMPLATE="${template}" run sh "${TFA_DIR}/config/envsubst.sh"
+        [ "${status}" -eq 0 ]
+        # Renaming the portal would change its URLs and sign everyone out
+        grep -qx '  - name: "main"' "${TFA_OUTPUT_DIR}/config.yaml"
+        grep -qx 'defaultPortal: "main"' "${TFA_OUTPUT_DIR}/config.yaml"
+        grep -qxF "    displayName: \"${display_name}\"" "${TFA_OUTPUT_DIR}/config.yaml"
+    done
 }
 
 @test "both templates restrict forward auth to DOMAINNAME via server.domains" {
