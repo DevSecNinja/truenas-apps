@@ -49,8 +49,10 @@ glob = ["services/**/compose.yaml", "services/**/compose.yml", "services/**/dock
 [pre-commit.commands.dprint]
 # --allow-no-files: dprint.json excludes some Markdown (e.g. CHANGELOG.md, .github/skills/**); without it a commit staging only those exits 14.
 # "*.md" is listed separately because lefthook's default glob matcher needs a directory for "**/".
-run = "mise exec -- dprint fmt --allow-no-files {staged_files}"
+# docs/services/*.md are symlinks; with core.symlinks=false dprint would add a newline to the link target and stage_fixed would commit it.
+run = "mise exec -- dprint fmt --allow-no-files -- {staged_files}"
 glob = ["*.md", "**/*.md"]
+exclude = ["docs/services/*.md"]
 stage_fixed = true
 
 [pre-commit.commands.mkdocs-build]
