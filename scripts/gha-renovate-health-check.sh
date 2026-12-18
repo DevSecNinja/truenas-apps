@@ -27,8 +27,8 @@ fi
 dashboard_url=$(printf '%s' "${dashboard_json}" | jq -r '.[0].url')
 dashboard_body=$(printf '%s' "${dashboard_json}" | jq -r '.[0].body')
 
-if printf '%s\n' "${dashboard_body}" |
-    grep -Eq 'Package lookup failures|Renovate failed to look up|Error obtaining docker token'; then
+if grep -Eq 'Package lookup failures|Renovate failed to look up|Error obtaining docker token' \
+    <<<"${dashboard_body}"; then
     log_error "Renovate reports package lookup failures: ${dashboard_url}"
     exit 1
 fi

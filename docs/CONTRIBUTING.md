@@ -197,11 +197,12 @@ Digest-only updates are **disabled by the shared preset** to reduce PR noise and
 
 ### Grouping exceptions
 
-The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Three local rules near the end of `renovate.json5`, just before the Trek review rule that must stay last, take updates out of the batch:
+The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Four local rules near the end of `renovate.json5`, just before the AirTrail and Trek review rules (the Trek rule must stay last), take updates out of the batch:
 
 - **`mise` group:** `jdx/mise` only, which covers the `min_version` pin in `.mise.toml` and the workflow `version:` / `mise-version:` pins (all `custom.regex`).
 - **`mise tools` group (slug `mise-tools`):** minor and patch updates from the `mise` manager, together with `mise.lock`. A broken tool release or lock update blocks only this branch, not the image updates in the weekly batch.
 - **One PR per app (`groupName: null`):** minor and patch updates for `docker.io/amir20/dozzle`, `docker.io/dgtlmoon/changedetection.io`, `docker.io/freikin/dawarich` and `docker.io/outlinewiki/outline`. Security updates for these apps must not wait on an unrelated failure in the batch, and Dawarich and changedetection.io ship large releases with data migrations. The 14-day soak and automerge are unchanged.
+- **`dns stack` group (slug `dns-stack`):** minor and patch updates for `docker.io/adguard/adguardhome` and `docker.io/madnuttah/unbound`, in one PR so a DNS rollout is one deploy to verify. Every LAN client depends on this resolver, and its security fixes must not wait on an unrelated failure in the batch, which held 16 Unbound CVE fixes for weeks in [#985](https://github.com/DevSecNinja/truenas-apps/pull/985). The 14-day soak and automerge are unchanged; majors (such as AdGuard Home v1, #1107) keep their own manually merged PR. `dhi.io/redis` (adguard-redis) stays out on purpose because it already gets its own `docker-gated-` PR, and grouping it would drop that branch prefix and with it the `pr-cooldown` soak; `tests/dccd/unit/adguard_renovate_group.bats` enforces this policy.
 
 `jdx/mise` must stay out of the `mise tools` branch. Renovate passes every updated dependency of `.mise.toml` to `mise lock`, which rejects `jdx/mise` because it is not a `[tools]` entry. `mise.lock` then keeps the old versions, Renovate reports an artifact update failure, and every CI job fails to install the bumped tools ("not in the lockfile"), as seen in [#985](https://github.com/DevSecNinja/truenas-apps/pull/985). A branch with only `jdx/mise` has no `mise` manager update, so Renovate never runs `mise lock` for it.
 
@@ -226,9 +227,9 @@ Two consequences worth knowing:
 
 Background: ADR 0005 in `DevSecNinja/.github` (`docs/design-decisions/0005-pr-age-cooldown-for-untrusted-timestamps.md`), which classifies `pr-cooldown` as a load-bearing control. For why `docker.io` is preferred when the same image is available on several registries, see [Architecture § Image Selection: Registry Preference](ARCHITECTURE.md#image-selection-registry-preference).
 
-#### Homepage frozen-candidate pilot
+#### Frozen-candidate cohort
 
-The pilot started with Homepage and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
+This rule started as a Homepage pilot and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
 
 - **Traefik:** `dhi.io/traefik` — single-image update coverage for important infrastructure.
 
@@ -265,6 +266,21 @@ Docker Hardened Images prune entire minor lines. When the tag a compose file is 
 ### Rule precedence note
 
 `packageRules` are applied in the order they appear across all `extends` entries — **last matching rule wins** for each property. `autoMerge.json5` is loaded before `packageRules.json5`, so `packageRules.json5` must not contain a `matchManagers: ["github-actions"]` timing rule or it would override the 3-day exception for `actions/*`.
+
+## Changing an Existing Docker Network
+
+Docker cannot change `enable_ipv6`, IPAM/subnet, `internal` or the driver of a
+network that already exists. A PR that changes any of these on an existing
+network must start its description with this owner step:
+
+> **Owner step before merging:** pause scheduled DCCD on every affected server,
+> then follow
+> [Recreating Networks After a Configuration Change](ARCHITECTURE.md#recreating-networks-after-a-configuration-change).
+
+Merging it while DCCD is scheduled lets the next run stop apps whose network
+is still attached to Traefik or Alloy and leave them down, as on 2026-12-17.
+Adding a new network needs no owner step. Neither does changing only which
+networks a service joins.
 
 ## Commit Message Convention
 

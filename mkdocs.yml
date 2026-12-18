@@ -72,6 +72,7 @@ nav:
       - Troubleshooting: TROUBLESHOOTING.md
   - Services:
       - AdGuard Home: services/adguard.md
+      - AirTrail: services/airtrail.md
       - Alloy: services/alloy.md
       - Bitwarden Lite: services/bitwarden.md
       - changedetection.io: services/changedetection.md
@@ -101,6 +102,7 @@ nav:
       - Traefik: services/traefik.md
       - Traefik Forward Auth: services/traefik-forward-auth.md
       - TREK: services/trek.md
+      - TREK exporter: services/trek-export.md
       - TubeSync: services/tubesync.md
       - Unifi: services/unifi.md
       - Warehouse: services/warehouse.md

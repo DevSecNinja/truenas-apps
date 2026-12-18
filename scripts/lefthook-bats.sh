@@ -14,7 +14,10 @@ full_suite=(
     tests/immich
     tests/pocket-id
     tests/traefik-forward-auth
+    tests/traefik
     tests/openclaw
+    tests/dozzle
+    tests/dawarich
 )
 
 print_only=false
@@ -31,6 +34,10 @@ pick() {
 full=false
 
 for file in "$@"; do
+    # Server overrides can drop config-change labels; the guard lives in the dccd unit suite.
+    if [[ "${file}" == services/*/compose.*.yaml ]]; then
+        pick "tests/dccd/unit"
+    fi
     case "${file}" in
     scripts/lefthook-bats.sh | tests/workflows/*) ;; # covered by the workflow-pin-tests hook
     scripts/dccd.sh | tests/dccd/*) pick "tests/dccd/unit" ;;
@@ -38,8 +45,12 @@ for file in "$@"; do
     services/immich/* | tests/immich/*) pick "tests/immich" ;;
     services/pocket-id/* | tests/pocket-id/*) pick "tests/pocket-id" ;;
     services/traefik-forward-auth/* | tests/traefik-forward-auth/*) pick "tests/traefik-forward-auth" ;;
+    tests/traefik/*) pick "tests/traefik" ;;
     services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
+    services/dozzle/* | tests/dozzle/*) pick "tests/dozzle" ;;
+    services/dawarich/* | tests/dawarich/*) pick "tests/dawarich" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
+    services/adguard/compose*.yaml | services/alloy/compose*.yaml) pick "tests/dccd/unit" ;;
     *) full=true ;;
     esac
 done
@@ -65,4 +76,5 @@ if [[ "${print_only}" == true ]]; then
 fi
 
 export TERM="${TERM:-dumb}"
-exec timeout 300 mise exec -- bats "${dirs[@]}"
+# The full-suite fallback now takes about 5.5 minutes, so allow 15 by default.
+exec timeout "${LEFTHOOK_BATS_TIMEOUT:-900}" mise exec -- bats "${dirs[@]}"

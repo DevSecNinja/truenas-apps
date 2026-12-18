@@ -55,6 +55,7 @@ q() {
     [ "$(q '.networks."warehouse-backend".external')" = "true" ]
     # _bootstrap owns the network so Alloy can deploy before the warehouse exists.
     [ "$(yq -r '.networks."warehouse-backend".internal' "${REPO_ROOT}/services/_bootstrap/compose.yaml")" = "true" ]
+    [ "$(yq -r '.networks."warehouse-backend".enable_ipv6' "${REPO_ROOT}/services/_bootstrap/compose.yaml")" = "false" ]
     [ "$(q '[.services[] | select(.ports != null)] | length')" = "0" ]
     [ "$(q '[.services[].labels[]? | select(test("^traefik\\."))] | length')" = "0" ]
     [ "$(q '.services."warehouse-init".network_mode')" = "none" ]
@@ -64,9 +65,21 @@ q() {
     [ "$(q '.services."warehouse-db".user')" = "70:70" ]
     [ "$(q '.services."warehouse-db".environment.POSTGRES_USER')" = "postgres" ]
     [ "$(q '.services."warehouse-db".environment.POSTGRES_DB')" = "warehouse" ]
-    q '.services."warehouse-db".volumes[]' |
-        grep -qx './config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro'
-    q '.services."warehouse-db".healthcheck.test[1]' | grep -q -- '-U warehouse -d warehouse'
+    grep -qx './config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro' \
+        <<<"$(q '.services."warehouse-db".volumes[]')"
+    grep -q -- '-U warehouse -d warehouse' <<<"$(q '.services."warehouse-db".healthcheck.test[1]')"
+}
+
+@test "the superuser is local-only and every TCP login uses SCRAM" {
+    local hba="${REPO_ROOT}/services/warehouse/config/postgres/pg_hba.conf"
+    [ "$(q '.services."warehouse-db".command | join(" ")')" = "postgres -c hba_file=/etc/postgresql/pg_hba.conf" ]
+    grep -qx './config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro' <<<"$(q '.services."warehouse-db".volumes[]')"
+    # Only the rule lines, in order: the reject must precede the SCRAM allow.
+    [ "$(grep -Ev '^\s*(#|$)' "${hba}" | tr -s ' ' | paste -sd '|')" = \
+        "local all all trust|host all postgres all reject|host all all all scram-sha-256" ]
+    # DCCD recreates the database when the HBA file changes.
+    grep -qx 'config.watch=config/postgres' <<<"$(q '.services."warehouse-db".labels[]')"
+    grep -qxF 'config.sha256=${CONFIG_HASH:-}' <<<"$(q '.services."warehouse-db".labels[]')"
 }
 
 @test "the role hook keeps the owner and exporter non-superuser and closes PUBLIC access" {
@@ -85,8 +98,8 @@ q() {
 }
 
 @test "the exporter connects as the monitoring role, not the owner" {
-    q '.services."warehouse-db-exporter".environment.DATA_SOURCE_NAME' |
-        grep -q '^postgresql://dw_exporter:\${DW_EXPORTER_PASSWORD:-}@warehouse-db:5432/warehouse?'
+    grep -q '^postgresql://dw_exporter:\${DW_EXPORTER_PASSWORD:-}@warehouse-db:5432/warehouse?' \
+        <<<"$(q '.services."warehouse-db-exporter".environment.DATA_SOURCE_NAME')"
 }
 
 @test "the database backup sidecar matches the DCCD freshness contract" {
@@ -102,7 +115,7 @@ q() {
     [ "$(q "${env}.DB01_TYPE")" = "pgsql" ]
     [ "$(q "${env}.DB01_NAME")" = "warehouse" ]
     [ "$(q '.services."warehouse-db-backup".volumes | join(",")')" = "./backups/db-backup:/backup" ]
-    q "${env}.CONTAINER_INIT_PRE_COMMAND" | grep -q 'adduser -D -H -u 3139 -G warehousebackup warehousebackup'
+    grep -q 'adduser -D -H -u 3139 -G warehousebackup warehousebackup' <<<"$(q "${env}.CONTAINER_INIT_PRE_COMMAND")"
 }
 
 @test "the backup identity matches the provisioning registry" {
@@ -139,9 +152,9 @@ q() {
 
 @test "Alloy scrapes the exporter on svlnas only" {
     local alloy="${REPO_ROOT}/services/alloy"
-    yq -r '.services.alloy.networks[]' "${alloy}/compose.yaml" | grep -qx 'warehouse-backend'
+    grep -qx 'warehouse-backend' < <(yq -r '.services.alloy.networks[]' "${alloy}/compose.yaml")
     [ "$(yq -r '.networks."warehouse-backend".external' "${alloy}/compose.yaml")" = "true" ]
-    if yq -r '.services.alloy.networks[]' "${alloy}/compose.svlazext.yaml" | grep -qx 'warehouse-backend'; then
+    if grep -qx 'warehouse-backend' < <(yq -r '.services.alloy.networks[]' "${alloy}/compose.svlazext.yaml"); then
         echo "svlazext has no warehouse-backend network"
         return 1
     fi

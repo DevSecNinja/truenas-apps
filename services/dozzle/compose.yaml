@@ -1,13 +1,19 @@
 ---
 services:
-  # Sets ownership on the ./data bind-mount directory so Dozzle (UID 3109) can
-  # write user profiles to /data/__default__ at startup. Runs once, then exits.
+  # Validates the OIDC and MCP secrets, then sets ownership on the ./data
+  # bind-mount directory so Dozzle (UID 3109) can write user profiles and its
+  # session key at startup. Runs once, then exits. A missing secret stops
+  # Dozzle from starting, so the MCP client never meets a 401 from an empty
+  # DOZZLE_MCP_TOKEN (see README "Switchover Order").
   dozzle-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: dozzle-init
     env_file:
       - path: .env # Decrypted from secret.sops.env
         required: false
+    environment:
+      # Keep equal to DOZZLE_AUTH_PROVIDER on the dozzle service.
+      - DOZZLE_AUTH_PROVIDER=oidc
     restart: "no"
     network_mode: none
     mem_limit: 64m
@@ -23,12 +29,29 @@ services:
     command:
       - "sh"
       - "-c"
-      - chown -Rv 3109:3109 /data
+      - |-
+        if [ "$${DOZZLE_AUTH_PROVIDER:-}" = "oidc" ]; then
+          for value in \
+            "$${DOMAINNAME:-}" \
+            "$${DOZZLE_AUTH_OIDC_CLIENT_ID:-}" \
+            "$${DOZZLE_AUTH_OIDC_CLIENT_SECRET:-}" \
+            "$${DOZZLE_MCP_TOKEN:-}"; do
+            if [ -z "$${value}" ] || [ "$${value}" = "CHANGE_ME" ]; then
+              echo "ERROR: Dozzle OIDC or MCP secrets contain an empty or CHANGE_ME value" >&2
+              exit 1
+            fi
+          done
+          if ! printf '%s' "$${DOZZLE_MCP_TOKEN}" | grep -Eqx '[A-Za-z0-9]{32,}'; then
+            echo "ERROR: DOZZLE_MCP_TOKEN must be at least 32 letters or digits" >&2
+            exit 1
+          fi
+        fi
+        chown -Rv 3109:3109 /data
     volumes:
       - ./data:/data
 
   dozzle:
-    image: docker.io/amir20/dozzle:v11.5.0@sha256:74600d62dd73a72a5d36fbd0c98af649203df921d74310b7ed383ef63392358e
+    image: docker.io/amir20/dozzle:v11.6.0@sha256:1c9b6b9f6b020482ad79059733b78105dd4e66e349fe451e00e140e20462fc8c
     container_name: dozzle
     # Dozzle is a scratch-based Go binary — no shell or wget inside the image.
     # The binary ships a built-in "healthcheck" subcommand that calls /healthcheck
@@ -47,6 +70,20 @@ services:
       - path: ../shared/env/tz.env
     environment:
       - DOZZLE_NO_ANALYTICS=true
+      # Pocket ID owns the users, roles and filters (README "Authentication and
+      # Authorization"). Forward Auth stays on the UI router. To disconnect
+      # from the IdP, set this and the dozzle-init copy to none.
+      # DOZZLE_AUTH_OIDC_CLIENT_ID and _SECRET come from .env.
+      - DOZZLE_AUTH_PROVIDER=oidc
+      - DOZZLE_AUTH_OIDC_ISSUER=https://id.${DOMAINNAME}
+      - DOZZLE_AUTH_OIDC_NAME=Pocket ID
+      # Re-read roles and filters from Pocket ID at least every 8 hours.
+      - DOZZLE_AUTH_TTL=8h
+      # Read-only MCP tools at /api/mcp for Copilot app agents. Traefik's
+      # header secret on dozzle-mcp-rtr is the outer gate; with an auth
+      # provider set, Dozzle also requires DOZZLE_MCP_TOKEN (from .env) as
+      # an Authorization: Bearer inner gate (see README "MCP Server").
+      - DOZZLE_ENABLE_MCP=true
     user: "3109:3109" # svc-app-dozzle
     deploy:
       update_config:
@@ -97,8 +134,31 @@ services:
       - "traefik.http.routers.dozzle-rtr.entrypoints=https"
       - "traefik.http.routers.dozzle-rtr.service=dozzle-svc"
       - "traefik.http.services.dozzle-svc.loadbalancer.server.port=8080"
-      ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.dozzle-monitor.rule=Host(`logs.${DOMAINNAME}`)"
+      ## MCP for Copilot app agents, which cannot pass Forward Auth. Header
+      ## secret on the exact MCP path, LAN/VPN only (outer gate). Dozzle then
+      ## checks Authorization: Bearer DOZZLE_MCP_TOKEN (inner gate), so this
+      ## router must pass that header through. The HeaderRegexp guard never
+      ## matches if the secret is missing at deploy (empty Header value).
+      ## Dozzle's MCP handler is stateless with JSON responses: POST carries
+      ## every call; GET only returns 405 (the spec's "no SSE stream" signal)
+      ## and DELETE is unused without sessions, so it is not routed.
+      ## Any other request, including Dozzle's /oauth/* and /.well-known/*
+      ## endpoints, falls through to dozzle-rtr (Forward Auth).
+      - >-
+        traefik.http.routers.dozzle-mcp-rtr.rule=Host(`logs.${DOMAINNAME}`) &&
+        Path(`/api/mcp`) &&
+        Header(`X-Dozzle-Mcp-Token`, `${DOZZLE_MCP_PROXY_TOKEN}`) &&
+        HeaderRegexp(`X-Dozzle-Mcp-Token`, `^[0-9a-f]{128}$`) &&
+        (Method(`POST`) || Method(`GET`))
+      - "traefik.http.routers.dozzle-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.dozzle-mcp-rtr.priority=110"
+      - "traefik.http.routers.dozzle-mcp-rtr.middlewares=chain-no-auth-mobile@file,dozzle-mcp-strip"
+      - "traefik.http.routers.dozzle-mcp-rtr.service=dozzle-svc"
+      ## Remove the token before forwarding to Dozzle.
+      - "traefik.http.middlewares.dozzle-mcp-strip.headers.customrequestheaders.X-Dozzle-Mcp-Token="
+      ## Monitoring (Gatus — no auth, internal entrypoint only). Scoped to the
+      ## Gatus check so the monitoring entrypoint cannot reach the UI, API or MCP.
+      - "traefik.http.routers.dozzle-monitor.rule=Host(`logs.${DOMAINNAME}`) && Path(`/healthcheck`) && Method(`GET`)"
       - "traefik.http.routers.dozzle-monitor.entrypoints=monitoring"
       - "traefik.http.routers.dozzle-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.dozzle-monitor.service=dozzle-svc"
@@ -113,7 +173,7 @@ services:
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   dozzle-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: dozzle-docker-proxy
     deploy:
       update_config:
@@ -131,6 +191,14 @@ services:
       - CONTAINERS=1 # Allow access to viewing containers
       - EVENTS=1 # Enabled by default
       - INFO=1 # Allow providing system information
+      # Read-only GET /networks/{name}: Dozzle 11.6's network panel
+      # (InspectNetwork) lists a network's subnets and attached containers.
+      # Without it the proxy answers 403 when the panel opens. POST=0 below
+      # still blocks every network change.
+      - NETWORKS=1
+      # Required: Dozzle streams /containers/{id}/logs. socket-proxy 3.4.3+
+      # denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
+      - ALLOW_LOGS=1
       - POST=0 # Disallow any POST operations (effectively read-only)
     security_opt:
       - no-new-privileges=true
@@ -155,8 +223,10 @@ services:
 networks:
   dozzle-frontend:
     name: dozzle-frontend
+    enable_ipv6: false
     driver: bridge
   dozzle-backend:
     name: dozzle-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

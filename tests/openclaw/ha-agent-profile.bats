@@ -45,7 +45,13 @@ case "$1" in
         case "$*" in
             *Config.Image*) echo "ghcr.io/openclaw/openclaw:test" ;;
             *State.Running*) echo "${MOCK_RUNNING:-false}" ;;
-            *) echo "${MOCK_HEALTH:-healthy}" ;;
+            *)
+                if [ -n "${MOCK_HEALTH_FILE:-}" ]; then
+                    cat "${MOCK_HEALTH_FILE}"
+                else
+                    echo "${MOCK_HEALTH:-healthy}"
+                fi
+                ;;
         esac
         exit 0
         ;;
@@ -327,7 +333,8 @@ assert identity["name"] == "Home Assistant"
 }
 
 @test "a TERM signal during the health wait triggers the recovery" {
-  OPENCLAW_PROFILE_HEALTH_ATTEMPTS=60 OPENCLAW_PROFILE_HEALTH_INTERVAL=1 MOCK_HEALTH=starting bash "${SCRIPT}" apply >"${WORK}/out" 2>&1 &
+  echo starting >"${WORK}/health"
+  OPENCLAW_PROFILE_HEALTH_ATTEMPTS=60 OPENCLAW_PROFILE_HEALTH_INTERVAL=1 MOCK_HEALTH_FILE="${WORK}/health" bash "${SCRIPT}" apply >"${WORK}/out" 2>&1 &
   pid=$!
   for _ in $(seq 1 30); do
     grep -q "Starting the gateway" "${WORK}/out" && break
@@ -335,11 +342,16 @@ assert identity["name"] == "Home Assistant"
   done
   sleep 1
   kill -TERM "${pid}"
+  # Bash runs the TERM trap only after the in-flight health-wait sleep, so the
+  # interrupted wait never sees this; only the recovery's restart wait does.
+  echo healthy >"${WORK}/health"
   rc=0
   wait "${pid}" || rc=$?
   [ "${rc}" -eq 143 ]
   run cat "${DATA}/openclaw.json"
   assert_output "{ original: true }"
+  run cat "${WORK}/out"
+  assert_output --partial "healthy again with the pre-run configuration"
 }
 
 @test "a finished apply leaves a complete backup and no partial directory" {

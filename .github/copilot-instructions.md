@@ -120,10 +120,11 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
 - **Health checks**: Mandatory on every service (required for `--wait` deploys).
 - **Init containers**: Required when a service uses `user: "UID:GID"` with writable volumes. Use the busybox init pattern from ARCHITECTURE.md. Must only chown `./data` (runtime) paths — **never** chown `./config` (git-tracked) directories.
 - **Config volumes**: `./config` directories must always be mounted `:ro`. No container may write to git-tracked config at runtime. If runtime writes are needed, copy to `./data` in an init container.
-- **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`.
+- **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`. Every network a compose file defines sets `enable_ipv6: false`: IPv4 `ClientIP` and allowlist rules do not match IPv6 clients (`tests/traefik/networks.bats`).
+- **Changing an existing network**: A PR that changes `enable_ipv6`, IPAM/subnet, `internal` or the driver of a network that already exists must state in its description that the owner pauses scheduled DCCD before merging, and link [Recreating Networks After a Configuration Change](../docs/ARCHITECTURE.md#recreating-networks-after-a-configuration-change). New networks need no such step. See [Changing an Existing Docker Network](../docs/CONTRIBUTING.md#changing-an-existing-docker-network).
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: All stacks reference `../shared/env/tz.env` for timezone.
-- **Homepage icons**: Every `homepage.icon` uses the project's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA. Use the light/white variant when the default logo is dark (the dashboard uses a dark theme), check the actual file because `-light`/`-dark` meanings differ between catalogues, and confirm the URL returns HTTP 200. `mdi-`/`si-` icons are allowed only with a same-line `# generic-icon: <reason>` comment, enforced by `tests/homepage/icons.bats`. See [Homepage Dashboard Icons](../docs/ARCHITECTURE.md#homepage-dashboard-icons).
+- **Homepage icons**: Service tiles (`homepage.icon` labels, `services.yaml`) and bookmarks (`bookmarks.yaml`) use the target's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA; a bookmark to a hosted site with no source repository may use the site's own icon URL. The logo must stand out on the dark slate theme: use the light/white variant for dark or thin glyphs (e.g. `sh-mosquitto-light`), avoid opaque light-coloured square tiles, check the actual file because `-light`/`-dark` meanings differ between catalogues, confirm the URL returns HTTP 200, and render the dashboard to look at it. `mdi-`/`si-` icons need a same-line `# generic-icon: <reason>` comment and are allowed only when the project has no logo, when every official mark is unusable on the dark theme (coloured glyph, reason names the rejected marks), or for `settings.yaml` `layout:` group headings (`mdi-<name>-#<tailwind-400-hex>`). `tests/homepage/icons.bats` enforces this. See [Homepage Dashboard Icons](../docs/ARCHITECTURE.md#homepage-dashboard-icons).
 
 ### Upstream Dependency Maintenance
 
@@ -168,6 +169,12 @@ Minimize runtime dependencies in scripts executed directly on TrueNAS:
 The documented `yq` dependency for `dccd.sh -S <server>` is separate: it
 applies to non-TrueNAS server mode and is explicitly installed by that server's
 provisioning.
+
+**Secrets and sudo audit logging:** TrueNAS 24.10 to 25.10 sudo logs the argv
+and environment of every child process of a cron job. Host scripts must never
+export secrets or put them on argv: read keys with `read_dotenv_value` into
+unexported variables and pass secrets on stdin. See
+[Sudo Audit Logging and Secret Hygiene](../docs/INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene).
 
 ## Adding a New App
 

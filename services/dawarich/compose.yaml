@@ -25,6 +25,18 @@ x-dawarich-environment: &dawarich-environment
   OTP_ENCRYPTION_KEY_DERIVATION_SALT: ${DAWARICH_OTP_KEY_DERIVATION_SALT}
   ARCHIVE_ENCRYPTION_KEY: ${DAWARICH_ARCHIVE_ENCRYPTION_KEY}
   ALLOW_EMAIL_PASSWORD_REGISTRATION: "false"
+  # Native Pocket ID sign-in behind the existing Forward Auth gate. Pocket ID
+  # clients enforce PKCE. Auto-register stays off: a first OIDC sign-in for an
+  # existing email still links that account after a password or email check.
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+  OIDC_ISSUER: https://id.${DOMAINNAME}
+  OIDC_REDIRECT_URI: https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback
+  OIDC_PROVIDER_NAME: Pocket ID
+  OIDC_AUTO_REGISTER: "false"
+  OIDC_PKCE_ENABLED: "true"
+  # Break-glass while Pocket ID sign-in is new; disable once OIDC is proven.
+  ALLOW_EMAIL_PASSWORD_LOGIN: "true"
   SMTP_SERVER: ${NOTIFICATIONS_EMAIL_HOST}
   SMTP_PORT: ${NOTIFICATIONS_EMAIL_PORT}
   SMTP_DOMAIN: ${NOTIFICATIONS_EMAIL_DOMAIN}
@@ -75,6 +87,8 @@ services:
           "$${DAWARICH_OTP_KEY_DERIVATION_SALT:-}" \
           "$${DAWARICH_ARCHIVE_ENCRYPTION_KEY:-}" \
           "$${DAWARICH_MOBILE_PROXY_TOKEN:-}" \
+          "$${OIDC_CLIENT_ID:-}" \
+          "$${OIDC_CLIENT_SECRET:-}" \
           "$${NOTIFICATIONS_EMAIL_FROM:-}" \
           "$${NOTIFICATIONS_EMAIL_HOST:-}" \
           "$${NOTIFICATIONS_EMAIL_DOMAIN:-}" \
@@ -103,7 +117,7 @@ services:
       - ./data/redis:/redis
 
   dawarich:
-    image: docker.io/freikin/dawarich:1.16.0@sha256:b533e6eac4464d55479d030229cf9487f338972cdb88924e8060ca759d0e28b8
+    image: docker.io/freikin/dawarich:1.24.0@sha256:5634307e9c9a50abf86112dbda896ea20fc4116c51cf90e391b9c8633b563cf1
     container_name: dawarich
     entrypoint:
       - "web-entrypoint.sh"
@@ -141,6 +155,7 @@ services:
     networks:
       - dawarich-frontend
       - dawarich-backend
+      - api-dawarich # Internal; TREK integration via Traefik's internal-api entrypoint
     mem_limit: ${MEM_LIMIT:-2048m}
     pids_limit: 200
     shm_size: 256mb
@@ -183,6 +198,18 @@ services:
       ## HTTP Services
       - "traefik.http.routers.dawarich-rtr.service=dawarich"
       - "traefik.http.services.dawarich.loadbalancer.server.port=3000"
+      ## The Pocket ID callback and the emailed account-link URL carry one-time
+      ## credentials in the query string. Keep them behind the same Forward
+      ## Auth chain, but out of the 4xx/5xx access log.
+      - >-
+        traefik.http.routers.dawarich-auth-rtr.rule=Host(`dawarich.${DOMAINNAME}`) &&
+        (Path(`/users/auth/openid_connect/callback`) ||
+        Path(`/auth/account_link`))
+      - "traefik.http.routers.dawarich-auth-rtr.entrypoints=https"
+      - "traefik.http.routers.dawarich-auth-rtr.priority=90"
+      - "traefik.http.routers.dawarich-auth-rtr.middlewares=chain-auth-dawarich@file"
+      - "traefik.http.routers.dawarich-auth-rtr.observability.accesslogs=false"
+      - "traefik.http.routers.dawarich-auth-rtr.service=dawarich"
       ## The official iOS app supports custom reverse-proxy headers. Require a
       ## proxy token on its explicit allowlist; data routes also require the
       ## Dawarich API key. Health is token-only. Auth and API docs stay behind SSO.
@@ -228,6 +255,29 @@ services:
       - "traefik.http.routers.dawarich-monitor.entrypoints=monitoring"
       - "traefik.http.routers.dawarich-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.dawarich-monitor.service=dawarich"
+      ## Internal API gateway: TREK -> Dawarich (docs/ARCHITECTURE.md,
+      ## Internal API gateway). TREK calls http://dawarich.internal-api:8446
+      ## over its api-trek network. GET on exactly the six read-only paths
+      ## TREK 5.3 calls; Dawarich still requires the user's API key. The Host
+      ## rewrite lets Rails host authorization see the public name, so
+      ## APPLICATION_HOSTS stays unchanged.
+      - >-
+        traefik.http.routers.dawarich-api-trek.rule=Host(`dawarich.internal-api`) &&
+        ClientIP(`172.30.100.32/29`) &&
+        Method(`GET`) &&
+        (Path(`/api/v1/users/me`) ||
+        Path(`/api/v1/visits`) ||
+        Path(`/api/v1/tracks`) ||
+        Path(`/api/v1/points`) ||
+        Path(`/api/v1/countries/visited_cities`) ||
+        Path(`/api/v1/locations`))
+      - "traefik.http.routers.dawarich-api-trek.entrypoints=internal-api"
+      - "traefik.http.routers.dawarich-api-trek.middlewares=chain-internal-api-dawarich@file,dawarich-internal-api-host"
+      - "traefik.http.routers.dawarich-api-trek.service=dawarich"
+      - "traefik.http.routers.dawarich-api-trek.observability.accesslogs=true"
+      - "traefik.http.routers.dawarich-api-trek.observability.metrics=true"
+      - "traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders.Host=dawarich.${DOMAINNAME}"
+      - "traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders.X-Forwarded-Host=dawarich.${DOMAINNAME}"
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/api/v1/health"
       - "gatus.headers.Host=dawarich.${DOMAINNAME}"
@@ -235,7 +285,7 @@ services:
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
 
   dawarich-sidekiq:
-    image: docker.io/freikin/dawarich:1.16.0@sha256:b533e6eac4464d55479d030229cf9487f338972cdb88924e8060ca759d0e28b8
+    image: docker.io/freikin/dawarich:1.24.0@sha256:5634307e9c9a50abf86112dbda896ea20fc4116c51cf90e391b9c8633b563cf1
     container_name: dawarich-sidekiq
     entrypoint:
       - "sidekiq-entrypoint.sh"
@@ -267,6 +317,7 @@ services:
     networks:
       - dawarich-frontend # Outbound access for reverse geocoding and remote imports
       - dawarich-backend
+      - api-dawarich # Internal; the TREK sync jobs run here
     mem_limit: ${SIDEKIQ_MEM_LIMIT:-4096m}
     pids_limit: 200
     shm_size: 256mb
@@ -481,7 +532,11 @@ services:
 networks:
   dawarich-frontend:
     name: dawarich-frontend
+    enable_ipv6: false
     driver: bridge
   dawarich-backend:
     name: dawarich-backend
     external: true # Created by _bootstrap before Alloy and Dawarich deploy
+  api-dawarich:
+    name: api-dawarich
+    external: true # Created by _bootstrap; Internal API gateway consumer network

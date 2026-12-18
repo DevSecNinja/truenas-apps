@@ -12,6 +12,14 @@
 #   - arr-stack-backend: internal bridge network for arr app inter-communication
 #   - dawarich-backend: internal network shared by Dawarich and Alloy
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
+#   - api-trek: internal network shared only by TREK and Traefik's
+#     internal-api entrypoint (Internal API gateway consumer network)
+#   - api-openclaw: internal network shared only by OpenClaw and Traefik's
+#     internal-api entrypoint (Internal API gateway consumer network)
+#   - api-trek-export: internal network shared only by the TREK exporter and
+#     Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
+#     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - warehouse-backend: internal network shared by the warehouse stack and Alloy
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
@@ -41,11 +49,13 @@ services:
       - FOWNER # Required to chmod (setgid) after chown
       - DAC_OVERRIDE # Required to traverse/create dirs owned by truenas_admin
     read_only: true
+    # Quiet by design: verbose mkdir/chown printed one line per file (about 8k
+    # lines per deploy). Errors still reach stderr; success prints one summary.
     command:
       - "sh"
       - "-c"
       - |-
-        mkdir -pv \
+        mkdir -p \
           /content/downloads/torrents/movies \
           /content/downloads/torrents/music \
           /content/downloads/torrents/tv \
@@ -61,8 +71,9 @@ services:
           /content/media/tv \
           /content/media/youtube/metube/video \
           /content/media/youtube/metube/audio &&
-        chown -Rv :3200 /content &&
-        find /content -type d -exec chmod 2775 {} +
+        chown -R :3200 /content &&
+        find /content -type d -exec chmod 2775 {} + &&
+        echo "OK: content tree ready (group 3200, directories 2775)"
     volumes:
       - /mnt/archive-pool/content:/content
 
@@ -71,6 +82,16 @@ services:
   # (home public IP) and compares against the container's api4.ipify.org egress
   # IP. Exits non-zero if the IPs match — blocking all arr apps that depend on
   # this check via the alphabetical deploy order of _bootstrap.
+  #
+  # Alloy ships container logs to Grafana Cloud unredacted, so the check prints
+  # only OK or FAIL with a fixed reason. It never prints the DDNS hostname (a
+  # SOPS secret) or either public IP, and discards the stderr of wget and
+  # nslookup, which can echo the hostname or an address. DDNS_DOMAIN is read
+  # from the container environment at run time ($$) rather than interpolated
+  # into the command, so it is not stored in the container's Cmd either. Only
+  # A records after the answer's Name: line count: BusyBox nslookup also
+  # prints the resolver's own Address: line, which made an unresolvable name
+  # pass the check, and an AAAA answer could never match the IPv4 egress IP.
   arr-egress-init:
     image: docker.io/library/alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
     container_name: arr-egress-init
@@ -82,28 +103,25 @@ services:
       - sh
       - -c
       - |-
-        echo "=== Egress network check ==="
-
-        EXTERNAL_IP="$(wget -qO- https://api4.ipify.org)"
-        echo "External IP (container egress) : $${EXTERNAL_IP}"
-
-        DDNS_IP="$(nslookup "${DDNS_DOMAIN}" | awk '/^Address:/{a=$2} END{print a}' | sed 's/:[0-9]*$//')"
-        echo "DDNS domain                    : ${DDNS_DOMAIN}"
-        echo "DDNS IP (home)                 : $${DDNS_IP}"
-
-        if [ -z "$${EXTERNAL_IP}" ]; then
-          echo "ERROR: Could not determine external IP via api4.ipify.org"
+        if [ -z "$${DDNS_DOMAIN:-}" ]; then
+          echo "FAIL: egress check: DDNS_DOMAIN is not set"
           exit 1
         fi
+        EXTERNAL_IP="$(wget -qO- https://api4.ipify.org 2>/dev/null)"
+        if [ -z "$${EXTERNAL_IP}" ]; then
+          echo "FAIL: egress check: could not determine the egress IP"
+          exit 1
+        fi
+        DDNS_IP="$(nslookup -type=a "$${DDNS_DOMAIN}" 2>/dev/null | awk '/^Name:/{f=1} f && /^Address:/{a=$2} END{print a}')"
         if [ -z "$${DDNS_IP}" ]; then
-          echo "ERROR: Could not resolve DDNS_DOMAIN=${DDNS_DOMAIN}"
+          echo "FAIL: egress check: could not resolve the home DDNS name"
           exit 1
         fi
         if [ "$${EXTERNAL_IP}" = "$${DDNS_IP}" ]; then
-          echo "FAIL: Egress IP matches home IP — macvlan is NOT on the isolated network, aborting!"
+          echo "FAIL: egress check: egress IP matches the home IP; arr-egress is not isolated"
           exit 1
         fi
-        echo "OK: Egress IP ($${EXTERNAL_IP}) != home IP ($${DDNS_IP}) — isolated egress confirmed"
+        echo "OK: egress check: egress IP differs from the home IP"
     networks:
       arr-egress:
         ipv4_address: ${EGRESS_INIT_IP}
@@ -113,6 +131,13 @@ services:
       dawarich-backend:
       iot-backend:
       openclaw-home-assistant:
+      api-trek:
+      api-openclaw:
+      api-trek-export:
+      # Static, outside the /30 dynamic pool: Dawarich's web and Sidekiq
+      # containers take both of its usable addresses (.58 and .59).
+      api-dawarich:
+        ipv4_address: 172.30.100.61
       warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
@@ -125,6 +150,7 @@ services:
 networks:
   arr-egress:
     name: arr-egress
+    enable_ipv6: false
     driver: macvlan
     driver_opts:
       parent: ${EGRESS_PARENT_INTERFACE}
@@ -135,21 +161,83 @@ networks:
           gateway: ${EGRESS_GATEWAY}
   arr-stack-backend:
     name: arr-stack-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # No internet access — arr apps egress via the shared arr-egress macvlan
   dawarich-backend:
     name: dawarich-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — Dawarich data services and Alloy metrics
   iot-backend:
     name: iot-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — IoT services (HA, Mosquitto, ESPHome, Frigate, wmbusmeters) communicate here
   openclaw-home-assistant:
     name: openclaw-home-assistant
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — read-only OpenClaw to the svlnas Home Assistant. No route to any other network (never VLAN50 or the production HA)
+  # Internal API gateway consumer network for TREK (docs/ARCHITECTURE.md,
+  # Internal API gateway). One api-<consumer> network per consumer, each a
+  # /29 from the reserved 172.30.100.32/27 block, IPv4-only: the TrueNAS
+  # daemon otherwise adds an IPv6 subnet, clients that prefer IPv6 then reach
+  # Traefik from an fdd0:: address, and the IPv4 ClientIP matchers return 404. TREK reaches provider APIs
+  # only through Traefik's internal-api entrypoint (:8446); the subnet is
+  # listed in internal-api-ipallowlist (traefik/config/rules/middlewares.yml)
+  # and in each <provider>-api-trek router's ClientIP matcher. Traefik's
+  # static address 172.30.100.38 sits outside the dynamic range.
+  api-trek:
+    name: api-trek
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.32/29
+          ip_range: 172.30.100.32/30
+  # Internal API gateway consumer network for OpenClaw (same pattern as
+  # api-trek). OpenClaw's stdio Karakeep MCP server calls
+  # http://karakeep.internal-api:8446; Traefik's static address is
+  # 172.30.100.46. It can later also carry other OpenClaw provider hops.
+  api-openclaw:
+    name: api-openclaw
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.40/29
+          ip_range: 172.30.100.40/30
+  # Internal API gateway consumer network for the TREK exporter: it reaches
+  # TREK's read-only Public API v1 only through Traefik's internal-api
+  # entrypoint (router trek-api-trek-export). Traefik takes 172.30.100.54.
+  api-trek-export:
+    name: api-trek-export
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.48/29
+          ip_range: 172.30.100.48/30
+  # Internal API gateway consumer network for Dawarich: its TREK integration
+  # (web connection check and Sidekiq sync) reaches TREK's read-only Public
+  # API v1 only through Traefik's internal-api entrypoint (router
+  # trek-api-dawarich). Traefik takes 172.30.100.62 and arr-egress-init
+  # 172.30.100.61, both outside the dynamic range.
+  api-dawarich:
+    name: api-dawarich
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.56/29
+          ip_range: 172.30.100.56/30
   warehouse-backend:
     name: warehouse-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only: warehouse database, backup, exporter and Alloy metrics

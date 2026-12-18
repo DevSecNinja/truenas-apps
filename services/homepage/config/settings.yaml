@@ -16,18 +16,20 @@ headerStyle: clean
 columns: 4
 
 layout:
+  # Group headings are categories, not projects, so they use generic glyphs.
+  # One style throughout: Material Design Icons in Tailwind 400 accent colours.
   Productivity:
-    icon: mdi-briefcase
+    icon: mdi-briefcase-variant-#60a5fa # generic-icon: group heading, not a project
   Media:
-    icon: mdi-multimedia
+    icon: mdi-play-box-multiple-#f472b6 # generic-icon: group heading, not a project
   Infrastructure:
-    icon: mdi-tools
+    icon: mdi-server-#fbbf24 # generic-icon: group heading, not a project
   IoT:
-    icon: mdi-robot
+    icon: mdi-home-automation-#34d399 # generic-icon: group heading, not a project
   Homelab:
-    icon: mdi-home-analytics
+    icon: mdi-home-analytics-#a78bfa # generic-icon: group heading, not a project
   Tools:
-    icon: mdi-wrench
+    icon: mdi-toolbox-#fb923c # generic-icon: group heading, not a project
 
 background:
   image: https://cdnb.artstation.com/p/assets/images/images/006/897/659/large/mikael-gustafsson-wallpaper-mikael-gustafsson.jpg

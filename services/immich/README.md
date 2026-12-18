@@ -17,6 +17,13 @@ Google Photos and iCloud lock your personal photos into proprietary ecosystems w
 | `https://photos.${DOMAINNAME}`        | Web UI (Traefik forward-auth + Immich OAuth)                                          |
 | `https://photos-mobile.${DOMAINNAME}` | Mobile app endpoint (no Traefik forward-auth — Immich handles its own authentication) |
 
+TREK's Immich photo provider uses the internal-only router `immich-api-trek` on
+Traefik's `internal-api` entrypoint (`:8446`, not published) at
+`http://immich.internal-api:8446`. It allows a read-only path list, and every
+request still needs the user's Immich API key. See
+[TREK: Immich integration](trek.md#immich-integration) and
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway).
+
 ## Architecture
 
 - **Images**: [immich-app/immich-server](https://github.com/immich-app/immich), [immich-app/immich-machine-learning](https://github.com/immich-app/immich), [immich-app/postgres](https://github.com/immich-app/immich) (custom Postgres with pgvecto.rs + vectorchord extensions), [valkey/valkey](https://github.com/valkey-io/valkey)
@@ -164,7 +171,7 @@ A model download failure most likely means the upstream moved files to a CDN hos
 
 `immich-server` sets `IMMICH_HELMET_FILE=true`, which loads the `server/helmet.json` file bundled with each Immich release (see `IMMICH_HELMET_FILE` in the [Immich environment variables docs](https://docs.immich.app/install/environment-variables)). It provides a Content-Security-Policy maintained by the Immich project, plus helmet defaults such as `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, and `X-Frame-Options: SAMEORIGIN`. The policy follows Immich upgrades without changes in this repository.
 
-The Traefik middleware `middlewares-immich-secure-headers` (`services/traefik/config/rules/middlewares.yml`) no longer sets a Content-Security-Policy, because its permissive policy replaced the one Immich sends. Traefik still sets HSTS, `X-Content-Type-Options: nosniff`, the referrer policy, and the permissions policy.
+The Traefik middleware `middlewares-immich-secure-headers` (`services/traefik/config/rules/middlewares.yml`) no longer sets a Content-Security-Policy, because its permissive policy replaced the one Immich sends. Traefik still sets HSTS, `X-Content-Type-Options: nosniff`, the referrer policy, and the permissions policy. The permissions policy allows `geolocation=(self)` so the map's locate-me button (a MapLibre `GeolocateControl`) works on Immich's own origin (see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy)).
 
 The Immich policy allows the map styles and tiles at `tiles.immich.cloud`. Map tiles load in the browser, so this does not affect the server egress allowlist.
 
