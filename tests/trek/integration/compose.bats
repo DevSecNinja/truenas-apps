@@ -8,7 +8,7 @@ setup_file() {
 	trek_setup_file || return 1
 	yq --version || return 1
 	command -v node || return 1
-	# Same provider fallback as tests/pocket-id/pilot-config.bats; config only, no daemon.
+	# Same provider fallback as tests/pocket-id/config.bats; config only, no daemon.
 	TREK_COMPOSE_SUBCOMMAND=""
 	if TREK_COMPOSE_CLI="$(command -v docker-cli-plugin-docker-compose)" &&
 		"${TREK_COMPOSE_CLI}" version >/dev/null 2>&1; then
@@ -86,12 +86,18 @@ render_trek_compose() {
 	assert_compose_value '.services."trek-db-backup".network_mode' none
 }
 
-@test "compose: the app joins only its nonexternal candidate network" {
-	assert_compose_value '.services.trek.networks | join(",")' trek-frontend
-	assert_compose_value '.networks | keys | join(",")' trek-frontend
+@test "compose: the app joins its candidate network and the external api-trek consumer network" {
+	assert_compose_value '.services.trek.networks | join(",")' trek-frontend,api-trek
+	assert_compose_value '.networks | keys | sort | join(",")' api-trek,trek-frontend
 	assert_compose_value '.networks."trek-frontend".name' trek-frontend
 	assert_compose_value '.networks."trek-frontend".driver' bridge
 	assert_compose_value '.networks."trek-frontend".external // false' false
+	assert_compose_value '.networks."api-trek" | [.name, .external] | join(",")' 'api-trek,true'
+}
+
+@test "compose: the strict outbound guard allows internal addresses for the Dawarich hop" {
+	assert_compose_value '.services.trek.environment.ALLOW_INTERNAL_NETWORK' true
+	assert_compose_value '.services.trek.environment | has("ALLOW_LINK_LOCAL_IPS")' false
 }
 
 @test "compose: upstream hosted services are off without a supplied services key" {
@@ -123,7 +129,7 @@ render_trek_compose() {
 	run yq -r '.http.middlewares."chain-no-auth-trek".chain.middlewares | join(",")' \
 		"${rules}/middlewares-chains.yml"
 	assert_success
-	assert_output 'middlewares-rate-limit,middlewares-trek-secure-headers'
+	assert_output 'middlewares-encoded-characters-trek,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-trek-secure-headers'
 	# No CSP override: TREK's helmet policy lists the map hosts it needs.
 	local headers='.http.middlewares."middlewares-trek-secure-headers".headers'
 	run yq -r "${headers} | has(\"contentSecurityPolicy\")" "${rules}/middlewares.yml"
@@ -457,6 +463,115 @@ render_trek_compose() {
 	assert_success
 	assert_output 'trek-frontend,true'
 	assert_file_not_exists "${TREK_REPO_ROOT}/services/traefik/compose.trek.yaml"
+}
+
+@test "compose_activation: the api-trek network is internal, pinned and shared only with Traefik" {
+	local bootstrap="${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml"
+	local traefik="${TREK_REPO_ROOT}/services/traefik/compose.yaml"
+	run yq -o=json -I=0 '.networks."api-trek"' "${bootstrap}"
+	assert_success
+	assert_output '{"name":"api-trek","driver":"bridge","internal":true,"enable_ipv6":false,"ipam":{"config":[{"subnet":"172.30.100.32/29","ip_range":"172.30.100.32/30"}]}}'
+	run yq -r '.services."arr-egress-init".networks | has("api-trek")' "${bootstrap}"
+	assert_output true
+	run yq -o=json -I=0 '.services.traefik.networks."api-trek"' "${traefik}"
+	assert_output '{"ipv4_address":"172.30.100.38","aliases":["dawarich.internal-api","airtrail.internal-api","immich.internal-api"]}'
+	run yq -r '.networks."api-trek" | [.name, .external] | join(",")' "${traefik}"
+	assert_output 'api-trek,true'
+	run grep -rlE '^[[:space:]]+- api-trek([[:space:]]|$)|^[[:space:]]+api-trek:[[:space:]]*$' \
+		--include='compose*.yaml' "${TREK_REPO_ROOT}/services"
+	assert_success
+	run sort <<<"${output}"
+	assert_output "${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml
+${TREK_REPO_ROOT}/services/traefik/compose.yaml
+${TREK_REPO_ROOT}/services/trek/compose.yaml"
+}
+
+@test "compose_activation: the unpublished internal-api entrypoint admits exactly the api-* consumer subnets" {
+	local config="${TREK_REPO_ROOT}/services/traefik/config"
+	run yq -o=json -I=0 '.entryPoints."internal-api"' "${config}/traefik.yml"
+	assert_success
+	assert_output '{"address":":8446","http":{"middlewares":["internal-api-ipallowlist@file"],"encodedCharacters":{"allowEncodedSlash":false,"allowEncodedBackSlash":false,"allowEncodedNullCharacter":false,"allowEncodedSemicolon":false,"allowEncodedPercent":false,"allowEncodedQuestionMark":false,"allowEncodedHash":false}}}'
+	# Routers without explicit entrypoints must not attach to :8446.
+	run yq -r '.entryPoints | to_entries | map(select(.value.asDefault == true) | .key) | join(",")' \
+		"${config}/traefik.yml"
+	assert_output http,https,monitoring,metrics
+	# The allowlist is the union of every _bootstrap api-<consumer> subnet,
+	# each inside the reserved 172.30.100.32/27 block.
+	run yq -r '.http.middlewares."internal-api-ipallowlist".ipAllowList.sourceRange | sort | join(",")' \
+		"${config}/rules/middlewares.yml"
+	local allowlist="${output}"
+	run yq -r '.networks | to_entries | map(select(.key | test("^api-")) | .value.ipam.config[0].subnet) | sort | join(",")' \
+		"${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml"
+	assert_output "${allowlist}"
+	assert_output --regexp '^172\.30\.100\.(32|40|48|56)/29(,172\.30\.100\.(32|40|48|56)/29)*$'
+	run yq -r '.services.traefik.ports[] | select(test("8446"))' \
+		"${TREK_REPO_ROOT}/services/traefik/compose.yaml"
+	assert_output ""
+}
+
+@test "compose_activation: every api-* consumer network is IPv4-only" {
+	# ClientIP matchers list IPv4 subnets. With IPv6 enabled, a client that
+	# prefers the AAAA answer (Dawarich's Ruby client) arrives from an fdd0::
+	# address and every router returns 404.
+	run yq -r '.networks | to_entries | map(select(.key | test("^api-"))) | map(.key + "=" + (.value.enable_ipv6 | tostring)) | join(",")' \
+		"${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml"
+	assert_success
+	assert_output --regexp '^api-[a-z-]+=false(,api-[a-z-]+=false)*$'
+	refute_output --partial '=true'
+	refute_output --partial '=null'
+}
+
+@test "compose_activation: Traefik access logs keep only safe request headers" {
+	run yq -o=json -I=0 '.accessLog.fields.headers' "${TREK_REPO_ROOT}/services/traefik/config/traefik.yml"
+	assert_success
+	assert_output '{"names":{"User-Agent":"keep","Authorization":"drop","Content-Type":"keep"}}'
+	run yq -r '.entryPoints."internal-api".observability // "default"' \
+		"${TREK_REPO_ROOT}/services/traefik/config/traefik.yml"
+	assert_output default
+}
+
+@test "compose_activation: the Dawarich router for TREK is GET-only on six read paths from api-trek" {
+	local dawarich="${TREK_REPO_ROOT}/services/dawarich/compose.yaml"
+	local prefix='traefik.http.routers.dawarich-api-trek.'
+	run yq -r ".services.dawarich.labels[] | select(test(\"^${prefix}rule=\"))" "${dawarich}"
+	assert_success
+	assert_output "${prefix}rule=Host(\`dawarich.internal-api\`) && ClientIP(\`172.30.100.32/29\`) && Method(\`GET\`) && (Path(\`/api/v1/users/me\`) || Path(\`/api/v1/visits\`) || Path(\`/api/v1/tracks\`) || Path(\`/api/v1/points\`) || Path(\`/api/v1/countries/visited_cities\`) || Path(\`/api/v1/locations\`))"
+	run yq -r ".services.dawarich.labels[] | select(test(\"^${prefix}(entrypoints|middlewares|service|observability)\"))" "${dawarich}"
+	assert_output "${prefix}entrypoints=internal-api
+${prefix}middlewares=chain-internal-api-dawarich@file,dawarich-internal-api-host
+${prefix}service=dawarich
+${prefix}observability.accesslogs=true
+${prefix}observability.metrics=true"
+	run yq -r '.services.dawarich.labels[] | select(test("^traefik.http.middlewares.dawarich-internal-api-host."))' "${dawarich}"
+	assert_output 'traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders.Host=dawarich.${DOMAINNAME}
+traefik.http.middlewares.dawarich-internal-api-host.headers.customrequestheaders.X-Forwarded-Host=dawarich.${DOMAINNAME}'
+	run yq -r '.http.middlewares."chain-internal-api-dawarich".chain.middlewares | join(",")' \
+		"${TREK_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
+	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit,middlewares-dawarich-secure-headers'
+	run yq -r '.["x-dawarich-environment"].APPLICATION_HOSTS' "${dawarich}"
+	assert_output 'dawarich.${DOMAINNAME}'
+}
+
+@test "compose_activation: the Immich router for TREK is read-only on TREK's exact paths from api-trek" {
+	local immich="${TREK_REPO_ROOT}/services/immich/compose.yaml"
+	local prefix='traefik.http.routers.immich-api-trek.'
+	local uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+	run yq -r ".services.\"immich-server\".labels[] | select(test(\"^${prefix}rule=\"))" "${immich}"
+	assert_success
+	# GET reads plus POST metadata search; TREK's opt-in POST /api/assets upload is excluded.
+	assert_output "${prefix}rule=Host(\`immich.internal-api\`) && ClientIP(\`172.30.100.32/29\`) && ((Method(\`GET\`) && (Path(\`/api/users/me\`) || Path(\`/api/timeline/buckets\`) || Path(\`/api/albums\`) || PathRegexp(\`^/api/albums/${uuid}\$\`) || PathRegexp(\`^/api/assets/${uuid}(/thumbnail|/original|/video/playback)?\$\`))) || (Method(\`POST\`) && Path(\`/api/search/metadata\`)))"
+	run yq -r ".services.\"immich-server\".labels[] | select(test(\"^${prefix}(entrypoints|middlewares|service|observability)\"))" "${immich}"
+	assert_output "${prefix}entrypoints=internal-api
+${prefix}middlewares=chain-internal-api-immich@file
+${prefix}service=immich
+${prefix}observability.accesslogs=true
+${prefix}observability.metrics=true"
+	# Immich does not check Host, so no immich-internal-api-host rewrite exists.
+	run yq -r '.services."immich-server".labels[] | select(test("^traefik.http.middlewares.immich-internal-api-host."))' "${immich}"
+	assert_output ""
+	run yq -r '.http.middlewares."chain-internal-api-immich".chain.middlewares | join(",")' \
+		"${TREK_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
+	assert_output 'middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit-loose,middlewares-immich-secure-headers'
 }
 
 @test "compose_activation: Unbound resolves only trek.DOMAINNAME to svlnas" {

@@ -1,0 +1,447 @@
+---
+# AirTrail: self-hosted flight log (https://github.com/johanohly/AirTrail).
+#
+# ADOPTION STATUS: image gate cleared by owner-approved, dated exceptions for
+# the AirTrail image (Debian 12 base, npm bundled in node:22-slim, and the MCP
+# SDK's cross-spawn/body-parser) and the db-backup 4.9.2 sidecar, both expiring
+# 2027-03-16. See services/airtrail/README.md (Adoption Status).
+#
+# Persistent state:
+#   ./data/db       PostgreSQL (database; airtrail-db-backup sidecar)
+#   ./data/uploads  airline icons and custom uploads (critical mutable file
+#                   state; ZFS snapshots)
+#   ./backups/db-backup  encrypted dumps written by airtrail-db-backup
+services:
+  # Refuses to start with an empty or unfilled secret, then gives the uploads
+  # directory to svc-app-airtrail. Never touches ./config.
+  airtrail-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: airtrail-init
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to assign ./data/uploads to svc-app-airtrail (3140)
+      - FOWNER # Required to tighten permissions after the ownership change
+      - DAC_OVERRIDE # Required to traverse ./data/uploads if previously chowned away from root
+    read_only: true
+    command:
+      - "sh"
+      - "-c"
+      - |-
+        for value in \
+          "$${DOMAINNAME:-}" \
+          "$${AIRTRAIL_DB_PASSWORD:-}" \
+          "$${AIRTRAIL_OAUTH_CLIENT_ID:-}" \
+          "$${AIRTRAIL_OAUTH_CLIENT_SECRET:-}" \
+          "$${DB_ENC_PASSPHRASE:-}"; do
+          if [ -z "$${value}" ] || [ "$${value}" = "CHANGE_ME" ] || [ "$${value}" = "GENERATE" ]; then
+            echo "ERROR: AirTrail secrets contain an empty, CHANGE_ME or GENERATE value" >&2
+            exit 1
+          fi
+        done
+        case "$${AIRTRAIL_DB_PASSWORD}" in
+          *[!A-Za-z0-9]*)
+            echo "ERROR: AIRTRAIL_DB_PASSWORD must be alphanumeric (it is embedded in DB_URL)" >&2
+            exit 1
+            ;;
+        esac
+        chown -R 3140:3140 /uploads &&
+        chmod -R u=rwX,g=rwX,o= /uploads
+    volumes:
+      - ./data/uploads:/uploads
+
+  airtrail:
+    image: docker.io/johly/airtrail:v3.15.1@sha256:0d81f5f09affe6ece156cdd504a9dc573cac45014ddf73555a5ef1da65c4654b
+    container_name: airtrail
+    depends_on:
+      airtrail-init:
+        condition: service_completed_successfully
+      airtrail-db:
+        condition: service_healthy
+      airtrail-egress-proxy:
+        condition: service_healthy
+    # Running as svc-app-airtrail skips the entrypoint's root chown/setpriv
+    # path, so no capabilities are needed (docker/entrypoint.sh).
+    user: "3140:3140"
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      ORIGIN: https://airtrail.${DOMAINNAME}
+      DB_URL: postgres://airtrail:${AIRTRAIL_DB_PASSWORD}@airtrail-db:5432/airtrail
+      UPLOAD_LOCATION: /app/uploads
+      # Rate limits on login and OAuth are keyed on the client address that
+      # Traefik (the only hop) appends.
+      ADDRESS_HEADER: X-Forwarded-For
+      XFF_DEPTH: "1"
+      HOME: /tmp
+      # Node 22.21+ fetch honours HTTP(S)_PROXY only with NODE_USE_ENV_PROXY.
+      # Server-side downloads (airports, airlines, icons, flight lookup,
+      # METAR) leave only through the allowlist proxy. The Pocket ID issuer
+      # is reached directly through Traefik's id.${DOMAINNAME} alias on
+      # airtrail-frontend.
+      NODE_USE_ENV_PROXY: "1"
+      HTTP_PROXY: http://airtrail-egress-proxy:3128
+      HTTPS_PROXY: http://airtrail-egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,airtrail-db,id.${DOMAINNAME}
+      INTEGRATIONS_AIRCRAFT_PHOTOS_ENABLED: "false"
+      # Pocket ID sign-in (confidential client with PKCE; callback
+      # https://airtrail.${DOMAINNAME}/login). Env values lock the matching
+      # Settings -> OAuth fields.
+      OAUTH_ENABLED: "true"
+      OAUTH_ISSUER_URL: https://id.${DOMAINNAME}/.well-known/openid-configuration
+      OAUTH_CLIENT_ID: ${AIRTRAIL_OAUTH_CLIENT_ID:-}
+      OAUTH_CLIENT_SECRET: ${AIRTRAIL_OAUTH_CLIENT_SECRET:-}
+      OAUTH_SCOPE: openid profile email
+      OAUTH_AUTO_REGISTER: "true"
+      OAUTH_BUTTON_TEXT: Log in with Pocket ID
+      OAUTH_HIDE_PASSWORD_FORM: "true"
+      # Redirect /login straight to Pocket ID; /login?autoLogin=false skips it.
+      OAUTH_AUTO_LOGIN: "true"
+    restart: on-failure:3
+    networks:
+      - airtrail-frontend
+      - airtrail-backend
+      - airtrail-egress
+    # The first start loads about 86,000 airports and peaks near 600 MB.
+    mem_limit: ${MEM_LIMIT:-768m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/uploads:/app/uploads
+    healthcheck:
+      # Bundled probe: GET /api/ping must answer "pong" (docker/healthcheck.js).
+      test:
+        - "CMD"
+        - "airtrail-healthcheck"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    labels:
+      # Homepage
+      - homepage.group=Productivity
+      - homepage.name=AirTrail
+      - homepage.icon=sh-airtrail
+      - homepage.href=https://airtrail.${DOMAINNAME}
+      - homepage.description=Flight Log
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=airtrail-frontend"
+      ## Browser access: Forward Auth outside, Pocket ID OIDC inside.
+      - "traefik.http.routers.airtrail-rtr.rule=Host(`airtrail.${DOMAINNAME}`)"
+      - "traefik.http.routers.airtrail-rtr.entrypoints=https"
+      - "traefik.http.routers.airtrail-rtr.middlewares=chain-auth-airtrail@file"
+      - "traefik.http.routers.airtrail-rtr.service=airtrail-svc"
+      - "traefik.http.services.airtrail-svc.loadbalancer.server.port=3000"
+      ## MCP for Copilot app agents, which cannot pass Forward Auth (README
+      ## "MCP Server"). Outer gate: header secret on the exact MCP path,
+      ## LAN/VPN only; the HeaderRegexp guard never matches if the secret is
+      ## missing at deploy (empty Header value). Inner gate: AirTrail checks
+      ## the agent's API key in Authorization, which passes through. The
+      ## handler is stateless with JSON responses: POST carries every call,
+      ## GET returns discovery JSON or 405 for SSE; DELETE is unused. Any
+      ## other request falls through to airtrail-rtr (Forward Auth).
+      - >-
+        traefik.http.routers.airtrail-mcp-rtr.rule=Host(`airtrail.${DOMAINNAME}`) &&
+        Path(`/api/mcp`) &&
+        Header(`X-Airtrail-Mcp-Token`, `${AIRTRAIL_MCP_PROXY_TOKEN}`) &&
+        HeaderRegexp(`X-Airtrail-Mcp-Token`, `^[0-9a-f]{128}$`) &&
+        (Method(`POST`) || Method(`GET`))
+      - "traefik.http.routers.airtrail-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.airtrail-mcp-rtr.priority=110"
+      - "traefik.http.routers.airtrail-mcp-rtr.middlewares=chain-no-auth-mobile@file,airtrail-mcp-strip"
+      - "traefik.http.routers.airtrail-mcp-rtr.service=airtrail-svc"
+      - "traefik.http.routers.airtrail-mcp-rtr.observability.accesslogs=true"
+      - "traefik.http.routers.airtrail-mcp-rtr.observability.metrics=true"
+      ## Remove the header secret before forwarding to AirTrail.
+      - "traefik.http.middlewares.airtrail-mcp-strip.headers.customrequestheaders.X-Airtrail-Mcp-Token="
+      ## Monitoring (Gatus, internal entrypoint, exact health path only)
+      - "traefik.http.routers.airtrail-monitor.rule=Host(`airtrail.${DOMAINNAME}`) && Path(`/api/ping`) && Method(`GET`)"
+      - "traefik.http.routers.airtrail-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.airtrail-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.airtrail-monitor.service=airtrail-svc"
+      ## Internal API gateway: TREK -> AirTrail (docs/ARCHITECTURE.md,
+      ## Internal API gateway). TREK calls http://airtrail.internal-api:8446
+      ## over its api-trek network. GET only, on the discovery, list and
+      ## single-flight paths TREK 5.3 reads; write-back stays off. AirTrail
+      ## still requires the user's API key (scope flight.read.own).
+      - >-
+        traefik.http.routers.airtrail-api-trek.rule=Host(`airtrail.internal-api`) &&
+        ClientIP(`172.30.100.32/29`) &&
+        Method(`GET`) &&
+        (Path(`/api/v1`) ||
+        Path(`/api/v1/flights`) ||
+        PathRegexp(`^/api/v1/flights/[0-9]+$`))
+      - "traefik.http.routers.airtrail-api-trek.entrypoints=internal-api"
+      - "traefik.http.routers.airtrail-api-trek.middlewares=chain-internal-api-airtrail@file"
+      - "traefik.http.routers.airtrail-api-trek.service=airtrail-svc"
+      - "traefik.http.routers.airtrail-api-trek.observability.accesslogs=true"
+      - "traefik.http.routers.airtrail-api-trek.observability.metrics=true"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/api/ping"
+      - "gatus.headers.Host=airtrail.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[BODY] == pong", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+
+  # Public-only allowlist proxy for AirTrail's server-side downloads. Stateless.
+  airtrail-egress-proxy:
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    container_name: airtrail-egress-proxy
+    entrypoint:
+      - "/usr/sbin/squid-gnutls"
+    command:
+      - "-N"
+      - "-f"
+      - "/etc/squid/squid.conf"
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "65534:65534" # Stateless proxy; no host-owned persistent paths
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - airtrail-egress
+      - airtrail-proxy-out
+    # Squid is OOM-killed at startup below 256m on TrueNAS Docker (#1439).
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/squid/squid.conf:/etc/squid/squid.conf:ro
+    healthcheck:
+      # A request for a non-allowlisted host must be refused with 403.
+      test:
+        - "CMD"
+        - "perl"
+        - "-MIO::Socket::INET"
+        - "-e"
+        - >-
+          alarm 4;
+          my $$s = IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>3128,Proto=>"tcp",Timeout=>2) or die "proxy unavailable";
+          $$s->autoflush(1);
+          print $$s "GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+          my $$status = <$$s>;
+          exit(($$status // "") =~ m{^HTTP/1\.[01] 403 } ? 0 : 1);
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "config.watch=./config/squid"
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # pgautoupgrade starts as root to perform data-directory upgrade operations
+  # before handing off to Postgres. cap_drop: ALL would break that process.
+  airtrail-db-upgrade:
+    image: docker.io/pgautoupgrade/pgautoupgrade:18.6-alpine@sha256:722599f0fe6483f2a97e765066e23122a780b4ea221287edfaaf67268af6757a
+    container_name: airtrail-db-upgrade
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - POSTGRES_DB=airtrail
+      - POSTGRES_USER=airtrail
+      - POSTGRES_PASSWORD=${AIRTRAIL_DB_PASSWORD}
+      - PGAUTO_ONESHOT=yes
+    restart: "no"
+    network_mode: none
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+    pids_limit: 100
+    shm_size: 128mb
+    security_opt:
+      - no-new-privileges=true
+    volumes:
+      - ./data/db:/var/lib/postgresql
+
+  # Postgres starts as root and uses gosu to switch to the postgres user during
+  # startup. cap_drop: ALL would break that privilege transition. AirTrail's
+  # migrations create the unaccent extension as the database owner.
+  airtrail-db:
+    image: docker.io/library/postgres:18.6-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    container_name: airtrail-db
+    depends_on:
+      airtrail-db-upgrade:
+        condition: service_completed_successfully
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - POSTGRES_DB=airtrail
+      - POSTGRES_USER=airtrail
+      - POSTGRES_PASSWORD=${AIRTRAIL_DB_PASSWORD}
+      - POSTGRES_INITDB_ARGS=--data-checksums
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - airtrail-backend
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+    pids_limit: 100
+    shm_size: 128mb
+    security_opt:
+      - no-new-privileges=true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    volumes:
+      - ./data/db:/var/lib/postgresql
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # One-shot encrypted PostgreSQL backup (nfrastack v4 compatibility release,
+  # as for Dawarich). s6-overlay must start as root, so read_only and
+  # cap_drop: ALL are not set. MODE=MANUAL + MANUAL_RUN_FOREVER=FALSE runs one
+  # backup and exits; dccd.sh -B starts it on each deploy and checks it.
+  airtrail-db-backup:
+    image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+    container_name: airtrail-db-backup
+    depends_on:
+      airtrail:
+        condition: service_healthy
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    command:
+      - "backup-now"
+    environment:
+      # svc-app-airtrail (3140). This compatibility image ignores the legacy
+      # USER_DBBACKUP/GROUP_DBBACKUP variables, so a named image-local
+      # identity is created and asserted before the supervisor starts.
+      DBBACKUP_USER: airtrailbackup
+      DBBACKUP_GROUP: airtrailbackup
+      CONTAINER_INIT_PRE_COMMAND: >-
+        if ! grep -q '^airtrailbackup:' /etc/group; then
+          addgroup -g 3140 airtrailbackup || exit 1;
+        fi;
+        if ! id airtrailbackup >/dev/null 2>&1; then
+          adduser -D -H -u 3140 -G airtrailbackup airtrailbackup || exit 1;
+        fi;
+        if [ "$(id -u airtrailbackup)" != 3140 ] || [ "$(id -g airtrailbackup)" != 3140 ]; then
+          echo "ERROR: Invalid AirTrail backup identity" >&2; exit 1;
+        fi
+      CONTAINER_NAME: airtrail-db-backup
+      CONTAINER_ENABLE_MONITORING: "FALSE"
+      CONTAINER_ENABLE_SCHEDULING: "FALSE"
+      CHECK_NEW_VERSION: "FALSE"
+      STATS_ENABLED: "FALSE"
+      MODE: MANUAL
+      MANUAL_RUN_FOREVER: "FALSE"
+      ENABLE_NOTIFICATIONS: "FALSE"
+      DEFAULT_CHECKSUM: SHA1
+      DEFAULT_COMPRESSION: ZSTD
+      DEFAULT_CLEANUP_TIME: "2880"
+      DEFAULT_ENCRYPT: "TRUE"
+      DEFAULT_ENCRYPT_PASSPHRASE: ${DB_ENC_PASSPHRASE}
+      DB01_TYPE: pgsql
+      DB01_HOST: airtrail-db
+      DB01_NAME: airtrail
+      DB01_USER: airtrail
+      DB01_PORT: "5432"
+      DB01_PASS: ${AIRTRAIL_DB_PASSWORD}
+    restart: "no"
+    networks:
+      - airtrail-backend
+    mem_limit: ${BACKUP_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    volumes:
+      - ./backups/db-backup:/backup
+
+  # Exposes PostgreSQL metrics only on the isolated backend network for Alloy.
+  airtrail-db-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
+    container_name: airtrail-db-exporter
+    depends_on:
+      airtrail-db:
+        condition: service_healthy
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - DATA_SOURCE_NAME=postgresql://airtrail:${AIRTRAIL_DB_PASSWORD}@airtrail-db:5432/airtrail?sslmode=disable
+    # Drop the exporter's own Go and process series; pg_* metrics remain.
+    command:
+      - --config.file=/dev/null
+      - --web.disable-exporter-metrics
+    user: "65534:65534" # nobody:nogroup
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - airtrail-backend
+    mem_limit: ${DB_EXPORTER_MEM_LIMIT:-128m}
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    healthcheck:
+      # The scratch image has no shell or probe binary. Alloy detects exporter
+      # failure through the PostgreSQL scrape target's `up` metric.
+      disable: true
+
+networks:
+  # Internal: AirTrail has no direct internet route. Traefik joins it for the
+  # browser, monitor and gateway routers, and carries the id.${DOMAINNAME}
+  # alias so the app reaches the Pocket ID issuer through Traefik.
+  airtrail-frontend:
+    name: airtrail-frontend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  airtrail-backend:
+    name: airtrail-backend
+    enable_ipv6: false
+    internal: true
+  # AirTrail to its egress proxy only.
+  airtrail-egress:
+    name: airtrail-egress
+    enable_ipv6: false
+    internal: true
+  # The proxy's route out; no other container joins it.
+  airtrail-proxy-out:
+    name: airtrail-proxy-out
+    enable_ipv6: false
+    driver: bridge

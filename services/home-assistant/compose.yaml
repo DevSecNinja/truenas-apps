@@ -193,6 +193,7 @@ services:
 networks:
   home-assistant-frontend:
     name: home-assistant-frontend
+    enable_ipv6: false
     driver: bridge
   iot-backend:
     name: iot-backend

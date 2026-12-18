@@ -29,7 +29,7 @@ services:
       - ./data/data:/data
 
   outline:
-    image: docker.io/outlinewiki/outline:1.11.0@sha256:08ee9ffdb847e1bd35ded30ee832090dd06a7f93f67422687db59e70bc7f5393
+    image: docker.io/outlinewiki/outline:1.13.0@sha256:4583bb244dbb4464d8a632c75044d3b2f9fe44382b6a4b84d97995f473b823e4
     container_name: outline
     depends_on:
       outline-init:
@@ -138,7 +138,7 @@ services:
   # pgautoupgrade starts as root to perform data-directory upgrade operations
   # before handing off to Postgres. cap_drop: ALL would break that process.
   outline-db-upgrade:
-    image: docker.io/pgautoupgrade/pgautoupgrade:18.4-alpine@sha256:9fdd8f8da95a5c4ca041290bfe966cd22ccd66f9f3bece17a0d37bd3b7e0a260
+    image: docker.io/pgautoupgrade/pgautoupgrade:18.6-alpine@sha256:722599f0fe6483f2a97e765066e23122a780b4ea221287edfaaf67268af6757a
     container_name: outline-db-upgrade
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -275,7 +275,7 @@ services:
     # Same Redis version (8.6.2) as the previous alpine variant; runs as nonroot (UID 65532).
     # Digest intentionally omitted: DHI pruned the previously pinned tag, so Renovate
     # dropped this dep entirely. Renovate re-pins the digest via pinDigests. See #634.
-    image: dhi.io/redis:8.10.0-debian13@sha256:9afde7fc6bcf371d7c9ed7a7f07bc50c07d4e74c678b1b408ee6634886cc4ba7
+    image: dhi.io/redis:8.12.2-debian13@sha256:724ac4594cec40da9c9a070bdb1b8aa2b8c47aee8cc79f31ca83e1c22096ed98
     container_name: outline-redis
     # --save "" disables RDB snapshots — Redis is a session/cache store here,
     # not a data source. All persistent state lives in Postgres.
@@ -355,8 +355,11 @@ services:
     # parses as empty YAML) so the exporter does not log a startup warning
     # about the missing optional auth_modules config. This deployment uses a
     # single DATA_SOURCE_NAME, so no auth_modules config is needed.
+    # --web.disable-exporter-metrics drops the exporter's own Go and process
+    # series; pg_* and the scrape-status metrics are still exported.
     command:
       - --config.file=/dev/null
+      - --web.disable-exporter-metrics
     user: "65534:65534" # nobody:nogroup
     deploy:
       restart_policy:
@@ -381,6 +384,8 @@ services:
 networks:
   outline-frontend:
     name: outline-frontend
+    enable_ipv6: false
   outline-backend:
     name: outline-backend
+    enable_ipv6: false
     internal: true
