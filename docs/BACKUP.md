@@ -1305,6 +1305,15 @@ checks alone proves that an artifact decrypts or restores successfully.
     `DB_BACKUP_AGE_RECIPIENT*` in `services/shared/env/db-backup.env`. These
     checks can't prove a backup restores; see the restore drill.
 
+<!-- dprint-ignore -->
+!!! warning "Keep v5 AGE recipients on classic X25519 keys"
+    nfrastack/db-backup 5.1.0 only accepts classic X25519 recipients (`age1...`).
+    A post-quantum recipient (`age1pq1...`) in `DB_BACKUP_AGE_RECIPIENT*` makes
+    every backup fail at the encrypt stage with
+    `age: parse recipient ...: invalid type "age1pq"`. age-keygen 1.4.0 creates
+    post-quantum keys by default, so generate new keys with `age-keygen -pq=false`.
+    The age 1.4.0 stderr warning when decrypting X25519 files is informational.
+
 If any check fails, `dccd.sh` fails. Disable the check for one invocation with:
 
 ```sh
