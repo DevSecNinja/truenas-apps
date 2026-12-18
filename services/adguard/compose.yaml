@@ -63,6 +63,14 @@ services:
       - ""
       - "--tcp-keepalive"
       - "60"
+      # Cap the cache below the 128 MiB container limit. With serve-expired,
+      # Unbound keeps Redis keys up to a day past their TTL, so without a cap
+      # Redis grows until the container is OOM-killed. allkeys-lru evicts the
+      # least recently used records; losing one only costs a fresh lookup.
+      - "--maxmemory"
+      - "96mb"
+      - "--maxmemory-policy"
+      - "allkeys-lru"
       # Password protection — the same value must appear in cachedb.conf via
       # adguard-unbound-init substitution. Argv form avoids shell parsing of
       # special characters in the password.
