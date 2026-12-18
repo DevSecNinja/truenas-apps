@@ -43,7 +43,7 @@ If lefthook is not installed in git hooks, run `mise exec -- lefthook install` f
 
 To auto-fix formatting, replace `--diff` / `check` / `-lint` with the write variant:
 
-- `mise exec -- dprint fmt FILE` (Markdown)
+- `mise exec -- dprint fmt FILE` (Markdown — also auto-stages)
 - `mise exec -- yamlfmt FILE` (YAML — also auto-stages)
 - `mise exec -- shfmt --write FILE` (shell)
 

@@ -47,8 +47,11 @@ run = "for f in {staged_files}; do mise exec -- docker-cli-plugin-docker-compose
 glob = ["services/**/compose.yaml", "services/**/compose.yml", "services/**/docker-compose.yaml", "services/**/docker-compose.yml"]
 
 [pre-commit.commands.dprint]
-run = "mise exec -- dprint fmt {staged_files}"
-glob = ["**/*.md"]
+# --allow-no-files: dprint.json excludes some Markdown (e.g. CHANGELOG.md, .github/skills/**); without it a commit staging only those exits 14.
+# "*.md" is listed separately because lefthook's default glob matcher needs a directory for "**/".
+run = "mise exec -- dprint fmt --allow-no-files {staged_files}"
+glob = ["*.md", "**/*.md"]
+stage_fixed = true
 
 [pre-commit.commands.mkdocs-build]
 run = "mise exec -- mkdocs build --strict"
