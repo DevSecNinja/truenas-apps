@@ -251,19 +251,24 @@ _run_standard_cli() {
     chmod +x "${MOCK_BIN}/sudo" "${MOCK_BIN}/docker" "${MOCK_BIN}/curl" "${MOCK_BIN}/logger"
     # Record-then-exec wrappers around real utilities dccd runs, including the
     # ones used before main (script-dir lookup, library sourcing). grep is left
-    # out because the assertions below use it.
+    # out because the assertions below use it, and rm because teardown needs
+    # it; all wrappers are removed again right after the run.
     local cmd real
+    local -a wrapped=()
     for cmd in dirname basename readlink realpath find sed awk cut tr head tail sort uniq \
-        xargs mktemp rm mkdir chmod cat stat whoami hostname sha256sum flock timeout touch; do
+        xargs mktemp mkdir chmod cat stat whoami hostname sha256sum flock timeout touch; do
         [[ -e "${MOCK_BIN}/${cmd}" ]] && continue
         real="$(command -v "${cmd}")" || continue
         printf '%s\n' '#!/bin/bash' "${record}" "exec ${real@Q} \"\$@\"" >"${MOCK_BIN}/${cmd}"
         chmod +x "${MOCK_BIN}/${cmd}"
+        wrapped+=("${MOCK_BIN}/${cmd}")
     done
 
     run env -u DCCD_TESTING -u BASH_ENV -u ENV -u COMPOSE_PROFILES -u GATUS_CD_TOKEN \
         HOME="${BASE_DIR}" TMPDIR="${BASE_DIR}" SYNTH_CALLER_TOKEN=synthleak-caller \
         bash "${REPO_ROOT}/scripts/dccd.sh" -d "${BASE_DIR}" -n -f
+    rm -f "${wrapped[@]}"
+    hash -r
     assert_output --partial "All 1 app(s) deployed successfully"
     assert_output --partial "reported to Gatus"
     run grep -F "status.example.invalid" "${MOCK_LOG}/children.argv"
