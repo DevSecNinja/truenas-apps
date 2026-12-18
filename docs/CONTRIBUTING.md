@@ -226,9 +226,9 @@ Two consequences worth knowing:
 
 Background: ADR 0005 in `DevSecNinja/.github` (`docs/design-decisions/0005-pr-age-cooldown-for-untrusted-timestamps.md`), which classifies `pr-cooldown` as a load-bearing control. For why `docker.io` is preferred when the same image is available on several registries, see [Architecture § Image Selection: Registry Preference](ARCHITECTURE.md#image-selection-registry-preference).
 
-#### Homepage frozen-candidate pilot
+#### Frozen-candidate cohort
 
-The pilot started with Homepage and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
+This rule started as a Homepage pilot and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
 
 - **Traefik:** `dhi.io/traefik` — single-image update coverage for important infrastructure.
 

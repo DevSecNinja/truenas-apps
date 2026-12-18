@@ -397,8 +397,7 @@ private data permissions or grant shared media/document group access.
 Registry key `trek` declares the account below (`account_id: 3134`,
 `admin_group_member: false`), separate from Pocket ID's identity.
 `truenas-prep-app.sh trek` provisions it during the
-[post-merge deployment](services/trek.md#post-merge-deployment); host
-provisioning was pending as of 2026-12-12.
+[post-merge deployment](services/trek.md#post-merge-deployment).
 
 | App  | Username       | UID  | Primary group  | Primary GID | Shared memberships | Services using the identity                                           |
 | ---- | -------------- | ---- | -------------- | ----------- | ------------------ | --------------------------------------------------------------------- |
@@ -410,11 +409,11 @@ the same identity, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
 Keep administrative recovery elevated, not enabled by broader group
 access.
 
-#### Pocket ID Candidate Identity Reservation
+#### Pocket ID Identity
 
-**Declared, not provisioned as of 2026-11-22.** This heading retains the old
-reservation anchor; `truenas-apps.json` allocates the identity for the
-[controlled post-merge pilot](services/pocket-id.md).
+Registry key `pocket-id` in `truenas-apps.json` declares the account below for
+[Pocket ID](services/pocket-id.md); `truenas-prep-app.sh pocket-id` provisions
+it during the [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook).
 
 | Username            | UID  | Primary group       | Primary GID | Shared memberships | Services using the identity                         |
 | ------------------- | ---- | ------------------- | ----------- | ------------------ | --------------------------------------------------- |
@@ -428,7 +427,7 @@ creates image-local `pocketbackup` with the same UID/primary GID.
 The allocation is unavailable for reuse; verify host allocations before
 preparation. [Synthetic ownership evidence](services/pocket-id.md#current-adoption-review-2026-11-22)
 does not prove TrueNAS provisioning or ACL behavior. Follow the
-[post-merge handoff](services/pocket-id.md#controlled-post-merge-operator-handoff)
+[fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook)
 and [private dataset requirements](#pocket-id-dataset).
 
 ### Retained Arr Account Reservations
@@ -568,8 +567,8 @@ account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
-Pocket ID is helper-supported for its controlled post-merge pilot; use its
-[ordered handoff](services/pocket-id.md#controlled-post-merge-operator-handoff)
+For a Pocket ID rebuild, use its
+[fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook)
 to sync/decrypt before preparation and create the app network before deploying Traefik.
 
 Each uses the exact `svc-app-<key>` account/group name and a matching UID and
@@ -1436,7 +1435,7 @@ replication and off-site Task A; see the exporter's
 Registry key `pocket-id` declares `vm-pool/apps/services/pocket-id`.
 The preparation helper preserves the checkout while provisioning the dedicated
 account/group and dataset during the
-[ordered post-merge handoff](services/pocket-id.md#controlled-post-merge-operator-handoff).
+[fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook).
 No shared-purpose group or SMB access is needed.
 
 | Path                  | Classification and protection                                                                                                                                             |
@@ -1446,11 +1445,10 @@ No shared-purpose group or SMB access is needed.
 | `./data`              | Irreplaceable SQLite identity state, database-backed uploads and encrypted signing/session keys; init changes only this root to the declared app identity and mode `0700` |
 
 Routine init does not repair descendants. Follow the
-[bounded restore procedure](BACKUP.md#pocket-id-blocked-candidate-coverage-and-future-restore)
+[bounded restore procedure](BACKUP.md#pocket-id-coverage-and-restore)
 with the original `ENCRYPTION_KEY` and independent `DB_ENC_PASSPHRASE` recovery.
 Verify child snapshots, replication, off-site inclusion and recovery before
-claiming storage-layer coverage; neither provisioning nor production recovery
-is established as of 2026-11-22.
+claiming storage-layer coverage; a production restore has not been exercised.
 
 ## Media Access
 

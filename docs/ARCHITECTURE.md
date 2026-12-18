@@ -210,7 +210,7 @@ This is a **Renovate limitation keyed on the registry hostname, not an omission 
 
 For updates subject to the 14-day policy, the soak is enforced either way: images from other registries fall back to the required `pr-cooldown` status check described in [Contributing § Enforcing the soak without a trusted timestamp](CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp). Docker Hub mutable/rolling digest exceptions can flow sooner, as described in [Contributing § Update timing policy](CONTRIBUTING.md#update-timing-policy). The argument for `docker.io` is therefore narrower than "gate versus no gate":
 
-- The native soak measures the **actual publish time**. `pr-cooldown` measures age from the **PR branch HEAD committer date**, which is a proxy and restarts when a new head commit is written, including a rebase that preserves the image target. The [frozen-candidate cohort](CONTRIBUTING.md#homepage-frozen-candidate-pilot), now only Traefik (the other images moved to the first-seen release ledger), stops ordinary automatic Renovate rewrites to existing candidate branches. Its local rule leaves the 14-day gate and accrued HEAD age unchanged; manual rejection or refresh remains available for known-bad candidates or needed security fixes.
+- The native soak measures the **actual publish time**. `pr-cooldown` measures age from the **PR branch HEAD committer date**, which is a proxy and restarts when a new head commit is written, including a rebase that preserves the image target. The [frozen-candidate cohort](CONTRIBUTING.md#frozen-candidate-cohort), now only Traefik (the other images moved to the first-seen release ledger), stops ordinary automatic Renovate rewrites to existing candidate branches. Its local rule leaves the 14-day gate and accrued HEAD age unchanged; manual rejection or refresh remains available for known-bad candidates or needed security fixes.
 - The fallback has more moving parts — a scheduled workflow, a required status check, and a branch-ruleset entry. ADR 0005 in `DevSecNinja/.github` calls `pr-cooldown` a load-bearing control.
 
 **Tradeoff.** Docker Hub applies pull rate limits to anonymous and free-tier accounts; `ghcr.io` and `lscr.io` do not. `scripts/dccd.sh` re-pulls images on every deploy, so this is a real operational cost on a self-hosted box. Digest pinning keeps pulls cache-friendly, which is what makes the tradeoff acceptable — but it is a genuine tradeoff, and a service that is redeployed very frequently is a fair reason to stay on `ghcr.io`.
@@ -315,7 +315,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | _bootstrap           | `content-init`              | `/mnt/archive-pool/content` (full tree: mkdir + chown `:3200` + setgid `2775`)                                                                                                                                                                                                     |
 | adguard              | `adguard-init`              | `./data/work`, `./data/conf`                                                                                                                                                                                                                                                       |
 | adguard              | `adguard-unbound-init`      | `./data/unbound` (generated template output)                                                                                                                                                                                                                                       |
-| airtrail             | `airtrail-init`             | `docker.io/library/busybox:1.38.0`; not deployed yet (pending PR #1397). Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config`                     |
+| airtrail             | `airtrail-init`             | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config`                                                          |
 | alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                             |
 | changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                    |
 | dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                  |
@@ -334,7 +334,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install`                                                                                          |
 | outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
 | plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                    |
-| pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`; controlled post-merge pilot                                    |
+| pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`                                                                 |
 | traefik              | `traefik-init`              | `./data/acme`                                                                                                                                                                                                                                                                      |
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
@@ -985,14 +985,14 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer      | Provider | Router                  | Allowed                                                                                                                                              | Consumer URL                        | Purpose                                                                           |
-| ------------- | -------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------- |
-| Dawarich      | TREK     | `trek-api-dawarich`     | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`     | Read-only trip import                                                             |
-| OpenClaw      | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only))                         | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw)                      |
-| TREK          | AirTrail | `airtrail-api-trek`     | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration))                                                           | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key); not deployed yet (pending PR #1397) |
-| TREK          | Dawarich | `dawarich-api-trek`     | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446` | Read-only location history                                                        |
-| TREK          | Immich   | `immich-api-trek`       | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration))                                 | `http://immich.internal-api:8446`   | Read-only photo library                                                           |
-| TREK exporter | TREK     | `trek-api-trek-export`  | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`     | Read-only trip export                                                             |
+| Consumer      | Provider | Router                  | Allowed                                                                                                                                              | Consumer URL                        | Purpose                                                      |
+| ------------- | -------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
+| Dawarich      | TREK     | `trek-api-dawarich`     | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`     | Read-only trip import                                        |
+| OpenClaw      | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only))                         | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
+| TREK          | AirTrail | `airtrail-api-trek`     | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration))                                                           | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key)                 |
+| TREK          | Dawarich | `dawarich-api-trek`     | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446` | Read-only location history                                   |
+| TREK          | Immich   | `immich-api-trek`       | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration))                                 | `http://immich.internal-api:8446`   | Read-only photo library                                      |
+| TREK exporter | TREK     | `trek-api-trek-export`  | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`     | Read-only trip export                                        |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -1180,12 +1180,9 @@ native-code compromise containment. See the
 
 ### AirTrail Network and Access Model
 
-**Not deployed yet (2026-12-16).** The image gate for
-[AirTrail](services/airtrail.md) `v3.15.1` is cleared by an owner-accepted
-exception; see its
+[AirTrail](services/airtrail.md) runs on svlnas. Its image gate is cleared
+by an owner-accepted exception; see its
 [adoption status](services/airtrail.md#adoption-status-2026-12-16).
-The wiring below is in the repository but nothing runs until the pull request
-merges and the [owner rollout](services/airtrail.md#rollout-owner-steps) is done.
 Unbound resolves `airtrail.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik
 joins the external `airtrail-frontend` network, and registry key `airtrail`
 declares the account and dataset. No service has a Compose profile.
@@ -1626,8 +1623,7 @@ alone are not a coordinated archive backup.
 
 ### TREK Network and Access Model
 
-[TREK](services/trek.md) `5.3.0` is active as of **2026-12-12** and pending
-its first deployment through the
+[TREK](services/trek.md) `5.3.0` runs on svlnas, deployed through the
 [post-merge steps](services/trek.md#post-merge-deployment). The owner created
 the dedicated confidential Pocket ID client on 2026-12-12. Live sign-in checks
 are optional post-deploy checks (user decision 2026-12-12). Pocket's backup
@@ -1726,11 +1722,10 @@ can read persisted key files, plaintext scratch and passphrase material, and mod
 Network isolation and the short lifecycle reduce exposure; GPG/SHA1 does not protect against
 a compromised backup container or establish output authenticity.
 
-### Pocket ID Candidate Isolation
+### Pocket ID Isolation
 
-**Current model: controlled post-merge pilot, not deployed as of 2026-11-22.**
-The heading retains the historical link anchor. All three Pocket ID services
-are profile-free. DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}`; active
+Pocket ID runs on svlnas as the production passkey identity provider. All
+three Pocket ID services are profile-free. DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}`; active
 `services/traefik/compose.yaml` attaches to the stack-owned external
 `pocket-id-frontend` bridge.
 
@@ -1741,8 +1736,8 @@ flowchart LR
 ```
 
 - **Startup:** init completion → healthy app → one-shot backup. Create the
-    frontend network before deploying Traefik; coordinate cron and use the
-    [ordered handoff](services/pocket-id.md#controlled-post-merge-operator-handoff).
+    frontend network before deploying Traefik; for a rebuild, coordinate cron
+    and use the [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook).
 - **Access:** no host ports or shared backend. The bridge does not restrict
     outbound egress. Native authentication/recovery must not depend on Entra/TFA
     or a Pocket ID-backed Forward Auth chain.
@@ -1750,9 +1745,9 @@ flowchart LR
     rate limit. The cold login load preloads 62 JavaScript chunks, and the
     default limit's `429` responses caused "A critical error occurred"; see
     [Traefik rate limit](services/pocket-id.md#traefik-rate-limit).
-- **Bootstrap:** the [operator's local-pilot choice](services/pocket-id.md#local-pilot-bootstrap-decision-2026-11-22)
-    accepts first-admin claim risk without a technical restriction. Immediately
-    claim and verify the intended admin; an unexpected claim requires isolation
+- **Bootstrap:** the [operator's bootstrap decision](services/pocket-id.md#bootstrap-decision-2026-11-22)
+    accepts first-admin claim risk on a fresh instance without a technical
+    restriction. Immediately claim and verify the intended admin; an unexpected claim requires isolation
     and security-reviewed recovery, not just an account reset.
 - **Privacy:** app Docker log retention, OTEL logs/traces and Pocket ID router
     access logs are disabled. Health/state and backup receipts remain available;
@@ -1760,21 +1755,21 @@ flowchart LR
 - **Isolation:** init uses the pinned BusyBox image above, read-only root,
     no network and only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. It validates inputs
     before changing only `./data` root to the
-    [declared identity](INFRASTRUCTURE.md#pocket-id-candidate-identity-reservation).
+    [declared identity](INFRASTRUCTURE.md#pocket-id-identity).
     Backup also has no network and reads the SQLite source read-only.
 - **Environment:** all three load `tz.env`; only app/init load per-app `.env`.
     Backup receives explicit `DEFAULT_ENCRYPT_PASSPHRASE` without inheriting
     `ENCRYPTION_KEY`, `DOMAINNAME` or raw `DB_ENC_PASSPHRASE`. Restore still
     requires the original app key independently.
 
-The [current adoption review](services/pocket-id.md#current-adoption-review-2026-11-22)
+The [adoption review](services/pocket-id.md#current-adoption-review-2026-11-22)
 owns exact artifact identities, scoped app/init clearance, the backup-only
-exception and dated evidence limits. First-run routing/passkey/client acceptance
-and a verified post-enrollment recovery point are not yet established.
-Entra and existing integrations remain unchanged, except that
+exception and dated evidence limits.
 [Traefik Forward Auth](services/traefik-forward-auth.md#identity-providers)
-now offers Pocket ID as a second login provider on svlnas (see
-[Forward Auth login flow](#forward-auth-login-providers)).
+offers Pocket ID as a second login provider on svlnas (see
+[Forward Auth login flow](#forward-auth-login-providers)), and Dozzle,
+AirTrail, Dawarich and TREK sign in with it natively. Entra ID remains a
+provider.
 
 ### Forward Auth Login Providers
 
@@ -1794,9 +1789,9 @@ flowchart LR
 
 - **Pocket ID access:** restricted only in Pocket ID, by limiting the OIDC client
     to one allowed user group. No Forward Auth `?if=` condition is used.
-- **Pilot risk:** Pocket ID is not approved for production reliance. It is a
-    login option for these apps. Its credentials are required to deploy, even for
-    Entra-only users, but Entra sign-in does not need Pocket ID to be reachable.
+- **Dependency:** Pocket ID is a login option for these apps. Its credentials
+    are required to deploy, even for Entra-only users, but Entra sign-in does not
+    need Pocket ID to be reachable.
 - **Secrets:** `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` live in the
     svlnas `secret.sops.env` only. Missing values fail the init container.
 - **Setup:** see the [manual setup steps](services/traefik-forward-auth.md#pocket-id-manual-setup).

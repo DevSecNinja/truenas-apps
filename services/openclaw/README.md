@@ -20,8 +20,7 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 Traefik forward-auth is the access gate on the main hostname. Its provider
 chooser lets you sign in with Entra ID or Pocket ID (see
-[Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md)). Pocket ID is a pilot, so Entra
-ID remains the established option. OpenClaw runs in
+[Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md)). OpenClaw runs in
 [trusted-proxy auth](#trusted-proxy-authentication) mode: it trusts the
 `X-Forwarded-User` header that forward-auth sets (the `email` claim, which is
 the same for both providers) and no longer uses a shared gateway token. The

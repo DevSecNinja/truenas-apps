@@ -1,13 +1,12 @@
 # TREK
 
 [TREK](https://github.com/liketrek/TREK) is a collaborative travel planner.
-**Status, 2026-12-12:** TREK `5.3.0` is ready for merge and deployment
+**Status:** TREK `5.3.0` runs on svlnas
 ([#948](https://github.com/DevSecNinja/truenas-apps/issues/948), PR #954).
-The `trek-candidate` profile is removed from all three services, and registry
-key `trek`, the Unbound record `trek.${DOMAINNAME}`, and the Traefik
-`trek-frontend` attachment are in place. The first deployment and the remaining
-owner and operational checks are [post-merge steps](#post-merge-deployment),
-not merge blockers.
+No service has a Compose profile, and registry key `trek`, the Unbound record
+`trek.${DOMAINNAME}`, and the Traefik `trek-frontend` attachment are in place.
+The remaining owner and operational checks are listed under
+[post-merge deployment](#post-merge-deployment).
 
 ## Status History
 
@@ -17,6 +16,7 @@ not merge blockers.
 | 2026-12-05 | The operator reported Pocket ID live alongside Entra through traefik-forward-auth. The user decided to keep `5.1.4` in this PR and upgrade later; superseded on 2026-12-12.                                                                                          |
 | 2026-12-12 | @DevSecNinja: "Image is cleared." (image gate, recorded before the version change). The owner created the dedicated TREK Pocket ID client and stored its credentials through SOPS (`d929d554`).                                                                      |
 | 2026-12-12 | The user chose `5.3.0` over `5.2.2` after a scan ([adopted release](#adopted-release-530-2026-12-12)), asked to activate TREK in this PR and make it mergeable, and stated "No need to test sign in." Live sign-in checks are optional post-deploy checks.           |
+| 2026-12-18 | The Docker host showed `trek`, `airtrail` and `pocket-id` running and healthy on svlnas.                                                                                                                                                                             |
 
 ## Why
 
@@ -32,7 +32,7 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 - `services/_bootstrap/compose.yaml`: owns the internal `api-trek` network ([Dawarich integration](#dawarich-integration)).
 - `services/trek-export/compose.yaml`: TREK exporter, consumer of router `trek-api-trek-export` ([TREK exporter](#trek-exporter-internal-api-provider)).
 - `services/dawarich/compose.yaml`: `dawarich-api-trek` router labels for the TREK integration.
-- `services/airtrail/compose.yaml`: `airtrail-api-trek` router labels for the TREK integration (not deployed yet; [AirTrail integration](#airtrail-integration)).
+- `services/airtrail/compose.yaml`: `airtrail-api-trek` router labels for the TREK integration ([AirTrail integration](#airtrail-integration)).
 - `services/dawarich/compose.yaml`: Dawarich (`dawarich` and `dawarich-sidekiq`), consumer of router `trek-api-dawarich` ([Dawarich trip import](#dawarich-trip-import-internal-api-provider)).
 
 ## Access
@@ -234,13 +234,6 @@ TREK UI session. Setup is in
 [Dawarich integration setup](#dawarich-integration-setup).
 
 ### AirTrail Integration
-
-<!-- dprint-ignore -->
-!!! warning "AirTrail is not deployed yet"
-    The image gate for [AirTrail](airtrail.md) is cleared by an owner-accepted
-    exception, but AirTrail is not deployed. Connect this integration only
-    after its pull request merges and the AirTrail rollout is done. See its
-    [adoption status](airtrail.md#adoption-status-2026-12-16).
 
 TREK `5.3.0`'s AirTrail add-on uses the same gateway and the same `api-trek`
 network as Dawarich; no new subnet is needed. Users point it at
