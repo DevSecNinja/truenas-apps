@@ -249,6 +249,17 @@ _run_standard_cli() {
     # shellcheck disable=SC2016
     printf '%s\n' '#!/bin/bash' "${record}" >"${MOCK_BIN}/logger"
     chmod +x "${MOCK_BIN}/sudo" "${MOCK_BIN}/docker" "${MOCK_BIN}/curl" "${MOCK_BIN}/logger"
+    # Record-then-exec wrappers around real utilities dccd runs, including the
+    # ones used before main (script-dir lookup, library sourcing). grep is left
+    # out because the assertions below use it.
+    local cmd real
+    for cmd in dirname basename readlink realpath find sed awk cut tr head tail sort uniq \
+        xargs mktemp rm mkdir chmod cat stat whoami hostname sha256sum flock timeout touch; do
+        [[ -e "${MOCK_BIN}/${cmd}" ]] && continue
+        real="$(command -v "${cmd}")" || continue
+        printf '%s\n' '#!/bin/bash' "${record}" "exec ${real@Q} \"\$@\"" >"${MOCK_BIN}/${cmd}"
+        chmod +x "${MOCK_BIN}/${cmd}"
+    done
 
     run env -u DCCD_TESTING -u BASH_ENV -u ENV -u COMPOSE_PROFILES -u GATUS_CD_TOKEN \
         HOME="${BASE_DIR}" TMPDIR="${BASE_DIR}" SYNTH_CALLER_TOKEN=synthleak-caller \
@@ -261,6 +272,9 @@ _run_standard_cli() {
     assert_success
     run grep -rlF --exclude=curl.stdin "synthleak" "${MOCK_LOG}"
     assert_failure
+    # The env scrub must not weaken the check: recorded environments exist.
+    run grep -c "^PATH=" "${MOCK_LOG}/children.env"
+    assert_success
 }
 
 @test "dccd_main: exact traefik selection excludes failing traefik-forward-auth" {

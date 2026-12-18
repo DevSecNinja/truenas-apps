@@ -66,10 +66,36 @@ SOPS_BIN=""            # Path to SOPS binary (set by ensure_sops)
 # Functions
 ########################################
 
+# Remove the export attribute from secret-looking variables (values stay usable
+# in this shell) so no child process inherits them. SOPS_* is left alone because
+# sops itself reads SOPS_AGE_KEY* from its environment.
+unexport_secret_vars() {
+    local name
+    while IFS= read -r name; do
+        # shellcheck disable=SC2163 # Un-exports the variable named by $name.
+        case "${name}" in
+        SOPS_*) ;;
+        *TOKEN* | *PASSWORD* | *PASSPHRASE* | *SECRET*) export -n "${name}" ;;
+        *) ;;
+        esac
+    done < <(compgen -e)
+}
+
+# Before any external command runs: TrueNAS cron runs this script inside a
+# root-submitted sudo session, and sudo's log_subcmds audit logs every child's
+# argv and environment. Everything up to here and the script-dir lookup below
+# use bash builtins only.
+if [[ "${DCCD_TESTING:-}" != "1" ]]; then
+    unexport_secret_vars
+fi
+
 # Source the vendored log.sh library for severity/kind helpers, journald
 # integration, ANSI/newline injection protection, and TTY-aware colours.
 # See docs/logging.md in DevSecNinja/dotfiles for the full API.
-_DCCD_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_dccd_source="${BASH_SOURCE[0]}"
+[[ "${_dccd_source}" == */* ]] || _dccd_source="./${_dccd_source}"
+_dccd_source_dir="${_dccd_source%/*}"
+_DCCD_SCRIPT_DIR="$(cd "${_dccd_source_dir:-/}" && pwd)"
 # shellcheck source=lib/log.sh disable=SC1091
 . "${_DCCD_SCRIPT_DIR}/lib/log.sh"
 # shellcheck source=lib/deployment-lock.sh disable=SC1091
@@ -2041,21 +2067,6 @@ read_dotenv_value() {
     printf -v "${var}" '%s' "${value}"
 }
 
-# Remove the export attribute from secret-looking variables (values stay usable
-# in this shell) so no child process inherits them. SOPS_* is left alone because
-# sops itself reads SOPS_AGE_KEY* from its environment.
-unexport_secret_vars() {
-    local name
-    while IFS= read -r name; do
-        # shellcheck disable=SC2163 # Un-exports the variable named by $name.
-        case "${name}" in
-        SOPS_*) ;;
-        *TOKEN* | *PASSWORD* | *PASSPHRASE* | *SECRET*) export -n "${name}" ;;
-        *) ;;
-        esac
-    done < <(compgen -e)
-}
-
 # Simple URL encoding for query string values (handles spaces and common special chars)
 url_encode_simple() {
     printf '%s' "$1" | sed 's/ /%20/g; s/&/%26/g; s/=/%3D/g; s/#/%23/g; s|/|%2F|g'
@@ -2178,11 +2189,6 @@ if [[ "${DCCD_TESTING:-}" == "1" ]]; then
     # shellcheck disable=SC2317  # invoked indirectly when sourced with DCCD_TESTING=1
     return 0 2>/dev/null || true
 fi
-
-# Before any child process starts: TrueNAS cron runs this script inside a
-# root-submitted sudo session, and sudo's log_subcmds audit logs every child's
-# environment. Keep secret-looking variables usable here but unexported.
-unexport_secret_vars
 
 ########################################
 # Guard: refuse to run as root to prevent git/file ownership issues

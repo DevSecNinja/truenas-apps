@@ -61,18 +61,24 @@ LINES
     refute_output --partial "leakvalue"
     refute_output --partial "bracket"
     refute_output --partial "DROPPED"
-    assert_line --index 0 'sudo[1]: @cee:{"sudo":{"accept":{"submituser":"root","command":"/bin/find","runargv":["/bin/find","x"],"runenv":["<redacted>"],"submitenv":["<redacted>"],"runcwd":"/mnt"}}}'
-    assert_line --index 1 --partial '"runenv": ["<redacted>"] ,"runuid":950'
+    assert_line --index 0 'sudo[1]: @cee:{"sudo":{"accept":{"submituser":"root","command":"/bin/find","runargv":["/bin/find","x"],"runenv":"<redacted>","submitenv":"<redacted>","runcwd":"/mnt"}}}'
+    assert_line --index 1 --partial '"runenv": "<redacted>" ,"runuid":950'
 }
 
 @test "journal pipeline drops a sudo record whose env array cannot be redacted" {
     run _pipeline <<'LINES'
 @cee:{"sudo":{"accept":{"command":"/bin/find","runenv":["SYNTH_F=leakvalue4","SYNTH_G=trunc
+@cee:{"sudo":{"accept":{"command":"/bin/find","runenv":["X=1"],"submitenv":["<SYNTH_TOKEN=leakvalue5
+@cee:{"sudo":{"accept":{"command":"/bin/find","runenv":["<redacted>","SYNTH_H=leakvalue6
+@cee:{"sudo":{"accept":{"command":"/bin/true","runenv":[1,"SYNTH_I=leakvalue7"],"runuid":0}}}
 plain journal line kept
 LINES
     assert_success
     assert_line --index 0 "DROPPED"
-    assert_line --index 1 "plain journal line kept"
+    assert_line --index 1 "DROPPED"
+    assert_line --index 2 "DROPPED"
+    assert_line --index 3 "DROPPED"
+    assert_line --index 4 "plain journal line kept"
 }
 
 @test "sudo env redaction runs before any journal stage that could forward the line" {

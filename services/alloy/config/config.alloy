@@ -615,21 +615,24 @@ loki.process "journal" {
 	// command inside a sudo session (including TrueNAS cron jobs, which run
 	// as `sudo -H -u <user>`) is logged as `@cee:{"sudo":{"accept":{...}}}`
 	// with its full environment in `runenv` (and `submitenv`). The capture
-	// group is each array's contents, which become one "<redacted>" string;
-	// it consumes whole JSON strings, so escaped quotes and `]` inside a value
-	// cannot end the match early. Runs on every journal line, not only
-	// syslog_identifier=sudo, in case the record is relayed under another tag.
+	// group is the whole array, brackets included, which becomes the JSON
+	// string "<redacted>". It consumes whole JSON strings, so escaped quotes
+	// and `]` inside a value cannot end the match early. Runs on every
+	// journal line, not only syslog_identifier=sudo, in case the record is
+	// relayed under another tag.
 	stage.replace {
-		expression = "\"(?:runenv|submitenv)\"\\s*:\\s*\\[((?:\\s*\"(?:[^\"\\\\]|\\\\.)*\"\\s*,?)*)\\s*\\]"
+		expression = "\"(?:runenv|submitenv)\"\\s*:\\s*(\\[(?:\\s*\"(?:[^\"\\\\]|\\\\.)*\"\\s*,?)*\\s*\\])"
 		replace    = "\"<redacted>\""
 	}
 
-	// Fail closed: drop any line that still carries an unredacted env array,
-	// e.g. a record truncated before its closing `]`. No environment entry
-	// can start with `<`, so only the placeholder above passes. Counted in
+	// Fail closed: sudo always emits these fields as arrays, and only a
+	// complete redaction above turns one into a string. Drop any line where
+	// either key is still followed by anything other than a string, e.g. a
+	// record truncated before its closing `]`, whatever the entries look
+	// like. Counted in
 	// loki_process_dropped_lines_total{reason="sudo_env_unredacted"}.
 	stage.drop {
-		expression          = "\"(?:runenv|submitenv)\"\\s*:\\s*\\[\\s*\"[^<]"
+		expression          = "\"(?:runenv|submitenv)\"\\s*:\\s*[^\"\\s]"
 		drop_counter_reason = "sudo_env_unredacted"
 	}
 
