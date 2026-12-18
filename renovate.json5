@@ -288,6 +288,25 @@
       groupName: null,
     },
     {
+      // The resolver every LAN client depends on. Its security fixes must not
+      // wait on an unrelated failure in the weekly batch, which held 16
+      // Unbound CVE fixes for weeks in #985. AdGuard Home and Unbound share a
+      // PR so a DNS rollout is one deploy to verify. The 14-day soak and
+      // automerge are unchanged; majors (such as AdGuard Home v1) keep their
+      // own manually merged PR. adguard-redis (dhi.io) is left out on purpose:
+      // it already has its own docker-gated- PR, and grouping it would remove
+      // its pr-cooldown soak.
+      description: "Update the DNS stack (AdGuard Home and Unbound) in its own PR",
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "docker.io/adguard/adguardhome",
+        "docker.io/madnuttah/unbound",
+      ],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "dns stack",
+      groupSlug: "dns-stack",
+    },
+    {
       // Each new AirTrail digest must re-pass the image gate before merging:
       // the owner-accepted .trivyignore.yaml entries are pinned to the
       // current package versions (services/airtrail/README.md, Adoption Status).
