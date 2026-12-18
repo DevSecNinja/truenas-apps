@@ -244,7 +244,7 @@ services:
   # the annotation directly above `build:`.
   gatus-sidecar:
     # renovate: datasource=git-refs depName=https://github.com/DevSecNinja/gatus-sidecar currentValue=main
-    build: https://github.com/DevSecNinja/gatus-sidecar.git#41e702147ad573b7b05153edbdd91f59b6e1637c
+    build: https://github.com/DevSecNinja/gatus-sidecar.git#725802a2f8deed31d018af5b067e48989f6e6b47
     container_name: gatus-sidecar
     command:
       - --mode=docker
