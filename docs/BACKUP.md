@@ -1050,10 +1050,8 @@ deployment, or storage-layer recovery.
 ### Covered Databases
 
 The table describes configured coverage, not proof of deployment or that the
-latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
-TREK's sidecar is configured for post-merge deployment; its evidence is synthetic,
-and host coverage is not yet verified. AirTrail is not deployed yet (pending
-PR #1397); its sidecar is configured only, with synthetic evidence.
+latest run succeeded. Pocket ID, TREK and AirTrail run on svlnas; their
+documented restore evidence is synthetic, not a production restore.
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
@@ -1071,14 +1069,13 @@ PR #1397); its sidecar is configured only, with synthetic evidence.
 | TREK           | SQLite                                              | `trek-db-backup`           | nfrastack 4.9.2 | GPG        | `services/trek/backups/db-backup/`           |
 | Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
 
-### Pocket ID Blocked-Candidate Coverage and Future Restore
+### Pocket ID Coverage and Restore
 
-**Current coverage: controlled post-merge pilot, not deployed as of 2026-11-22.**
-The heading retains its historical link anchor. The
+Pocket ID runs on svlnas in production. The
 [service adoption record](services/pocket-id.md#current-adoption-review-2026-11-22)
 owns exact artifacts, approval bounds and dated evidence; this section owns
-the restore procedure. No production storage-layer coverage or recovery
-objective is established.
+the restore procedure. Storage-layer coverage must be verified separately, and
+no recovery objective is set.
 
 | Recovery input | Requirement                                                                                                        |
 | -------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -1099,13 +1096,13 @@ The unsupported 4.9.2 tag is conditionally accepted only under the
 [backup-only exception](services/pocket-id.md#temporary-backup-risk-exception-2026-11-21),
 with review before **2026-12-21**, no automatic renewal and no other-stack
 coverage. Synthetic recovery/JWKS/retention proof does not establish real
-passkey/client acceptance. Follow the [ordered handoff](services/pocket-id.md#controlled-post-merge-operator-handoff),
-including a new post-enrollment backup and recovery check before production reliance.
+passkey/client recovery. For a rebuild, follow the
+[fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook),
+including a new post-enrollment backup and recovery check.
 
 <!-- dprint-ignore -->
-!!! warning "Controlled restore procedure — not production-validated"
-    Execute pilot operations only after PR #949 is merged and the operator is ready,
-    with valid backup exception clearance. Establish independent recovery of
+!!! warning "Restore procedure not yet exercised on production data"
+    Run it only with valid backup exception clearance. Establish independent recovery of
     the original app key and backup passphrase before relying on recovery.
     Stop all writers before replacing live state. Successful synthetic restore
     does not establish first-admin, passkey or client acceptance.
@@ -1134,7 +1131,7 @@ including a new post-enrollment backup and recovery check before production reli
     after preserving the rollback set, remove old sidecars from the live
     replacement path while all writers remain stopped. Set data directories
     to `0700`, database files to `0600`, and ownership to the
-    [Pocket ID identity](INFRASTRUCTURE.md#pocket-id-candidate-identity-reservation).
+    [Pocket ID identity](INFRASTRUCTURE.md#pocket-id-identity).
     Verify the app can create new journal/WAL files. Do not recursively chown
     tracked configuration; the database belongs only in ignored runtime data.
 6. Start only the compatible app against the recovered state with the **same
@@ -1615,11 +1612,9 @@ PostgreSQL database.
 
 ## AirTrail Backup and Restore
 
-**Not deployed yet as of 2026-12-16.** The image gate is cleared by an
-owner-accepted exception (see
-[adoption status](services/airtrail.md#adoption-status-2026-12-16)). The
-sidecar is configured, but nothing runs until the pull request merges and the
-[owner rollout](services/airtrail.md#rollout-owner-steps) is done.
+AirTrail runs on svlnas. The image gate is cleared by an owner-accepted
+exception (see
+[adoption status](services/airtrail.md#adoption-status-2026-12-16)).
 
 AirTrail's nfrastack `4.9.2` compatibility sidecar, `airtrail-db-backup`, runs
 `backup-now` with `MODE=MANUAL` and `MANUAL_RUN_FOREVER=FALSE` once per full
@@ -1681,11 +1676,9 @@ Upstream documents its own
 
 ## TREK Coverage and Restore
 
-**Active as of 2026-12-12, pending first deployment.** TREK has no Compose
-profile; registry key `trek` declares its dataset, which
-[post-merge deployment](services/trek.md#post-merge-deployment) provisions.
-Backups are deployment-triggered; production coverage starts with the first
-post-setup backup.
+TREK runs on svlnas. It has no Compose profile; registry key `trek` declares
+its dataset, which the [deployment steps](services/trek.md#post-merge-deployment)
+provision. Backups are deployment-triggered.
 
 The owner created the dedicated TREK Pocket ID client on 2026-12-12; live
 sign-in checks are optional post-deploy checks. Pocket's backup exception
