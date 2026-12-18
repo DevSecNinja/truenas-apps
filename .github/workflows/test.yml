@@ -35,7 +35,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: "2026.11.16"
+          version: "2026.12.2"
 
       - name: Run PowerShell SOPS tests
         run: pwsh -NoProfile -NonInteractive -File tests/sops-secrets/powershell/New-SopsEncryptedEnvFile.Tests.ps1
@@ -47,13 +47,15 @@ jobs:
       contents: read
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.11.16"
+      mise-version: "2026.12.2"
       test-dirs: >-
         tests/dccd/unit tests/dccd/integration tests/sops-secrets/unit tests/sops-secrets/integration
         tests/truenas-prep-app/integration tests/truenas-destroy-app/integration
-        tests/immich tests/pocket-id tests/traefik-forward-auth tests/host
-        tests/trek/integration tests/openclaw
+        tests/immich tests/pocket-id tests/traefik-forward-auth tests/traefik tests/host
+        tests/trek/integration tests/airtrail/integration tests/trek-export tests/openclaw tests/dozzle tests/alloy tests/dawarich
         tests/workflows tests/homepage tests/monitoring
+      # Test files run in parallel; scripts/gha-run-bats.sh falls back to serial without GNU parallel.
+      jobs: "4"
       check-name: "Unit & Integration Tests"
 
   e2e:
@@ -63,6 +65,6 @@ jobs:
       contents: read
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.11.16"
+      mise-version: "2026.12.2"
       test-dirs: "tests/dccd/e2e"
       check-name: "dccd E2E Tests"

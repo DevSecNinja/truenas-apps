@@ -108,6 +108,8 @@ services:
       retries: 3
       start_period: 15s
     labels:
+      # logging.driver none has no log reader; Alloy skips the tail (config.alloy).
+      - alloy.logs=false
       - homepage.group=Infrastructure
       - homepage.name=Pocket ID
       - homepage.icon=sh-pocket-id-light
@@ -120,7 +122,8 @@ services:
       # OIDC and account recovery must not depend on Entra or forward-auth.
       # Local pilot choice: no bootstrap access restriction. Any reachable
       # client can claim the first admin; complete setup immediately (README).
-      - "traefik.http.routers.pocket-id-rtr.middlewares=chain-no-auth@file"
+      # chain-no-auth with the loose rate limit for the cold-load chunk burst.
+      - "traefik.http.routers.pocket-id-rtr.middlewares=chain-no-auth-pocket-id@file"
       - "traefik.http.routers.pocket-id-rtr.service=pocket-id"
       # Rejected recovery-token paths must not enter proxy access logs.
       - "traefik.http.routers.pocket-id-rtr.observability.accesslogs=false"
@@ -209,4 +212,5 @@ services:
 networks:
   pocket-id-frontend:
     name: pocket-id-frontend
+    enable_ipv6: false
     driver: bridge

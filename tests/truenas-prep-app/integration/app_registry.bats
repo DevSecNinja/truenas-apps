@@ -15,10 +15,11 @@ teardown() {
   prep_common_teardown
 }
 
-@test "load_app_config: loads exactly the 20 approved simple-model accounts" {
+@test "load_app_config: loads exactly the 21 approved simple-model accounts" {
   local row app account_id admin_group_member
   local -a cases=(
     "adguard|3101|false"
+    "airtrail|3140|false"
     "alloy|3125|false"
     "bitwarden|3126|false"
     "changedetection|3131|false"
@@ -36,6 +37,7 @@ teardown() {
     "pocket-id|3133|false"
     "traefik|3100|false"
     "trek|3134|false"
+    "trek-export|3137|false"
     "unifi|3108|false"
     "wmbusmeters|3123|false"
   )

@@ -18,14 +18,6 @@ setup() {
 GATUS_MONITOR_BASE="http://172.30.100.6:8444"
 EXACT_RULE_RE='^Host\(`[^`]+`\) && Path\(`/[^`]*`\) && Method\(`(GET|HEAD)`\)$'
 PREFIX_RULE_RE='^Host\(`[^`]+`\) && PathPrefix\(`(/[^`]*)`\) && Method\(`(GET|HEAD)`\)$'
-HOST_ONLY_RE='^Host\(`[^`]+`\)$'
-
-# Routers that open PRs scope separately. A pending router is checked like any
-# other once it is scoped and pinned; until then it is skipped. Remove an entry
-# when its PR merges.
-#   traefik-monitor, traefik-rtr (svlazext): #1362
-#   dozzle-monitor: #1359
-PENDING_ROUTERS=" traefik-monitor traefik-rtr dozzle-monitor "
 
 # Monitoring routers allowed to use PathPrefix because the health check has no
 # fixed path. Add "<router>" here with a comment giving the reason. A prefix of
@@ -39,7 +31,7 @@ PREFIX_ROUTERS=" "
 # sequence tags, so the tag and kind checks run in bash.
 compose_labels() {
     local svc a b c heads entries
-    local -A kinds=()
+    local -A kinds=() seen=()
     heads="$(yq -r '.services // {} | to_entries | .[] |
         .key + "\t" + (.value.labels // [] | tag) + "\t" + (.value.labels // [] | kind)' "$1")" || return 1
     entries="$(yq -r '.services // {} | to_entries | .[] | .key as $svc | (.value.labels // []) | to_entries | .[] |
@@ -54,10 +46,17 @@ compose_labels() {
     while IFS=$'\t' read -r svc a b; do
         [ -n "${svc}" ] || continue
         if [ "${kinds["${svc}"]}" = map ]; then
-            printf '%s\t%s=%s\n' "${svc}" "${a}" "${b}"
-        else
-            printf '%s\t%s\n' "${svc}" "${b}"
+            b="${a}=${b}"
+        elif [[ "${b}" != *=* ]]; then
+            # Compose turns a list label without "=" into an empty value.
+            b="${b}="
         fi
+        # Compose keeps the last of duplicate keys; a duplicate is ambiguous.
+        if [ -n "${seen["${svc}|${b%%=*}"]:-}" ]; then
+            printf '%s\t!dup=%s\n' "${svc}" "${b%%=*}"
+        fi
+        seen["${svc}|${b%%=*}"]=1
+        printf '%s\t%s\n' "${svc}" "${b}"
     done <<<"${entries}"
 }
 
@@ -133,26 +132,61 @@ compose_files() {
 # closed instead of skipping routers it cannot see. Fails when a file cannot
 # be read.
 inherited_labels() {
-    local dir out svc kind ref target count
-    dir="$(dirname "$1")"
-    out="$(yq -r '.services // {} | to_entries | .[] | .key + "\t" + (.value.extends | kind) + "\t" +
-        (.value.extends.file // "") + "\t" + (.value.extends.service // "")' "$1")" || return 1
-    while IFS=$'\t' read -r svc kind ref target; do
-        case "${kind}" in
-        scalar) target="$(SVC="${svc}" yq -r '.services[strenv(SVC)].extends' "$1")" || return 1 ;;
-        map) ;;
-        *) continue ;;
-        esac
-        [ -n "${target}" ] || continue
-        if [ -n "${ref}" ]; then
-            ref="${dir}/${ref}"
-        else
-            ref="$1"
-        fi
-        count="$(TARGET="${target}" yq -r '.services[strenv(TARGET)].labels // [] | length' "${ref}")" || return 1
-        if [ "${count}" != 0 ]; then
+    local out svc kind ref target file next shown found broken depth count exists
+    local -A visited=()
+    out="$(yq -r '.services // {} | to_entries | .[] | .key' "$1")" || return 1
+    while IFS= read -r svc; do
+        [ -n "${svc}" ] || continue
+        # Follow the whole chain: Compose merges labels from every hop.
+        file="$1"
+        target="${svc}"
+        shown=""
+        found=false
+        broken=false
+        visited=(["${file}|${target}"]=1)
+        for depth in 1 2 3 4 5 6 7 8 9 10 11; do
+            if [ "${depth}" -eq 11 ]; then
+                broken=true
+                break
+            fi
+            # "|" keeps empty fields; a tab IFS would merge them.
+            IFS='|' read -r kind ref next < <(SVC="${target}" yq -r '.services[strenv(SVC)].extends as $e |
+                ($e | kind) + "|" + ($e.file // "") + "|" + ($e.service // "")' "${file}") || return 1
+            case "${kind}" in
+            scalar) next="$(SVC="${target}" yq -r '.services[strenv(SVC)].extends' "${file}")" || return 1 ;;
+            map) ;;
+            *) break ;;
+            esac
+            if [ -z "${next}" ]; then
+                broken=true
+                break
+            fi
+            if [ -n "${ref}" ]; then
+                file="$(dirname "${file}")/${ref}"
+                [ -f "${file}" ] || return 1
+                shown="${shown:+${shown} -> }${ref}"
+            else
+                shown="${shown:+${shown} -> }service ${next}"
+            fi
+            target="${next}"
+            if [ -n "${visited["${file}|${target}"]:-}" ]; then
+                broken=true
+                break
+            fi
+            visited["${file}|${target}"]=1
+            exists="$(SVC="${target}" yq -r '.services | has(strenv(SVC))' "${file}")" || return 1
+            if [ "${exists}" != true ]; then
+                broken=true
+                break
+            fi
+            count="$(SVC="${target}" yq -r '.services[strenv(SVC)].labels // [] | length' "${file}")" || return 1
+            [ "${count}" != 0 ] && found=true
+        done
+        if "${broken}"; then
+            printf '%s: service %s has an extends chain that cannot be resolved (%s); fix it\n' "$1" "${svc}" "${shown}"
+        elif "${found}"; then
             printf '%s: service %s inherits labels through extends (%s), which this guard cannot check; declare them locally\n' \
-                "$1" "${svc}" "${ref#"${dir}/"}"
+                "$1" "${svc}" "${shown}"
         fi
     done <<<"${out}"
 }
@@ -187,6 +221,10 @@ monitoring_violations() {
                 for key in "${!labels[@]}"; do
                     [[ "${key}" == "${svc}|"* ]] && unset 'labels[$key]'
                 done
+                continue
+            fi
+            if [[ "${label}" == '!dup='* ]]; then
+                printf '%s: service %s label %s is set more than once; keep one\n' "${file}" "${svc}" "${label#!dup=}"
                 continue
             fi
             name="${label%%=*}"
@@ -237,16 +275,17 @@ monitoring_violations() {
                 continue
             fi
             if [ -z "${ep}" ]; then
-                [[ "${PENDING_ROUTERS}" == *" ${router} "* ]] && continue
                 printf '%s: router %s has no entrypoints label, so it also attaches to monitoring\n' "${file}" "${router}"
+                continue
+            fi
+            if [[ "${ep}" =~ (^,|,,|,$) ]]; then
+                printf '%s: router %s has an empty item in its entrypoints (%s); list each entrypoint once\n' "${file}" "${router}" "${ep}"
                 continue
             fi
             [[ ",${ep}," == *,monitoring,* ]] || continue
             problem="$(rule_problem "${router}" "${rule}")"
             if [ -z "${problem}" ]; then
                 monitor_rules+=("${file}|${svc}|${router}|${rule}")
-            elif [[ "${PENDING_ROUTERS}" == *" ${router} "* && "${rule}" =~ ${HOST_ONLY_RE} ]]; then
-                monitor_rules+=("${file}|${svc}|*|${rule}")
             else
                 printf '%s: monitoring router %s %s: %s\n' "${file}" "${router}" "${problem}" "${rule}"
             fi
@@ -260,6 +299,8 @@ monitoring_violations() {
             ep="${ep//[[:space:]]/}"
             if [[ "${ep}" == *'$'* ]]; then
                 printf '%s: TCP router %s sets entrypoints through interpolation (%s); set them literally\n' "${file}" "${router}" "${ep}"
+            elif [[ "${ep}" =~ (^,|,,|,$) ]]; then
+                printf '%s: TCP router %s has an empty item in its entrypoints (%s); list each entrypoint once\n' "${file}" "${router}" "${ep}"
             elif [ -z "${ep}" ]; then
                 printf '%s: TCP router %s has no entrypoints label, so it also attaches to monitoring\n' "${file}" "${router}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
@@ -278,7 +319,7 @@ monitoring_violations() {
             for entry in "${monitor_rules[@]}"; do
                 [[ "${entry}" == "${file}|${svc}|"* ]] || continue
                 rule="${entry#"${file}|${svc}|"}"
-                if [ "${rule%%|*}" = "*" ] || rule_serves "${rule#*|}" "${host}" "${path}" "${method}"; then
+                if rule_serves "${rule#*|}" "${host}" "${path}" "${method}"; then
                     used["${entry}"]=1
                     found=true
                     break
@@ -305,6 +346,8 @@ monitoring_violations() {
             ep="${ep//[[:space:]]/}"
             if [ "${ep}" = - ]; then
                 printf '%s: router %s has no entryPoints, so it also attaches to monitoring\n' "${rules_file}" "${name}"
+            elif [[ "${ep}" =~ (^,|,,|,$) ]]; then
+                printf '%s: router %s has an empty item in its entryPoints (%s)\n' "${rules_file}" "${name}" "${ep}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
                 problem="$(rule_problem "${name}" "${rule}")"
                 if [ -z "${problem}" ]; then
@@ -320,6 +363,8 @@ monitoring_violations() {
             ep="${ep//[[:space:]]/}"
             if [ "${ep}" = - ]; then
                 printf '%s: TCP router %s has no entryPoints, so it also attaches to monitoring\n' "${rules_file}" "${name}"
+            elif [[ "${ep}" =~ (^,|,,|,$) ]]; then
+                printf '%s: TCP router %s has an empty item in its entryPoints (%s)\n' "${rules_file}" "${name}" "${ep}"
             elif [[ ",${ep}," == *,monitoring,* ]]; then
                 printf '%s: TCP router %s must not use the monitoring entrypoint\n' "${rules_file}" "${name}"
             fi
@@ -349,7 +394,6 @@ monitoring_violations() {
     for entry in "${monitor_rules[@]}"; do
         router="${entry#*|*|}"
         router="${router%%|*}"
-        [ "${router}" = "*" ] && continue
         [ -n "${used["${entry}"]:-}" ] && continue
         printf '%s: monitoring router %s serves no Gatus check through :8444\n' "${entry%%|*}" "${router}"
     done
@@ -591,6 +635,142 @@ EOF
     assert_line --partial "two/docker-compose.yaml: router b-rtr has no entrypoints label"
     assert_line --partial "nested/compose.ext.yaml: router c-rtr has no entrypoints label"
     [ "${#lines[@]}" -eq 3 ]
+}
+
+@test "empty, keyless and multi-hop inherited labels fail closed" {
+    local dir="${BATS_TEST_TMPDIR}/app" rules="${BATS_TEST_TMPDIR}/rules"
+    mkdir -p "${dir}/c" "${rules}"
+    printf -- '---\nendpoints: []\n' >"${BATS_TEST_TMPDIR}/gatus.yaml"
+    cat >"${dir}/compose.yaml" <<'EOF'
+---
+services:
+  emptyep:
+    labels:
+      - "traefik.http.routers.e1.rule=Host(`e1.example`)"
+      - "traefik.http.routers.e1.entrypoints="
+  blankep:
+    labels:
+      - "traefik.http.routers.e2.rule=Host(`e2.example`)"
+      - "traefik.http.routers.e2.entrypoints=   "
+  noequals:
+    labels:
+      - "traefik.http.routers.e3.rule=Host(`e3.example`)"
+      - "traefik.http.routers.e3.entrypoints"
+  nullmap:
+    labels:
+      traefik.http.routers.e4.rule: "Host(`e4.example`)"
+      traefik.http.routers.e4.entrypoints:
+  trailing:
+    labels:
+      - "traefik.http.routers.e5.rule=Host(`e5.example`)"
+      - "traefik.http.routers.e5.entrypoints=https,"
+  leading:
+    labels:
+      - "traefik.http.routers.e6.rule=Host(`e6.example`)"
+      - "traefik.http.routers.e6.entrypoints=,internal"
+  emptyhost:
+    labels:
+      - "traefik.http.routers.e7.rule=Host(``) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.e7.entrypoints=monitoring"
+  emptyrule:
+    labels:
+      - "traefik.http.routers.e8.rule="
+      - "traefik.http.routers.e8.entrypoints=monitoring"
+  emptymw:
+    labels:
+      - "traefik.http.routers.e9.rule=Host(`e9.example`)"
+      - "traefik.http.routers.e9.entrypoints=monitoring"
+      - "traefik.http.routers.e9.middlewares="
+  duplicate:
+    labels:
+      - "traefik.http.routers.e10.rule=Host(`e10.example`)"
+      - "traefik.http.routers.e10.entrypoints=monitoring"
+      - "traefik.http.routers.e10.entrypoints=https"
+  hop:
+    extends:
+      file: ./b.yaml
+      service: middle
+  tcptrail:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.tcp.routers.e11.rule=HostSNI(`*`)"
+      - "traefik.tcp.routers.e11.entrypoints=postgres,"
+  samefile:
+    extends:
+      service: emptyhost
+EOF
+    cat >"${rules}/routers.yml" <<'EOF'
+---
+http:
+  routers:
+    e12:
+      entryPoints:
+        - https
+        - ""
+      rule: "Host(`e12.example`)"
+      service: e12
+EOF
+    cat >"${dir}/b.yaml" <<'EOF'
+---
+services:
+  middle:
+    extends:
+      file: ./c/c.yaml
+      service: leaf
+EOF
+    cat >"${dir}/c/c.yaml" <<'EOF'
+---
+services:
+  leaf:
+    labels:
+      - "traefik.http.routers.leaf-monitor.rule=Host(`leaf.example`)"
+      - "traefik.http.routers.leaf-monitor.entrypoints=monitoring"
+EOF
+    run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml"
+    assert_success
+    assert_line --partial "router e1 has no entrypoints label"
+    assert_line --partial "router e2 has no entrypoints label"
+    assert_line --partial "router e3 has no entrypoints label"
+    assert_line --partial "router e4 has no entrypoints label"
+    assert_line --partial "router e5 has an empty item in its entrypoints"
+    assert_line --partial "router e6 has an empty item in its entrypoints"
+    assert_line --partial "monitoring router e7 rule must be"
+    assert_line --partial "monitoring router e8 rule must be"
+    assert_line --partial "monitoring router e9 rule must be"
+    assert_line --partial "label traefik.http.routers.e10.entrypoints is set more than once"
+    assert_line --partial "service hop inherits labels through extends (./b.yaml -> ./c/c.yaml)"
+    assert_line --partial "TCP router e11 has an empty item in its entrypoints"
+    assert_line --partial "service samefile inherits labels through extends (service emptyhost)"
+    assert_line --partial "router e12 has an empty item in its entryPoints"
+    [ "${#lines[@]}" -eq 14 ]
+}
+
+@test "unresolvable extends chains fail closed" {
+    local dir="${BATS_TEST_TMPDIR}/app" rules="${BATS_TEST_TMPDIR}/rules"
+    mkdir -p "${dir}" "${rules}"
+    printf -- '---\nendpoints: []\n' >"${BATS_TEST_TMPDIR}/gatus.yaml"
+    cat >"${dir}/compose.yaml" <<'EOF'
+---
+services:
+  loop1:
+    extends: loop2
+  loop2:
+    extends: loop1
+  missing:
+    extends:
+      file: ./b.yaml
+      service: nowhere
+EOF
+    printf -- '---\nservices:\n  other:\n    image: example\n' >"${dir}/b.yaml"
+    run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml"
+    assert_success
+    assert_line --partial "service loop1 has an extends chain that cannot be resolved"
+    assert_line --partial "service loop2 has an extends chain that cannot be resolved"
+    assert_line --partial "service missing has an extends chain that cannot be resolved"
+
+    printf -- '---\nservices:\n  a:\n    extends:\n      file: ./gone.yaml\n      service: x\n' >"${dir}/compose.yaml"
+    run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml"
+    assert_failure
 }
 
 @test "unreadable configuration fails instead of passing silently" {

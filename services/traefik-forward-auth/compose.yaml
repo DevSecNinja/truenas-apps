@@ -100,4 +100,5 @@ services:
 networks:
   traefik-forward-auth-frontend:
     name: traefik-forward-auth-frontend
+    enable_ipv6: false
     driver: bridge

@@ -572,7 +572,7 @@ SQL
     fi
 
     log_info "Inspecting container logs for the completion marker..."
-    docker logs "${SQLITE_BACKUP}" 2>&1 | grep -qE 'Backup [0-9]+ routines finish time.*exit code 0' ||
+    grep -qE 'Backup [0-9]+ routines finish time.*exit code 0' < <(docker logs "${SQLITE_BACKUP}" 2>&1) ||
         die "db-backup completion marker not found in container logs"
 
     docker rm "${SQLITE_BACKUP}" >/dev/null 2>&1 || true

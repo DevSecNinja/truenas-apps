@@ -117,4 +117,5 @@ services:
 networks:
   plex-frontend:
     name: plex-frontend
+    enable_ipv6: false
     driver: bridge

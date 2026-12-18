@@ -5,7 +5,8 @@
 # Overrides:
 # - AUTH_SUBDOMAIN and COOKIE_NAME_PREFIX for the init container (auth-ext instead of auth)
 # - TFA_CONFIG_TEMPLATE: Entra-only config template (no Pocket ID on this server)
-# - Labels: adjusts dashboard hostname and Traefik router rule
+# - Labels: adjusts dashboard hostname and Traefik router rule, keeps the
+#   config.sha256 config-change label
 services:
   traefik-forward-auth-init:
     environment:
@@ -31,3 +32,6 @@ services:
       ## HTTP Services
       - "traefik.http.routers.traefik-forward-auth-rtr.service=traefik-forward-auth"
       - "traefik.http.services.traefik-forward-auth.loadbalancer.server.port=4181"
+      # Config hash: `!override` drops the base label, so repeat it here.
+      # tests/dccd/unit/server_override_config_hash.bats enforces it.
+      - "config.sha256=${CONFIG_HASH:-}"

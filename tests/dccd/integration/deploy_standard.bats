@@ -150,16 +150,17 @@ YAML
     rm -f "${TMPRESTART}"
 }
 
-@test "redeploy_compose_file: real error is on stderr only and external-network hint survives" {
+@test "redeploy_compose_file: real error is on stderr only and external-network hint survives the retry" {
     local message='network browser declared as external, but could not be found'
     mkdir -p "${BASE_DIR}/services/testapp"
     touch "${BASE_DIR}/services/testapp/compose.yaml"
     NO_PULL=1
+    _DEPLOY_RETRY_PASS=1
     create_sequential_mock docker '0:' '0:web' "17:${message}"
 
     run --separate-stderr redeploy_compose_file "${BASE_DIR}/services/testapp/compose.yaml"
     assert_success
-    assert_output --partial 'An external network has not been created yet'
+    assert_output --partial 'An external network still did not exist'
     refute_output --partial "${message}"
     assert_stderr --partial 'Docker Compose failed (exit 17)'
     assert_stderr --partial "${message}"

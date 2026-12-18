@@ -487,9 +487,12 @@ services:
 networks:
   open-archiver-frontend:
     name: open-archiver-frontend
+    enable_ipv6: false
   open-archiver-backend:
     name: open-archiver-backend
+    enable_ipv6: false
     internal: true
   open-archiver-parser:
     name: open-archiver-parser
+    enable_ipv6: false
     internal: true

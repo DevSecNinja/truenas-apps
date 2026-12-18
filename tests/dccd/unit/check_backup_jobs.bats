@@ -813,3 +813,115 @@ MOCK
   assert_failure
   assert_output --partial "Unable to discover database backup containers"
 }
+
+# One-shot jobs opted in with dccd.backup=<mode>; ps lines carry five fields.
+mock_oneshot_container() {
+  local logs_output="$1"
+  local inspect_output="${2:-exited|0|2026-09-06T18:59:00Z|2026-09-06T19:00:00Z}"
+  local mode="${3-oneshot}"
+  local service="${4:-trek-export}"
+  local logs_literal
+  printf -v logs_literal '%q' "${logs_output}"
+
+  cat >"${MOCK_BIN}/docker" <<MOCK
+#!/bin/bash
+printf '%s\n' "\$*" >>"${MOCK_LOG}/docker.calls"
+case "\$1" in
+ps)
+    printf 'container-1\t${service}-1\t${service}\t\t%s\n' '${mode}'
+    printf 'container-2\tweb-1\tweb\t\t\n'
+    ;;
+inspect)
+    printf '%s\n' '${inspect_output}'
+    ;;
+logs)
+    printf '%s\n' ${logs_literal}
+    ;;
+esac
+MOCK
+  chmod +x "${MOCK_BIN}/docker"
+}
+
+@test "check_backup_jobs: confirms a labelled one-shot job with one completion line" {
+  mock_oneshot_container $'starting\ndccd.backup: complete trips=3 changed=1'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_success
+  assert_output --partial "trek-export: successful backup job confirmed in logs (10m ago)"
+  assert_output --partial "All 1 database backup job(s) completed successfully"
+  refute_output --partial "web"
+}
+
+@test "check_backup_jobs: fails a labelled one-shot job that exited zero without a completion line" {
+  mock_oneshot_container 'starting'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: expected one 'dccd.backup: complete' line in this run, found 0"
+}
+
+@test "check_backup_jobs: fails a labelled one-shot job with two completion lines" {
+  mock_oneshot_container $'dccd.backup: complete\ndccd.backup: complete'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "found 2"
+}
+
+@test "check_backup_jobs: fails a labelled one-shot job that logged a failure line" {
+  mock_oneshot_container $'dccd.backup: failed upstream unavailable\ndccd.backup: complete'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: backup job reported a failure"
+}
+
+@test "check_backup_jobs: fails a labelled one-shot job with a non-zero exit" {
+  mock_oneshot_container 'dccd.backup: failed key rejected' 'exited|1|2026-09-06T18:59:00Z|2026-09-06T19:00:00Z'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: backup failed (state=exited, exit=1)"
+}
+
+@test "check_backup_jobs: fails a stale labelled one-shot job" {
+  mock_oneshot_container 'dccd.backup: complete'
+  mock_fixed_date 1000000 800000
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: latest successful backup is older than 48 hours"
+}
+
+@test "check_backup_jobs: rejects an unsupported dccd.backup label value" {
+  mock_oneshot_container 'dccd.backup: complete' '' 'true'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: invalid dccd.backup label (only oneshot is supported)"
+  run grep -c '^inspect' "${MOCK_LOG}/docker.calls"
+  assert_output "0"
+}
+
+@test "check_backup_jobs: the -db-backup naming convention wins over the dccd.backup label" {
+  mock_oneshot_container "${BACKUP01_SUCCESS}" '' 'oneshot' 'app-db-backup'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_success
+  assert_output --partial "app-db-backup: successful backup confirmed in logs (10m ago)"
+}

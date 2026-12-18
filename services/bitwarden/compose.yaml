@@ -223,4 +223,5 @@ services:
 networks:
   bitwarden-frontend:
     name: bitwarden-frontend
+    enable_ipv6: false
     driver: bridge

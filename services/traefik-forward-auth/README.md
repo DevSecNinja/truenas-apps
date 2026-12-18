@@ -44,6 +44,17 @@ flowchart LR
 
 Access restriction for Pocket ID users is done only in Pocket ID. The OIDC client is limited to one allowed user group, so other Pocket ID users cannot sign in. No Traefik Forward Auth `?if=` condition is used. Entra ID access is unchanged.
 
+### Portal Display Name
+
+The sign-in and profile pages show the portal's `displayName` as their title and heading. Without it, Traefik Forward Auth falls back to the portal `name`, which is why the pages used to read "main". Each template sets its own value so the two instances are easy to tell apart:
+
+| Template                      | Used on  | `displayName`      |
+| ----------------------------- | -------- | ------------------ |
+| `config/config.yaml`          | svlnas   | `Home Lab`         |
+| `config/config.svlazext.yaml` | svlazext | `Home Lab (Azure)` |
+
+The svlazext portal has one provider, so it skips the chooser and redirects to Entra ID, but its profile page still shows the display name. Change only `displayName` to rename what users see. The portal `name` stays `main`: it is part of the `/portals/main/...` URLs and `defaultPortal`, so renaming it breaks those links and existing sessions. Changing `displayName` keeps sessions, because the cookie prefix, portal name and signing key stay the same.
+
 <!-- dprint-ignore -->
 !!! warning "Pocket ID is a pilot"
     Pocket ID is not approved for production reliance (see the
@@ -63,9 +74,11 @@ The `main` portal sets `headers` explicitly, which replaces the built-in default
 | ------------------------- | ------- | -------------------------------------------- |
 | `X-Forwarded-User`        | `email` | Yes                                          |
 | `X-Forwarded-Displayname` | `name`  | Yes                                          |
-| `X-Authenticated-User`    | `sub`   | No                                           |
+| `X-Authenticated-User`    | `sub`   | No, by design                                |
 
-`X-Forwarded-User` carries the email because Entra ID and Pocket ID return the same value for the same person, so an app that trusts it sees one identity whichever provider was used. Previously this header held a provider-specific user ID. Apps that trust the header (currently [OpenClaw](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)) must pair it with an allowlist, and routes that skip forward-auth must strip it (`middlewares-strip-identity-headers@file`). Traefik deletes request headers with aliasing names on every entry point (`global.aliasHeadersStrategy: delete` in `services/traefik/config/traefik.yml`, see the [Traefik README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik/README.md#key-features)), so only the dash form can reach an app. If a claim is missing from an ID token, the header may be empty, so only use claims present in both providers.
+`X-Authenticated-User` is emitted but not forwarded because no app reads it. Every shared chain strips the client copy, so it never reaches a backend. If an app needs it, add it to `authResponseHeaders` in both `middlewares-forward-auth` (`services/traefik/config/rules/middlewares.yml`) and Open Archiver's label-defined `open-archiver-access` middleware.
+
+`X-Forwarded-User` carries the email because Entra ID and Pocket ID return the same value for the same person, so an app that trusts it sees one identity whichever provider was used. Previously this header held a provider-specific user ID. Apps that trust the header (currently [OpenClaw](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)) must pair it with an allowlist. Every shared chain runs `middlewares-strip-identity-headers@file` before forward-auth, so a backend only sees identity headers that the forward-auth response set. An app that trusts a header outside the strip list needs it added there, and to `authResponseHeaders` if forward-auth should set it. Traefik deletes request headers with aliasing names on every entry point (`global.aliasHeadersStrategy: delete` in `services/traefik/config/traefik.yml`, see the [Traefik README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik/README.md#key-features)), so only the dash form can reach an app. If a claim is missing from an ID token, the header may be empty, so only use claims present in both providers.
 
 ### Served Domains
 
@@ -137,7 +150,7 @@ These steps are manual and have not been run on a host. Complete them before the
     | PKCE                | Enabled                                     |
     | Allowed User Groups | Only the group from step 1                  |
 
-    Use the exact callback URL. Leaving Allowed User Groups empty lets every Pocket ID user sign in.
+    Use the exact callback URL. Keep the client's access on **Selected user groups** with only that group ticked. **All Users** lets every Pocket ID user sign in. **Selected user groups** with no group ticked denies everyone; new clients start in that mode, so tick the group before the first login ([`IsUserGroupAllowedToAuthorize`](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/oidc/authorization_service.go#L938-L952), v2.19.3).
 3. Copy the client ID and client secret from the new client.
 4. Add both values to the svlnas secret file before merging. Do not use `secret.svlazext.sops.env`:
 

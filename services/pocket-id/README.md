@@ -28,7 +28,7 @@ GitHub README and its MkDocs copy; updates become available after publication.
 | Surface        | Configuration                                                                                                                                                      |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Origin         | `https://id.${DOMAINNAME}`; DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}`                                                                                          |
-| Authentication | Native Pocket ID passkeys behind HTTPS Traefik, `chain-no-auth@file`                                                                                               |
+| Authentication | Native Pocket ID passkeys behind HTTPS Traefik, `chain-no-auth-pocket-id@file`: no Forward Auth, [loose rate limit](#traefik-rate-limit)                           |
 | Network        | Dedicated `pocket-id-frontend` bridge; no host-published ports or shared backend                                                                                   |
 | Host identity  | Registry account `svc-app-pocket-id`, UID/primary GID `3133:3133`, no shared memberships or administrator group access; provision using the first-run helper below |
 
@@ -44,6 +44,47 @@ access, and independent recovery of the **original** `ENCRYPTION_KEY`,
 `DB_ENC_PASSPHRASE` and host/console access. The encrypted per-app secrets are
 provisioned; the first sync must create the raw `.env`. Do not keep the only
 recovery material behind Pocket ID, Entra/TFA, or on the NAS.
+
+### Traefik Rate Limit
+
+`pocket-id-rtr` uses `chain-no-auth-pocket-id@file`. It is `chain-no-auth`
+with `middlewares-rate-limit-loose` (average 500, burst 300) instead of the
+default `middlewares-rate-limit` (average 100, burst 50). It still has no
+Forward Auth.
+
+The default limit caused an intermittent failure. Opening Pocket ID from the
+dashboard sometimes showed `id.${DOMAINNAME}/login?redirect=%2F` with
+"Something went wrong. A critical error occurred. Please contact your
+administrator." A refresh worked.
+
+- **Cause:** the frontend renders that message whenever `appConfig` is null
+    ([`+layout.svelte`](https://github.com/pocket-id/pocket-id/blob/v2.19.3/frontend/src/routes/+layout.svelte)).
+    It is null when `GET /api/application-configuration` fails for any reason,
+    including a Traefik `429`
+    ([`+layout.ts`](https://github.com/pocket-id/pocket-id/blob/v2.19.3/frontend/src/routes/+layout.ts)).
+- **Burst:** the cold `/login` HTML preloads 62 JavaScript modules and a
+    stylesheet in parallel over HTTP/2. A full cold load is 71 to 90 requests.
+    A refresh works because the chunks are cached by then.
+- **Reproduction:** Pocket ID v2.19.3 behind Traefik v3.7 with this repo's
+    middleware files, headless Edge, HTTP/2. With `chain-no-auth`, all 6 cold
+    loads got `429` responses. 2 of 6 showed the error, with a `429` on
+    `/api/application-configuration`. With the loose limit, 10 of 10 cold loads
+    had no `429` and no error.
+- **App-side limits:** Pocket ID still rate-limits sensitive endpoints per
+    client IP
+    ([`rate_limit.go`](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/middleware/rate_limit.go)):
+    API 100/s with burst 300, WebAuthn login 1 per 5 s with burst 10, one-time
+    access token 1 per 10 s with burst 5, signup 2 per minute with burst 10.
+    The looser edge limit does not weaken brute-force protection on login and
+    recovery.
+- **Diagnostics:** access logs stay off on `pocket-id-rtr` (see
+    [Recovery Token Log Privacy](#recovery-token-log-privacy)). Traefik `429`
+    responses for Pocket ID never appear in the access log. Look for a `429`
+    burst in the browser dev tools network panel instead.
+
+AirTrail (`chain-auth-airtrail`,
+[#1455](https://github.com/DevSecNinja/truenas-apps/pull/1455)), Immich and
+Dawarich use the loose limit for the same cold-load burst.
 
 ### Local Pilot Bootstrap Decision 2026-11-22
 
@@ -171,11 +212,11 @@ disable/sanitize environment setting in this version; see
 [router logging](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/router_bootstrap.go#L401-L460)
 and [observability setup](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/observability_boostrap.go#L82-L160).
 
-| Boundary         | Required configured control                                                                                 |
-| ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| App console      | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export               |
-| App telemetry    | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                      |
-| Pocket ID router | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections |
+| Boundary         | Required configured control                                                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App console      | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export. The service also carries `alloy.logs=false`, so Alloy does not retry a tail it cannot read |
+| App telemetry    | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                                                                                                    |
+| Pocket ID router | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections                                                                               |
 
 App console and Pocket ID proxy access diagnostics are lost; health checks,
 container state and separate backup receipt logs remain. Do not re-enable
@@ -229,7 +270,9 @@ scope are unchanged. Only app/init load per-app `.env`; all three load
 Each OIDC client needs its own encrypted credentials and an exact redirect
 allowlist, stored with the consuming app. Do not reuse or modify active
 Entra/client credentials. The Traefik Forward Auth client is described in
-[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client).
+[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client). Dozzle
+is also a Pocket ID OIDC client; its client settings, claims and recovery are
+in the [Dozzle README](dozzle.md#authentication-and-authorization).
 
 ### Database Backup
 
@@ -462,13 +505,17 @@ svlazext stays Entra-only.
 | Allowed User Groups | One dedicated group, for example `forward-auth-users`                                                                       |
 | Credentials         | `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` in the Traefik Forward Auth `secret.sops.env`, not in this app's `.env` |
 
-Access is restricted only on the Pocket ID side. With Allowed User Groups
-limited to one group, other Pocket ID users cannot sign in through Forward Auth.
-An empty list allows every Pocket ID user, so set the group before the first
-login. No Traefik Forward Auth `?if=` condition is used.
+Access is restricted only on the Pocket ID side. Keep the client's access on
+**Selected user groups** with only that group ticked, so other Pocket ID users
+cannot sign in through Forward Auth. **All Users** lets every Pocket ID user
+sign in. **Selected user groups** with no group ticked denies everyone; new
+clients start in that mode, so tick the group before the first login
+([`IsUserGroupAllowedToAuthorize`](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/oidc/authorization_service.go#L938-L952)).
+No Traefik Forward Auth `?if=` condition is used.
 
-Pocket ID keeps `chain-no-auth@file`, so its own login and recovery do not
-depend on Forward Auth. The Traefik Forward Auth container must be able to reach
+Pocket ID keeps `chain-no-auth-pocket-id@file`, which has no Forward Auth, so
+its own login and recovery do not depend on Forward Auth. The Traefik Forward
+Auth container must be able to reach
 `https://id.${DOMAINNAME}`; this is unverified and needs a post-deploy check.
 Follow the [manual setup and verification steps](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#pocket-id-manual-setup)
 in the Traefik Forward Auth page.

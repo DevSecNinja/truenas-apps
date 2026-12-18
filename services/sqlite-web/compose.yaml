@@ -80,4 +80,5 @@ services:
 networks:
   sqlite-web-frontend:
     name: sqlite-web-frontend
+    enable_ipv6: false
     driver: bridge

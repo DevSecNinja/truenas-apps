@@ -2,6 +2,7 @@
 # Offline tests for services/traefik-forward-auth/config/envsubst.sh and the
 # config templates: the home template offers Entra ID + Pocket ID, the svlazext
 # template stays Entra-only, both serve only DOMAINNAME through server.domains,
+# both keep the portal name "main" with a per-server display name,
 # and missing secrets fail the init container loudly.
 
 setup() {
@@ -63,6 +64,28 @@ teardown() {
 
 @test "svlazext compose override selects the Entra-only template" {
     grep -q 'TFA_CONFIG_TEMPLATE: config.svlazext.yaml' "${TFA_DIR}/compose.svlazext.yaml"
+}
+
+@test "portal keeps the name main and sets a per-server display name" {
+    command -v yq >/dev/null || {
+        printf 'Required tool missing: yq\n' >&2
+        return 1
+    }
+    for pair in 'config.yaml|Home Lab' 'config.svlazext.yaml|Home Lab (Azure)'; do
+        template="${pair%%|*}"
+        display_name="${pair#*|}"
+        # Called directly, not via run, so BATS shows the renderer's error on failure
+        TFA_CONFIG_TEMPLATE="${template}" sh "${TFA_DIR}/config/envsubst.sh"
+        # Renaming the portal would change its URLs and sign everyone out. Read the
+        # display name from the portal that defaultPortal selects, not any portal.
+        run yq -r '.defaultPortal as $d | [$d] + [.portals[] | select(.name == $d) | .displayName] | join("|")' \
+            "${TFA_OUTPUT_DIR}/config.yaml"
+        [ "${status}" -eq 0 ]
+        [ "${output}" = "main|${display_name}" ] || {
+            printf '%s: expected "main|%s", got "%s"\n' "${template}" "${display_name}" "${output}" >&2
+            return 1
+        }
+    done
 }
 
 @test "both templates restrict forward auth to DOMAINNAME via server.domains" {

@@ -75,4 +75,5 @@ services:
 networks:
   echo-server-frontend:
     name: echo-server-frontend
+    enable_ipv6: false
     driver: bridge
