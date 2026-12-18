@@ -248,8 +248,16 @@ monitoring_violations() {
                 if [[ "${labels["${key}"]}" == *'$'* ]]; then
                     printf '%s: service %s sets traefik.enable through interpolation (%s); set it literally\n' \
                         "${file}" "${svc}" "${labels["${key}"]}"
-                elif [ "${labels["${key}"],,}" = true ]; then
-                    enabled["${svc}"]=1
+                else
+                    # Traefik parses booleans like Go's strconv.ParseBool.
+                    case "${labels["${key}"]}" in
+                    1 | t | T | TRUE | true | True) enabled["${svc}"]=1 ;;
+                    0 | f | F | FALSE | false | False) ;;
+                    *)
+                        printf '%s: service %s sets traefik.enable to %s, which is not a boolean Traefik accepts\n' \
+                            "${file}" "${svc}" "${labels["${key}"]}"
+                        ;;
+                    esac
                 fi
             fi
             [[ "${name}" == traefik.http.* ]] && http_any["${svc}"]=1
@@ -385,11 +393,11 @@ monitoring_violations() {
         [ -n "${url}" ] || continue
         path="$(gatus_path "${url}")"
         found=false
+        # Mark every match: a server override repeats the base routers.
         for entry in "${monitor_rules[@]}"; do
             if rule_serves "${entry#*|*|*|}" "${host}" "${path}" "${method}"; then
                 used["${entry}"]=1
                 found=true
-                break
             fi
         done
         "${found}" || printf '%s: Gatus endpoint %s %s (Host %s) has no monitoring router for that path and method\n' \
@@ -516,6 +524,13 @@ services:
     labels:
       - "traefik.enable=${TRAEFIK_ENABLE:-true}"
       - "traefik.http.services.q.loadbalancer.server.port=80"
+  enableone:
+    labels:
+      - "traefik.enable=1"
+      - "traefik.http.services.q1.loadbalancer.server.port=80"
+  enableyes:
+    labels:
+      - "traefik.enable=yes"
   inheritfile:
     extends:
       file: ./shared.yaml
@@ -616,7 +631,9 @@ EOF
     assert_line --partial "router y-rtr sets entrypoints through interpolation"
     assert_line --partial "TCP router z-tcp sets entrypoints through interpolation"
     assert_line --partial "service enableinterp sets traefik.enable through interpolation"
-    [ "${#lines[@]}" -eq 31 ]
+    assert_line --partial "service enableone enables Traefik without an HTTP router"
+    assert_line --partial "service enableyes sets traefik.enable to yes"
+    [ "${#lines[@]}" -eq 33 ]
 
     # A replacing override drops the base entrypoints label.
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.ext.yaml"
@@ -783,6 +800,31 @@ EOF
     printf -- '---\nservices:\n  a:\n    extends:\n      file: ./gone.yaml\n      service: x\n' >"${dir}/compose.yaml"
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml"
     assert_failure
+}
+
+@test "a static Gatus endpoint covers a router repeated by an unchanged override" {
+    local dir="${BATS_TEST_TMPDIR}/app" rules="${BATS_TEST_TMPDIR}/rules"
+    mkdir -p "${dir}" "${rules}"
+    cat >"${dir}/compose.yaml" <<'EOF'
+---
+services:
+  guest:
+    labels:
+      - "traefik.http.routers.guest-monitor.rule=Host(`guest.example`) && Path(`/guest/`) && Method(`GET`)"
+      - "traefik.http.routers.guest-monitor.entrypoints=monitoring"
+EOF
+    printf -- '---\nservices:\n  guest:\n    mem_limit: 512m\n' >"${dir}/compose.ext.yaml"
+    cat >"${BATS_TEST_TMPDIR}/gatus.yaml" <<'EOF'
+---
+endpoints:
+  - name: guest
+    url: "http://172.30.100.6:8444/guest/"
+    headers:
+      Host: "guest.example"
+EOF
+    run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml" "${dir}/compose.ext.yaml"
+    assert_success
+    refute_output
 }
 
 @test "unreadable configuration fails instead of passing silently" {
