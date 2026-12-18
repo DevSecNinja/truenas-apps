@@ -125,6 +125,11 @@ is therefore never used.
 No rule names the `replication` database, so replication connections are
 refused.
 
+PostgreSQL reads the file only at start or reload. `warehouse-db` therefore
+carries `config.watch=config/postgres` and `config.sha256=${CONFIG_HASH:-}`, so
+DCCD recreates the container whenever `config/postgres` changes; see
+[Config-Change Container Recreation](../ARCHITECTURE.md#config-change-container-recreation).
+
 ### Identity and Hardening
 
 | Component               | UID:GID       | Mechanism                                                                                             |

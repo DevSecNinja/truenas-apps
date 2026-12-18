@@ -77,6 +77,9 @@ q() {
     # Only the rule lines, in order: the reject must precede the SCRAM allow.
     [ "$(grep -Ev '^\s*(#|$)' "${hba}" | tr -s ' ' | paste -sd '|')" = \
         "local all all trust|host all postgres all reject|host all all all scram-sha-256" ]
+    # DCCD recreates the database when the HBA file changes.
+    grep -qx 'config.watch=config/postgres' <<<"$(q '.services."warehouse-db".labels[]')"
+    grep -qxF 'config.sha256=${CONFIG_HASH:-}' <<<"$(q '.services."warehouse-db".labels[]')"
 }
 
 @test "the role hook keeps the owner and exporter non-superuser and closes PUBLIC access" {
@@ -127,7 +130,7 @@ q() {
     init="$(q '.services."warehouse-init".command[2]')"
     while IFS= read -r variable; do
         case "${variable}" in
-            *_MEM_LIMIT) continue ;;
+            *_MEM_LIMIT | CONFIG_HASH) continue ;;
         esac
         grep -qw -- "${variable}" <<<"${init}" || {
             echo "not validated by warehouse-init: ${variable}"

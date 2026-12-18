@@ -86,6 +86,10 @@ services:
       - postgres
       - -c
       - hba_file=/etc/postgresql/pg_hba.conf
+    labels:
+      # PostgreSQL reads pg_hba.conf only at start or reload; recreate on change.
+      - "config.watch=config/postgres"
+      - "config.sha256=${CONFIG_HASH:-}"
     networks:
       - warehouse-backend
     mem_limit: ${DB_MEM_LIMIT:-512m}
