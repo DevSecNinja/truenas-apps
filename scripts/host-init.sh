@@ -13,7 +13,8 @@
 # TrueNAS writes /etc/avahi/avahi-daemon.conf only AFTER Post Init scripts run
 # and regenerates it later, so the Avahi fix cannot rely on the boot run alone.
 # The script arms a transient systemd path unit (host-init-avahi.path) that
-# re-runs this script with --avahi-reapply whenever /etc/avahi changes.
+# re-runs this script with --avahi-reapply whenever /etc/avahi changes, and a
+# transient timer (host-init-avahi-reconcile.timer) that re-checks every 5 min.
 #
 # Usage in TrueNAS SCALE:
 #   System Settings → Advanced → Init/Shutdown Scripts
@@ -54,17 +55,26 @@ AVAHI_CONF="/etc/avahi/avahi-daemon.conf"
 # Avahi block whenever TrueNAS writes the config. They live until reboot and
 # are re-created by the next Post Init run.
 AVAHI_WATCH_UNIT="host-init-avahi"
+# A path unit stops watching while its service runs (systemd 252), so a rewrite
+# that lands during a re-apply is missed. A transient timer re-runs the same
+# idempotent re-apply on an interval to close that gap.
+AVAHI_RECONCILE_UNIT="host-init-avahi-reconcile"
+AVAHI_RECONCILE_INTERVAL="5min"
 # Give the TrueNAS middleware time to finish writing the config and starting
 # avahi-daemon before the re-apply inspects it.
 AVAHI_SETTLE_SECONDS=5
 # Serialises the Post Init run, manual runs and watcher-triggered re-applies so
 # two edits of the config can never interleave.
 AVAHI_LOCK="/run/host-init-avahi.lock"
+# Re-apply runs log the "already configured" no-op at debug level so the
+# periodic timer does not flood the journal.
+AVAHI_NOOP_LOG="log_info"
 
 usage() {
     printf 'Usage: %s [--avahi-reapply]\n' "${0##*/}" >&2
     printf '  (no option)       apply every host tweak (TrueNAS Post Init)\n' >&2
-    printf '  --avahi-reapply   re-apply only the Avahi block (run by %s.path)\n' "${AVAHI_WATCH_UNIT}" >&2
+    printf '  --avahi-reapply   re-apply only the Avahi block (run by %s.path and %s.timer)\n' \
+        "${AVAHI_WATCH_UNIT}" "${AVAHI_RECONCILE_UNIT}" >&2
 }
 
 ########################################
@@ -153,7 +163,7 @@ apply_avahi_coexistence() {
 
     if [ "${avahi_stacks_ok}" = true ] && [ "${avahi_redundant_deny}" = false ] &&
         [ "${avahi_active}" = true ]; then
-        log_info "Avahi already configured (disallow-other-stacks=no, no redundant deny-interfaces) and daemon active, skipping"
+        "${AVAHI_NOOP_LOG}" "Avahi already configured (disallow-other-stacks=no, no redundant deny-interfaces) and daemon active, skipping"
         return 0
     fi
 
@@ -207,13 +217,16 @@ apply_avahi_locked() {
 # TrueNAS middleware writes /etc/avahi/avahi-daemon.conf and starts avahi-daemon
 # AFTER Post Init scripts run, and regenerates the file later (network and
 # service changes), which silently drops disallow-other-stacks=no. Arm a
-# transient systemd path unit that re-runs only the Avahi block on every write.
+# transient systemd path unit that re-runs only the Avahi block on every write,
+# plus a transient timer that re-runs it every AVAHI_RECONCILE_INTERVAL.
 #
 # The watch is on the directory, not the file: a directory watch also fires
 # when the file is first created and when it is replaced by an atomic rename,
 # both of which a watch on the file itself can miss. Re-runs triggered by
 # unrelated files in the directory, or by this script's own edits, find the
-# config already fixed and do nothing, so the loop always converges.
+# config already fixed and do nothing, so the loop always converges. The timer
+# covers writes that land while the path unit's service is running, when
+# systemd 252 does not watch the directory.
 schedule_avahi_reapply() {
     local watch_dir
     watch_dir="$(dirname "${AVAHI_CONF}")"
@@ -222,23 +235,39 @@ schedule_avahi_reapply() {
         log_warn "systemd-run not found; cannot re-apply the Avahi fix when TrueNAS rewrites ${AVAHI_CONF}"
         return 0
     fi
-    if systemctl is-active --quiet "${AVAHI_WATCH_UNIT}.path"; then
-        log_info "${AVAHI_WATCH_UNIT}.path already watching ${watch_dir}, skipping"
+    arm_transient_unit "${AVAHI_WATCH_UNIT}" path \
+        "re-applies the Avahi fix whenever ${watch_dir} changes" \
+        --path-property="PathChanged=${watch_dir}"
+    arm_transient_unit "${AVAHI_RECONCILE_UNIT}" timer \
+        "re-checks the Avahi fix every ${AVAHI_RECONCILE_INTERVAL}" \
+        --on-active="${AVAHI_RECONCILE_INTERVAL}" \
+        --on-unit-active="${AVAHI_RECONCILE_INTERVAL}"
+}
+
+# arm_transient_unit <name> <path|timer> <description> <systemd-run trigger args...>
+# Creates <name>.<kind> and <name>.service running this script with
+# --avahi-reapply, unless the trigger unit is already active.
+arm_transient_unit() {
+    local name="$1" kind="$2" what="$3"
+    shift 3
+    if systemctl is-active --quiet "${name}.${kind}"; then
+        log_info "${name}.${kind} already active, skipping"
         return 0
     fi
     # A failed transient unit keeps its name reserved until it is reset.
-    systemctl reset-failed "${AVAHI_WATCH_UNIT}.path" "${AVAHI_WATCH_UNIT}.service" >/dev/null 2>&1 || true
-    if systemd-run --quiet --unit="${AVAHI_WATCH_UNIT}" \
+    systemctl reset-failed "${name}.${kind}" "${name}.service" >/dev/null 2>&1 || true
+    if systemd-run --quiet --unit="${name}" \
         --description="Re-apply host-init Avahi coexistence fix" \
-        --path-property="PathChanged=${watch_dir}" \
+        "$@" \
         /bin/bash "${_HOST_INIT_SCRIPT}" --avahi-reapply; then
-        log_state "Armed ${AVAHI_WATCH_UNIT}.path: re-applies the Avahi fix whenever ${watch_dir} changes"
+        log_state "Armed ${name}.${kind}: ${what}"
     else
-        log_warn "Failed to arm ${AVAHI_WATCH_UNIT}.path; re-run host-init.sh if TrueNAS rewrites ${AVAHI_CONF}"
+        log_warn "Failed to arm ${name}.${kind}; re-run host-init.sh if TrueNAS rewrites ${AVAHI_CONF}"
     fi
 }
 
 reapply_avahi() {
+    AVAHI_NOOP_LOG="log_debug"
     if [ "${AVAHI_SETTLE_SECONDS}" -gt 0 ]; then
         sleep "${AVAHI_SETTLE_SECONDS}"
     fi

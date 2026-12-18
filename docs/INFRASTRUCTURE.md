@@ -177,7 +177,7 @@ env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sudo bash /mnt/vm-pool/apps/scripts/ho
 
 <!-- dprint-ignore -->
 !!! note "Post Init runs before the Avahi config exists"
-    TrueNAS runs Post Init scripts before its middleware writes `/etc/avahi/avahi-daemon.conf` and starts `avahi-daemon`. The boot run alone therefore cannot apply the Avahi fix. Instead it arms the transient `host-init-avahi.path` watcher, which applies the fix once TrueNAS writes the config. See [Boot timing and config regeneration](#boot-timing-and-config-regeneration).
+    TrueNAS runs Post Init scripts before its middleware writes `/etc/avahi/avahi-daemon.conf` and starts `avahi-daemon`. The boot run alone therefore cannot apply the Avahi fix. Instead it arms the transient `host-init-avahi.path` watcher, which applies the fix once TrueNAS writes the config, and the transient `host-init-avahi-reconcile.timer`, which re-checks it every 5 minutes. See [Boot timing and config regeneration](#boot-timing-and-config-regeneration).
 
 ### Why the script lives on unencrypted storage
 
@@ -211,7 +211,7 @@ The `lib/log.sh` dependency is preserved under `host-init/lib/log.sh` so the rel
 | Avahi mDNS coexistence | Sets `disallow-other-stacks=no` in `/etc/avahi/avahi-daemon.conf`, removes a redundant `deny-interfaces` line, and restarts `avahi-daemon` | Lets the matter-server container share mDNS UDP port 5353 with the host's Avahi, and prevents an overflow-prone interface list from breaking Avahi (see below) |
 | Incus dnsmasq port     | Runs `incus network set incusbr0 raw.dnsmasq="port=5354"`                                                                                  | Moves the `incusbr0` bridge's dnsmasq off port 5353 so it never contends with matter-server's mDNS responder                                                   |
 
-Every full run (Post Init or by hand) applies the NIC, sysctl and Incus blocks. The Avahi block is applied at boot only when `/etc/avahi/avahi-daemon.conf` already exists. The transient `host-init-avahi.path` watcher, armed by every full run, re-applies it whenever TrueNAS writes to `/etc/avahi` (see [Boot timing and config regeneration](#boot-timing-and-config-regeneration)).
+Every full run (Post Init or by hand) applies the NIC, sysctl and Incus blocks. The Avahi block is applied at boot only when `/etc/avahi/avahi-daemon.conf` already exists. Every full run also arms the transient `host-init-avahi.path` watcher, which re-applies it whenever TrueNAS writes to `/etc/avahi`, and the transient `host-init-avahi-reconcile.timer`, which re-checks it every 5 minutes (see [Boot timing and config regeneration](#boot-timing-and-config-regeneration)).
 
 ### Host sysctl Tuning (`igmp_max_memberships`)
 
@@ -241,21 +241,25 @@ The block also removes a `deny-interfaces` line from the Avahi config whenever a
 
 On 18 December 2026, after a TrueNAS software update, matter-server crash-looped with the `Address already in use` error above (exit code 139), and `ss` showed `avahi-daemon` holding `0.0.0.0:5353`. The boot journal showed that host-init had run at Post Init and the other blocks had worked, but the Avahi block had logged `/etc/avahi/avahi-daemon.conf not found, skipping Avahi tuning`. The `/home/truenas_admin/host-init` mirror was present and current. The cause was timing: TrueNAS middleware writes the Avahi config and starts `avahi-daemon` after Post Init scripts run. The middleware can also regenerate the config later (for example after network or service changes), which silently drops `disallow-other-stacks=no` again.
 
-Every full run of `host-init.sh` (Post Init or by hand) therefore arms a watcher before it checks the Avahi config:
+Every full run of `host-init.sh` (Post Init or by hand) therefore arms a watcher and a reconcile timer before it checks the Avahi config:
 
-- **Units:** `systemd-run --unit=host-init-avahi --path-property=PathChanged=/etc/avahi` creates `host-init-avahi.path` and `host-init-avahi.service`. The service runs the same script with `--avahi-reapply`.
+- **Units:** `systemd-run --unit=host-init-avahi --path-property=PathChanged=/etc/avahi` creates `host-init-avahi.path` and `host-init-avahi.service`. `systemd-run --unit=host-init-avahi-reconcile --on-active=5min --on-unit-active=5min` creates `host-init-avahi-reconcile.timer` and `host-init-avahi-reconcile.service`. Both services run the same script with `--avahi-reapply`.
 - **Directory watch:** the path unit watches the `/etc/avahi` directory, not the file. A directory watch also fires when the file is first created and when it is replaced by an atomic rename, both of which a watch on the file itself can miss. On systemd 257 this was verified to trigger once each for creation, atomic rename and an in-place `sed` edit, with no loop.
+- **Reconcile timer:** on systemd 252 (TrueNAS, Debian 12) a path unit removes its inotify watch while its triggered service runs. If the middleware rewrites the config after the re-apply has edited it but before that run finishes, the write is missed and no new run is scheduled. The timer runs the same idempotent re-apply 5 minutes after it is armed and every 5 minutes after that, which repairs such a missed write within about 5 minutes. systemd's default timer accuracy can add up to a minute.
 - **Settle delay:** `--avahi-reapply` waits 5 seconds so the middleware can finish writing the config and starting `avahi-daemon`, then runs only the Avahi block.
-- **Lock:** boot, manual and watcher runs of the Avahi block take an exclusive `flock` on `/run/host-init-avahi.lock`, so their edits never interleave. `flock` is part of util-linux in the TrueNAS base system. If it is missing, the block logs a warning and runs unlocked.
-- **Convergence:** unrelated writes in `/etc/avahi` and the script's own edits also trigger a run. That run finds the config already fixed and `avahi-daemon` active, and does nothing.
-- **Lifetime:** the units are transient. They disappear at reboot and the next Post Init run creates them again. A run that finds `host-init-avahi.path` already active does not re-arm it. If `systemd-run` is missing or fails, the script logs a warning and the rest of the run continues.
+- **Lock:** boot, manual, watcher and timer runs of the Avahi block take an exclusive `flock` on `/run/host-init-avahi.lock`, so their edits never interleave. `flock` is part of util-linux in the TrueNAS base system. If it is missing, the block logs a warning and runs unlocked.
+- **Convergence:** unrelated writes in `/etc/avahi`, the script's own edits and timer ticks on an already fixed host also trigger a run. That run finds the config already fixed and `avahi-daemon` active, and does nothing.
+- **Quiet no-op:** in `--avahi-reapply` mode the `Avahi already configured ... skipping` message is logged at debug level, which the default INFO level hides. Timer runs and no-op watcher runs therefore do not flood the journal. Real changes and warnings are still logged.
+- **Lifetime:** the units are transient. They disappear at reboot and the next Post Init run creates them again. A run that finds `host-init-avahi.path` or `host-init-avahi-reconcile.timer` already active does not re-arm that unit. If `systemd-run` is missing or fails to arm either unit, the script logs a warning and the rest of the run continues.
 
-When the config does not exist yet, the boot run logs `/etc/avahi/avahi-daemon.conf not found yet; host-init-avahi.path applies the Avahi fix once TrueNAS writes it`. To inspect the watcher and its runs, check that the watcher is armed, then read all host-init log lines from this boot, then only the watcher-triggered runs:
+When the config does not exist yet, the boot run logs `/etc/avahi/avahi-daemon.conf not found yet; host-init-avahi.path applies the Avahi fix once TrueNAS writes it`. To inspect the units and their runs, the commands below check that the watcher is armed, show when the reconcile timer last fired and fires next, read all host-init log lines from this boot, then show only the watcher-triggered runs and finally only the timer-triggered runs:
 
 ```sh
 systemctl status host-init-avahi.path
+systemctl list-timers host-init-avahi-reconcile.timer
 journalctl -t host-init -b
 journalctl -u host-init-avahi.service -b
+journalctl -u host-init-avahi-reconcile.service -b
 ```
 
 #### Recovery from a port 5353 conflict
@@ -274,7 +278,7 @@ env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sudo bash /mnt/vm-pool/apps/scripts/ho
 dccd-app matter-server
 ```
 
-`dccd-app` is an alias from `/mnt/vm-pool/apps/scripts/aliases.sh`, so source that file first. Running the script by hand also arms `host-init-avahi.path` if it is missing, so later config rewrites are repaired until the next reboot.
+`dccd-app` is an alias from `/mnt/vm-pool/apps/scripts/aliases.sh`, so source that file first. Running the script by hand also arms `host-init-avahi.path` and `host-init-avahi-reconcile.timer` if they are missing, so later config rewrites are repaired until the next reboot.
 
 #### Why matter-server-init does not fail fast
 

@@ -48,7 +48,16 @@ systemctl() {
 
 systemd-run() {
   printf 'systemd-run %s\n' "$*" >>"${MOCK_LOG}"
-  touch "${MOCK_STATE}/active-host-init-avahi.path"
+  local arg unit="" kind=""
+  for arg in "$@"; do
+    case "${arg}" in
+    --unit=*) unit="${arg#--unit=}" ;;
+    --path-property=*) kind="path" ;;
+    --on-active=*) kind="timer" ;;
+    *) ;;
+    esac
+  done
+  touch "${MOCK_STATE}/active-${unit}.${kind}"
 }
 
 # What TrueNAS middleware renders: no disallow-other-stacks key and a Docker
@@ -84,6 +93,7 @@ count_calls() {
   assert_file_not_exists "${AVAHI_CONF}"
   run cat "${MOCK_LOG}"
   assert_line "systemd-run --quiet --unit=host-init-avahi --description=Re-apply host-init Avahi coexistence fix --path-property=PathChanged=${TEST_TMPDIR}/etc/avahi /bin/bash ${TEST_PROJECT_ROOT}/scripts/host-init.sh --avahi-reapply"
+  assert_line "systemd-run --quiet --unit=host-init-avahi-reconcile --description=Re-apply host-init Avahi coexistence fix --on-active=5min --on-unit-active=5min /bin/bash ${TEST_PROJECT_ROOT}/scripts/host-init.sh --avahi-reapply"
   refute_line --partial "restart avahi-daemon"
 }
 
@@ -104,7 +114,7 @@ count_calls() {
   assert_equal "$(count_calls 'systemctl restart avahi-daemon')" "1"
 }
 
-@test "a second run changes nothing and does not re-arm the watcher" {
+@test "a second run changes nothing and does not re-arm the path or timer" {
   write_truenas_avahi_conf
   boot_avahi >/dev/null 2>&1
   local before
@@ -113,10 +123,11 @@ count_calls() {
   run boot_avahi
 
   assert_success
-  assert_output --partial "host-init-avahi.path already watching"
+  assert_output --partial "host-init-avahi.path already active"
+  assert_output --partial "host-init-avahi-reconcile.timer already active"
   assert_output --partial "Avahi already configured"
   assert_equal "$(cat "${AVAHI_CONF}")" "${before}"
-  assert_equal "$(count_calls 'systemd-run')" "1"
+  assert_equal "$(count_calls 'systemd-run')" "2"
   assert_equal "$(count_calls 'systemctl restart avahi-daemon')" "1"
 }
 
@@ -130,10 +141,10 @@ count_calls() {
   assert_success
   assert_output --partial "Set Avahi disallow-other-stacks=no and restarted avahi-daemon"
   assert_file_contains "${AVAHI_CONF}" '^disallow-other-stacks=no$'
-  assert_equal "$(count_calls 'systemd-run')" "1"
+  assert_equal "$(count_calls 'systemd-run')" "2"
 }
 
-@test "--avahi-reapply repairs a regenerated config and converges afterwards" {
+@test "--avahi-reapply repairs a regenerated config and converges quietly" {
   printf '%s\n' '[server]' '#disallow-other-stacks=no' 'allow-interfaces=eno1' >"${AVAHI_CONF}"
   touch "${MOCK_STATE}/active-avahi-daemon"
   main --avahi-reapply >/dev/null 2>&1
@@ -146,9 +157,10 @@ count_calls() {
   run grep -c '^deny-interfaces=' "${AVAHI_CONF}"
   assert_output "0"
 
+  # The reconcile timer's no-op runs log at debug level only.
   run main --avahi-reapply
   assert_success
-  assert_output --partial "Avahi already configured"
+  assert_output ""
   assert_equal "$(count_calls 'systemctl restart avahi-daemon')" "2"
 }
 
