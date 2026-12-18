@@ -220,6 +220,16 @@ pocket_compose_config() {
   assert_output "true"
 }
 
+@test "pocket_pilot_config: the Pocket ID chain uses the loose rate limit without Forward Auth" {
+  # A cold /login load preloads 62 chunks; the default burst of 50 returned 429
+  # on /api/application-configuration ("A critical error occurred"). No Forward
+  # Auth: Pocket ID login and recovery must not depend on another provider.
+  run yq -r '.http.middlewares["chain-no-auth-pocket-id"].chain.middlewares | join(",")' \
+    "${POCKET_REPO_ROOT}/services/traefik/config/rules/middlewares-chains.yml"
+  assert_success
+  assert_output "middlewares-encoded-characters,middlewares-strip-identity-headers,middlewares-rate-limit-loose,middlewares-secure-headers"
+}
+
 @test "pocket_pilot_config: full env resolution keeps app secrets out of backup while retaining explicit backup settings" {
   local app_directory="${POCKET_CONFIG_TMPDIR}/services/pocket-id"
   local shared_directory="${POCKET_CONFIG_TMPDIR}/services/shared/env"
@@ -345,7 +355,7 @@ pocket_compose_config() {
       "network": "pocket-id-frontend",
       "rule": "Host(`id.example.invalid`)",
       "entrypoints": "https",
-      "middlewares": "chain-no-auth@file",
+      "middlewares": "chain-no-auth-pocket-id@file",
       "service": "pocket-id",
       "port": "1411"
     })
