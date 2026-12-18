@@ -132,7 +132,7 @@ compose_files() {
 # closed instead of skipping routers it cannot see. Fails when a file cannot
 # be read.
 inherited_labels() {
-    local out svc kind ref target file next shown found broken depth count exists
+    local out svc tag kind ref target file next shown found broken depth count exists
     local -A visited=()
     out="$(yq -r '.services // {} | to_entries | .[] | .key' "$1")" || return 1
     while IFS= read -r svc; do
@@ -150,8 +150,10 @@ inherited_labels() {
                 break
             fi
             # "|" keeps empty fields; a tab IFS would merge them.
-            IFS='|' read -r kind ref next < <(SVC="${target}" yq -r '.services[strenv(SVC)].extends as $e |
-                ($e | kind) + "|" + ($e.file // "") + "|" + ($e.service // "")' "${file}") || return 1
+            IFS='|' read -r tag kind ref next < <(SVC="${target}" yq -r '.services[strenv(SVC)].extends as $e |
+                ($e | tag) + "|" + ($e | kind) + "|" + ($e.file // "") + "|" + ($e.service // "")' "${file}") || return 1
+            # A missing or null extends ends the chain; yq reports null as a scalar.
+            [ "${tag}" = '!!null' ] && break
             case "${kind}" in
             scalar) next="$(SVC="${target}" yq -r '.services[strenv(SVC)].extends' "${file}")" || return 1 ;;
             map) ;;
@@ -242,8 +244,13 @@ monitoring_violations() {
                 tcp_routers["${svc}|${BASH_REMATCH[1]}"]=1
             elif [ "${name}" = gatus.url ]; then
                 checks["${svc}"]=1
-            elif [ "${name}" = traefik.enable ] && [ "${labels["${key}"],,}" = true ]; then
-                enabled["${svc}"]=1
+            elif [ "${name}" = traefik.enable ]; then
+                if [[ "${labels["${key}"]}" == *'$'* ]]; then
+                    printf '%s: service %s sets traefik.enable through interpolation (%s); set it literally\n' \
+                        "${file}" "${svc}" "${labels["${key}"]}"
+                elif [ "${labels["${key}"],,}" = true ]; then
+                    enabled["${svc}"]=1
+                fi
             fi
             [[ "${name}" == traefik.http.* ]] && http_any["${svc}"]=1
             [[ "${name}" =~ ^traefik\.(tcp|udp)\. ]] && l4_any["${svc}"]=1
@@ -505,6 +512,10 @@ services:
       - "traefik.http.routers.y-rtr.entrypoints=${MONITOR_ENTRYPOINT:-monitoring}"
       - "traefik.tcp.routers.z-tcp.rule=HostSNI(`*`)"
       - "traefik.tcp.routers.z-tcp.entrypoints=${TCP_ENTRYPOINT:-monitoring}"
+  enableinterp:
+    labels:
+      - "traefik.enable=${TRAEFIK_ENABLE:-true}"
+      - "traefik.http.services.q.loadbalancer.server.port=80"
   inheritfile:
     extends:
       file: ./shared.yaml
@@ -604,7 +615,8 @@ EOF
     assert_line --partial "monitoring router i-monitor serves no Gatus check"
     assert_line --partial "router y-rtr sets entrypoints through interpolation"
     assert_line --partial "TCP router z-tcp sets entrypoints through interpolation"
-    [ "${#lines[@]}" -eq 30 ]
+    assert_line --partial "service enableinterp sets traefik.enable through interpolation"
+    [ "${#lines[@]}" -eq 31 ]
 
     # A replacing override drops the base entrypoints label.
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.ext.yaml"
@@ -832,6 +844,16 @@ services:
       - "traefik.enable=true"
       - "traefik.tcp.routers.db.rule=HostSNI(`db.example`)"
       - "traefik.tcp.routers.db.entrypoints=postgres"
+  nullextends:
+    extends:
+    labels:
+      - "traefik.http.routers.ne.rule=Host(`ne.example`)"
+      - "traefik.http.routers.ne.entrypoints=https"
+  nullbase:
+    extends: ~
+    image: example
+  nullchild:
+    extends: nullbase
   external:
     labels:
       - "gatus.url=https://external.example/"

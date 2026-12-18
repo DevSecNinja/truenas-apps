@@ -1985,7 +1985,7 @@ Auth-protected services (those using `chain-auth@file`) redirect Gatus health ch
 
 **How it works:**
 
-1. Each monitored service declares a secondary Traefik router (`<app>-monitor`) that listens on the `monitoring` entrypoint and uses `chain-no-auth@file` instead of `chain-auth@file`. The router matches only the service Host, the exact path Gatus requests and the `GET` method (see **Router scope** below).
+1. Each service that Gatus checks through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) declares a secondary Traefik router (`<app>-monitor`) that listens on the `monitoring` entrypoint and uses `chain-no-auth@file` instead of `chain-auth@file`. The router matches only the service Host, the exact path Gatus requests and the `GET` method (see **Router scope** below).
 2. Gatus sends HTTP requests to `http://172.30.100.6:8444` with the appropriate `Host` header. The IP is Traefik's **static address** on `gatus-frontend` (set via `ipv4_address` in `traefik/compose.yaml`) to avoid Docker DNS falling through to the host's external resolver.
 3. Traefik routes the request to the target container over that service's dedicated frontend network.
 4. Gatus endpoints also set `client.ignore-redirect: true` as defense-in-depth — if the monitoring router were misconfigured, Gatus would still detect a redirect rather than silently passing.
