@@ -230,6 +230,39 @@ _run_standard_cli() {
     assert_mock_not_called op
 }
 
+@test "dccd_main: gatus .env and caller secrets never reach a child argv or environment" {
+    set -e # common_setup disables errexit; fail on any assertion
+    # TrueNAS cron runs dccd in a root-submitted sudo session whose
+    # log_subcmds audit logs every child's argv and environment.
+    _prepare_standard_cli
+    mkdir -p "${BASE_DIR}/services/gatus"
+    printf '%s\n' 'DOMAINNAME=example.invalid' 'GATUS_DB_PASSWORD=synthleak-db' \
+        'HA_WEBHOOK_TOKEN=synthleak-ha' 'GATUS_CD_TOKEN=synthleak-cd' >"${BASE_DIR}/services/gatus/.env"
+    # shellcheck disable=SC2016 # Expansion occurs inside the generated PATH stubs.
+    local record='printf "%s\n" "$*" >> "${MOCK_LOG}/children.argv"; env >> "${MOCK_LOG}/children.env"'
+    # shellcheck disable=SC2016
+    printf '%s\n' '#!/bin/bash' "${record}" 'exec "$@"' >"${MOCK_BIN}/sudo"
+    # shellcheck disable=SC2016
+    printf '%s\n' '#!/bin/bash' "${record}" 'case " $* " in *" config --services "*) echo web ;; esac' >"${MOCK_BIN}/docker"
+    # shellcheck disable=SC2016
+    printf '%s\n' '#!/bin/bash' "${record}" 'cat > "${MOCK_LOG}/curl.stdin"' >"${MOCK_BIN}/curl"
+    # shellcheck disable=SC2016
+    printf '%s\n' '#!/bin/bash' "${record}" >"${MOCK_BIN}/logger"
+    chmod +x "${MOCK_BIN}/sudo" "${MOCK_BIN}/docker" "${MOCK_BIN}/curl" "${MOCK_BIN}/logger"
+
+    run env -u DCCD_TESTING -u BASH_ENV -u ENV -u COMPOSE_PROFILES -u GATUS_CD_TOKEN \
+        HOME="${BASE_DIR}" TMPDIR="${BASE_DIR}" SYNTH_CALLER_TOKEN=synthleak-caller \
+        bash "${REPO_ROOT}/scripts/dccd.sh" -d "${BASE_DIR}" -n -f
+    assert_output --partial "All 1 app(s) deployed successfully"
+    assert_output --partial "reported to Gatus"
+    run grep -F "status.example.invalid" "${MOCK_LOG}/children.argv"
+    assert_success
+    run grep -F "Bearer synthleak-cd" "${MOCK_LOG}/curl.stdin"
+    assert_success
+    run grep -rlF --exclude=curl.stdin "synthleak" "${MOCK_LOG}"
+    assert_failure
+}
+
 @test "dccd_main: exact traefik selection excludes failing traefik-forward-auth" {
     _prepare_standard_cli
     local app

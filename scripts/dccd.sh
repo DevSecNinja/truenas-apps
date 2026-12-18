@@ -45,8 +45,7 @@ BACKUP_CHECK_KILL_AFTER=10 # Grace seconds before SIGKILL once the timeout expir
 GATUS_URL=""               # Gatus instance URL for CD status reporting (e.g., https://status.example.com)
 QUIET=0                    # Quiet mode: suppress output unless deploying or error
 GATUS_DNS_SERVER=""        # DNS server for Gatus curl calls (e.g., 192.168.1.1 — overrides system resolver just for Gatus)
-# GATUS_URL, GATUS_CD_TOKEN, and GATUS_DNS_SERVER can also be sourced from services/gatus/.env (already decrypted on disk)
-# GATUS_DNS_SERVER falls back to IP_DNS_SERVER_1 from the same .env file if -r is not supplied
+# GATUS_URL and GATUS_CD_TOKEN can also be read from services/gatus/.env (already decrypted on disk, never exported)
 _DEPLOY_ERRORS=0       # Count of deployment failures (non-fatal errors logged during deploy)
 _DEPLOY_ATTEMPTED=0    # Count of deployment attempts
 _DEPLOY_CHANGED=0      # Count of apps where containers were recreated/updated
@@ -2020,6 +2019,43 @@ update_compose_files() {
 
 }
 
+# Set shell variable $3 (unexported) to the value of key $2 in dotenv file $1.
+# Builtins only: no value reaches a child process argv or environment, which
+# sudo's log_subcmds audit would log. The last assignment wins, as with
+# `source`. Returns 1 when the key is absent.
+read_dotenv_value() {
+    local file="$1" key="$2" var="$3" line value found=1
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%$'\r'}"
+        [ "${line#"${key}="}" != "${line}" ] || continue
+        value="${line#"${key}="}"
+        if [ "${#value}" -ge 2 ]; then
+            case "${value}" in
+            \"*\" | \'*\') value="${value:1:${#value}-2}" ;;
+            *) ;;
+            esac
+        fi
+        found=0
+    done <"${file}"
+    [ "${found}" -eq 0 ] || return 1
+    printf -v "${var}" '%s' "${value}"
+}
+
+# Remove the export attribute from secret-looking variables (values stay usable
+# in this shell) so no child process inherits them. SOPS_* is left alone because
+# sops itself reads SOPS_AGE_KEY* from its environment.
+unexport_secret_vars() {
+    local name
+    while IFS= read -r name; do
+        # shellcheck disable=SC2163 # Un-exports the variable named by $name.
+        case "${name}" in
+        SOPS_*) ;;
+        *TOKEN* | *PASSWORD* | *PASSPHRASE* | *SECRET*) export -n "${name}" ;;
+        *) ;;
+        esac
+    done < <(compgen -e)
+}
+
 # Simple URL encoding for query string values (handles spaces and common special chars)
 url_encode_simple() {
     printf '%s' "$1" | sed 's/ /%20/g; s/&/%26/g; s/=/%3D/g; s/#/%23/g; s|/|%2F|g'
@@ -2042,7 +2078,11 @@ report_cd_status_to_gatus() {
     [ -n "${error_msg}" ] && query="${query}&error=$(url_encode_simple "${error_msg}")"
     [ -n "${duration}" ] && query="${query}&duration=${duration}"
 
-    local -a curl_opts=(-fsSL --max-time 30 -X POST -H "Authorization: Bearer ${GATUS_CD_TOKEN}")
+    # The bearer token reaches curl as a config file on stdin (a here-string),
+    # never on argv or in the environment: sudo's log_subcmds audit logs both.
+    local -a curl_opts=(--config - -fsSL --max-time 30 -X POST)
+    local header_token="${GATUS_CD_TOKEN//\\/\\\\}"
+    header_token="${header_token//\"/\\\"}"
     # --dns-servers requires curl built with c-ares (AsynchDNS), which is not universal.
     # Instead, pre-resolve the hostname via dig and use --resolve (works on all curl builds).
     if [ -n "${GATUS_DNS_SERVER}" ]; then
@@ -2054,7 +2094,8 @@ report_cd_status_to_gatus() {
 
     local curl_output
     if curl_output=$(curl "${curl_opts[@]}" \
-        "${GATUS_URL%/}/api/v1/endpoints/${key}/external?${query}" 2>&1 >/dev/null); then
+        "${GATUS_URL%/}/api/v1/endpoints/${key}/external?${query}" \
+        <<<"header = \"Authorization: Bearer ${header_token}\"" 2>&1 >/dev/null); then
         log_info "CD status (success=${success}) reported to Gatus"
     else
         log_warn "Failed to report CD status to Gatus${curl_output:+: ${curl_output}}"
@@ -2137,6 +2178,11 @@ if [[ "${DCCD_TESTING:-}" == "1" ]]; then
     # shellcheck disable=SC2317  # invoked indirectly when sourced with DCCD_TESTING=1
     return 0 2>/dev/null || true
 fi
+
+# Before any child process starts: TrueNAS cron runs this script inside a
+# root-submitted sudo session, and sudo's log_subcmds audit logs every child's
+# environment. Keep secret-looking variables usable here but unexported.
+unexport_secret_vars
 
 ########################################
 # Guard: refuse to run as root to prevent git/file ownership issues
@@ -2341,16 +2387,18 @@ fi
 
 log_info "Wait timeout is set to ${WAIT_TIMEOUT}s (0 = no timeout)"
 
-# Source the already-decrypted gatus .env to pick up GATUS_CD_TOKEN and
-# DOMAINNAME. The -G flag takes precedence over the derived URL.
+# Read GATUS_CD_TOKEN, DOMAINNAME and GATUS_URL from the already-decrypted
+# gatus .env into unexported shell variables. Never source or `set -a` a
+# secrets file here: exported values reach every child process, and sudo's
+# log_subcmds audit (on by default in TrueNAS 24.10-25.10) logs each child's
+# full environment to the journal. The -G flag takes precedence over the file.
 _gatus_env="${BASE_DIR}/services/gatus/.env"
 if [ -f "${_gatus_env}" ]; then
     _saved_gatus_url="${GATUS_URL}"
     _saved_gatus_dns="${GATUS_DNS_SERVER}"
-    set -a
-    # shellcheck disable=SC1090
-    source "${_gatus_env}"
-    set +a
+    read_dotenv_value "${_gatus_env}" GATUS_CD_TOKEN GATUS_CD_TOKEN || true
+    read_dotenv_value "${_gatus_env}" DOMAINNAME DOMAINNAME || true
+    read_dotenv_value "${_gatus_env}" GATUS_URL GATUS_URL || true
     # Restore CLI-supplied URL so -G always takes precedence over the file
     if [ -n "${_saved_gatus_url}" ]; then
         GATUS_URL="${_saved_gatus_url}"
