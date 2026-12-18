@@ -31,8 +31,9 @@ is not a new-user account registration flow.
 ## Architecture
 
 The application uses the upstream-supported
-`docker.io/dgtlmoon/changedetection.io:0.60.7` image, pinned to
-`sha256:096dae27b5d677b89f0e810fff95a70403271aa3ff3b6437952d2db9be7e74c5`.
+`docker.io/dgtlmoon/changedetection.io` image. Its current tag and digest pin
+are in [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/changedetection/compose.yaml),
+which Renovate updates.
 No smaller or DHI alternative has been adopted for the application itself.
 
 ### Services
