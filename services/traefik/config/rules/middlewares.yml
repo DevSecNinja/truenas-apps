@@ -294,9 +294,8 @@ http:
         contentTypeNosniff: true
         browserXssFilter: true
         referrerPolicy: "same-origin"
-        # Standard Permissions-Policy syntax; browsers reject the shared Feature-Policy
-        # form. Geolocation stays same-origin: MapLibre's GeolocateControl (main
-        # map, visited countries, airport location editor) needs it.
+        # Geolocation stays same-origin: MapLibre's GeolocateControl (main map,
+        # visited countries, airport location editor) needs it.
         permissionsPolicy: "camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
         customRequestHeaders:
           X-Forwarded-Proto: https
