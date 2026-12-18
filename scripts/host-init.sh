@@ -173,7 +173,7 @@ else
         incus_dnsmasq="$(cat /tmp/host-init-dnsmasq)"
     fi
     rm -f /tmp/host-init-dnsmasq
-    if printf '%s\n' "${incus_dnsmasq}" | grep -Eq '(^|[[:space:]])port=5354([[:space:]]|$)'; then
+    if grep -Eq '(^|[[:space:]])port=5354([[:space:]]|$)' <<<"${incus_dnsmasq}"; then
         log_info "Incus incusbr0 dnsmasq already on port 5354, skipping"
     elif incus network set incusbr0 raw.dnsmasq="port=5354"; then
         log_state "Set incusbr0 raw.dnsmasq port=5354"

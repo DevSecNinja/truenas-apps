@@ -438,7 +438,7 @@ check_dhi_login() {
     [ "${#files_to_scan[@]}" -eq 0 ] && return 0
 
     # No dhi.io images in scope — nothing to check
-    if ! grep -l "dhi\.io/" "${files_to_scan[@]}" 2>/dev/null | grep -q .; then
+    if ! grep -qs "dhi\.io/" "${files_to_scan[@]}"; then
         return 0
     fi
 
@@ -447,7 +447,7 @@ check_dhi_login() {
     # run via sudo, so check root's config (/root/.docker/config.json).
     local docker_cfg
     docker_cfg=$(${SUDO} cat /root/.docker/config.json 2>/dev/null || true)
-    if [ -z "${docker_cfg}" ] || ! printf '%s' "${docker_cfg}" | grep -q '"dhi\.io"'; then
+    if [ -z "${docker_cfg}" ] || ! grep -q '"dhi\.io"' <<<"${docker_cfg}"; then
         log_error "One or more compose files reference dhi.io images but Docker is not logged in."
         log_error "Automated (recommended): add credentials to services/shared/env/secret.sops.env:"
         log_error "DOCKERHUB_USERNAME=<your-dockerhub-username>"
@@ -1504,7 +1504,7 @@ compose_up_wait_tolerant() {
         return 0
     fi
 
-    if echo "${out}" | grep -q "has no healthcheck configured"; then
+    if grep -q "has no healthcheck configured" <<<"${out}"; then
         # Verify the containers actually came up before declaring success.
         local running_count
         running_count=$(run_compose_command "$@" ps --status=running --quiet 2>/dev/null | wc -l)

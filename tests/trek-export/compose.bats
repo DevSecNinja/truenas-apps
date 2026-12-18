@@ -15,9 +15,13 @@ setup() {
 }
 
 @test "trek_export_compose: the exporter is a hardened non-root one-shot backup job" {
-    run yq -o=json -I=0 '.services."trek-export" | {"image": .image, "user": .user, "read_only": .read_only, "cap_drop": .cap_drop, "cap_add": .cap_add, "security_opt": .security_opt, "mem_limit": .mem_limit, "pids_limit": .pids_limit, "restart": .restart, "ports": .ports, "networks": .networks}' "${COMPOSE}"
+    # Renovate owns the Python minor version and the digest.
+    run yq -r '.services."trek-export".image' "${COMPOSE}"
     assert_success
-    assert_output '{"image":"dhi.io/python:3.14-debian13","user":"3137:3137","read_only":true,"cap_drop":["ALL"],"cap_add":null,"security_opt":["no-new-privileges=true"],"mem_limit":"128m","pids_limit":100,"restart":"no","ports":null,"networks":["api-trek-export"]}'
+    assert_regex "${output}" '^dhi\.io/python:3\.[0-9]+-debian13(@sha256:[0-9a-f]{64})?$'
+    run yq -o=json -I=0 '.services."trek-export" | {"user": .user, "read_only": .read_only, "cap_drop": .cap_drop, "cap_add": .cap_add, "security_opt": .security_opt, "mem_limit": .mem_limit, "pids_limit": .pids_limit, "restart": .restart, "ports": .ports, "networks": .networks}' "${COMPOSE}"
+    assert_success
+    assert_output '{"user":"3137:3137","read_only":true,"cap_drop":["ALL"],"cap_add":null,"security_opt":["no-new-privileges=true"],"mem_limit":"128m","pids_limit":100,"restart":"no","ports":null,"networks":["api-trek-export"]}'
     run yq -r '.services."trek-export".labels[] | select(test("^dccd\\.backup"))' "${COMPOSE}"
     assert_output 'dccd.backup=oneshot'
     run yq -r '.services."trek-export".volumes | join(",")' "${COMPOSE}"
