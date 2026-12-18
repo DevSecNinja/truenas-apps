@@ -3,6 +3,8 @@
 # parallel is installed, and the run falls back to serial otherwise. PATH holds
 # only stubs, so a real `parallel` on the host cannot leak into a case.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
     SCRIPT="${BATS_TEST_DIRNAME}/../../scripts/gha-run-bats.sh"
     STUBS="${BATS_TEST_TMPDIR}/bin"
@@ -55,8 +57,32 @@ run_script() {
 
 @test "an invalid BATS_JOBS fails before running bats" {
     stub_parallel "GNU parallel 20231122"
-    BATS_JOBS=0 run_script
-    [ "${status}" -eq 2 ]
-    [[ "${output}" == *"BATS_JOBS must be a positive integer or 'auto', got '0'"* ]]
-    [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
+    for value in 0 "" 10000 99999999999999999999 4x; do
+        BATS_JOBS="${value}" run_script
+        [ "${status}" -eq 2 ]
+        [[ "${output}" == *"BATS_JOBS must be 'auto' or an integer from 1 to 9999, got '${value}'"* ]]
+        [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
+    done
+}
+
+@test "a --jobs flag in BATS_ARGS is rejected so it cannot bypass the fallback" {
+    for flag in "--jobs 8" "--jobs=8" "-j 8" "-j8"; do
+        BATS_JOBS=4 BATS_ARGS="--filter x ${flag}" run_script
+        [ "${status}" -eq 2 ]
+        [[ "${output}" == *"::error::Set parallelism with the jobs input, not '${flag%% *}' in bats-args"* ]]
+        [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
+    done
+}
+
+@test "status lines go to stderr so stdout stays pure TAP" {
+    stub_parallel "GNU parallel 20231122"
+    BATS_JOBS=4 run --separate-stderr env PATH="${STUBS}" "${BASH}" "${SCRIPT}"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+    [[ "${stderr}" == *"Running BATS test files in 4 parallel jobs"* ]]
+    rm "${STUBS}/parallel"
+    BATS_JOBS=4 run --separate-stderr env PATH="${STUBS}" "${BASH}" "${SCRIPT}"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+    [[ "${stderr}" == *"::warning::GNU parallel is not installed"* ]]
 }

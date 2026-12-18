@@ -3,17 +3,31 @@
 # directory. BATS_ARGS and TEST_DIRS are whitespace-separated lists from the
 # reusable workflow inputs. BATS_JOBS (default 1, "auto" for every CPU) runs
 # that many test files in parallel when GNU parallel is installed; without it
-# the suite runs serially.
+# the suite runs serially. Status lines go to stderr so stdout stays pure TAP.
 set -euo pipefail
 
-bats_jobs="${BATS_JOBS:-1}"
+bats_jobs="${BATS_JOBS-1}"
 if [[ "${bats_jobs}" == "auto" ]]; then
     bats_jobs="$(nproc)"
 fi
-if [[ ! "${bats_jobs}" =~ ^[1-9][0-9]*$ ]]; then
-    echo "::error::BATS_JOBS must be a positive integer or 'auto', got '${BATS_JOBS:-}'" >&2
+# Four digits at most, so the count can never overflow the comparison below.
+if [[ ! "${bats_jobs}" =~ ^[1-9][0-9]{0,3}$ ]]; then
+    echo "::error::BATS_JOBS must be 'auto' or an integer from 1 to 9999, got '${BATS_JOBS-}'" >&2
     exit 2
 fi
+
+# BATS_JOBS is the only way to set parallelism: a --jobs in BATS_ARGS would
+# override it and bypass the serial fallback.
+read -ra extra_args <<<"${BATS_ARGS:-}"
+for arg in "${extra_args[@]}"; do
+    case "${arg}" in
+    -j | -j* | --jobs | --jobs=*)
+        echo "::error::Set parallelism with the jobs input, not '${arg}' in bats-args" >&2
+        exit 2
+        ;;
+    *) ;;
+    esac
+done
 
 jobs_args=()
 if ((bats_jobs > 1)); then
@@ -23,9 +37,9 @@ if ((bats_jobs > 1)); then
         # within-file slot by polling with `sleep 1`, which costs more than it
         # saves for short tests.
         jobs_args=(--jobs "${bats_jobs}" --no-parallelize-within-files)
-        echo "Running BATS test files in ${bats_jobs} parallel jobs"
+        echo "Running BATS test files in ${bats_jobs} parallel jobs" >&2
     else
-        echo "::warning::GNU parallel is not installed; running BATS serially instead of in ${bats_jobs} jobs"
+        echo "::warning::GNU parallel is not installed; running BATS serially instead of in ${bats_jobs} jobs" >&2
     fi
 fi
 
