@@ -240,6 +240,8 @@ q() {
 }
 @test "the backup waits for the loader in Compose and when started on its own" {
     [ "$(q '.services."warehouse-db-backup".depends_on."warehouse-load".condition')" = "service_completed_successfully" ]
+    # `up --wait` must see the one-shot healthy before it exits.
+    [ "$(q '.services."warehouse-db-backup".healthcheck.start_interval')" = "1s" ]
     local key
     key="$(sed -n 's/^LOCK_KEY=//p' "${REPO_ROOT}/services/warehouse/config/loader/load.sh")"
     [[ "${key}" =~ ^[0-9]+$ ]]

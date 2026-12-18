@@ -261,12 +261,16 @@ services:
     volumes:
       - ./backups/db-backup:/backup
     healthcheck:
+      # Probe every second while starting: Docker's first probe otherwise comes
+      # after `interval`, and `up --wait` fails a one-shot that already exited.
       test:
         - "CMD-SHELL"
         - "test -d /backup"
       interval: 10s
       timeout: 5s
       retries: 3
+      start_period: 60s
+      start_interval: 1s
 
   # postgres_exporter for Alloy, connecting as the pg_monitor-only dw_exporter
   # role. The image is FROM scratch (no shell or probe tools), so liveness is

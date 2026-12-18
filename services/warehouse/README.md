@@ -890,6 +890,7 @@ Storage-layer coverage of the child dataset is not yet verified on the host.
 | Retention              | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                             |
 | Output                 | `./backups/db-backup`                                                                                                      |
 | Dependency             | Healthy `warehouse-db` and successfully completed `warehouse-load`; started alone, waits for the loader lock               |
+| Health check           | `test -d /backup`, probed every second while starting, so `up --wait` sees it healthy before the one-shot exits            |
 | Acceptance             | `dccd.backup-jobs=01`; the default `dccd-all` freshness check requires exactly one successful job `01`                     |
 
 A failed load skips that deployment's backup, and the `-B` check reports it
