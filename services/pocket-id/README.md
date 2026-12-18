@@ -9,7 +9,7 @@ running in production on svlnas at `https://id.${DOMAINNAME}`. Introduced by
 
 Its OIDC clients are [Traefik Forward Auth](#traefik-forward-auth-oidc-client),
 which offers Pocket ID next to Entra ID on svlnas, and the native sign-in of
-[Dozzle](dozzle.md#authentication-and-authorization), AirTrail, Dawarich and
+[Dozzle](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization), AirTrail, Dawarich and
 TREK. Entra remains active; no accounts, credentials, authorization or
 sessions were migrated from it. App/init adoption is cleared within the
 [adoption review](#current-adoption-review-2026-11-22); the backup has a
@@ -108,10 +108,13 @@ undo a possible compromise.
 
 ### Fresh Deployment Runbook
 
-Pocket ID is already deployed on svlnas. Use this sequence only for a fresh
-deployment or a rebuild, with valid
+Pocket ID is already deployed on svlnas. Use this sequence only when the
+`pocket-id` TrueNAS Custom App does not exist, for example a fresh deployment
+or a rebuild after the Custom App was deleted, with valid
 [backup exception clearance](#temporary-backup-risk-exception-2026-11-21).
-To recover existing identity state instead, follow the
+Step 1 relies on the missing Custom App to skip deployment. If the Custom App
+still exists, `dccd-app pocket-id` can start an empty instance at once, before
+you are ready to claim the first admin. To recover existing identity state, follow the
 [restore procedure](https://homelab.devsecninja.com/BACKUP/#pocket-id-coverage-and-restore).
 
 On `svlnas`, use the deployment user with aliases already sourced from
@@ -277,7 +280,7 @@ Entra/client credentials. The Traefik Forward Auth client is described in
 [Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client). Dozzle,
 AirTrail, Dawarich and TREK each have their own Pocket ID OIDC client,
 documented in their READMEs; for example, Dozzle's client settings, claims and
-recovery are in the [Dozzle README](dozzle.md#authentication-and-authorization).
+recovery are in the [Dozzle README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization).
 
 ### Database Backup
 
