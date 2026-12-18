@@ -1736,7 +1736,7 @@ are profile-free. DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}`; active
 
 ```mermaid
 flowchart LR
-    Client["Client: id.${DOMAINNAME}"] --> Traefik["HTTPS Traefik: chain-no-auth"]
+    Client["Client: id.${DOMAINNAME}"] --> Traefik["HTTPS Traefik: chain-no-auth-pocket-id"]
     Traefik --> App["Pocket ID: native passkeys"]
 ```
 
@@ -1746,6 +1746,10 @@ flowchart LR
 - **Access:** no host ports or shared backend. The bridge does not restrict
     outbound egress. Native authentication/recovery must not depend on Entra/TFA
     or a Pocket ID-backed Forward Auth chain.
+- **Rate limit:** `chain-no-auth-pocket-id` is `chain-no-auth` with the loose
+    rate limit. The cold login load preloads 62 JavaScript chunks, and the
+    default limit's `429` responses caused "A critical error occurred"; see
+    [Traefik rate limit](services/pocket-id.md#traefik-rate-limit).
 - **Bootstrap:** the [operator's local-pilot choice](services/pocket-id.md#local-pilot-bootstrap-decision-2026-11-22)
     accepts first-admin claim risk without a technical restriction. Immediately
     claim and verify the intended admin; an unexpected claim requires isolation
@@ -2217,7 +2221,7 @@ decision is visible.
 The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
-`chain-auth-frigate`, `chain-auth-esphome`, `chain-auth-memos`,
+`chain-no-auth-pocket-id`, `chain-auth-frigate`, `chain-auth-esphome`, `chain-auth-memos`,
 `chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see

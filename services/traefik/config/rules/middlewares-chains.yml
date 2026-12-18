@@ -45,6 +45,19 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-home-assistant-secure-headers"
+    # chain-no-auth with the loose rate limit, like Immich, Dawarich and
+    # AirTrail. Pocket ID v2.19.3's SvelteKit login page preloads 62 chunks in
+    # parallel, then fetches /api/application-configuration. A 429 on that
+    # call shows "A critical error occurred". No Forward Auth: OIDC and
+    # passkey recovery must not depend on another identity provider. Pocket ID
+    # rate-limits its login and recovery endpoints itself, per client IP.
+    chain-no-auth-pocket-id:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
+          - "middlewares-secure-headers"
     chain-auth-immich:
       chain:
         middlewares:
