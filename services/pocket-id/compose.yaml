@@ -1,5 +1,5 @@
 ---
-# Controlled post-merge pilot; complete the operator setup in README.md.
+# Pocket ID passkey OIDC provider; setup and recovery are in README.md.
 services:
   pocket-id-init:
     image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
@@ -120,8 +120,8 @@ services:
       - "traefik.http.routers.pocket-id-rtr.rule=Host(`id.${DOMAINNAME}`)"
       - "traefik.http.routers.pocket-id-rtr.entrypoints=https"
       # OIDC and account recovery must not depend on Entra or forward-auth.
-      # Local pilot choice: no bootstrap access restriction. Any reachable
-      # client can claim the first admin; complete setup immediately (README).
+      # Bootstrap decision: no setup access restriction. On a fresh instance any
+      # reachable client can claim the first admin; claim it immediately (README).
       # chain-no-auth with the loose rate limit for the cold-load chunk burst.
       - "traefik.http.routers.pocket-id-rtr.middlewares=chain-no-auth-pocket-id@file"
       - "traefik.http.routers.pocket-id-rtr.service=pocket-id"

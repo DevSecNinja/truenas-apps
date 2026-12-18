@@ -258,7 +258,7 @@ services:
   # pgautoupgrade starts as root to perform data-directory upgrade operations
   # before handing off to Postgres. cap_drop: ALL would break that process.
   airtrail-db-upgrade:
-    image: docker.io/pgautoupgrade/pgautoupgrade:18.4-alpine@sha256:9fdd8f8da95a5c4ca041290bfe966cd22ccd66f9f3bece17a0d37bd3b7e0a260
+    image: docker.io/pgautoupgrade/pgautoupgrade:18.6-alpine@sha256:722599f0fe6483f2a97e765066e23122a780b4ea221287edfaaf67268af6757a
     container_name: airtrail-db-upgrade
     env_file:
       - path: .env # Decrypted from secret.sops.env

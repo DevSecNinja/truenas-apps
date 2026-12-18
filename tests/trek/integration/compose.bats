@@ -8,7 +8,7 @@ setup_file() {
 	trek_setup_file || return 1
 	yq --version || return 1
 	command -v node || return 1
-	# Same provider fallback as tests/pocket-id/pilot-config.bats; config only, no daemon.
+	# Same provider fallback as tests/pocket-id/config.bats; config only, no daemon.
 	TREK_COMPOSE_SUBCOMMAND=""
 	if TREK_COMPOSE_CLI="$(command -v docker-cli-plugin-docker-compose)" &&
 		"${TREK_COMPOSE_CLI}" version >/dev/null 2>&1; then

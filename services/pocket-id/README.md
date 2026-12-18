@@ -2,17 +2,18 @@
 
 ## Why
 
-Passkey-based OpenID Connect (OIDC) pilot alongside Microsoft Entra ID.
-**As of 2026-11-22: authorized for a controlled post-merge pilot, not deployed
-or approved for production reliance.** Introduced by
+Passkey-based OpenID Connect (OIDC) provider alongside Microsoft Entra ID,
+running in production on svlnas at `https://id.${DOMAINNAME}`. Introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), tracked in
 [issue #941](https://github.com/DevSecNinja/truenas-apps/issues/941).
 
-Entra remains active; no accounts, credentials, authorization or sessions are
-migrated. App/init adoption is cleared within the
-[current review](#current-adoption-review-2026-11-22); the backup has a separate,
-temporary exception. Real routing, passkey, client and recovery acceptance
-remain operator work.
+Its OIDC clients are [Traefik Forward Auth](#traefik-forward-auth-oidc-client),
+which offers Pocket ID next to Entra ID on svlnas, and the native sign-in of
+[Dozzle](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization), AirTrail, Dawarich and
+TREK. Entra remains active; no accounts, credentials, authorization or
+sessions were migrated from it. App/init adoption is cleared within the
+[adoption review](#current-adoption-review-2026-11-22); the backup has a
+separate, temporary exception.
 
 ## Compose Files
 
@@ -39,11 +40,9 @@ Forward Auth may offer Pocket ID as a login provider (see
 direction is allowed, the reverse is not.
 The bridge is not an air gap or an outbound-egress restriction.
 
-Before deployment, have the sourced TrueNAS deployment aliases, SOPS decryption
-access, and independent recovery of the **original** `ENCRYPTION_KEY`,
-`DB_ENC_PASSPHRASE` and host/console access. The encrypted per-app secrets are
-provisioned; the first sync must create the raw `.env`. Do not keep the only
-recovery material behind Pocket ID, Entra/TFA, or on the NAS.
+Keep independent recovery of the **original** `ENCRYPTION_KEY`,
+`DB_ENC_PASSPHRASE` and host/console access. Do not keep the only recovery
+material behind Pocket ID, Entra/TFA, or on the NAS.
 
 ### Traefik Rate Limit
 
@@ -86,11 +85,13 @@ AirTrail (`chain-auth-airtrail`,
 [#1455](https://github.com/DevSecNinja/truenas-apps/pull/1455)), Immich and
 Dawarich use the loose limit for the same cold-load burst.
 
-### Local Pilot Bootstrap Decision 2026-11-22
+### Bootstrap Decision 2026-11-22
 
-**Operator choice — 2026-11-22:** proceed locally
-without a technical bootstrap access restriction, accepting first-admin claim
-risk. This is not a takeover fix and is **not covered by the backup exception**.
+**Operator choice, 2026-11-22:** deploy without a technical bootstrap access
+restriction, accepting first-admin claim risk. This is not a takeover fix and
+is **not covered by the backup exception**. The production instance's first
+administrator is claimed; the risk returns whenever a fresh, empty instance
+is started, for example during a rebuild.
 
 On a fresh instance, unauthenticated `POST /api/signup/setup` creates the first
 administrator; any reachable client can claim first. Closed ordinary
@@ -105,11 +106,16 @@ undo a possible compromise.
 
 ## First-Run Setup
 
-### Controlled Post-Merge Operator Handoff
+### Fresh Deployment Runbook
 
-Execute **only after PR #949 is merged and the operator is ready**, with valid
+Pocket ID is already deployed on svlnas. Use this sequence only when the
+`pocket-id` TrueNAS Custom App does not exist, for example a fresh deployment
+or a rebuild after the Custom App was deleted, with valid
 [backup exception clearance](#temporary-backup-risk-exception-2026-11-21).
-These actions had not been performed as of 2026-11-22.
+Step 1 relies on the missing Custom App to skip deployment. If the Custom App
+still exists, `dccd-app pocket-id` can start an empty instance at once, before
+you are ready to claim the first admin. To recover existing identity state, follow the
+[restore procedure](https://homelab.devsecninja.com/BACKUP/#pocket-id-coverage-and-restore).
 
 On `svlnas`, use the deployment user with aliases already sourced from
 `/mnt/vm-pool/apps/scripts/aliases.sh`. Coordinate cron from initial sync
@@ -159,7 +165,7 @@ dccd-all
 **5. Immediately claim and verify the intended administrator, then complete acceptance.**
 
 - Open `https://id.${DOMAINNAME}/setup` immediately. Follow the
-    [bootstrap decision](#local-pilot-bootstrap-decision-2026-11-22), including
+    [bootstrap decision](#bootstrap-decision-2026-11-22), including
     isolation if unexpectedly claimed, before adding real accounts or clients.
 - Enroll primary and separately stored spare hardware passkeys. Keep
     registration administrator-controlled and test lost-primary recovery;
@@ -170,8 +176,9 @@ dccd-all
 - Independently recover the original app key, backup passphrase and host
     access. Test native recovery, representative uploads, real passkey/OIDC
     signing, client authorization/denial and applicable mobile flows.
-- Confirm Entra/TFA/Immich/Outline behavior is unchanged before resuming
-    coordinated automation. Synthetic evidence does not replace these checks.
+- Confirm Entra sign-in and every existing OIDC client still work before
+    resuming coordinated automation. Synthetic evidence does not replace these
+    checks.
 
 **6. Capture and verify a post-enrollment recovery point.**
 
@@ -183,9 +190,9 @@ dccd-all
 
 Verify a **new successful job `01` completion and fresh encrypted artifact/SHA1
 pair from after enrollment**, not the earlier pre-admin backup. Use the
-[bounded restore procedure](https://homelab.devsecninja.com/BACKUP/#pocket-id-blocked-candidate-coverage-and-future-restore)
+[bounded restore procedure](https://homelab.devsecninja.com/BACKUP/#pocket-id-coverage-and-restore)
 and independently recovered original keys to verify that this recovery point
-includes the intended admin, passkeys and clients **before production reliance**.
+includes the intended admin, passkeys and clients **before relying on it**.
 This extra run does not change the one-shot backup cadence.
 
 ### Enrollment and Independent Recovery Policy
@@ -246,7 +253,7 @@ Exact image indexes and reviewed AMD64 identities are recorded once in the
 | `pocket-id-db-backup` | `docker.io/nfrastack/db-backup:4.9.2`            | One-shot Online Backup API job; root s6 supervisor creates image-local `pocketbackup` matching the app UID/primary GID |
 | `pocket-id-init`      | `docker.io/library/busybox:1.38.0`               | Validates inputs, sets only `./data` root to PUID/PGID `3133:3133`, mode `0700`; never `./config`                      |
 
-The [declared identity](https://homelab.devsecninja.com/INFRASTRUCTURE/#pocket-id-candidate-identity-reservation)
+The [declared identity](https://homelab.devsecninja.com/INFRASTRUCTURE/#pocket-id-identity)
 is allocated and unavailable for reuse; provision it using the first-run helper.
 Init is nonrecursive, with read-only root and only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`.
 Review any descendant ownership repair separately; synthetic tests do not prove TrueNAS ACL behavior.
@@ -270,9 +277,10 @@ scope are unchanged. Only app/init load per-app `.env`; all three load
 Each OIDC client needs its own encrypted credentials and an exact redirect
 allowlist, stored with the consuming app. Do not reuse or modify active
 Entra/client credentials. The Traefik Forward Auth client is described in
-[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client). Dozzle
-is also a Pocket ID OIDC client; its client settings, claims and recovery are
-in the [Dozzle README](dozzle.md#authentication-and-authorization).
+[Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client). Dozzle,
+AirTrail, Dawarich and TREK each have their own Pocket ID OIDC client,
+documented in their READMEs; for example, Dozzle's client settings, claims and
+recovery are in the [Dozzle README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization).
 
 ### Database Backup
 
@@ -306,13 +314,13 @@ authenticity or full recovery.
 Keep the healthy writer and readable WAL/SHM available. Missing SHM reproduced
 a conditional read-only open failure; it does not explain every platform
 failure. Never use a read-write/`immutable` shortcut or arbitrary startup sleep.
-Follow the [single restore procedure](https://homelab.devsecninja.com/BACKUP/#pocket-id-blocked-candidate-coverage-and-future-restore);
+Follow the [single restore procedure](https://homelab.devsecninja.com/BACKUP/#pocket-id-coverage-and-restore);
 storage-layer coverage must be verified separately.
 
 ## Current Adoption Review 2026-11-22
 
-This is the authoritative current decision record. Dated evidence below is
-not a live CI/head assertion, production deployment or merge approval.
+This is the authoritative adoption record for the deployed artifacts. Dated
+evidence below is not a live CI/head assertion.
 Follow the [image-adoption policy](https://homelab.devsecninja.com/ARCHITECTURE/#image-selection-upstream-dependency-maintenance);
 no downstream dependency-lock patch or fork is an approved workaround.
 
@@ -374,8 +382,8 @@ passkey/client or TrueNAS storage acceptance.
 The **coordinator**, not the user, defined the scope and **2026-12-21
 review/expiry**. This temporarily accepts unsupported/unpatched maintenance
 and residual dated-findings uncertainty for **Pocket ID backup only**.
-It does not itself authorize activation, merge or production reliance;
-app/init clearance, pilot authorization and bootstrap risk are separate.
+It covers the backup job only; app/init clearance and the
+[bootstrap decision](#bootstrap-decision-2026-11-22) are separate records.
 
 The approval originated on November 21. The November 22 environment change
 removed inherited app secrets/domain from the backup job: a least-secret
@@ -466,13 +474,13 @@ Dated local passes: 11 selected mandatory hooks, 296 BATS tests including
 42 Pocket ID cases, 12 separate Node policy/compatibility cases, strict
 materialized MkDocs and 8 distinct canonical documentation targets.
 [Original validation record](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#local-validation-2026-11-22).
-These predate this editorial cleanup and are not current remote CI outcomes.
-No production deployment or real OIDC/passkey-flow proof is recorded.
+These predate the production deployment and are not current remote CI
+outcomes.
 
 ## Historical Evidence
 
 These immutable records preserve prior evidence, not current procedures or
-still-open candidate gates. Use the [current runbook](#controlled-post-merge-operator-handoff).
+still-open candidate gates. Use the [current runbook](#fresh-deployment-runbook).
 
 | Evidence date | Record and limits                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -486,16 +494,18 @@ still-open candidate gates. Use the [current runbook](#controlled-post-merge-ope
 Implementation history: [original guard](https://github.com/DevSecNinja/truenas-apps/commit/49f0027c199a6e62bc62a7444faadd12c4f2eff4),
 [umask/replacement proof](https://github.com/DevSecNinja/truenas-apps/commit/c893b8ce5c54cc1ee04757d8d5d8d3ca7da5930a),
 [v2.19.3 refresh](https://github.com/DevSecNinja/truenas-apps/commit/343bd75773aae8e8cb626727da32b90621a75343),
-[pilot wiring](https://github.com/DevSecNinja/truenas-apps/commit/5646268cd9fc06b6ba8b62472f89d3cd882e0233),
+[initial deployment wiring](https://github.com/DevSecNinja/truenas-apps/commit/5646268cd9fc06b6ba8b62472f89d3cd882e0233),
 [CI fixtures](https://github.com/DevSecNinja/truenas-apps/commit/275905da70ad578d256c0b2d7610e81261c32737).
 
 ## Traefik Forward Auth OIDC Client
 
 [Traefik Forward Auth](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md) offers Pocket ID as a second
-provider next to Entra ID on svlnas. This adds an OIDC client to the pilot. Every app behind `chain-auth@file` or a `chain-auth-*` variant now shows
-a provider chooser, so Pocket ID becomes a login option for all of them. It is
-the Pocket ID client credentials are required to deploy Traefik Forward Auth on svlnas, even for Entra-only users, because its init container fails without them. Entra sign-in does not need Pocket ID to be reachable at login time, and the pilot status above is unchanged.
-svlazext stays Entra-only.
+provider next to Entra ID on svlnas. Every app behind `chain-auth@file` or a
+`chain-auth-*` variant shows a provider chooser, so Pocket ID is a login option
+for all of them. The Pocket ID client credentials are required to deploy
+Traefik Forward Auth on svlnas, even for Entra-only users, because its init
+container fails without them. Entra sign-in does not need Pocket ID to be
+reachable at login time. svlazext stays Entra-only.
 
 | Setting             | Value                                                                                                                       |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -515,8 +525,8 @@ No Traefik Forward Auth `?if=` condition is used.
 
 Pocket ID keeps `chain-no-auth-pocket-id@file`, which has no Forward Auth, so
 its own login and recovery do not depend on Forward Auth. The Traefik Forward
-Auth container must be able to reach
-`https://id.${DOMAINNAME}`; this is unverified and needs a post-deploy check.
+Auth container must be able to reach `https://id.${DOMAINNAME}`, which needs
+the gateway DNS record described below.
 Follow the [manual setup and verification steps](https://github.com/DevSecNinja/truenas-apps/blob/main/services/traefik-forward-auth/README.md#pocket-id-manual-setup)
 in the Traefik Forward Auth page.
 
@@ -530,9 +540,9 @@ Without it, the callback at `https://auth.<DOMAINNAME>/oauth2/callback` shows
 
 ## Optional Per-App Cutover and Rollback
 
-Future integrations, including TREK, need separate approval, explicit identity
-mapping (never email-only), authorization/denial testing and reversible
-per-app checkpoints. No automatic migration or failover is provided.
+Each further integration needs separate approval, explicit identity mapping
+(never email-only), authorization/denial testing and reversible per-app
+checkpoints. No automatic migration or failover is provided.
 The [archived per-app planning notes](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#optional-per-app-cutover-and-rollback)
 are not part of this deployment runbook.
 

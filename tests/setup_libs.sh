@@ -11,7 +11,7 @@ LIBS_DIR="${SCRIPT_DIR}/libs"
 # renovate: datasource=github-releases depName=bats-core/bats-support
 BATS_SUPPORT_VERSION="v0.3.0"
 # renovate: datasource=github-releases depName=bats-core/bats-assert
-BATS_ASSERT_VERSION="v2.1.0"
+BATS_ASSERT_VERSION="v2.2.4"
 # renovate: datasource=github-releases depName=bats-core/bats-file
 BATS_FILE_VERSION="v0.4.0"
 
@@ -34,6 +34,12 @@ download_lib() {
 }
 
 mkdir -p "${LIBS_DIR}"
+# Lefthook runs several BATS hooks in parallel, and each may call this script.
+# Serialise them so one run never replaces a library another run is loading.
+if command -v flock >/dev/null 2>&1; then
+    exec 9>"${LIBS_DIR}/.setup.lock"
+    flock 9
+fi
 download_lib "bats-support" "${BATS_SUPPORT_VERSION}"
 download_lib "bats-assert" "${BATS_ASSERT_VERSION}"
 download_lib "bats-file" "${BATS_FILE_VERSION}"

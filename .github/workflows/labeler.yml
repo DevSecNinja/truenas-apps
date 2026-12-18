@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   labeler:
-    uses: DevSecNinja/.github/.github/workflows/labeler.yml@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+    uses: DevSecNinja/.github/.github/workflows/labeler.yml@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
     with:
       # This repository's rules; the reusable workflow defaults to
       # .github/pr-labeler.yaml, which doesn't exist here.
