@@ -503,10 +503,13 @@ svlazext stays Entra-only.
 | Allowed User Groups | One dedicated group, for example `forward-auth-users`                                                                       |
 | Credentials         | `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` in the Traefik Forward Auth `secret.sops.env`, not in this app's `.env` |
 
-Access is restricted only on the Pocket ID side. With Allowed User Groups
-limited to one group, other Pocket ID users cannot sign in through Forward Auth.
-An empty list allows every Pocket ID user, so set the group before the first
-login. No Traefik Forward Auth `?if=` condition is used.
+Access is restricted only on the Pocket ID side. Keep the client's access on
+**Selected user groups** with only that group ticked, so other Pocket ID users
+cannot sign in through Forward Auth. **All Users** lets every Pocket ID user
+sign in. **Selected user groups** with no group ticked denies everyone; new
+clients start in that mode, so tick the group before the first login
+([`IsUserGroupAllowedToAuthorize`](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/oidc/authorization_service.go#L938-L952)).
+No Traefik Forward Auth `?if=` condition is used.
 
 Pocket ID keeps `chain-no-auth-pocket-id@file`, which has no Forward Auth, so
 its own login and recovery do not depend on Forward Auth. The Traefik Forward

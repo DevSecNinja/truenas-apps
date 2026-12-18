@@ -150,7 +150,7 @@ These steps are manual and have not been run on a host. Complete them before the
     | PKCE                | Enabled                                     |
     | Allowed User Groups | Only the group from step 1                  |
 
-    Use the exact callback URL. Leaving Allowed User Groups empty lets every Pocket ID user sign in.
+    Use the exact callback URL. Keep the client's access on **Selected user groups** with only that group ticked. **All Users** lets every Pocket ID user sign in. **Selected user groups** with no group ticked denies everyone; new clients start in that mode, so tick the group before the first login ([`IsUserGroupAllowedToAuthorize`](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/oidc/authorization_service.go#L938-L952), v2.19.3).
 3. Copy the client ID and client secret from the new client.
 4. Add both values to the svlnas secret file before merging. Do not use `secret.svlazext.sops.env`:
 
