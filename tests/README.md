@@ -24,6 +24,7 @@ tests/
 │   ├── run.sh                 # Runner: list, plan, run, clean, check
 │   ├── run.bats               # Runner guards, mocked (runs in CI)
 │   └── db-backup-v5/          # One directory per scenario
+├── host-init/                 # Mocked host-init.sh Avahi block and re-apply watcher tests (7 tests)
 ├── sops-secrets/
 │   ├── helpers/               # Shared fixtures and command mocks
 │   ├── unit/                  # Mocked secret-generation tests (21 tests)
@@ -79,6 +80,7 @@ mise exec -- bats tests/dccd/integration/
 mise exec -- bats tests/sops-secrets/unit/
 mise exec -- bats tests/sops-secrets/integration/
 mise exec -- bats tests/truenas-destroy-app/integration
+mise exec -- bats tests/host-init/
 DCCD_E2E=1 mise exec -- bats tests/dccd/e2e/
 ```
 
@@ -170,6 +172,19 @@ mise exec -- bats tests/truenas-destroy-app/integration
 The mocks validate the command sequence only. The `midclt` `app.delete`, `user.delete`, and
 `group.delete` payloads have not been confirmed on a real TrueNAS host, so use `--dry-run` first on
 the first real run.
+
+### Host-init tests (`tests/host-init/`)
+
+`avahi.bats` contains 7 mocked tests for the Avahi block of `scripts/host-init.sh` and its
+`host-init-avahi.path` re-apply watcher. `systemctl` and `systemd-run` are replaced by shell
+function mocks and the config and lock paths point into a temporary directory, so no TrueNAS host
+is needed. CI runs the suite, and a dedicated `host-init-tests` lefthook
+pre-commit command runs it when `scripts/host-init.sh`, `scripts/lib/log.sh`, `tests/host-init/`
+or `tests/setup_libs.sh` change:
+
+```sh
+mise exec -- bats tests/host-init/
+```
 
 ### E2E tests (`tests/dccd/e2e/`)
 
