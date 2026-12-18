@@ -52,8 +52,8 @@ DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.1.0@sha256:ba22f39d350e84a0f
 # Used only when age is not on PATH (the TrueNAS host). Renovate bumps the
 # version; update AGE_SHA256 from the release's linux-amd64 asset digest.
 # renovate: datasource=github-releases depName=FiloSottile/age
-AGE_VERSION="v1.3.2"
-AGE_SHA256="cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
+AGE_VERSION="v1.4.0"
+AGE_SHA256="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 
 PREFIX="${V5_PREFIX:-backup-v5}"
 LABEL="${V5_LABEL:-io.github.devsecninja.test=backup-v5}"
