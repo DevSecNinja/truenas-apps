@@ -203,14 +203,17 @@ This offline suite reads the Git index, so pre-commit checks the staged state an
 checked-out commit. `paths.bats` requires every `docs/services` entry to be a symlink to
 `../../services/<name>/README.md`, rejects symlink targets with line breaks or untracked
 destinations, blocks staged changes that retype or retarget an existing symlink (deleting one is
-allowed), and rejects tracked paths containing `*`, `?` or `[`. `dprint_scope.bats` checks that the
+allowed), and rejects tracked paths containing `*`, `?` or `[` or starting with `:`.
+`stage_fixed.bats` reads the staged `.lefthook.toml` and `docs/dprint.json` and checks that the
 dprint hook covers root-level and nested Markdown, keeps `stage_fixed` and
-`--allow-no-files -- {staged_files}`, and that `docs/dprint.json` excludes `services/**`.
+`--allow-no-files -- {staged_files}`, that `docs/dprint.json` excludes `services/**`, and that every
+`stage_fixed` command starts with `scripts/lefthook-safe-paths.sh`.
 
 On a `core.symlinks=false` checkout the `docs/services` links are plain text files, and a formatter
 appending a newline would commit a broken link target. Lefthook's `stage_fixed` re-stages files
-with `git add --force -- <paths>`, which expands `*`, `?` and `[` as pathspec globs and could stage
-unrelated changes.
+with `git add --force -- <paths>`, which reads `*`, `?`, `[` and a leading `:` as pathspec syntax
+and could stage unrelated changes. `lefthook-safe-paths.sh` rejects such paths before the
+formatter runs, so the index stays unchanged.
 
 Lefthook runs the suite on every commit (`repo-path-tests`) and CI runs it from
 `.github/workflows/test.yml`. Run it locally with:

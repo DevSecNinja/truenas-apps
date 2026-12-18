@@ -8,8 +8,10 @@
 # hook's stage_fixed) then commits as a broken target.
 #
 # Pathspec globs: Lefthook's stage_fixed re-stages files with
-# `git add --force -- <paths>`, which expands *, ? and [ as globs. A path
-# containing them could stage unrelated unstaged changes.
+# `git add --force -- <paths>`, which expands *, ? and [ as globs and reads a
+# leading : as pathspec magic. A path like that could stage unrelated changes.
+# scripts/lefthook-safe-paths.sh blocks them at commit time; this catches any
+# that reach the tree another way.
 
 setup() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
@@ -123,13 +125,13 @@ resolve_link() {
     fi
 }
 
-@test "tracked paths contain no pathspec glob characters" {
+@test "tracked paths contain no pathspec glob characters or leading colon" {
     local path found=""
     while IFS= read -r -d '' path; do
-        [[ "${path}" == *[\*\?\[]* ]] && found+="${path}"$'\n'
+        [[ "${path}" == :* || "${path}" == *[\*\?\[]* ]] && found+="${path}"$'\n'
     done < <(git -C "${REPO_ROOT}" ls-files -z)
     if [ -n "${found}" ]; then
-        printf 'rename these; lefthook stage_fixed would expand them as git pathspec globs:\n%s' "${found}"
+        printf 'rename these; lefthook stage_fixed would read them as git pathspec patterns:\n%s' "${found}"
         return 1
     fi
 }

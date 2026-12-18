@@ -12,7 +12,9 @@ glob = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
 run = "mise exec -- checkov --skip-download -d . --skip-path tests/libs"
 
 [pre-commit.commands.format-yaml]
-run = "mise exec -- yamlfmt {staged_files}"
+# Every stage_fixed command starts with lefthook-safe-paths: stage_fixed re-stages with
+# `git add -- <paths>`, which would expand *, ? and [ (and a leading :) as pathspecs.
+run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- yamlfmt {staged_files}"
 glob = ["**/*.yaml", "**/*.yml"]
 stage_fixed = true
 
@@ -25,7 +27,7 @@ glob = ["**/*.sh", "tests/**/*.bash"]
 exclude = ["scripts/lib/**"]
 
 [pre-commit.commands.shfmt]
-run = "mise exec -- shfmt --write {staged_files}"
+run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- shfmt --write {staged_files}"
 glob = ["**/*.sh", "tests/**/*.bash"]
 exclude = ["scripts/lib/**"]
 stage_fixed = true
@@ -50,8 +52,8 @@ glob = ["services/**/compose.yaml", "services/**/compose.yml", "services/**/dock
 # --allow-no-files: dprint.json excludes some Markdown (e.g. CHANGELOG.md, .github/skills/**); without it a commit staging only those exits 14.
 # "*.md" is listed separately because lefthook's default glob matcher needs a directory for "**/".
 # docs/dprint.json excludes the docs/services/*.md symlinks: with core.symlinks=false dprint would add a newline to the link target and stage_fixed would commit it.
-# tests/repo guards these settings, symlink integrity and paths that git would expand as pathspec globs.
-run = "mise exec -- dprint fmt --allow-no-files -- {staged_files}"
+# tests/repo guards these settings and symlink integrity.
+run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- dprint fmt --allow-no-files -- {staged_files}"
 glob = ["*.md", "**/*.md"]
 stage_fixed = true
 
@@ -61,7 +63,7 @@ glob = ["docs/**", "mkdocs.yml"]
 
 [pre-commit.commands.dotenv-linter]
 # Skip on arm (aqua backend has no arm builds) and when the binary is unavailable.
-run = "uname -m | grep -qE 'aarch64|arm64' || ! mise exec -- command -v dotenv-linter >/dev/null 2>&1 || mise exec -- dotenv-linter fix --no-backup {staged_files}"
+run = "bash scripts/lefthook-safe-paths.sh {staged_files} && { uname -m | grep -qE 'aarch64|arm64' || ! mise exec -- command -v dotenv-linter >/dev/null 2>&1 || mise exec -- dotenv-linter fix --no-backup {staged_files}; }"
 glob = ["services/shared/env/*.env"]
 exclude = ["**/*.sops.env"]
 stage_fixed = true
