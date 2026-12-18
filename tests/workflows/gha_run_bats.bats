@@ -66,7 +66,7 @@ run_script() {
 }
 
 @test "a --jobs flag in BATS_ARGS is rejected so it cannot bypass the fallback" {
-    for flag in "--jobs 8" "--jobs=8" "-j 8" "-j8"; do
+    for flag in "--jobs 8" "--jobs=8" "-j 8" "-j8" "-Tj 8" "-pTj 8" "-jT 8"; do
         BATS_JOBS=4 BATS_ARGS="--filter x ${flag}" run_script
         [ "${status}" -eq 2 ]
         [[ "${output}" == *"::error::Set parallelism with the jobs input, not '${flag%% *}' in bats-args"* ]]
@@ -84,9 +84,9 @@ run_script() {
 }
 
 @test "bats receives every word of a multiline BATS_ARGS exactly as checked" {
-    BATS_ARGS=$'--filter x\n--filter-tags unit\t--print-output-on-failure\n' run_script
+    BATS_ARGS=$'--filter jobs\n--filter-tags unit\t-Tp\n' run_script
     [ "${status}" -eq 0 ]
-    [ "$(cat "${BATS_TEST_TMPDIR}/bats.args")" = "exec -- bats --formatter tap --report-formatter junit --output . --filter x --filter-tags unit --print-output-on-failure tests/a tests/b" ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/bats.args")" = "exec -- bats --formatter tap --report-formatter junit --output . --filter jobs --filter-tags unit -Tp tests/a tests/b" ]
 }
 
 @test "status lines go to stderr so stdout stays pure TAP" {

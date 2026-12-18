@@ -19,15 +19,14 @@ fi
 # BATS_JOBS is the only way to set parallelism: a --jobs in BATS_ARGS would
 # override it and bypass the serial fallback. The array is split on every
 # space, tab and newline, and bats receives exactly the words checked here.
+# Bats unpacks bundled short options (-Tj 8 becomes -T -j 8), so any
+# single-dash word containing j is rejected too.
 read -r -d '' -a extra_args <<<"${BATS_ARGS:-}" || true
 for arg in "${extra_args[@]}"; do
-    case "${arg}" in
-    -j | -j* | --jobs | --jobs=*)
+    if [[ "${arg}" == --jobs || "${arg}" == --jobs=* || "${arg}" =~ ^-[^-]*j ]]; then
         echo "::error::Set parallelism with the jobs input, not '${arg}' in bats-args" >&2
         exit 2
-        ;;
-    *) ;;
-    esac
+    fi
 done
 
 jobs_args=()
