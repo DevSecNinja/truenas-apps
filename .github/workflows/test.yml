@@ -54,6 +54,8 @@ jobs:
         tests/immich tests/pocket-id tests/traefik-forward-auth tests/traefik tests/host
         tests/trek/integration tests/airtrail/integration tests/trek-export tests/openclaw tests/dozzle tests/alloy tests/dawarich
         tests/workflows tests/homepage
+      # Test files run in parallel; scripts/gha-run-bats.sh falls back to serial without GNU parallel.
+      jobs: "4"
       check-name: "Unit & Integration Tests"
 
   e2e:
