@@ -170,6 +170,12 @@ The documented `yq` dependency for `dccd.sh -S <server>` is separate: it
 applies to non-TrueNAS server mode and is explicitly installed by that server's
 provisioning.
 
+**Secrets and sudo audit logging:** TrueNAS 24.10 to 25.10 sudo logs the argv
+and environment of every child process of a cron job. Host scripts must never
+export secrets or put them on argv: read keys with `read_dotenv_value` into
+unexported variables and pass secrets on stdin. See
+[Sudo Audit Logging and Secret Hygiene](../docs/INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene).
+
 ## Adding a New App
 
 Use the skill at `.github/skills/new-docker-app/SKILL.md` as a checklist. Key steps:
