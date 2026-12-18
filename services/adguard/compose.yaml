@@ -354,6 +354,7 @@ services:
 networks:
   adguard-frontend:
     name: adguard-frontend
+    enable_ipv6: false
     driver: bridge
     ipam:
       # ip_range restricts Docker's dynamic IPAM to .128–.254 so the static IPs
@@ -366,5 +367,6 @@ networks:
           ip_range: 172.30.53.128/25
   adguard-backend:
     name: adguard-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

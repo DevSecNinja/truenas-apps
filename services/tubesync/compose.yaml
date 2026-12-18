@@ -87,4 +87,5 @@ services:
 networks:
   tubesync-frontend:
     name: tubesync-frontend
+    enable_ipv6: false
     driver: bridge

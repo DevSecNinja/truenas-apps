@@ -326,6 +326,7 @@ services:
 networks:
   gatus-frontend:
     name: gatus-frontend
+    enable_ipv6: false
     driver: bridge
     ipam:
       # ip_range restricts Docker's dynamic IPAM to .0/30 (usable .2-.3) so the
@@ -338,5 +339,6 @@ networks:
           ip_range: 172.30.100.0/30
   gatus-backend:
     name: gatus-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

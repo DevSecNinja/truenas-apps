@@ -45,7 +45,7 @@ services:
       retries: 3
 
   changedetection:
-    image: docker.io/dgtlmoon/changedetection.io:0.70.4@sha256:b6aae2572a0bf1a671b1b202365ddcfe16a31fa8a60be89df606705731b55f8b
+    image: docker.io/dgtlmoon/changedetection.io:0.71.1@sha256:abac7e59b7dd891e25b4f9aba264335fc382c4bfd0fea57c33b0aca336784351
     container_name: changedetection
     depends_on:
       changedetection-init:
@@ -107,7 +107,7 @@ services:
     labels:
       - homepage.group=Productivity
       - homepage.name=changedetection.io
-      - homepage.icon=changedetection.svg
+      - homepage.icon=sh-changedetection-light
       - homepage.href=https://changedetection.${DOMAINNAME}
       - homepage.description=Website Change Monitoring
       - "traefik.enable=true"
@@ -242,6 +242,7 @@ services:
 networks:
   changedetection-frontend:
     name: changedetection-frontend
+    enable_ipv6: false
     driver: bridge
   changedetection-browser:
     name: changedetection-browser
@@ -254,4 +255,5 @@ networks:
           ip_range: 172.30.100.16/30
   changedetection-browser-egress:
     name: changedetection-browser-egress
+    enable_ipv6: false
     driver: bridge

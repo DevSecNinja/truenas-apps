@@ -226,9 +226,9 @@ Two consequences worth knowing:
 
 Background: ADR 0005 in `DevSecNinja/.github` (`docs/design-decisions/0005-pr-age-cooldown-for-untrusted-timestamps.md`), which classifies `pr-cooldown` as a load-bearing control. For why `docker.io` is preferred when the same image is available on several registries, see [Architecture § Image Selection: Registry Preference](ARCHITECTURE.md#image-selection-registry-preference).
 
-#### Homepage frozen-candidate pilot
+#### Frozen-candidate cohort
 
-The pilot started with Homepage and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
+This rule started as a Homepage pilot and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
 
 - **Traefik:** `dhi.io/traefik` — single-image update coverage for important infrastructure.
 
@@ -265,6 +265,21 @@ Docker Hardened Images prune entire minor lines. When the tag a compose file is 
 ### Rule precedence note
 
 `packageRules` are applied in the order they appear across all `extends` entries — **last matching rule wins** for each property. `autoMerge.json5` is loaded before `packageRules.json5`, so `packageRules.json5` must not contain a `matchManagers: ["github-actions"]` timing rule or it would override the 3-day exception for `actions/*`.
+
+## Changing an Existing Docker Network
+
+Docker cannot change `enable_ipv6`, IPAM/subnet, `internal` or the driver of a
+network that already exists. A PR that changes any of these on an existing
+network must start its description with this owner step:
+
+> **Owner step before merging:** pause scheduled DCCD on every affected server,
+> then follow
+> [Recreating Networks After a Configuration Change](ARCHITECTURE.md#recreating-networks-after-a-configuration-change).
+
+Merging it while DCCD is scheduled lets the next run stop apps whose network
+is still attached to Traefik or Alloy and leave them down, as on 2026-12-17.
+Adding a new network needs no owner step. Neither does changing only which
+networks a service joins.
 
 ## Commit Message Convention
 

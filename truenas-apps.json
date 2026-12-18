@@ -5,6 +5,11 @@
       "account_id": 3101,
       "admin_group_member": false
     },
+    "airtrail": {
+      "account_name": "svc-app-airtrail",
+      "account_id": 3140,
+      "admin_group_member": false
+    },
     "alloy": {
       "account_name": "svc-app-alloy",
       "account_id": 3125,
@@ -88,6 +93,11 @@
     "trek": {
       "account_name": "svc-app-trek",
       "account_id": 3134,
+      "admin_group_member": false
+    },
+    "trek-export": {
+      "account_name": "svc-app-trek-export",
+      "account_id": 3137,
       "admin_group_member": false
     },
     "unifi": {

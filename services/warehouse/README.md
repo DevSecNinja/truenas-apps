@@ -21,12 +21,15 @@ workstation route are follow-up changes listed under [Roadmap](#roadmap).
 
 ## Compose Files
 
-- [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/compose.yaml)
-- [config/initdb/10-warehouse-roles.sql](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/config/initdb/10-warehouse-roles.sql)
-- [config/postgres/pg_hba.conf](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/config/postgres/pg_hba.conf)
-- [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/warehouse/secret.sops.env)
-
-These source links target the repository's default branch.
+- `services/warehouse/compose.yaml`: init, database, backup, and exporter.
+- `services/warehouse/config/initdb/10-warehouse-roles.sql`: first-init role
+    bootstrap.
+- `services/warehouse/config/postgres/pg_hba.conf`: client authentication.
+- `services/warehouse/secret.sops.env`: encrypted secrets.
+- `services/_bootstrap/compose.yaml`: owns the internal `warehouse-backend`
+    network.
+- `services/alloy/compose.yaml` and `services/alloy/config/config.alloy`: the
+    `postgres_warehouse` scrape over `warehouse-backend`.
 
 ## Access
 

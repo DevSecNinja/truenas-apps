@@ -85,4 +85,5 @@ services:
 networks:
   excalidraw-frontend:
     name: excalidraw-frontend
+    enable_ipv6: false
     driver: bridge

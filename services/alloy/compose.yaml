@@ -84,6 +84,7 @@ services:
       # joins those networks to scrape the exporters' :9187 endpoint. These
       # apps run on svlnas only — compose.svlazext.yaml drops these networks
       # via `networks: !override`.
+      - airtrail-backend
       - dawarich-backend
       - immich-backend
       - outline-backend
@@ -157,6 +158,10 @@ services:
       - "gatus.headers.Host=alloy.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+      # Config hash — triggers container recreation when ./config changes.
+      # Alloy only reloads config.alloy on SIGHUP or POST /-/reload; it does
+      # not watch the file, so without this label edits never take effect.
+      - "config.sha256=${CONFIG_HASH:-}"
 
   # LinuxServer socket-proxy runs as root by design (requires Docker socket access).
   # See: https://github.com/linuxserver/docker-socket-proxy
@@ -183,6 +188,9 @@ services:
       - NETWORKS=1 # Required: discovery.docker queries /networks to compute network labels
       - PING=1 # Required: socket-proxy healthcheck endpoint
       - VERSION=1 # Required: Docker API version negotiation
+      # Required: loki.source.docker tails /containers/{id}/logs. socket-proxy
+      # 3.4.3+ denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
+      - ALLOW_LOGS=1
       - POST=0 # Disallow any POST operations (effectively read-only)
     security_opt:
       - no-new-privileges=true
@@ -207,6 +215,7 @@ services:
 networks:
   alloy-frontend:
     name: alloy-frontend
+    enable_ipv6: false
     driver: bridge
     # Pinned subnet so Traefik's metrics-ipallowlist middleware (in
     # config/rules/middlewares.yml) can restrict :8082 (Prometheus metrics
@@ -216,6 +225,7 @@ networks:
         - subnet: 172.30.100.8/29
   alloy-backend:
     name: alloy-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   dawarich-backend:
@@ -223,6 +233,9 @@ networks:
     external: true
   immich-backend:
     name: immich-backend
+    external: true
+  airtrail-backend:
+    name: airtrail-backend
     external: true
   outline-backend:
     name: outline-backend

@@ -1,0 +1,15 @@
+---
+http:
+  routers:
+    # Prometheus /metrics for Alloy (metrics.prometheus.manualRouting in
+    # traefik.yml). The metrics entrypoint adds metrics-ipallowlist to this
+    # router. The file provider loads this router and that middleware in the
+    # same configuration, so the router never references a middleware that
+    # has not loaded yet. Routers without explicit entrypoints also attach
+    # to :8082; the high priority keeps this router evaluated first.
+    metrics:
+      entryPoints:
+        - metrics
+      rule: "PathPrefix(`/metrics`)"
+      priority: 2147483647
+      service: prometheus@internal
