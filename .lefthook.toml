@@ -15,7 +15,7 @@ run = "mise exec -- checkov --skip-download -d . --skip-path tests/libs"
 # Every stage_fixed command starts with lefthook-safe-paths: stage_fixed re-stages with
 # `git add -- <paths>`, which would expand *, ? and [ (and a leading :) as pathspecs.
 run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- yamlfmt {staged_files}"
-glob = ["**/*.yaml", "**/*.yml"]
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
 stage_fixed = true
 
 [pre-commit.commands.gitleaks]
@@ -37,7 +37,7 @@ run = "mise exec -- trivy fs --scanners misconfig,secret ."
 
 [pre-commit.commands.yamllint]
 run = "mise exec -- yamllint {staged_files}"
-glob = ["**/*.yaml", "**/*.yml"]
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
 
 [pre-commit.commands.zizmor]
 run = "mise exec -- zizmor {staged_files}"
