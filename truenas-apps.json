@@ -105,6 +105,11 @@
       "account_id": 3108,
       "admin_group_member": false
     },
+    "warehouse": {
+      "account_name": "svc-app-warehouse",
+      "account_id": 3139,
+      "admin_group_member": false
+    },
     "wmbusmeters": {
       "account_name": "svc-app-wmbusmeters",
       "account_id": 3123,

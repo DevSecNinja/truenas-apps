@@ -267,7 +267,7 @@ services:
   open-archiver-valkey:
     # DHI offers this version, but authenticated pulls were unavailable in the
     # validation environment. Keep the tested upstream Alpine runtime.
-    image: docker.io/valkey/valkey:9.2.0-alpine3.24@sha256:c8e2d17498838af5d91e12eb7c11220b3434a7b7131a333e3af52ad5e0b80882
+    image: docker.io/valkey/valkey:9.2.1-alpine3.24@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66
     container_name: open-archiver-valkey
     depends_on:
       open-archiver-init:
