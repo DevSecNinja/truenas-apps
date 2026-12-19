@@ -224,6 +224,14 @@ MOCK
     fi
 }
 
+@test "dns-diagnostics: xtrace and allexport from the caller never expose the Redis password" {
+    run env SHELLOPTS=allexport bash -x "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
+    assert_success
+    refute_output --partial "s3cr"
+    run grep -F "s3cr" "${MOCK_CALLS}"
+    assert_failure
+}
+
 @test "dns-diagnostics: failures are reported and exit 1" {
     MOCK_UNHEALTHY=adguard-unbound MOCK_CACHE_STUCK=1 MOCK_REDIS_POLICY=noeviction \
         MOCK_WRONG_NAME=photos.example.test MOCK_NO_DNSSEC=1 MOCK_LEAK_NAME=plex.example.test MOCK_OLD_DIGEST=adguard \

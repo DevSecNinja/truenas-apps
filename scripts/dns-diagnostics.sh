@@ -18,6 +18,8 @@
 # decrypted services/adguard/.env and is printed as <DOMAINNAME> unless -S is
 # given.
 
+# Never trace or auto-export: the Redis password passes through shell variables.
+set +xa
 set -uo pipefail
 
 usage() {
