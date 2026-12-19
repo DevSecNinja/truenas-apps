@@ -1,7 +1,7 @@
 ---
 services:
   echo-server:
-    image: docker.io/mendhak/http-https-echo:42@sha256:a265f55c86cb3baead76fdf379dc8e9e6440ed121874e101e60b833e05bce8d4
+    image: docker.io/mendhak/http-https-echo:43@sha256:c4a81744e620ad3cfbffa97374c9c0e545bb3d132b07ebc7745cce6ddee745a1
     container_name: echo-server
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -50,7 +50,7 @@ services:
       ### Enable the server port
       - "traefik.http.services.echo-server.loadbalancer.server.port=${HTTP_PORT:-80}"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.echo-server-monitor.rule=Host(`echo.${DOMAINNAME}`)"
+      - "traefik.http.routers.echo-server-monitor.rule=Host(`echo.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.echo-server-monitor.entrypoints=monitoring"
       - "traefik.http.routers.echo-server-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.echo-server-monitor.service=echo-server"

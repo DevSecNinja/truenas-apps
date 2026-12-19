@@ -125,8 +125,9 @@ the Dawarich add-on has a dedicated [integration path](#dawarich-integration).
 
 ### Proxy Health and Log Privacy
 
-- `trek-monitor` matches only ``Host(`trek.${DOMAINNAME}`)`` and
-    ``Path(`/api/health/ready`)`` on `monitoring`, with `chain-no-auth@file`.
+- `trek-monitor` matches only ``Host(`trek.${DOMAINNAME}`)``,
+    ``Path(`/api/health/ready`)`` and ``Method(`GET`)`` on `monitoring`, with
+    `chain-no-auth@file`.
     Gatus uses `http://172.30.100.6:8444/api/health/ready`, the
     `Host: trek.${DOMAINNAME}` header, and `client.ignore-redirect=true`.
     The existing entrypoint-level `monitoring-ipallowlist@file` restricts sources

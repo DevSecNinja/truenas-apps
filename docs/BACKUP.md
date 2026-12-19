@@ -1319,7 +1319,10 @@ checks alone proves that an artifact decrypts or restores successfully.
     post-quantum keys by default, so generate new keys with `age-keygen -pq=false`.
     The age 1.4.0 stderr warning when decrypting X25519 files is informational.
 
-If any check fails, `dccd.sh` fails. Disable the check for one invocation with:
+If any check fails, `dccd.sh` fails. The failed run is reported to the Gatus
+`docker-compose-cd` endpoint, which alerts on the first failed run and
+resolves after five consecutive successful runs. Disable the check for one
+invocation with:
 
 ```sh
 DCCD_CHECK_BACKUPS=0 dccd-all
@@ -1457,7 +1460,8 @@ with the Compose label `dccd.backup=oneshot`:
     exit `0` without the marker fails.
 - Success prints `<service>: successful backup job confirmed in logs (Xm ago)`.
     A failure makes `dccd.sh` exit `1`, which is reported to the Gatus
-    `docker-compose-cd` endpoint like any other failed run.
+    `docker-compose-cd` endpoint like any other failed run. The endpoint
+    alerts on the first failure (see [How They Run](#how-they-run)).
 - The job must never print secrets; the marker carries only counts or a reason.
 
 Use the label rather than a `backup-check.sh` hook for a job that exits after

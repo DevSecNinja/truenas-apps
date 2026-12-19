@@ -172,7 +172,7 @@ services:
       - "traefik.http.routers.trek-register-deny.middlewares=trek-deny-all"
       - "traefik.http.routers.trek-register-deny.service=trek"
       - "traefik.http.middlewares.trek-deny-all.ipallowlist.sourcerange=192.0.2.1/32"
-      - "traefik.http.routers.trek-monitor.rule=Host(`trek.${DOMAINNAME}`) && Path(`/api/health/ready`)"
+      - "traefik.http.routers.trek-monitor.rule=Host(`trek.${DOMAINNAME}`) && Path(`/api/health/ready`) && Method(`GET`)"
       - "traefik.http.routers.trek-monitor.entrypoints=monitoring"
       - "traefik.http.routers.trek-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.trek-monitor.service=trek"

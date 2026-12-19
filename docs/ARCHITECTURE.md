@@ -193,12 +193,42 @@ candidate**, not a deployable service; gate any documented rollout commands.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/traefik/compose.yaml`, `services/trek-export/compose.yaml` (python).
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python).
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
 1. **Verify multi-arch before adoption.** This homelab runs both `svlnas` (x86_64) and `svlazext` (arm64). Confirm the catalog page lists `LINUX/AMD64` **and** `LINUX/ARM64`. DHI has previously republished tags as amd64-only manifest digests for short windows, breaking arm64 hosts (see commits `b3cfb8c`, `dbd9f59`, `d3660cb`).
 2. **Initial commit must be tag-only — no `@sha256` digest.** Renovate runs on an amd64 GitHub runner and pins the digest on its next pass. Pinning manually from a stale snapshot can lock the deployment to an amd64-only digest if the registry has not yet republished as multi-arch. The tag itself stays pinned (e.g. `8.6.2-debian13`) for reproducibility.
+
+### DHI VEX in the Image Scan
+
+A VEX (Vulnerability Exploitability eXchange) statement is a vendor's machine-readable assessment of whether a known vulnerability affects its product. The weekly Trivy image scan ([`scripts/gha-trivy-image-scan.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/gha-trivy-image-scan.sh)) applies the VEX statements Docker publishes for DHI, as recommended in Docker's [DHI scanning guide](https://docs.docker.com/dhi/how-to/scan/#trivy). All `dhi.io` images in use are `-debian13` variants, which do not use the DHI advisory feed, and Trivy cannot read that feed, which leaves VEX as the supported route.
+
+- **Scope.** Only `dhi.io` images get VEX. The script writes a temporary Trivy VEX repository config listing only the [DHI advisories repository](https://github.com/docker-hardened-images/advisories) and downloads it once per run with `trivy vex repo download` into the Trivy cache (`$TRIVY_CACHE_DIR`, default `~/.cache/trivy`). Non-DHI images are scanned exactly as before, because the repository also carries broad package-level statements, some with a versionless product ID, that would suppress findings in images that are not DHI.
+- **Image-level document.** Each `dhi.io` scan passes `--vex repo --skip-vex-repo-update` plus the image's own VEX document as a local file, located through the repository's `index.json`. Trivy identifies the image as `pkg:oci/<name>?repository_url=dhi.io/<name>`, while the DHI index keys it as `repository_url=dhi.io`, so `--vex repo` alone misses image-level statements that have no package-level entry. An image without an image-level document logs a warning and still gets the repository statements.
+- **Fail closed.** If the download fails or the index is missing, the `dhi.io` images count as failed scans. The script exits non-zero without writing the merged SARIF, no code scanning alert closes on a partial or unfiltered scan, and the scheduled run pages Grafana IRM as for any other scan failure.
+
+DHI `not_affected` statements are Docker's assessment, not this repository's. For each `dhi.io` image the script repeats the scan as JSON with `--show-suppressed` (SARIF would turn suppressed findings into alerts) and appends a **Suppressed image findings** table to the job summary of the "Trivy image vulnerability scan" job: image, package, installed version, vulnerability, severity, status, statement (the VEX justification) and source (VEX repository, VEX file or `.trivyignore.yaml`). The table only covers findings the scan would otherwise report (CRITICAL and fixable). Reviewing it is how to catch a statement you disagree with. `.trivyignore.yaml` is not the place to undo VEX: report a wrong statement upstream to `docker-hardened-images/advisories` and track it in an issue.
+
+To audit one image locally, run `docker login dhi.io` with Docker Hub credentials first, as for `scripts/dccd.sh`. `XDG_DATA_HOME` is set for Trivy only, inside `mise exec -- env`, because mise also derives its data directory from it. The download needs roughly 1 to 2 GB and takes a few minutes. On WSL, `/tmp` is a small tmpfs, so set `TMPDIR` to a directory on disk.
+
+```sh
+vex_home="$(mktemp -d)"
+mkdir -p "${vex_home}/.trivy/vex"
+cat >"${vex_home}/.trivy/vex/repository.yaml" <<'EOF'
+repositories:
+  - name: dhi
+    url: https://github.com/docker-hardened-images/advisories
+    enabled: true
+EOF
+mise exec -- env XDG_DATA_HOME="${vex_home}" trivy vex repo download
+mise exec -- env XDG_DATA_HOME="${vex_home}" trivy image --scanners vuln \
+    --vex repo --skip-vex-repo-update \
+    --vex ~/.cache/trivy/vex/repositories/dhi/0.1/pkg/oci/dhi.io/redis/dhi-redis.vex.json \
+    --show-suppressed dhi.io/redis:<tag>
+```
+
+Drop the image-level `--vex <file>` for an image without its own document (check `index.json` for `pkg:oci/<name>?repository_url=dhi.io`). Without the scan's `--severity CRITICAL --ignore-unfixed` filters, the output lists every suppression, not only those the weekly scan would report.
 
 ## Image Selection: Registry Preference
 
@@ -1688,8 +1718,8 @@ may cause two logins. Retain `chain-no-auth-trek` and `OIDC_ONLY=true`. That
 chain uses `middlewares-trek-secure-headers`, which matches the shared secure
 headers but leaves TREK's own CSP in place so its map tile and routing hosts load.
 
-`trek-monitor` restricts `monitoring` requests to the TREK Host and
-exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
+`trek-monitor` restricts `monitoring` requests to the TREK Host, the
+exact `/api/health/ready` path and `GET`, using `chain-no-auth@file`. Gatus targets
 `http://172.30.100.6:8444/api/health/ready` with `Host: trek.${DOMAINNAME}` and
 `client.ignore-redirect=true`. The shared entrypoint's existing
 `monitoring-ipallowlist@file` (`172.30.100.0/29`) and unpublished port remain
@@ -2034,7 +2064,7 @@ Auth-protected services (those using `chain-auth@file`) redirect Gatus health ch
 
 **How it works:**
 
-1. Each auth-protected service declares a secondary Traefik router (`<app>-monitor`) that listens on the `monitoring` entrypoint and uses `chain-no-auth@file` instead of `chain-auth@file`.
+1. Each service that Gatus checks through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) declares a secondary Traefik router (`<app>-monitor`) that listens on the `monitoring` entrypoint and uses `chain-no-auth@file` instead of `chain-auth@file`. The router matches only the service Host, the exact path Gatus requests and the `GET` method (see **Router scope** below).
 2. Gatus sends HTTP requests to `http://172.30.100.6:8444` with the appropriate `Host` header. The IP is Traefik's **static address** on `gatus-frontend` (set via `ipv4_address` in `traefik/compose.yaml`) to avoid Docker DNS falling through to the host's external resolver.
 3. Traefik routes the request to the target container over that service's dedicated frontend network.
 4. Gatus endpoints also set `client.ignore-redirect: true` as defense-in-depth — if the monitoring router were misconfigured, Gatus would still detect a redirect rather than silently passing.
@@ -2046,6 +2076,62 @@ Auth-protected services (those using `chain-auth@file`) redirect Gatus health ch
 3. **Entrypoint-level `ipAllowList`.** The `monitoring` entrypoint in `traefik.yml` applies `monitoring-ipallowlist@file` (defined in `middlewares.yml`) which restricts source IPs to the `gatus-frontend` subnet (`172.30.100.0/29`). This runs before any router-level middleware, so it blocks all traffic from other frontend subnets. The `gatus-frontend` network uses a fixed IPAM subnet in `gatus/compose.yaml` to make this deterministic.
 
 All three layers must be defeated for a container on another frontend network to bypass auth via the monitoring entrypoint.
+
+**Router scope (fourth layer):** The `monitoring` entrypoint has no authentication. The source allowlist is its only access control, and `chain-no-auth@file` skips Forward Auth, so a monitor router that matches `Host()` alone serves the whole application to any address in the Gatus subnet. Each monitor router is therefore limited to the single request Gatus makes:
+
+```text
+Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
+```
+
+- Prefer a dedicated health endpoint over `/`. Keep `/` only when the app has no usable unauthenticated one.
+- Use `PathPrefix` only when an exact path is impossible. Add the router to `PREFIX_ROUTERS` in `tests/monitoring/routers.bats` with a comment giving the reason. ``PathPrefix(`/`)`` is never allowed.
+- Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. This includes routers in server overrides that replace the labels with `labels: !override` (the svlazext AdGuard and Traefik Forward Auth routers). Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
+
+| Router                         | Health path         | Note                                                          |
+| ------------------------------ | ------------------- | ------------------------------------------------------------- |
+| `adguard-monitor`              | `/`                 |                                                               |
+| `alloy-monitor`                | `/-/ready`          | svlazext override uses Host `alloy-ext`                       |
+| `bitwarden-monitor`            | `/alive`            | Gatus URL changed from `/`; matches the container healthcheck |
+| `dawarich-monitor`             | `/api/v1/health`    |                                                               |
+| `dozzle-monitor`               | `/healthcheck`      |                                                               |
+| `drawio-monitor`               | `/`                 |                                                               |
+| `echo-server-monitor`          | `/`                 |                                                               |
+| `esphome-monitor`              | `/`                 | Login page while ESPHome login is enabled                     |
+| `excalidraw-monitor`           | `/`                 |                                                               |
+| `frigate-monitor`              | `/api/version`      |                                                               |
+| `home-assistant-monitor`       | `/`                 | Frontend shell; Home Assistant enforces its own login         |
+| `homepage-monitor`             | `/api/healthcheck`  | Gatus URL changed from `/`                                    |
+| `immich-monitor`               | `/api/server/ping`  |                                                               |
+| `karakeep-monitor`             | `/api/health`       |                                                               |
+| `memos-monitor`                | `/healthz`          | Gatus URL changed from `/`                                    |
+| `metube-monitor`               | `/`                 | Static SPA shell                                              |
+| `openclaw-monitor`             | `/healthz`          |                                                               |
+| `outline-monitor`              | `/_health`          |                                                               |
+| `plex-monitor`                 | `/identity`         |                                                               |
+| `sqlite-web-monitor`           | `/`                 | Database overview page                                        |
+| `traefik-forward-auth-monitor` | `/healthz`          |                                                               |
+| `traefik-monitor`              | `/ping`             | Serves `ping@internal`, never `api@internal` (see below)      |
+| `trek-monitor`                 | `/api/health/ready` |                                                               |
+| `tubesync-monitor`             | `/`                 | `/healthcheck` returns 403 to non-localhost clients           |
+| `unifi-guest-monitor`          | `/guest/s/default/` | Static endpoint in `services/gatus/config/config.yaml`        |
+| `unifi-monitor`                | `/status`           | Gatus URL changed from `/`, which redirected to `/manage`     |
+
+Some health paths still return data, reachable only from the Gatus subnet:
+
+- SQLite Web `/` is the database overview: table names and database metadata, no rows. Table pages, `/query/` and `POST` return 404 on `:8444`.
+- Plex `/identity` returns the machine identifier and version.
+- Frigate `/api/version` returns the version. UniFi `/status` returns the version and the server UUID.
+
+`tests/monitoring/routers.bats` enforces the scope offline. It runs in the `monitoring-router-tests` lefthook pre-commit command and in the Tests workflow, and fails when:
+
+- a router on `monitoring` does not match exactly `Host && Path && Method(GET|HEAD)`, or uses `PathPrefix` without a `PREFIX_ROUTERS` entry. It reads Docker labels in every Compose file `dccd.sh` deploys under `services/` (`compose.yaml`, `compose.yml`, `docker-compose.yaml`, `docker-compose.yml`, recursively, skipping `data/` and `backups/`) and in `compose.<server>.yaml` overrides, merged over their base file (a `labels: !override` or `!reset` list replaces the base labels) and every YAML file under `services/traefik/config/rules/`, recursively. A TOML file there fails the guard, because it is not parsed.
+- any router has no entrypoints (`entrypoints` label or `entryPoints` key), or a service enables Traefik (any value Traefik parses as true, such as `true`, `1` or `t`; a non-boolean or interpolated value fails) without an HTTP router label and Traefik would still generate its default HTTP router on every entrypoint (it skips that only for TCP- or UDP-only containers without HTTP service or middleware labels). Traefik label keys are matched case-insensitively, as Traefik reads them. Entrypoint lists are compared with whitespace removed, as Traefik trims each item; an empty item (`https,` or `,internal`) fails the guard. A list label without `=` and a null map value count as empty, as Compose passes them to Traefik, and a label key set twice in one service fails the guard. A service fails when any hop of its `extends` chain (followed across files, as Compose merges every hop) defines `labels`, because inherited labels are not resolved; declare them locally. An `extends` chain with a cycle, a missing service or more than ten hops also fails.
+- a TCP router (Docker label or file provider) has no entrypoints or uses `monitoring`. A TCP router would bypass the HTTP path scoping.
+- a Gatus check through `http://172.30.100.6:8444` (`gatus.url` labels or static endpoints in `services/gatus/config/config.yaml`) has no scoped monitoring router for the same Host, path and method (Gatus defaults to `GET`).
+
+It also fails on a monitoring router that no Gatus check requests, and on entrypoints set through `${...}` interpolation. The guard fails when a file cannot be read or a directory cannot be scanned, instead of passing with no findings. `scripts/check-outer-gates.mjs` exempts `monitoring` as a single-consumer entrypoint; this guard covers that entrypoint instead.
+
+Verified on 2026-12-14 with rootless Podman: upstream Traefik v3.7.19 with the `https` and `monitoring` entrypoints and the repo's file-provider rules (allowlist moved to a test subnet), router labels from the repo compose files, and the pinned images for SQLite Web 0.8.2 (synthetic Home Assistant database), Memos 0.31.0, Homepage v2.8.0, TubeSync v0.19.3 and MeTube 2026.11.24, plus upstream Grafana Alloy v1.18.1 in place of the DHI image. From the Gatus subnet each health path returned 200. Other paths, methods and hosts returned 404, for example SQLite Web `/states/content/`, `/query/` and `POST /`, Alloy `/api/v0/web/components`, `POST /-/reload` and `HEAD /-/ready`, Memos `/api/v1/memos` and Homepage `/` (which also confirms the `entrypoints=https` pin on `homepage-rtr`). From another subnet both checks returned 403. All 24 checks passed. Queried directly, bypassing Traefik, SQLite Web served table rows at `/states/content/`, which is the exposure the scoping blocks.
 
 **Never route a monitor router to `api@internal`.** The monitoring entrypoint has no authentication, so a monitor router exposes its whole service to the Gatus subnet. The Traefik API is not a health check: `/api/rawdata` and `/api/http/routers` list every router rule, including the `Header(...)` secret values of header-secret routers. Use `ping@internal` for Traefik's own health:
 
@@ -2072,7 +2158,7 @@ Other container attempting to use monitoring entrypoint:
     → ipAllowList ✗ (403 Forbidden)
 ```
 
-**Services with monitoring routers:** All services monitored by Gatus have a `-monitor` router on the monitoring entrypoint. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`).
+**Services with monitoring routers:** Every Gatus check through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) uses a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`). The sidecar also derives HTTPS checks from router hosts for services without a `gatus.url` (for example changedetection); those requests use the normal `https` entrypoint and its middleware chain, not `:8444`. A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
 
 **Configuration locations (keep in sync when changing the subnet):**
 
@@ -2121,7 +2207,7 @@ Alloy additionally scrapes per-app **`postgres_exporter` sidecars** for Dawarich
 
 Alloy also runs the built-in **`prometheus.exporter.github`** component (10m scrape interval, `job=integrations/github_exporter`) which polls the GitHub REST API for `DevSecNinja/truenas-apps` and `DevSecNinja/dotfiles` repo-level stats: rate-limit headroom, stars/forks/watchers, open PR/issue counts, repo size. No new compose service or network — it's an in-process exporter that calls `api.github.com` over the host's public egress. Auth is a fine-grained GitHub PAT (`Metadata` + `Issues` + `Pull requests` read-only on the listed repos), stored as `GITHUB_API_TOKEN` in `services/alloy/secret.sops.env`. **Single-host scrape**: a `discovery.relabel` `keep` rule on `HOSTNAME_OVERRIDE` filters the target list to empty on every host except `svlnas`, so only one Alloy instance polls the API (avoids duplicated metrics and doubled API quota). Pairs with the official Grafana Cloud "GitHub integration" dashboards (GitHub API Usage, GitHub Repository Stats).
 
-Alloy additionally tails the **host systemd journal** via `loki.source.journal`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. The component reads `/var/log/journal` directly: the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` are bind-mounted read-only into the container, and `group_add` adds the host's `systemd-journal` group GID to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The numeric GID differs per host (`102` on svlnas, `999` on svlazext) and is hardcoded per host in `compose.yaml` and `compose.svlazext.yaml` respectively — same per-host override pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both svlnas and svlazext have persistent journaling enabled and ship journal logs.
+Alloy additionally tails the **host systemd journal** via `loki.source.journal`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. The component reads `/var/log/journal` directly: the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` are bind-mounted read-only into the container, and `group_add` adds the host's `systemd-journal` group GID to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The numeric GID differs per host (`102` on svlnas, `999` on svlazext) and is hardcoded per host in `compose.yaml` and `compose.svlazext.yaml` respectively — same per-host override pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Both the container and journal pipelines then pass through `loki.process "cloud_filter"`, the only component that forwards to `loki.write.grafana_cloud`. It drops warehouse container logs and journal audit records that could carry ad-hoc SQL (SQL clients and every `docker` or `podman` `exec` or `run`), which keeps personal warehouse data out of Grafana Cloud (see [Grafana Alloy § Off-Site Filter for Warehouse Data](services/alloy.md#off-site-filter-for-warehouse-data)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both svlnas and svlazext have persistent journaling enabled and ship journal logs.
 
 **Subnets and entrypoints in use:**
 
@@ -2157,8 +2243,9 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 ### Permissions-Policy
 
-Every headers middleware in `services/traefik/config/rules/middlewares.yml`
-sets `permissionsPolicy`. Browsers parse `Permissions-Policy` as a
+Every `*-secure-headers` middleware in `services/traefik/config/rules/middlewares.yml`
+sets `permissionsPolicy` (`middlewares-strip-identity-headers` only removes
+request headers). Browsers parse `Permissions-Policy` as a
 structured-field dictionary (`feature=(allowlist)`) and drop the whole header
 on any parse error. Until [#1447](https://github.com/DevSecNinja/truenas-apps/issues/1447)
 the middlewares sent the old Feature-Policy form
@@ -2230,7 +2317,7 @@ elements rather than PaymentRequest, and WebAuthn is not `usb`), Pocket ID
 
 - Every `permissionsPolicy` parses as a structured-field dictionary, with no
     duplicate feature and no `vr`.
-- Each headers middleware has an exact expected policy, so a new grant needs a
+- Each secure-headers middleware has an exact expected policy, so a new grant needs a
     test change.
 - The per-app copies match `middlewares-secure-headers` apart from
     `permissionsPolicy`.

@@ -62,7 +62,7 @@ services:
       - "traefik.http.routers.drawio-rtr.service=drawio"
       - "traefik.http.services.drawio.loadbalancer.server.port=8080"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.drawio-monitor.rule=Host(`draw.${DOMAINNAME}`)"
+      - "traefik.http.routers.drawio-monitor.rule=Host(`draw.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.drawio-monitor.entrypoints=monitoring"
       - "traefik.http.routers.drawio-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.drawio-monitor.service=drawio"
