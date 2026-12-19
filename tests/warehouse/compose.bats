@@ -259,6 +259,16 @@ q() {
     q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND' |
         grep -qF "SELECT pg_try_advisory_lock(${key}) AND pg_advisory_unlock(${key})"
 }
+@test "the backup gate script keeps each command on one line after YAML folding" {
+    # A folded scalar keeps the line break next to a more-indented line, so a
+    # wrapped command would run its options or redirect as a separate command.
+    local script
+    script="$(q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND')"
+    if grep -nE '^[[:space:]]*(-|>|2>)' <<<"${script}"; then
+        return 1
+    fi
+    grep -qE 'psql -X -h "\$\$\{DB01_HOST\}" -U "\$\$\{DB01_USER\}" -d "\$\$\{DB01_NAME\}" -tAc' <<<"${script}"
+}
 @test "source schema names are quoted in generated DDL" {
     local loader="${REPO_ROOT}/services/warehouse/config/loader/load.sh"
     grep -qF "printf 'DROP SCHEMA IF EXISTS \"%s\" CASCADE;\n'" "${loader}"
