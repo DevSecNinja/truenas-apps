@@ -472,7 +472,10 @@ and the inbox read-only.
     `meta.raw_current` with the load functions, then applies `sql/grants.sql`,
     all in one transaction. Readers see either the old views or the new ones,
     each with their grants. Source schemas and `mart` hold only views; all
-    data lives in `meta`.
+    data lives in `meta`. The rebuild waits at most
+    `REBUILD_LOCK_TIMEOUT_SECONDS` (60) for a lock, so a reader transaction
+    left open fails the run with the previous views intact instead of
+    hanging the deployment.
 7. **Load:** checks every file in `inbox/<source>/` that matches `FILE_GLOB`
     against the [intake rules](#inbox-intake-rules), then loads it as
     `dw_loader` in one transaction per file. A file whose SHA-256 is already
@@ -950,7 +953,7 @@ the Alloy scrape.
 
 On **2026-12-19**, a disposable rootless Podman stack (podman machine) ran
 `tests/warehouse/e2e/loader.bats` against this Compose file with synthetic
-secrets. All 23 synthetic cases passed under docker-compose v5.8.1, the
+secrets. All 24 synthetic cases passed under docker-compose v5.8.1, the
 version CI uses. The real-export case ran in an earlier run the same day under
 v5.4.0:
 
@@ -998,6 +1001,10 @@ v5.4.0:
     20 ms throughout a loader run never got an error. Before the grants moved
     into the rebuild transaction, it got `permission denied for schema
     tripit`.
+- **Reader transaction left open:** with a transaction holding a lock on a
+    typed view, a loader with `REBUILD_LOCK_TIMEOUT_SECONDS=2` failed within
+    seconds and printed `dccd.backup: failed`, and the previous views stayed
+    readable.
     `dw_loader` could not `DELETE`.
 - **Role ownership:** with the `dw_mcp` login, password, connection limit,
     and settings set as the route layer will set them, a loader run left all

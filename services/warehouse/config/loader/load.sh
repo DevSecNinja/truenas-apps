@@ -27,6 +27,10 @@ MAX_FILE_BYTES=${MAX_FILE_BYTES:-33554432}
 # deployment loads them. Windows copies keep the source's modification time
 # once the copy completes.
 SETTLE_SECONDS=${SETTLE_SECONDS:-30}
+# The view rebuild runs as the owner, which has no role timeouts. A reader
+# transaction left open would otherwise block its DROP statements, and with
+# them the deployment and backup, indefinitely.
+REBUILD_LOCK_TIMEOUT_SECONDS=${REBUILD_LOCK_TIMEOUT_SECONDS:-60}
 
 export PGHOST="${PGHOST:-warehouse-db}"
 export PGPORT="${PGPORT:-5432}"
@@ -248,7 +252,8 @@ WHERE meta.sources.config_sha256 <> excluded.config_sha256;" |
 rebuild_views() {
     defs="${WORK_DIR}/definitions.sql"
     {
-        printf 'BEGIN;\nDROP SCHEMA IF EXISTS mart CASCADE;\n'
+        printf "BEGIN;\nSET LOCAL lock_timeout = '%ss';\n" "${REBUILD_LOCK_TIMEOUT_SECONDS}"
+        printf 'DROP SCHEMA IF EXISTS mart CASCADE;\n'
         for source in ${sources}; do
             printf 'DROP SCHEMA IF EXISTS "%s" CASCADE;\n' "${source}"
         done
@@ -267,7 +272,8 @@ rebuild_views() {
         # views without them.
         printf '\\i %s\nCOMMIT;\n' "${LOADER_DIR}/sql/grants.sql"
     } >"${defs}"
-    psql_owner -v source_schemas="${sources}" -f "${defs}"
+    psql_owner -v source_schemas="${sources}" -f "${defs}" ||
+        fail "the view rebuild failed, for example because a reader held a lock past ${REBUILD_LOCK_TIMEOUT_SECONDS}s; the previous views are unchanged"
     rm -f "${defs}"
 }
 

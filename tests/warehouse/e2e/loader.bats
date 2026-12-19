@@ -441,6 +441,22 @@ completions() {
     absent 'ERROR' "$(cat "${BATS_TEST_TMPDIR}/reader.log")"
     [ "$(grep -cx '15' "${BATS_TEST_TMPDIR}/reader.log")" -ge 100 ]
 }
+@test "a reader transaction left open makes the rebuild fail instead of hanging" {
+    compose exec -T warehouse-db psql -X -U postgres -d warehouse -tA \
+        -c "BEGIN" -c "SELECT count(*) FROM tripit.item" -c "SELECT pg_sleep(15)" -c "COMMIT" >/dev/null &
+    holder=$!
+    sleep 2
+    started=$(date +%s)
+    run_loader -e REBUILD_LOCK_TIMEOUT_SECONDS=2
+    elapsed=$(($(date +%s) - started))
+    wait "${holder}"
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'the view rebuild failed' <<<"${output}"
+    grep -q '^dccd\.backup: failed$' <<<"${output}"
+    [ "${elapsed}" -lt 12 ]
+    [ "$(sql "SELECT count(*) FROM tripit.item")" = "15" ]
+}
 @test "the next run restores roles and CONNECT lost in a single-database restore" {
     sql "REVOKE CONNECT, TEMPORARY ON DATABASE warehouse FROM dw_loader, dw_mcp, dw_bi"
     sql "DROP OWNED BY dw_loader, dw_mcp, dw_bi, dw_read_typed, dw_read_mart, dw_read_private"
