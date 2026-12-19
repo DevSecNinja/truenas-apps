@@ -25,7 +25,7 @@ Plex is meant to be used only on the LAN or over WireGuard. Nothing reaches it f
 - **Remote Access for discovery only**: Remote Access stays on with manual public port `443` only so Plex publishes the custom URL `https://plex.<DOMAINNAME>:443` to plex.tv for client discovery. The red "Not available outside your network" status is therefore expected and intended.
 - **WireGuard clients**: `plex.<DOMAINNAME>` resolves through AdGuard to the NAS's private IP. Unbound declares `plex.direct` as a `private-domain`, so the private `plex.direct` answers keep direct LAN connections working.
 
-**How to verify:** on mobile data with WireGuard off, the server is unavailable; with WireGuard on, it plays. For the DNS side, run `dns-diag` ([`scripts/dns-diagnostics.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/dns-diagnostics.sh)) on the NAS: section 2 checks that a `plex.direct` name returns the private address through AdGuard. See [AdGuard troubleshooting](adguard.md#troubleshooting).
+**How to verify:** on mobile data with WireGuard off, the server is unavailable; with WireGuard on, it plays. For the DNS side, run `dns-diag` ([`scripts/dns-diagnostics.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/dns-diagnostics.sh)) on the NAS: section 2 checks that a `plex.direct` name returns the private address through AdGuard. See [AdGuard troubleshooting](https://github.com/DevSecNinja/truenas-apps/blob/main/services/adguard/README.md#troubleshooting).
 
 ## Architecture
 

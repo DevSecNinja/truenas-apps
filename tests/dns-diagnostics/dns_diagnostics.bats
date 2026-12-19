@@ -247,6 +247,19 @@ MOCK
     assert_output --partial "WARN  adguard-unbound: could not read logs (exit 1): Error response from daemon: mock timeout"
 }
 
+@test "dns-diagnostics: query names and log lines stay hidden when the domain is unknown" {
+    sed -i '/^DOMAINNAME=/d' "${FAKE}/services/adguard/.env"
+    run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
+    assert_output --partial "WARN  DOMAINNAME unknown"
+    assert_output --partial "INFO  adguard-unbound: 1 line(s), hidden because the domain is unknown"
+    refute_output --partial "mock upstream timeout"
+    refute_output --partial "unbound variable"
+    if command -v jq >/dev/null 2>&1; then
+        assert_output --partial "INFO  query names hidden"
+        refute_output --partial "broken.example.org"
+    fi
+}
+
 @test "dns-diagnostics: lookups cover every resolver and -S shows the domain" {
     run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30 -S plex example.com
     assert_success

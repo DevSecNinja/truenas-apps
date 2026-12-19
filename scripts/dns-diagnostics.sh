@@ -260,6 +260,18 @@ q_desc() {
     fi
 }
 
+# Prints the first A or AAAA answer of a query, or nothing.
+q_first() {
+    local answers="${Q_A[$1]:-}"
+    printf '%s' "${answers%% *}"
+}
+
+# True when query names and log lines could reveal the domain: it is unknown,
+# so mask_output cannot hide it, and -S was not given.
+names_hidden() {
+    [ "${SHOW_DOMAIN}" -eq 0 ] && [ -z "${DOMAINNAME}" ]
+}
+
 q_has() {
     local id="$1" want="$2" answer
     for answer in ${Q_A[${id}]:-}; do
@@ -710,7 +722,7 @@ section_domain() {
         got="u_${i}"
         if [ -n "${expected}" ] && q_has "${got}" "${expected}"; then
             good["${var}"]=$((good[${var}] + 1))
-        elif [ -z "${expected}" ] && [ "$(classify_ip "${Q_A[${got}]%% *}")" = private ]; then
+        elif [ -z "${expected}" ] && [ "$(classify_ip "$(q_first "${got}")")" = private ]; then
             good["${var}"]=$((good[${var}] + 1))
         elif running adguard-unbound; then
             fail "${names[${i}]} via Unbound: $(q_desc "${got}"), expected ${var}=${expected:-a private address}"
@@ -738,7 +750,7 @@ section_domain() {
         expected="${ENV_IPS[${var}]:-private}"
         ok_count="${good[${var}]}/${total[${var}]}"
         if [ "${ADGUARD_UP}" -eq 1 ] && ! { q_has "g_${first}" "${expected}" ||
-            { [ "${expected}" = private ] && [ "$(classify_ip "${Q_A[g_${first}]%% *}")" = private ]; }; }; then
+            { [ "${expected}" = private ] && [ "$(classify_ip "$(q_first "g_${first}")")" = private ]; }; }; then
             fail "${names[${first}]} via AdGuard: $(q_desc "g_${first}"), expected ${var}=${expected}"
         elif running adguard-unbound && [ "${good[${var}]}" -ne "${total[${var}]}" ]; then
             continue
@@ -834,6 +846,10 @@ section_adguard_api() {
     json="$(dk 30 exec adguard wget -qO- 'http://127.0.0.1:80/control/querylog?limit=500' 2>/dev/null)"
     jq -r '[.data[]?] as $d | "query log: last \($d | length) queries since \($d[-1].time // "?"): \([$d[] | select(.status == "SERVFAIL")] | length) SERVFAIL, \([$d[] | select((.elapsedMs | tonumber? // 0) > 1000)] | length) slower than 1 s"' \
         <<<"${json}" 2>/dev/null | while IFS= read -r line; do info "${line}"; done
+    if names_hidden; then
+        info "query names hidden: the domain is unknown, so it cannot be masked (pass -S to show them)"
+        return 0
+    fi
     jq -r '[.data[]? | select(.status == "SERVFAIL") | .question.name] | group_by(.) | map([length, .[0]]) | sort_by(-.[0]) | .[:5][] | "SERVFAIL x\(.[0]) \(.[1])"' \
         <<<"${json}" 2>/dev/null | while IFS= read -r line; do detail "${line}"; done
     json="$(dk 30 exec adguard wget -qO- 'http://127.0.0.1:80/control/querylog?limit=10&response_status=blocked' 2>/dev/null)"
@@ -859,6 +875,10 @@ section_logs() {
             continue
         fi
         count="$(grep -c . <<<"${lines}")"
+        if names_hidden; then
+            info "${name}: ${count} line(s), hidden because the domain is unknown (pass -S to show them)"
+            continue
+        fi
         info "${name}: ${count} line(s), last 5:"
         tail -n 5 <<<"${lines}" | while IFS= read -r line; do detail "${line:0:200}"; done
     done
