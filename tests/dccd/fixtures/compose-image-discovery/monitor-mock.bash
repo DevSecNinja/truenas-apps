@@ -48,14 +48,37 @@ gh)
   esac
   ;;
 mise)
-  [[ "$#" -ge 3 && "$1" == exec && "$2" == -- && "$3" == trivy ]] || exit 97
-  shift 3
-  [[ "${DISCOVERY_TRIVY_FAIL:-0}" == 0 ]] || exit 1
-  # The dhi.io image (credentialed test) gets its own fixture report.
-  if [[ -n "${DISCOVERY_DHI_IMAGE:-}" && "${*: -1}" == "${DISCOVERY_DHI_IMAGE}" ]]; then
-    cp "${DISCOVERY_DHI_SARIF}" "${*: -2:1}"
+  [[ "$#" -ge 3 && "$1" == exec && "$2" == -- ]] || exit 97
+  shift 2
+  # DHI VEX calls set Trivy's VEX config home for Trivy only.
+  if [[ "$1" == env && "$2" == XDG_DATA_HOME=* ]]; then
+    vex_home="${2#XDG_DATA_HOME=}"
+    [[ -f "${vex_home}/.trivy/vex/repository.yaml" ]] || exit 97
+    cp "${vex_home}/.trivy/vex/repository.yaml" "${MOCK_LOG}/vex-repository.yaml"
+    printf '%s\n' "${vex_home}" >"${MOCK_LOG}/vex-home"
+    printf '%s\n' "${*:3}" >>"${MOCK_LOG}/trivy-vex.calls"
+    shift 2
+    [[ "$1" == trivy ]] || exit 97
+    shift
+    if [[ "$*" == 'vex repo download' ]]; then
+      [[ "${DISCOVERY_VEX_FAIL:-0}" == 0 ]] || exit 1
+      repo="${TRIVY_CACHE_DIR}/vex/repositories/dhi/0.1"
+      mkdir -p "${repo}/pkg/oci/dhi.io/redis"
+      printf '{"packages":[{"id":"pkg:oci/redis?repository_url=dhi.io","location":"pkg/oci/dhi.io/redis/dhi-redis.vex.json","format":"openvex"}]}\n' >"${repo}/index.json"
+      printf '{"statements":[]}\n' >"${repo}/pkg/oci/dhi.io/redis/dhi-redis.vex.json"
+      exit 0
+    fi
+    [[ "$1" == image && "${*: -1}" == dhi.io/* ]] || exit 97
+    case "$*" in
+    *' --format sarif '*) cp "${DISCOVERY_DHI_SARIF}" "${*: -2:1}" ;;
+    *' --show-suppressed --format json '*) cp "${DISCOVERY_DHI_JSON}" "${*: -2:1}" ;;
+    *) exit 97 ;;
+    esac
     exit 0
   fi
+  [[ "$1" == trivy ]] || exit 97
+  shift
+  [[ "${DISCOVERY_TRIVY_FAIL:-0}" == 0 ]] || exit 1
   exec "${MOCK_BIN}/trivy" "$@"
   ;;
 trivy)

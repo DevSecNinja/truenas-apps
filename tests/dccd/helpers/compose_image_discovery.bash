@@ -67,6 +67,8 @@ discovery_mock_monitors() {
   export LOG_COLOR=never LOG_JOURNAL=never LOG_FORMAT=text LOG_LEVEL=INFO
   export LOG_TO_STDIO=1 LOG_TIMESTAMP=regression
   unset LOG_FILE LOG_FILE_MAX_BYTES LOG_FILE_TTL_DAYS
+  # The scan script derives its Trivy cache from these; keep it in the fixture HOME.
+  unset TRIVY_CACHE_DIR XDG_CACHE_HOME GITHUB_STEP_SUMMARY
 }
 
 discovery_assert_no_network_fallback() {
