@@ -425,9 +425,21 @@ monitoring_violations() {
     done
 }
 
+# The sidecar decodes gatus.alerts with Go's json.Unmarshal into
+# []map[string]any and drops the label on any error. Accept only what yields
+# alerts: exactly one JSON value, a nonempty array of objects with a nonempty
+# string type. yq's JSON decoder rejects malformed JSON, as Go does.
+alerts_label_valid() {
+    local out
+    out="$(printf '%s' "$1" | yq ea -p json -o json -I0 '[.] | select(length == 1) | .[0] |
+        select(type == "!!seq" and length > 0) |
+        all_c(type == "!!map" and (.type | type) == "!!str" and .type != "")' 2>/dev/null)" || return 1
+    [ "${out}" = true ]
+}
+
 # Prints "<STATUS><TAB><service directory>/<service>" for every service with an
 # HTTP router rule in the base Compose files given: OK (a gatus.url on the
-# monitoring entrypoint and at least one alert), OPTOUT (gatus.enabled=false)
+# monitoring entrypoint and a valid gatus.alerts), OPTOUT (gatus.enabled=false)
 # or MISSING. Server overrides are skipped: the NAS Gatus sidecar only reads
 # containers deployed from the base files.
 gatus_coverage() {
@@ -455,9 +467,8 @@ gatus_coverage() {
             elif [ "${name}" = gatus.url ] && [[ "${value}" == "${GATUS_MONITOR_BASE}" ||
                 "${value}" == "${GATUS_MONITOR_BASE}"[/?]* ]]; then
                 url["${svc}"]=1
-            elif [ "${name}" = gatus.alerts ] && [[ "${value}" =~ ^\[[[:space:]]*\{.*\}[[:space:]]*\]$ ]]; then
-                # "[]" and "[ ]" declare no alerts.
-                alerts["${svc}"]=1
+            elif [ "${name}" = gatus.alerts ]; then
+                alerts_label_valid "${value}" && alerts["${svc}"]=1
             fi
         done <<<"${out}"
     done
@@ -1091,6 +1102,21 @@ services:
       - "traefik.http.routers.blankalerts-rtr.rule=Host(`blankalerts.example`)"
       - "gatus.url=http://172.30.100.6:8444/healthz"
       - "gatus.alerts=[ ]"
+  badjson:
+    labels:
+      - "traefik.http.routers.badjson-rtr.rule=Host(`badjson.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - "gatus.alerts=[{type: email}]"
+  twovalues:
+    labels:
+      - "traefik.http.routers.twovalues-rtr.rule=Host(`twovalues.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - 'gatus.alerts=[{"type": "email"}] [{"type": "custom"}]'
+  notype:
+    labels:
+      - "traefik.http.routers.notype-rtr.rule=Host(`notype.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - "gatus.alerts=[{}]"
   off:
     labels:
       - "traefik.http.routers.off-rtr.rule=Host(`off.example`)"
@@ -1109,10 +1135,13 @@ EOF
     run --separate-stderr gatus_coverage "${dir}/compose.yaml" "${dir}/compose.ext.yaml"
     assert_success
     assert_output "$(printf '%s\n' \
+        $'MISSING\tdemo/badjson' \
         $'MISSING\tdemo/blankalerts' \
         $'MISSING\tdemo/noalerts' \
+        $'MISSING\tdemo/notype' \
         $'MISSING\tdemo/public' \
         $'MISSING\tdemo/spoof' \
+        $'MISSING\tdemo/twovalues' \
         $'MISSING\tdemo/web' \
         $'OK\tdemo/map' \
         $'OK\tdemo/ok' \
