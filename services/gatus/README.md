@@ -67,7 +67,73 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 - `DOMAINNAME` — base domain for Traefik routing
 - `GATUS_DB_PASSWORD` — PostgreSQL password
 - `DB_ENC_PASSPHRASE` — encryption passphrase for database backups
+- `GATUS_CD_TOKEN` — bearer token for the `docker-compose-cd` external endpoint, also read by `scripts/dccd.sh` for the CD report
+- `HA_WEBHOOK_TOKEN` — Home Assistant webhook ID for custom alerts
+- `IP_SVLNAS`, `IP_SVLEXT`, `IP_SVLAZEXT`, `IP_ROUTER` — host and router addresses; `IP_SVLNAS` is the target of the TCP and UDP endpoint checks in `config/config.yaml`
 - `NOTIFICATIONS_EMAIL_*` — SMTP settings for alert emails
+
+## Secret Rotation
+
+Rotate the Gatus secrets in one pass, in the order below. The order keeps Gatus, its database and the external systems in agreement at every step.
+
+### What Each Secret Touches
+
+| Secret                         | Consumers                                                                                                                                                                            | Outside the repo                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `GATUS_CD_TOKEN`               | `gatus` external endpoint `docker-compose-cd`, `scripts/dccd.sh` CD report (reads `services/gatus/.env`)                                                                             | Nothing                                                                                                  |
+| `GATUS_DB_PASSWORD`            | `gatus`, `gatus-db`, `gatus-db-upgrade`, `gatus-db-backup`                                                                                                                           | The role password inside the existing `gatus-db` data directory                                          |
+| `DB_ENC_PASSPHRASE`            | `gatus-db-backup`                                                                                                                                                                    | Nothing, but see [Restoring Older Backups](#restoring-older-backups)                                     |
+| `NOTIFICATIONS_EMAIL_PASSWORD` | `gatus` email alerts and `gatus-db-backup`; shared with `bitwarden`, `dawarich`, `home-assistant`, `immich`, `outline` and `unifi`, so all 7 `secret.sops.env` files change together | A new SMTP credential at the mail provider                                                               |
+| `HA_WEBHOOK_TOKEN`             | `gatus` custom alert URL `https://home.${DOMAINNAME}/api/webhook/<id>`                                                                                                               | The Webhook trigger on the Home Assistant automation that receives Gatus alerts (UI-managed, not in git) |
+
+### Procedure
+
+The svlnas commands run in zsh as `truenas_admin` with `/mnt/vm-pool/apps/scripts/aliases.sh` sourced. None of them prints a secret or puts one in shell history. Host scripts must not export secrets either; see [Sudo Audit Logging and Secret Hygiene](../INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene).
+
+1. **Pause scheduled DCCD.** In the TrueNAS UI, open **System → Advanced Settings → Cron Jobs** and clear **Enabled** on the `dccd.sh` job. A scheduled run between the merge (step 4) and the role change (step 6) would restart Gatus with a password the database does not accept yet.
+2. **Create the new external credentials.** Keep the old ones active until step 9.
+    - Mail provider: create a new SMTP credential (app password) for the account in `NOTIFICATIONS_EMAIL_USERNAME`.
+    - Home Assistant: generate a webhook ID on the workstation with the command below (it goes to the clipboard, not the screen). Add a second Webhook trigger with that ID to the automation that receives Gatus alerts, with the same options as the existing trigger.
+
+    ```powershell
+    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower() | Set-Clipboard
+    ```
+
+3. **Update the SOPS files** on the workstation, from the repo root:
+
+    ```powershell
+    mise install
+    Invoke-SopsOp -Mode Unset -File services/gatus/secret.sops.env -Remove GATUS_CD_TOKEN, GATUS_DB_PASSWORD, DB_ENC_PASSPHRASE -ShowDiff
+    Invoke-SopsOp -Mode Generate -File services/gatus/secret.sops.env -Variable GATUS_CD_TOKEN=32, GATUS_DB_PASSWORD=32, DB_ENC_PASSPHRASE=36
+    Invoke-SopsOp -File services/gatus/secret.sops.env -Variable NOTIFICATIONS_EMAIL_PASSWORD, HA_WEBHOOK_TOKEN
+    foreach ($app in 'bitwarden', 'dawarich', 'home-assistant', 'immich', 'outline', 'unifi') {
+        Invoke-SopsOp -File "services/$app/secret.sops.env" -Variable NOTIFICATIONS_EMAIL_PASSWORD
+    }
+    ```
+
+    Generate mode writes lowercase hex: 64 characters for 32 bytes, 72 for 36. In the editors, paste the new SMTP credential into `NOTIFICATIONS_EMAIL_PASSWORD` in all 7 files and the webhook ID into `HA_WEBHOOK_TOKEN`. Clear the clipboard afterwards (`Set-Clipboard -Value ' '`).
+4. **Commit and merge** the 7 changed `secret.sops.env` files to `main` once CI passes. Scheduled DCCD stays paused.
+5. **Decrypt on svlnas without deploying** with `dccd-decrypt`. It pulls `main` and writes the new `.env` files; running containers keep their old environment.
+6. **Change the `gatus-db` role password:**
+
+    ```sh
+    cd /mnt/vm-pool/apps/services/gatus
+    { printf "SET log_min_error_statement = panic;\nALTER ROLE gatus WITH PASSWORD '"; sed -n 's/^GATUS_DB_PASSWORD=//p' .env | tr -d '\r\n'; printf "';\n"; } | sudo docker exec -i gatus-db psql -X -q -v ON_ERROR_STOP=1 -U gatus -d gatus && echo role-updated
+    sed -n 's/^GATUS_DB_PASSWORD=//p' .env | tr -d '\r\n' | sudo docker exec -i gatus-db sh -c 'IFS= read -r PGPASSWORD || [ -n "$PGPASSWORD" ]; export PGPASSWORD; psql -X -h 127.0.0.1 -U gatus -d gatus -tAc "select 1"'
+    ```
+
+    Expected output: `role-updated`, then `1` from a password login over TCP with the new value. Postgres ignores `POSTGRES_PASSWORD` once the data directory is initialised, so the role keeps the old password until it is changed by hand. The running container still holds the old value, and recreating it first would break Gatus. The commands read the new value from the decrypted `.env` and send it over stdin, which keeps it out of argv, shell history, output and the sudo audit log. `log_min_error_statement = panic` stops Postgres from logging the statement if it fails.
+7. **Deploy right away**, because Gatus opens new database connections with the old password until it is recreated. Run `dccd-app gatus`, then `dccd-all` to redeploy the six other SMTP users and write a fresh `gatus-db-backup` with the new passphrase. Re-enable the `dccd.sh` cron job.
+8. **Verify:**
+    - The Gatus containers are `Up` (healthy where they have a health check), and the `gatus` and `gatus-db` logs show no `password authentication failed`.
+    - **Webhooks → docker-compose-cd** is green in the Gatus UI.
+    - A test POST to `https://home.${DOMAINNAME}/api/webhook/<id>` shows a new run in the automation's **Traces**.
+    - The containers of the SMTP users log no SMTP authentication failures.
+9. **Retire the old credentials.** Delete the old Webhook trigger in Home Assistant and revoke the old SMTP credential. Send one test mail from an app with a test button (for example the Bitwarden admin SMTP test) to confirm the new one.
+
+### Restoring Older Backups
+
+Dumps written before a rotation stay encrypted with the old `DB_ENC_PASSPHRASE`. To restore one, take the old value from the git history of `services/gatus/secret.sops.env` and decrypt that revision with your own SOPS key. Local copies in `backups/db-backup` age out after 48 hours; ZFS snapshot and offsite copies follow the retention in [Backup](../BACKUP.md).
 
 ## First-Run Setup
 
