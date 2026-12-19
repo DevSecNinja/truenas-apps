@@ -193,6 +193,7 @@ EOF
         tests/monitoring
         tests/warehouse
         tests/dns-diagnostics
+        tests/repo
         # Integration, e2e and host tests that only CI runs.
         tests/dccd/integration
         tests/dccd/e2e
