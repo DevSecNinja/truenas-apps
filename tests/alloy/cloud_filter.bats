@@ -106,6 +106,8 @@ LINES
 {"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/docker exec 3f2 sh -c 'echo synthetic'
 {"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/docker exec -i immich_postgres pg_dump -U postgres immich
 {"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/podman exec -it dozzle sh
+{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	@cee:{"sudo":{"accept":{"runargv":["sh","-c","\npsql -c 'SELECT 1'"]}}}
+{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	@cee:{"sudo":{"accept":{"runargv":["sh","-c","\ndocker exec -i 3f2 sh -c 'echo synthetic'"]}}}
 {"job":"integrations/node_exporter","unit":"dccd"}	warehouse-db-backup: successful backup confirmed in logs
 {"job":"integrations/node_exporter","unit":"dccd"}	Running deploy for warehouse-db-backup
 {"job":"integrations/node_exporter","unit":"dccd"}	exec finished at commit 3ddea0fbd3c77f11da485a81361cdf168674d365
@@ -114,10 +116,10 @@ LINES
 LINES
     assert_success
     local i
-    for i in 0 1 2 3 4 5 6 7 8; do
+    for i in 0 1 2 3 4 5 6 7 8 9 10; do
         assert_line --index "${i}" "DROPPED"
     done
-    for i in 9 10 11 12 13; do
+    for i in 11 12 13 14 15; do
         assert_line --index "${i}" "KEPT"
     done
 }

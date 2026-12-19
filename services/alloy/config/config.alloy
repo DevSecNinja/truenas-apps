@@ -69,15 +69,18 @@ loki.process "cloud_filter" {
 		drop_counter_reason = "warehouse_offsite"
 	}
 
-	// LogQL needs double-quoted regexes here, so `\b` is escaped twice.
+	// LogQL needs double-quoted regexes here, so `\b` is escaped twice. The
+	// keywords have no leading `\b`: in sudo's JSON a wrapper script such as
+	// `sh -c "\npsql ..."` puts a JSON-escaped `\n` (a literal `n`) right
+	// before the command. Matching inside longer words only over-drops.
 	stage.match {
-		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\b(psql|pg_dump|pg_dumpall|pg_restore)\\\\b\""
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)(psql|pg_dump|pg_dumpall|pg_restore)\\\\b\""
 		action              = "drop"
 		drop_counter_reason = "warehouse_offsite"
 	}
 
 	stage.match {
-		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\b(docker|podman)\\\\b.*\\\\b(exec|run)\\\\b\""
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)(docker|podman)\\\\b.*(exec|run)\\\\b\""
 		action              = "drop"
 		drop_counter_reason = "warehouse_offsite"
 	}
