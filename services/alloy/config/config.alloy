@@ -52,11 +52,12 @@ loki.write "grafana_cloud" {
 //
 // Host journal: sudo audit records carry each command's argv (`runargv`,
 // shipped unredacted), so ad-hoc SQL such as `docker exec warehouse-db psql
-// -c ...` would carry literal values. Three journal stages drop any SQL client
-// invocation in any container, any `exec` or `run` targeting a warehouse
-// service (including `docker compose -p ix-warehouse run`), and, because a
-// container ID hides the target, any `exec` addressed by container ID. The
-// local journal keeps these audit records. Every drop is counted in
+// -c ...` would carry literal values. Two journal stages drop any SQL client
+// invocation in any container or on the host, and every `docker`/`podman`
+// `exec` or `run` command. Docker accepts any unique container ID prefix and
+// the argv is arbitrary, so a warehouse target cannot be recognised reliably;
+// all of them stay off-site. The local journal keeps these audit records.
+// Every drop is counted in
 // loki_process_dropped_lines_total{reason="warehouse_offsite"}.
 loki.process "cloud_filter" {
 	forward_to = [loki.write.grafana_cloud.receiver]
@@ -76,14 +77,7 @@ loki.process "cloud_filter" {
 	}
 
 	stage.match {
-		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\b(exec|run)\\\\b.*\\\\bwarehouse-\""
-		action              = "drop"
-		drop_counter_reason = "warehouse_offsite"
-	}
-
-	// Docker short (12) or full (64) hex container IDs.
-	stage.match {
-		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\bexec\\\\b.*\\\\b[0-9a-f]{12}([0-9a-f]{52})?\\\\b\""
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\b(docker|podman)\\\\b.*\\\\b(exec|run)\\\\b\""
 		action              = "drop"
 		drop_counter_reason = "warehouse_offsite"
 	}

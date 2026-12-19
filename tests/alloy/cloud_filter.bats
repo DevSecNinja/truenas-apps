@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # Warehouse data must never reach Grafana Cloud. Every log pipeline goes
 # through loki.process "cloud_filter", which drops the warehouse Compose
-# project and journal audit records that could carry ad-hoc SQL: SQL clients,
-# exec/run against warehouse services, and exec addressed by container ID.
+# project and journal audit records that could carry ad-hoc SQL: SQL clients
+# and every docker/podman exec or run (Docker accepts any unique ID prefix, so
+# a warehouse target cannot be recognised from argv).
 #
 # Python's re matches these RE2-compatible patterns the same way as Alloy's Go
 # regexp. Verified against Alloy v1.18.1 with the same fixtures on 2026-12-19
@@ -40,8 +41,8 @@ for raw in re.findall(r'stage\.match \{\s*(?://[^\n]*\n\s*)*selector\s*= (".*")\
     matchers = re.findall(r'(\w+)(=~|=)"((?:[^"\\]|\\.)*)"', streams)
     pattern = json.loads(line_filter) if line_filter else None
     stages.append((matchers, pattern))
-if len(stages) != 4:
-    sys.exit(f"expected 4 drop stages, found {len(stages)}")
+if len(stages) != 3:
+    sys.exit(f"expected 3 drop stages, found {len(stages)}")
 
 for record in sys.stdin.read().splitlines():
     labels, line = record.split("\t", 1)
@@ -101,23 +102,22 @@ LINES
 {"job":"integrations/node_exporter","syslog_identifier":"sudo"}	admin : COMMAND=/usr/bin/docker compose -p ix-warehouse EXEC warehouse-load sh
 {"job":"integrations/node_exporter","syslog_identifier":"sudo"}	@cee:{"sudo":{"accept":{"runargv":["docker","compose","-p","ix-warehouse","run","--rm","--no-deps","warehouse-db","sh","-c","echo synthetic"]}}}
 {"job":"integrations/node_exporter","syslog_identifier":"sudo"}	@cee:{"sudo":{"accept":{"runargv":["docker","exec","-i","3f2a9c1b7d4e","sh","-c","echo synthetic"]}}}
-{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/docker exec 3f2a9c1b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8 sh
+{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	@cee:{"sudo":{"accept":{"runargv":["docker","exec","3f2a9c1b7d4e5","sh","-c","echo synthetic"]}}}
+{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/docker exec 3f2 sh -c 'echo synthetic'
 {"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/docker exec -i immich_postgres pg_dump -U postgres immich
+{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/podman exec -it dozzle sh
 {"job":"integrations/node_exporter","unit":"dccd"}	warehouse-db-backup: successful backup confirmed in logs
 {"job":"integrations/node_exporter","unit":"dccd"}	Running deploy for warehouse-db-backup
-{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/docker exec -it dozzle sh
 {"job":"integrations/node_exporter","unit":"dccd"}	exec finished at commit 3ddea0fbd3c77f11da485a81361cdf168674d365
+{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	COMMAND=/usr/bin/docker logs --tail 50 warehouse-db
+{"job":"integrations/node_exporter","syslog_identifier":"sudo"}	@cee:{"sudo":{"accept":{"runargv":["docker","ps","-a"]}}}
 LINES
     assert_success
-    assert_line --index 0 "DROPPED"
-    assert_line --index 1 "DROPPED"
-    assert_line --index 2 "DROPPED"
-    assert_line --index 3 "DROPPED"
-    assert_line --index 4 "DROPPED"
-    assert_line --index 5 "DROPPED"
-    assert_line --index 6 "DROPPED"
-    assert_line --index 7 "KEPT"
-    assert_line --index 8 "KEPT"
-    assert_line --index 9 "KEPT"
-    assert_line --index 10 "KEPT"
+    local i
+    for i in 0 1 2 3 4 5 6 7 8; do
+        assert_line --index "${i}" "DROPPED"
+    done
+    for i in 9 10 11 12 13; do
+        assert_line --index "${i}" "KEPT"
+    done
 }
