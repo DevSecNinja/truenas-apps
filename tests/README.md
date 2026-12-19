@@ -432,12 +432,13 @@ and CI, which means a new test directory needs no edit to a shared list. A direc
 `.bats` files counts as covered when one of these applies:
 
 - **Pre-commit runs it:** the directory is in `full_suite` in `scripts/lefthook-bats.sh`, or a
-  pre-commit command in `.lefthook.toml` passes it to `bats` (for example
-  `mise exec -- bats tests/<area>`).
-- **Only CI runs it:** it is an `*/integration` directory (CI discovers every non-E2E directory), an
-  `*/e2e` directory listed in a `test-dirs` input of `.github/workflows/test.yml`, or a directory
-  with a `.ci-only` file that says why it has no pre-commit hook. Today only `tests/host` has one.
-  A `.ci-only` file cannot excuse an E2E directory, because CI's automatic discovery skips `*/e2e`.
+  pre-commit command in `.lefthook.toml` passes it to `bats` as a whole argument (for example
+  `mise exec -- bats tests/<area>`). Option values and globs do not count.
+- **Only CI runs it:** it is an `*/integration` directory (CI discovers every directory outside
+  `e2e/`), an E2E directory listed in a `test-dirs` input of `.github/workflows/test.yml`, or a
+  directory with a `.ci-only` file that says why it has no pre-commit hook. Today only `tests/host`
+  has one. Anything under an `e2e/` directory must be listed in `test-dirs`, because CI's automatic
+  discovery skips it; neither the `integration` name nor a `.ci-only` file excuses it.
 
 The check also fails when a hook or the full suite names a directory that does not exist. Every
 shared helper must select the full suite. CI always runs the full unit and integration suites and

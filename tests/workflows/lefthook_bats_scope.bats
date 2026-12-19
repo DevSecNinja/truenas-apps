@@ -189,17 +189,25 @@ EOF
 # The coverage is derived, so a new test directory needs no edit to a shared
 # list. A directory is covered when:
 # - pre-commit runs it: it is in the lefthook-bats.sh full suite, or a
-#   pre-commit command in .lefthook.toml passes it to `bats`; or
-# - only CI runs it: an */integration directory (CI runs every non-E2E
-#   directory, see scripts/gha-run-bats.sh), an */e2e directory named in a
-#   test-dirs input of .github/workflows/test.yml, or a directory holding a
-#   .ci-only file that says why it has no pre-commit hook.
+#   pre-commit command in .lefthook.toml passes it to `bats` as a whole
+#   argument (tests/<dir> or "$PWD/tests/<dir>", not an option value or glob); or
+# - only CI runs it: an */integration directory (CI runs every directory not
+#   under an e2e directory, see scripts/gha-run-bats.sh), an E2E directory
+#   named in a test-dirs input of .github/workflows/test.yml, or a directory
+#   holding a .ci-only file that says why it has no pre-commit hook.
 uncovered_bats_dirs() {
     local root="$1" full hooked ci_e2e dir dirs
     full="$("${root}/scripts/lefthook-bats.sh" --print)"
+    # Unknown argument shapes are not credited, so the check fails rather than passes.
     hooked="$(yq -p toml -o yaml '.["pre-commit"].commands[].run' "${root}/.lefthook.toml" |
-        grep -oE '(^|[^[:alnum:]_.-])bats( +[^ ;&|]+)+' |
-        grep -oE 'tests/[[:alnum:]_./-]*[[:alnum:]_-]' || true)"
+        grep -oE '(^|[[:space:]])bats([[:space:]]+[^[:space:];&|]+)+' |
+        while read -r -a args; do
+            local arg prev="" dir_re='^"?(\$PWD/)?(tests/[[:alnum:]_./-]*[[:alnum:]_-])/?"?$'
+            for arg in "${args[@]:1}"; do
+                [[ "${prev}" != -* && "${arg}" =~ ${dir_re} ]] && echo "${BASH_REMATCH[2]}"
+                prev="${arg}"
+            done
+        done || true)"
     ci_e2e="$(yq '.jobs[].with."test-dirs" | select(. != null)' "${root}/.github/workflows/test.yml" | tr -s '[:space:]' '\n')"
 
     while IFS= read -r dir; do
@@ -210,16 +218,13 @@ uncovered_bats_dirs() {
     while IFS= read -r dir; do
         [ -n "${dir}" ] || continue
         grep -Fxq -- "${dir}" <<<"$(printf '%s\n' "${full}" "${hooked}")" && continue
-        case "${dir}" in
-        */integration) continue ;;
-        */e2e)
-            # CI skips */e2e in its automatic discovery, so a marker can't excuse one.
+        # CI's automatic discovery skips everything under an e2e directory, so
+        # neither the integration rule nor a marker can excuse one.
+        if [[ "/${dir}/" == */e2e/* ]]; then
             grep -Fxq -- "${dir}" <<<"${ci_e2e}" || echo "${dir}"
             continue
-            ;;
-        *) ;;
-        esac
-        [ -f "${root}/${dir}/.ci-only" ] || echo "${dir}"
+        fi
+        [[ "${dir}" == */integration || -f "${root}/${dir}/.ci-only" ]] || echo "${dir}"
     done <<<"${dirs}"
 }
 
@@ -239,6 +244,10 @@ run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- b
 
 [pre-commit.commands.area-quoted-tests]
 run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/area-quoted/integration\""
+
+# Only tests/area-hook is a whole-directory argument here.
+[pre-commit.commands.not-run]
+run = "mise exec -- bats --filter tests/orphan tests/area-hook; echo \"bats tests/echoed\"; bats tests/globbed/*/*.bats"
 EOF
     cat >"${FIXTURE}/.github/workflows/test.yml" <<'EOF'
 ---
@@ -269,13 +278,18 @@ EOF
 
 @test "uncovered bats directories and missing hook directories are still caught" {
     # Hooks run tests/area-hook and tests/area-quoted/integration, which are missing. bats does
-    # not recurse, so tests/area-unit/nested is not run. A .ci-only file can't excuse an E2E directory.
-    make_fixture tests/area-unit tests/area-unit/nested tests/orphan tests/other/e2e
+    # not recurse, so tests/area-unit/nested is not run. An option value, an echoed command and a
+    # glob credit nothing. CI skips everything under e2e, which no marker or integration name excuses.
+    make_fixture tests/area-unit tests/area-unit/nested tests/orphan tests/echoed tests/globbed \
+        tests/other/e2e tests/other/e2e/integration tests/other/e2e/unit
     echo "Runs only on the host." >"${FIXTURE}/tests/other/e2e/.ci-only"
+    echo "Runs only on the host." >"${FIXTURE}/tests/other/e2e/unit/.ci-only"
 
     run uncovered_bats_dirs "${FIXTURE}"
     [ "${status}" -eq 0 ]
-    [ "${output}" = $'tests/area-hook (run but missing)\ntests/area-quoted/integration (run but missing)\ntests/area-unit/nested\ntests/orphan\ntests/other/e2e' ]
+    [ "${output}" = "$(printf '%s\n' 'tests/area-hook (run but missing)' 'tests/area-quoted/integration (run but missing)' \
+        tests/area-unit/nested tests/echoed tests/globbed tests/orphan \
+        tests/other/e2e tests/other/e2e/integration tests/other/e2e/unit)" ]
 }
 
 @test "every bats directory runs in a pre-commit hook or CI" {
