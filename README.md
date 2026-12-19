@@ -68,7 +68,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [TREK exporter](services/trek-export/README.md)                                               | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**         |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
-| [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18, one schema per export source; **foundation only, first deployment pending** |
+| [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18, one schema per export source; **TripIt loader; initial deployment pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
 ---

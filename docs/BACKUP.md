@@ -1054,7 +1054,12 @@ latest run succeeded. Pocket ID, TREK and AirTrail run on svlnas; their
 documented restore evidence is synthetic, not a production restore.
 Warehouse's sidecar is configured for post-merge deployment; its
 [evidence is synthetic](#warehouse-synthetic-restore-evidence), and host
-coverage is not yet verified.
+coverage is not yet verified. Warehouse's sidecar starts only after
+`warehouse-load` completes successfully, so a failed load skips that
+deployment's backup and the `-B` check reports it as missing or stale. Started
+on its own, the sidecar waits up to 15 minutes for the loader's advisory lock
+`727500101`, then fails; see
+[Backup Ordering](services/warehouse.md#backup-ordering).
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
@@ -2318,18 +2323,23 @@ alone do not perform these steps.
 **Pending first deployment.** [Warehouse](services/warehouse.md) holds one
 PostgreSQL database, `warehouse`, dumped by `warehouse-db-backup` as role
 `warehouse`. Recovery restores that dump into a fresh data directory, in which
-the first-init hook has recreated the roles. It adapts the generic
-[PostgreSQL procedure](#restore-a-database-dump) to the Warehouse stack; there
-is no other app file state to coordinate.
+the first-init hook has recreated the foundation roles. The next
+`warehouse-load` run restores the loader role and every grant. It adapts the
+generic [PostgreSQL procedure](#restore-a-database-dump) to the Warehouse
+stack; there is no other app file state to coordinate. The inbox dataset
+`/mnt/vm-pool/warehouse-inbox` must exist before step 7.
 
 <!-- dprint-ignore -->
 !!! warning "Roles and database grants are not in the dump"
     A single-database `pg_dump` carries no cluster-wide roles and no
     database-level grants such as `GRANT CONNECT ON DATABASE`. The first-init
     hook recreates `warehouse`, `dw_exporter`, and the exporter's `CONNECT`
-    grant. Any reader or loader role added later must be recreated from its
-    re-runnable migration, with its `CONNECT` grant, before the dump is
-    restored (step 5).
+    grant. Every `warehouse-load` run re-creates the loader and reader roles
+    when missing, sets `dw_loader`, and re-applies every grant. The dump
+    still contains `GRANT` statements to those roles, so step 5 creates them
+    as `NOLOGIN` placeholders; the placeholders only let those statements
+    apply. The `dw_mcp` login is restored by the workstation route's
+    one-shot `warehouse-db-roles` once that layer exists.
 
 Use Bash on `svlnas` as the deployment user, and run every step in the same
 session. Stop at the first failing step. The decrypted SQL is plaintext
@@ -2406,11 +2416,22 @@ arguments or history.
     sudo docker inspect --format '{{.State.Health.Status}}' warehouse-db
     ```
 
-5. Recreate every role added after the foundation layer, such as loader or
-    reader roles, by running its re-runnable migration against the fresh
-    database as `warehouse`, then re-apply its `GRANT CONNECT ON DATABASE
-    warehouse`. The foundation layer adds no such roles; this step applies once
-    those migrations exist.
+5. Create the six loader and reader roles as `NOLOGIN` placeholders, as
+    `warehouse`. The dump contains `GRANT` statements to `dw_loader`,
+    `dw_mcp`, `dw_bi`, `dw_read_typed`, `dw_read_mart`, and
+    `dw_read_private`, and the restore in step 6 stops on the first error:
+
+    ```bash
+    sudo docker exec -i warehouse-db psql -v ON_ERROR_STOP=1 -U warehouse -d warehouse <<'SQL'
+    CREATE ROLE dw_read_mart NOLOGIN;
+    CREATE ROLE dw_read_typed NOLOGIN;
+    CREATE ROLE dw_read_private NOLOGIN;
+    CREATE ROLE dw_loader NOLOGIN;
+    CREATE ROLE dw_mcp NOLOGIN;
+    CREATE ROLE dw_bi NOLOGIN;
+    SQL
+    ```
+
 6. Restore the dump as `warehouse`:
 
     ```bash
@@ -2420,15 +2441,34 @@ arguments or history.
     Any error stops the restore. Do not continue to step 7 after a failure;
     fix the cause and repeat from step 2, which stops `warehouse-db` before a
     new empty data directory is prepared.
-7. Start the full stack and verify schemas, representative row counts, and
-    grants against the selected recovery point:
+7. Confirm that the inbox dataset `/mnt/vm-pool/warehouse-inbox` exists;
+    `warehouse-load` fails the start without it. Start the full stack, wait
+    for the loader and then the backup to exit, and verify schemas,
+    representative row counts, and grants against the selected recovery
+    point. Each `docker wait` prints the exit code, which must be `0`:
 
     ```bash
     sudo docker compose --project-name ix-warehouse -f compose.yaml up -d
+    sudo docker wait warehouse-load
+    sudo docker logs warehouse-load
+    sudo docker wait warehouse-db-backup
     sudo docker exec warehouse-db psql -U warehouse -d warehouse -c '\dn+'
     ```
 
-    Confirm that `warehouse-db-backup` exits `0` with a new dump and that
+    The stack runs `warehouse-load` first and starts `warehouse-db-backup`
+    only after the loader succeeds. The loader restores the `dw_loader` login
+    and password, the group memberships, and the `CONNECT` and `TEMPORARY`
+    grants, and rebuilds every view and grant. It leaves `dw_mcp` and `dw_bi`
+    as `NOLOGIN`; the workstation route's one-shot restores the `dw_mcp`
+    login once that layer exists. Confirm that the log shows one
+    `dccd.backup: complete` line. Inbox files loaded after the selected
+    recovery point load again if they are still in the inbox; the others are
+    skipped by hash.
+
+    If the loader fails, for example on a rejected inbox file, the backup does
+    not start. Fix or remove the file and run the `up -d` command again.
+
+    Confirm that `warehouse-db-backup` wrote a new dump and that
     `up{job="postgres_warehouse"}` returns to `1`. Then resume scheduled
     deployments and run `dccd-all` so the backup check confirms job `01`.
 8. Delete the scratch directory:
@@ -2457,7 +2497,11 @@ The run found that a single-database dump does not carry cluster-wide roles or
 database-level `CONNECT` grants; step 5 above covers roles added later. A
 TrueNAS host deployment, DCCD `-B` backup confirmation, and the Alloy scrape
 were not exercised. See the
-[full results](services/warehouse.md#synthetic-restore-evidence).
+[full results](services/warehouse.md#synthetic-restore-evidence). On
+2026-12-14, the loader end-to-end test confirmed that the next loader run
+re-creates dropped loader and reader roles, and that the backup starts only
+after the loader finishes; see
+[Loader Evidence](services/warehouse.md#loader-evidence).
 
 ---
 
@@ -2626,30 +2670,30 @@ sidecar for their primary database, but several also persist additional
 state on disk that the sidecar does **not** include in its dump (it only
 backs up the named database engine, not arbitrary files on the volume).
 
-| Service        | Persistent path                                                                               | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                               |
-| -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AirTrail       | `./data/uploads`                                                                              | **Critical mutable file state** (airline icons, re-downloaded from upstream, and any custom uploads; small)                                  | vm-pool 3-layer; host verification pending | **Not** included in `airtrail-db-backup`'s PostgreSQL dump. Protected only by the ZFS storage layers; see [AirTrail backup and restore](#airtrail-backup-and-restore).                              |
-| Bitwarden      | `./data/logs`                                                                                 | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                            |
-| Dawarich       | `./data/public`, `./data/storage`                                                             | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.                 |
-| Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |
-| Dawarich       | `./data/redis`                                                                                | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                           |
-| Gatus          | `./data/sidecar-config`                                                                       | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                               |
-| Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                                            | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                                         |
-| Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)                                          | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                             |
-| Immich         | `./data/model-cache`                                                                          | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                                   |
-| Karakeep       | `./data/karakeep/assets`                                                                      | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                                    |
-| Karakeep       | `./data/meilisearch`                                                                          | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                                      |
-| Memos          | — (none beyond the covered database)                                                          | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                                |
-| Open Archiver  | `./data/archive`                                                                              | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                                  |
-| Open Archiver  | `./data/meilisearch`                                                                          | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                                       |
-| Open Archiver  | `./data/scratch`                                                                              | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                                     |
-| Open Archiver  | `./data/valkey`                                                                               | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                            |
-| Outline        | `./data/data` (`FILE_STORAGE=local`)                                                          | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                            |
-| TREK           | `./data/app` (key material beside `travel.db`, such as the original JWT/encryption key files) | **Critical mutable file state** (persisted keys)                                                                                             | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore the original keys with the database from the same [coordinated recovery point](#trek-coverage-and-restore); do not rotate `ENCRYPTION_KEY`. |
-| TREK           | `./data/uploads`                                                                              | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK)                                                      | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database.                                                     |
-| Unifi          | `./data/config`                                                                               | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                               |
-| Unifi          | `./backups/autobackup`                                                                        | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo.           |
-| Warehouse      | None beyond the covered database                                                              | N/A                                                                                                                                          | vm-pool 3-layer; host verification pending | `./data/postgres` is the database dumped by `warehouse-db-backup`. Export files loaded later are reproducible only while the owner keeps them; the database is the source of truth for history.     |
+| Service        | Persistent path                                                                               | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                                           |
+| -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AirTrail       | `./data/uploads`                                                                              | **Critical mutable file state** (airline icons, re-downloaded from upstream, and any custom uploads; small)                                  | vm-pool 3-layer; host verification pending | **Not** included in `airtrail-db-backup`'s PostgreSQL dump. Protected only by the ZFS storage layers; see [AirTrail backup and restore](#airtrail-backup-and-restore).                                          |
+| Bitwarden      | `./data/logs`                                                                                 | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                                        |
+| Dawarich       | `./data/public`, `./data/storage`                                                             | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.                             |
+| Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                             |
+| Dawarich       | `./data/redis`                                                                                | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                                       |
+| Gatus          | `./data/sidecar-config`                                                                       | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                                           |
+| Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                                            | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                                                     |
+| Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)                                          | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                                         |
+| Immich         | `./data/model-cache`                                                                          | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                                               |
+| Karakeep       | `./data/karakeep/assets`                                                                      | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                                                |
+| Karakeep       | `./data/meilisearch`                                                                          | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                                                  |
+| Memos          | — (none beyond the covered database)                                                          | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                                            |
+| Open Archiver  | `./data/archive`                                                                              | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                                              |
+| Open Archiver  | `./data/meilisearch`                                                                          | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                                                   |
+| Open Archiver  | `./data/scratch`                                                                              | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                                                 |
+| Open Archiver  | `./data/valkey`                                                                               | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                                        |
+| Outline        | `./data/data` (`FILE_STORAGE=local`)                                                          | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                                        |
+| TREK           | `./data/app` (key material beside `travel.db`, such as the original JWT/encryption key files) | **Critical mutable file state** (persisted keys)                                                                                             | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore the original keys with the database from the same [coordinated recovery point](#trek-coverage-and-restore); do not rotate `ENCRYPTION_KEY`.             |
+| TREK           | `./data/uploads`                                                                              | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK)                                                      | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database.                                                                 |
+| Unifi          | `./data/config`                                                                               | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                                           |
+| Unifi          | `./backups/autobackup`                                                                        | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo.                       |
+| Warehouse      | `/mnt/vm-pool/warehouse-inbox` (dataset `vm-pool/warehouse-inbox`)                            | **Critical mutable file state** (export files) until loaded; redundant afterwards                                                            | Unverified; separate `vm-pool` dataset     | Read-only to `warehouse-load`. Once loaded, `meta.raw_record` holds every record (without dropped profile keys) and `warehouse-db-backup` covers it. Keep original exports elsewhere until a load is confirmed. |
 
 ### Inventory — Services With No Database Backup Sidecar
 

@@ -105,7 +105,7 @@ q() {
 @test "the database backup sidecar matches the DCCD freshness contract" {
     local env='.services."warehouse-db-backup".environment'
     [ "$(q '.services."warehouse-db-backup".container_name')" = "warehouse-db-backup" ]
-    [ "$(q '.services."warehouse-db-backup".labels[]')" = "dccd.backup-jobs=01" ]
+    [ "$(q '.services."warehouse-db-backup".labels | join(",")')" = "dccd.backup-jobs=01" ]
     [ "$(q "${env}.MODE")" = "MANUAL" ]
     [ "$(q "${env}.MANUAL_RUN_FOREVER")" = "FALSE" ]
     [ "$(q "${env}.DEFAULT_ENCRYPT")" = "TRUE" ]
@@ -136,7 +136,8 @@ q() {
             echo "not validated by warehouse-init: ${variable}"
             return 1
         }
-    done < <(grep -oE '\$\{[A-Z_]+' "${COMPOSE}" | cut -c3- | sort -u)
+    # $${...} is a literal for the container shell, not Compose interpolation.
+    done < <(grep -oE '(^|[^$])\$\{[A-Z0-9_]+' "${COMPOSE}" | sed 's/.*\${//' | sort -u)
 }
 
 @test "init only takes ownership of the runtime data path" {
@@ -159,4 +160,91 @@ q() {
     fi
     grep -q '__address__ = "warehouse-db-exporter:9187"' "${alloy}/config/config.alloy"
     grep -q 'replacement  = "postgres_warehouse"' "${alloy}/config/config.alloy"
+}
+
+@test "the loader is a hardened one-shot on the backend network" {
+    local svc='.services."warehouse-load"'
+    [ "$(q "${svc}.image")" = "$(q '.services."warehouse-db".image')" ]
+    [ "$(q "${svc}.user")" = "3139:3139" ]
+    [ "$(q "${svc}.read_only")" = "true" ]
+    [ "$(q "${svc}.restart")" = "no" ]
+    [ "$(q "${svc}.networks | join(\",\")")" = "warehouse-backend" ]
+    [ "$(q "${svc}.depends_on.\"warehouse-db\".condition")" = "service_healthy" ]
+    q "${svc}.labels[]" | grep -qx 'dccd.backup=oneshot'
+    q "${svc}.labels[]" | grep -qxF "config.sha256=\${CONFIG_HASH:-}"
+    # The owner and loader passwords only; never the superuser or backup key.
+    [ "$(q "${svc}.environment | keys | map(select(test(\"PASSWORD|PASSPHRASE\"))) | sort | join(\",\")")" = \
+        "DW_LOADER_PASSWORD,WAREHOUSE_DB_PASSWORD" ]
+}
+
+@test "the loader mounts its config and the SMB inbox read-only and never creates the inbox" {
+    local svc='.services."warehouse-load"'
+    q "${svc}.volumes[]" | grep -qx './config/loader:/loader:ro'
+    [ "$(q "${svc}.volumes[] | select(type == \"!!map\") | .source")" = "/mnt/vm-pool/warehouse-inbox" ]
+    [ "$(q "${svc}.volumes[] | select(type == \"!!map\") | .target")" = "/inbox" ]
+    [ "$(q "${svc}.volumes[] | select(type == \"!!map\") | .read_only")" = "true" ]
+    [ "$(q "${svc}.volumes[] | select(type == \"!!map\") | .bind.create_host_path")" = "false" ]
+}
+
+@test "migrations are numbered and leave transaction control to the loader" {
+    local migration
+    for migration in "${REPO_ROOT}"/services/warehouse/config/loader/sql/migrations/*.sql; do
+        [[ "$(basename "${migration}")" =~ ^[0-9]{4}_[a-z0-9_]+\.sql$ ]]
+        if grep -Eiq '^[[:space:]]*(BEGIN|COMMIT|ROLLBACK)[[:space:]]*;' "${migration}"; then
+            echo "transaction control in ${migration}"
+            return 1
+        fi
+    done
+}
+
+@test "load errors never echo record values" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader"
+    # File content reaches the server only as a \copy payload, never as SQL text.
+    grep -qF "\\copy load_doc FROM PROGRAM 'base64 -w 0 -- \"\$LOAD_FILE\" 2>/dev/null'" "${loader}/sql/load.sql"
+    # The file name travels in a temporary table, never in statement text.
+    grep -qF "(SELECT m.file_name FROM load_meta AS m)" "${loader}/sql/load.sql"
+    if grep -v '^[[:space:]]*--' "${loader}/sql/meta.sql" | grep -q 'SQLERRM'; then
+        echo "meta.sql must not re-raise SQLERRM"
+        return 1
+    fi
+    grep -q "RAISE EXCEPTION 'failed while % (SQLSTATE %)', v_stage, SQLSTATE" "${loader}/sql/meta.sql"
+    grep -q 'VERBOSITY=terse' "${loader}/load.sh"
+    grep -q 'SHOW_CONTEXT=never' "${loader}/load.sh"
+}
+
+@test "private views stay with a role that no login inherits" {
+    local roles="${REPO_ROOT}/services/warehouse/config/loader/sql/roles.sql"
+    if grep -Eq 'GRANT dw_read_private TO' "${roles}"; then
+        echo "dw_read_private must not be granted by default"
+        return 1
+    fi
+    grep -qx 'GRANT dw_read_typed TO dw_mcp;' "${roles}"
+    grep -qx 'GRANT dw_read_mart TO dw_bi;' "${roles}"
+    # Other layers own the reader logins; the loader never alters or drops them.
+    if grep -Eiq '(ALTER|DROP) ROLE[^;]*(dw_mcp|dw_bi)' "${roles}"; then
+        echo "roles.sql must not alter or drop dw_mcp or dw_bi"
+        return 1
+    fi
+    # Passwords come only from the environment.
+    if grep -Eiq "PASSWORD +'" "${roles}"; then
+        echo "literal password in roles.sql"
+        return 1
+    fi
+}
+@test "the TripIt account profile is dropped before landing" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader"
+    grep -qx 'DROP_KEYS=additionalData' "${loader}/sources/tripit/source.conf"
+    grep -qF 'q.rec - $3 AS record' "${loader}/sql/meta.sql"
+    grep -qF "encode(sha256(convert_to((q.rec - \$3)::text, 'UTF8')), 'hex')" "${loader}/sql/meta.sql"
+    grep -qF 'WHERE r.record ?| s.drop_keys;' "${loader}/sql/assert.sql"
+}
+@test "the backup waits for the loader in Compose and when started on its own" {
+    [ "$(q '.services."warehouse-db-backup".depends_on."warehouse-load".condition')" = "service_completed_successfully" ]
+    # `up --wait` must see the one-shot healthy before it exits.
+    [ "$(q '.services."warehouse-db-backup".healthcheck.start_interval')" = "1s" ]
+    local key
+    key="$(sed -n 's/^LOCK_KEY=//p' "${REPO_ROOT}/services/warehouse/config/loader/load.sh")"
+    [[ "${key}" =~ ^[0-9]+$ ]]
+    q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND' |
+        grep -qF "SELECT pg_try_advisory_lock(${key}) AND pg_advisory_unlock(${key})"
 }
