@@ -40,6 +40,52 @@ loki.write "grafana_cloud" {
 	}
 }
 
+// Off-site filter: the only path to loki.write.grafana_cloud. Every log
+// pipeline forwards here, never to the writer directly
+// (tests/alloy/cloud_filter.bats).
+//
+// Personal data warehouse logs never leave the host. PostgreSQL can quote row
+// values in error messages, DETAIL lines and logged statements, so every
+// container of the warehouse Compose project is dropped, including services
+// added later. Docker keeps the logs locally, so Dozzle and `docker logs`
+// still show them.
+//
+// Host journal: sudo audit records carry each command's argv (`runargv`,
+// shipped unredacted), so ad-hoc SQL such as `docker exec warehouse-db psql
+// -c ...` would carry literal values. Two journal stages drop any SQL client
+// invocation in any container or on the host, and every `docker`/`podman`
+// `exec` or `run` command. Docker accepts any unique container ID prefix and
+// the argv is arbitrary, so a warehouse target cannot be recognised reliably;
+// all of them stay off-site. The local journal keeps these audit records.
+// Every drop is counted in
+// loki_process_dropped_lines_total{reason="warehouse_offsite"}.
+loki.process "cloud_filter" {
+	forward_to = [loki.write.grafana_cloud.receiver]
+
+	// ix-warehouse on TrueNAS (Custom App "warehouse"); warehouse elsewhere.
+	stage.match {
+		selector            = "{compose_project=~\"ix-warehouse|warehouse\"}"
+		action              = "drop"
+		drop_counter_reason = "warehouse_offsite"
+	}
+
+	// LogQL needs double-quoted regexes here, so `\b` is escaped twice. The
+	// keywords have no leading `\b`: in sudo's JSON a wrapper script such as
+	// `sh -c "\npsql ..."` puts a JSON-escaped `\n` (a literal `n`) right
+	// before the command. Matching inside longer words only over-drops.
+	stage.match {
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)(psql|pg_dump|pg_dumpall|pg_restore)\\\\b\""
+		action              = "drop"
+		drop_counter_reason = "warehouse_offsite"
+	}
+
+	stage.match {
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)(docker|podman)\\\\b.*(exec|run)\\\\b\""
+		action              = "drop"
+		drop_counter_reason = "warehouse_offsite"
+	}
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Host metrics — prometheus.exporter.unix (node_exporter)
 //
@@ -207,7 +253,7 @@ loki.source.docker "containers" {
 // future alert rule can flag if the drop rate stays non-zero outside of
 // post-restart backfill windows.
 loki.process "containers" {
-	forward_to = [loki.write.grafana_cloud.receiver]
+	forward_to = [loki.process.cloud_filter.receiver]
 
 	stage.drop {
 		older_than          = "167h"
@@ -637,7 +683,7 @@ loki.relabel "journal" {
 }
 
 loki.process "journal" {
-	forward_to = [loki.write.grafana_cloud.receiver]
+	forward_to = [loki.process.cloud_filter.receiver]
 
 	// Redact process environments from sudo's JSON audit records. TrueNAS
 	// 24.10-25.10 sudoers sets `log_subcmds` + `log_format=json`, so every
