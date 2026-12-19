@@ -191,6 +191,14 @@ mask_output() {
     }'
 }
 
+# Masks the domain in a line before cutting it to $2 characters, so a cut
+# through the domain cannot leave an unmasked prefix.
+clip() {
+    local text
+    text="$(mask_output <<<"$1")"
+    printf '%s' "${text:0:$2}"
+}
+
 # Turns PROBE_SCRIPT output into "id|rcode|flags|ms|A and AAAA values|error".
 parse_drill() {
     awk '
@@ -247,7 +255,7 @@ run_probe() {
     line="$(awk '/^@@@ / { exit } NF { print; exit }' <<<"${out}")"
     while read -r id _; do
         [ -z "${id}" ] || [ -n "${Q_RCODE[${id}]:-}${Q_ERR[${id}]:-}" ] ||
-            Q_ERR["${id}"]="docker exit ${rc}: ${line:0:160}"
+            Q_ERR["${id}"]="docker exit ${rc}: $(clip "${line}" 160)"
     done <<<"${pending}"
 }
 
@@ -470,7 +478,7 @@ section_containers() {
             fail "${name} is ${health}"
             dk 20 inspect --format '{{if .State.Health}}{{range .State.Health.Log}}@@entry{{println}}{{.Output}}{{println}}{{end}}{{end}}' \
                 "${name}" 2>/dev/null | awk '/^@@entry$/ { buf = ""; next } NF { buf = buf $0 "\n" } END { printf "%s", buf }' |
-                tail -n 3 | while IFS= read -r line; do detail "last health check: ${line:0:160}"; done
+                tail -n 3 | while IFS= read -r line; do detail "last health check: $(clip "${line}" 160)"; done
         fi
         [ "${C_RESTARTS[${name}]:-0}" -eq 0 ] || warn "${name} restarted ${C_RESTARTS[${name}]} time(s)"
         [ "${C_OOM[${name}]:-false}" != true ] || warn "${name} was OOM-killed"
@@ -866,7 +874,7 @@ section_logs() {
         rc=$?
         if [ "${rc}" -ne 0 ]; then
             lines="${lines%%$'\n'*}"
-            warn "${name}: could not read logs (exit ${rc}): ${lines:0:160}"
+            warn "${name}: could not read logs (exit ${rc}): $(clip "${lines}" 160)"
             continue
         fi
         lines="$(grep -Ei 'error|fail|fatal|panic|warn|oom' <<<"${lines}")"
@@ -880,7 +888,7 @@ section_logs() {
             continue
         fi
         info "${name}: ${count} line(s), last 5:"
-        tail -n 5 <<<"${lines}" | while IFS= read -r line; do detail "${line:0:200}"; done
+        tail -n 5 <<<"${lines}" | while IFS= read -r line; do detail "$(clip "${line}" 200)"; done
     done
 }
 

@@ -134,6 +134,8 @@ logs)
     exit 1
   fi
   printf 'info: start of service\n[error] mock upstream timeout\n'
+  # The domain crosses the 200-character cut, so masking must come first.
+  printf '[error] %s plex.%s\n' "$(printf 'x%.0s' {1..182})" "${MOCK_DOMAIN}"
   ;;
 exec)
   case "$2:$3" in

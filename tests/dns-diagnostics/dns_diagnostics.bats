@@ -208,6 +208,8 @@ MOCK
     assert_output --partial "NXDOMAIN, 0 without an A record, 0 with a public address"
     assert_output --regexp "Result: [0-9]+ passed, 0 failed"
     refute_output --partial "example.test"
+    refute_output --partial "plex.exam"
+    assert_output --partial "plex.<DOM"
     refute_output --partial "s3cr"
     run grep -F "s3cr" "${MOCK_CALLS}"
     assert_failure
@@ -251,7 +253,7 @@ MOCK
     sed -i '/^DOMAINNAME=/d' "${FAKE}/services/adguard/.env"
     run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
     assert_output --partial "WARN  DOMAINNAME unknown"
-    assert_output --partial "INFO  adguard-unbound: 1 line(s), hidden because the domain is unknown"
+    assert_output --regexp "INFO  adguard-unbound: [0-9]+ line\(s\), hidden because the domain is unknown"
     refute_output --partial "mock upstream timeout"
     refute_output --partial "unbound variable"
     if command -v jq >/dev/null 2>&1; then
