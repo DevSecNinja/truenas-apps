@@ -187,7 +187,7 @@ Use the skill at `.github/skills/new-docker-app/SKILL.md` as a checklist. Key st
 4. Add the app's frontend network to `services/traefik/compose.yaml`
 5. Add DNS records to `services/adguard/config/unbound/a-records.conf`
 6. Update `README.md` (apps table + dataset list)
-7. Update `docs/INFRASTRUCTURE.md` (UID/GID table), `docs/ARCHITECTURE.md` (init container table), and `docs/BACKUP.md` (Covered Databases table or Persistent State Inventory)
+7. Update `docs/INFRASTRUCTURE.md` (UID/GID table), `docs/ARCHITECTURE.md` (init container table), and `docs/BACKUP.md` (Covered Databases table or Persistent State Inventory). App-specific sections (access model, storage, restore runbook) go in `services/<app>/README.md`, not the central docs, and prose must not list or count services.
 8. Create `services/<app>/README.md` with per-service documentation, including a Database Backup section for any embedded database, then run `bash scripts/generate-docs-symlinks.sh` and add the entry to the `Services:` section in `mkdocs.yml`
 9. Validate: `docker compose -f services/<app>/compose.yaml config --quiet`
 10. If the app will run on a non-TrueNAS server, add it to the appropriate server in `servers.yaml`
@@ -252,7 +252,7 @@ Full procedure and rationale: `.github/skills/new-docker-app/SKILL.md` (Step 3) 
 - **Every stateful database needs an application-consistent backup sidecar** (`tiredofit/db-backup` v4, or the maintained `nfrastack/db-backup` 4.9.2 compatibility release) unless a reviewed exception documents why ZFS snapshots alone are sufficient — written down in the service README and `docs/BACKUP.md`, never left implicit.
 - Backup sidecars must produce **encrypted** (`DEFAULT_ENCRYPT=TRUE` / GPG), ZSTD-compressed, SHA1-checksummed dumps written to `./backups/db-backup` — never `./data` or `./config` — with 48-hour (`DEFAULT_CLEANUP_TIME=2880`) retention.
 - Name the sidecar container `<app>-db-backup`. `dccd.sh -B` (default via `dccd-all`) discovers backups by this `*-db-backup` naming convention and fails the deploy if one exits non-zero or is stale.
-- Document restore steps in `docs/BACKUP.md` and link to them from the service's README.
+- Document app-specific restore steps in the service README and link to the engine-generic steps in `docs/BACKUP.md`.
 - Exercise a representative synthetic backup/restore test (seed data → back up → decrypt/decompress → restore into a scratch instance) before merging a new sidecar — the weekly CI job only proves the generic workflow, not this app's schema.
 - End the delivered response with an honest status report, not a claim of production deployment: state the backup behavior actually implemented (cadence, compression/checksum/encryption, retention, output path), the synthetic restore evidence actually obtained (or that it has not yet been run), the exact post-merge operator deployment/run steps required (`dccd-app <app>` then `dccd-all`), and a link to the documented restore path. Only say the sidecar "deployed" or "ran successfully" when real host evidence exists for that run; otherwise describe it as implemented and synthetically validated, pending the operator's post-merge deployment.
 
