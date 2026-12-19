@@ -741,10 +741,13 @@ An inbox file is critical only until it is loaded. Afterwards it is
 redundant: `meta.raw_record` holds every record, apart from dropped keys, and
 the database is covered by `warehouse-db-backup` and the vm-pool ZFS layers.
 Whether the vm-pool snapshot task covers the new dataset is not verified.
-Keep the original exports elsewhere until a load is confirmed.
+Keep the original exports elsewhere until a `warehouse-db-backup` dump taken
+after the load has succeeded: a successful loader run alone does not prove
+that any backup contains its records.
 
-Old exports can stay in the inbox, where they are skipped by hash, or be
-deleted at any time after a successful run.
+Old exports can stay in the inbox, where they are skipped by hash. Delete one
+only after the `dccd-all` backup check confirms a successful job `01` that
+ran after the export was loaded.
 
 ## Querying
 
@@ -797,10 +800,10 @@ LIMIT 10;
 ## Secrets
 
 `secret.sops.env` is decrypted to the ignored `.env` by dccd. All five values
-are random and app-owned. The committed file holds the literal sentinel
-`GENERATE` for the four foundation values and does not yet contain
-`DW_LOADER_PASSWORD`; the owner adds it before merge. `warehouse-init` fails
-the deployment until all five are set.
+are random and app-owned, and the committed file holds all five. The commands
+below are for a fresh setup or a rotation; both helpers keep existing values.
+`warehouse-init` fails the deployment if any value is empty, `GENERATE`, or
+`CHANGE_ME`.
 
 | Variable                  | Purpose                                          | Passed to                                    |
 | ------------------------- | ------------------------------------------------ | -------------------------------------------- |
@@ -846,9 +849,10 @@ Alternatively, `Invoke-SopsOp` from the owner's dotfiles adds the missing
 Invoke-SopsOp -Mode Generate -File services/warehouse/secret.sops.env -Variable DW_LOADER_PASSWORD=32
 ```
 
-Bash. `generate-sops-secrets.sh` only fills an existing `GENERATE` sentinel,
-so first add the line `DW_LOADER_PASSWORD=GENERATE` with `sops edit`, as the
-skill describes:
+Bash. `generate-sops-secrets.sh` only fills an existing `GENERATE` sentinel.
+For a fresh file, or to rotate one value, set that key to `GENERATE` with
+`sops edit` first, as the skill describes; keys that already hold a value are
+left unchanged:
 
 ```sh
 bash scripts/generate-sops-secrets.sh services/warehouse/secret.sops.env POSTGRES_ADMIN_PASSWORD=32 WAREHOUSE_DB_PASSWORD=32 DW_EXPORTER_PASSWORD=32 DW_LOADER_PASSWORD=32 DB_ENC_PASSPHRASE=32
@@ -941,9 +945,9 @@ the Alloy scrape.
 
 ## Loader Evidence
 
-On **2026-12-14**, a disposable rootless Podman stack (podman machine,
+On **2026-12-19**, a disposable rootless Podman stack (podman machine,
 docker-compose v5.4.0) ran `tests/warehouse/e2e/loader.bats` against this
-Compose file with synthetic secrets. All 19 cases passed:
+Compose file with synthetic secrets. All 23 cases passed:
 
 - **First load:** the synthetic fixture, with an injected `additionalData`
     profile, gave 3 trips (2 planned, 1 skipped) and 15 items (bookings 2,
@@ -961,7 +965,8 @@ Compose file with synthetic secrets. All 19 cases passed:
 - **Validation before commit:** a file that failed a check (lodging without a
     `uuid`) left the landing tables and views unchanged.
 - **Oversized files:** refused by the loader (with a lowered
-    `MAX_FILE_BYTES`) and by the database's 32 MiB ceiling.
+    `MAX_FILE_BYTES`) and by the database's 32 MiB ceiling, checked on both the
+    encoded and the decoded size.
 - **Intake rules:** symbolic links were rejected, and temporary or freshly
     modified files were not loaded.
 - **Unreadable file:** failed the run, and its sensitive name never reached
@@ -970,6 +975,15 @@ Compose file with synthetic secrets. All 19 cases passed:
     other, with exactly one load.
 - **Unreachable database:** a loader whose lock session could not connect
     failed with `dccd.backup: failed` instead of hanging.
+- **Incremental after full:** a key from a newer incremental file stayed
+    current while an older full snapshot lacked it; a key the newest full
+    snapshot omits stayed flagged deleted.
+- **DROP_KEYS conflict:** adding a dropped key that landed records already
+    hold failed the run and left the source registration unchanged.
+- **Lost lock session:** a loader whose lock session was terminated while it
+    waited for a dump stopped before rebuilding the views.
+- **Backup gate probe:** a standalone backup with a wrong password reported a
+    failed lock query, not a held lock.
 - **Lock timeout:** a loader that could not get the lock failed within its
     `LOCK_TIMEOUT_SECONDS` and printed `dccd.backup: failed`; the server-side
     `lock_timeout` bounds the wait.
@@ -1038,11 +1052,10 @@ ACL, and DCCD `-B` confirmation, which needs #1337.
     [proposed backup exception](#proposed-backup-exception).
 
 <!-- dprint-ignore -->
-!!! warning "Generate the secrets before merging"
-    The owner must set all five secrets in `secret.sops.env` before merging,
-    using the commands under [Secrets](#secrets): replace the four `GENERATE`
-    sentinels and add `DW_LOADER_PASSWORD`, which the committed file does not
-    hold yet. Otherwise `warehouse-init` fails the deployment.
+!!! note "Secrets are in place"
+    `secret.sops.env` holds all five generated secrets. A fresh setup or a
+    rotation uses the commands under [Secrets](#secrets); `warehouse-init`
+    fails the deployment while any value is missing or a sentinel.
 
 <!-- dprint-ignore -->
 !!! warning "Create the inbox before the first full deployment"

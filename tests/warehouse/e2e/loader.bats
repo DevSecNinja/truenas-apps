@@ -195,6 +195,20 @@ completions() {
     [ "$(sql "SELECT count(*) FROM meta.raw_record")" = "5" ]
 }
 
+@test "an older full snapshot never flags a key from a newer incremental file deleted" {
+    conf="${APP}/config/loader/sources/tripit/source.conf"
+    cp "${conf}" "${BATS_TEST_TMPDIR}/source.conf"
+    sed -i 's/^SNAPSHOT=.*/SNAPSHOT=incremental/' "${conf}"
+    printf '{"trips": [{"uuid": "dddddddd-0000-4000-8000-000000000004", "name": "Incremental Trip",
+        "startDate": "2025-09-01", "endDate": "2025-09-02"}]}' | put_export incremental.json '2026-10-01 12:00:00'
+    run_loader
+    cp "${BATS_TEST_TMPDIR}/source.conf" "${conf}"
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    [ "$(sql "SELECT is_deleted FROM tripit.trip WHERE trip_uuid LIKE 'dddddddd%'")" = "f" ]
+    # A key the newest full snapshot omits stays flagged.
+    [ "$(sql "SELECT is_deleted FROM tripit.trip WHERE trip_uuid LIKE 'cccccccc%'")" = "t" ]
+}
 @test "a bad file fails the run without writes and without logging its content" {
     printf '{"trips": [{"uuid": "LEAK-MARKER-0001", "name": "LEAK-MARKER-0002"' |
         put_export broken.json '2026-03-01 12:00:00'
@@ -242,6 +256,12 @@ completions() {
     # The server-side ceiling holds even if the loader's check is bypassed.
     run sql "SET ROLE dw_loader; SELECT * FROM meta.load_file('tripit', repeat('0', 64), 'x',
         now(), '1', repeat('A', 44739300))"
+    [ "${status}" -ne 0 ]
+    grep -q 'file is larger than 33554432 bytes' <<<"${output}"
+    # The decoded size is checked too: base64 of one byte over the limit
+    # passes the encoded-length guard.
+    run sql "SET ROLE dw_loader; SELECT * FROM meta.load_file('tripit', repeat('0', 64), 'x', now(), '1',
+        translate(encode(convert_to(repeat('a', 33554433), 'UTF8'), 'base64'), E'\n', ''))"
     [ "${status}" -ne 0 ]
     grep -q 'file is larger than 33554432 bytes' <<<"${output}"
 }
@@ -318,6 +338,52 @@ completions() {
     [ "${status}" -ne 124 ]
     grep -q '^dccd\.backup: failed$' <<<"${output}"
     [ "${elapsed}" -lt 90 ]
+}
+@test "a DROP_KEYS change that conflicts with stored history fails before it takes effect" {
+    conf="${APP}/config/loader/sources/tripit/source.conf"
+    cp "${conf}" "${BATS_TEST_TMPDIR}/source.conf"
+    jq '.trips[0] += {extraKey: "x"}' "${FIXTURE}" | put_export extra.json '2026-04-01 12:00:00'
+    run_loader
+    [ "${status}" -eq 0 ]
+    before="$(sql "SELECT drop_keys::text || config_sha256 FROM meta.sources WHERE source = 'tripit'")"
+    sed -i 's/^DROP_KEYS=.*/DROP_KEYS=additionalData,extraKey/' "${conf}"
+    run_loader
+    cp "${BATS_TEST_TMPDIR}/source.conf" "${conf}"
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'tripit: DROP_KEYS lists keys stored in 1 landed records' <<<"${output}"
+    [ "$(sql "SELECT drop_keys::text || config_sha256 FROM meta.sources WHERE source = 'tripit'")" = "${before}" ]
+}
+
+@test "a loader that loses its lock session stops before changing the database" {
+    # A session named pg_dump makes the loader wait after it takes its lock.
+    compose exec -T -e PGAPPNAME=pg_dump warehouse-db \
+        psql -X -U postgres -d warehouse -tAc "SELECT pg_sleep(20)" >/dev/null &
+    dump=$!
+    sleep 2
+    compose run --rm warehouse-load >"${BATS_TEST_TMPDIR}/load.log" 2>&1 &
+    loader=$!
+    for _ in $(seq 1 60); do
+        grep -q 'waiting for a running database dump' "${BATS_TEST_TMPDIR}/load.log" && break
+        sleep 1
+    done
+    sql "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+        WHERE application_name LIKE 'warehouse-load-lock-%'"
+    rc=0
+    wait "${loader}" || rc=$?
+    wait "${dump}" || true
+    cat "${BATS_TEST_TMPDIR}/load.log"
+    [ "${rc}" -ne 0 ]
+    grep -q 'lost the loader lock session' "${BATS_TEST_TMPDIR}/load.log"
+    grep -q '^dccd\.backup: failed$' "${BATS_TEST_TMPDIR}/load.log"
+}
+
+@test "a backup started on its own reports a failed lock probe as such" {
+    run compose run --rm --no-deps -e DB01_PASS=wrong -e LOADER_LOCK_WAIT_SECONDS=3 warehouse-db-backup
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'could not query warehouse-db for the loader lock' <<<"${output}"
+    absent 'still holds its lock' "${output}"
 }
 @test "readers see typed views only and cannot write" {
     # The route layer, not the loader, owns these logins and their limits.

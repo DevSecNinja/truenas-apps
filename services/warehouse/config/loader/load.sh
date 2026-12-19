@@ -134,6 +134,17 @@ acquire_lock() {
     done
 }
 
+# The lock session must still hold the lock before each step that changes the
+# database; otherwise another loader may already have it. psql would not see a
+# server-side disconnect while it waits on the FIFO, so ask the server.
+require_lock() {
+    held=$(printf '%s\n' "SELECT count(*) FROM pg_locks AS l
+        JOIN pg_stat_activity AS a USING (pid)
+        WHERE l.locktype = 'advisory' AND l.granted AND l.objid = ${LOCK_KEY}
+            AND a.application_name = :'app';" | psql_owner -tA -v app="${lock_app}") || held=""
+    [ "${held}" = 1 ] || fail "lost the loader lock session; stopping before further changes"
+}
+
 # DDL on views would break a pg_dump that is already running.
 wait_for_dumps() {
     waited=0
@@ -202,6 +213,14 @@ register_sources() {
         *[!A-Za-z0-9_,]* | ,* | *, | *,,*) fail "${source}: DROP_KEYS must be comma-separated key names" ;;
         *) ;;
         esac
+        # A new dropped key must not already be in stored history: the loader
+        # cannot rewrite landed records, so that change needs a migration.
+        conflict=$(printf '%s\n' "SELECT count(*) FROM meta.raw_record AS r
+            WHERE r.source = :'source'
+                AND r.record ?| coalesce(string_to_array(nullif(:'drop_keys', ''), ','), '{}');" |
+            psql_owner -tA -v source="${source}" -v drop_keys="${drop_keys}")
+        [ "${conflict}" = 0 ] ||
+            fail "${source}: DROP_KEYS lists keys stored in ${conflict} landed records; add a migration that redacts them first"
         printf '%s\n' "SELECT :'records_path'::jsonpath;" "
 INSERT INTO meta.sources (source, snapshot, records_path, key_expr, drop_keys, config_sha256)
 VALUES (:'source', :'snapshot', :'records_path', :'key_expr',
@@ -230,11 +249,11 @@ rebuild_views() {
     {
         printf 'BEGIN;\nDROP SCHEMA IF EXISTS mart CASCADE;\n'
         for source in ${sources}; do
-            printf 'DROP SCHEMA IF EXISTS %s CASCADE;\n' "${source}"
+            printf 'DROP SCHEMA IF EXISTS "%s" CASCADE;\n' "${source}"
         done
         printf 'DROP VIEW IF EXISTS meta.raw_current CASCADE;\n\\i %s\n' "${LOADER_DIR}/sql/meta.sql"
         for source in ${sources}; do
-            printf 'CREATE SCHEMA %s;\n' "${source}"
+            printf 'CREATE SCHEMA "%s";\n' "${source}"
             for file in "${LOADER_DIR}/sources/${source}/views"/*.sql; do
                 [ -f "${file}" ] && printf '\\i %s\n' "${file}"
             done
@@ -257,7 +276,10 @@ load_file() {
     mtime=$5
     # Read through stdin with stderr discarded: no tool here may print the
     # file name, which can itself be personal.
-    sha=$({ sha256sum <"${file}"; } 2>/dev/null | cut -d ' ' -f 1)
+    # Never read past the limit, even if the file grows after its size check.
+    # The redirect covers the group, so an unreadable file yields no hash, and
+    # stderr is redirected first so the shell's open error cannot name it.
+    sha=$({ head -c "$((MAX_FILE_BYTES + 1))" | sha256sum; } 2>/dev/null <"${file}" | cut -d ' ' -f 1)
     case "${sha}" in
     [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
     *)
@@ -275,9 +297,9 @@ load_file() {
     errors="${WORK_DIR}/load-errors.txt"
     # load.sql streams this file through \copy ... FROM PROGRAM, then checks
     # the result before it commits.
-    export LOAD_FILE="${file}"
+    export LOAD_FILE="${file}" LOAD_FILE_NAME="${file##*/}" LOAD_READ_BYTES="$((MAX_FILE_BYTES + 1))"
     if result=$(psql_loader -tA -f "${LOADER_DIR}/sql/load.sql" \
-        -v source="${source}" -v file_sha256="${sha}" -v file_name="${file##*/}" \
+        -v source="${source}" -v file_sha256="${sha}" \
         -v file_mtime="${mtime}" -v loader_version="${LOADER_VERSION}" \
         -v generic_assertions="${LOADER_DIR}/sql/assert.sql" \
         -v source_assertions="${source_assertions}" 2>"${errors}"); then
@@ -364,6 +386,7 @@ load_inbox() {
                 log "${source}: ${label} was modified ${age}s ago; deferred to the next run"
                 continue
             fi
+            require_lock
             load_file "${source}" "${file}" "${label}" "${size}" "${mtime}" || failures=$((failures + 1))
         done
         log "${source}: ${index} inbox files checked"
@@ -393,11 +416,15 @@ main() {
 
     acquire_lock
     apply_migrations
+    require_lock
     register_sources
     wait_for_dumps
+    require_lock
     rebuild_views
+    require_lock
     psql_owner -o /dev/null -v source_schemas="${sources}" -f "${LOADER_DIR}/sql/roles.sql"
     load_inbox
+    require_lock
     check_and_summarise
 
     release_lock

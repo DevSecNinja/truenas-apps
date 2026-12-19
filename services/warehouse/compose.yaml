@@ -214,14 +214,21 @@ services:
         if [ "$(id -u warehousebackup)" != 3139 ] || [ "$(id -g warehousebackup)" != 3139 ]; then
           echo "ERROR: Invalid warehouse backup identity" >&2; exit 1;
         fi;
-        waited=0;
-        until PGPASSWORD="$${DB01_PASS}" PGCONNECT_TIMEOUT=10 psql -X -h "$${DB01_HOST}" -U "$${DB01_USER}" -d "$${DB01_NAME}"
-        -tAc 'SELECT pg_try_advisory_lock(727500101) AND pg_advisory_unlock(727500101)' 2>/dev/null | grep -qx t; do
-          if [ "$${waited}" -ge 900 ]; then
-            echo "ERROR: warehouse-load still holds its lock; backup not started" >&2; exit 1;
+        deadline=$$(($$(date +%s) + $${LOADER_LOCK_WAIT_SECONDS:-900})); notified=0;
+        while :; do
+          if state=$$(PGPASSWORD="$${DB01_PASS}" PGCONNECT_TIMEOUT=10 PGOPTIONS='-c statement_timeout=10s' psql -X -h "$${DB01_HOST}"
+        -U "$${DB01_USER}" -d "$${DB01_NAME}" -tAc 'SELECT pg_try_advisory_lock(727500101) AND pg_advisory_unlock(727500101)'
+        2>/dev/null); then probe=ok; else probe=failed; fi;
+          if [ "$${probe}" = ok ] && [ "$${state}" = t ]; then break; fi;
+          if [ "$$(date +%s)" -ge "$${deadline}" ]; then
+            if [ "$${probe}" = failed ]; then echo "ERROR: could not query warehouse-db for the loader lock; backup not started"
+        >&2;
+            else echo "ERROR: warehouse-load still holds its lock; backup not started" >&2; fi;
+            exit 1;
           fi;
-          if [ "$${waited}" -eq 0 ]; then echo "waiting for warehouse-load to finish"; fi;
-          sleep 1; waited=$$((waited + 1));
+          if [ "$${probe}" = ok ] && [ "$${notified}" -eq 0 ]; then echo "waiting for warehouse-load to finish"; notified=1;
+        fi;
+          sleep 1;
         done
       CONTAINER_NAME: warehouse-db-backup
       CONTAINER_ENABLE_MONITORING: "FALSE"

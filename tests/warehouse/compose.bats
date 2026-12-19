@@ -199,10 +199,21 @@ q() {
 
 @test "load errors never echo record values" {
     local loader="${REPO_ROOT}/services/warehouse/config/loader"
-    # File content reaches the server only as a \copy payload, never as SQL text.
-    grep -qF "\\copy load_doc FROM PROGRAM 'base64 -w 0 -- \"\$LOAD_FILE\" 2>/dev/null'" "${loader}/sql/load.sql"
-    # The file name travels in a temporary table, never in statement text.
-    grep -qF "(SELECT m.file_name FROM load_meta AS m)" "${loader}/sql/load.sql"
+    # File content and name reach the server only as \copy payloads, never as
+    # SQL text, and the read stops one byte past the size limit.
+    grep -qF "\\copy load_doc FROM PROGRAM 'head -c \"\$LOAD_READ_BYTES\" -- \"\$LOAD_FILE\" 2>/dev/null | base64 -w 0'" "${loader}/sql/load.sql"
+    grep -qF "\\copy load_meta FROM PROGRAM 'printf %s \"\$LOAD_FILE_NAME\" | base64 -w 0'" "${loader}/sql/load.sql"
+    if grep -q ":'file_name'" "${loader}/sql/load.sql"; then
+        echo "load.sql must not interpolate the file name"
+        return 1
+    fi
+    grep -qF '{ head -c "$((MAX_FILE_BYTES + 1))" | sha256sum; } 2>/dev/null <"${file}"' "${loader}/load.sh"
+    # The loader password reaches the server as \copy data, never in SQL text.
+    grep -qF "\\copy loader_secret FROM PROGRAM 'printenv DW_LOADER_PASSWORD'" "${loader}/sql/roles.sql"
+    if grep -Eq "getenv|:'loader_password'" "${loader}/sql/roles.sql"; then
+        echo "roles.sql must not interpolate the loader password"
+        return 1
+    fi
     if grep -v '^[[:space:]]*--' "${loader}/sql/meta.sql" | grep -q 'SQLERRM'; then
         echo "meta.sql must not re-raise SQLERRM"
         return 1
@@ -247,4 +258,9 @@ q() {
     [[ "${key}" =~ ^[0-9]+$ ]]
     q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND' |
         grep -qF "SELECT pg_try_advisory_lock(${key}) AND pg_advisory_unlock(${key})"
+}
+@test "source schema names are quoted in generated DDL" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader/load.sh"
+    grep -qF "printf 'DROP SCHEMA IF EXISTS \"%s\" CASCADE;\n'" "${loader}"
+    grep -qF "printf 'CREATE SCHEMA \"%s\";\n'" "${loader}"
 }

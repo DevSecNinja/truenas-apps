@@ -21,7 +21,8 @@ WITH ranked AS (
 latest_full AS (
     SELECT DISTINCT ON (r.source)
         r.source,
-        r.file_sha256
+        r.file_sha256,
+        r.file_rank
     FROM ranked AS r
     WHERE r.is_full_snapshot
     ORDER BY r.source, r.file_rank
@@ -32,7 +33,8 @@ picked AS (
         m.source,
         m.source_key,
         m.record_sha256,
-        m.file_sha256
+        m.file_sha256,
+        r.file_rank
     FROM meta.raw_file_record AS m
     INNER JOIN ranked AS r USING (source, file_sha256)
     ORDER BY m.source, m.source_key, r.file_rank
@@ -46,10 +48,12 @@ SELECT
     p.file_sha256 AS latest_file_sha256,
     rec.first_seen_at,
     rec.last_seen_at,
-    -- A full snapshot that no longer contains the key marks it deleted; the
-    -- last known version stays visible.
+    -- A full snapshot newer than the key's latest occurrence, and without the
+    -- key, marks it deleted; the last known version stays visible. An older
+    -- full snapshot never deletes a key seen in a newer incremental file.
     (
         lf.file_sha256 IS NOT NULL
+        AND lf.file_rank < p.file_rank
         AND NOT EXISTS (
             SELECT 1
             FROM meta.raw_file_record AS x
@@ -119,6 +123,12 @@ BEGIN
 
     BEGIN
         v_bytes := decode(coalesce(p_content_base64, ''), 'base64');
+        -- The base64 guard above allows a few bytes over; check the real size
+        -- before the hash, so a read capped at the limit plus one byte is
+        -- reported as too large rather than as changed.
+        IF octet_length(v_bytes) > c_max_file_bytes THEN
+            RAISE EXCEPTION 'file is larger than % bytes', c_max_file_bytes USING ERRCODE = 'WH007';
+        END IF;
         IF encode(sha256(v_bytes), 'hex') <> p_file_sha256 THEN
             RAISE EXCEPTION 'file changed while loading' USING ERRCODE = 'WH002';
         END IF;

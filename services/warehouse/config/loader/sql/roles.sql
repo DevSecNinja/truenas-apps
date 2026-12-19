@@ -12,7 +12,6 @@
 -- their LOGIN, password, limits or settings and never drops them, or every
 -- deployment would switch the route's login off.
 \set ON_ERROR_STOP on
-\getenv loader_password DW_LOADER_PASSWORD
 
 SELECT set_config('warehouse.source_schemas', :'source_schemas', false);
 
@@ -44,8 +43,28 @@ ALTER ROLE dw_read_mart NOLOGIN;
 ALTER ROLE dw_read_typed NOLOGIN;
 ALTER ROLE dw_read_private NOLOGIN;
 
-ALTER ROLE dw_loader LOGIN CONNECTION LIMIT 2 PASSWORD :'loader_password';
-ALTER ROLE dw_loader SET statement_timeout = '15min';
+-- The password reaches the server as \copy data, never in statement text, and
+-- a failure is re-raised without the inner statement, so no server log line
+-- can carry it.
+BEGIN;
+CREATE TEMP TABLE loader_secret (value text) ON COMMIT DROP;
+\copy loader_secret FROM PROGRAM 'printenv DW_LOADER_PASSWORD'
+DO $password$
+DECLARE
+    v text;
+BEGIN
+    SELECT s.value INTO v FROM pg_temp.loader_secret AS s;
+    IF v IS NULL OR v = '' THEN
+        RAISE EXCEPTION 'DW_LOADER_PASSWORD is empty';
+    END IF;
+    BEGIN
+        EXECUTE format('ALTER ROLE dw_loader LOGIN CONNECTION LIMIT 2 PASSWORD %L', v);
+    EXCEPTION WHEN OTHERS THEN
+        RAISE EXCEPTION 'could not set the dw_loader password (SQLSTATE %)', SQLSTATE;
+    END;
+END
+$password$;
+COMMIT;ALTER ROLE dw_loader SET statement_timeout = '15min';
 ALTER ROLE dw_loader SET lock_timeout = '1min';
 
 GRANT dw_read_mart TO dw_read_typed;
