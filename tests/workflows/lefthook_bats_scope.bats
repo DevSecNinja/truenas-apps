@@ -195,6 +195,7 @@ EOF
         # Integration, e2e and host tests that only CI runs.
         tests/dccd/integration
         tests/dccd/e2e
+        tests/warehouse/e2e
         tests/sops-secrets/integration
         tests/trek/integration
         tests/truenas-destroy-app/integration
