@@ -84,9 +84,11 @@ services:
       # joins those networks to scrape the exporters' :9187 endpoint. These
       # apps run on svlnas only — compose.svlazext.yaml drops these networks
       # via `networks: !override`.
+      - airtrail-backend
       - dawarich-backend
       - immich-backend
       - outline-backend
+      - warehouse-backend
     mem_limit: ${MEM_LIMIT:-512m}
     pids_limit: 200
     security_opt:
@@ -165,7 +167,7 @@ services:
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   alloy-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: alloy-docker-proxy
     deploy:
       update_config:
@@ -213,6 +215,7 @@ services:
 networks:
   alloy-frontend:
     name: alloy-frontend
+    enable_ipv6: false
     driver: bridge
     # Pinned subnet so Traefik's metrics-ipallowlist middleware (in
     # config/rules/middlewares.yml) can restrict :8082 (Prometheus metrics
@@ -222,6 +225,7 @@ networks:
         - subnet: 172.30.100.8/29
   alloy-backend:
     name: alloy-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   dawarich-backend:
@@ -230,6 +234,12 @@ networks:
   immich-backend:
     name: immich-backend
     external: true
+  airtrail-backend:
+    name: airtrail-backend
+    external: true
   outline-backend:
     name: outline-backend
+    external: true
+  warehouse-backend:
+    name: warehouse-backend
     external: true

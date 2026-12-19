@@ -5,7 +5,7 @@ services:
   # files, which are world-readable from the git checkout (644).
 
   homepage:
-    image: ghcr.io/gethomepage/homepage:v2.8.0@sha256:019d8f063a7299e7c1c51ee4a70b692291809af3244894fbec2c2ac7d1f71b18
+    image: ghcr.io/gethomepage/homepage:v2.9.1@sha256:62d91aa40aaa6ce04facb0d378d683f0b1e1b55c5d529153ecf589d87e5fd35e
     container_name: homepage
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -86,7 +86,7 @@ services:
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   homepage-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: homepage-docker-proxy
     env_file:
       - path: ../shared/env/tz.env
@@ -126,8 +126,10 @@ services:
 networks:
   homepage-frontend:
     name: homepage-frontend
+    enable_ipv6: false
     driver: bridge
   homepage-backend:
     name: homepage-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

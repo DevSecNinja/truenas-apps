@@ -24,6 +24,13 @@ Having a self-hosted diagramming tool means your diagrams never leave your netwo
 - **Reverse proxy**: Traefik with `chain-auth@file` middleware
 - **Stateless**: No persistent volumes, no init container — all writable paths covered by tmpfs
 
+<!-- dprint-ignore -->
+!!! note "Chat dictation is blocked on purpose"
+    The shared Permissions-Policy denies the microphone (`microphone=()`), so the
+    chat dictate button (Web Speech API) does not work. This is an accepted loss;
+    the shared policy is not loosened for it. See
+    [Permissions-Policy](../ARCHITECTURE.md#permissions-policy).
+
 ## Secrets
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):

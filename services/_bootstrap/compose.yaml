@@ -14,10 +14,13 @@
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
 #   - api-trek: internal network shared only by TREK and Traefik's
 #     internal-api entrypoint (Internal API gateway consumer network)
+#   - api-openclaw: internal network shared only by OpenClaw and Traefik's
+#     internal-api entrypoint (Internal API gateway consumer network)
 #   - api-trek-export: internal network shared only by the TREK exporter and
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#   - warehouse-backend: internal network shared by the warehouse stack and Alloy
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -129,11 +132,13 @@ services:
       iot-backend:
       openclaw-home-assistant:
       api-trek:
+      api-openclaw:
       api-trek-export:
       # Static, outside the /30 dynamic pool: Dawarich's web and Sidekiq
       # containers take both of its usable addresses (.58 and .59).
       api-dawarich:
         ipv4_address: 172.30.100.61
+      warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
     security_opt:
@@ -145,6 +150,7 @@ services:
 networks:
   arr-egress:
     name: arr-egress
+    enable_ipv6: false
     driver: macvlan
     driver_opts:
       parent: ${EGRESS_PARENT_INTERFACE}
@@ -155,23 +161,29 @@ networks:
           gateway: ${EGRESS_GATEWAY}
   arr-stack-backend:
     name: arr-stack-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # No internet access — arr apps egress via the shared arr-egress macvlan
   dawarich-backend:
     name: dawarich-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — Dawarich data services and Alloy metrics
   iot-backend:
     name: iot-backend
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — IoT services (HA, Mosquitto, ESPHome, Frigate, wmbusmeters) communicate here
   openclaw-home-assistant:
     name: openclaw-home-assistant
+    enable_ipv6: false
     driver: bridge
     internal: true # Internal only — read-only OpenClaw to the svlnas Home Assistant. No route to any other network (never VLAN50 or the production HA)
   # Internal API gateway consumer network for TREK (docs/ARCHITECTURE.md,
   # Internal API gateway). One api-<consumer> network per consumer, each a
-  # /29 from the reserved 172.30.100.32/27 block. TREK reaches provider APIs
+  # /29 from the reserved 172.30.100.32/27 block, IPv4-only: the TrueNAS
+  # daemon otherwise adds an IPv6 subnet, clients that prefer IPv6 then reach
+  # Traefik from an fdd0:: address, and the IPv4 ClientIP matchers return 404. TREK reaches provider APIs
   # only through Traefik's internal-api entrypoint (:8446); the subnet is
   # listed in internal-api-ipallowlist (traefik/config/rules/middlewares.yml)
   # and in each <provider>-api-trek router's ClientIP matcher. Traefik's
@@ -180,10 +192,24 @@ networks:
     name: api-trek
     driver: bridge
     internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
     ipam:
       config:
         - subnet: 172.30.100.32/29
           ip_range: 172.30.100.32/30
+  # Internal API gateway consumer network for OpenClaw (same pattern as
+  # api-trek). OpenClaw's stdio Karakeep MCP server calls
+  # http://karakeep.internal-api:8446; Traefik's static address is
+  # 172.30.100.46. It can later also carry other OpenClaw provider hops.
+  api-openclaw:
+    name: api-openclaw
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.40/29
+          ip_range: 172.30.100.40/30
   # Internal API gateway consumer network for the TREK exporter: it reaches
   # TREK's read-only Public API v1 only through Traefik's internal-api
   # entrypoint (router trek-api-trek-export). Traefik takes 172.30.100.54.
@@ -191,6 +217,7 @@ networks:
     name: api-trek-export
     driver: bridge
     internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
     ipam:
       config:
         - subnet: 172.30.100.48/29
@@ -204,7 +231,13 @@ networks:
     name: api-dawarich
     driver: bridge
     internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
     ipam:
       config:
         - subnet: 172.30.100.56/29
           ip_range: 172.30.100.56/30
+  warehouse-backend:
+    name: warehouse-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true # Internal only: warehouse database, backup, exporter and Alloy metrics

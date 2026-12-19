@@ -20,13 +20,13 @@ ESPHome provides a web-based dashboard for managing, compiling, and flashing fir
 
 - **Image**: [esphome/esphome](https://github.com/esphome/esphome). Since ESPHome 2026.6.0 the default `dashboard /config` command runs the bundled ESPHome Device Builder.
 - **Networks**: `esphome-frontend` (Traefik-facing), `iot-backend` (internal IoT communication)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth-esphome@file` middleware (`chain-auth` with `middlewares-esphome-secure-headers`, whose Permissions-Policy allows `usb=(self)` for the Raspberry Pi Pico installer's WebUSB flashing, see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy)). Web Serial and Web Bluetooth are separate features and not restricted.
 
 ### Authentication
 
 The Device Builder sits behind two gates:
 
-- **Outer gate**: Traefik `chain-auth@file` (Forward Auth) protects browser access.
+- **Outer gate**: Traefik `chain-auth-esphome@file` (Forward Auth) protects browser access.
 - **Inner gate**: the Device Builder login, enforced only when both `ESPHOME_USERNAME` and `ESPHOME_PASSWORD` are set. It also covers direct access from other containers on the shared `iot-backend` network.
 
 With the login enabled, `/`, `/version`, `/ws` and static assets stay public so the login page loads (WebSocket authentication happens in-band). All other REST endpoints return `401` without a token or Basic credentials. This includes the MCP endpoint (`POST /api/mcp`) that ships with the esphome-device-builder 1.28.1 package bundled in the pinned image. The healthcheck (`curl -sf http://127.0.0.1:6052/`) and the Gatus monitor (expects `200` on `/`) keep working.

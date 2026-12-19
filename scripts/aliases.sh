@@ -183,7 +183,7 @@ dccd_down() {
         *)
             # Support comma-separated names within a single argument (e.g. "app1,app2")
             arg_rest="${arg}"
-            while case "${arg_rest}" in *,*) true ;; *) false ;; esac do
+            while [[ "${arg_rest}" == *,* ]]; do
                 arg_part="${arg_rest%%,*}"
                 arg_rest="${arg_rest#*,}"
                 apps="${apps}${arg_part}

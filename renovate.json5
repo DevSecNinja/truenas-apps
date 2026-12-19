@@ -236,6 +236,17 @@
       addLabels: ["merge: manual"],
     },
     {
+      // OpenClaw runs this MCP server with a Karakeep API key. Review every
+      // bump (release notes, tool list, toolFilter names) before merging, and
+      // keep it on the same version as the deployed Karakeep server image.
+      description: "Require owner review for the OpenClaw Karakeep MCP server package",
+      matchManagers: ["npm"],
+      matchFileNames: ["services/openclaw/karakeep-mcp/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
       // The weekly batch (shared groups.json5) also takes the `min_version`
       // pin in .mise.toml, a custom.regex dependency named jdx/mise. Renovate
       // hands every updated dependency of .mise.toml to `mise lock`, which
@@ -274,6 +285,35 @@
         "docker.io/outlinewiki/outline",
       ],
       matchUpdateTypes: ["minor", "patch"],
+      groupName: null,
+    },
+    {
+      // The resolver every LAN client depends on. Its security fixes must not
+      // wait on an unrelated failure in the weekly batch, which held 16
+      // Unbound CVE fixes for weeks in #985. AdGuard Home and Unbound share a
+      // PR so a DNS rollout is one deploy to verify. The 14-day soak and
+      // automerge are unchanged; majors (such as AdGuard Home v1) keep their
+      // own manually merged PR. adguard-redis (dhi.io) is left out on purpose:
+      // it already has its own docker-gated- PR, and grouping it would remove
+      // its pr-cooldown soak.
+      description: "Update the DNS stack (AdGuard Home and Unbound) in its own PR",
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "docker.io/adguard/adguardhome",
+        "docker.io/madnuttah/unbound",
+      ],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "dns stack",
+      groupSlug: "dns-stack",
+    },
+    {
+      // Each new AirTrail digest must re-pass the image gate before merging:
+      // the owner-accepted .trivyignore.yaml entries are pinned to the
+      // current package versions (services/airtrail/README.md, Adoption Status).
+      description: "Require exact-artifact review for every AirTrail image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/airtrail/compose.yaml"],
+      automerge: false,
       groupName: null,
     },
     {

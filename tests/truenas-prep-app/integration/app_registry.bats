@@ -19,6 +19,7 @@ teardown() {
   local row app account_id admin_group_member
   local -a cases=(
     "adguard|3101|false"
+    "airtrail|3140|false"
     "alloy|3125|false"
     "bitwarden|3126|false"
     "changedetection|3131|false"
@@ -38,6 +39,7 @@ teardown() {
     "trek|3134|false"
     "trek-export|3137|false"
     "unifi|3108|false"
+    "warehouse|3139|false"
     "wmbusmeters|3123|false"
   )
 
