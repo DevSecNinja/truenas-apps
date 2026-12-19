@@ -60,3 +60,33 @@ run_script() {
     [[ "${output}" == *"BATS_JOBS must be a positive integer or 'auto', got '0'"* ]]
     [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
 }
+
+# TEST_DIRS=auto needs find and sort next to the stubs, run from a fixture tree.
+auto_fixture() {
+    ln -s "$(command -v find)" "${STUBS}/find"
+    ln -s "$(command -v sort)" "${STUBS}/sort"
+    FIXTURE="${BATS_TEST_TMPDIR}/repo"
+    mkdir -p "${FIXTURE}/tests"
+    for dir in "$@"; do
+        mkdir -p "${FIXTURE}/${dir}"
+        touch "${FIXTURE}/${dir}/x.bats"
+    done
+    cd "${FIXTURE}"
+}
+
+@test "auto runs every tests/ directory with .bats files, sorted, without tests/libs and e2e" {
+    auto_fixture tests/zeta tests/alpha/unit tests/alpha/e2e tests/libs/bats-support/test tests/alpha
+    mkdir -p tests/no-bats && touch tests/no-bats/run.sh
+    TEST_DIRS=auto run_script
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"Discovered 3 BATS test directories"* ]]
+    [ "$(cat "${BATS_TEST_TMPDIR}/bats.args")" = "exec -- bats --formatter tap --report-formatter junit --output . tests/alpha tests/alpha/unit tests/zeta" ]
+}
+
+@test "auto without any BATS directory fails before running bats" {
+    auto_fixture tests/libs/bats-assert/test tests/dccd/e2e
+    TEST_DIRS=auto run_script
+    [ "${status}" -eq 2 ]
+    [[ "${output}" == *"TEST_DIRS=auto found no BATS test directories under tests/"* ]]
+    [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
+}

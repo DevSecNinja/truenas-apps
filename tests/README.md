@@ -363,6 +363,11 @@ integration tests run in a standard runner after `mise-action` installs the pinn
 Age and SOPS. The real SOPS tests may skip locally when those tools are unavailable, but missing
 `mise`, Age, or SOPS is a hard failure under CI. E2E tests run in a runner with Docker available.
 
+`test.yml` passes `test-dirs: auto` to `bats.yml`. `scripts/gha-run-bats.sh` then runs every
+`tests/` directory that holds `.bats` files, except `tests/libs` and `*/e2e`, so a new suite runs in
+CI without a workflow edit. E2E suites live under an `e2e/` directory and run only through
+`bats-e2e.yml`, which keeps its explicit `test-dirs`.
+
 In CI, unit and integration test files run in parallel. `test.yml` sets `jobs: "4"` for the
 `bats.yml` call (`auto` would use one job per CPU), and `scripts/gha-run-bats.sh` runs
 `bats --jobs N --no-parallelize-within-files`. Files run concurrently, but tests inside one file

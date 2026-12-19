@@ -3,8 +3,20 @@
 # directory. BATS_ARGS and TEST_DIRS are whitespace-separated lists from the
 # reusable workflow inputs. BATS_JOBS (default 1, "auto" for every CPU) runs
 # that many test files in parallel when GNU parallel is installed; without it
-# the suite runs serially.
+# the suite runs serially. TEST_DIRS=auto runs every directory under tests/
+# that holds .bats files, except vendored libraries (tests/libs) and Docker
+# E2E suites (*/e2e), so a new suite needs no workflow edit.
 set -euo pipefail
+
+if [[ "${TEST_DIRS:-}" == "auto" ]]; then
+    mapfile -t discovered < <(find tests -name '*.bats' -not -path 'tests/libs/*' -not -path '*/e2e/*' -printf '%h\n' | LC_ALL=C sort -u)
+    if ((${#discovered[@]} == 0)); then
+        echo "::error::TEST_DIRS=auto found no BATS test directories under tests/" >&2
+        exit 2
+    fi
+    TEST_DIRS="${discovered[*]}"
+    echo "Discovered ${#discovered[@]} BATS test directories: ${TEST_DIRS}"
+fi
 
 bats_jobs="${BATS_JOBS:-1}"
 if [[ "${bats_jobs}" == "auto" ]]; then
