@@ -165,7 +165,7 @@ services:
       ## Remove the proxy token before forwarding to Karakeep.
       - "traefik.http.middlewares.karakeep-mobile-strip.headers.customrequestheaders.X-Karakeep-Proxy-Token="
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.karakeep-monitor.rule=Host(`karakeep.${DOMAINNAME}`)"
+      - "traefik.http.routers.karakeep-monitor.rule=Host(`karakeep.${DOMAINNAME}`) && Path(`/api/health`) && Method(`GET`)"
       - "traefik.http.routers.karakeep-monitor.entrypoints=monitoring"
       - "traefik.http.routers.karakeep-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.karakeep-monitor.service=karakeep-svc"

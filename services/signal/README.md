@@ -114,9 +114,13 @@ fetched.
     (`signal-egress:3128`); no route to the internet.
 - **`signal-egress`:** the outbound side of the proxy.
 
-All three set `enable_ipv6: false`. Traefik's labels on `signal` only declare
-the service `signal-svc` on port `8080` and `traefik.docker.network=signal-frontend`;
-no router exists until a consumer is added.
+All three set `enable_ipv6: false`. Traefik's labels on `signal` set
+`traefik.enable=false` and only prepare the service `signal-svc` on port `8080`
+and `traefik.docker.network=signal-frontend`. The first consumer PR sets
+`traefik.enable=true` together with its explicit router: an enabled service
+without an HTTP router would get an implicit router on every entrypoint,
+including the unauthenticated monitoring one
+(`tests/monitoring/routers.bats` rejects that).
 
 ## Gateway Contract
 
@@ -177,8 +181,9 @@ with these Signal-specific values:
     `services/traefik/config/rules/middlewares.yml`.
 5. Attach the consumer to `api-<consumer>` and declare the network external in
     its compose file.
-6. In `services/signal/compose.yaml`, add the router labels to `signal`, with
-    router name `signal-api-<consumer>`:
+6. In `services/signal/compose.yaml`, set `traefik.enable=true` on `signal` (the
+    first consumer only) and add the router labels, with router name
+    `signal-api-<consumer>`:
 
     ```yaml
     - >-

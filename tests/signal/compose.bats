@@ -55,9 +55,9 @@ setup() {
     done
 }
 
-@test "signal: the stack only provides the Traefik service; routers belong to consumer PRs" {
+@test "signal: Traefik stays disabled until a consumer adds an explicit router" {
     run yq -r '.services.signal.labels[] | select(test("^traefik"))' "${COMPOSE}"
-    assert_output "$(printf 'traefik.enable=true\ntraefik.docker.network=signal-frontend\ntraefik.http.services.signal-svc.loadbalancer.server.port=8080')"
+    assert_output "$(printf 'traefik.enable=false\ntraefik.docker.network=signal-frontend\ntraefik.http.services.signal-svc.loadbalancer.server.port=8080')"
 }
 
 @test "signal: the stack defines no consumer networks and keeps signal-cli off any routed network" {

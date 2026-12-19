@@ -149,7 +149,7 @@ services:
       - "traefik.http.routers.alloy-rtr.service=alloy-svc"
       - "traefik.http.services.alloy-svc.loadbalancer.server.port=12345"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy.${DOMAINNAME}`)"
+      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy.${DOMAINNAME}`) && Path(`/-/ready`) && Method(`GET`)"
       - "traefik.http.routers.alloy-monitor.entrypoints=monitoring"
       - "traefik.http.routers.alloy-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.alloy-monitor.service=alloy-svc"

@@ -97,9 +97,11 @@ services:
       retries: 5
       start_period: 60s
     labels:
-      # Traefik only provides the service here. Routers are added per consumer, on
-      # the internal-api entrypoint, in the consumer PRs.
-      - "traefik.enable=true"
+      # Disabled until the first consumer: an enabled service without an HTTP
+      # router gets an implicit router on every entrypoint, including the
+      # unauthenticated monitoring one. Each consumer PR sets this to true
+      # together with its explicit internal-api router.
+      - "traefik.enable=false"
       - "traefik.docker.network=signal-frontend"
       - "traefik.http.services.signal-svc.loadbalancer.server.port=8080"
 

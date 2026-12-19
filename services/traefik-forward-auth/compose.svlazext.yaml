@@ -26,6 +26,7 @@ services:
       - "traefik.docker.network=traefik-forward-auth-frontend"
       ## HTTP Routers
       - "traefik.http.routers.traefik-forward-auth-rtr.rule=Host(`auth-ext.${DOMAINNAME}`)"
+      - "traefik.http.routers.traefik-forward-auth-rtr.entrypoints=https"
       ## Middlewares
       - "traefik.http.routers.traefik-forward-auth-rtr.middlewares=chain-no-auth@file"
       ## HTTP Services
