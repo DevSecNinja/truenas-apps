@@ -1,6 +1,11 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Global gitleaks allowlist"
 regexes = ["\\d+/api/verify"]
+
+[[allowlists]]
+description = "Container image references whose name ends in 'key' (valkey) with a version tag are not secrets"
+regexTarget = "match"
+regexes = ['''\w*key:\d+\.\d+\.\d+(?:-[a-z0-9.]+)?''']

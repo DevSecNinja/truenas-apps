@@ -64,13 +64,13 @@ shared encryption root and unlock keys separately.
 
 After all datasets exist, set Unix permissions on `vm-pool/apps` using the TrueNAS **Unix Permissions Editor**:
 
-| Setting | Value                    |
-| ------- | ------------------------ |
-| User    | `truenas_admin`          |
-| Group   | `truenas_admin`          |
-| User    | Read ✓ Write ✓ Execute ✓ |
-| Group   | Read ✓ Write ✓ Execute ✓ |
-| Other   | No permissions           |
+| Setting | Value |
+| - | - |
+| User | `truenas_admin` |
+| Group | `truenas_admin` |
+| User | Read ✓ Write ✓ Execute ✓ |
+| Group | Read ✓ Write ✓ Execute ✓ |
+| Other | No permissions |
 
 Enable both **Apply permissions recursively** and **Apply permissions to child datasets**.
 
@@ -157,10 +157,10 @@ Traefik Forward Auth uses Microsoft Entra ID (Azure AD) for SSO on both servers.
 
 Two registrations are needed:
 
-| Server   | Auth Subdomain | App Registration Name (suggested) |
-| -------- | -------------- | --------------------------------- |
-| svlnas   | `auth`         | `traefik-forward-auth-svlnas`     |
-| svlazext | `auth-ext`     | `traefik-forward-auth-svlazext`   |
+| Server | Auth Subdomain | App Registration Name (suggested) |
+| - | - | - |
+| svlnas | `auth` | `traefik-forward-auth-svlnas` |
+| svlazext | `auth-ext` | `traefik-forward-auth-svlazext` |
 
 ### Create Each App Registration
 
@@ -189,11 +189,11 @@ For each app registration:
 
 For each registration, note these values (found on the **Overview** page):
 
-| Variable              | Where to Find                                                |
-| --------------------- | ------------------------------------------------------------ |
-| `AZURE_TENANT_ID`     | Overview → Directory (tenant) ID — same for both             |
-| `AZURE_CLIENT_ID`     | Overview → Application (client) ID — unique per registration |
-| `AZURE_CLIENT_SECRET` | Certificates & secrets → the Value you just copied           |
+| Variable | Where to Find |
+| - | - |
+| `AZURE_TENANT_ID` | Overview → Directory (tenant) ID — same for both |
+| `AZURE_CLIENT_ID` | Overview → Application (client) ID — unique per registration |
+| `AZURE_CLIENT_SECRET` | Certificates & secrets → the Value you just copied |
 
 ### Store in SOPS Secret Files
 
@@ -221,9 +221,9 @@ openssl rand -hex 32
 
 The svlnas file (`secret.sops.env`) also needs the Pocket ID OIDC client credentials, because the default config template includes the `pocketID` provider. Do not add them to `secret.svlazext.sops.env`.
 
-| Variable                  | Where to Find                                                                      |
-| ------------------------- | ---------------------------------------------------------------------------------- |
-| `POCKET_ID_CLIENT_ID`     | Pocket ID OIDC client `Traefik Forward Auth`                                       |
+| Variable | Where to Find |
+| - | - |
+| `POCKET_ID_CLIENT_ID` | Pocket ID OIDC client `Traefik Forward Auth` |
 | `POCKET_ID_CLIENT_SECRET` | Same client (confidential, PKCE enabled, Allowed User Groups limited to one group) |
 
 If either value is missing, `traefik-forward-auth-init` fails on an unresolved placeholder. See the [manual setup steps](services/traefik-forward-auth.md#pocket-id-manual-setup) for the callback URL and group restriction.

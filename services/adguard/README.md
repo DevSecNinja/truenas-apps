@@ -19,9 +19,9 @@ configuration reproducible and auditable.
 
 ## Access
 
-| URL                                 | Description                                             |
-| ----------------------------------- | ------------------------------------------------------- |
-| `https://adguard.${DOMAINNAME}`     | Web UI (Traefik forward-auth)                           |
+| URL | Description |
+| - | - |
+| `https://adguard.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 | `https://adguard-ext.${DOMAINNAME}` | Retained cloud Web UI definition; currently unavailable |
 
 ## Architecture
@@ -67,26 +67,26 @@ The included Unbound config files contain `${VAR}` placeholders for secrets and 
 
 Template files and their purpose:
 
-| Template                                      | Content                                                                                                          |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `config/unbound/conf.d/a-records.conf`        | Local DNS A records for internal hosts (split-horizon)                                                           |
-| `config/unbound/conf.d/server-overrides.conf` | Logging, access control, cache sizing, prefetch, serve-expired, private-domain, split-horizon zone               |
-| `config/unbound/zones.d/forward-zones.conf`   | Forward zones — empty by default (full recursive resolution from root); reserved for special-case zone overrides |
-| `config/unbound/conf.d/remote-control.conf`   | Unbound remote-control settings (mounted directly, no substitution)                                              |
-| `config/unbound/conf.d/cachedb.conf`          | `cachedb:` clause pointing to Redis; the password is substituted at deploy time                                  |
+| Template | Content |
+| - | - |
+| `config/unbound/conf.d/a-records.conf` | Local DNS A records for internal hosts (split-horizon) |
+| `config/unbound/conf.d/server-overrides.conf` | Logging, access control, cache sizing, prefetch, serve-expired, private-domain, split-horizon zone |
+| `config/unbound/zones.d/forward-zones.conf` | Forward zones — empty by default (full recursive resolution from root); reserved for special-case zone overrides |
+| `config/unbound/conf.d/remote-control.conf` | Unbound remote-control settings (mounted directly, no substitution) |
+| `config/unbound/conf.d/cachedb.conf` | `cachedb:` clause pointing to Redis; the password is substituted at deploy time |
 
 The `envsubst.sh` script verifies that no unresolved `${VAR}` placeholders remain after substitution — missing variables in `secret.sops.env` cause the init container to fail loudly rather than starting Unbound with a broken config.
 
 ### Services
 
-| Container               | Role                                                                                                                                                            |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adguard-unbound-init`  | One-shot init: substitutes `${VAR}` placeholders in Unbound config templates and chowns output to the service identity                                          |
-| `adguard-redis`         | Ephemeral Redis cache backend for Unbound's `cachedb` module, capped at 96 MB with LRU eviction; cache survives Unbound restarts but is lost on Redis restart   |
-| `adguard-unbound`       | Recursive DNS resolver; patches and validates the image's ephemeral include directives before executing the upstream entrypoint                                 |
+| Container | Role |
+| - | - |
+| `adguard-unbound-init` | One-shot init: substitutes `${VAR}` placeholders in Unbound config templates and chowns output to the service identity |
+| `adguard-redis` | Ephemeral Redis cache backend for Unbound's `cachedb` module, capped at 96 MB with LRU eviction; cache survives Unbound restarts but is lost on Redis restart |
+| `adguard-unbound` | Recursive DNS resolver; patches and validates the image's ephemeral include directives before executing the upstream entrypoint |
 | `adguard-unbound-flush` | One-shot sidecar: flushes Unbound's cache for `${DOMAINNAME}` via `unbound-control` — clears stale internal entries without wiping the Redis external DNS cache |
-| `adguard-init`          | One-shot init: copies `AdGuardHome.yaml` from repo config into `data/conf/` and chowns `data/work` and `data/conf` to the service identity                      |
-| `adguard`               | AdGuard Home DNS filter — listens on port 53, forwards to Unbound on the frontend network                                                                       |
+| `adguard-init` | One-shot init: copies `AdGuardHome.yaml` from repo config into `data/conf/` and chowns `data/work` and `data/conf` to the service identity |
+| `adguard` | AdGuard Home DNS filter — listens on port 53, forwards to Unbound on the frontend network |
 
 ### Startup Order
 

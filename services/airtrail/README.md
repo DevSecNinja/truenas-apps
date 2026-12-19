@@ -38,11 +38,11 @@ on `linux/amd64`
 (`sha256:ae3173e842799f4b70be04e7f6358b552316ace7aa56824fbbf375d487142e60`),
 HIGH and CRITICAL with a fixed version only. It reported **57 findings**.
 
-| Layer                                                            | Rows | Packages and CVEs                                                                                                                                                                                                                                                                                                                                                                       | Applicability                                                                                                                          |
-| ---------------------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian 12.15 base (`node:22-slim`)                               | 18   | util-linux family CVE-2026-53613 (`bsdutils`, `libblkid1`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`, `util-linux-extra`); glibc CVE-2026-136270 (`libc6`, `libc-bin`); PAM CVE-2025-6020 (`libpam0g`, `libpam-modules`, `libpam-modules-bin`, `libpam-runtime`); shadow CVE-2026-150246 (`login`, `passwd`); `zlib1g` CVE-2026-85091; `libzstd1` CVE-2026-124851 | Node loads glibc; it bundles its own zlib 1.4 and zstd 1.6.0, so `zlib1g` and `libzstd1` are not loaded. The rest are unused CLI tools |
-| npm bundled in the base image (`usr/local/lib/node_modules/npm`) | 35   | `tar` 7.5.22 (22 CVEs, CVE-2026-140118 to CVE-2026-140252); `brace-expansion` 2.0.2 (5); `cross-spawn` 7.0.6 (CVE-2026-137197 and CVE-2026-137198 HIGH, CVE-2026-137199 CRITICAL); `pacote` 19.0.2/20.0.1 (CVE-2026-9496); `sigstore` 3.1.0 (CVE-2026-48815); `picomatch` 4.0.3 (CVE-2026-33671); `ip-address` 10.1.0 (CVE-2026-69192)                                                  | The entrypoint never runs npm                                                                                                          |
-| App `node_modules`                                               | 4    | 4 CVEs: `cross-spawn` 7.0.6 (CVE-2026-137199 CRITICAL, CVE-2026-137198, CVE-2026-137197) and `body-parser` 2.3.0 (CVE-2026-111181), both transitive through `@modelcontextprotocol/sdk` 1.32.2                                                                                                                                                                                          | No static import path from the AirTrail build (below)                                                                                  |
+| Layer | Rows | Packages and CVEs | Applicability |
+| - | - | - | - |
+| Debian 12.15 base (`node:22-slim`) | 18 | util-linux family CVE-2026-53613 (`bsdutils`, `libblkid1`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`, `util-linux-extra`); glibc CVE-2026-136270 (`libc6`, `libc-bin`); PAM CVE-2025-6020 (`libpam0g`, `libpam-modules`, `libpam-modules-bin`, `libpam-runtime`); shadow CVE-2026-150246 (`login`, `passwd`); `zlib1g` CVE-2026-85091; `libzstd1` CVE-2026-124851 | Node loads glibc; it bundles its own zlib 1.4 and zstd 1.6.0, so `zlib1g` and `libzstd1` are not loaded. The rest are unused CLI tools |
+| npm bundled in the base image (`usr/local/lib/node_modules/npm`) | 35 | `tar` 7.5.22 (22 CVEs, CVE-2026-140118 to CVE-2026-140252); `brace-expansion` 2.0.2 (5); `cross-spawn` 7.0.6 (CVE-2026-137197 and CVE-2026-137198 HIGH, CVE-2026-137199 CRITICAL); `pacote` 19.0.2/20.0.1 (CVE-2026-9496); `sigstore` 3.1.0 (CVE-2026-48815); `picomatch` 4.0.3 (CVE-2026-33671); `ip-address` 10.1.0 (CVE-2026-69192) | The entrypoint never runs npm |
+| App `node_modules` | 4 | 4 CVEs: `cross-spawn` 7.0.6 (CVE-2026-137199 CRITICAL, CVE-2026-137198, CVE-2026-137197) and `body-parser` 2.3.0 (CVE-2026-111181), both transitive through `@modelcontextprotocol/sdk` 1.32.2 | No static import path from the AirTrail build (below) |
 
 Static reachability evidence for the app layer: the AirTrail build imports only
 `@modelcontextprotocol/sdk/server/mcp.js` and
@@ -68,12 +68,12 @@ An upstream rebuild alone does not clear the gate. A fresh `node:22-slim`
 
 **Verdict: partial. Confidence: medium.**
 
-| Area                  | Evidence                                                                                                                                                                                                                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Releases              | 25 releases in 2026, from v3.4.0 (2026-01-08) to v3.15.1 (2026-12-15) ([releases](https://github.com/johanohly/AirTrail/releases))                                                                                                                                                          |
-| Security reporting    | `SECURITY.md` with private GitHub advisories. Three published advisories, all fixed: GHSA-x3jj-qfj3-6rv8 (medium, stored XSS, fixed in 3.15.0), GHSA-vwj8-562r-m3qw (low), GHSA-w7fj-fm46-r3fc (low) ([advisories](https://github.com/johanohly/AirTrail/security/advisories))              |
+| Area | Evidence |
+| - | - |
+| Releases | 25 releases in 2026, from v3.4.0 (2026-01-08) to v3.15.1 (2026-12-15) ([releases](https://github.com/johanohly/AirTrail/releases)) |
+| Security reporting | `SECURITY.md` with private GitHub advisories. Three published advisories, all fixed: GHSA-x3jj-qfj3-6rv8 (medium, stored XSS, fixed in 3.15.0), GHSA-vwj8-562r-m3qw (low), GHSA-w7fj-fm46-r3fc (low) ([advisories](https://github.com/johanohly/AirTrail/security/advisories)) |
 | Dependency automation | [`renovate.json`](https://github.com/johanohly/AirTrail/blob/v3.15.1/renovate.json) disables routine updates for all packages (`matchPackageNames: ["*"]`), leaving security alerts only. The newest merged Renovate PR is johanohly/AirTrail#209 (2025-04-07); there are no Dependabot PRs |
-| Base images           | `node:22-slim` and `oven/bun:debian` are referenced by tag only in the [Dockerfile](https://github.com/johanohly/AirTrail/blob/v3.15.1/docker/Dockerfile)                                                                                                                                   |
+| Base images | `node:22-slim` and `oven/bun:debian` are referenced by tag only in the [Dockerfile](https://github.com/johanohly/AirTrail/blob/v3.15.1/docker/Dockerfile) |
 
 Releases and advisory handling are active. Routine dependency and base-image
 updates are not automated, which is consistent with the findings above.
@@ -136,14 +136,14 @@ Review date:
 
 #### Debian Base Findings, CVE by CVE
 
-| CVE             | Packages                                                                                                                      | Impact                                                                             | Likelihood here                                                                                                                  |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| CVE-2026-136270 | `libc6`, `libc-bin` 2.36-9+deb12u14                                                                                           | glibc passes `OUTPUT_CHARSET` to setuid (AT_SECURE) programs: privilege escalation | Very low. Node loads glibc, but the flaw needs a setuid program; `no-new-privileges` makes setuid bits inert, and `cap_drop ALL` |
-| CVE-2026-85091  | `zlib1g` 1:1.2.13.dfsg-1                                                                                                      | Heap overflow in `gz_write()` after a failed `write()`: code execution             | None at runtime. Node uses its bundled zlib; nothing loads the system `libz`                                                     |
-| CVE-2026-124851 | `libzstd1` 1.5.4+dfsg2-5                                                                                                      | Crafted compressed data discloses a 64 KiB buffer                                  | None at runtime. Node uses its bundled zstd; nothing loads the system `libzstd`                                                  |
-| CVE-2026-53613  | `bsdutils`, `libblkid1`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`, `util-linux-extra` 2.38.1-5+deb12u3 | setuid `mount` TOCTOU for fstab `user` entries: root                               | None. No such fstab entries, setuid inert, no `CAP_SYS_ADMIN`                                                                    |
-| CVE-2025-6020   | `libpam0g`, `libpam-modules`, `libpam-modules-bin`, `libpam-runtime` 1.5.2-6+deb12u2                                          | `pam_namespace` symlink races: root                                                | None. Nothing authenticates through PAM; setuid `su`/`login` inert                                                               |
-| CVE-2026-150246 | `login`, `passwd` 1:4.13+dfsg1-1+deb12u2                                                                                      | `usermod --prefix` confusion with a privileged caller: root                        | None. No account management or privileged caller in the container                                                                |
+| CVE | Packages | Impact | Likelihood here |
+| - | - | - | - |
+| CVE-2026-136270 | `libc6`, `libc-bin` 2.36-9+deb12u14 | glibc passes `OUTPUT_CHARSET` to setuid (AT_SECURE) programs: privilege escalation | Very low. Node loads glibc, but the flaw needs a setuid program; `no-new-privileges` makes setuid bits inert, and `cap_drop ALL` |
+| CVE-2026-85091 | `zlib1g` 1:1.2.13.dfsg-1 | Heap overflow in `gz_write()` after a failed `write()`: code execution | None at runtime. Node uses its bundled zlib; nothing loads the system `libz` |
+| CVE-2026-124851 | `libzstd1` 1.5.4+dfsg2-5 | Crafted compressed data discloses a 64 KiB buffer | None at runtime. Node uses its bundled zstd; nothing loads the system `libzstd` |
+| CVE-2026-53613 | `bsdutils`, `libblkid1`, `libmount1`, `libsmartcols1`, `libuuid1`, `mount`, `util-linux`, `util-linux-extra` 2.38.1-5+deb12u3 | setuid `mount` TOCTOU for fstab `user` entries: root | None. No such fstab entries, setuid inert, no `CAP_SYS_ADMIN` |
+| CVE-2025-6020 | `libpam0g`, `libpam-modules`, `libpam-modules-bin`, `libpam-runtime` 1.5.2-6+deb12u2 | `pam_namespace` symlink races: root | None. Nothing authenticates through PAM; setuid `su`/`login` inert |
+| CVE-2026-150246 | `login`, `passwd` 1:4.13+dfsg1-1+deb12u2 | `usermod --prefix` confusion with a privileged caller: root | None. No account management or privileged caller in the container |
 
 The exception expires on 2027-03-16. Trivy then reports the findings again;
 re-scan, then renew or drop each entry. A new AirTrail digest changes package
@@ -197,20 +197,20 @@ scripts call GNU `grep -P`. `ldd` shows `pg_dump` loading `libpq`, `libssl`,
 and `libsqlite3`. "Not exercised" rests on that inspection, not on proof that
 no path reaches the code.
 
-| Path                                                                                                                                                                                                                                               | Findings        | Impact                                                                                                                                                                                                             | Likelihood here                                                                                                                                                                                                       |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `postgresql18-client`, `libpq` 18.6-r0 (fixed in 18.7-r0)                                                                                                                                                                                          | 76 HIGH         | Most describe server-side code (PL/Perl, PL/Tcl, planner, `dblink`). CVE-2026-116318 (constraint quoting) and CVE-2026-116330 (predictable restriction key) let a crafted dump run SQL or code when it is restored | Low. Both need an attacker who can already create objects in `airtrail`, which means control of AirTrail's own superuser connection, and both fire only on restore. Restore into a scratch instance first and inspect |
-| `libssl3`, `libcrypto3`, `openssl` 3.5.7-r0                                                                                                                                                                                                        | 9 HIGH          | Denial of service in QUIC frame and stream handling                                                                                                                                                                | None. `pg_dump` loads OpenSSL, but no QUIC is negotiated, and `airtrail-db` has no TLS                                                                                                                                |
-| `pcre2` 10.47-r1                                                                                                                                                                                                                                   | 4 HIGH          | Out-of-bounds write through a crafted regular expression                                                                                                                                                           | Very low. GNU `grep -P` runs only fixed patterns from the image's own scripts over environment and config text                                                                                                        |
-| `sqlite-libs` 3.53.4-r0                                                                                                                                                                                                                            | 4 HIGH          | FTS5, session changeset and `.recover` bugs: code execution with crafted databases                                                                                                                                 | None. `gpg -c` (symmetric) loads the library but opens no attacker-supplied database, FTS5 index or changeset                                                                                                         |
-| `musl`, `musl-utils` 1.2.6-r2                                                                                                                                                                                                                      | 2 HIGH          | Integer overflow in `regcomp`: code execution with a crafted pattern                                                                                                                                               | Very low. Only the image's fixed patterns are compiled                                                                                                                                                                |
-| `busybox`, `busybox-binsh`, `ssl_client` 1.37.0-r31                                                                                                                                                                                                | 6 HIGH          | `httpd` document-root disclosure; heap overflow in `ash` field splitting (denial of service)                                                                                                                       | Very low. `httpd` never runs; the job's scripts run in bash and their input is Compose environment                                                                                                                    |
-| `zlib` 1.3.2-r0                                                                                                                                                                                                                                    | 1 HIGH          | Heap overflow in `gz_vacate()` after a failed write: code execution                                                                                                                                                | Very low. `pg_dump` writes plain SQL to a `zstd` pipe, so the `gz*` file API is not used                                                                                                                              |
-| `sudo` 1.9.17_p2-r1                                                                                                                                                                                                                                | 1 HIGH          | `TZ` bypasses `NOTBEFORE`/`NOTAFTER` time limits in sudoers                                                                                                                                                        | None. Root calls `sudo` to drop to `airtrailbackup`, and the image's sudoers has no time limits                                                                                                                       |
-| `/usr/sbin/influxd` (`influxdb` CVE-2019-20933 and `grpc` CVE-2026-33186 CRITICAL; old `x/crypto`, `x/net`, `x/text`, Go `stdlib` 1.26.3 and others)                                                                                               | 67 HIGH, 2 CRIT | InfluxDB authentication bypass and gRPC authorization bypass in a server that would listen on the network                                                                                                          | None. `influxd` is never started; it is only there for InfluxDB jobs                                                                                                                                                  |
-| `/usr/sbin/influx` (Go `stdlib` 1.21.9: CVE-2024-24790 and CVE-2025-68121 CRITICAL; `x/text`)                                                                                                                                                      | 33 HIGH, 2 CRIT | IPv4-mapped address checks and TLS session-resumption certificate validation in the InfluxDB client                                                                                                                | None. Runs only for `DB01_TYPE=influx`                                                                                                                                                                                |
-| `/usr/local/bin/age` (`x/crypto` v0.45.0, Go `stdlib` 1.27.0)                                                                                                                                                                                      | 20 HIGH         | Library flaws in SSH, TLS, HTTP and parser code                                                                                                                                                                    | None. Runs only for AGE encryption; this job uses a GPG passphrase                                                                                                                                                    |
-| Alpine packages the job does not load: `perl` (CVE-2026-13221, CVE-2026-42496, CVE-2026-8376 CRITICAL), `brotli-libs` (CVE-2026-111497 CRITICAL), `git`, `python3`, `mariadb-*`, `curl`, `krb5-libs`, `libexpat`, `sqlite`, `libblkid`, `libmount` | 85 HIGH, 4 CRIT | Mixed, up to code execution in the affected tool                                                                                                                                                                   | None for job `01`. `curl` and `brotli` serve notifications and the version check, both disabled; `krb5` and `expat` are not in the `ldd` output of `pg_dump` or `gpg`                                                 |
+| Path | Findings | Impact | Likelihood here |
+| - | - | - | - |
+| `postgresql18-client`, `libpq` 18.6-r0 (fixed in 18.7-r0) | 76 HIGH | Most describe server-side code (PL/Perl, PL/Tcl, planner, `dblink`). CVE-2026-116318 (constraint quoting) and CVE-2026-116330 (predictable restriction key) let a crafted dump run SQL or code when it is restored | Low. Both need an attacker who can already create objects in `airtrail`, which means control of AirTrail's own superuser connection, and both fire only on restore. Restore into a scratch instance first and inspect |
+| `libssl3`, `libcrypto3`, `openssl` 3.5.7-r0 | 9 HIGH | Denial of service in QUIC frame and stream handling | None. `pg_dump` loads OpenSSL, but no QUIC is negotiated, and `airtrail-db` has no TLS |
+| `pcre2` 10.47-r1 | 4 HIGH | Out-of-bounds write through a crafted regular expression | Very low. GNU `grep -P` runs only fixed patterns from the image's own scripts over environment and config text |
+| `sqlite-libs` 3.53.4-r0 | 4 HIGH | FTS5, session changeset and `.recover` bugs: code execution with crafted databases | None. `gpg -c` (symmetric) loads the library but opens no attacker-supplied database, FTS5 index or changeset |
+| `musl`, `musl-utils` 1.2.6-r2 | 2 HIGH | Integer overflow in `regcomp`: code execution with a crafted pattern | Very low. Only the image's fixed patterns are compiled |
+| `busybox`, `busybox-binsh`, `ssl_client` 1.37.0-r31 | 6 HIGH | `httpd` document-root disclosure; heap overflow in `ash` field splitting (denial of service) | Very low. `httpd` never runs; the job's scripts run in bash and their input is Compose environment |
+| `zlib` 1.3.2-r0 | 1 HIGH | Heap overflow in `gz_vacate()` after a failed write: code execution | Very low. `pg_dump` writes plain SQL to a `zstd` pipe, so the `gz*` file API is not used |
+| `sudo` 1.9.17_p2-r1 | 1 HIGH | `TZ` bypasses `NOTBEFORE`/`NOTAFTER` time limits in sudoers | None. Root calls `sudo` to drop to `airtrailbackup`, and the image's sudoers has no time limits |
+| `/usr/sbin/influxd` (`influxdb` CVE-2019-20933 and `grpc` CVE-2026-33186 CRITICAL; old `x/crypto`, `x/net`, `x/text`, Go `stdlib` 1.26.3 and others) | 67 HIGH, 2 CRIT | InfluxDB authentication bypass and gRPC authorization bypass in a server that would listen on the network | None. `influxd` is never started; it is only there for InfluxDB jobs |
+| `/usr/sbin/influx` (Go `stdlib` 1.21.9: CVE-2024-24790 and CVE-2025-68121 CRITICAL; `x/text`) | 33 HIGH, 2 CRIT | IPv4-mapped address checks and TLS session-resumption certificate validation in the InfluxDB client | None. Runs only for `DB01_TYPE=influx` |
+| `/usr/local/bin/age` (`x/crypto` v0.45.0, Go `stdlib` 1.27.0) | 20 HIGH | Library flaws in SSH, TLS, HTTP and parser code | None. Runs only for AGE encryption; this job uses a GPG passphrase |
+| Alpine packages the job does not load: `perl` (CVE-2026-13221, CVE-2026-42496, CVE-2026-8376 CRITICAL), `brotli-libs` (CVE-2026-111497 CRITICAL), `git`, `python3`, `mariadb-*`, `curl`, `krb5-libs`, `libexpat`, `sqlite`, `libblkid`, `libmount` | 85 HIGH, 4 CRIT | Mixed, up to code execution in the affected tool | None for job `01`. `curl` and `brotli` serve notifications and the version check, both disabled; `krb5` and `expat` are not in the `ldd` output of `pg_dump` or `gpg` |
 
 ## Compose Files
 
@@ -241,15 +241,15 @@ flowchart TD
 
 All images are digest-pinned in Compose.
 
-| Container               | Image                                                   | Identity and isolation                                                                                                                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `airtrail-init`         | `docker.io/library/busybox:1.38.0`                      | Root one-shot, `network_mode: none`, read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Refuses empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` to `3140:3140`, mode `u=rwX,g=rwX,o=` |
-| `airtrail`              | `docker.io/johly/airtrail:v3.15.1`                      | `user: 3140:3140`, which skips the image's root chown/`setpriv` entrypoint path, so no capabilities are needed. Read-only root, tmpfs `/tmp`, `HOME=/tmp`, `cap_drop: ALL`, memory `768m`, PIDs `100`                                                     |
-| `airtrail-egress-proxy` | `docker.io/ubuntu/squid:7.2`                            | `65534:65534`, read-only root, `cap_drop: ALL`; mounts `./config/squid/squid.conf:ro`. Stateless                                                                                                                                                          |
-| `airtrail-db-upgrade`   | `docker.io/pgautoupgrade/pgautoupgrade:18.4-alpine`     | One-shot, `network_mode: none`; starts as root to upgrade the data directory when needed                                                                                                                                                                  |
-| `airtrail-db`           | `docker.io/library/postgres:18.6-alpine`                | Read-only root, tmpfs `/tmp` and `/run`, `--data-checksums`; starts as root and drops to its image user. AirTrail migrations create `unaccent` as the database owner                                                                                      |
-| `airtrail-db-backup`    | `docker.io/nfrastack/db-backup:4.9.2`                   | One-shot after `airtrail` is healthy; s6 starts as root, then the backup runs as image-local `airtrailbackup` (`3140:3140`). See [Database Backup](#database-backup)                                                                                      |
-| `airtrail-db-exporter`  | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | `65534:65534`, read-only root, `cap_drop: ALL`; backend network only                                                                                                                                                                                      |
+| Container | Image | Identity and isolation |
+| - | - | - |
+| `airtrail-init` | `docker.io/library/busybox:1.38.0` | Root one-shot, `network_mode: none`, read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Refuses empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` to `3140:3140`, mode `u=rwX,g=rwX,o=` |
+| `airtrail` | `docker.io/johly/airtrail:v3.15.1` | `user: 3140:3140`, which skips the image's root chown/`setpriv` entrypoint path, so no capabilities are needed. Read-only root, tmpfs `/tmp`, `HOME=/tmp`, `cap_drop: ALL`, memory `768m`, PIDs `100` |
+| `airtrail-egress-proxy` | `docker.io/ubuntu/squid:7.2` | `65534:65534`, read-only root, `cap_drop: ALL`; mounts `./config/squid/squid.conf:ro`. Stateless |
+| `airtrail-db-upgrade` | `docker.io/pgautoupgrade/pgautoupgrade:18.4-alpine` | One-shot, `network_mode: none`; starts as root to upgrade the data directory when needed |
+| `airtrail-db` | `docker.io/library/postgres:18.6-alpine` | Read-only root, tmpfs `/tmp` and `/run`, `--data-checksums`; starts as root and drops to its image user. AirTrail migrations create `unaccent` as the database owner |
+| `airtrail-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot after `airtrail` is healthy; s6 starts as root, then the backup runs as image-local `airtrailbackup` (`3140:3140`). See [Database Backup](#database-backup) |
+| `airtrail-db-exporter` | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | `65534:65534`, read-only root, `cap_drop: ALL`; backend network only |
 
 Every container sets `no-new-privileges=true`. The first start loads about
 86,000 airports and peaks near 600 MB, which sets the `768m` limit. The app
@@ -268,27 +268,27 @@ flowchart LR
     App -->|"airtrail-backend"| DB["airtrail-db"]
 ```
 
-| Network              | Type             | Members and purpose                                                                                                                                                         |
-| -------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `airtrail-frontend`  | `internal: true` | `airtrail` and Traefik. Traefik carries alias `id.${DOMAINNAME}`, so AirTrail reaches the Pocket ID issuer through Traefik (`NO_PROXY` lists that host). No direct internet |
-| `airtrail-backend`   | `internal: true` | App, database, backup, exporter, and Alloy's scrape                                                                                                                         |
-| `airtrail-egress`    | `internal: true` | App to proxy only                                                                                                                                                           |
-| `airtrail-proxy-out` | Normal bridge    | Proxy only; its route to the internet                                                                                                                                       |
+| Network | Type | Members and purpose |
+| - | - | - |
+| `airtrail-frontend` | `internal: true` | `airtrail` and Traefik. Traefik carries alias `id.${DOMAINNAME}`, so AirTrail reaches the Pocket ID issuer through Traefik (`NO_PROXY` lists that host). No direct internet |
+| `airtrail-backend` | `internal: true` | App, database, backup, exporter, and Alloy's scrape |
+| `airtrail-egress` | `internal: true` | App to proxy only |
+| `airtrail-proxy-out` | Normal bridge | Proxy only; its route to the internet |
 
 AirTrail downloads reference data and lookups on the server side. With
 `NODE_USE_ENV_PROXY=1` (Node 22.24.0 in the image), `fetch` honours
 `HTTP_PROXY`/`HTTPS_PROXY`, so these requests can leave only through Squid.
 Squid allows these `dstdomain` entries:
 
-| Host                        | Used for                                           |
-| --------------------------- | -------------------------------------------------- |
-| `davidmegginson.github.io`  | OurAirports `airports.csv`                         |
+| Host | Used for |
+| - | - |
+| `davidmegginson.github.io` | OurAirports `airports.csv` |
 | `raw.githubusercontent.com` | OpenFlights and AirTrail airline and aircraft data |
-| `api.github.com`            | AirTrail repository tarball for airline icons      |
-| `codeload.github.com`       | Redirect target of that tarball                    |
-| `api.adsbdb.com`            | Flight lookup (default provider)                   |
-| `aviationweather.gov`       | METAR weather                                      |
-| `tiles.openfreemap.org`     | Basemap style for the globe (default provider)     |
+| `api.github.com` | AirTrail repository tarball for airline icons |
+| `codeload.github.com` | Redirect target of that tarball |
+| `api.adsbdb.com` | Flight lookup (default provider) |
+| `aviationweather.gov` | METAR weather |
+| `tiles.openfreemap.org` | Basemap style for the globe (default provider) |
 
 Squid also denies private and special-use addresses and any port other than
 80 and 443.
@@ -312,12 +312,12 @@ Aircraft photos are disabled (`INTEGRATIONS_AIRCRAFT_PHOTOS_ENABLED=false`).
 
 ## Access
 
-| Route                                                            | Entrypoint                            | Authentication                                                                 | Purpose                        |
-| ---------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------ |
-| `https://airtrail.${DOMAINNAME}`                                 | `https`                               | `chain-auth-airtrail@file` (Forward Auth), then Pocket ID OIDC                 | Web UI                         |
-| `POST` or `GET` `https://airtrail.${DOMAINNAME}/api/mcp`         | `https`                               | Header secret and `chain-no-auth-mobile@file` (LAN/VPN), then AirTrail API key | [Copilot app MCP](#mcp-server) |
-| `GET /api/ping` on `airtrail.${DOMAINNAME}`                      | `monitoring` (`:8444`, not published) | `chain-no-auth@file`, exact path and method                                    | Gatus                          |
-| `GET` on three API paths via `http://airtrail.internal-api:8446` | `internal-api` (not published)        | AirTrail API key                                                               | [TREK](#trek-integration)      |
+| Route | Entrypoint | Authentication | Purpose |
+| - | - | - | - |
+| `https://airtrail.${DOMAINNAME}` | `https` | `chain-auth-airtrail@file` (Forward Auth), then Pocket ID OIDC | Web UI |
+| `POST` or `GET` `https://airtrail.${DOMAINNAME}/api/mcp` | `https` | Header secret and `chain-no-auth-mobile@file` (LAN/VPN), then AirTrail API key | [Copilot app MCP](#mcp-server) |
+| `GET /api/ping` on `airtrail.${DOMAINNAME}` | `monitoring` (`:8444`, not published) | `chain-no-auth@file`, exact path and method | Gatus |
+| `GET` on three API paths via `http://airtrail.internal-api:8446` | `internal-api` (not published) | AirTrail API key | [TREK](#trek-integration) |
 
 Forward Auth is the outer gate for the web UI
 ([#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280)). The MCP
@@ -333,13 +333,13 @@ which exceeded the default burst of 50 and returned `429`. Its
 Content Security Policy is the shared one plus what the MapLibre globe needs,
 checked in the `v3.15.1` source:
 
-| Directive     | Added                                                            | Why                                                                    |
-| ------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `connect-src` | `https://tiles.openfreemap.org`                                  | Default basemap: TileJSON, vector and raster tiles, glyphs and sprites |
-| `connect-src` | `https://services.arcgisonline.com`                              | Satellite basemap tiles                                                |
-| `connect-src` | `https://api.rainviewer.com`, `https://tilecache.rainviewer.com` | Optional weather radar layer                                           |
-| `img-src`     | `blob:`                                                          | Icon upload previews and OpenAIP symbols                               |
-| `worker-src`  | `'self'`                                                         | MapLibre's same-origin worker                                          |
+| Directive | Added | Why |
+| - | - | - |
+| `connect-src` | `https://tiles.openfreemap.org` | Default basemap: TileJSON, vector and raster tiles, glyphs and sprites |
+| `connect-src` | `https://services.arcgisonline.com` | Satellite basemap tiles |
+| `connect-src` | `https://api.rainviewer.com`, `https://tilecache.rainviewer.com` | Optional weather radar layer |
+| `img-src` | `blob:` | Icon upload previews and OpenAIP symbols |
+| `worker-src` | `'self'` | MapLibre's same-origin worker |
 
 With the shared `connect-src 'self'`, the browser could not load the
 OpenFreeMap tiles, and the globe stayed blank. Like every headers middleware,
@@ -366,15 +366,15 @@ Expected console messages, left blocked on purpose:
 
 ### Pocket ID Sign-In
 
-| Setting     | Value                                                                                                                                                                                                                                                |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Client      | Dedicated confidential client **AirTrail**; owner-only allowed group                                                                                                                                                                                 |
-| Discovery   | `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                                                                                                                                                                          |
-| Callback    | `https://airtrail.${DOMAINNAME}/login`                                                                                                                                                                                                               |
-| Scopes      | `openid profile email`                                                                                                                                                                                                                               |
-| PKCE        | S256, automatic                                                                                                                                                                                                                                      |
-| Credentials | `AIRTRAIL_OAUTH_CLIENT_ID` and `AIRTRAIL_OAUTH_CLIENT_SECRET` from SOPS                                                                                                                                                                              |
-| Behaviour   | Auto-register on; button "Log in with Pocket ID"; password login form hidden (`OAUTH_HIDE_PASSWORD_FORM=true`); `/login` redirects straight to Pocket ID (`OAUTH_AUTO_LOGIN=true`, [#1441](https://github.com/DevSecNinja/truenas-apps/issues/1441)) |
+| Setting | Value |
+| - | - |
+| Client | Dedicated confidential client **AirTrail**; owner-only allowed group |
+| Discovery | `https://id.${DOMAINNAME}/.well-known/openid-configuration` |
+| Callback | `https://airtrail.${DOMAINNAME}/login` |
+| Scopes | `openid profile email` |
+| PKCE | S256, automatic |
+| Credentials | `AIRTRAIL_OAUTH_CLIENT_ID` and `AIRTRAIL_OAUTH_CLIENT_SECRET` from SOPS |
+| Behaviour | Auto-register on; button "Log in with Pocket ID"; password login form hidden (`OAUTH_HIDE_PASSWORD_FORM=true`); `/login` redirects straight to Pocket ID (`OAUTH_AUTO_LOGIN=true`, [#1441](https://github.com/DevSecNinja/truenas-apps/issues/1441)) |
 
 The environment values lock the matching fields under **Settings → OAuth**.
 AirTrail links an OAuth sign-in to an existing account by username
@@ -450,14 +450,14 @@ dedicated router, `airtrail-api-trek`, attached only to Traefik's
 [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway). AirTrail does
 not join `api-trek`. **Owner decision: read-only.**
 
-| Setting     | Value                                                                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TREK URL    | `http://airtrail.internal-api:8446` (TREK appends `/api`)                                                                                              |
-| Match       | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)`` (the `api-trek` subnet) and `GET` only                                             |
-| Paths       | Exactly `/api/v1`, `/api/v1/flights`, and ``PathRegexp(`^/api/v1/flights/[0-9]+$`)`` (one flight by numeric ID)                                        |
-| Middlewares | `chain-internal-api-airtrail@file` (`middlewares-encoded-characters`, `middlewares-rate-limit`); no Host rewrite, AirTrail ignores Host for API calls  |
-| Source      | Entrypoint-level `internal-api-ipallowlist@file`; Traefik alias `airtrail.internal-api` on `api-trek`, reusing TREK's consumer network (no new subnet) |
-| API key     | Scope `flight.read.own` only (AirTrail "Read only" template)                                                                                           |
+| Setting | Value |
+| - | - |
+| TREK URL | `http://airtrail.internal-api:8446` (TREK appends `/api`) |
+| Match | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)`` (the `api-trek` subnet) and `GET` only |
+| Paths | Exactly `/api/v1`, `/api/v1/flights`, and ``PathRegexp(`^/api/v1/flights/[0-9]+$`)`` (one flight by numeric ID) |
+| Middlewares | `chain-internal-api-airtrail@file` (`middlewares-encoded-characters`, `middlewares-rate-limit`); no Host rewrite, AirTrail ignores Host for API calls |
+| Source | Entrypoint-level `internal-api-ipallowlist@file`; Traefik alias `airtrail.internal-api` on `api-trek`, reusing TREK's consumer network (no new subnet) |
+| API key | Scope `flight.read.own` only (AirTrail "Read only" template) |
 
 How TREK uses it (`server/src/nest/integrations/airtrail.client.ts` in TREK
 `5.3.0`):
@@ -505,17 +505,17 @@ role permission. Facts below were checked against the upstream source at tag
 
 The 15 read tools and the scopes each one needs:
 
-| Tools                                                                                                                                                       | Required scopes                     |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `airtrail_get_profile` and the resource `airtrail://profile`                                                                                                | `profile.read`                      |
-| `airtrail_list_flights`, `airtrail_get_flight`                                                                                                              | `flight.read.own`                   |
-| `airtrail_export_flights`                                                                                                                                   | `flight.export.own`                 |
-| `airtrail_get_flight_track`                                                                                                                                 | `tracks.read` and `flight.read.own` |
-| `airtrail_get_stats`                                                                                                                                        | `stats.read` and `flight.read.own`  |
-| `airtrail_search_airports`, `airtrail_get_airport`, `airtrail_search_airlines`, `airtrail_get_airline`, `airtrail_search_aircraft`, `airtrail_get_aircraft` | `reference_data.read`               |
-| `airtrail_list_custom_fields`                                                                                                                               | `custom_fields.read`                |
-| `airtrail_list_visited_countries`                                                                                                                           | `visited_countries.read`            |
-| `airtrail_list_shares`                                                                                                                                      | `shares.read`                       |
+| Tools | Required scopes |
+| - | - |
+| `airtrail_get_profile` and the resource `airtrail://profile` | `profile.read` |
+| `airtrail_list_flights`, `airtrail_get_flight` | `flight.read.own` |
+| `airtrail_export_flights` | `flight.export.own` |
+| `airtrail_get_flight_track` | `tracks.read` and `flight.read.own` |
+| `airtrail_get_stats` | `stats.read` and `flight.read.own` |
+| `airtrail_search_airports`, `airtrail_get_airport`, `airtrail_search_airlines`, `airtrail_get_airline`, `airtrail_search_aircraft`, `airtrail_get_aircraft` | `reference_data.read` |
+| `airtrail_list_custom_fields` | `custom_fields.read` |
+| `airtrail_list_visited_countries` | `visited_countries.read` |
+| `airtrail_list_shares` | `shares.read` |
 
 A `scope=user` or `scope=all` argument that selects another user's flights
 needs the `.any` scopes, which the [Copilot MCP key](#copilot-mcp-key) does
@@ -523,15 +523,15 @@ not get.
 
 The 12 write tools all fail with that key:
 
-| Tools                                                                                                     | Required scopes                        |
-| --------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `airtrail_create_flight`                                                                                  | `flight.create.own`                    |
-| `airtrail_update_flight`, `airtrail_lookup_flight_details` (writes the looked-up details into the flight) | `flight.update.own`                    |
-| `airtrail_delete_flight`                                                                                  | `flight.delete.own`                    |
-| `airtrail_set_flight_track`, `airtrail_delete_flight_track`                                               | `tracks.write` and `flight.update.own` |
-| `airtrail_update_preferences`                                                                             | `preferences.write`                    |
-| `airtrail_set_visited_country`, `airtrail_remove_visited_country`                                         | `visited_countries.write`              |
-| `airtrail_create_share`, `airtrail_update_share`, `airtrail_delete_share`                                 | `shares.write`                         |
+| Tools | Required scopes |
+| - | - |
+| `airtrail_create_flight` | `flight.create.own` |
+| `airtrail_update_flight`, `airtrail_lookup_flight_details` (writes the looked-up details into the flight) | `flight.update.own` |
+| `airtrail_delete_flight` | `flight.delete.own` |
+| `airtrail_set_flight_track`, `airtrail_delete_flight_track` | `tracks.write` and `flight.update.own` |
+| `airtrail_update_preferences` | `preferences.write` |
+| `airtrail_set_visited_country`, `airtrail_remove_visited_country` | `visited_countries.write` |
+| `airtrail_create_share`, `airtrail_update_share`, `airtrail_delete_share` | `shares.write` |
 
 ### How the Gate Works
 
@@ -838,12 +838,12 @@ secret's SOPS encryption statically in CI, and expects four routers.
 All paths live in the `vm-pool/apps/services/airtrail` dataset, which
 `truenas-prep-app.sh airtrail` creates.
 
-| Host path                   | Container path             | Classification                                                                                         | Protection                               |
-| --------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
-| `./data/db`                 | `/var/lib/postgresql`      | Database                                                                                               | `airtrail-db-backup` dump and ZFS layers |
-| `./data/uploads`            | `/app/uploads`             | Critical mutable file state: airline icons (re-downloaded from upstream) and any custom uploads; small | ZFS layers only; not in the dump         |
-| `./backups/db-backup`       | `/backup`                  | Encrypted dumps                                                                                        | ZFS layers                               |
-| `./config/squid/squid.conf` | `/etc/squid/squid.conf:ro` | Git-tracked proxy config                                                                               | Git                                      |
+| Host path | Container path | Classification | Protection |
+| - | - | - | - |
+| `./data/db` | `/var/lib/postgresql` | Database | `airtrail-db-backup` dump and ZFS layers |
+| `./data/uploads` | `/app/uploads` | Critical mutable file state: airline icons (re-downloaded from upstream) and any custom uploads; small | ZFS layers only; not in the dump |
+| `./backups/db-backup` | `/backup` | Encrypted dumps | ZFS layers |
+| `./config/squid/squid.conf` | `/etc/squid/squid.conf:ro` | Git-tracked proxy config | Git |
 
 See the [Persistent State Inventory](../BACKUP.md#additional-persistent-paths-in-covered-database-apps).
 
@@ -853,14 +853,14 @@ Status checked on 2026-12-17 without decrypting: the file holds the five keys
 other than `AIRTRAIL_MCP_PROXY_TOKEN`, each one an encrypted, non-empty value,
 with no `GENERATE` sentinel left.
 
-| Variable                       | Purpose                                                                                                         | Status                                                                                    |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `DOMAINNAME`                   | Base domain                                                                                                     | Set by the owner                                                                          |
-| `AIRTRAIL_DB_PASSWORD`         | PostgreSQL password, embedded in `DB_URL`                                                                       | Generated as hex, which is alphanumeric as AirTrail needs                                 |
-| `AIRTRAIL_MCP_PROXY_TOKEN`     | Header secret for the MCP router (64 random bytes, 128 lowercase hex characters); see [MCP Server](#mcp-server) | Generated by the owner with `Invoke-SopsOp` before merge; see [Owner Setup](#owner-setup) |
-| `AIRTRAIL_OAUTH_CLIENT_ID`     | Pocket ID client ID                                                                                             | Set by the owner                                                                          |
-| `AIRTRAIL_OAUTH_CLIENT_SECRET` | Pocket ID client secret                                                                                         | Set by the owner                                                                          |
-| `DB_ENC_PASSPHRASE`            | GPG passphrase for database dumps                                                                               | Generated                                                                                 |
+| Variable | Purpose | Status |
+| - | - | - |
+| `DOMAINNAME` | Base domain | Set by the owner |
+| `AIRTRAIL_DB_PASSWORD` | PostgreSQL password, embedded in `DB_URL` | Generated as hex, which is alphanumeric as AirTrail needs |
+| `AIRTRAIL_MCP_PROXY_TOKEN` | Header secret for the MCP router (64 random bytes, 128 lowercase hex characters); see [MCP Server](#mcp-server) | Generated by the owner with `Invoke-SopsOp` before merge; see [Owner Setup](#owner-setup) |
+| `AIRTRAIL_OAUTH_CLIENT_ID` | Pocket ID client ID | Set by the owner |
+| `AIRTRAIL_OAUTH_CLIENT_SECRET` | Pocket ID client secret | Set by the owner |
+| `DB_ENC_PASSPHRASE` | GPG passphrase for database dumps | Generated |
 
 `airtrail-init` fails closed until every value except
 `AIRTRAIL_MCP_PROXY_TOKEN` is filled. It skips that one on purpose: a missing
@@ -873,16 +873,16 @@ header secret only closes the MCP route through the
 
 ## Database Backup
 
-| Property               | Configuration                                                                                                                                   |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Image                  | `docker.io/nfrastack/db-backup:4.9.2`, digest-pinned                                                                                            |
-| Execution              | `backup-now`, `MODE=MANUAL`, one-shot on each deploy after `airtrail` is healthy; `dccd.sh -B` checks freshness                                 |
-| Database               | PostgreSQL `airtrail` on `airtrail-db`                                                                                                          |
-| Compression / checksum | ZSTD / SHA1                                                                                                                                     |
-| Encryption             | GPG with `${DB_ENC_PASSPHRASE}`                                                                                                                 |
-| Retention              | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                                                  |
-| Output                 | `./backups/db-backup`                                                                                                                           |
-| Backup identity        | Image-local `airtrailbackup`, `3140:3140`, created and checked by `CONTAINER_INIT_PRE_COMMAND` and selected by `DBBACKUP_USER`/`DBBACKUP_GROUP` |
+| Property | Configuration |
+| - | - |
+| Image | `docker.io/nfrastack/db-backup:4.9.2`, digest-pinned |
+| Execution | `backup-now`, `MODE=MANUAL`, one-shot on each deploy after `airtrail` is healthy; `dccd.sh -B` checks freshness |
+| Database | PostgreSQL `airtrail` on `airtrail-db` |
+| Compression / checksum | ZSTD / SHA1 |
+| Encryption | GPG with `${DB_ENC_PASSPHRASE}` |
+| Retention | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours) |
+| Output | `./backups/db-backup` |
+| Backup identity | Image-local `airtrailbackup`, `3140:3140`, created and checked by `CONTAINER_INIT_PRE_COMMAND` and selected by `DBBACKUP_USER`/`DBBACKUP_GROUP` |
 
 The nfrastack image ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
 ([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)), so the

@@ -35,10 +35,10 @@ See [issue #15](https://github.com/DevSecNinja/truenas-apps/issues/15) for the f
 
 ## Access
 
-| URL                               | Description                                                    |
-| --------------------------------- | -------------------------------------------------------------- |
-| `https://alloy.${DOMAINNAME}`     | Alloy debug UI (component graph, scrape state) — SSO-protected |
-| `https://alloy-ext.${DOMAINNAME}` | Same UI on svlazext                                            |
+| URL | Description |
+| - | - |
+| `https://alloy.${DOMAINNAME}` | Alloy debug UI (component graph, scrape state) — SSO-protected |
+| `https://alloy-ext.${DOMAINNAME}` | Same UI on svlazext |
 
 ## Architecture
 
@@ -58,10 +58,10 @@ has started; see the [AirTrail rollout](airtrail.md#rollout-owner-steps).
 
 ### Services
 
-| Container            | Role                                                                                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `alloy-init`         | One-shot init: chowns `./data` to `3125:3125` so the Alloy WAL + queue path is writable                                                                      |
-| `alloy`              | Telemetry collector — reads host `/proc`/`/sys`/rootfs, polls Docker stats, tails container logs                                                             |
+| Container | Role |
+| - | - |
+| `alloy-init` | One-shot init: chowns `./data` to `3125:3125` so the Alloy WAL + queue path is writable |
+| `alloy` | Telemetry collector — reads host `/proc`/`/sys`/rootfs, polls Docker stats, tails container logs |
 | `alloy-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `PING=1`, `VERSION=1`, `ALLOW_LOGS=1`, `POST=0`) |
 
 ### Volumes
@@ -79,15 +79,15 @@ Target on a host with ~30 containers: **<200 MB RAM, <2% sustained CPU**. Adjust
 
 Managed via `secret.sops.env` (decrypted to `.env` at deploy time):
 
-| Variable                | Source                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------ |
-| `GRAFANA_PROM_URL`      | Grafana Cloud → stack details → Prometheus push URL                                  |
-| `GRAFANA_PROM_USERNAME` | Numeric instance ID shown next to the push URL                                       |
-| `GRAFANA_PROM_PASSWORD` | Access Policy token with `metrics:write` scope                                       |
-| `GRAFANA_LOKI_URL`      | Grafana Cloud → stack details → Loki push URL                                        |
-| `GRAFANA_LOKI_USERNAME` | Numeric instance ID shown next to the Loki URL                                       |
-| `GRAFANA_LOKI_PASSWORD` | Same Access Policy token (or a separate one with `logs:write` scope)                 |
-| `GITHUB_API_TOKEN`      | Fine-grained GitHub PAT, read-only `Metadata`/`Issues`/`Pull requests` (svlnas only) |
+| Variable | Source |
+| - | - |
+| `GRAFANA_PROM_URL` | Grafana Cloud → stack details → Prometheus push URL |
+| `GRAFANA_PROM_USERNAME` | Numeric instance ID shown next to the push URL |
+| `GRAFANA_PROM_PASSWORD` | Access Policy token with `metrics:write` scope |
+| `GRAFANA_LOKI_URL` | Grafana Cloud → stack details → Loki push URL |
+| `GRAFANA_LOKI_USERNAME` | Numeric instance ID shown next to the Loki URL |
+| `GRAFANA_LOKI_PASSWORD` | Same Access Policy token (or a separate one with `logs:write` scope) |
+| `GITHUB_API_TOKEN` | Fine-grained GitHub PAT, read-only `Metadata`/`Issues`/`Pull requests` (svlnas only) |
 
 Optional resource overrides: `MEM_LIMIT`, `SOCKET_PROXY_MEM_LIMIT`.
 

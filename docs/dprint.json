@@ -1,7 +1,8 @@
 {
   "$schema": "https://dprint.dev/schemas/v0.json",
   "markdown": {
-    "list.indentKind": "pythonMarkdown"
+    "list.indentKind": "pythonMarkdown",
+    "table.cellPadding": "space"
   },
   "excludes": ["**/CHANGELOG.md", "**/release-notes.md"],
   "plugins": [

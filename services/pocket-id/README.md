@@ -26,12 +26,12 @@ GitHub README and its MkDocs copy; updates become available after publication.
 
 ## Access and Prerequisites
 
-| Surface        | Configuration                                                                                                                                                      |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Origin         | `https://id.${DOMAINNAME}`; DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}`                                                                                          |
-| Authentication | Native Pocket ID passkeys behind HTTPS Traefik, `chain-no-auth-pocket-id@file`: no Forward Auth, [loose rate limit](#traefik-rate-limit)                           |
-| Network        | Dedicated `pocket-id-frontend` bridge; no host-published ports or shared backend                                                                                   |
-| Host identity  | Registry account `svc-app-pocket-id`, UID/primary GID `3133:3133`, no shared memberships or administrator group access; provision using the first-run helper below |
+| Surface | Configuration |
+| - | - |
+| Origin | `https://id.${DOMAINNAME}`; DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}` |
+| Authentication | Native Pocket ID passkeys behind HTTPS Traefik, `chain-no-auth-pocket-id@file`: no Forward Auth, [loose rate limit](#traefik-rate-limit) |
+| Network | Dedicated `pocket-id-frontend` bridge; no host-published ports or shared backend |
+| Host identity | Registry account `svc-app-pocket-id`, UID/primary GID `3133:3133`, no shared memberships or administrator group access; provision using the first-run helper below |
 
 Do not put Pocket ID behind Entra `chain-auth@file` or a Pocket ID-backed
 Forward Auth chain: authentication and recovery must not depend on either.
@@ -219,11 +219,11 @@ disable/sanitize environment setting in this version; see
 [router logging](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/router_bootstrap.go#L401-L460)
 and [observability setup](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/observability_boostrap.go#L82-L160).
 
-| Boundary         | Required configured control                                                                                                                                                               |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App console      | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export. The service also carries `alloy.logs=false`, so Alloy does not retry a tail it cannot read |
-| App telemetry    | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                                                                                                    |
-| Pocket ID router | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections                                                                               |
+| Boundary | Required configured control |
+| - | - |
+| App console | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export. The service also carries `alloy.logs=false`, so Alloy does not retry a tail it cannot read |
+| App telemetry | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none` |
+| Pocket ID router | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections |
 
 App console and Pocket ID proxy access diagnostics are lost; health checks,
 container state and separate backup receipt logs remain. Do not re-enable
@@ -247,11 +247,11 @@ use `network_mode: none` with no host-control socket.
 Exact image indexes and reviewed AMD64 identities are recorded once in the
 [adoption review](#image-and-recovery-evidence-2026-11-21).
 
-| Service               | Image                                            | Role and identity                                                                                                      |
-| --------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `pocket-id`           | `ghcr.io/pocket-id/pocket-id:v2.19.3-distroless` | Shell-free Debian 13 app; explicit nonroot Compose user, read-only root, capabilities dropped, `/tmp` tmpfs            |
-| `pocket-id-db-backup` | `docker.io/nfrastack/db-backup:4.9.2`            | One-shot Online Backup API job; root s6 supervisor creates image-local `pocketbackup` matching the app UID/primary GID |
-| `pocket-id-init`      | `docker.io/library/busybox:1.38.0`               | Validates inputs, sets only `./data` root to PUID/PGID `3133:3133`, mode `0700`; never `./config`                      |
+| Service | Image | Role and identity |
+| - | - | - |
+| `pocket-id` | `ghcr.io/pocket-id/pocket-id:v2.19.3-distroless` | Shell-free Debian 13 app; explicit nonroot Compose user, read-only root, capabilities dropped, `/tmp` tmpfs |
+| `pocket-id-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot Online Backup API job; root s6 supervisor creates image-local `pocketbackup` matching the app UID/primary GID |
+| `pocket-id-init` | `docker.io/library/busybox:1.38.0` | Validates inputs, sets only `./data` root to PUID/PGID `3133:3133`, mode `0700`; never `./config` |
 
 The [declared identity](https://homelab.devsecninja.com/INFRASTRUCTURE/#pocket-id-identity)
 is allocated and unavailable for reuse; provision it using the first-run helper.
@@ -260,14 +260,14 @@ Review any descendant ownership repair separately; synthetic tests do not prove 
 
 ### Persistent State and Secrets
 
-| Path / input                | Purpose and recovery requirement                                                                                                      |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `./backups/db-backup`       | Critical mutable file state — encrypted recovery copies; preserve verified snapshots and decryption material                          |
-| `./config/verify-backup.sh` | Tracked verifier mounted read-only, never an ownership-repair target                                                                  |
-| `./data` → `/app/data`      | Database — SQLite at `/app/data/pocket-id.db`; irreplaceable identity state, `FILE_BACKEND=database` uploads and signing/session keys |
-| `DB_ENC_PASSPHRASE`         | Independently generated backup passphrase; recover the matching original                                                              |
-| `DOMAINNAME`                | Origin/routing substitution from the per-app encrypted dotenv, not shared Docker Hub credentials                                      |
-| `ENCRYPTION_KEY`            | Original app encryption key; a newly generated key cannot restore the existing encrypted state                                        |
+| Path / input | Purpose and recovery requirement |
+| - | - |
+| `./backups/db-backup` | Critical mutable file state — encrypted recovery copies; preserve verified snapshots and decryption material |
+| `./config/verify-backup.sh` | Tracked verifier mounted read-only, never an ownership-repair target |
+| `./data` → `/app/data` | Database — SQLite at `/app/data/pocket-id.db`; irreplaceable identity state, `FILE_BACKEND=database` uploads and signing/session keys |
+| `DB_ENC_PASSPHRASE` | Independently generated backup passphrase; recover the matching original |
+| `DOMAINNAME` | Origin/routing substitution from the per-app encrypted dotenv, not shared Docker Hub credentials |
+| `ENCRYPTION_KEY` | Original app encryption key; a newly generated key cannot restore the existing encrypted state |
 
 SOPS provisioning/validation is complete; original ciphertext and server key
 scope are unchanged. Only app/init load per-app `.env`; all three load
@@ -330,11 +330,11 @@ no downstream dependency-lock patch or fork is an approved workaround.
 Neither is a blanket image-clean claim or a new risk exception.
 The backup decision is separate below.
 
-| Artifact                 | Exact image index (`sha256`)                                       | Reviewed AMD64 manifest / config (`sha256`)                                                                                                            | Maintenance / confidence |
-| ------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
-| App `v2.19.3-distroless` | `6a0045a89b80fa6624c091786e7be132a4dde880ca64727a6b019c056b091982` | Manifest `523271bff6390c33f149117915f63a375e49c6856695f3da71f9405954b7bb24`; config `0de135f603004c51f81e2fa3734fc38070f1bf7401e8d8c8080769bfdff210a1` | Partial / medium         |
-| Backup `4.9.2`           | `cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412` | Config `82b8ef8ca853939cd0ffec97b6401cfdfede6a1b2d821cedc55603adc819ef2d`                                                                              | Unmaintained tag / high  |
-| Init `1.38.0` glibc      | `a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4` | Manifest `f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4`; config `aaef90e065235eb0b2d9938be85d1b81add2902cf89affe2cdfa19be33476ac0` | Partial / medium         |
+| Artifact | Exact image index (`sha256`) | Reviewed AMD64 manifest / config (`sha256`) | Maintenance / confidence |
+| - | - | - | - |
+| App `v2.19.3-distroless` | `6a0045a89b80fa6624c091786e7be132a4dde880ca64727a6b019c056b091982` | Manifest `523271bff6390c33f149117915f63a375e49c6856695f3da71f9405954b7bb24`; config `0de135f603004c51f81e2fa3734fc38070f1bf7401e8d8c8080769bfdff210a1` | Partial / medium |
+| Backup `4.9.2` | `cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412` | Config `82b8ef8ca853939cd0ffec97b6401cfdfede6a1b2d821cedc55603adc819ef2d` | Unmaintained tag / high |
+| Init `1.38.0` glibc | `a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4` | Manifest `f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4`; config `aaef90e065235eb0b2d9938be85d1b81add2902cf89affe2cdfa19be33476ac0` | Partial / medium |
 
 **App:** [v2.19.3](https://github.com/pocket-id/pocket-id/releases/tag/v2.19.3)
 delivers Go/stdlib 1.27.4, x/crypto 0.59.0, Go-jose 4.1.6, zod 4.6.7 and
@@ -482,14 +482,14 @@ outcomes.
 These immutable records preserve prior evidence, not current procedures or
 still-open candidate gates. Use the [current runbook](#fresh-deployment-runbook).
 
-| Evidence date | Record and limits                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-10-26    | [Initial blocked image review](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#image-evidence-2026-10-26) and [ARM64 runtime/backup failure](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#native-runtime-evidence-2026-10-26); later AMD64 success does not explain the ARM64 failure |
-| 2026-10-28    | [Windows candidate status](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#windows-continuation-status-2026-10-28); profile and activation gates superseded                                                                                                                                                                                                     |
-| 2026-10-29    | [v2.19.1 inventory/source-path review](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#image-evidence-2026-10-29) and [AMD64 backup, restore/JWKS and retention proof](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#exact-image-diagnostic-2026-10-29); old app/init pins             |
-| 2026-11-08    | [v2.19.2 review/recovery](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#image-and-recovery-evidence-2026-11-08); binary OpenPGP symbols present; candidate remained blocked at that date                                                                                                                                                                      |
-| 2026-11-21    | [Full v2.19.3 and scoped init review, recovery and fixture evidence](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#image-and-recovery-evidence-2026-11-21); not production acceptance                                                                                                                                                                         |
-| 2026-11-22    | [Archived Windows handoff checklist](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#windows-continuation-checklist); replaced by the current ordered runbook                                                                                                                                                                                                   |
+| Evidence date | Record and limits |
+| - | - |
+| 2026-10-26 | [Initial blocked image review](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#image-evidence-2026-10-26) and [ARM64 runtime/backup failure](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#native-runtime-evidence-2026-10-26); later AMD64 success does not explain the ARM64 failure |
+| 2026-10-28 | [Windows candidate status](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#windows-continuation-status-2026-10-28); profile and activation gates superseded |
+| 2026-10-29 | [v2.19.1 inventory/source-path review](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#image-evidence-2026-10-29) and [AMD64 backup, restore/JWKS and retention proof](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#exact-image-diagnostic-2026-10-29); old app/init pins |
+| 2026-11-08 | [v2.19.2 review/recovery](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#image-and-recovery-evidence-2026-11-08); binary OpenPGP symbols present; candidate remained blocked at that date |
+| 2026-11-21 | [Full v2.19.3 and scoped init review, recovery and fixture evidence](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#image-and-recovery-evidence-2026-11-21); not production acceptance |
+| 2026-11-22 | [Archived Windows handoff checklist](https://github.com/DevSecNinja/truenas-apps/blob/3cead72475781c2e5edd7de082a9f4ce1b602c43/services/pocket-id/README.md#windows-continuation-checklist); replaced by the current ordered runbook |
 
 Implementation history: [original guard](https://github.com/DevSecNinja/truenas-apps/commit/49f0027c199a6e62bc62a7444faadd12c4f2eff4),
 [umask/replacement proof](https://github.com/DevSecNinja/truenas-apps/commit/c893b8ce5c54cc1ee04757d8d5d8d3ca7da5930a),
@@ -507,13 +507,13 @@ Traefik Forward Auth on svlnas, even for Entra-only users, because its init
 container fails without them. Entra sign-in does not need Pocket ID to be
 reachable at login time. svlazext stays Entra-only.
 
-| Setting             | Value                                                                                                                       |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Client name         | `Traefik Forward Auth`                                                                                                      |
-| Callback URL        | `https://auth.<DOMAINNAME>/oauth2/callback` (exact, same form as the Entra ID app)                                          |
-| Client type         | Confidential, PKCE enabled                                                                                                  |
-| Allowed User Groups | One dedicated group, for example `forward-auth-users`                                                                       |
-| Credentials         | `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` in the Traefik Forward Auth `secret.sops.env`, not in this app's `.env` |
+| Setting | Value |
+| - | - |
+| Client name | `Traefik Forward Auth` |
+| Callback URL | `https://auth.<DOMAINNAME>/oauth2/callback` (exact, same form as the Entra ID app) |
+| Client type | Confidential, PKCE enabled |
+| Allowed User Groups | One dedicated group, for example `forward-auth-users` |
+| Credentials | `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` in the Traefik Forward Auth `secret.sops.env`, not in this app's `.env` |
 
 Access is restricted only on the Pocket ID side. Keep the client's access on
 **Selected user groups** with only that group ticked, so other Pocket ID users

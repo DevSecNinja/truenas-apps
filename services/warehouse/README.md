@@ -33,12 +33,12 @@ workstation route are follow-up changes listed under [Roadmap](#roadmap).
 
 ## Access
 
-| Surface       | Configuration                                                                        |
-| ------------- | ------------------------------------------------------------------------------------ |
-| Web UI        | None; the stack has no web interface                                                 |
+| Surface | Configuration |
+| - | - |
+| Web UI | None; the stack has no web interface |
 | Database port | Not published; `warehouse-db:5432` is reachable only on internal `warehouse-backend` |
-| Traefik       | No router; no DNS record, Homepage tile, or Gatus endpoint                           |
-| Metrics       | Alloy scrapes `warehouse-db-exporter:9187` as job `postgres_warehouse`               |
+| Traefik | No router; no DNS record, Homepage tile, or Gatus endpoint |
+| Metrics | Alloy scrapes `warehouse-db-exporter:9187` as job `postgres_warehouse` |
 
 Alloy joins `warehouse-backend` to scrape the exporter. It can therefore reach
 `warehouse-db:5432` at the network level, but it holds no warehouse
@@ -58,12 +58,12 @@ flowchart TD
 
 All image references are digest-pinned in `compose.yaml`.
 
-| Container               | Image                                                   | Role                                                                                                                                 |
-| ----------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `warehouse-db`          | `docker.io/library/postgres:18.7-alpine3.25`            | PostgreSQL database `warehouse`; runs as `70:70`, read-only root, `--data-checksums --auth-host=scram-sha-256`                       |
-| `warehouse-db-backup`   | `docker.io/nfrastack/db-backup:4.9.2`                   | One-shot `backup01-now now`; GPG-encrypted, ZSTD-compressed `pg_dump` of `warehouse` as role `warehouse`                             |
-| `warehouse-db-exporter` | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | `postgres_exporter` as `65534:65534` (nobody), connecting as `dw_exporter`; `--web.disable-exporter-metrics`                         |
-| `warehouse-init`        | `docker.io/library/busybox:1.38.0`                      | One-shot, `network_mode: none`; rejects empty, `GENERATE`, or `CHANGE_ME` secrets, then creates `./data/postgres` as `70:70`, `0700` |
+| Container | Image | Role |
+| - | - | - |
+| `warehouse-db` | `docker.io/library/postgres:18.7-alpine3.25` | PostgreSQL database `warehouse`; runs as `70:70`, read-only root, `--data-checksums --auth-host=scram-sha-256` |
+| `warehouse-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot `backup01-now now`; GPG-encrypted, ZSTD-compressed `pg_dump` of `warehouse` as role `warehouse` |
+| `warehouse-db-exporter` | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | `postgres_exporter` as `65534:65534` (nobody), connecting as `dw_exporter`; `--web.disable-exporter-metrics` |
+| `warehouse-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`; rejects empty, `GENERATE`, or `CHANGE_ME` secrets, then creates `./data/postgres` as `70:70`, `0700` |
 
 `warehouse-init` validates the four secrets before it touches any path, so a
 deployment fails closed until the owner generates them. It mounts only
@@ -79,10 +79,10 @@ Compose health check is disabled; liveness is monitored through Alloy's
 
 ### Networks
 
-| Network             | Members                               | Access                                    |
-| ------------------- | ------------------------------------- | ----------------------------------------- |
+| Network | Members | Access |
+| - | - | - |
 | `warehouse-backend` | Database, backup, exporter, and Alloy | `internal: true`; created by `_bootstrap` |
-| None                | `warehouse-init`                      | `network_mode: none`                      |
+| None | `warehouse-init` | `network_mode: none` |
 
 `_bootstrap` creates `warehouse-backend` as an internal network, the same as
 `dawarich-backend`, and both this stack and Alloy declare it
@@ -98,11 +98,11 @@ reads the role passwords from the container environment; no shell wrapper is
 used. The hook runs only when `./data/postgres` is empty, so changing the file
 or a password later does not modify existing roles.
 
-| Role          | Attributes                                                                                            | Purpose                                                                       |
-| ------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `dw_exporter` | `LOGIN`, non-superuser, member of `pg_monitor`, connection limit 3, read-only transactions            | Metrics for `warehouse-db-exporter`                                           |
-| `postgres`    | Superuser; password `POSTGRES_ADMIN_PASSWORD`                                                         | Local administration over the container's Unix socket only; rejected over TCP |
-| `warehouse`   | `LOGIN`, non-superuser, `CREATEROLE`, `NOCREATEDB`, `NOREPLICATION`, `NOBYPASSRLS`; owns the database | Schema owner, backup source, health check                                     |
+| Role | Attributes | Purpose |
+| - | - | - |
+| `dw_exporter` | `LOGIN`, non-superuser, member of `pg_monitor`, connection limit 3, read-only transactions | Metrics for `warehouse-db-exporter` |
+| `postgres` | Superuser; password `POSTGRES_ADMIN_PASSWORD` | Local administration over the container's Unix socket only; rejected over TCP |
+| `warehouse` | `LOGIN`, non-superuser, `CREATEROLE`, `NOCREATEDB`, `NOREPLICATION`, `NOBYPASSRLS`; owns the database | Schema owner, backup source, health check |
 
 `CREATEROLE` lets later migrations create the loader and reader roles without
 the superuser. PostgreSQL 16 and later limit a `CREATEROLE` role to managing
@@ -116,11 +116,11 @@ points at the read-only `config/postgres/pg_hba.conf`. The image's generated
 `pg_hba.conf` in the data directory, which allows every role from any address,
 is therefore never used.
 
-| Rule                             | Effect                                                                 |
-| -------------------------------- | ---------------------------------------------------------------------- |
-| `local all all trust`            | Unix socket inside the container, reachable only through `docker exec` |
-| `host all postgres all reject`   | The superuser cannot log in over TCP, including loopback               |
-| `host all all all scram-sha-256` | Every other role needs its SCRAM password                              |
+| Rule | Effect |
+| - | - |
+| `local all all trust` | Unix socket inside the container, reachable only through `docker exec` |
+| `host all postgres all reject` | The superuser cannot log in over TCP, including loopback |
+| `host all all all scram-sha-256` | Every other role needs its SCRAM password |
 
 No rule names the `replication` database, so replication connections are
 refused.
@@ -132,12 +132,12 @@ DCCD recreates the container whenever `config/postgres` changes; see
 
 ### Identity and Hardening
 
-| Component               | UID:GID       | Mechanism                                                                                             |
-| ----------------------- | ------------- | ----------------------------------------------------------------------------------------------------- |
-| `./data/postgres`       | `70:70`       | Created and owned by `warehouse-init`; PostgreSQL image identity                                      |
-| `warehouse-db`          | `70:70`       | Direct `user:`                                                                                        |
-| `warehouse-db-backup`   | `3139:3139`   | Pre-init creates and checks image-local `warehousebackup`; `DBBACKUP_USER`/`DBBACKUP_GROUP` select it |
-| `warehouse-db-exporter` | `65534:65534` | Direct `user:` (nobody)                                                                               |
+| Component | UID:GID | Mechanism |
+| - | - | - |
+| `./data/postgres` | `70:70` | Created and owned by `warehouse-init`; PostgreSQL image identity |
+| `warehouse-db` | `70:70` | Direct `user:` |
+| `warehouse-db-backup` | `3139:3139` | Pre-init creates and checks image-local `warehousebackup`; `DBBACKUP_USER`/`DBBACKUP_GROUP` select it |
+| `warehouse-db-exporter` | `65534:65534` | Direct `user:` (nobody) |
 
 `3139` is the registry account `svc-app-warehouse`; see
 [Warehouse Identity](../INFRASTRUCTURE.md#warehouse-identity). PostgreSQL uses
@@ -154,12 +154,12 @@ rewrites system configuration, plus `CHOWN`, `DAC_OVERRIDE`, `FOWNER`,
 `SETUID`, and `SETGID` for path setup and privilege dropping. It runs once per
 deployment and exits.
 
-| Setting         | Default                                        |
-| --------------- | ---------------------------------------------- |
-| Backup memory   | `${BACKUP_MEM_LIMIT:-512m}`                    |
+| Setting | Default |
+| - | - |
+| Backup memory | `${BACKUP_MEM_LIMIT:-512m}` |
 | Database memory | `${DB_MEM_LIMIT:-512m}`; shared memory `128mb` |
-| Exporter memory | `${DB_EXPORTER_MEM_LIMIT:-128m}`               |
-| Init memory     | `64m`                                          |
+| Exporter memory | `${DB_EXPORTER_MEM_LIMIT:-128m}` |
+| Init memory | `64m` |
 
 ### Image Review
 
@@ -171,12 +171,12 @@ Each image was scanned at its exact pinned index digest for `linux/amd64`
 raw Trivy entries, not deduplicated findings. Reuse in other stacks is not
 treated as clearance.
 
-| Image                                                   | Maintenance flag (confidence) | HIGH/CRITICAL in the exact artifact                                                                                | Decision                                                              |
-| ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `docker.io/library/busybox:1.38.0`                      | well maintained (high)        | None                                                                                                               | Adopt                                                                 |
-| `docker.io/library/postgres:18.7-alpine3.25`            | well maintained (high)        | Alpine 3.25.0 packages: none. Bundled `gosu` Go binary (stdlib 1.24.6): 1 CRITICAL, 25 HIGH                        | Adopt; `gosu` is not executed (below)                                 |
-| `docker.io/nfrastack/db-backup:4.9.2`                   | unmaintained tag (high)       | Alpine 3.24.1 packages: 4 CRITICAL, 182 HIGH. Bundled `age`, `influx`, `influxd` Go binaries: 4 CRITICAL, 103 HIGH | **Blocked** pending the [owner exception](#proposed-backup-exception) |
-| `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | well maintained (high)        | None (9 UNKNOWN in the Go binary)                                                                                  | Adopt                                                                 |
+| Image | Maintenance flag (confidence) | HIGH/CRITICAL in the exact artifact | Decision |
+| - | - | - | - |
+| `docker.io/library/busybox:1.38.0` | well maintained (high) | None | Adopt |
+| `docker.io/library/postgres:18.7-alpine3.25` | well maintained (high) | Alpine 3.25.0 packages: none. Bundled `gosu` Go binary (stdlib 1.24.6): 1 CRITICAL, 25 HIGH | Adopt; `gosu` is not executed (below) |
+| `docker.io/nfrastack/db-backup:4.9.2` | unmaintained tag (high) | Alpine 3.24.1 packages: 4 CRITICAL, 182 HIGH. Bundled `age`, `influx`, `influxd` Go binaries: 4 CRITICAL, 103 HIGH | **Blocked** pending the [owner exception](#proposed-backup-exception) |
+| `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | well maintained (high) | None (9 UNKNOWN in the Go binary) | Adopt |
 
 Evidence:
 
@@ -274,12 +274,12 @@ are random and app-owned. The committed file holds the literal sentinel
 `GENERATE` for each value, so `warehouse-init` fails the deployment until the
 owner generates them.
 
-| Variable                  | Purpose                                          | Passed to                                    |
-| ------------------------- | ------------------------------------------------ | -------------------------------------------- |
-| `DB_ENC_PASSPHRASE`       | GPG backup encryption                            | Init (validation), backup                    |
-| `DW_EXPORTER_PASSWORD`    | `dw_exporter` role; embedded in the exporter DSN | Init (validation), database (hook), exporter |
-| `POSTGRES_ADMIN_PASSWORD` | `postgres` superuser                             | Init (validation), database                  |
-| `WAREHOUSE_DB_PASSWORD`   | `warehouse` owner role                           | Init (validation), database, backup          |
+| Variable | Purpose | Passed to |
+| - | - | - |
+| `DB_ENC_PASSPHRASE` | GPG backup encryption | Init (validation), backup |
+| `DW_EXPORTER_PASSWORD` | `dw_exporter` role; embedded in the exporter DSN | Init (validation), database (hook), exporter |
+| `POSTGRES_ADMIN_PASSWORD` | `postgres` superuser | Init (validation), database |
+| `WAREHOUSE_DB_PASSWORD` | `warehouse` owner role | Init (validation), database, backup |
 
 Generate hexadecimal values; they are URL-safe, which matters because the
 exporter DSN embeds `DW_EXPORTER_PASSWORD`. Follow the
@@ -319,11 +319,11 @@ the NAS.
 
 ## Persistent State
 
-| Host path                                | Container path                                | Classification and recovery                                                                                   |
-| ---------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `./backups/db-backup`                    | `/backup` in `warehouse-db-backup`            | GPG-encrypted dumps with SHA1 sidecars; 48-hour local retention                                               |
-| `./config/initdb/10-warehouse-roles.sql` | `/docker-entrypoint-initdb.d/...` (read-only) | Git-tracked role bootstrap; never chowned                                                                     |
-| `./data/postgres`                        | `/var/lib/postgresql`                         | **Database**; covered by `warehouse-db-backup` and the vm-pool ZFS snapshot, replication, and off-site layers |
+| Host path | Container path | Classification and recovery |
+| - | - | - |
+| `./backups/db-backup` | `/backup` in `warehouse-db-backup` | GPG-encrypted dumps with SHA1 sidecars; 48-hour local retention |
+| `./config/initdb/10-warehouse-roles.sql` | `/docker-entrypoint-initdb.d/...` (read-only) | Git-tracked role bootstrap; never chowned |
+| `./data/postgres` | `/var/lib/postgresql` | **Database**; covered by `warehouse-db-backup` and the vm-pool ZFS snapshot, replication, and off-site layers |
 
 The database is the source of truth for history. Raw export files that later
 loaders ingest are reproducible only while the owner keeps them, so the
@@ -332,18 +332,18 @@ dataset is not yet verified on the host.
 
 ## Database Backup
 
-| Property               | Configuration                                                                                                              |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Image                  | Digest-pinned `docker.io/nfrastack/db-backup:4.9.2`                                                                        |
-| Execution              | `backup01-now now`; `MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`; internal scheduling, monitoring, and notifications disabled |
-| Cadence                | Every DCCD deployment that starts the stack; no in-container timer                                                         |
-| Source                 | Database `warehouse` via `pg_dump` as role `warehouse` over `warehouse-backend`                                            |
-| Compression / checksum | ZSTD / SHA1 sidecar                                                                                                        |
-| Encryption             | GPG using `${DB_ENC_PASSPHRASE}`                                                                                           |
-| Retention              | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                             |
-| Output                 | `./backups/db-backup`                                                                                                      |
-| Dependency             | Healthy `warehouse-db`                                                                                                     |
-| Acceptance             | `dccd.backup-jobs=01`; the default `dccd-all` freshness check requires exactly one successful job `01`                     |
+| Property | Configuration |
+| - | - |
+| Image | Digest-pinned `docker.io/nfrastack/db-backup:4.9.2` |
+| Execution | `backup01-now now`; `MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`; internal scheduling, monitoring, and notifications disabled |
+| Cadence | Every DCCD deployment that starts the stack; no in-container timer |
+| Source | Database `warehouse` via `pg_dump` as role `warehouse` over `warehouse-backend` |
+| Compression / checksum | ZSTD / SHA1 sidecar |
+| Encryption | GPG using `${DB_ENC_PASSPHRASE}` |
+| Retention | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours) |
+| Output | `./backups/db-backup` |
+| Dependency | Healthy `warehouse-db` |
+| Acceptance | `dccd.backup-jobs=01`; the default `dccd-all` freshness check requires exactly one successful job `01` |
 
 Actual frequency follows the host dccd cron. The dump covers one database. It
 does not carry cluster-wide roles, passwords, or database-level grants such as
@@ -362,16 +362,16 @@ On **2026-12-13**, a disposable rootless Podman stack (docker-compose v5.4.0
 against the Podman socket) ran this Compose file with synthetic secrets. No
 production credentials or data were used.
 
-| Check          | Verified outcome                                                                                                                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Fail closed    | `warehouse-init` refused a `GENERATE` sentinel                                                                                                                                                                     |
-| Client auth    | `postgres` was rejected over the network and over loopback TCP by `pg_hba.conf` and worked over the local socket; `warehouse` authenticated with SCRAM over the network and a wrong password was rejected          |
+| Check | Verified outcome |
+| - | - |
+| Fail closed | `warehouse-init` refused a `GENERATE` sentinel |
+| Client auth | `postgres` was rejected over the network and over loopback TCP by `pg_hba.conf` and worked over the local socket; `warehouse` authenticated with SCRAM over the network and a wrong password was rejected |
 | Role bootstrap | `warehouse-db` (`postgres:18.7-alpine3.25`, digest `160c9d77…`) initialised; `warehouse` is a non-superuser with `CREATEROLE` that owns the database, and `dw_exporter` is a `pg_monitor` member that cannot write |
-| Owner workflow | As `warehouse`, without superuser, created a synthetic `tripit` schema, raw JSONB table, typed view, and reader role                                                                                               |
-| Metrics        | `warehouse-db-exporter` reported `pg_up 1` as `dw_exporter`                                                                                                                                                        |
-| Backup         | `warehouse-db-backup` exited `0` and wrote `pgsql_warehouse_warehouse-db_<timestamp>.sql.zst.gpg` plus `.sha1`, owned `3139:3139`, mode `0600`                                                                     |
-| Artifact       | SHA1 sidecar matched; the dump decrypted with `DB_ENC_PASSPHRASE` and decompressed with ZSTD                                                                                                                       |
-| Restore        | Restored as `warehouse` into a freshly initialised data directory; rows, the view, and the table and schema grants were reproduced                                                                                 |
+| Owner workflow | As `warehouse`, without superuser, created a synthetic `tripit` schema, raw JSONB table, typed view, and reader role |
+| Metrics | `warehouse-db-exporter` reported `pg_up 1` as `dw_exporter` |
+| Backup | `warehouse-db-backup` exited `0` and wrote `pgsql_warehouse_warehouse-db_<timestamp>.sql.zst.gpg` plus `.sha1`, owned `3139:3139`, mode `0600` |
+| Artifact | SHA1 sidecar matched; the dump decrypted with `DB_ENC_PASSPHRASE` and decompressed with ZSTD |
+| Restore | Restored as `warehouse` into a freshly initialised data directory; rows, the view, and the table and schema grants were reproduced |
 
 **Finding:** a single-database dump does not carry cluster-wide roles or
 database-level grants (`GRANT CONNECT ON DATABASE`). The init hook recreates

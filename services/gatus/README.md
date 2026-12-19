@@ -12,8 +12,8 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 ## Access
 
-| URL                            | Description                           |
-| ------------------------------ | ------------------------------------- |
+| URL | Description |
+| - | - |
 | `https://status.${DOMAINNAME}` | Status page (no auth — public-facing) |
 
 ## Architecture
@@ -42,15 +42,15 @@ Keep the Renovate comment directly above `build:` when editing the compose file,
 
 ### Services
 
-| Container            | Role                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| `gatus-init`         | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
-| `gatus`              | Uptime monitor and status page                                                             |
-| `gatus-db-upgrade`   | One-shot: pgautoupgrade for automatic Postgres major version upgrades                      |
-| `gatus-db`           | PostgreSQL database for historical uptime data                                             |
-| `gatus-db-backup`    | One-shot nightly backup sidecar (restarted by `dccd.sh`)                                   |
-| `gatus-sidecar`      | Auto-generates monitoring config from Docker labels via socket proxy                       |
-| `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access                                     |
+| Container | Role |
+| - | - |
+| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
+| `gatus` | Uptime monitor and status page |
+| `gatus-db-upgrade` | One-shot: pgautoupgrade for automatic Postgres major version upgrades |
+| `gatus-db` | PostgreSQL database for historical uptime data |
+| `gatus-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`) |
+| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy |
+| `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access |
 
 ### Config Management
 

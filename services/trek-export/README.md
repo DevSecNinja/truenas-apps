@@ -43,13 +43,13 @@ There is no web UI, DNS record, Traefik frontend router, Homepage entry or Gatus
 HTTP endpoint; there is nothing to probe. Read the output on the host. The tree
 is owned by `svc-app-trek-export` with private modes, so use `sudo`.
 
-| What       | Path                                                                        |
-| ---------- | --------------------------------------------------------------------------- |
-| Start page | `services/trek-export/data/export/index.md`                                 |
-| One trip   | `services/trek-export/data/export/trips/<YYYY>/<start-date>_<slug>/trip.md` |
-| Calendar   | `services/trek-export/data/export/trips.ics`                                |
-| Last run   | `services/trek-export/data/state/last-run.json`                             |
-| Run result | Backup Job Check section of the `dccd.sh -B` output                         |
+| What | Path |
+| - | - |
+| Start page | `services/trek-export/data/export/index.md` |
+| One trip | `services/trek-export/data/export/trips/<YYYY>/<start-date>_<slug>/trip.md` |
+| Calendar | `services/trek-export/data/export/trips.ics` |
+| Last run | `services/trek-export/data/state/last-run.json` |
+| Run result | Backup Job Check section of the `dccd.sh -B` output |
 
 ## How It Runs
 
@@ -145,18 +145,18 @@ data/state/
     last-run.json
 ```
 
-| File               | Content                                                                                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `index.json`       | One entry per trip: id, title, dates, archived flag, day count, place count, path                                                                              |
-| `index.md`         | One table per year, newest year first, `Undated` last; links to each `trip.md`                                                                                 |
-| `bucket-list.json` | `GET /api/v1/bucket-list` as returned                                                                                                                          |
-| `stats.json`       | `GET /api/v1/stats` as returned; changes daily by design (`next_trip.days_until`)                                                                              |
-| `trips.ics`        | All dated trips in one calendar; see [ICS and GPX](#ics-and-gpx-decision)                                                                                      |
-| `trip.json`        | Full v1 trip payload with sorted keys                                                                                                                          |
-| `trip.md`          | Readable itinerary: facts, description, stays table, per-day notes, places and bookings, unplanned places, unscheduled bookings. User text is Markdown-escaped |
-| `trip.gpx`         | GPX 1.1 waypoints from planned places, unplanned places and stays that have coordinates                                                                        |
-| `manifest.json`    | Trip id to path map of the last run, for reference only. The exporter rebuilds that map from the `id` in each `trip.json` on disk                              |
-| `last-run.json`    | Counts and `finished_at` of the last successful run                                                                                                            |
+| File | Content |
+| - | - |
+| `index.json` | One entry per trip: id, title, dates, archived flag, day count, place count, path |
+| `index.md` | One table per year, newest year first, `Undated` last; links to each `trip.md` |
+| `bucket-list.json` | `GET /api/v1/bucket-list` as returned |
+| `stats.json` | `GET /api/v1/stats` as returned; changes daily by design (`next_trip.days_until`) |
+| `trips.ics` | All dated trips in one calendar; see [ICS and GPX](#ics-and-gpx-decision) |
+| `trip.json` | Full v1 trip payload with sorted keys |
+| `trip.md` | Readable itinerary: facts, description, stays table, per-day notes, places and bookings, unplanned places, unscheduled bookings. User text is Markdown-escaped |
+| `trip.gpx` | GPX 1.1 waypoints from planned places, unplanned places and stays that have coordinates |
+| `manifest.json` | Trip id to path map of the last run, for reference only. The exporter rebuilds that map from the `id` in each `trip.json` on disk |
+| `last-run.json` | Counts and `finished_at` of the last successful run |
 
 Path rules:
 
@@ -177,18 +177,18 @@ expected daily exception.
 
 Verified against v5.3.0 source and wiki; live measurement: see below.
 
-| Data                                                                                    | Endpoint                  | Scope            | Export file                                                  |
-| --------------------------------------------------------------------------------------- | ------------------------- | ---------------- | ------------------------------------------------------------ |
-| Trip list and summary fields                                                            | `GET /api/v1/trips`       | `trips`          | `index.json`, `index.md`, `trip.json`                        |
-| Days: date, number, title, notes                                                        | `GET /api/v1/trips/{id}`  | `days`           | `trip.json`, `trip.md`                                       |
-| Planned places in order, with coordinates, times, duration, category and transport mode | `GET /api/v1/trips/{id}`  | `places`         | `trip.json`, `trip.md`, `trip.gpx`, `trips.ics` (timed only) |
-| Unplanned places                                                                        | `GET /api/v1/trips/{id}`  | `places`         | `trip.json`, `trip.md`, `trip.gpx`                           |
-| Timed day notes                                                                         | `GET /api/v1/trips/{id}`  | `notes`          | `trip.json`, `trip.md`                                       |
-| Reservations on days and unscheduled                                                    | `GET /api/v1/trips/{id}`  | `reservations`   | `trip.json`, `trip.md`, `trips.ics`                          |
-| Accommodations with resolved dates and check-in/check-out                               | `GET /api/v1/trips/{id}`  | `accommodations` | `trip.json`, `trip.md`, `trips.ics`, `trip.gpx`              |
-| Travellers by display name                                                              | `GET /api/v1/trips/{id}`  | `travellers`     | `trip.json`, `trip.md`                                       |
-| Bucket list                                                                             | `GET /api/v1/bucket-list` | `bucket-list`    | `bucket-list.json`                                           |
-| Totals, last trip and next trip                                                         | `GET /api/v1/stats`       | `stats`          | `stats.json`                                                 |
+| Data | Endpoint | Scope | Export file |
+| - | - | - | - |
+| Trip list and summary fields | `GET /api/v1/trips` | `trips` | `index.json`, `index.md`, `trip.json` |
+| Days: date, number, title, notes | `GET /api/v1/trips/{id}` | `days` | `trip.json`, `trip.md` |
+| Planned places in order, with coordinates, times, duration, category and transport mode | `GET /api/v1/trips/{id}` | `places` | `trip.json`, `trip.md`, `trip.gpx`, `trips.ics` (timed only) |
+| Unplanned places | `GET /api/v1/trips/{id}` | `places` | `trip.json`, `trip.md`, `trip.gpx` |
+| Timed day notes | `GET /api/v1/trips/{id}` | `notes` | `trip.json`, `trip.md` |
+| Reservations on days and unscheduled | `GET /api/v1/trips/{id}` | `reservations` | `trip.json`, `trip.md`, `trips.ics` |
+| Accommodations with resolved dates and check-in/check-out | `GET /api/v1/trips/{id}` | `accommodations` | `trip.json`, `trip.md`, `trips.ics`, `trip.gpx` |
+| Travellers by display name | `GET /api/v1/trips/{id}` | `travellers` | `trip.json`, `trip.md` |
+| Bucket list | `GET /api/v1/bucket-list` | `bucket-list` | `bucket-list.json` |
+| Totals, last trip and next trip | `GET /api/v1/stats` | `stats` | `stats.json` |
 
 - The `trips` scope is the entry ticket for both trip endpoints. A section
     that is named but not granted returns `403`.
@@ -251,16 +251,16 @@ Gateway and exporter:
 
 Public API v1 does not cover everything TREK stores:
 
-| Data                                                                      | Where it is available                                               | Worth exporting                |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------ |
-| Budget items, costs and settlements                                       | MCP `list_budget_items`, `list_settlements`                         | Yes                            |
-| Files and booking documents                                               | MCP `list_trip_files`, `read_trip_file`                             | Maybe: binary content and size |
-| Packing lists and todos                                                   | MCP                                                                 | Yes, cheap                     |
-| Collab notes, polls and chat; journal and journeys                        | MCP                                                                 | Journal yes, chat low          |
-| Atlas details, visited regions, Vacay                                     | Outside v1                                                          | Low                            |
-| Time zones, booking legs and endpoints, internal ids, guest display names | Not in v1 by design                                                 | Not available                  |
-| Tour, hike and recorded GPX tracks                                        | Session-only `export.gpx`; MCP `export_trip_gpx`, `export_tour_gpx` | Yes, for hikers                |
-| KML and PDF                                                               | Session only; presentation formats                                  | No                             |
+| Data | Where it is available | Worth exporting |
+| - | - | - |
+| Budget items, costs and settlements | MCP `list_budget_items`, `list_settlements` | Yes |
+| Files and booking documents | MCP `list_trip_files`, `read_trip_file` | Maybe: binary content and size |
+| Packing lists and todos | MCP | Yes, cheap |
+| Collab notes, polls and chat; journal and journeys | MCP | Journal yes, chat low |
+| Atlas details, visited regions, Vacay | Outside v1 | Low |
+| Time zones, booking legs and endpoints, internal ids, guest display names | Not in v1 by design | Not available |
+| Tour, hike and recorded GPX tracks | Session-only `export.gpx`; MCP `export_trip_gpx`, `export_tour_gpx` | Yes, for hikers |
+| KML and PDF | Session only; presentation formats | No |
 
 The [MCP supplement](#proposed-mcp-supplement) would close the most useful gaps.
 
@@ -313,13 +313,13 @@ flowchart LR
     RTR -->|"X-Forwarded-Proto: https"| TREK["trek: API key required"]
 ```
 
-| Layer                         | Control                                                                                                                                                                                        |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api-trek-export` network     | Internal bridge owned by `_bootstrap`, subnet `172.30.100.48/29` (dynamic `172.30.100.48/30`); joined only by `trek-export` and Traefik. TREK does not join it                                 |
-| Traefik entrypoint            | `internal-api` on `:8446`, not published; `internal-api-ipallowlist@file` admits `172.30.100.48/29`. Traefik has static address `172.30.100.54` and alias `trek.internal-api`                  |
-| Router `trek-api-trek-export` | ``Host(`trek.internal-api`)``, ``ClientIP(`172.30.100.48/29`)``, `GET` only, four paths below, `internal-api` entrypoint only; access logs and metrics enabled                                 |
-| Middlewares                   | `chain-internal-api-trek@file`: `middlewares-rate-limit` and `middlewares-trek-secure-headers`, which sets `X-Forwarded-Proto: https`. TREK does not check `Host`, so there is no Host rewrite |
-| TREK                          | Every request still needs the read-only API key                                                                                                                                                |
+| Layer | Control |
+| - | - |
+| `api-trek-export` network | Internal bridge owned by `_bootstrap`, subnet `172.30.100.48/29` (dynamic `172.30.100.48/30`); joined only by `trek-export` and Traefik. TREK does not join it |
+| Traefik entrypoint | `internal-api` on `:8446`, not published; `internal-api-ipallowlist@file` admits `172.30.100.48/29`. Traefik has static address `172.30.100.54` and alias `trek.internal-api` |
+| Router `trek-api-trek-export` | ``Host(`trek.internal-api`)``, ``ClientIP(`172.30.100.48/29`)``, `GET` only, four paths below, `internal-api` entrypoint only; access logs and metrics enabled |
+| Middlewares | `chain-internal-api-trek@file`: `middlewares-rate-limit` and `middlewares-trek-secure-headers`, which sets `X-Forwarded-Proto: https`. TREK does not check `Host`, so there is no Host rewrite |
+| TREK | Every request still needs the read-only API key |
 
 Allowed paths: `/api/v1/trips`, `^/api/v1/trips/[0-9]+$` (`PathRegexp`),
 `/api/v1/bucket-list` and `/api/v1/stats`. Other paths and methods do not match
@@ -338,10 +338,10 @@ Traefik's access log; successful calls are counted in
 
 ## Security and Runtime
 
-| Service            | Image                                                    | Isolation                                                                                                                                     |
-| ------------------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `trek-export`      | `dhi.io/python:3.14-debian13` (Renovate pins the digest) | Direct `user: "3137:3137"`; read-only root; `cap_drop: ALL`; `no-new-privileges`; `/tmp` tmpfs `noexec,nosuid`, 16 MB; only `api-trek-export` |
-| `trek-export-init` | `docker.io/library/busybox:1.38.0`                       | Root one-shot; `network_mode: none`; read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`; touches only `./data`, never `./config`          |
+| Service | Image | Isolation |
+| - | - | - |
+| `trek-export` | `dhi.io/python:3.14-debian13` (Renovate pins the digest) | Direct `user: "3137:3137"`; read-only root; `cap_drop: ALL`; `no-new-privileges`; `/tmp` tmpfs `noexec,nosuid`, 16 MB; only `api-trek-export` |
+| `trek-export-init` | `docker.io/library/busybox:1.38.0` | Root one-shot; `network_mode: none`; read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`; touches only `./data`, never `./config` |
 
 - Memory: init `64m`, exporter `128m`. PID limit `100` for both.
 - `./config` is mounted read-only at `/app`; the exporter writes only to
@@ -354,8 +354,8 @@ Traefik's access log; successful calls are counted in
 
 ## Secrets
 
-| Variable       | Purpose                                                                                                                             |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Variable | Purpose |
+| - | - |
 | `TREK_API_KEY` | TREK Public API key (`trek_` followed by 48 characters). Committed with the `CHANGE_ME` sentinel; init fails closed until it is set |
 
 Create the key in TREK:
@@ -382,20 +382,20 @@ Invoke-SopsOp -File services/trek-export/secret.sops.env -Variable TREK_API_KEY
 
 Per [Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance).
 
-| Image                              | Flag            | Confidence | Evidence                                                                                                                                                                                                                                                                                                                 | Decision       |
-| ---------------------------------- | --------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------- |
-| `dhi.io/python:3.14-debian13`      | well maintained | medium     | Docker Hardened Image. Re-scanned 2026-12-13 for this change: amd64 digest `sha256:380cda1276fb84ea1f5021e15ecd67beae4cbbd10e31a0eb16b678440b70cc9a` (built 2026-12-12), Python 3.14.11, OpenSSL 3.5.10, Debian 13.8; Trivy: 16 HIGH, 0 CRITICAL, none with a fixed version. Matches the #1247 review of the same digest | Does not block |
-| `docker.io/library/busybox:1.38.0` | n/a             | n/a        | Same pinned digest as the other init containers in this repository                                                                                                                                                                                                                                                       | Reused         |
+| Image | Flag | Confidence | Evidence | Decision |
+| - | - | - | - | - |
+| `dhi.io/python:3.14-debian13` | well maintained | medium | Docker Hardened Image. Re-scanned 2026-12-13 for this change: amd64 digest `sha256:380cda1276fb84ea1f5021e15ecd67beae4cbbd10e31a0eb16b678440b70cc9a` (built 2026-12-12), Python 3.14.11, OpenSSL 3.5.10, Debian 13.8; Trivy: 16 HIGH, 0 CRITICAL, none with a fixed version. Matches the #1247 review of the same digest | Does not block |
+| `docker.io/library/busybox:1.38.0` | n/a | n/a | Same pinned digest as the other init containers in this repository | Reused |
 
 The exporter uses the Python standard library only, so there are no
 third-party Python packages to track. Only `svlnas` (amd64) runs this stack.
 
 ## Persistent State
 
-| Path            | Classification                                                                                                                                      | Coverage        |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| Path | Classification | Coverage |
+| - | - | - |
 | `./data/export` | Derived export: regenerable while the trips still exist in TREK. `_deleted/` tombstones are not regenerable, because TREK no longer has those trips | vm-pool 3-layer |
-| `./data/state`  | Informational: `manifest.json` and `last-run.json`. Losing it loses nothing, because the export tree records each trip id                           | vm-pool 3-layer |
+| `./data/state` | Informational: `manifest.json` and `last-run.json`. Losing it loses nothing, because the export tree records each trip id | vm-pool 3-layer |
 
 There is no database, so there is no `db-backup` sidecar. The dataset
 `vm-pool/apps/services/trek-export` is covered by ZFS snapshots,
@@ -404,14 +404,14 @@ archive-pool replication and Azure Cloud Sync; see
 
 ## Troubleshooting
 
-| Symptom                                                           | Cause                                                                  | Fix                                                                                       |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `trek-export-init` exits 1 with an `ERROR: ... TREK_API_KEY` line | `TREK_API_KEY` is empty, still `CHANGE_ME`, or not a `trek_` key       | [Set the key](#secrets) and redeploy                                                      |
-| `dccd.backup: failed GET /api/v1/trips: HTTP 401`                 | Key deleted, rotated or mistyped                                       | Create a new key and update the secret                                                    |
-| `HTTP 403` on any endpoint                                        | A scope is unticked; TREK's response names it in `required_scope`      | Recreate the key with all nine scopes                                                     |
-| `TREK returned no trips but N were exported before`               | Empty-list guard: TREK returned no trips while the export holds some   | Check TREK first. If the trips really are gone, set `EXPORT_ALLOW_EMPTY=true` for one run |
-| `retrying GET … (HTTP 429)` lines, then failure                   | TREK's per-user rate limit, which other clients of the same user share | Wait and redeploy; the exporter already honours `Retry-After`                             |
-| `expected one 'dccd.backup: complete' line …, found 0`            | The run crashed or was killed before printing its marker               | Read `docker logs trek-export`                                                            |
+| Symptom | Cause | Fix |
+| - | - | - |
+| `trek-export-init` exits 1 with an `ERROR: ... TREK_API_KEY` line | `TREK_API_KEY` is empty, still `CHANGE_ME`, or not a `trek_` key | [Set the key](#secrets) and redeploy |
+| `dccd.backup: failed GET /api/v1/trips: HTTP 401` | Key deleted, rotated or mistyped | Create a new key and update the secret |
+| `HTTP 403` on any endpoint | A scope is unticked; TREK's response names it in `required_scope` | Recreate the key with all nine scopes |
+| `TREK returned no trips but N were exported before` | Empty-list guard: TREK returned no trips while the export holds some | Check TREK first. If the trips really are gone, set `EXPORT_ALLOW_EMPTY=true` for one run |
+| `retrying GET … (HTTP 429)` lines, then failure | TREK's per-user rate limit, which other clients of the same user share | Wait and redeploy; the exporter already honours `Retry-After` |
+| `expected one 'dccd.backup: complete' line …, found 0` | The run crashed or was killed before printing its marker | Read `docker logs trek-export` |
 
 Every failure leaves the export unchanged.
 
@@ -433,11 +433,11 @@ Not built. A post-step could commit `data/export` to a private Git repository.
 Bot commits conflict with the rule that every commit is signed through the
 owner's signing agent (1Password), which a headless job cannot use.
 
-| Option                                                                             | Trade-off                                                  |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| (a) Dedicated bot SSH signing key and deploy key in SOPS, signed as the bot        | Needs a documented, explicit exception to the signing rule |
-| (b) The job keeps the tree current; the owner commits from the workstation, signed | No new credential or egress; commits happen on demand      |
-| (c) Unsigned bot commits in a repository without signature requirements            | Weakest                                                    |
+| Option | Trade-off |
+| - | - |
+| (a) Dedicated bot SSH signing key and deploy key in SOPS, signed as the bot | Needs a documented, explicit exception to the signing rule |
+| (b) The job keeps the tree current; the owner commits from the workstation, signed | No new credential or egress; commits happen on demand |
+| (c) Unsigned bot commits in a repository without signature requirements | Weakest |
 
 Options (a) and (c) also need a new egress path to GitHub (a per-service Squid
 allowlist), which widens the no-egress boundary. Recommendation: (b), or (a)
