@@ -2143,8 +2143,9 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 ### Permissions-Policy
 
-Every headers middleware in `services/traefik/config/rules/middlewares.yml`
-sets `permissionsPolicy`. Browsers parse `Permissions-Policy` as a
+Every `*-secure-headers` middleware in `services/traefik/config/rules/middlewares.yml`
+sets `permissionsPolicy` (`middlewares-strip-identity-headers` only removes
+request headers). Browsers parse `Permissions-Policy` as a
 structured-field dictionary (`feature=(allowlist)`) and drop the whole header
 on any parse error. Until [#1447](https://github.com/DevSecNinja/truenas-apps/issues/1447)
 the middlewares sent the old Feature-Policy form
@@ -2216,7 +2217,7 @@ elements rather than PaymentRequest, and WebAuthn is not `usb`), Pocket ID
 
 - Every `permissionsPolicy` parses as a structured-field dictionary, with no
     duplicate feature and no `vr`.
-- Each headers middleware has an exact expected policy, so a new grant needs a
+- Each secure-headers middleware has an exact expected policy, so a new grant needs a
     test change.
 - The per-app copies match `middlewares-secure-headers` apart from
     `permissionsPolicy`.
