@@ -1060,9 +1060,10 @@ ACL, and DCCD `-B` confirmation, which needs #1337.
 <!-- dprint-ignore -->
 !!! warning "Create the inbox before the first full deployment"
     `warehouse-load` mounts `/mnt/vm-pool/warehouse-inbox` without creating
-    it, so `dccd-all` fails until the inbox dataset exists. If the foundation
-    is not deployed yet, run foundation steps 1 to 4, then
-    [Loader Rollout](#loader-rollout) step 1, then foundation steps 5 and 6.
+    it, so any deployment fails until the inbox dataset exists. Creating the
+    Custom App already starts Compose. If the foundation is not deployed yet,
+    run foundation steps 1 to 3, then [Loader Rollout](#loader-rollout) step 1,
+    then foundation steps 4 to 6.
 
 On `svlnas`, the aliases must already be sourced from
 `/mnt/vm-pool/apps/scripts/aliases.sh`.

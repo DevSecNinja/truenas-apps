@@ -2444,10 +2444,11 @@ arguments or history.
 7. Confirm that the inbox dataset `/mnt/vm-pool/warehouse-inbox` exists;
     `warehouse-load` fails the start without it. The loader loads every inbox
     file it has not seen, and the restored database has not seen exports added
-    after the selected dump. To keep the selected recovery point, first move
-    every export newer than that dump out of the source folders (for example
-    into a `hold` folder outside `tripit/`) and copy them back only after the
-    verification below. Start the full stack, wait
+    after the selected dump. An export copied in later can keep an older
+    modification time, so do not filter by date. To keep the selected
+    recovery point, first move every export out of the source folders (for
+    example into a `hold` folder outside `tripit/`) and copy them back only
+    after the verification below. Start the full stack, wait
     for the loader and then the backup to exit, and verify schemas,
     representative row counts, and grants against the selected recovery
     point. Each `docker wait` prints the exit code, which must be `0`:
