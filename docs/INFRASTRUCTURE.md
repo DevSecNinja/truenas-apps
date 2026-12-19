@@ -407,6 +407,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                                                 |
 | 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                                          |
 | 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                                          |
+| 3142    | `svc-app-victoria`        | victoria-metrics, victoria-logs; victoria-init ownership target (not provisioned yet)                                         | No                                                                          |
 | 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                             | Read-only SQL init hook (`./config`); no runtime writes                     |
 | 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                                            |
 
@@ -642,7 +643,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, TREK, and Warehouse use only their dedicated primary groups; they require no
+changedetection.io, Open Archiver, Pocket ID, TREK, Victoria, and Warehouse use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -673,11 +674,11 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **22 app stacks** using the existing dedicated
-account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
+The registry currently declares **24 app stacks** using the existing dedicated
+account model: `adguard`, `airtrail`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
 `open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
-`warehouse`, and `wmbusmeters`.
+`victoria`, `warehouse`, and `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
 For a Pocket ID rebuild, use its
@@ -1581,6 +1582,30 @@ shared-purpose group or SMB access is needed.
 backup image manages its output ownership separately. Storage-layer backup
 coverage of the child dataset still needs verification after deployment. See
 [Restore Warehouse](BACKUP.md#restore-warehouse).
+
+### Victoria Dataset
+
+Registry key `victoria` declares the account below (`account_id: 3142`,
+`admin_group_member: false`) and the `vm-pool/apps/services/victoria` dataset.
+The stack is a blocked candidate. Do not provision it until its
+[adoption gate](services/victoria.md#adoption-gate) clears; the
+[rollout after merge](services/victoria.md#rollout-after-merge) then runs
+`truenas-prep-app.sh victoria`. No shared-purpose group or SMB access is
+needed.
+
+| Username           | UID  | Primary group      | Primary GID | Shared memberships | Services using the identity                                           |
+| ------------------ | ---- | ------------------ | ----------- | ------------------ | --------------------------------------------------------------------- |
+| `svc-app-victoria` | 3142 | `svc-app-victoria` | 3142        | None               | `victoria-metrics`, `victoria-logs`; `victoria-init` ownership target |
+
+| Path             | Classification and protection                                                     |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `./data/logs`    | VictoriaLogs storage (database); owned by `3142:3142`, created by `victoria-init` |
+| `./data/metrics` | VictoriaMetrics TSDB (database); owned by `3142:3142`, created by `victoria-init` |
+
+There is no `db-backup` sidecar. The reviewed exception relies on the vm-pool
+snapshot, replication and off-site layers; see the
+[Victoria backup](services/victoria.md#backup). Storage-layer coverage of the
+child dataset still needs verification after deployment.
 
 ## Media Access
 

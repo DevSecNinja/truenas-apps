@@ -193,12 +193,42 @@ candidate**, not a deployable service; gate any documented rollout commands.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml`, `services/traefik/compose.yaml`, `services/trek-export/compose.yaml` (python).
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python).
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
 1. **Verify multi-arch before adoption.** This homelab runs both `svlnas` (x86_64) and `svlazext` (arm64). Confirm the catalog page lists `LINUX/AMD64` **and** `LINUX/ARM64`. DHI has previously republished tags as amd64-only manifest digests for short windows, breaking arm64 hosts (see commits `b3cfb8c`, `dbd9f59`, `d3660cb`).
 2. **Initial commit must be tag-only — no `@sha256` digest.** Renovate runs on an amd64 GitHub runner and pins the digest on its next pass. Pinning manually from a stale snapshot can lock the deployment to an amd64-only digest if the registry has not yet republished as multi-arch. The tag itself stays pinned (e.g. `8.6.2-debian13`) for reproducibility.
+
+### DHI VEX in the Image Scan
+
+A VEX (Vulnerability Exploitability eXchange) statement is a vendor's machine-readable assessment of whether a known vulnerability affects its product. The weekly Trivy image scan ([`scripts/gha-trivy-image-scan.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/gha-trivy-image-scan.sh)) applies the VEX statements Docker publishes for DHI, as recommended in Docker's [DHI scanning guide](https://docs.docker.com/dhi/how-to/scan/#trivy). All `dhi.io` images in use are `-debian13` variants, which do not use the DHI advisory feed, and Trivy cannot read that feed, which leaves VEX as the supported route.
+
+- **Scope.** Only `dhi.io` images get VEX. The script writes a temporary Trivy VEX repository config listing only the [DHI advisories repository](https://github.com/docker-hardened-images/advisories) and downloads it once per run with `trivy vex repo download` into the Trivy cache (`$TRIVY_CACHE_DIR`, default `~/.cache/trivy`). Non-DHI images are scanned exactly as before, because the repository also carries broad package-level statements, some with a versionless product ID, that would suppress findings in images that are not DHI.
+- **Image-level document.** Each `dhi.io` scan passes `--vex repo --skip-vex-repo-update` plus the image's own VEX document as a local file, located through the repository's `index.json`. Trivy identifies the image as `pkg:oci/<name>?repository_url=dhi.io/<name>`, while the DHI index keys it as `repository_url=dhi.io`, so `--vex repo` alone misses image-level statements that have no package-level entry. An image without an image-level document logs a warning and still gets the repository statements.
+- **Fail closed.** If the download fails or the index is missing, the `dhi.io` images count as failed scans. The script exits non-zero without writing the merged SARIF, no code scanning alert closes on a partial or unfiltered scan, and the scheduled run pages Grafana IRM as for any other scan failure.
+
+DHI `not_affected` statements are Docker's assessment, not this repository's. For each `dhi.io` image the script repeats the scan as JSON with `--show-suppressed` (SARIF would turn suppressed findings into alerts) and appends a **Suppressed image findings** table to the job summary of the "Trivy image vulnerability scan" job: image, package, installed version, vulnerability, severity, status, statement (the VEX justification) and source (VEX repository, VEX file or `.trivyignore.yaml`). The table only covers findings the scan would otherwise report (CRITICAL and fixable). Reviewing it is how to catch a statement you disagree with. `.trivyignore.yaml` is not the place to undo VEX: report a wrong statement upstream to `docker-hardened-images/advisories` and track it in an issue.
+
+To audit one image locally, run `docker login dhi.io` with Docker Hub credentials first, as for `scripts/dccd.sh`. `XDG_DATA_HOME` is set for Trivy only, inside `mise exec -- env`, because mise also derives its data directory from it. The download needs roughly 1 to 2 GB and takes a few minutes. On WSL, `/tmp` is a small tmpfs, so set `TMPDIR` to a directory on disk.
+
+```sh
+vex_home="$(mktemp -d)"
+mkdir -p "${vex_home}/.trivy/vex"
+cat >"${vex_home}/.trivy/vex/repository.yaml" <<'EOF'
+repositories:
+  - name: dhi
+    url: https://github.com/docker-hardened-images/advisories
+    enabled: true
+EOF
+mise exec -- env XDG_DATA_HOME="${vex_home}" trivy vex repo download
+mise exec -- env XDG_DATA_HOME="${vex_home}" trivy image --scanners vuln \
+    --vex repo --skip-vex-repo-update \
+    --vex ~/.cache/trivy/vex/repositories/dhi/0.1/pkg/oci/dhi.io/redis/dhi-redis.vex.json \
+    --show-suppressed dhi.io/redis:<tag>
+```
+
+Drop the image-level `--vex <file>` for an image without its own document (check `index.json` for `pkg:oci/<name>?repository_url=dhi.io`). Without the scan's `--severity CRITICAL --ignore-unfixed` filters, the output lists every suppression, not only those the weekly scan would report.
 
 ## Image Selection: Registry Preference
 
@@ -339,6 +369,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
 | trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
+| victoria             | `victoria-init`             | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/metrics` and `./data/logs` and chowns them → UID/GID `3142:3142`; never `./config`                                          |
 | warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
 
@@ -1811,6 +1842,44 @@ Read-only workstation access through a Traefik TCP route with mTLS is
 a planned follow-up, not part of this model; see the
 [Warehouse roadmap](services/warehouse.md#roadmap).
 
+### Victoria Network and Access Model
+
+[Victoria](services/victoria.md) is a blocked candidate and must not be
+deployed until its [adoption gate](services/victoria.md#adoption-gate) clears.
+It runs VictoriaMetrics and VictoriaLogs on svlnas. Unbound resolves
+`victoria-metrics.${DOMAINNAME}` and `victoria-logs.${DOMAINNAME}` to
+`${IP_SVLNAS}`, and Traefik joins the stack's IPv4-only `victoria-frontend`
+bridge. No container publishes a host port. `victoria-init` runs with
+`network_mode: none`.
+
+```mermaid
+flowchart LR
+    User["Browser"] --> FA["Traefik https: chain-auth"]
+    Gatus["Gatus"] --> Mon["Traefik monitoring: GET /health"]
+    FA -->|"read-only paths"| VM["victoria-metrics :8428"]
+    FA -->|"read-only paths"| VL["victoria-logs :9428"]
+    Mon --> VM
+    Mon --> VL
+```
+
+| Router                     | Entrypoint   | Match and middleware                                                                                                                                                | Purpose                                         |
+| -------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `victoria-logs-monitor`    | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file`                                                                                                     | Gatus                                           |
+| `victoria-logs-rtr`        | `https`      | ``Host(`victoria-logs.${DOMAINNAME}`)`` and ``Path(`/`)`` or ``PathPrefix(`/select/`)``; `chain-auth@file`                                                          | Web UI at `/select/vmui/` and the `/select` API |
+| `victoria-metrics-monitor` | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file`                                                                                                     | Gatus                                           |
+| `victoria-metrics-rtr`     | `https`      | ``Host(`victoria-metrics.${DOMAINNAME}`)`` and `/`, `/vmui`, `/vmui/*`, exact read-only `/api/v1/` query and status paths, and five VMUI helpers; `chain-auth@file` | VMUI and the read-only query API                |
+
+The UI routers allowlist read paths only. Write, import and insert endpoints,
+admin delete, snapshots, `/internal/*`, `/flags`, `/metrics` and `/-/reload`
+are never routed, so Traefik answers `404`. The full path list is in the
+[Victoria README](services/victoria.md#read-only-path-allowlist).
+`tests/victoria/compose.bats` checks both rules against allowed and denied
+path fixtures. Both stores disable their Compose health checks (scratch and
+distroless images); Gatus probes `/health` through the
+[monitoring entrypoint](#gatus-internal-monitoring-entrypoint) instead.
+Alloy joins an internal `victoria-backend` network in a follow-up change; it
+is not part of this model yet.
+
 ### Forward Auth Login Providers
 
 Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
@@ -2071,6 +2140,8 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | `tubesync-monitor`             | `/`                 | `/healthcheck` returns 403 to non-localhost clients           |
 | `unifi-guest-monitor`          | `/guest/s/default/` | Static endpoint in `services/gatus/config/config.yaml`        |
 | `unifi-monitor`                | `/status`           | Gatus URL changed from `/`, which redirected to `/manage`     |
+| `victoria-logs-monitor`        | `/health`           |                                                               |
+| `victoria-metrics-monitor`     | `/health`           |                                                               |
 
 Some health paths still return data, reachable only from the Gatus subnet:
 
@@ -2199,8 +2270,9 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 ### Permissions-Policy
 
-Every headers middleware in `services/traefik/config/rules/middlewares.yml`
-sets `permissionsPolicy`. Browsers parse `Permissions-Policy` as a
+Every `*-secure-headers` middleware in `services/traefik/config/rules/middlewares.yml`
+sets `permissionsPolicy` (`middlewares-strip-identity-headers` only removes
+request headers). Browsers parse `Permissions-Policy` as a
 structured-field dictionary (`feature=(allowlist)`) and drop the whole header
 on any parse error. Until [#1447](https://github.com/DevSecNinja/truenas-apps/issues/1447)
 the middlewares sent the old Feature-Policy form
@@ -2272,7 +2344,7 @@ elements rather than PaymentRequest, and WebAuthn is not `usb`), Pocket ID
 
 - Every `permissionsPolicy` parses as a structured-field dictionary, with no
     duplicate feature and no `vr`.
-- Each headers middleware has an exact expected policy, so a new grant needs a
+- Each secure-headers middleware has an exact expected policy, so a new grant needs a
     test change.
 - The per-app copies match `middlewares-secure-headers` apart from
     `permissionsPolicy`.
