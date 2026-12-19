@@ -48,9 +48,15 @@ loki.write "grafana_cloud" {
 // values in error messages, DETAIL lines and logged statements, so every
 // container of the warehouse Compose project is dropped, including services
 // added later. Docker keeps the logs locally, so Dozzle and `docker logs`
-// still show them. Journal lines that run a command in a warehouse container
-// (sudo audit records of `docker exec warehouse-db psql -c ...`, whose argv can
-// hold ad-hoc SQL with literal values) are dropped too. Both are counted in
+// still show them.
+//
+// Host journal: sudo audit records carry each command's argv (`runargv`,
+// shipped unredacted), so ad-hoc SQL such as `docker exec warehouse-db psql
+// -c ...` would carry literal values. Three journal stages drop any SQL client
+// invocation in any container, any `exec` or `run` targeting a warehouse
+// service (including `docker compose -p ix-warehouse run`), and, because a
+// container ID hides the target, any `exec` addressed by container ID. The
+// local journal keeps these audit records. Every drop is counted in
 // loki_process_dropped_lines_total{reason="warehouse_offsite"}.
 loki.process "cloud_filter" {
 	forward_to = [loki.write.grafana_cloud.receiver]
@@ -62,9 +68,22 @@ loki.process "cloud_filter" {
 		drop_counter_reason = "warehouse_offsite"
 	}
 
-	// LogQL needs a double-quoted regex here, so `\b` is escaped twice.
+	// LogQL needs double-quoted regexes here, so `\b` is escaped twice.
 	stage.match {
-		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\bexec\\\\b.*\\\\bwarehouse-\""
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\b(psql|pg_dump|pg_dumpall|pg_restore)\\\\b\""
+		action              = "drop"
+		drop_counter_reason = "warehouse_offsite"
+	}
+
+	stage.match {
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\b(exec|run)\\\\b.*\\\\bwarehouse-\""
+		action              = "drop"
+		drop_counter_reason = "warehouse_offsite"
+	}
+
+	// Docker short (12) or full (64) hex container IDs.
+	stage.match {
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)\\\\bexec\\\\b.*\\\\b[0-9a-f]{12}([0-9a-f]{52})?\\\\b\""
 		action              = "drop"
 		drop_counter_reason = "warehouse_offsite"
 	}
