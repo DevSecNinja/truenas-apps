@@ -372,6 +372,29 @@ missing, the script logs a warning and runs serially. E2E tests (`bats-e2e.yml`)
 Unit and integration test files must not share mutable state with other files: use
 `BATS_TEST_TMPDIR` or `mktemp` instead of fixed `/tmp` paths, and avoid fixed ports.
 
-Lefthook's unit checks run both `tests/dccd/unit/` and `tests/sops-secrets/unit/`, catching fast
-regressions before they reach CI. CI runs both projects' unit and integration suites; DCCD E2E tests
-run separately with Docker available.
+Lefthook's `bats` pre-commit hook runs `scripts/lefthook-bats.sh`, which picks only the unit test
+directories that match the staged files. This follows the scoped pre-commit tests decision in
+[ADR 0016 in `DevSecNinja/.github`](https://github.com/DevSecNinja/.github/blob/main/docs/design-decisions/0016-scoped-pre-commit-tests.md).
+Shared helpers (`tests/*/helpers/`), `tests/setup_libs.sh`, tool pins (`.mise.toml`, `mise.lock`),
+shared scripts and unknown paths select the full unit suite. A change to any file under
+`services/<name>/` also runs every unit directory whose tests or helpers mention `services/<name>`.
+For example, the Immich, Pocket ID and AirTrail tests read Traefik's Compose file, and
+`tests/traefik/config.bats` reads the Traefik Forward Auth config. The shared DNS records
+(`services/adguard/config/unbound/`) and the Alloy config (`services/alloy/config/config.alloy`)
+run only the tests that read them, such as the Pocket ID and AirTrail tests. Every Compose
+change also runs the tests that check every Compose file. Today these are
+`tests/dccd/unit/compose_image_discovery.bats`, the Traefik `config.bats`, `egress_proxy.bats` and
+`networks.bats`, and the OpenClaw and Dawarich network-membership tests. The script finds them by
+their `services/*/compose*.yaml` or `*compose*.yaml` glob and by a `grep --include='compose*.yaml'`
+scan, which means a new one is picked up automatically. Server overrides
+(`services/<name>/compose.<server>.yaml`) also run `tests/dccd/unit`. The mapper's hang guard is
+900 seconds by default and can be changed with `LEFTHOOK_BATS_TIMEOUT`. The other bats hooks
+(`tests/workflows`, `tests/alloy`, `tests/homepage`, `tests/trek-export`,
+`tests/truenas-prep-app/integration`) run their own directories under a 300-second `timeout`.
+Every bats hook has a `glob`.
+
+`tests/workflows/lefthook_bats_scope.bats` guards the mapping. Every test directory must be in the
+mapper's full-suite list or an explicit allowlist, which holds directories covered by another hook
+and the CI-only integration, E2E and host tests. Every shared helper must select the full suite.
+CI always runs the full unit and integration suites and never uses the mapper. DCCD E2E tests run
+separately with Docker available.
