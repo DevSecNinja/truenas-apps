@@ -335,6 +335,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
 | plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                    |
 | pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`                                                                 |
+| signal               | `signal-init`               | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/signal-data` → UID/GID `3141:3141`, mode `0700`; never `./config`                                                                                                                                                 |
 | traefik              | `traefik-init`              | `./data/acme`                                                                                                                                                                                                                                                                      |
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
@@ -397,6 +398,13 @@ until the owner generates them. It runs without a network and retains only
 PostgreSQL image identity `70:70`, not to `svc-app-warehouse`; the dedicated
 account is used only by the backup process. See the
 [Warehouse access model](#warehouse-network-and-access-model).
+
+`signal-init` uses `docker.io/library/busybox:1.38.0`, runs without a network
+and retains only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`. It chowns only `./data`
+(mounted at `/signal-data`) to `3141:3141` and sets mode `0700`; it never
+touches `./config`. The stack has no `secret.sops.env`, so it validates no
+secrets. The app uses a direct `user:` identity, not PUID/PGID environment
+variables. See [Messaging Channels](#messaging-channels).
 
 ---
 
@@ -864,6 +872,12 @@ Containers cannot resolve the public `photos.${DOMAINNAME}` name, and that
 route is behind Forward Auth. Immich does not check `Host`, so no Host rewrite
 is needed. See [TREK: Immich integration](services/trek.md#immich-integration).
 
+Signal is a provider with send-only access and no consumers yet; each consumer
+arrives in its own pull request. Its routers are named `signal-api-<consumer>`
+and use chain `chain-internal-api-signal`. See
+[Messaging Channels](#messaging-channels) and the
+[Signal gateway contract](services/signal.md#gateway-contract).
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
@@ -893,6 +907,12 @@ flowchart LR
 | App auth             | The provider still authenticates each request; the gateway never replaces its API keys                                                                    |
 | Not a default        | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `internal-api` does not, so routers that declare no entrypoint never attach to `:8446` |
 
+The Signal provider is the one send-only exception to the read-only method rule:
+its routers allow `POST` on `/v2/send` only, because sending a message is the
+whole purpose of the provider. Signal has no app-level authentication, so the
+`ClientIP`, `Method` and `Path` pins are the only control. See
+[Messaging Channels](#messaging-channels).
+
 #### Internal API naming conventions
 
 | Object                         | Pattern                         | TREK to Dawarich              |
@@ -906,7 +926,9 @@ flowchart LR
 
 #### Internal API subnet ranges
 
-Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
+Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`
+(full) and, for Signal notification consumers, from the reserved
+`172.30.100.64/26`.
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
@@ -924,6 +946,12 @@ Node client happened to use IPv4.
 | `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw`    | Allocated |
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
 | `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich`    | Allocated |
+| `172.30.100.64/26` | Per `/29`          | Block base + 6  | Signal consumers  | Reserved  |
+
+`172.30.100.32/27` is full. The `172.30.100.64/26` block is reserved for
+Signal notification consumers and holds eight `/29` blocks (`.64`, `.72`, `.80`,
+`.88`, `.96`, `.104`, `.112`, `.120`). No consumer network exists in it yet.
+See [Messaging Channels](#messaging-channels).
 
 #### Internal API observability
 
@@ -1187,6 +1215,86 @@ unpatched image, not the newly verified `153.0.8010.52` build, and do not
 close the DNS-rebinding assurance gap or prove
 native-code compromise containment. See the
 [test-runtime requirement](INFRASTRUCTURE.md#stateless-browser-proxies).
+
+### Per-Service Squid Allowlist Variant (Messaging Bridges)
+
+Messaging bridges cannot use the browser model above: they are not public
+website fetchers, so the "public destinations only" policy does not fit. They
+talk to one fixed platform. A bridge therefore gets its own Squid proxy with a
+**destination-domain allowlist** instead of a private-address denylist alone,
+and the bridge container has no route to the internet except through that proxy.
+Signal is the first user:
+
+| Item                 | Value                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------ |
+| Proxy container      | `signal-egress` (same `ubuntu/squid` digest as the other Squid proxies)                                |
+| Config               | `services/signal/config/signal-squid.conf`, mounted read-only                                          |
+| Policy               | `CONNECT` to port 443 on `.signal.org` only; private and special-use destinations are denied first     |
+| Bridge-side network  | `signal-egress-control` (`internal: true`), joined by the bridge and the proxy only                    |
+| Proxy-side network   | `signal-egress` (routed), joined by the proxy only                                                     |
+| Client configuration | Java proxy options on `signal` (`signal-egress:3128`); nothing else in the stack has a route outbound. |
+
+```mermaid
+flowchart LR
+SIG["signal"] -->|"signal-egress-control (internal)"| PX["signal-egress (Squid)"]
+PX -->|"signal-egress: CONNECT :443 to .signal.org only"| NET["Signal servers"]
+```
+
+- **Why a separate proxy per bridge:** each platform has its own host list, so
+    each bridge owns and reviews its allowlist. Sharing one proxy would merge
+    allowlists and widen every bridge.
+- **Fail closed:** a host missing from the allowlist makes the bridge fail to
+    connect rather than reach an unreviewed destination.
+- **Config changes:** `signal-egress` carries `config.sha256=${CONFIG_HASH:-}`,
+    so an allowlist edit recreates the proxy on the next deploy
+    ([Config-Change Container Recreation](#config-change-container-recreation)).
+- **Unverified:** whether the allowlist covers every host the Signal client
+    needs, and whether the client's WebSocket connection works through a
+    `CONNECT` proxy, are unverified until a disposable end-to-end run. See
+    [Signal: Unverified](services/signal.md#unverified).
+
+The browser proxies are described in
+[Browser Egress Policy](#browser-egress-policy-public-websites-only) and the
+Immich proxies in the [Immich network and egress model](#immich-network-and-egress-model).
+
+### Messaging Channels
+
+Chat platforms are integrated as **bridges**: one standalone stack per
+platform, each owning one platform identity.
+
+- **Standalone stacks:** a bridge lives in its own `services/<platform>/`
+    directory, with its own dataset, account and egress proxy. It is not
+    embedded in any consumer stack. Signal is `services/signal/`.
+- **Notification consumers:** apps that only send alerts reach a bridge solely
+    through the [Internal API gateway](#internal-api-gateway). Each consumer gets
+    its own `/29` network and a router limited to the send endpoint. Receiving,
+    registration, linking and account endpoints are reachable by no consumer.
+- **No shared network:** consumers never join the bridge's network. Only Traefik
+    does.
+- **Chat agents are separate:** an agent that needs a two-way conversation, such
+    as OpenClaw, gets its own platform identity and its own stack. It must not
+    reuse the notification identity or the notification gateway routes, so a
+    compromised agent cannot read or send as the alerts identity.
+- **Inbound is untrusted:** received messages are attacker-controlled input.
+    Notification consumers never enable receiving.
+
+| Platform | Status                                                                |
+| -------- | --------------------------------------------------------------------- |
+| Signal   | Implemented as `services/signal/`; rollout gated on an owner approval |
+| Telegram | Not implemented                                                       |
+| WhatsApp | Not implemented                                                       |
+| Discord  | Not implemented                                                       |
+
+```mermaid
+flowchart LR
+C1["notification consumer"] -->|"api-consumer /29"| GW["Traefik :8446 internal-api"]
+GW -->|"POST /v2/send only"| BR["signal bridge"]
+BR -->|"signal-egress proxy"| PL["platform servers"]
+AG["chat agent, for example OpenClaw"] -.->|"own identity, own stack"| PL2["platform servers"]
+```
+
+See [Signal](services/signal.md) for the contract and the checklist for adding
+a consumer.
 
 ### AirTrail Network and Access Model
 
@@ -2111,11 +2219,11 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 **Subnets and entrypoints in use:**
 
-| Entrypoint     | Port | Source range allowed                           | Purpose                                       |
-| -------------- | ---- | ---------------------------------------------- | --------------------------------------------- |
-| `monitoring`   | 8444 | `gatus-frontend` (`172.30.100.0/29`)           | Gatus auth-free health checks                 |
-| `metrics`      | 8082 | `alloy-frontend` (`172.30.100.8/29`)           | Alloy Prometheus scrape of Traefik            |
-| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`) | [Internal API gateway](#internal-api-gateway) |
+| Entrypoint     | Port | Source range allowed                                                        | Purpose                                       |
+| -------------- | ---- | --------------------------------------------------------------------------- | --------------------------------------------- |
+| `monitoring`   | 8444 | `gatus-frontend` (`172.30.100.0/29`)                                        | Gatus auth-free health checks                 |
+| `metrics`      | 8082 | `alloy-frontend` (`172.30.100.8/29`)                                        | Alloy Prometheus scrape of Traefik            |
+| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`; `172.30.100.64/26` reserved) | [Internal API gateway](#internal-api-gateway) |
 
 **Configuration locations (keep in sync when changing the subnet):**
 
@@ -2271,7 +2379,7 @@ The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
 `chain-no-auth-pocket-id`, `chain-auth-frigate`, `chain-auth-esphome`, `chain-auth-memos`,
-`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep`, `chain-internal-api-signal` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
 [Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).

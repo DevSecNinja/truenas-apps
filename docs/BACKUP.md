@@ -2676,6 +2676,7 @@ datasets are tracked separately under [Retained Arr State](#retained-arr-state).
 | OpenClaw            | `./mcp`                                               | Regeneratable cache (locked Karakeep MCP server install)                                                                                         | No                                                                                                     | vm-pool 3-layer                                     | Reinstalled from the tracked lockfile by `openclaw-mcp-install`; no backup needed. Gitignored; ZFS snapshots of the OpenClaw dataset cover it anyway. See the [OpenClaw README](services/openclaw.md#karakeep-access-read-only).                                                        |
 | Plex                | `./data/config` (`com.plexapp.plugins.library.db`)    | **Database**                                                                                                                                     | **No — high-confidence gap**                                                                           | vm-pool 3-layer                                     | Plex's central SQLite library database (watch history, metadata, collections) is well documented by Plex support.                                                                                                                                                                       |
 | Plex                | `./backups` (Plex's own "Scheduled Tasks" backup dir) | Application-native backup (Plex's own periodic database-backup task)                                                                             | No                                                                                                     | vm-pool 3-layer                                     | A genuine extra protection layer configured in Plex's own UI (see the [Plex README](services/plex.md)), but it is not independent of the host — same vm-pool dataset, not encrypted or restore-tested here.                                                                             |
+| Signal              | `./data`                                              | **Critical mutable file state** (secret key material and an embedded SQLite database)                                                            | No automated app-consistent backup; stop `signal` before manual capture                                | vm-pool 3-layer                                     | No sidecar: reviewed exception **proposed**, pending owner approval; crash-consistent snapshots only, no synthetic restore evidence yet. See the [Signal State Exception](#signal-state-exception).                                                                                     |
 | Traefik             | `./data/acme`                                         | Critical mutable file state (ACME/Let's Encrypt certificates and private keys)                                                                   | No                                                                                                     | vm-pool 3-layer                                     | Automatically re-obtainable from Let's Encrypt, but subject to rate limits and a brief downtime window during reissuance — not zero-cost to lose.                                                                                                                                       |
 | TREK exporter       | `./data/export`                                       | Derived export (JSON, Markdown, GPX, ICS), regenerable while the trips exist in TREK; `_deleted/` tombstones are **critical mutable file state** | Is itself a backup artifact: labelled one-shot job (`dccd.backup=oneshot`), fail-closed, atomic writes | vm-pool 3-layer                                     | Implemented, first deployment pending. `_deleted/` keeps the last copy of trips deleted in TREK and is never regenerated or purged automatically; see the [TREK exporter](services/trek-export.md#persistent-state).                                                                    |
 | TREK exporter       | `./data/state`                                        | Informational state (`manifest.json`, `last-run.json`)                                                                                           | No                                                                                                     | vm-pool 3-layer                                     | Losing it loses nothing: the exporter rebuilds its view from the trip ids in `./data/export`.                                                                                                                                                                                           |
@@ -2778,6 +2779,42 @@ state beyond what is already covered above:
     materially different (weaker for point-in-time consistency, but still
     3-2-1-compliant) guarantee than the application-consistent database
     dumps in [Covered Databases](#covered-databases).
+
+<!-- dprint-ignore -->
+!!! note "Signal is a proposed exception to the sidecar convention"
+    Signal keeps secret key material and an embedded SQLite database under
+    `./data` and has no `*-db-backup` sidecar. The exception is **proposed and
+    awaiting owner approval**; see [Signal State Exception](#signal-state-exception).
+
+### Signal State Exception
+
+**Status: Proposed (awaiting owner approval).** Nothing here is approved, and
+the Signal stack is not mergeable until the owner approves the image exception
+and this one. See the [Signal README](services/signal.md#image-exception-record).
+
+- **State:** `./data` (`services/signal/data`, mounted at
+    `/home/.local/share/signal-cli`) holds the linked or registered account's
+    secret key material and an embedded SQLite database, written by the
+    `signal` container (`3141:3141`, mode `0700`).
+- **No sidecar:** no logical dump is taken. This repository has not verified a
+    hot-backup command for the upstream image, and it does not invent one.
+- **Coverage:** the dataset falls under the vm-pool 3-layer coverage
+    (snapshots, local replication, off-site Cloud Sync). Snapshots are
+    crash-consistent only, not application-consistent.
+- **Evidence:** there is no synthetic restore evidence yet. Treat restore as
+    untested until the owner runs one.
+- **Worst case:** if the state is lost or restored inconsistently, the owner
+    registers or links the account again. The account is a dedicated alerts
+    identity (provisional), used only for sending notifications. Alerts cannot
+    be delivered until the account works again.
+- **Restore:** stop the `signal` container, restore `services/signal/data` from
+    a snapshot or replica as in [Selective File Restore](#selective-file-restore)
+    or [Restore from Replica](#restore-from-replica), then redeploy with
+    `dccd-app signal`. Expect the restored session state to be stale; if the
+    service cannot connect, register or link the account again. That caveat is
+    an expectation, not a tested result.
+- **Owner decision needed:** approve, reject or replace this exception.
+    Rejection means a tested hot-backup procedure must exist before rollout.
 
 ---
 

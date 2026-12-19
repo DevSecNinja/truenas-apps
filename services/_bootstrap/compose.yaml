@@ -20,6 +20,8 @@
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#     Reserved, not yet created: 172.30.100.64/26 (eight /29 blocks) for the
+#     Signal notification consumers; 172.30.100.32/27 is full.
 #   - warehouse-backend: internal network shared by the warehouse stack and Alloy
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #

@@ -85,6 +85,11 @@
       "account_id": 3133,
       "admin_group_member": false
     },
+    "signal": {
+      "account_name": "svc-app-signal",
+      "account_id": 3141,
+      "admin_group_member": false
+    },
     "traefik": {
       "account_name": "svc-app-traefik",
       "account_id": 3100,
