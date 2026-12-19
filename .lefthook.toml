@@ -15,7 +15,7 @@ run = "mise exec -- checkov --skip-download -d . --skip-path tests/libs"
 # Every stage_fixed command starts with lefthook-safe-paths: stage_fixed re-stages with
 # `git add -- <paths>`, which would expand *, ? and [ (and a leading :) as pathspecs.
 run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- yamlfmt {staged_files}"
-glob = ["**/*.yaml", "**/*.yml"]
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
 stage_fixed = true
 
 [pre-commit.commands.gitleaks]
@@ -37,7 +37,7 @@ run = "mise exec -- trivy fs --scanners misconfig,secret ."
 
 [pre-commit.commands.yamllint]
 run = "mise exec -- yamllint {staged_files}"
-glob = ["**/*.yaml", "**/*.yml"]
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
 
 [pre-commit.commands.zizmor]
 run = "mise exec -- zizmor {staged_files}"
@@ -141,6 +141,11 @@ glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema
 # Mocked Avahi block and re-apply watcher in scripts/host-init.sh.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/host-init"
 glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tests/setup_libs.sh"]
+
+[pre-commit.commands.dns-diagnostics-tests]
+# Mocked docker checks for scripts/dns-diagnostics.sh against the tracked AdGuard config.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dns-diagnostics"
+glob = ["scripts/dns-diagnostics.sh", "services/adguard/compose.yaml", "services/adguard/config/unbound/**", "tests/dns-diagnostics/**", "tests/setup_libs.sh"]
 
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify --file '{1}'"

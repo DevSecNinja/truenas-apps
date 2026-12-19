@@ -20,6 +20,7 @@ tests/
 │   ├── unit/                  # Fast, isolated function tests (121 tests)
 │   ├── integration/           # Multi-function workflow tests (69 tests)
 │   └── e2e/                   # Real Docker container tests (4 tests)
+├── dns-diagnostics/           # Mocked docker tests for scripts/dns-diagnostics.sh
 ├── host/                      # By-hand host tests on the real server (see "Host tests")
 │   ├── run.sh                 # Runner: list, plan, run, clean, check
 │   ├── run.bats               # Runner guards, mocked (runs in CI)
