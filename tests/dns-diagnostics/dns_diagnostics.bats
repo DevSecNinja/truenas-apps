@@ -11,8 +11,9 @@ setup() {
     SCRIPT="${REPO_ROOT}/scripts/dns-diagnostics.sh"
     FAKE="${BATS_TEST_TMPDIR}/apps"
     local src="${REPO_ROOT}/services/adguard" conf="services/adguard/config/unbound/conf.d"
-    mkdir -p "${FAKE}/${conf}" "${BATS_TEST_TMPDIR}/bin" "${BATS_TEST_TMPDIR}/mock"
+    mkdir -p "${FAKE}/${conf}" "${FAKE}/services/adguard/config/conf" "${BATS_TEST_TMPDIR}/bin" "${BATS_TEST_TMPDIR}/mock"
     cp "${src}/compose.yaml" "${FAKE}/services/adguard/compose.yaml"
+    cp "${src}/config/conf/AdGuardHome.yaml" "${FAKE}/services/adguard/config/conf/AdGuardHome.yaml"
     cp "${src}/config/unbound/conf.d/a-records.conf" "${src}/config/unbound/conf.d/server-overrides.conf" "${FAKE}/${conf}/"
 
     export MOCK_DIR="${BATS_TEST_TMPDIR}/mock" MOCK_CALLS="${BATS_TEST_TMPDIR}/calls"
@@ -21,7 +22,8 @@ setup() {
     {
         echo "DOMAINNAME=example.test"
         echo "ADGUARD_REDIS_PASSWORD=${MOCK_REDIS_PW}"
-        sed -nE 's/.*\$\{(IP_[A-Z0-9_]+)\}.*/\1=192.168.1.30/p' "${FAKE}/${conf}/a-records.conf" | sort -u
+        awk 'match($0, /\$\{IP_[A-Z0-9_]+\}/) { v = substr($0, RSTART + 2, RLENGTH - 3); if (!seen[v]++) print v "=192.168.1.30" }' \
+            "${FAKE}/${conf}/a-records.conf"
     } >"${FAKE}/services/adguard/.env"
 
     # Expected values come from the copied repo config, as on the host.
@@ -212,14 +214,16 @@ MOCK
     assert_failure
     if command -v jq >/dev/null 2>&1; then
         run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
-        assert_output --partial "WARN  AdGuard used https://9.9.9.9/dns-query for 2 answers"
+        assert_output --partial "WARN  AdGuard used fallback https://9.9.9.9:443/dns-query for 2 answers"
+        assert_output --partial "upstream 192.168.1.1:53: 5 answers"
+        refute_output --partial "fallback 192.168.1.1"
         assert_output --partial "SERVFAIL x1 broken.example.org"
     fi
 }
 
 @test "dns-diagnostics: failures are reported and exit 1" {
     MOCK_UNHEALTHY=adguard-unbound MOCK_CACHE_STUCK=1 MOCK_REDIS_POLICY=noeviction \
-        MOCK_WRONG_NAME=photos.example.test MOCK_NO_DNSSEC=1 \
+        MOCK_WRONG_NAME=photos.example.test MOCK_NO_DNSSEC=1 MOCK_LEAK_NAME=plex.example.test MOCK_OLD_DIGEST=adguard \
         run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
     assert_failure 1
     assert_output --partial "FAIL  adguard-unbound is unhealthy"
@@ -228,6 +232,8 @@ MOCK
     assert_output --partial "FAIL  cache hits did not increase (10 -> 10)"
     assert_output --partial "FAIL  maxmemory-policy is 'noeviction'"
     assert_output --partial "FAIL  photos.<DOMAINNAME> via Unbound: NOERROR 10.9.9.9"
+    assert_output --partial "WARN  plex.<DOMAINNAME> has a private address in public DNS (203.0.113.5 10.1.2.3)"
+    assert_output --regexp "WARN  adguard runs adguardhome:[^ ]+, compose.yaml has adguardhome:[^ ]+ \(deploy pending\?\)"
 }
 
 @test "dns-diagnostics: lookups cover every resolver and -S shows the domain" {

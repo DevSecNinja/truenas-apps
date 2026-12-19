@@ -280,6 +280,20 @@ overrides_opt() {
         "${APPS_DIR}/services/adguard/config/unbound/conf.d/server-overrides.conf"
 }
 
+# Prints the fallback_dns upstreams from the tracked AdGuardHome.yaml.
+adguard_fallback_dns() {
+    awk '/^  fallback_dns:/ { on = 1; next } on && /^    - / { print $2; next } on { exit }' \
+        "${APPS_DIR}/services/adguard/config/conf/AdGuardHome.yaml"
+}
+
+# Prints the host of an upstream address without scheme, port or path, so
+# https://9.9.9.9/dns-query and https://9.9.9.9:443/dns-query compare equal.
+upstream_host() {
+    local host="${1#*://}"
+    host="${host%%/*}"
+    printf '%s' "${host%:*}"
+}
+
 # Prints "label|IP_VAR" for every "<label>.${DOMAINNAME} A ${IP_VAR}" record.
 a_records() {
     sed -nE 's/^[[:space:]]*local-data: "([A-Za-z0-9_-]+)\.\$\{DOMAINNAME\}\.? A \$\{(IP_[A-Za-z0-9_]+)\}".*/\1|\2/p' \
@@ -432,7 +446,7 @@ section_containers() {
         [ "${C_RESTARTS[${name}]:-0}" -eq 0 ] || warn "${name} restarted ${C_RESTARTS[${name}]} time(s)"
         [ "${C_OOM[${name}]:-false}" != true ] || warn "${name} was OOM-killed"
         expected="$(compose_image "${name}")"
-        if [ "${C_IMAGE[${name}]}" = "${expected}" ] || [ "${C_IMAGE[${name}]%@*}" = "${expected%@*}" ]; then
+        if [ "${C_IMAGE[${name}]}" = "${expected}" ]; then
             info "${name} runs $(short_image "${C_IMAGE[${name}]}") (matches compose.yaml)"
         else
             warn "${name} runs $(short_image "${C_IMAGE[${name}]}"), compose.yaml has $(short_image "${expected}") (deploy pending?)"
@@ -644,7 +658,7 @@ section_redis() {
 }
 
 section_domain() {
-    local label var name i=0 expected first got class ok_count
+    local label var name i=0 expected first got rcode classes answer ok_count
     local -a names=() vars=() order=() nxdomain=() nodata=() public=()
     local -A total=() good=() sample=()
     section "5. Local domain (${DOMAINNAME:-unknown})"
@@ -735,21 +749,29 @@ section_domain() {
     done
     run_probe run
     for i in "${!names[@]}"; do
-        class="$(classify_ip "${Q_A[p_${i}]:-}")"
-        case "${Q_RCODE[p_${i}]:-}:${class}" in
-        NXDOMAIN:*) nxdomain+=("${names[${i}]}") ;;
-        NOERROR:none) nodata+=("${names[${i}]}") ;;
-        NOERROR:private | NOERROR:loopback) warn "${names[${i}]} has a private address in public DNS (${Q_A[p_${i}]})" ;;
-        NOERROR:*) public+=("${names[${i}]%%.*}") ;;
-        *) info "${names[${i}]} via ${PUBLIC_DNS}: $(q_desc "p_${i}")" ;;
-        esac
+        rcode="${Q_RCODE[p_${i}]:-}"
+        classes=" "
+        for answer in ${Q_A[p_${i}]:-}; do
+            classes+="$(classify_ip "${answer}") "
+        done
+        if [ "${rcode}" = NXDOMAIN ]; then
+            nxdomain+=("${names[${i}]}")
+        elif [ "${rcode}" != NOERROR ]; then
+            info "${names[${i}]} via ${PUBLIC_DNS}: $(q_desc "p_${i}")"
+        elif [[ "${classes}" == *" private "* || "${classes}" == *" loopback "* ]]; then
+            warn "${names[${i}]} has a private address in public DNS (${Q_A[p_${i}]})"
+        elif [[ "${classes}" == *" public "* ]]; then
+            public+=("${names[${i}]%%.*}")
+        else
+            nodata+=("${names[${i}]}")
+        fi
     done
     info "public view via ${PUBLIC_DNS}: ${#nxdomain[@]} NXDOMAIN, ${#nodata[@]} without an A record, ${#public[@]} with a public address"
     [ "${#public[@]}" -eq 0 ] || detail "public: ${public[*]}"
 }
 
 section_adguard_api() {
-    local json
+    local json upstream count ms fallbacks=" "
     section "6. AdGuard status, statistics and query log"
     if ! running adguard; then
         fail "adguard is not running; skipping"
@@ -770,14 +792,19 @@ section_adguard_api() {
     else
         warn "AdGuard protection is disabled"
     fi
+    for upstream in $(adguard_fallback_dns); do
+        fallbacks+="$(upstream_host "${upstream}") "
+    done
     json="$(dk 20 exec adguard wget -qO- http://127.0.0.1:80/control/stats 2>/dev/null)"
     jq -r '"stats: \(.num_dns_queries) queries, \(.num_blocked_filtering) blocked, avg \((.avg_processing_time // 0) * 1000 | floor) ms (\(.time_units))"' \
         <<<"${json}" 2>/dev/null | while IFS= read -r line; do info "${line}"; done
     while read -r upstream count ms; do
         if [ "${upstream#udp://}" = "${UNBOUND_IP}:5335" ]; then
-            detail "upstream ${upstream}: ${count} answers, avg ${ms} ms"
+            detail "upstream ${upstream} (Unbound): ${count} answers, avg ${ms} ms"
+        elif [[ "${fallbacks}" == *" $(upstream_host "${upstream}") "* ]]; then
+            warn "AdGuard used fallback ${upstream} for ${count} answers, avg ${ms} ms (Unbound did not answer)"
         else
-            warn "AdGuard used ${upstream} for ${count} answers, avg ${ms} ms (fallback: Unbound did not answer)"
+            detail "upstream ${upstream}: ${count} answers, avg ${ms} ms (not Unbound or fallback_dns, e.g. local_ptr_upstreams)"
         fi
     done < <(jq -r '((.top_upstreams_avg_time // []) | add // {}) as $t | (.top_upstreams_responses // [])[] | to_entries[] |
         "\(.key) \(.value) \((($t[.key] // 0) * 1000) | floor)"' <<<"${json}" 2>/dev/null)

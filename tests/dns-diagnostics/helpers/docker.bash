@@ -2,7 +2,8 @@
 # Mock docker CLI for tests/dns-diagnostics. Logs every argv to MOCK_CALLS and
 # answers the inspect, exec, run and logs calls dns-diagnostics.sh makes.
 # Toggles: MOCK_UNHEALTHY=<container>, MOCK_CACHE_STUCK=1,
-# MOCK_REDIS_POLICY=<policy>, MOCK_WRONG_NAME=<fqdn>, MOCK_NO_DNSSEC=1.
+# MOCK_REDIS_POLICY=<policy>, MOCK_WRONG_NAME=<fqdn>, MOCK_NO_DNSSEC=1,
+# MOCK_LEAK_NAME=<fqdn> (public private answer), MOCK_OLD_DIGEST=<container>.
 
 set -uo pipefail
 printf 'docker %s\n' "$*" >>"${MOCK_CALLS}"
@@ -26,7 +27,10 @@ answer() {
   elif [[ "${lower}" == dnsdiag-nx-* ]]; then
     rcode=NXDOMAIN
   elif [[ "${lower}" == *."${MOCK_DOMAIN}" ]]; then
-    if [ "${srv}" = 1.1.1.1 ]; then
+    if [ "${srv}" = 1.1.1.1 ] && [ "${lower}" = "${MOCK_LEAK_NAME:-}" ]; then
+      record="${name}. 60 IN A 203.0.113.5
+${name}. 60 IN A 10.1.2.3"
+    elif [ "${srv}" = 1.1.1.1 ]; then
       rcode=NXDOMAIN
     elif [ "${type}" = A ] && [ "${lower}" = "${MOCK_WRONG_NAME:-}" ]; then
       record="${name}. 3600 IN A 10.9.9.9"
@@ -74,7 +78,7 @@ api() {
   */control/status) echo '{"version":"v0.107.80","running":true,"protection_enabled":true}' ;;
   */control/stats)
     echo '{"num_dns_queries":100,"num_blocked_filtering":10,"avg_processing_time":0.012,"time_units":"hours",
-            "top_upstreams_responses":[{"172.30.53.2:5335":90},{"https://9.9.9.9/dns-query":2}],
+            "top_upstreams_responses":[{"172.30.53.2:5335":90},{"192.168.1.1:53":5},{"https://9.9.9.9:443/dns-query":2}],
             "top_upstreams_avg_time":[{"172.30.53.2:5335":0.01}]}'
     ;;
   *response_status=blocked*) echo '{"data":[{"question":{"name":"doubleclick.net"}}]}' ;;
@@ -88,7 +92,7 @@ api() {
 }
 
 inspect() {
-  local format="$3" name state health
+  local format="$3" name state health image
   shift 3
   case "${format}" in
   *.Config.Cmd*) printf '%s\n' redis-server --save '' --requirepass "${MOCK_REDIS_PW}" ;;
@@ -105,7 +109,9 @@ inspect() {
         ;;
       *) [ "${name}" != "${MOCK_UNHEALTHY:-}" ] || health=unhealthy ;;
       esac
-      printf '/%s|%s|%s|0|0|false|%s\n' "${name}" "${state}" "${health}" "$(<"${MOCK_DIR}/image-${name}")"
+      image="$(<"${MOCK_DIR}/image-${name}")"
+      [ "${name}" != "${MOCK_OLD_DIGEST:-}" ] || image="${image%@*}@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      printf '/%s|%s|%s|0|0|false|%s\n' "${name}" "${state}" "${health}" "${image}"
     done
     ;;
   esac
