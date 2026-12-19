@@ -101,3 +101,45 @@ run_script() {
     [ -z "${output}" ]
     [[ "${stderr}" == *"::warning::GNU parallel is not installed"* ]]
 }
+
+# TEST_DIRS=auto needs find and sort next to the stubs, run from a fixture tree.
+auto_fixture() {
+    ln -s "$(command -v find)" "${STUBS}/find"
+    ln -s "$(command -v sort)" "${STUBS}/sort"
+    FIXTURE="${BATS_TEST_TMPDIR}/repo"
+    mkdir -p "${FIXTURE}/tests"
+    for dir in "$@"; do
+        mkdir -p "${FIXTURE}/${dir}"
+        touch "${FIXTURE}/${dir}/x.bats"
+    done
+    cd "${FIXTURE}"
+}
+
+@test "auto runs every tests/ directory with .bats files, sorted, without tests/libs and e2e" {
+    auto_fixture tests/zeta tests/alpha/unit tests/alpha/e2e tests/libs/bats-support/test tests/alpha
+    mkdir -p tests/no-bats && touch tests/no-bats/run.sh
+    TEST_DIRS=auto run --separate-stderr env PATH="${STUBS}" "${BASH}" "${SCRIPT}"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+    [[ "${stderr}" == *"Discovered 3 BATS test directories"* ]]
+    [ "$(cat "${BATS_TEST_TMPDIR}/bats.args")" = "exec -- bats --formatter tap --report-formatter junit --output . tests/alpha tests/alpha/unit tests/zeta" ]
+}
+
+@test "auto without any BATS directory fails before running bats" {
+    auto_fixture tests/libs/bats-assert/test tests/dccd/e2e
+    TEST_DIRS=auto run_script
+    [ "${status}" -eq 2 ]
+    [[ "${output}" == *"TEST_DIRS=auto found no BATS test directories under tests/"* ]]
+    [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
+}
+
+@test "auto fails when find fails, even after listing a directory" {
+    auto_fixture tests/alpha
+    rm "${STUBS}/find"
+    printf '#!%s\necho tests/alpha/x.bats\nexit 1\n' "${BASH}" >"${STUBS}/find"
+    chmod +x "${STUBS}/find"
+    TEST_DIRS=auto run_script
+    [ "${status}" -eq 2 ]
+    [[ "${output}" == *"TEST_DIRS=auto could not list BATS test directories under tests/"* ]]
+    [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
+}

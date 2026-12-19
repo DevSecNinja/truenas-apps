@@ -210,7 +210,7 @@ setup() {
 }
 
 @test "permissionsPolicy grants (self) only to apps whose UI uses the feature" {
-    # Every headers middleware sets the five features; a grant needs upstream
+    # Every secure-headers middleware sets the five features; a grant needs upstream
     # evidence in middlewares.yml. AirTrail is pinned in tests/airtrail.
     local deny="camera=(), geolocation=(), microphone=(), payment=(), usb=()"
     local expected=(

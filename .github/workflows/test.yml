@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
@@ -48,12 +48,8 @@ jobs:
     with:
       # renovate: datasource=github-releases depName=jdx/mise
       mise-version: "2026.12.3"
-      test-dirs: >-
-        tests/dccd/unit tests/dccd/integration tests/sops-secrets/unit tests/sops-secrets/integration
-        tests/truenas-prep-app/integration tests/truenas-destroy-app/integration
-        tests/immich tests/pocket-id tests/traefik-forward-auth tests/traefik tests/host
-        tests/trek/integration tests/airtrail/integration tests/trek-export tests/openclaw tests/dozzle tests/alloy tests/dawarich
-        tests/workflows tests/homepage tests/host-init tests/warehouse tests/monitoring
+      # Every tests/ directory with .bats files except tests/libs and */e2e (scripts/gha-run-bats.sh).
+      test-dirs: auto
       # Test files run in parallel; scripts/gha-run-bats.sh falls back to serial without GNU parallel.
       jobs: "4"
       check-name: "Unit & Integration Tests"

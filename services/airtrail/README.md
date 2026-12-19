@@ -342,10 +342,10 @@ checked in the `v3.15.1` source:
 | `worker-src`  | `'self'`                                                         | MapLibre's same-origin worker                                          |
 
 With the shared `connect-src 'self'`, the browser could not load the
-OpenFreeMap tiles, and the globe stayed blank. Like every headers middleware,
-it sends the standard `Permissions-Policy` syntax (see
-[Permissions-Policy](../ARCHITECTURE.md#permissions-policy)). It denies camera,
-microphone, payment and USB, and
+OpenFreeMap tiles, and the globe stayed blank. Like every secure-headers
+middleware, it sends the standard `Permissions-Policy` syntax (see
+[Permissions-Policy](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/ARCHITECTURE.md#permissions-policy)).
+It denies camera, microphone, payment and USB, and
 allows geolocation for AirTrail's own origin only (`geolocation=(self)`),
 because the locate button on the main map, the visited-countries map and the
 airport location editor uses it.
