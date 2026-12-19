@@ -424,6 +424,23 @@ completions() {
     [ "$(sql "${state}")" = "${before}" ]
     [ "$(sql_as dw_mcp e2e-mcp "SELECT count(*) FROM tripit.item")" = "15" ]
 }
+@test "readers keep access to the typed views while a loader run rebuilds them" {
+    printf 'SELECT count(*) FROM tripit.item \\watch i=0.02 c=400\n' |
+        compose exec -T -e PGPASSWORD=e2e-mcp warehouse-db \
+            psql -X -h 127.0.0.1 -U dw_mcp -d warehouse -v ON_ERROR_STOP=1 -tA \
+            >"${BATS_TEST_TMPDIR}/reader.log" 2>&1 &
+    reader=$!
+    sleep 1
+    run_loader
+    rc=0
+    wait "${reader}" || rc=$?
+    echo "${output}"
+    tail -5 "${BATS_TEST_TMPDIR}/reader.log"
+    [ "${status}" -eq 0 ]
+    [ "${rc}" -eq 0 ]
+    absent 'ERROR' "$(cat "${BATS_TEST_TMPDIR}/reader.log")"
+    [ "$(grep -cx '15' "${BATS_TEST_TMPDIR}/reader.log")" -ge 100 ]
+}
 @test "the next run restores roles and CONNECT lost in a single-database restore" {
     sql "REVOKE CONNECT, TEMPORARY ON DATABASE warehouse FROM dw_loader, dw_mcp, dw_bi"
     sql "DROP OWNED BY dw_loader, dw_mcp, dw_bi, dw_read_typed, dw_read_mart, dw_read_private"

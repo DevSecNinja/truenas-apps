@@ -1,7 +1,8 @@
 #!/bin/sh
 # Warehouse loader: a one-shot job that runs with the DCCD backups. It applies
-# the schema migrations, rebuilds the source and mart views, re-creates the
-# roles and grants, loads every new export file from the read-only inbox, and
+# the schema migrations, re-creates the roles, rebuilds the source and mart
+# views together with their grants, loads every new export file from the
+# read-only inbox, and
 # checks the result. It logs counts and file hashes only, never values or
 # file names.
 #
@@ -262,9 +263,11 @@ rebuild_views() {
         for file in "${LOADER_DIR}"/mart/*.sql; do
             [ -f "${file}" ] && printf '\\i %s\n' "${file}"
         done
-        printf 'COMMIT;\n'
+        # Grants go in the same transaction, so readers never see the new
+        # views without them.
+        printf '\\i %s\nCOMMIT;\n' "${LOADER_DIR}/sql/grants.sql"
     } >"${defs}"
-    psql_owner -f "${defs}"
+    psql_owner -v source_schemas="${sources}" -f "${defs}"
     rm -f "${defs}"
 }
 
@@ -418,11 +421,13 @@ main() {
     apply_migrations
     require_lock
     register_sources
+    require_lock
+    # Roles first: the rebuild grants its views to these roles in the same
+    # transaction.
+    psql_owner -o /dev/null -f "${LOADER_DIR}/sql/roles.sql"
     wait_for_dumps
     require_lock
     rebuild_views
-    require_lock
-    psql_owner -o /dev/null -v source_schemas="${sources}" -f "${LOADER_DIR}/sql/roles.sql"
     load_inbox
     require_lock
     check_and_summarise

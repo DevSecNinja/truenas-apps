@@ -130,10 +130,11 @@ roles it created. The hook revokes database access and `CREATE` on schema
 
 #### Loader-Managed Roles
 
-`config/loader/sql/roles.sql` runs as `warehouse` on every loader run. It
-creates any missing role below, so a single-database restore, which carries no
-roles and, without `--create`, no database grants, is repaired by the next
-run.
+`config/loader/sql/roles.sql` runs as `warehouse` on every loader run, before
+the view rebuild. It creates any missing role below, so a single-database
+restore, which carries no roles and, without `--create`, no database grants,
+is repaired by the next run. `config/loader/sql/grants.sql` grants the rebuilt
+views and load functions inside the rebuild transaction.
 
 | Role              | Attributes                                                                                     | Purpose                                    |
 | ----------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------ |
@@ -463,13 +464,15 @@ and the inbox read-only.
     new migration instead.
 3. **Sources:** registers every `sources/<name>/source.conf` in
     `meta.sources`.
-4. **Dump gate:** waits for any running `pg_dump` session to finish, because
-    the view rebuild would break a dump in progress.
-5. **Views:** drops and recreates every source schema, `mart`, and
-    `meta.raw_current` with the load functions, in one transaction. Source
-    schemas and `mart` hold only views; all data lives in `meta`.
-6. **Roles:** applies `sql/roles.sql`; see
+4. **Roles:** applies `sql/roles.sql`; see
     [Loader-Managed Roles](#loader-managed-roles).
+5. **Dump gate:** waits for any running `pg_dump` session to finish, because
+    the view rebuild would break a dump in progress.
+6. **Views:** drops and recreates every source schema, `mart`, and
+    `meta.raw_current` with the load functions, then applies `sql/grants.sql`,
+    all in one transaction. Readers see either the old views or the new ones,
+    each with their grants. Source schemas and `mart` hold only views; all
+    data lives in `meta`.
 7. **Load:** checks every file in `inbox/<source>/` that matches `FILE_GLOB`
     against the [intake rules](#inbox-intake-rules), then loads it as
     `dw_loader` in one transaction per file. A file whose SHA-256 is already
@@ -553,7 +556,7 @@ the `meta` tables granted to it, the typed views, and `mart`, so a source
 5. Create the folder `<name>` in the inbox share.
 
 No migration is needed, because records land in the generic `meta` tables.
-`roles.sql` grants views named `*_private` to `dw_read_private` only, grants
+`grants.sql` grants views named `*_private` to `dw_read_private` only, grants
 no `raw_*` view to readers, and grants every other view to `dw_read_typed`.
 
 ### Inbox Intake Rules
@@ -936,7 +939,7 @@ production credentials or data were used.
 **Finding:** a single-database dump does not carry cluster-wide roles or
 database-level grants (`GRANT CONNECT ON DATABASE`). The init hook recreates
 `warehouse`, `dw_exporter`, and its `CONNECT` grant. The loader's `roles.sql`
-now creates the later roles and grants on every run. The
+and `grants.sql` now create the later roles and grants on every run. The
 [restore procedure](../BACKUP.md#restore-warehouse) creates `NOLOGIN`
 placeholders before the restore so the dump's `GRANT` statements apply.
 
@@ -945,9 +948,11 @@ the Alloy scrape.
 
 ## Loader Evidence
 
-On **2026-12-19**, a disposable rootless Podman stack (podman machine,
-docker-compose v5.4.0) ran `tests/warehouse/e2e/loader.bats` against this
-Compose file with synthetic secrets. All 23 cases passed:
+On **2026-12-19**, a disposable rootless Podman stack (podman machine) ran
+`tests/warehouse/e2e/loader.bats` against this Compose file with synthetic
+secrets. All 23 synthetic cases passed under docker-compose v5.8.1, the
+version CI uses. The real-export case ran in an earlier run the same day under
+v5.4.0:
 
 - **First load:** the synthetic fixture, with an injected `additionalData`
     profile, gave 3 trips (2 planned, 1 skipped) and 15 items (bookings 2,
@@ -989,6 +994,10 @@ Compose file with synthetic secrets. All 23 cases passed:
     `lock_timeout` bounds the wait.
 - **Reader privileges:** `dw_mcp` read typed and mart views but not private
     views or `meta`, and could not write. `dw_bi` read `mart` only.
+- **Readers during a rebuild:** a `dw_mcp` session querying a typed view every
+    20 ms throughout a loader run never got an error. Before the grants moved
+    into the rebuild transaction, it got `permission denied for schema
+    tripit`.
     `dw_loader` could not `DELETE`.
 - **Role ownership:** with the `dw_mcp` login, password, connection limit,
     and settings set as the route layer will set them, a loader run left all
@@ -1013,7 +1022,7 @@ itself, as the route and presentation layers will. The acceptance case takes
 its expected counts from `WAREHOUSE_TRIPIT_TRIPS` and
 `WAREHOUSE_TRIPIT_ITEMS`, together with `WAREHOUSE_TRIPIT_EXPORT`.
 
-The offline BATS suite (`tests/warehouse`, 20 cases) passed. The CI e2e job
+The offline BATS suite (`tests/warehouse`, 24 cases) passed. The CI e2e job
 runs `tests/warehouse/e2e`.
 
 Not exercised: a TrueNAS host deployment, the real SMB share and its NFSv4
@@ -1037,7 +1046,8 @@ ACL, and DCCD `-B` confirmation, which needs #1337.
     [v4 compatibility constraint](../BACKUP.md#v4-compatibility-constraint).
 - **Role bootstrap:** editing `10-warehouse-roles.sql` affects only a fresh
     data directory. Loader and group roles live in
-    `config/loader/sql/roles.sql`, which every loader run re-applies.
+    `config/loader/sql/roles.sql`, which every loader run re-applies. Grants on
+    rebuilt views and functions live in `config/loader/sql/grants.sql`.
 - **Loader migrations:** never edit an applied file under
     `config/loader/sql/migrations/`; the loader refuses a changed checksum.
     Add a new numbered migration instead.

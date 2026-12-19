@@ -274,3 +274,15 @@ q() {
     grep -qF "printf 'DROP SCHEMA IF EXISTS \"%s\" CASCADE;\n'" "${loader}"
     grep -qF "printf 'CREATE SCHEMA \"%s\";\n'" "${loader}"
 }
+@test "the view rebuild applies its grants in the same transaction, after the roles" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader/load.sh" roles_line rebuild_line
+    grep -qF "printf '\\\\i %s\\nCOMMIT;\\n' \"\${LOADER_DIR}/sql/grants.sql\"" "${loader}"
+    roles_line="$(sed -n '/^main()/,/^}/{/sql\/roles\.sql/=}' "${loader}")"
+    rebuild_line="$(sed -n '/^main()/,/^}/{/^ *rebuild_views$/=}' "${loader}")"
+    [ -n "${roles_line}" ] && [ -n "${rebuild_line}" ]
+    [ "${roles_line}" -lt "${rebuild_line}" ]
+    if grep -vE '^[[:space:]]*--' "${REPO_ROOT}/services/warehouse/config/loader/sql/roles.sql" |
+        grep -E 'raw_current|SCHEMA mart|ON FUNCTION|ALL FUNCTIONS'; then
+        return 1
+    fi
+}
