@@ -192,6 +192,21 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
+    # Internal API gateway chain for Signal as a provider (notification sends
+    # only: each consumer router allows POST /v2/send and nothing else).
+    # signal-cli-rest-api has no authentication of its own; the gateway's
+    # ClientIP, method and path pins are the access control. The strict rate
+    # limit keeps a looping sender from flooding the owner's phone, and the
+    # body limit rejects anything larger than a text notification. Identity
+    # headers are stripped like in every shared chain.
+    chain-internal-api-signal:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-strict"
+          - "middlewares-signal-body-limit"
+          - "middlewares-secure-headers"
     # Internal API gateway chain for TREK as a provider. TREK authenticates
     # every /api/v1 request with the user's read-only API key. With
     # FORCE_HTTPS=true it answers plain HTTP with a 301 unless

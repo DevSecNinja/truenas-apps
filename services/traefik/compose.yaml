@@ -123,6 +123,9 @@ services:
       outline-frontend:
       openclaw-frontend:
         ipv4_address: 172.30.100.30
+      # Provider side of the Internal API gateway for Signal (internal network,
+      # no internet route); consumers reach it through their api-<consumer> network.
+      signal-frontend:
       sqlite-web-frontend:
       bitwarden-frontend:
     security_opt:
@@ -347,6 +350,9 @@ networks:
     external: true
   sqlite-web-frontend:
     name: sqlite-web-frontend
+    external: true
+  signal-frontend:
+    name: signal-frontend
     external: true
   bitwarden-frontend:
     name: bitwarden-frontend

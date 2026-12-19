@@ -61,6 +61,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                  |
 | [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                                |
 | [Pocket ID](services/pocket-id/README.md)                                                     | Passkey OIDC provider alongside Entra for Forward Auth and native app sign-in                                         |
+| [Signal](services/signal/README.md)                                                           | Signal notification bridge for homelab alerts; **implemented, rollout gated on an owner-approved image exception**    |
 | [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                            |
 | [Traefik](https://traefik.io/)                                                                | Reverse proxy with automatic SSL via Cloudflare DNS                                                                   |
 | [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID                                                                |
@@ -185,6 +186,7 @@ vm-pool/apps/services/openclaw
 vm-pool/apps/services/outline
 vm-pool/apps/services/plex
 vm-pool/apps/services/pocket-id
+vm-pool/apps/services/signal
 vm-pool/apps/services/sqlite-web
 vm-pool/apps/services/traefik
 vm-pool/apps/services/traefik-forward-auth

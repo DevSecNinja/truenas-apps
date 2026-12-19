@@ -401,6 +401,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3127    | `svc-app-openclaw`        | openclaw, openclaw-init, openclaw-mcp-install                                                                                 | No                                                                          |
 | 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                                          |
 | 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                                         |
+| 3141    | `svc-app-signal`          | signal; signal-init ownership target                                                                                          | No (read-only Squid config in `./config`)                                   |
 | 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                                            |
 | 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                                               |
 | 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                                       |
@@ -543,6 +544,22 @@ does not prove TrueNAS provisioning or ACL behavior. Follow the
 [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook)
 and [private dataset requirements](#pocket-id-dataset).
 
+#### Signal Identity
+
+Registry key `signal` in `truenas-apps.json` declares the account below for
+[Signal](services/signal.md); `truenas-prep-app.sh signal` provisions it during
+the [first-deploy rollout](services/signal.md#first-deploy-rollout), which is
+gated on an owner-approved image exception.
+
+| Username         | UID  | Primary group    | Primary GID | Shared memberships | Services using the identity              |
+| ---------------- | ---- | ---------------- | ----------- | ------------------ | ---------------------------------------- |
+| `svc-app-signal` | 3141 | `svc-app-signal` | 3141        | None               | `signal`; `signal-init` ownership target |
+
+Registry key `signal` sets `admin_group_member=false`. The app runs with an
+explicit Compose `user:` and no PUID/PGID variables. `signal-egress` runs as
+`65534:65534` and needs no TrueNAS account. The allocation is unavailable for
+reuse; verify host allocations before preparation.
+
 ### Retained Arr Account Reservations
 
 The eight apps retired on **2026-10-25** are not active service accounts in the
@@ -638,11 +655,21 @@ with `/tmp` scratch, a read-only root, dropped capabilities,
 `${PROXY_MEM_LIMIT:-256m}`, and a 100-PID limit, with no published ports.
 See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egress-model).
 
+### Signal Egress Proxy
+
+`signal-egress` is a stateless per-service Squid proxy on the same
+digest-pinned image. It mounts `services/signal/config/signal-squid.conf`
+read-only, runs as `65534:65534` with `/tmp` scratch, a read-only root, dropped
+capabilities, a 256m memory limit and a 100-PID limit, and
+publishes no ports. It needs no dataset, host account, ownership init, secret
+or backup. See the
+[per-service Squid allowlist variant](ARCHITECTURE.md#per-service-squid-allowlist-variant-messaging-bridges).
+
 ### Shared Purpose Groups
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, TREK, and Warehouse use only their dedicated primary groups; they require no
+changedetection.io, Open Archiver, Pocket ID, Signal, TREK, and Warehouse use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -673,10 +700,10 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **22 app stacks** using the existing dedicated
+The registry currently declares **23 app stacks** using the existing dedicated
 account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
+`open-archiver`, `openclaw`, `outline`, `pocket-id`, `signal`, `traefik`, `trek`, `trek-export`, `unifi`,
 `warehouse`, and `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
@@ -1381,6 +1408,18 @@ or DNS changes are involved. See
 [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
 [Dawarich guide](services/dawarich.md#trek-integration-internal-api-consumer).
 
+### Internal API Gateway Reserved Block (Signal Consumers)
+
+`172.30.100.64/26` is reserved for the consumer networks of Signal notification
+senders. It holds eight `/29` blocks (`.64`, `.72`, `.80`, `.88`, `.96`, `.104`,
+`.112`, `.120`), each following the standard layout: dynamic range on the first
+`/30`, Traefik at block base + 6 with alias `signal.internal-api`. The earlier
+`172.30.100.32/27` block is full. Nothing is allocated yet; each consumer pull
+request adds its own network to `_bootstrap`, Traefik and
+`internal-api-ipallowlist`. No dataset, UID, GID, secret or DNS change is
+involved. See [Architecture](ARCHITECTURE.md#internal-api-subnet-ranges) and the
+[Signal guide](services/signal.md#adding-a-consumer).
+
 ### Karakeep Dataset
 
 `vm-pool/apps/services/karakeep` is the child dataset containing the
@@ -1562,6 +1601,34 @@ Routine init does not repair descendants. Follow the
 with the original `ENCRYPTION_KEY` and independent `DB_ENC_PASSPHRASE` recovery.
 Verify child snapshots, replication, off-site inclusion and recovery before
 claiming storage-layer coverage; a production restore has not been exercised.
+
+### Signal Dataset
+
+Registry key `signal` declares the account above (`account_id: 3141`,
+`admin_group_member: false`) and the `vm-pool/apps/services/signal` dataset
+(`/mnt/vm-pool/apps/services/signal`). Host provisioning is pending the
+[first-deploy rollout](services/signal.md#first-deploy-rollout), which is gated
+on an owner-approved image exception. The stack has no `secret.sops.env`. No
+shared-purpose group or SMB access is needed.
+
+| Path       | Role                                                                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `./config` | Git-tracked Squid allowlist mounted read-only into `signal-egress`; never chowned by init                                                 |
+| `./data`   | Signal account state: secret key material and the embedded SQLite database; owned by `3141:3141`, mode `0700`, prepared by `signal-init`. |
+
+`signal-init` recursively chowns `./data` to `3141:3141` and sets mode `0700` on
+the root on each deploy. Provision the
+account and dataset before creating the Custom App, and only after the exception
+is approved:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo bash scripts/truenas-prep-app.sh signal
+```
+
+The child dataset falls under the existing recursive vm-pool snapshots,
+replication and off-site Task A. There is no application-consistent backup; see
+the [Signal State Exception](BACKUP.md#signal-state-exception).
 
 ### Warehouse Storage
 

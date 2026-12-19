@@ -19,7 +19,9 @@ http:
           - "172.30.100.8/29"
     # Restricts the internal-api entrypoint (:8446) to the union of the
     # Internal API gateway consumer subnets (api-<consumer> networks in
-    # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27).
+    # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27; the
+    # /27 is full, so further consumers take /29s from the reserved
+    # 172.30.100.64/26 block, which the Signal notification consumers use).
     # Applied at the entrypoint level in traefik.yml. This is the single
     # list of consumers; each router still pins its own consumer with
     # ClientIP. Add a consumer's /29 here when adding its network.
@@ -144,6 +146,13 @@ http:
       rateLimit:
         average: 500
         burst: 300
+    # Caps request bodies on the Signal send API. A text notification is far
+    # below this; the cap keeps an attachment-sized or runaway body from ever
+    # reaching signal-cli. Traefik rejects an oversized body with 413.
+    middlewares-signal-body-limit:
+      buffering:
+        maxRequestBodyBytes: 65536
+        memRequestBodyBytes: 65536
     middlewares-secure-headers:
       headers:
         accessControlAllowMethods:
