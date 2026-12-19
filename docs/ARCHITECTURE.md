@@ -1304,7 +1304,10 @@ Compose; no profile activation is required.
 
 Traefik routes `https://changedetection.${DOMAINNAME}` to the app's fixed
 internal port `5000` through `chain-auth@file`. The entire UI and API use this
-SSO-protected router: there are no bypass routers or Gatus integration.
+SSO-protected router. The only other router, `changedetection-monitor`, serves
+one static favicon to `GET` requests from Gatus on the internal monitoring
+entrypoint; see
+[Gatus Internal Monitoring Entrypoint](#gatus-internal-monitoring-entrypoint).
 Neither app nor Chrome publishes a host port. Chrome has no Traefik labels
 and does not join the frontend network.
 
@@ -2112,36 +2115,40 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 - Use `PathPrefix` only when an exact path is impossible. Add the router to `PREFIX_ROUTERS` in `tests/monitoring/routers.bats` with a comment giving the reason. ``PathPrefix(`/`)`` is never allowed.
 - Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. This includes routers in server overrides that replace the labels with `labels: !override` (the svlazext AdGuard and Traefik Forward Auth routers). Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
 
-| Router                         | Health path         | Note                                                          |
-| ------------------------------ | ------------------- | ------------------------------------------------------------- |
-| `adguard-monitor`              | `/`                 |                                                               |
-| `alloy-monitor`                | `/-/ready`          | svlazext override uses Host `alloy-ext`                       |
-| `bitwarden-monitor`            | `/alive`            | Gatus URL changed from `/`; matches the container healthcheck |
-| `dawarich-monitor`             | `/api/v1/health`    |                                                               |
-| `dozzle-monitor`               | `/healthcheck`      |                                                               |
-| `drawio-monitor`               | `/`                 |                                                               |
-| `echo-server-monitor`          | `/`                 |                                                               |
-| `esphome-monitor`              | `/`                 | Login page while ESPHome login is enabled                     |
-| `excalidraw-monitor`           | `/`                 |                                                               |
-| `frigate-monitor`              | `/api/version`      |                                                               |
-| `home-assistant-monitor`       | `/`                 | Frontend shell; Home Assistant enforces its own login         |
-| `homepage-monitor`             | `/api/healthcheck`  | Gatus URL changed from `/`                                    |
-| `immich-monitor`               | `/api/server/ping`  |                                                               |
-| `karakeep-monitor`             | `/api/health`       |                                                               |
-| `memos-monitor`                | `/healthz`          | Gatus URL changed from `/`                                    |
-| `metube-monitor`               | `/`                 | Static SPA shell                                              |
-| `openclaw-monitor`             | `/healthz`          |                                                               |
-| `outline-monitor`              | `/_health`          |                                                               |
-| `plex-monitor`                 | `/identity`         |                                                               |
-| `sqlite-web-monitor`           | `/`                 | Database overview page                                        |
-| `traefik-forward-auth-monitor` | `/healthz`          |                                                               |
-| `traefik-monitor`              | `/ping`             | Serves `ping@internal`, never `api@internal` (see below)      |
-| `trek-monitor`                 | `/api/health/ready` |                                                               |
-| `tubesync-monitor`             | `/`                 | `/healthcheck` returns 403 to non-localhost clients           |
-| `unifi-guest-monitor`          | `/guest/s/default/` | Static endpoint in `services/gatus/config/config.yaml`        |
-| `unifi-monitor`                | `/status`           | Gatus URL changed from `/`, which redirected to `/manage`     |
-| `victoria-logs-monitor`        | `/health`           |                                                               |
-| `victoria-metrics-monitor`     | `/health`           |                                                               |
+| Router                         | Health path                          | Note                                                          |
+| ------------------------------ | ------------------------------------ | ------------------------------------------------------------- |
+| `adguard-monitor`              | `/`                                  |                                                               |
+| `alloy-monitor`                | `/-/ready`                           | svlazext override uses Host `alloy-ext`                       |
+| `bitwarden-monitor`            | `/alive`                             | Gatus URL changed from `/`; matches the container healthcheck |
+| `changedetection-monitor`      | `/static/favicons/favicon-32x32.png` | Bundled static asset; the main router uses `chain-auth@file`  |
+| `dawarich-monitor`             | `/api/v1/health`                     |                                                               |
+| `dozzle-monitor`               | `/healthcheck`                       |                                                               |
+| `drawio-monitor`               | `/`                                  |                                                               |
+| `echo-server-monitor`          | `/`                                  |                                                               |
+| `esphome-monitor`              | `/`                                  | Login page while ESPHome login is enabled                     |
+| `excalidraw-monitor`           | `/`                                  |                                                               |
+| `frigate-monitor`              | `/api/version`                       |                                                               |
+| `home-assistant-monitor`       | `/`                                  | Frontend shell; Home Assistant enforces its own login         |
+| `homepage-monitor`             | `/api/healthcheck`                   | Gatus URL changed from `/`                                    |
+| `immich-monitor`               | `/api/server/ping`                   |                                                               |
+| `karakeep-monitor`             | `/api/health`                        |                                                               |
+| `memos-monitor`                | `/healthz`                           | Gatus URL changed from `/`                                    |
+| `metube-monitor`               | `/`                                  | Static SPA shell                                              |
+| `openclaw-monitor`             | `/healthz`                           |                                                               |
+| `outline-monitor`              | `/_health`                           |                                                               |
+| `plex-monitor`                 | `/identity`                          |                                                               |
+| `pocket-id-monitor`            | `/healthz`                           | Access logs disabled, like `pocket-id-rtr`                    |
+| `sqlite-web-monitor`           | `/`                                  | Database overview page                                        |
+| `traefik-forward-auth-monitor` | `/healthz`                           |                                                               |
+| `traefik-monitor`              | `/ping`                              | Serves `ping@internal`, never `api@internal` (see below)      |
+| `trek-monitor`                 | `/api/health/ready`                  |                                                               |
+| `tubesync-monitor`             | `/`                                  | `/healthcheck` returns 403 to non-localhost clients           |
+| `unifi-guest-monitor`          | `/guest/s/default/`                  | Static endpoint in `services/gatus/config/config.yaml`        |
+| `unifi-monitor`                | `/status`                            | Gatus URL changed from `/`, which redirected to `/manage`     |
+| `victoria-logs-monitor`        | `/health`                            |                                                               |
+| `victoria-metrics-monitor`     | `/health`                            |                                                               |
+
+An upstream release can rename the changedetection static asset; the check then fails until the `Path()` and `gatus.url` point at a file that exists. See [changedetection.io monitoring](services/changedetection.md#monitoring) and [Pocket ID monitoring](services/pocket-id.md#monitoring).
 
 Some health paths still return data, reachable only from the Gatus subnet:
 
@@ -2155,6 +2162,7 @@ Some health paths still return data, reachable only from the Gatus subnet:
 - any router has no entrypoints (`entrypoints` label or `entryPoints` key), or a service enables Traefik (any value Traefik parses as true, such as `true`, `1` or `t`; a non-boolean or interpolated value fails) without an HTTP router label and Traefik would still generate its default HTTP router on every entrypoint (it skips that only for TCP- or UDP-only containers without HTTP service or middleware labels). Traefik label keys are matched case-insensitively, as Traefik reads them. Entrypoint lists are compared with whitespace removed, as Traefik trims each item; an empty item (`https,` or `,internal`) fails the guard. A list label without `=` and a null map value count as empty, as Compose passes them to Traefik, and a label key set twice in one service fails the guard. A service fails when any hop of its `extends` chain (followed across files, as Compose merges every hop) defines `labels`, because inherited labels are not resolved; declare them locally. An `extends` chain with a cycle, a missing service or more than ten hops also fails.
 - a TCP router (Docker label or file provider) has no entrypoints or uses `monitoring`. A TCP router would bypass the HTTP path scoping.
 - a Gatus check through `http://172.30.100.6:8444` (`gatus.url` labels or static endpoints in `services/gatus/config/config.yaml`) has no scoped monitoring router for the same Host, path and method (Gatus defaults to `GET`).
+- a routed service in a base Compose file sets neither `gatus.enabled=false` nor a `:8444` `gatus.url` with alerts. This is the coverage check described under **Alerts are required** below.
 
 It also fails on a monitoring router that no Gatus check requests, and on entrypoints set through `${...}` interpolation. The guard fails when a file cannot be read or a directory cannot be scanned, instead of passing with no findings. `scripts/check-outer-gates.mjs` exempts `monitoring` as a single-consumer entrypoint; this guard covers that entrypoint instead.
 
@@ -2185,7 +2193,11 @@ Other container attempting to use monitoring entrypoint:
     → ipAllowList ✗ (403 Forbidden)
 ```
 
-**Services with monitoring routers:** Every Gatus check through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) uses a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`). The sidecar also derives HTTPS checks from router hosts for services without a `gatus.url` (for example changedetection); those requests use the normal `https` entrypoint and its middleware chain, not `:8444`. A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
+**Services with monitoring routers:** Every Gatus check through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) uses a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Gatus itself opts out with `gatus.enabled=false`. The sidecar also derives HTTPS checks from router hosts for services without a `gatus.url`; those requests use the normal `https` entrypoint and its middleware chain, not `:8444`. Open Archiver is the only such service and is temporarily allowlisted in the coverage check ([#1222](https://github.com/DevSecNinja/truenas-apps/issues/1222)). A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
+
+**Alerts are required:** A monitor router alone gives a status-page entry with no notifications. Each monitored container also needs a `gatus.alerts` label, normally `[{"type": "email"}, {"type": "custom"}]`; see [Gatus alerting](services/gatus.md#alerting). The coverage check in `tests/monitoring/routers.bats` enforces this in the `monitoring-router-tests` lefthook pre-commit command and the Tests workflow. Every service with a `traefik.http.routers.*.rule` label in a base Compose file that `dccd.sh` deploys must set either `gatus.enabled=false`, or both a `gatus.url` on `http://172.30.100.6:8444` and a `gatus.alerts` the sidecar can parse: exactly one valid JSON value that is a non-empty array of objects, each with a non-empty string `type`. Malformed JSON such as `[{type: email}]` counts as missing, because the sidecar silently drops any label it cannot parse. Server overrides (`compose.<server>.yaml`) are not checked, because the NAS Gatus sidecar only reads containers deployed from the base files. `COVERAGE_ALLOWLIST` holds only Open Archiver ([#1222](https://github.com/DevSecNinja/truenas-apps/issues/1222)), and a second test fails once an allowlisted entry no longer needs the exemption.
+
+**Static endpoints with internal-only hostnames:** Endpoints in `services/gatus/config/config.yaml` that probe a real hostname, for TLS SNI or the certificate-expiry condition, cannot use the IP-plus-`Host` pattern. Docker's embedded DNS in the Gatus container forwards to the UniFi gateway, and names that exist only in Unbound fail with `no such host`. Set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"` to query the NAS DNS server instead, as `traefik-ext - HTTP` and `adguard-ext - HTTP` do. Don't add a container-wide `dns:` override: alert delivery would then depend on AdGuard.
 
 **Configuration locations (keep in sync when changing the subnet):**
 

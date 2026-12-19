@@ -162,7 +162,7 @@ Both paths hold telemetry history only. The stack has no `./config` and no
 
 ## Backup
 
-Reviewed exception: there is no `db-backup` sidecar. The exception is also
+Proposed exception, pending owner approval: there is no `db-backup` sidecar. The exception is also
 recorded in the
 [Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
 

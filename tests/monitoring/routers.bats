@@ -5,6 +5,11 @@
 # Gatus check through it must hit such a router. A router without entrypoints
 # attaches to every entrypoint, including monitoring, so it is rejected too.
 # See docs/ARCHITECTURE.md (Gatus Internal Monitoring Entrypoint).
+#
+# Coverage: Gatus resolves hostnames through Docker DNS, which lacks
+# internal-only records, and gatus-sidecar gives label-less containers no
+# alerts. Every service with an HTTP router must therefore probe this
+# entrypoint and declare alerts, or opt out with gatus.enabled=false.
 # shellcheck disable=SC2016
 
 bats_require_minimum_version 1.5.0
@@ -23,6 +28,12 @@ PREFIX_RULE_RE='^Host\(`[^`]+`\) && PathPrefix\(`(/[^`]*)`\) && Method\(`(GET|HE
 # fixed path. Add "<router>" here with a comment giving the reason. A prefix of
 # "/" is never allowed. None today.
 PREFIX_ROUTERS=" "
+
+# "<service directory>/<service>" entries exempt from the coverage check, each
+# with a tracking issue.
+COVERAGE_ALLOWLIST=(
+    "open-archiver/open-archiver" # https://github.com/DevSecNinja/truenas-apps/issues/1222
+)
 
 # Prints "<service><TAB><label>" for every label of every service in a Compose
 # file, for list and map label syntax. A `labels: !override` or `!reset` list
@@ -412,6 +423,72 @@ monitoring_violations() {
         [ -n "${used["${entry}"]:-}" ] && continue
         printf '%s: monitoring router %s serves no Gatus check through :8444\n' "${entry%%|*}" "${router}"
     done
+}
+
+# The sidecar decodes gatus.alerts with Go's json.Unmarshal into
+# []map[string]any and drops the label on any error. Accept only what yields
+# alerts: exactly one JSON value, a nonempty array of objects with a nonempty
+# string type. yq's JSON decoder rejects malformed JSON, as Go does.
+alerts_label_valid() {
+    local out
+    out="$(printf '%s' "$1" | yq ea -p json -o json -I0 '[.] | select(length == 1) | .[0] |
+        select(type == "!!seq" and length > 0) |
+        all_c(type == "!!map" and (.type | type) == "!!str" and .type != "")' 2>/dev/null)" || return 1
+    [ "${out}" = true ]
+}
+
+# Prints "<STATUS><TAB><service directory>/<service>" for every service with an
+# HTTP router rule in the base Compose files given: OK (a gatus.url on the
+# monitoring entrypoint and a valid gatus.alerts), OPTOUT (gatus.enabled=false)
+# or MISSING. Server overrides are skipped: the NAS Gatus sidecar only reads
+# containers deployed from the base files.
+gatus_coverage() {
+    local file app svc label name value out
+    local -A routed=() optout=() url=() alerts=()
+    for file in "$@"; do
+        [ -z "$(override_base "${file}")" ] || continue
+        app="$(basename "$(dirname "${file}")")"
+        out="$(compose_labels "${file}")" || return 1
+        while IFS=$'\t' read -r svc label; do
+            [ -n "${svc}" ] || continue
+            svc="${app}/${svc}"
+            if [ "${label}" = '!replace' ]; then
+                unset 'routed[$svc]' 'optout[$svc]' 'url[$svc]' 'alerts[$svc]'
+                continue
+            fi
+            # monitoring_violations already reports duplicate keys.
+            [[ "${label}" == '!dup='* ]] && continue
+            name="${label%%=*}"
+            value="${label#*=}"
+            if [[ "${name,,}" =~ ^traefik\.http\.routers\.[^.]+\.rule$ ]]; then
+                routed["${svc}"]=1
+            elif [ "${name}" = gatus.enabled ] && [ "${value}" = false ]; then
+                optout["${svc}"]=1
+            elif [ "${name}" = gatus.url ] && [[ "${value}" == "${GATUS_MONITOR_BASE}" ||
+                "${value}" == "${GATUS_MONITOR_BASE}"[/?]* ]]; then
+                url["${svc}"]=1
+            elif [ "${name}" = gatus.alerts ]; then
+                alerts_label_valid "${value}" && alerts["${svc}"]=1
+            fi
+        done <<<"${out}"
+    done
+    for svc in "${!routed[@]}"; do
+        if [ -n "${optout["${svc}"]:-}" ]; then
+            printf 'OPTOUT\t%s\n' "${svc}"
+        elif [ -n "${url["${svc}"]:-}" ] && [ -n "${alerts["${svc}"]:-}" ]; then
+            printf 'OK\t%s\n' "${svc}"
+        else
+            printf 'MISSING\t%s\n' "${svc}"
+        fi
+    done | sort
+}
+
+coverage_allowlisted() {
+    local entry
+    for entry in "${COVERAGE_ALLOWLIST[@]}"; do
+        [ "${entry}" = "$1" ] && return 0
+    done
+    return 1
 }
 
 @test "monitoring routers serve only the Gatus health paths" {
@@ -953,4 +1030,120 @@ EOF
     run monitoring_violations "${BATS_TEST_TMPDIR}/gatus.yaml" "${rules}" "${dir}/compose.yaml" "${dir}/compose.ext.yaml"
     assert_success
     refute_output
+}
+
+@test "routed services probe the monitoring entrypoint with alerts" {
+    local out svc status
+    local -a files=() offenders=()
+    out="$(compose_files "${REPO_ROOT}/services")"
+    mapfile -t files <<<"${out}"
+    run --separate-stderr gatus_coverage "${files[@]}"
+    assert_success
+    [ "${#lines[@]}" -gt 20 ]
+    while IFS=$'\t' read -r status svc; do
+        [ "${status}" = MISSING ] || continue
+        coverage_allowlisted "${svc}" || offenders+=("${svc}")
+    done <<<"${output}"
+    if ((${#offenders[@]} > 0)); then
+        fail "$(printf 'Routed services without gatus.url=%s... and gatus.alerts (or gatus.enabled=false):' \
+            "${GATUS_MONITOR_BASE}")$(printf '\n  %s' "${offenders[@]}")"
+    fi
+}
+
+@test "coverage allowlist entries still need the exemption" {
+    local out entry
+    local -a files=()
+    out="$(compose_files "${REPO_ROOT}/services")"
+    mapfile -t files <<<"${out}"
+    run --separate-stderr gatus_coverage "${files[@]}"
+    assert_success
+    for entry in "${COVERAGE_ALLOWLIST[@]}"; do
+        grep -qxF "$(printf 'MISSING\t%s' "${entry}")" <<<"${output}" ||
+            fail "Allowlisted ${entry} is compliant or gone; remove it from COVERAGE_ALLOWLIST"
+    done
+}
+
+@test "coverage flags routed services without a monitored check and alerts" {
+    local dir="${BATS_TEST_TMPDIR}/demo"
+    mkdir -p "${dir}"
+    cat >"${dir}/compose.yaml" <<'EOF'
+---
+services:
+  web:
+    labels:
+      - "traefik.http.routers.web-rtr.rule=Host(`web.example`)"
+  ok:
+    labels:
+      - "traefik.http.routers.ok-rtr.rule=Host(`ok.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - 'gatus.alerts=[{"type": "email"}]'
+  map:
+    labels:
+      Traefik.HTTP.Routers.Map.Rule: "Host(`map.example`)"
+      gatus.url: "http://172.30.100.6:8444"
+      gatus.alerts: '[{"type": "email"}]'
+  spoof:
+    labels:
+      - "traefik.http.routers.spoof-rtr.rule=Host(`spoof.example`)"
+      - "gatus.url=http://172.30.100.6:84440/healthz"
+      - 'gatus.alerts=[{"type": "email"}]'
+  public:
+    labels:
+      - "traefik.http.routers.public-rtr.rule=Host(`public.example`)"
+      - "gatus.url=https://public.example/"
+      - 'gatus.alerts=[{"type": "email"}]'
+  noalerts:
+    labels:
+      - "traefik.http.routers.noalerts-rtr.rule=Host(`noalerts.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - "gatus.alerts=[]"
+  blankalerts:
+    labels:
+      - "traefik.http.routers.blankalerts-rtr.rule=Host(`blankalerts.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - "gatus.alerts=[ ]"
+  badjson:
+    labels:
+      - "traefik.http.routers.badjson-rtr.rule=Host(`badjson.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - "gatus.alerts=[{type: email}]"
+  twovalues:
+    labels:
+      - "traefik.http.routers.twovalues-rtr.rule=Host(`twovalues.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - 'gatus.alerts=[{"type": "email"}] [{"type": "custom"}]'
+  notype:
+    labels:
+      - "traefik.http.routers.notype-rtr.rule=Host(`notype.example`)"
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - "gatus.alerts=[{}]"
+  off:
+    labels:
+      - "traefik.http.routers.off-rtr.rule=Host(`off.example`)"
+      - "gatus.enabled=false"
+  norouter:
+    labels:
+      - "gatus.alerts=[]"
+EOF
+    cat >"${dir}/compose.ext.yaml" <<'EOF'
+---
+services:
+  extonly:
+    labels:
+      - "traefik.http.routers.extonly-rtr.rule=Host(`extonly.example`)"
+EOF
+    run --separate-stderr gatus_coverage "${dir}/compose.yaml" "${dir}/compose.ext.yaml"
+    assert_success
+    assert_output "$(printf '%s\n' \
+        $'MISSING\tdemo/badjson' \
+        $'MISSING\tdemo/blankalerts' \
+        $'MISSING\tdemo/noalerts' \
+        $'MISSING\tdemo/notype' \
+        $'MISSING\tdemo/public' \
+        $'MISSING\tdemo/spoof' \
+        $'MISSING\tdemo/twovalues' \
+        $'MISSING\tdemo/web' \
+        $'OK\tdemo/map' \
+        $'OK\tdemo/ok' \
+        $'OPTOUT\tdemo/off')"
 }
