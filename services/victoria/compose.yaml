@@ -103,7 +103,7 @@ services:
         PathPrefix(`/vmui/`) ||
         PathRegexp(`^/api/v1/(query|query_range|query_exemplars|series|labels|metadata|export|export/csv)$`) ||
         PathRegexp(`^/api/v1/label/[^/]+/values$`) ||
-        PathRegexp(`^/api/v1/status/(tsdb|top_queries|active_queries|buildinfo)$`) ||
+        PathRegexp(`^/api/v1/status/(tsdb|top_queries|active_queries|buildinfo|metric_names_stats)$`) ||
         PathRegexp(`^/(prettify-query|expand-with-exprs|metric-relabel-debug|downsampling-filters-debug|retention-filters-debug)$`))
       - "traefik.http.routers.victoria-metrics-rtr.entrypoints=https"
       ## Middlewares

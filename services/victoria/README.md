@@ -60,16 +60,19 @@ seconds (`-selfScrapeInterval=60s`).
 The UI routers match read paths only. Any other path has no router, and
 Traefik answers `404`.
 
-| Router                 | Allowed paths                                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `victoria-metrics-rtr` | `/`, `/vmui`, `/vmui/*`; under `/api/v1/`: `query`, `query_range`, `query_exemplars`, `series`, `labels`, `label/<name>/values`, `metadata`, `export`, `status/tsdb`, `status/top_queries`, `status/active_queries`, `status/buildinfo`; VMUI helpers `/prettify-query`, `/expand-with-exprs`, `/metric-relabel-debug`, `/downsampling-filters-debug`, `/retention-filters-debug` |
-| `victoria-logs-rtr`    | `/`, `/select/*`                                                                                                                                                                                                                                                                                                                                                                  |
+| Router                 | Allowed paths                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `victoria-metrics-rtr` | `/`, `/vmui`, `/vmui/*`; under `/api/v1/`: `query`, `query_range`, `query_exemplars`, `series`, `labels`, `label/<name>/values`, `metadata`, `export`, `export/csv`, `status/tsdb`, `status/top_queries`, `status/active_queries`, `status/buildinfo`, `status/metric_names_stats`; VMUI helpers `/prettify-query`, `/expand-with-exprs`, `/metric-relabel-debug`, `/downsampling-filters-debug`, `/retention-filters-debug` |
+| `victoria-logs-rtr`    | `/`, `/select/*`                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 The API and helper paths are exact matches (`PathRegexp` anchored with `^`
 and `$`), so `/api/v1/export/native` is not routed. These are never routed:
 write, import and insert endpoints, admin delete, snapshots, `/internal/*`,
-`/flags`, `/metrics` and `/-/reload`. `tests/victoria/compose.bats` evaluates
-both rules against fixtures of allowed and denied paths.
+`/flags`, `/metrics` and `/-/reload`. VMUI's alert explorer (`/vmalert/*`,
+no vmalert runs here) and tenant list (`/admin/tenants`, cluster only) are
+not routed either. The list was checked against every endpoint the VMUI
+source calls at v1.158.0. `tests/victoria/compose.bats` evaluates both rules
+against fixtures of allowed and denied paths.
 
 ## Architecture
 
