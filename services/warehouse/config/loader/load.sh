@@ -113,7 +113,9 @@ acquire_lock() {
         exec psql -X -q -v ON_ERROR_STOP=1 -o /dev/null -f "${fifo}" >/dev/null 2>&1
     ) &
     lock_pid=$!
-    exec 3>"${fifo}"
+    # Read-write so the open never blocks: if psql exits before opening the
+    # FIFO (for example, it cannot connect), the loop below still notices.
+    exec 3<>"${fifo}"
     # The server-side timeout bounds the wait even if this script cannot
     # interrupt it; psql then exits and the loop below fails the run.
     printf 'SET lock_timeout = %s;\nSELECT pg_advisory_lock(%s);\n' "'${LOCK_TIMEOUT_SECONDS}s'" "${LOCK_KEY}" >&3

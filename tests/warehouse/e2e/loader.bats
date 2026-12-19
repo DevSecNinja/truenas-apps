@@ -307,6 +307,18 @@ completions() {
     [ "${elapsed}" -lt 20 ]
     wait "${holder}"
 }
+@test "a loader that cannot reach the database fails instead of hanging" {
+    started=$(date +%s)
+    # shellcheck disable=SC2086 # COMPOSE_CLI_STR is one or two words.
+    run timeout 120 ${COMPOSE_CLI_STR} --project-name "${PROJECT}" --project-directory "${APP}" \
+        -f "${APP}/compose.yaml" -f "${APP}/compose.e2e.yaml" run --rm -e PGHOST=warehouse-db-missing warehouse-load
+    elapsed=$(($(date +%s) - started))
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    [ "${status}" -ne 124 ]
+    grep -q '^dccd\.backup: failed$' <<<"${output}"
+    [ "${elapsed}" -lt 90 ]
+}
 @test "readers see typed views only and cannot write" {
     # The route layer, not the loader, owns these logins and their limits.
     sql "ALTER ROLE dw_mcp LOGIN CONNECTION LIMIT 5 PASSWORD 'e2e-mcp';
