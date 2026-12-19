@@ -9,7 +9,8 @@ on:
         required: true
         type: string
       test-dirs:
-        description: "Space-separated list of directories to pass to bats (default: tests/)"
+        description: "Space-separated list of directories to pass to bats (default: tests/), or 'auto' for every tests/ directory
+          with .bats files except tests/libs and */e2e"
         required: false
         type: string
         default: "tests/"

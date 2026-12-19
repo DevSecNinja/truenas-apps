@@ -6,14 +6,17 @@ setup() {
     FULL_SUITE="$("${SCRIPT}" --print some/unknown/path)"
 }
 
-# Each path must be in the selection; other selected paths are allowed.
+# Each path must be selected. A .bats file also counts as selected when its own
+# directory is (bats runs every file in a directory it is given, but does not
+# recurse without --recursive, so higher ancestors don't count). Other selected
+# paths are allowed.
 assert_selects() {
     local path
     for path in "$@"; do
-        grep -Fxq -- "${path}" <<<"${output}" || {
-            printf 'expected %s in the selection:\n%s\n' "${path}" "${output}"
-            return 1
-        }
+        grep -Fxq -- "${path}" <<<"${output}" && continue
+        [[ "${path}" == *.bats ]] && grep -Fxq -- "${path%/*}" <<<"${output}" && continue
+        printf 'expected %s in the selection:\n%s\n' "${path}" "${output}"
+        return 1
     done
 }
 
@@ -186,6 +189,9 @@ EOF
         tests/alloy
         tests/trek-export
         tests/truenas-prep-app/integration
+        tests/host-init
+        tests/monitoring
+        tests/warehouse
         # Integration, e2e and host tests that only CI runs.
         tests/dccd/integration
         tests/dccd/e2e
