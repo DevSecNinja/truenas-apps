@@ -107,6 +107,7 @@ PY
 /api/v1/label/job/values
 /api/v1/status/tsdb
 /api/v1/export
+/api/v1/export/csv
 /api/v1/write
 /api/v1/import
 /api/v1/import/prometheus
@@ -125,8 +126,8 @@ PY
 PATHS
     assert_success
     local i
-    for i in $(seq 0 10); do assert_line --index "${i}" "ALLOW"; done
-    for i in $(seq 11 25); do assert_line --index "${i}" "DENY"; done
+    for i in $(seq 0 11); do assert_line --index "${i}" "ALLOW"; done
+    for i in $(seq 12 26); do assert_line --index "${i}" "DENY"; done
 }
 
 @test "the VictoriaLogs UI router serves the web UI and /select only" {

@@ -166,17 +166,25 @@ Proposed exception, pending owner approval: there is no `db-backup` sidecar. The
 recorded in the
 [Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
 
-| Aspect      | Decision                                                                                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scope       | `./data/metrics` and `./data/logs`                                                                                                                                        |
-| Data value  | Telemetry history only. Loss is acceptable but not ideal; Grafana Cloud stays the primary backend until cutover                                                           |
-| Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point                                                                                         |
-| Coverage    | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A) |
-| Restore     | Stop the app, then roll the child dataset back to a snapshot; see [Layer 1](../BACKUP.md#layer-1-zfs-periodic-snapshots)                                                  |
-| Alternative | A `vmbackup` one-shot, if metrics history becomes important                                                                                                               |
+| Aspect      | Decision                                                                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scope       | `./data/metrics` and `./data/logs`                                                                                                                                                          |
+| Data value  | Telemetry history only. Loss is acceptable but not ideal; Grafana Cloud stays the primary backend until cutover                                                                             |
+| Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point                                                                                                           |
+| Coverage    | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A)                   |
+| Off-site    | **Known gap, owner acceptance needed.** Task A copies live files without a snapshot, so the Azure copy is not a consistent recovery point. It may be unusable after losing both local pools |
+| Restore     | Stop the app, then roll the child dataset back to a snapshot; see [Layer 1](../BACKUP.md#layer-1-zfs-periodic-snapshots)                                                                    |
+| Alternative | A `vmbackup` one-shot, if metrics history becomes important                                                                                                                                 |
 
 A rollback restores both stores to the same point. Storage-layer coverage of
 the child dataset is not yet verified on the host.
+
+The local layers (snapshots and the cross-pool replica) are consistent; the
+off-site layer is not. Losing both local pools may therefore lose all
+telemetry history. Closing the gap needs an application-consistent copy, such
+as a `vmbackup` one-shot and VictoriaLogs partition snapshots written to
+`./backups`, which Task A would then upload. The exception stays pending until
+the owner accepts the gap or asks for that copy.
 
 ## Upstream Dependency Maintenance
 
