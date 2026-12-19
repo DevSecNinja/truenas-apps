@@ -142,6 +142,11 @@ glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/host-init"
 glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.dns-diagnostics-tests]
+# Mocked docker checks for scripts/dns-diagnostics.sh against the tracked AdGuard config.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dns-diagnostics"
+glob = ["scripts/dns-diagnostics.sh", "services/adguard/compose.yaml", "services/adguard/config/unbound/**", "tests/dns-diagnostics/**", "tests/setup_libs.sh"]
+
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify --file '{1}'"
 

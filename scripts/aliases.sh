@@ -502,6 +502,17 @@ alias destroy-app='destroy_app'
 alias dccd-logs='sudo journalctl -t dccd -n 200 --no-pager'
 
 ########################################
+# DNS
+########################################
+
+# Read-only AdGuard/Unbound/Redis diagnostics; paste the output when DNS misbehaves.
+# Extra names are looked up through every resolver: dns-diag plex example.com
+dns_diag() {
+    bash "${APPS_DIR}/scripts/dns-diagnostics.sh" -d "${APPS_DIR}" "$@"
+}
+alias dns-diag='dns_diag'
+
+########################################
 # SOPS
 ########################################
 
@@ -552,6 +563,9 @@ DCCD:
 
 Destroy (TrueNAS, per-item confirmation):
   destroy-app [--dry-run] [--purge] <app>   Wipe an app's data; --purge also removes dataset/account
+
+DNS:
+  dns-diag [names]  Read-only AdGuard/Unbound/Redis diagnostics (paste the output)
 
 SOPS:
   sops-rekey [dir]  Regenerate .sops.yaml and re-encrypt all secrets
