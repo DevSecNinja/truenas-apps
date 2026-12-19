@@ -4,7 +4,7 @@ Plex is a self-hosted media server that organizes and streams your personal vide
 
 ## Why
 
-Streaming services fragment your library across subscriptions and can remove content at any time. Plex lets you serve your own media collection to any device — phones, TVs, browsers — with a polished interface, hardware-accelerated transcoding, and offline sync. Running it behind Traefik means remote access works through your existing reverse proxy without exposing additional ports.
+Streaming services fragment your library across subscriptions and can remove content at any time. Plex lets you serve your own media collection to any device (phones, TVs, browsers) with a polished interface, hardware-accelerated transcoding, and offline sync. Clients reach it through Traefik on the LAN or over WireGuard; it is not exposed to the internet.
 
 ## Compose File
 
@@ -15,6 +15,17 @@ Streaming services fragment your library across subscriptions and can remove con
 | URL                          | Description                      |
 | ---------------------------- | -------------------------------- |
 | `https://plex.${DOMAINNAME}` | Web UI (proxied through Traefik) |
+
+## Access Model
+
+Plex is meant to be used only on the LAN or over WireGuard. Nothing reaches it from the internet:
+
+- **No port forward**: the UniFi gateway has no TCP 443 port forward, so the Traefik `plex-rtr` route is not reachable from the internet.
+- **Relay off**: **Enable Relay** is off in **Settings → Network**, so the plex.tv relay cannot reach the server.
+- **Remote Access for discovery only**: Remote Access stays on with manual public port `443` only so Plex publishes the custom URL `https://plex.<DOMAINNAME>:443` to plex.tv for client discovery. The red "Not available outside your network" status is therefore expected and intended.
+- **WireGuard clients**: `plex.<DOMAINNAME>` resolves through AdGuard to the NAS's private IP. Unbound declares `plex.direct` as a `private-domain`, so the private `plex.direct` answers keep direct LAN connections working.
+
+**How to verify:** on mobile data with WireGuard off, the server is unavailable; with WireGuard on, it plays. For the DNS side, run `dns-diag` ([`scripts/dns-diagnostics.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/dns-diagnostics.sh)) on the NAS: section 2 checks that a `plex.direct` name returns the private address through AdGuard. See [AdGuard troubleshooting](adguard.md#troubleshooting).
 
 ## Architecture
 
@@ -60,14 +71,14 @@ The `plex-init` service pre-sets ownership on `./data/config` and `./backups` to
 4. In **Settings → Remote Access**:
     - Enable **Remote Access** — this is required so Plex publishes your custom access URL to plex.tv for client discovery
     - Select **Manually specify public port** and set it to `443` (Traefik's HTTPS port)
-    - The dashboard may show remote access as unavailable (red) — this is expected since port 32400 is not publicly exposed
+    - The dashboard shows remote access as unavailable (red). This is expected because nothing is forwarded from the internet; see [Access Model](#access-model)
     - The server settings page may still show connections as "Remote" — this is normal; actual stream status (Local/Direct) is visible in the dashboard activity view
 5. In **Settings → Library**: enable automatic library scanning
 6. In **Settings → Scheduled Tasks**: set backup directory to `/backups`
 
 ## Networking Notes
 
-All client connections flow through Traefik (`phone → Traefik:443 → Plex:32400`). There is no meaningful latency or quality impact from the proxy — Traefik forwards HTTP streams without re-encoding.
+All LAN and WireGuard client connections flow through Traefik (`phone → Traefik:443 → Plex:32400`). There is no meaningful latency or quality impact from the proxy; Traefik forwards HTTP streams without re-encoding.
 
 Plex sees Traefik's Docker bridge IP as the client source. Without `172.16.0.0/16` in **LAN Networks**, Plex treats these connections as remote, which can cause relay fallback ("Indirect" streams) or bandwidth throttling.
 
