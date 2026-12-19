@@ -39,7 +39,7 @@ services:
   # OpenClaw mounts ./mcp read-only and runs the server over stdio, so the
   # gateway cannot modify the code that receives the Karakeep API key.
   openclaw-mcp-install:
-    image: ghcr.io/openclaw/openclaw:2026.12.2@sha256:f9b7242693175e4f78ebc2e2a8d531ab774b8e1ec8acdd0859c4c9b166ff90f4
+    image: ghcr.io/openclaw/openclaw:2026.12.3@sha256:616206e47b0fece695b883035b9720ac990a33e17d8df9f9aa9d0fbeaf82b45c
     container_name: openclaw-mcp-install
     depends_on:
       openclaw-init:
@@ -113,7 +113,7 @@ services:
       - ./mcp:/mcp
 
   openclaw:
-    image: ghcr.io/openclaw/openclaw:2026.12.2@sha256:f9b7242693175e4f78ebc2e2a8d531ab774b8e1ec8acdd0859c4c9b166ff90f4
+    image: ghcr.io/openclaw/openclaw:2026.12.3@sha256:616206e47b0fece695b883035b9720ac990a33e17d8df9f9aa9d0fbeaf82b45c
     container_name: openclaw
     depends_on:
       openclaw-init:

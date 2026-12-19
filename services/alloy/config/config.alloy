@@ -302,8 +302,8 @@ prometheus.relabel "traefik" {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// Postgres — scrape postgres_exporter sidecars deployed alongside Dawarich,
-// Immich, and Outline. Each sidecar joins its app's `*-backend` Docker network
+// Postgres — scrape postgres_exporter sidecars deployed alongside AirTrail,
+// Dawarich, Immich, Outline, and the warehouse. Each sidecar joins its app's `*-backend` Docker network
 // and exposes /metrics on :9187. Alloy joins the same `*-backend` networks
 // (see compose.yaml; dropped on svlazext via compose.svlazext.yaml `!override`).
 //
@@ -427,6 +427,35 @@ prometheus.relabel "postgres_airtrail" {
 	rule {
 		target_label = "job"
 		replacement  = "postgres_airtrail"
+	}
+	// See the postgres_immich relabel block above for rationale.
+	rule {
+		source_labels = ["__name__"]
+		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
+		action        = "drop"
+	}
+}
+
+prometheus.scrape "postgres_warehouse" {
+	targets = [
+		{ __address__ = "warehouse-db-exporter:9187", instance = "warehouse-db" },
+	]
+	forward_to = [prometheus.relabel.postgres_warehouse.receiver]
+
+	scrape_interval = "60s"
+	scrape_timeout  = "10s"
+}
+
+prometheus.relabel "postgres_warehouse" {
+	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+
+	rule {
+		target_label = "host"
+		replacement  = sys.env("HOSTNAME_OVERRIDE")
+	}
+	rule {
+		target_label = "job"
+		replacement  = "postgres_warehouse"
 	}
 	// See the postgres_immich relabel block above for rationale.
 	rule {
@@ -609,6 +638,32 @@ loki.relabel "journal" {
 
 loki.process "journal" {
 	forward_to = [loki.write.grafana_cloud.receiver]
+
+	// Redact process environments from sudo's JSON audit records. TrueNAS
+	// 24.10-25.10 sudoers sets `log_subcmds` + `log_format=json`, so every
+	// command inside a sudo session (including TrueNAS cron jobs, which run
+	// as `sudo -H -u <user>`) is logged as `@cee:{"sudo":{"accept":{...}}}`
+	// with its full environment in `runenv` (and `submitenv`). The capture
+	// group is the whole array, brackets included, which becomes the JSON
+	// string "<redacted>". It consumes whole JSON strings, so escaped quotes
+	// and `]` inside a value cannot end the match early. Runs on every
+	// journal line, not only syslog_identifier=sudo, in case the record is
+	// relayed under another tag.
+	stage.replace {
+		expression = "\"(?:runenv|submitenv)\"\\s*:\\s*(\\[(?:\\s*\"(?:[^\"\\\\]|\\\\.)*\"\\s*,?)*\\s*\\])"
+		replace    = "\"<redacted>\""
+	}
+
+	// Fail closed: sudo always emits these fields as arrays, and only a
+	// complete redaction above turns one into a string. Drop any line where
+	// either key is still followed by anything other than a string, e.g. a
+	// record truncated before its closing `]`, whatever the entries look
+	// like. Counted in
+	// loki_process_dropped_lines_total{reason="sudo_env_unredacted"}.
+	stage.drop {
+		expression          = "\"(?:runenv|submitenv)\"\\s*:\\s*[^\"\\s]"
+		drop_counter_reason = "sudo_env_unredacted"
+	}
 
 	// Drop low-value PAM session noise from cron and systemd-logind.
 	// These messages fire on every cron tick and login session and contain

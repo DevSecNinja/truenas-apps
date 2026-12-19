@@ -306,7 +306,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
     because the backup image resets the read-write parent mount root to root
     ownership.
 - **nfrastack/db-backup** manages backup output ownership internally. Verify the selected image's supported identity settings; Open Archiver uses `DBBACKUP_USER`/`DBBACKUP_GROUP` with a pre-init account check, not the ignored legacy `USER_DBBACKUP` variables.
-- **Database images** (postgres, MongoDB) that start as root can initialise their own data-directory ownership. Direct non-root deployments, such as Open Archiver's PostgreSQL and Valkey containers, still require pre-owned runtime paths.
+- **Database images** (postgres, MongoDB) that start as root can initialise their own data-directory ownership. Direct non-root deployments, such as Open Archiver's PostgreSQL and Valkey containers and Warehouse's PostgreSQL, still require pre-owned runtime paths.
 
 **Services using this pattern:**
 
@@ -339,6 +339,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
 | trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
+| warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
 
 `trek-init` rejects empty or sentinel-valued required secrets, including both
@@ -387,6 +388,15 @@ preserving the existing state. Only the five named runtime trees are repaired
 recursively; see the [recovery procedure](BACKUP.md#recovery-procedure).
 The separate `open-archiver-migrate` one-shot waits for healthy PostgreSQL
 and must exit successfully before the app starts.
+
+`warehouse-init` rejects an empty, `GENERATE`, or `CHANGE_ME` value for
+`POSTGRES_ADMIN_PASSWORD`, `WAREHOUSE_DB_PASSWORD`, `DW_EXPORTER_PASSWORD`, and
+`DB_ENC_PASSPHRASE` before changing permissions, so a deployment fails closed
+until the owner generates them. It runs without a network and retains only
+`CHOWN`, `FOWNER`, and `DAC_OVERRIDE`. It assigns `./data/postgres` to the
+PostgreSQL image identity `70:70`, not to `svc-app-warehouse`; the dedicated
+account is used only by the backup process. See the
+[Warehouse access model](#warehouse-network-and-access-model).
 
 ---
 
@@ -737,14 +747,14 @@ Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
 On full deployment, `_bootstrap` still creates `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-export`, `arr-egress`,
-`arr-stack-backend`, `dawarich-backend`, `iot-backend`, and `openclaw-home-assistant`
-through `arr-egress-init`, which attaches to all nine networks. Its egress validation
+`arr-stack-backend`, `dawarich-backend`, `iot-backend`, `openclaw-home-assistant`, and
+`warehouse-backend` through `arr-egress-init`, which attaches to all ten networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
 `${EGRESS_SUBNET}`, `${EGRESS_GATEWAY}`, and the required DNS/internet
 connectivity. Despite its name, this init container also creates networks
-needed by active Dawarich, IoT, OpenClaw, TREK, and TREK exporter services; it is not part of the
+needed by active Dawarich, IoT, OpenClaw, TREK, TREK exporter, and Warehouse services; it is not part of the
 retirement.
 
 The egress check logs only `OK` or `FAIL` with a fixed reason. It never prints
@@ -1771,6 +1781,36 @@ offers Pocket ID as a second login provider on svlnas (see
 AirTrail, Dawarich and TREK sign in with it natively. Entra ID remains a
 provider.
 
+### Warehouse Network and Access Model
+
+[Warehouse](services/warehouse.md) is a foundation layer pending its first
+deployment through the [rollout after merge](services/warehouse.md#rollout-after-merge).
+It has no web UI, Traefik router, published port, DNS record, or Homepage tile.
+All database traffic stays on the internal `warehouse-backend` network.
+
+| Component               | Access and isolation                                                                                                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `warehouse-db`          | `warehouse-backend` only; runs as `70:70`, read-only root, dropped capabilities; repo-tracked `pg_hba.conf` rejects the `postgres` superuser over TCP and requires SCRAM-SHA-256 for every other role |
+| `warehouse-db-backup`   | `warehouse-backend`; dumps as role `warehouse`; approved one-shot writable-root s6 exception with five capabilities                                                                                   |
+| `warehouse-db-exporter` | `warehouse-backend`; connects as `pg_monitor` role `dw_exporter` with read-only transactions                                                                                                          |
+| `warehouse-init`        | No network; validates secrets, then prepares only `./data/postgres` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                            |
+
+```mermaid
+flowchart LR
+    Alloy["Alloy"] -->|":9187"| Exporter["warehouse-db-exporter"]
+    Exporter -->|"dw_exporter"| DB["warehouse-db"]
+    Backup["warehouse-db-backup"] -->|"pg_dump as warehouse"| DB
+```
+
+Alloy joins `warehouse-backend` to scrape the exporter. At the network level it
+can also reach `warehouse-db:5432`, but it holds no warehouse credentials.
+`_bootstrap` creates `warehouse-backend` as an internal network, the same as
+`dawarich-backend`, and both the warehouse stack and Alloy declare it
+`external: true`. Alloy can therefore join it regardless of deploy order.
+Read-only workstation access through a Traefik TCP route with mTLS is
+a planned follow-up, not part of this model; see the
+[Warehouse roadmap](services/warehouse.md#roadmap).
+
 ### Forward Auth Login Providers
 
 Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
@@ -2119,11 +2159,11 @@ in the same file-provider configuration.
 
 The `metrics.prometheus` block in `traefik.yml` enables `addRoutersLabels`, `addServicesLabels`, and `addEntryPointsLabels` so per-router, per-service, and per-entrypoint cardinality is exposed. Each Alloy instance scrapes the local Traefik instance running on the same host (works for both svlnas and svlazext, since Traefik's `compose.svlazext.yaml` already lists `alloy-frontend` in its network list).
 
-Alloy additionally scrapes per-app **`postgres_exporter` sidecars** for Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), and Outline (`postgres_outline` job → `outline-db-exporter:9187`) at 60s intervals. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. The exporters live in each app's own compose file and reuse that app's existing `*_DB_PASSWORD` secret — no DB credentials are added to Alloy's `secret.sops.env`. Reachability is provided by joining Alloy to the `dawarich-backend`, `immich-backend`, and `outline-backend` Docker networks (declared `external: true` in `services/alloy/compose.yaml`); `_bootstrap` creates the internal `dawarich-backend` before Alloy and Dawarich, and `compose.svlazext.yaml` drops all three app networks via `networks: !override`, since the apps are not deployed on svlazext. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; Alloy scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included — it uses MongoDB, not Postgres.
+Alloy additionally scrapes per-app **`postgres_exporter` sidecars** for Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), Outline (`postgres_outline` job → `outline-db-exporter:9187`), and Warehouse (`postgres_warehouse` job → `warehouse-db-exporter:9187`) at 60s intervals. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. The exporters live in each app's own compose file. Dawarich, Immich, and Outline reuse that app's existing `*_DB_PASSWORD` secret; Warehouse's exporter connects as the dedicated `pg_monitor` role `dw_exporter` with `DW_EXPORTER_PASSWORD`. No DB credentials are added to Alloy's `secret.sops.env`. Reachability is provided by joining Alloy to the `dawarich-backend`, `immich-backend`, `outline-backend`, and `warehouse-backend` Docker networks (declared `external: true` in `services/alloy/compose.yaml`); `_bootstrap` creates the internal `dawarich-backend` and `warehouse-backend` before Alloy and their apps, and `compose.svlazext.yaml` drops all four app networks via `networks: !override`, since the apps are not deployed on svlazext. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; Alloy scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included — it uses MongoDB, not Postgres.
 
 Alloy also runs the built-in **`prometheus.exporter.github`** component (10m scrape interval, `job=integrations/github_exporter`) which polls the GitHub REST API for `DevSecNinja/truenas-apps` and `DevSecNinja/dotfiles` repo-level stats: rate-limit headroom, stars/forks/watchers, open PR/issue counts, repo size. No new compose service or network — it's an in-process exporter that calls `api.github.com` over the host's public egress. Auth is a fine-grained GitHub PAT (`Metadata` + `Issues` + `Pull requests` read-only on the listed repos), stored as `GITHUB_API_TOKEN` in `services/alloy/secret.sops.env`. **Single-host scrape**: a `discovery.relabel` `keep` rule on `HOSTNAME_OVERRIDE` filters the target list to empty on every host except `svlnas`, so only one Alloy instance polls the API (avoids duplicated metrics and doubled API quota). Pairs with the official Grafana Cloud "GitHub integration" dashboards (GitHub API Usage, GitHub Repository Stats).
 
-Alloy additionally tails the **host systemd journal** via `loki.source.journal`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. The component reads `/var/log/journal` directly: the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` are bind-mounted read-only into the container, and `group_add` adds the host's `systemd-journal` group GID to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The numeric GID differs per host (`102` on svlnas, `999` on svlazext) and is hardcoded per host in `compose.yaml` and `compose.svlazext.yaml` respectively — same per-host override pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Two `loki.process` drop stages run on the stream: a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`, and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both svlnas and svlazext have persistent journaling enabled and ship journal logs.
+Alloy additionally tails the **host systemd journal** via `loki.source.journal`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. The component reads `/var/log/journal` directly: the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` are bind-mounted read-only into the container, and `group_add` adds the host's `systemd-journal` group GID to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The numeric GID differs per host (`102` on svlnas, `999` on svlazext) and is hardcoded per host in `compose.yaml` and `compose.svlazext.yaml` respectively — same per-host override pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both svlnas and svlazext have persistent journaling enabled and ship journal logs.
 
 **Subnets and entrypoints in use:**
 

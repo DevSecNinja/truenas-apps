@@ -53,7 +53,7 @@ jobs:
         tests/truenas-prep-app/integration tests/truenas-destroy-app/integration
         tests/immich tests/pocket-id tests/traefik-forward-auth tests/traefik tests/host
         tests/trek/integration tests/airtrail/integration tests/trek-export tests/openclaw tests/dozzle tests/alloy tests/dawarich
-        tests/workflows tests/homepage tests/host-init tests/monitoring
+        tests/workflows tests/homepage tests/host-init tests/warehouse tests/monitoring
       # Test files run in parallel; scripts/gha-run-bats.sh falls back to serial without GNU parallel.
       jobs: "4"
       check-name: "Unit & Integration Tests"
