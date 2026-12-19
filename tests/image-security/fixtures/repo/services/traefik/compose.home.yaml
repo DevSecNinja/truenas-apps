@@ -1,0 +1,7 @@
+---
+# The home host publishes the admin entrypoint on loopback only, which is not
+# a client entrypoint.
+services:
+  traefik:
+    ports:
+      - "127.0.0.1:9000:9000"

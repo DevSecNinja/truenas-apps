@@ -138,7 +138,8 @@ def gates($fa; $mtls):
 | ($entrypoints[0] | to_entries | map(.value |= sub("^.*:"; ""))) as $ep_ports
 # Client entrypoints per host: those whose port the Traefik stack of that host publishes.
 | ([$renders[] | select(.app == "traefik")
-    | {key: .host, value: [.config.services[]?.ports[]?.target | tostring]}] | from_entries) as $published
+    | {key: .host, value: [.config.services[]?.ports[]?
+        | select((.host_ip // "") | test("^(127\\.|::1$|\\[::1\\]$)") | not) | .target | tostring]}] | from_entries) as $published
 | [$renders[].config.networks // {} | to_entries[] | .value
     | select(.external != true and .name != null) | {key: .name, value: (.internal == true)}]
   | from_entries as $internal

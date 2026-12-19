@@ -187,3 +187,72 @@ setup() {
     done
     assert_equal "${failures[*]-}" ""
 }
+@test "every permissionsPolicy is a valid structured-header dictionary" {
+    # Browsers parse Permissions-Policy as a structured-field dictionary and
+    # ignore the whole header on any error (the old Feature-Policy form
+    # "camera 'none'; ..." was silently dropped, #1447). Each member is
+    # feature=(allowlist) with self, a quoted origin or nothing, or feature=*.
+    local item='(self|"https://[^" ]+")'
+    local member="[a-z][a-z0-9-]*=(\\*|\\((${item}( ${item})*)?\\))"
+    local re="^${member}(, ${member})*$"
+    run yq -r '.http.middlewares | to_entries[] | select(.value.headers.permissionsPolicy) | .key + "|" + .value.headers.permissionsPolicy' "${RULES}/middlewares.yml"
+    assert_success
+    refute_output ""
+    local name policy keys
+    while IFS='|' read -r name policy; do
+        [[ "${policy}" =~ ${re} ]] || fail "${name}: invalid Permissions-Policy '${policy}'"
+        keys="$(grep -oE '(^|, )[a-z0-9-]+=' <<<"${policy}" | tr -d ', =' | sort)"
+        [[ -z "$(uniq -d <<<"${keys}")" ]] || fail "${name}: duplicate feature in '${policy}'"
+        if grep -qxF vr <<<"${keys}"; then
+            fail "${name}: vr is not a policy-controlled feature"
+        fi
+    done <<<"${output}"
+}
+
+@test "permissionsPolicy grants (self) only to apps whose UI uses the feature" {
+    # Every secure-headers middleware sets the five features; a grant needs upstream
+    # evidence in middlewares.yml. AirTrail is pinned in tests/airtrail.
+    local deny="camera=(), geolocation=(), microphone=(), payment=(), usb=()"
+    local expected=(
+        "middlewares-bitwarden-secure-headers|${deny}"
+        "middlewares-dawarich-secure-headers|camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
+        "middlewares-esphome-secure-headers|camera=(), geolocation=(), microphone=(), payment=(), usb=(self)"
+        "middlewares-frigate-secure-headers|camera=(), geolocation=(), microphone=(self), payment=(), usb=()"
+        "middlewares-home-assistant-secure-headers|camera=(self), geolocation=(self), microphone=(self), payment=(), usb=()"
+        "middlewares-immich-secure-headers|camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
+        "middlewares-memos-secure-headers|camera=(), geolocation=(self), microphone=(self), payment=(), usb=()"
+        "middlewares-openclaw-secure-headers|camera=(self), geolocation=(), microphone=(self), payment=(), usb=()"
+        "middlewares-plex-secure-headers|${deny}"
+        "middlewares-secure-headers|${deny}"
+        "middlewares-trek-secure-headers|camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
+    )
+    run yq -r '.http.middlewares | to_entries | map(select(.value.headers.permissionsPolicy and .key != "middlewares-airtrail-secure-headers") | .key + "|" + .value.headers.permissionsPolicy) | sort | .[]' "${RULES}/middlewares.yml"
+    assert_success
+    assert_output "$(printf '%s\n' "${expected[@]}")"
+}
+
+@test "per-app Permissions-Policy copies match the shared headers otherwise" {
+    local app
+    for app in home-assistant openclaw frigate esphome memos; do
+        run yq -o=json -I=0 ".http.middlewares[\"middlewares-${app}-secure-headers\"].headers | del(.permissionsPolicy)" "${RULES}/middlewares.yml"
+        assert_success
+        assert_output "$(yq -o=json -I=0 '.http.middlewares["middlewares-secure-headers"].headers | del(.permissionsPolicy)' "${RULES}/middlewares.yml")"
+    done
+}
+
+@test "only their own routers use the Permissions-Policy chains" {
+    run yq -r '.services[] | (.labels // []) | .[] | select(test("middlewares=chain-(auth-(frigate|esphome|memos)|no-auth-home-assistant)@file"))' \
+        "${REPO_ROOT}"/services/*/compose*.yaml
+    assert_success
+    assert_line "traefik.http.routers.frigate-rtr.middlewares=chain-auth-frigate@file"
+    assert_line "traefik.http.routers.esphome-rtr.middlewares=chain-auth-esphome@file"
+    assert_line "traefik.http.routers.memos-rtr.middlewares=chain-auth-memos@file"
+    assert_line "traefik.http.routers.home-assistant-rtr.middlewares=chain-no-auth-home-assistant@file"
+    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "4"
+    run yq -r '.http.middlewares | to_entries[] | select(.value.chain) | .key + " " + (.value.chain.middlewares | join(","))' "${RULES}/middlewares-chains.yml"
+    assert_line --regexp '^chain-auth-frigate .*,middlewares-frigate-secure-headers,middlewares-forward-auth$'
+    assert_line --regexp '^chain-auth-esphome .*,middlewares-esphome-secure-headers,middlewares-forward-auth$'
+    assert_line --regexp '^chain-auth-memos .*,middlewares-memos-secure-headers,middlewares-forward-auth$'
+    assert_line --regexp '^chain-auth-openclaw .*,middlewares-openclaw-secure-headers,middlewares-forward-auth$'
+    assert_line --regexp '^chain-no-auth-home-assistant .*,middlewares-home-assistant-secure-headers$'
+}

@@ -76,7 +76,7 @@ Create `services/<app>/compose.yaml` following all compose conventions:
 - **Health check**: Mandatory on every service (required for `--wait` deploys).
 - **Init container**: Required when a service uses `user: "UID:GID"` with writable volumes. Use the busybox init pattern from ARCHITECTURE.md. Must only `chown ./data` paths — never `./config` directories.
 - **Config volumes**: `./config` directories mounted `:ro`. If runtime writes are needed, copy to `./data` in an init container.
-- **Networks**: Create an `<app>-frontend` network. Define it as `external: true` in the compose file.
+- **Networks**: Create an `<app>-frontend` network. Define it as `external: true` in the compose file. Every network the stack defines sets `enable_ipv6: false` (IPv4-only; `tests/traefik/networks.bats`).
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: Reference `../shared/env/tz.env` for timezone.
 - **Traefik labels**: Use the appropriate middleware chain (`chain-auth@file`, `chain-no-auth@file`, etc.). Add a no-auth router only when the app cannot support OAuth/SSO (e.g. mobile-only apps). Do **not** add Gatus bypass routers — Gatus uses its own monitoring configuration.

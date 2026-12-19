@@ -20,11 +20,11 @@ teardown() {
 entry() {
     jq -r --arg host "$1" --arg service "$2" \
         '.[] | select(.host == $host and .service == $service) | "\(.tier) \(.egress) \(.source)"' \
-        "${BATS_TMPDIR}/exposure.json"
+        "${FIXTURE}/exposure.json"
 }
 
 derive() {
-    bash "${SCRIPT}" >"${BATS_TMPDIR}/exposure.json"
+    bash "${SCRIPT}" >"${FIXTURE}/exposure.json"
 }
 
 @test "a gated router is private on a LAN host and public-gated on a public host" {
@@ -36,12 +36,12 @@ derive() {
 @test "Forward Auth through nested chains, mTLS and header rules all count as gates" {
     derive
     run jq -r '.[] | select(.host == "edge" and (.service | startswith("portal-"))) | "\(.service) \(.tier) \(.routers[0].gates | join("+"))"' \
-        "${BATS_TMPDIR}/exposure.json"
+        "${FIXTURE}/exposure.json"
     [ "${status}" -eq 0 ]
     [[ "${output}" == *"portal-header public-gated header-secret"* ]]
     [[ "${output}" == *"portal-mtls public-gated mtls"* ]]
     run jq -r '.[] | select(.host == "edge" and .service == "web") | .routers | map(.name) | join(",")' \
-        "${BATS_TMPDIR}/exposure.json"
+        "${FIXTURE}/exposure.json"
     [ "${output}" = "web-rtr" ]
 }
 
@@ -55,6 +55,7 @@ derive() {
 
 @test "client entrypoints come from each host's own Traefik stack" {
     derive
+    # home publishes the admin entrypoint on loopback only.
     [ "$(entry home portal-admin)" = "isolated direct derived" ]
     [ "$(entry edge portal-admin)" = "public-open direct derived" ]
 }
@@ -66,7 +67,7 @@ derive() {
     [ "$(entry edge web-vpn)" = "public-open direct derived" ]
     [ "$(entry edge web-app)" = "public-open direct derived" ]
     run jq -r '.[] | select(.host == "edge" and .service == "web-vpn") | .routers | map(.name) | join(",")' \
-        "${BATS_TMPDIR}/exposure.json"
+        "${FIXTURE}/exposure.json"
     [ "${output}" = "web-app-rtr" ]
 }
 
@@ -77,7 +78,7 @@ derive() {
 
 @test "an internal-entrypoint router is not a listener" {
     derive
-    run jq -r '[.[] | .routers[].name] | index("web-monitor")' "${BATS_TMPDIR}/exposure.json"
+    run jq -r '[.[] | .routers[].name] | index("web-monitor")' "${FIXTURE}/exposure.json"
     [ "${output}" = "null" ]
 }
 
@@ -137,13 +138,13 @@ EOF
     unset IMAGE_EXPOSURE_ROOT
     run bash "${SCRIPT}"
     [ "${status}" -eq 0 ]
-    printf '%s' "${output}" >"${BATS_TMPDIR}/repo-exposure.json"
-    run jq -e 'length > 0 and all(.[]; .tier != null and .egress != null)' "${BATS_TMPDIR}/repo-exposure.json"
+    printf '%s' "${output}" >"${FIXTURE}/repo-exposure.json"
+    run jq -e 'length > 0 and all(.[]; .tier != null and .egress != null)' "${FIXTURE}/repo-exposure.json"
     [ "${status}" -eq 0 ]
     # The same image discovery as scripts/gha-trivy-image-scan.sh.
     scanned="$(cd "${REPO_ROOT}" && grep -rh 'image:' services/*/compose.yaml | grep -v '^[[:space:]]*#' |
         sed 's/.*image:[[:space:]]*//' | tr -d "'" | LC_ALL=C sort -u)"
-    derived="$(jq -r '.[].image | select(. != "")' "${BATS_TMPDIR}/repo-exposure.json" | LC_ALL=C sort -u)"
+    derived="$(jq -r '.[].image | select(. != "")' "${FIXTURE}/repo-exposure.json" | LC_ALL=C sort -u)"
     if [ "${scanned}" != "${derived}" ]; then
         diff <(printf '%s\n' "${scanned}") <(printf '%s\n' "${derived}")
         return 1

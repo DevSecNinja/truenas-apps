@@ -17,14 +17,14 @@ Memos provides a lightweight place to capture and organize notes while keeping t
 | ----------------------------- | ------------------------------------ | ----------- |
 | `https://memos.${DOMAINNAME}` | Traefik Forward Auth + Memos account | Web UI      |
 
-Traefik applies `chain-auth@file` before requests reach Memos, which then uses its own account authentication.
+Traefik applies `chain-auth-memos@file` before requests reach Memos, which then uses its own account authentication.
 
 ## Architecture
 
 - **Image**: `docker.io/neosmemo/memos:0.30.0`
 - **User/Group**: `3129:3129` (`svc-app-memos`)
 - **Network**: `memos-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth-memos@file` middleware (`chain-auth` with `middlewares-memos-secure-headers`, whose Permissions-Policy allows `microphone=(self)` for audio memos and `geolocation=(self)` for inserting the current location, see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy))
 - **Storage**: `./data` is mounted at `/var/opt/memos`
 - **Init image**: `docker.io/library/busybox:1.38.0`
 

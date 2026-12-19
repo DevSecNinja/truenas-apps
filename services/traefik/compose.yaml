@@ -82,6 +82,11 @@ services:
       metube-frontend:
       memos-frontend:
       trek-frontend:
+      # Internal network: AirTrail reaches the Pocket ID issuer through
+      # Traefik here (it has no direct route out; NO_PROXY lists the host).
+      airtrail-frontend:
+        aliases:
+          - id.${DOMAINNAME}
       # Internal API gateway (internal-api entrypoint, :8446) for TREK.
       # Consumers address providers as http://<provider>.internal-api:8446;
       # add one alias per provider this consumer may reach. The static
@@ -90,9 +95,21 @@ services:
         ipv4_address: 172.30.100.38
         aliases:
           - dawarich.internal-api
+          - airtrail.internal-api
+          - immich.internal-api
+      # Internal API gateway for OpenClaw (read-only Karakeep MCP hop).
+      api-openclaw:
+        ipv4_address: 172.30.100.46
+        aliases:
+          - karakeep.internal-api
       # Internal API gateway for the TREK exporter (read-only TREK Public API).
       api-trek-export:
         ipv4_address: 172.30.100.54
+        aliases:
+          - trek.internal-api
+      # Internal API gateway for Dawarich's TREK integration (read-only TREK Public API).
+      api-dawarich:
+        ipv4_address: 172.30.100.62
         aliases:
           - trek.internal-api
       immich-ingress:
@@ -190,7 +207,7 @@ services:
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   traefik-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: traefik-docker-proxy
     deploy:
       update_config:
@@ -229,6 +246,7 @@ services:
 networks:
   traefik-backend:
     name: traefik-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   echo-server-frontend:
@@ -273,12 +291,23 @@ networks:
   trek-frontend:
     name: trek-frontend
     external: true
+  # Internal network owned by the AirTrail stack.
+  airtrail-frontend:
+    name: airtrail-frontend
+    external: true
   # Created by _bootstrap, which deploys before Traefik.
   api-trek:
     name: api-trek
     external: true
+  # Created by _bootstrap, which deploys before Traefik.
+  api-openclaw:
+    name: api-openclaw
+    external: true
   api-trek-export:
     name: api-trek-export
+    external: true
+  api-dawarich:
+    name: api-dawarich
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to

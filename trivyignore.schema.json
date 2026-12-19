@@ -11,15 +11,37 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "paths", "statement", "impact", "likelihood", "risk", "expired_at"],
+        "required": ["id", "statement", "expired_at"],
         "additionalProperties": false,
+        "allOf": [
+          {
+            "description": "Every entry is scoped to exact paths or package URLs.",
+            "anyOf": [{ "required": ["paths"] }, { "required": ["purls"] }]
+          },
+          {
+            "description": "New entries use the structured fields. Entries recorded before them state Impact and Likelihood in the statement text until renewal.",
+            "anyOf": [
+              { "required": ["impact", "likelihood", "risk"] },
+              {
+                "not": { "anyOf": [{ "required": ["impact"] }, { "required": ["likelihood"] }, { "required": ["risk"] }] },
+                "properties": { "statement": { "pattern": "Impact[\\s\\S]*Likelihood" } }
+              }
+            ]
+          }
+        ],
         "properties": {
           "id": { "type": "string", "pattern": "^(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})$" },
           "paths": {
-            "description": "Exact in-image paths; every entry is scoped.",
+            "description": "Exact in-image paths.",
             "type": "array",
             "minItems": 1,
             "items": { "type": "string", "minLength": 1 }
+          },
+          "purls": {
+            "description": "Exact package URLs (Trivy ANDs them with paths).",
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "pattern": "^pkg:" }
           },
           "statement": { "$ref": "#/$defs/text" },
           "impact": {

@@ -102,7 +102,8 @@ services:
       OIDC_USERNAME_CLAIM: preferred_username
       # Global switch: lets the strict outbound guard reach private addresses
       # for every user integration (Dawarich, Immich, AirTrail, webhooks...).
-      # Needed for http://dawarich.internal-api:8446. TREK has no per-host allowlist;
+      # Needed for http://dawarich.internal-api:8446 and http://immich.internal-api:8446.
+      # TREK has no per-host allowlist;
       # acceptable while the only TREK user is the admin. Loopback and
       # link-local/metadata addresses stay blocked.
       ALLOW_INTERNAL_NETWORK: "true"
@@ -171,7 +172,7 @@ services:
       - "traefik.http.routers.trek-register-deny.middlewares=trek-deny-all"
       - "traefik.http.routers.trek-register-deny.service=trek"
       - "traefik.http.middlewares.trek-deny-all.ipallowlist.sourcerange=192.0.2.1/32"
-      - "traefik.http.routers.trek-monitor.rule=Host(`trek.${DOMAINNAME}`) && Path(`/api/health/ready`)"
+      - "traefik.http.routers.trek-monitor.rule=Host(`trek.${DOMAINNAME}`) && Path(`/api/health/ready`) && Method(`GET`)"
       - "traefik.http.routers.trek-monitor.entrypoints=monitoring"
       - "traefik.http.routers.trek-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.trek-monitor.service=trek"
@@ -192,6 +193,22 @@ services:
       - "traefik.http.routers.trek-api-trek-export.service=trek"
       - "traefik.http.routers.trek-api-trek-export.observability.accesslogs=true"
       - "traefik.http.routers.trek-api-trek-export.observability.metrics=true"
+      # Internal API gateway: Dawarich -> TREK. Dawarich's TREK integration
+      # (web connection check and Sidekiq sync) calls
+      # http://trek.internal-api:8446 over its api-dawarich network. GET only,
+      # on exactly the two Public API v1 paths Dawarich 1.24 calls; TREK still
+      # requires the read-only API key.
+      - >-
+        traefik.http.routers.trek-api-dawarich.rule=Host(`trek.internal-api`) &&
+        ClientIP(`172.30.100.56/29`) &&
+        Method(`GET`) &&
+        (Path(`/api/v1/trips`) ||
+        PathRegexp(`^/api/v1/trips/[0-9]+$`))
+      - "traefik.http.routers.trek-api-dawarich.entrypoints=internal-api"
+      - "traefik.http.routers.trek-api-dawarich.middlewares=chain-internal-api-trek@file"
+      - "traefik.http.routers.trek-api-dawarich.service=trek"
+      - "traefik.http.routers.trek-api-dawarich.observability.accesslogs=true"
+      - "traefik.http.routers.trek-api-dawarich.observability.metrics=true"
       - "gatus.url=http://172.30.100.6:8444/api/health/ready"
       - "gatus.headers.Host=trek.${DOMAINNAME}"
       - 'gatus.client={"ignore-redirect": true}'
@@ -284,6 +301,7 @@ services:
 networks:
   trek-frontend:
     name: trek-frontend
+    enable_ipv6: false
     driver: bridge
   # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist).
   api-trek:

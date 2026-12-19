@@ -122,3 +122,48 @@ EOF
     run bash "${REPO_ROOT}/scripts/check-exception-statements.sh" "${WORK}/README.md"
     [ "${status}" -eq 0 ]
 }
+
+@test "an exception block left open at end of file is still checked" {
+    printf '%s\n' '# App' '' '```text' 'Status:            PROPOSED - NOT APPROVED' \
+        'Image:             example.test/app:1@sha256:0000' >"${WORK}/README.md"
+    run bash "${REPO_ROOT}/scripts/check-exception-statements.sh" "${WORK}/README.md"
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"missing Impact:"* ]]
+}
+
+@test "an approved block recorded before the template keeps its format" {
+    cat >"${WORK}/README.md" <<'EOF'
+# App
+
+```text
+Status:            ACCEPTED BY OWNER 2026-12-16
+Image:             example.test/app:1@sha256:0000
+Covers:            CVE-2026-0001 in usr/bin/tool
+Approved by:       owner
+```
+EOF
+    run bash "${REPO_ROOT}/scripts/check-exception-statements.sh" "${WORK}/README.md"
+    [ "${status}" -eq 0 ]
+}
+
+@test "a purls-scoped entry may state impact and likelihood in its statement" {
+    cat >"${WORK}/ignore.yaml" <<'EOF'
+---
+vulnerabilities:
+  - id: CVE-2026-0001
+    purls:
+      - "pkg:deb/debian/libfoo@1.0?arch=amd64"
+    statement: >-
+      libfoo is never loaded. Impact: memory disclosure. Likelihood: none.
+    expired_at: 2027-03-01
+EOF
+    run schema trivyignore.schema.json "${WORK}/ignore.yaml"
+    [ "${status}" -eq 0 ]
+    # Without either form, or half of the structured fields, it fails.
+    sed -i 's/ Impact: memory disclosure. Likelihood: none.//' "${WORK}/ignore.yaml"
+    run schema trivyignore.schema.json "${WORK}/ignore.yaml"
+    [ "${status}" -ne 0 ]
+    printf '    impact: Memory disclosure to the submitter.\n' >>"${WORK}/ignore.yaml"
+    run schema trivyignore.schema.json "${WORK}/ignore.yaml"
+    [ "${status}" -ne 0 ]
+}

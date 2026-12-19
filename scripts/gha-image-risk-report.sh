@@ -59,7 +59,8 @@ while [[ "$#" -gt 0 ]]; do
     jq -c --arg image "$1" '
         .Results[]? | . as $result | .ExperimentalModifiedFindings[]? | select(.Status == "ignored")
         | {image: $image, id: .Finding.VulnerabilityID, pkg: .Finding.PkgName,
-           path: (.Finding.PkgPath // (if $result.Class == "lang-pkgs" then $result.Target else "" end))}' \
+           path: (.Finding.PkgPath // (if $result.Class == "lang-pkgs" then $result.Target else "" end)),
+           target: ($result.Target // ""), purl: (.Finding.PkgIdentifier.PURL // "")}' \
         "$2" >>"${tmp}/ignored.jsonl"
     shift 2
 done
@@ -153,13 +154,23 @@ def likelihood($tier; $evidence):
 
 | [ $ignored[] as $s
     | image_tier($s.image) as $tier
-    | [$ignorefile[0][] | select(.id == $s.id and ((.paths // []) | length == 0
-        or any(.[]; . == $s.path)))] as $entries
+    # Only live entries count. Trivy matches paths against the package path or
+    # the result target, and purls against the package URL.
+    | [$ignorefile[0][]
+        | select(.id == $s.id and ((.expired_at // "9999-12-31") | tostring) >= $today)
+        | select(((.paths // []) | length == 0
+                  or any(.[]; . == $s.path or . == $s.target))
+             and ((.purls // []) | length == 0 or any(.[]; . == $s.purl)))] as $entries
     | ([$entries[].likelihood.exposure // empty] | max_by(rank)) as $declared
-    | $s + {tier: $tier, declared: ($declared // "missing"),
-            result: (if $declared == null then "missing exposure"
-                     elif ($declared | rank) >= ($tier | rank) then "ok"
-                     else "under-declared" end)}
+    # Entries recorded before the structured fields state impact and
+    # likelihood in their statement text; they carry no tier to compare.
+    | (any($entries[]; .likelihood == null
+           and ((.statement // "") | test("Impact") and test("Likelihood")))) as $prose
+    | $s + {tier: $tier, declared: ($declared // (if $prose then "statement text" else "missing" end)),
+            result: (if $declared != null then
+                       (if ($declared | rank) >= ($tier | rank) then "ok" else "under-declared" end)
+                     elif $prose then "statement only"
+                     else "missing exposure" end)}
   ] | unique_by([.image, .id, .path]) as $checks
 
 | {rows: $rows, checks: $checks}
@@ -173,6 +184,7 @@ jq -n \
     --slurpfile ignored "${tmp}/ignored.jsonl" \
     --slurpfile ignorefile "${tmp}/ignorefile.json" \
     --arg threshold "${EPSS_THRESHOLD}" \
+    --arg today "${TODAY:-$(date -u +%Y-%m-%d)}" \
     "${program}" >"${tmp}/report.json"
 
 # Markdown table rows; every cell has pipes escaped and newlines folded.
@@ -201,7 +213,7 @@ high="$(count '[.rows[] | select(.likelihood == "High")] | length')"
 medium="$(count '[.rows[] | select(.likelihood == "Medium")] | length')"
 unfixed="$(count '[.rows[] | select(.unfixed_critical)] | length')"
 in_kev="$(count '[.rows[] | select(.kev)] | length')"
-drift="$(count '[.checks[] | select(.result != "ok")] | length')"
+drift="$(count '[.checks[] | select(.result == "under-declared" or .result == "missing exposure")] | length')"
 
 {
     printf '## Image risk report (non-blocking)\n\n'

@@ -69,6 +69,7 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
     When choosing a variant, verify it provides the required functionality (some Alpine builds omit optional compiled modules). Document any exception in a comment in the compose file.
 
     If an image publishes additional non-standard variant suffixes (e.g., `-openssl`, `-jdk`, `-bookworm`, `-ubi9`) that are not covered by the priority order above, **ask the user which variant is preferred** before selecting one — the implications (library compatibility, licence, FIPS compliance, etc.) are context-dependent.
+- Every network the compose file defines sets `enable_ipv6: false`, including the implicit `default` network when a service uses it ([IPv4-Only Networks](#ipv4-only-networks); `tests/traefik/networks.bats` enforces it)
 - `read_only: true` with `tmpfs` mounts for writable paths
 - `no-new-privileges` on every container, no exceptions
 - `cap_drop: ALL` on every container — this is a hard security requirement. If a container needs a specific capability, declare `cap_add` with only the minimum required capability and add a comment on the container in the compose file explaining why the exception is necessary
@@ -370,14 +371,22 @@ Checks that enforce the statements:
     `likelihood` (`exposure`, `reachability`, `exploitation`, `rating`) and
     `risk`. `exposure` must be a tier, `rating` and `risk` must be `low`,
     `medium` or `high`, and `exploitation` must mention KEV and EPSS with a
-    `(YYYY-MM-DD)` date. Lefthook (`validate-trivyignore-schema`) and the lint
-    workflow job "validate servers.yaml" run the check.
-- **Service READMEs.** `scripts/check-exception-statements.sh` treats every
+    `(YYYY-MM-DD)` date. Every entry is scoped by `paths`, `purls` or both
+    (Trivy ANDs them). Entries recorded before these fields, such as the
+    owner-approved AirTrail entries, state Impact and Likelihood in their
+    `statement` text instead; the schema accepts that form, without any of the
+    structured fields, until the entry is renewed. Lefthook
+    (`validate-trivyignore-schema`) and the lint workflow job "validate
+    servers.yaml" run the check.
+- **Service READMEs.** `scripts/check-exception-statements.sh` checks every
     `text` block in `services/*/README.md` with a `Status:` and an `Image:` line
-    as an exception record. It requires non-empty `Impact:`, `Exposure:`,
+    whose status starts with `PROPOSED`, and every approved block that uses any
+    template field. It requires non-empty `Impact:`, `Exposure:`,
     `Reachability:`, `Exploitation:`, `Likelihood:` and `Risk:`; `Exposure:` must
-    start with a tier, `Likelihood:` and `Risk:` with low, medium or high.
-    Lefthook (`exception-statements`) and the same lint job run it.
+    start with a tier, `Exploitation:` must mention KEV and EPSS with a date, and
+    `Likelihood:` and `Risk:` must start with low, medium or high. An approved
+    block recorded before the template keeps its format until renewal. Lefthook
+    (`exception-statements`) and the same lint job run it.
 - **Declared exposure.** The weekly [image risk report](#image-risk-report)
     warns when a `.trivyignore.yaml` entry declares a lower exposure than the
     derived tier of the image it suppresses a finding in.
@@ -434,8 +443,8 @@ The scan gate uses `--ignore-unfixed`, so a CRITICAL finding without a fixed ver
 - **Input.** One extra JSON scan per image with `--severity HIGH,CRITICAL` and no `--ignore-unfixed`, using the same `.trivyignore.yaml`, the same DHI VEX arguments for `dhi.io` images, and `--show-suppressed`. These scans run after the gate loop, only for images whose gate scan succeeded, so their extra registry pulls cannot rate-limit a gate scan. Exposure comes from `scripts/image-exposure.sh`, derived once per run after the gate loop.
 - **Rows.** Every CRITICAL finding, fixed or not, plus HIGH findings that are in CISA KEV or have an EPSS score at or above `EPSS_THRESHOLD` (default 0.1). One row per image and vulnerability; sibling packages collapse into one row. Columns: Likelihood, Tier, Image, Vulnerability, Severity, Fix (or `none (<status>)`), KEV (date added, known ransomware use), EPSS (score and percentile), Package and Containers.
 - **Ranking.** The tier is the image's highest tier across its containers and hosts. An image missing from the exposure data shows `unknown` and ranks as `public-open`. Likelihood follows the [matrix](#exposure-tiers-and-likelihood). Rows sort by likelihood, then KEV listings first, then tier, then EPSS score. The report does not assess whether the vulnerable code is reachable; that stays a human analysis.
-- **Feeds.** The [CISA KEV catalog](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json) and the [FIRST EPSS API](https://api.first.org/data/v1/epss), queried in batches of 100 CVEs. A feed failure raises a warning, and the summary marks KEV `unavailable` or EPSS `incomplete`. Rows then rank without that evidence.
-- **Exception exposure check.** A second section lists each `.trivyignore.yaml` suppression with the image's derived tier and the entry's declared `likelihood.exposure`. The result is `ok`, `under-declared` or `missing exposure`; anything other than `ok` raises a warning. One more warning summarises the High likelihood rows.
+- **Feeds.** The [CISA KEV catalog](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json) and the [FIRST EPSS API](https://api.first.org/data/v1/epss), queried in batches of 100 CVEs. A feed failure raises a warning, and the summary marks KEV `unavailable` or EPSS `incomplete`. Without that evidence a HIGH finding no longer qualifies, so with both feeds down the report lists CRITICAL findings only.
+- **Exception exposure check.** A second section lists each `.trivyignore.yaml` suppression with the image's derived tier and the entry's declared `likelihood.exposure`. Only live entries count: an entry past its `expired_at` is skipped, `paths` match the package path or the result target, and `purls` match the package URL, as Trivy matches them. The result is `ok`, `under-declared`, `missing exposure`, or `statement only` for an entry that states impact and likelihood in its statement text and so has no tier to compare. `under-declared` and `missing exposure` raise a warning. One more warning summarises the High likelihood rows.
 - **Non-blocking.** The gate is unchanged: the SARIF scan still runs `--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml`. A failed exposure derivation, risk scan or report only raises a warning; it never fails the job or changes which code scanning alerts open or close. Without exposure data, every image ranks as `unknown`.
 
 The report is in the job summary of the "Trivy image vulnerability scan" job in the Image Security workflow (`.github/workflows/image-security.yml`). The workflow enables it with `IMAGE_RISK_REPORT=true`; without it, the scan script runs the gate only. Locally, `bash scripts/gha-image-risk-report.sh EXPOSURE_JSON [IMAGE TRIVY_JSON]...` prints it to stdout.
@@ -450,7 +459,7 @@ This is a **Renovate limitation keyed on the registry hostname, not an omission 
 
 For updates subject to the 14-day policy, the soak is enforced either way: images from other registries fall back to the required `pr-cooldown` status check described in [Contributing § Enforcing the soak without a trusted timestamp](CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp). Docker Hub mutable/rolling digest exceptions can flow sooner, as described in [Contributing § Update timing policy](CONTRIBUTING.md#update-timing-policy). The argument for `docker.io` is therefore narrower than "gate versus no gate":
 
-- The native soak measures the **actual publish time**. `pr-cooldown` measures age from the **PR branch HEAD committer date**, which is a proxy and restarts when a new head commit is written, including a rebase that preserves the image target. The [frozen-candidate cohort](CONTRIBUTING.md#homepage-frozen-candidate-pilot), now only Traefik (the other images moved to the first-seen release ledger), stops ordinary automatic Renovate rewrites to existing candidate branches. Its local rule leaves the 14-day gate and accrued HEAD age unchanged; manual rejection or refresh remains available for known-bad candidates or needed security fixes.
+- The native soak measures the **actual publish time**. `pr-cooldown` measures age from the **PR branch HEAD committer date**, which is a proxy and restarts when a new head commit is written, including a rebase that preserves the image target. The [frozen-candidate cohort](CONTRIBUTING.md#frozen-candidate-cohort), now only Traefik (the other images moved to the first-seen release ledger), stops ordinary automatic Renovate rewrites to existing candidate branches. Its local rule leaves the 14-day gate and accrued HEAD age unchanged; manual rejection or refresh remains available for known-bad candidates or needed security fixes.
 - The fallback has more moving parts — a scheduled workflow, a required status check, and a branch-ruleset entry. ADR 0005 in `DevSecNinja/.github` calls `pr-cooldown` a load-bearing control.
 
 **Tradeoff.** Docker Hub applies pull rate limits to anonymous and free-tier accounts; `ghcr.io` and `lscr.io` do not. `scripts/dccd.sh` re-pulls images on every deploy, so this is a real operational cost on a self-hosted box. Digest pinning keeps pulls cache-friendly, which is what makes the tradeoff acceptable — but it is a genuine tradeoff, and a service that is redeployed very frequently is a fair reason to stay on `ghcr.io`.
@@ -546,7 +555,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
     because the backup image resets the read-write parent mount root to root
     ownership.
 - **nfrastack/db-backup** manages backup output ownership internally. Verify the selected image's supported identity settings; Open Archiver uses `DBBACKUP_USER`/`DBBACKUP_GROUP` with a pre-init account check, not the ignored legacy `USER_DBBACKUP` variables.
-- **Database images** (postgres, MongoDB) that start as root can initialise their own data-directory ownership. Direct non-root deployments, such as Open Archiver's PostgreSQL and Valkey containers, still require pre-owned runtime paths.
+- **Database images** (postgres, MongoDB) that start as root can initialise their own data-directory ownership. Direct non-root deployments, such as Open Archiver's PostgreSQL and Valkey containers and Warehouse's PostgreSQL, still require pre-owned runtime paths.
 
 **Services using this pattern:**
 
@@ -555,10 +564,11 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | _bootstrap           | `content-init`              | `/mnt/archive-pool/content` (full tree: mkdir + chown `:3200` + setgid `2775`)                                                                                                                                                                                                     |
 | adguard              | `adguard-init`              | `./data/work`, `./data/conf`                                                                                                                                                                                                                                                       |
 | adguard              | `adguard-unbound-init`      | `./data/unbound` (generated template output)                                                                                                                                                                                                                                       |
+| airtrail             | `airtrail-init`             | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config`                                                          |
 | alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                             |
 | changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                    |
 | dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                  |
-| dozzle               | `dozzle-init`               | `./data`                                                                                                                                                                                                                                                                           |
+| dozzle               | `dozzle-init`               | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data`                                                                                                                                                                                              |
 | frigate              | `frigate-init`              | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                           |
 | gatus                | `gatus-init`                | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`)                                                                                                                                                                                                    |
 | home-assistant       | `home-assistant-init`       | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                   |
@@ -570,14 +580,15 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | metube               | `metube-init`               | `./data/state`                                                                                                                                                                                                                                                                     |
 | mosquitto            | `mosquitto-init`            | `./data/data`, `./data/log`                                                                                                                                                                                                                                                        |
 | open-archiver        | `open-archiver-init`        | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
-| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700)                                                                                                                                                                                            |
+| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install`                                                                                          |
 | outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
 | plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                    |
-| pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`; controlled post-merge pilot                                    |
+| pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`                                                                 |
 | traefik              | `traefik-init`              | `./data/acme`                                                                                                                                                                                                                                                                      |
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
 | trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
+| warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
 
 `trek-init` rejects empty or sentinel-valued required secrets, including both
@@ -626,6 +637,15 @@ preserving the existing state. Only the five named runtime trees are repaired
 recursively; see the [recovery procedure](BACKUP.md#recovery-procedure).
 The separate `open-archiver-migrate` one-shot waits for healthy PostgreSQL
 and must exit successfully before the app starts.
+
+`warehouse-init` rejects an empty, `GENERATE`, or `CHANGE_ME` value for
+`POSTGRES_ADMIN_PASSWORD`, `WAREHOUSE_DB_PASSWORD`, `DW_EXPORTER_PASSWORD`, and
+`DB_ENC_PASSPHRASE` before changing permissions, so a deployment fails closed
+until the owner generates them. It runs without a network and retains only
+`CHOWN`, `FOWNER`, and `DAC_OVERRIDE`. It assigns `./data/postgres` to the
+PostgreSQL image identity `70:70`, not to `svc-app-warehouse`; the dedicated
+account is used only by the backup process. See the
+[Warehouse access model](#warehouse-network-and-access-model).
 
 ---
 
@@ -824,6 +844,150 @@ Network-level isolation. With per-service networks, containers cannot communicat
 
 Services that need Docker API access get a dedicated **internal** backend network with a socket proxy (e.g., `homepage-backend`). The same pattern applies to databases and other backing services — they sit on an internal backend network with `internal: true`, preventing external routing and ensuring only the application container can reach them.
 
+### IPv4-Only Networks
+
+Every network a compose file defines sets `enable_ipv6: false`, including
+`_bootstrap`'s shared networks and a stack's implicit `default` network
+(`tests/traefik/networks.bats` enforces it). The TrueNAS Docker daemon
+otherwise gives new networks an IPv6 subnet from its default pool
+(`fdd0::/..`). A client that prefers the AAAA answer then connects over IPv6,
+and every IPv4 rule stops matching: `ClientIP` routers, `ipAllowList`
+middlewares, static `ipv4_address` assumptions and trusted-proxy lists. On
+2026-12-16 Dawarich's Ruby client reached TREK's gateway from
+`fdd0:0:0:3d::2`, and every call returned `404`.
+
+#### Recreating Networks After a Configuration Change
+
+Docker cannot change `enable_ipv6`, IPAM/subnet, `internal` or the driver of an
+existing network. Compose then tries to recreate the network, but it only
+disconnects containers of its own project. The 2026-12-17 `svlnas` rollout of
+`enable_ipv6: false` showed every way this goes wrong:
+
+- **A plain deploy takes apps down.** Compose stops the app's containers,
+    fails to remove its network with `network X has active endpoints` because
+    Traefik or Alloy (another project) is still attached, and leaves the app
+    stopped. A scheduled DCCD run does the same as soon as the change merges.
+- **Removing only the networks is not enough.** Stopped containers still
+    reference the deleted network, and the next `up` fails with
+    `container <id> is not connected to the network <net>`.
+- **Order matters.** Alloy and Traefik use external networks owned by apps
+    that deploy after them alphabetically. DCCD now defers an app that fails with
+    `declared as external, but could not be found` and retries it once after the
+    remaining apps, so Alloy and Traefik come up last in the same run.
+
+The working order is: pause DCCD, merge, remove every app's containers, remove
+the leftover networks, deploy, verify, and only then resume DCCD. Every app is
+down from the container removal until its redeploy finishes.
+
+**Before merging** (owner): pause the scheduled DCCD job on every server that
+runs an affected app, and wait for a running deployment to finish
+(`pgrep -af dccd.sh` prints nothing). On `svlnas` the job is under
+**System → Advanced Settings → Cron Jobs**: edit the `dccd.sh` job and clear
+**Enabled**. On `svlazext`, comment out the `dccd.sh -S svlazext` line in the
+crontab that runs it (`crontab -e`). Then merge the PR.
+
+Run both procedures in Bash. The login shell on the hosts may be Zsh, which
+does not word-split `and`, so the loops would treat the whole list
+as one name. Start Bash and source the aliases first:
+
+```sh
+bash
+source /mnt/vm-pool/apps/scripts/aliases.sh # svlazext: /opt/apps/scripts/aliases.sh
+```
+
+On `svlnas`:
+
+```sh
+cd /mnt/vm-pool/apps
+# 1. Pull and decrypt the merged change without deploying.
+dccd-decrypt
+# Repository apps; each runs as Compose project ix-<app> (leading _ stripped).
+apps=$(for d in services/*/; do a=$(basename "$d"); [ "$a" = shared ] || echo "$a"; done)
+# 2. Volume safety check. `down` without -v keeps named and anonymous volumes,
+#    but a recreated container gets a new, empty anonymous volume. Prints each
+#    container with Docker volumes; stop and back up any anonymous volume (a
+#    64-hex name) that holds data. On 2026-12-17 only immich-server and
+#    immich-schema-check had one, an empty /data; all app data is bind-mounted.
+for a in $apps; do
+    sudo docker ps -aq --filter "label=com.docker.compose.project=ix-${a#_}" |
+        xargs -r sudo docker inspect --format \
+            '{{.Name}}{{range .Mounts}}{{if eq .Type "volume"}} {{.Name}}={{.Destination}}{{end}}{{end}}'
+done | awk 'NF > 1'
+# 3. Remove every app's containers. "has active endpoints" errors for apps
+#    before Traefik and Alloy are expected; step 4 removes those networks.
+for a in $apps; do
+    sudo docker compose -p "ix-${a#_}" down --remove-orphans
+done
+# 4. Remove the leftover networks the repository defines (external ones excluded).
+nets=$(for a in $apps; do
+    [ -f "services/$a/compose.yaml" ] || continue
+    sudo docker compose -p "ix-${a#_}" -f "services/$a/compose.yaml" config --format json 2>/dev/null |
+        jq -r '.networks // {} | to_entries[] | select(.value.external != true) | .value.name'
+done | sort -u)
+for n in $nets; do
+    sudo docker network inspect "$n" >/dev/null 2>&1 || continue
+    sudo docker network rm "$n" ||
+        sudo docker network inspect "$n" --format '{{.Name}} still used by: {{range .Containers}}{{.Name}} {{end}}'
+done
+# 5. Deploy everything. Alloy and Traefik are retried after the network owners.
+dccd-all
+# 6. Verify: both print nothing when every network is IPv4-only and every
+#    container is healthy.
+for n in $nets; do
+    sudo docker network inspect "$n" --format '{{.Name}} ipv6={{.EnableIPv6}}' 2>/dev/null
+done | grep -v 'ipv6=false'
+dps-bad -l
+```
+
+`dccd-all` must end with `All N app(s) deployed successfully`. A network that
+step 4 reports as still used belongs to a container outside the repository:
+stop or disconnect it, then repeat step 4. If an app fails with
+`is not connected to the network`, run its `down` from step 3 again and then
+`dccd-app <app>`.
+
+On `svlazext`, the same steps use its app list from `servers.yaml`, its overrides and its project names. In
+server mode `dccd.sh` runs Compose without `--project-name` and no compose file
+sets `name:`, so each project is named after its directory (`traefik`, not
+`ix-traefik`):
+
+```sh
+cd /opt/apps
+bash scripts/dccd.sh -d /opt/apps -S svlazext -k /opt/apps/age.key -x shared -D
+apps=$(yq -r '.servers.svlazext.apps[]' servers.yaml)
+for a in $apps; do
+    sudo docker ps -aq --filter "label=com.docker.compose.project=$a" |
+        xargs -r sudo docker inspect --format \
+            '{{.Name}}{{range .Mounts}}{{if eq .Type "volume"}} {{.Name}}={{.Destination}}{{end}}{{end}}'
+done | awk 'NF > 1'
+for a in $apps; do
+    sudo docker compose -p "$a" down --remove-orphans
+done
+nets=$(for a in $apps; do
+    o=""
+    [ -f "services/$a/compose.svlazext.yaml" ] && o="-f services/$a/compose.svlazext.yaml"
+    sudo docker compose -p "$a" -f "services/$a/compose.yaml" $o config 2>/dev/null |
+        yq -r '.networks // {} | to_entries[] | select(.value.external != true) | .value.name'
+done | sort -u)
+for n in $nets; do
+    sudo docker network inspect "$n" >/dev/null 2>&1 || continue
+    sudo docker network rm "$n" ||
+        sudo docker network inspect "$n" --format '{{.Name}} still used by: {{range .Containers}}{{.Name}} {{end}}'
+done
+bash scripts/dccd.sh -d /opt/apps -S svlazext -k /opt/apps/age.key -x shared -f
+for n in $nets; do
+    sudo docker network inspect "$n" --format '{{.Name}} ipv6={{.EnableIPv6}}' 2>/dev/null
+done | grep -v 'ipv6=false'
+dps-bad -l
+```
+
+**Afterwards**: re-enable the cron job on each server only once the
+deployment summary and both checks are clean.
+
+A change to a single network can limit `apps` to the projects with a container
+on that network, always including Traefik and Alloy when they join it, and
+`nets` to that network. Taking every app down is slower but cannot miss a
+consumer.
+
 ### Retired Arr Stack
 
 Bazarr, Lidarr, Prowlarr, qBittorrent, Radarr, SABnzbd, Sonarr, and Spottarr
@@ -831,15 +995,15 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `api-trek`, `api-trek-export`, `arr-egress`,
-`arr-stack-backend`, `dawarich-backend`, `iot-backend`, and `openclaw-home-assistant`
-through `arr-egress-init`, which attaches to all seven networks. Its egress validation
+On full deployment, `_bootstrap` still creates `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-export`, `arr-egress`,
+`arr-stack-backend`, `dawarich-backend`, `iot-backend`, `openclaw-home-assistant`, and
+`warehouse-backend` through `arr-egress-init`, which attaches to all ten networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
 `${EGRESS_SUBNET}`, `${EGRESS_GATEWAY}`, and the required DNS/internet
 connectivity. Despite its name, this init container also creates networks
-needed by active Dawarich, IoT, OpenClaw, TREK, and TREK exporter services; it is not part of the
+needed by active Dawarich, IoT, OpenClaw, TREK, TREK exporter, and Warehouse services; it is not part of the
 retirement.
 
 The egress check logs only `OK` or `FAIL` with a fixed reason. It never prints
@@ -938,14 +1102,30 @@ The TREK exporter is a second consumer, with TREK as provider: router
 `trek-api-trek-export` and chain `chain-internal-api-trek`. See
 [TREK exporter: network and router](services/trek-export.md#network-and-router).
 
+Dawarich is a third consumer, also with TREK as provider: router
+`trek-api-dawarich` on the same `chain-internal-api-trek` chain, for
+Dawarich's TREK trip import. See
+[Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer).
+
+Immich is a second provider for TREK: router `immich-api-trek` and chain
+`chain-internal-api-immich`, for TREK's read-only Immich photo provider.
+Containers cannot resolve the public `photos.${DOMAINNAME}` name, and that
+route is behind Forward Auth. Immich does not check `Host`, so no Host rewrite
+is needed. See [TREK: Immich integration](services/trek.md#immich-integration).
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
     EP --> RTR["dawarich-api-trek: ClientIP, GET, six paths"]
     RTR -->|"dawarich-frontend"| DW["dawarich: API key"]
+    EP --> RTR4["immich-api-trek: ClientIP, GET, POST search"]
+    RTR4 -->|"immich-ingress"| IM["immich-server: API key"]
     EXP["trek-export"] -->|"api-trek-export"| EP
     EP --> RTR2["trek-api-trek-export: ClientIP, GET, four paths"]
     RTR2 -->|"trek-frontend"| TK["trek: API key"]
+    DWC["dawarich, dawarich-sidekiq"] -->|"api-dawarich"| EP
+    EP --> RTR3["trek-api-dawarich: ClientIP, GET, two paths"]
+    RTR3 -->|"trek-frontend"| TK
 ```
 
 #### Internal API layered controls
@@ -957,7 +1137,7 @@ flowchart LR
 | Entrypoint allowlist | `internal-api-ipallowlist@file` admits the union of all consumer subnets and is the single list of consumers                                              |
 | Router source pin    | Each router matches `ClientIP` on its consumer's subnet, so another consumer admitted by the entrypoint cannot use this pair's router                     |
 | Host                 | Each router matches ``Host(`<provider>.internal-api`)``; Traefik carries that alias on each consumer network allowed to reach the provider                |
-| Method and path      | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default                                                                       |
+| Method and path      | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default; `POST` only for a read-only query (Immich metadata search)           |
 | Middlewares          | `chain-internal-api-<provider>@file` (rate limit and provider headers) and, when the app checks `Host`, `<provider>-internal-api-host`                    |
 | App auth             | The provider still authenticates each request; the gateway never replaces its API keys                                                                    |
 | Not a default        | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `internal-api` does not, so routers that declare no entrypoint never attach to `:8446` |
@@ -979,12 +1159,20 @@ Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
+Every `api-*` network sets `enable_ipv6: false`, like every network in the
+repository ([IPv4-Only Networks](#ipv4-only-networks)). The TrueNAS Docker daemon
+otherwise gives new networks an IPv6 subnet from its default pool (`fdd0::/..`).
+A client that prefers the AAAA answer for `<provider>.internal-api` then
+reaches Traefik from an `fdd0::` address, the IPv4 `ClientIP` matcher does not
+match, and every call returns `404`. Dawarich's Ruby client does this; TREK's
+Node client happened to use IPv4.
+
 | Block              | Dynamic `ip_range` | Traefik address | Network           | Status    |
 | ------------------ | ------------------ | --------------- | ----------------- | --------- |
 | `172.30.100.32/29` | `172.30.100.32/30` | `172.30.100.38` | `api-trek`        | Allocated |
-| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` |                   | Free      |
+| `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw`    | Allocated |
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
-| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` |                   | Free      |
+| `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich`    | Allocated |
 
 #### Internal API observability
 
@@ -1006,19 +1194,21 @@ TREK's browser router.
     `Content-Type` and drops `Authorization`. Traefik drops all unlisted headers
     by default, so API keys sent as headers are never logged.
 - **Query strings:** the logged path includes the query string, so consumers
-    must send keys in headers. TREK sends `Authorization: Bearer`.
+    must send keys in headers. TREK sends `Authorization: Bearer` to Dawarich
+    and `x-api-key` to Immich.
 
 Where to look: Traefik container logs (`docker logs traefik`, also forwarded by
-Alloy to Grafana Cloud Loki) filtered on `dawarich-api-trek` or on sources from
-the `api-*` subnets, and the Grafana metrics for the router.
+Alloy to Grafana Cloud Loki) filtered on the pair's router (`dawarich-api-trek`
+or `airtrail-api-trek`) or on sources from the `api-*` subnets, and the Grafana
+metrics for the router.
 
 #### Adding an internal API consumer
 
 1. Allocate the next free `/29` from
     [Internal API subnet ranges](#internal-api-subnet-ranges).
 2. In `services/_bootstrap/compose.yaml`, add `api-<consumer>` as an
-    `internal: true` bridge with `ipam.config` `subnet` and `ip_range`, and
-    attach it to `arr-egress-init` like the other networks.
+    `internal: true` bridge with `enable_ipv6: false`, `ipam.config` `subnet`
+    and `ip_range`, and attach it to `arr-egress-init` like the other networks.
 3. In `services/traefik/compose.yaml`, add the network to Traefik with
     `ipv4_address` base + 6 and the `<provider>.internal-api` aliases the
     consumer needs, and declare it `external: true`.
@@ -1054,10 +1244,14 @@ in CI once the outer-gate check from pull request #1280
 
 #### Internal API current pairs
 
-| Consumer      | Provider | Router                 | Allowed                                                                                         | Consumer URL                        | Purpose                    |
-| ------------- | -------- | ---------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------- |
-| TREK          | Dawarich | `dawarich-api-trek`    | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))        | `http://dawarich.internal-api:8446` | Read-only location history |
-| TREK exporter | TREK     | `trek-api-trek-export` | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router)) | `http://trek.internal-api:8446`     | Read-only trip export      |
+| Consumer      | Provider | Router                  | Allowed                                                                                                                                              | Consumer URL                        | Purpose                                                      |
+| ------------- | -------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
+| Dawarich      | TREK     | `trek-api-dawarich`     | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446`     | Read-only trip import                                        |
+| OpenClaw      | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only))                         | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
+| TREK          | AirTrail | `airtrail-api-trek`     | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration))                                                           | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key)                 |
+| TREK          | Dawarich | `dawarich-api-trek`     | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration))                                                             | `http://dawarich.internal-api:8446` | Read-only location history                                   |
+| TREK          | Immich   | `immich-api-trek`       | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration))                                 | `http://immich.internal-api:8446`   | Read-only photo library                                      |
+| TREK exporter | TREK     | `trek-api-trek-export`  | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router))                                                      | `http://trek.internal-api:8446`     | Read-only trip export                                        |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
 per-host allowlist. It is accepted while TREK has only the administrator user;
@@ -1069,7 +1263,10 @@ Not migrated yet; each needs its own review:
 
 - OpenClaw to Home Assistant, currently the internal
     [`openclaw-home-assistant`](#exception-openclaw-home-assistant) network.
-- Karakeep API access for internal clients.
+    It would become a `home-assistant-api-openclaw` router on the existing
+    `api-openclaw` network.
+- Karakeep API access for internal clients other than OpenClaw, which
+    already uses `karakeep-api-openclaw`.
 - TREK's MCP endpoint for OpenClaw's machine client.
 
 ### Exception: immich-ingress
@@ -1240,6 +1437,78 @@ close the DNS-rebinding assurance gap or prove
 native-code compromise containment. See the
 [test-runtime requirement](INFRASTRUCTURE.md#stateless-browser-proxies).
 
+### AirTrail Network and Access Model
+
+[AirTrail](services/airtrail.md) runs on svlnas. Its image gate is cleared
+by an owner-accepted exception; see its
+[adoption status](services/airtrail.md#adoption-status-2026-12-16).
+Unbound resolves `airtrail.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik
+joins the external `airtrail-frontend` network, and registry key `airtrail`
+declares the account and dataset. No service has a Compose profile.
+
+```mermaid
+flowchart LR
+    User["Browser"] --> FA["Traefik https: chain-auth"]
+    Copilot["Copilot app"] --> MCP["Traefik https: airtrail-mcp-rtr"]
+    Gatus["Gatus"] --> Mon["Traefik monitoring: GET /api/ping"]
+    TREK["trek"] --> GW["Traefik internal-api: airtrail-api-trek"]
+    FA --> App["airtrail: Pocket ID OIDC"]
+    MCP --> App
+    Mon --> App
+    GW --> App
+    App -->|"airtrail-frontend"| PID["Pocket ID via Traefik alias"]
+    App -->|"airtrail-egress"| Squid["airtrail-egress-proxy"]
+    Squid -->|"airtrail-proxy-out"| Net["Allowlisted public hosts"]
+    App -->|"airtrail-backend"| DB["airtrail-db"]
+```
+
+| Network              | Type             | Members and access                                                                                         |
+| -------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `airtrail-frontend`  | `internal: true` | `airtrail` and Traefik; browser, MCP, monitor and gateway routers, and the issuer alias. No internet route |
+| `airtrail-backend`   | `internal: true` | App, PostgreSQL, backup, exporter, and Alloy's `postgres_airtrail` scrape                                  |
+| `airtrail-egress`    | `internal: true` | App and egress proxy only                                                                                  |
+| `airtrail-proxy-out` | Normal bridge    | Egress proxy only; the stack's single route to the internet                                                |
+
+`airtrail-init` and `airtrail-db-upgrade` run with `network_mode: none`. No
+container publishes a host port.
+
+**Egress.** AirTrail fetches reference data and lookups on the server side.
+`NODE_USE_ENV_PROXY=1` makes Node's `fetch` honour `HTTP_PROXY`/`HTTPS_PROXY`,
+so those requests leave only through Squid. Its `dstdomain` allowlist is
+`davidmegginson.github.io`, `raw.githubusercontent.com`, `api.github.com`,
+`codeload.github.com`, `api.adsbdb.com` and `aviationweather.gov`; it also
+denies private and special-use addresses and ports other than 80 and 443. The
+[service documentation](services/airtrail.md#networks-and-egress) lists what
+each host is for. Map tiles load in the browser, and aircraft photos are
+disabled.
+
+**Issuer path.** AirTrail has no direct internet route, so Traefik carries the
+alias `id.${DOMAINNAME}` on `airtrail-frontend`. AirTrail reaches the Pocket ID
+issuer through Traefik, and `NO_PROXY` lists that host so the request skips
+Squid.
+
+| Router              | Entrypoint     | Match and middleware                                                                                                                                                                                                                                | Purpose                                                                      |
+| ------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `airtrail-rtr`      | `https`        | ``Host(`airtrail.${DOMAINNAME}`)``; `chain-auth-airtrail@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280); AirTrail CSP for the globe's tile hosts; loose rate limit for the cold-load chunk burst) | Browser UI                                                                   |
+| `airtrail-mcp-rtr`  | `https`        | Host, exact ``Path(`/api/mcp`)``, `POST` or `GET`, header `X-Airtrail-Mcp-Token` equal to SOPS `AIRTRAIL_MCP_PROXY_TOKEN` with a 128-hex guard; `chain-no-auth-mobile@file` and `airtrail-mcp-strip` (priority 110)                                 | Copilot app MCP, read-only key ([AirTrail MCP Router](#airtrail-mcp-router)) |
+| `airtrail-monitor`  | `monitoring`   | Host, exact ``Path(`/api/ping`)`` and `GET`; `chain-no-auth@file` (exact-path form, [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364))                                                                                               | Gatus, expects `pong`                                                        |
+| `airtrail-api-trek` | `internal-api` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET`, three exact paths; `chain-internal-api-airtrail@file`                                                                                                                   | TREK, read-only                                                              |
+
+The gateway pair reuses TREK's `api-trek` network and Traefik's alias
+`airtrail.internal-api`; AirTrail does not join `api-trek`. AirTrail still
+requires the user's API key, and TREK's key has scope `flight.read.own` only.
+See [Internal API gateway](#internal-api-gateway) and
+[AirTrail: TREK integration](services/airtrail.md#trek-integration).
+
+**Sign-in.** Behind Forward Auth, AirTrail uses native Pocket ID OIDC: a
+dedicated confidential client, PKCE S256, callback
+`https://airtrail.${DOMAINNAME}/login`, scopes `openid profile email`,
+auto-registration on, and the password login form hidden. The instance owner
+can be created only on `/setup` before any other user exists; see
+[Owner Bootstrap](services/airtrail.md#owner-bootstrap-setup). AirTrail links
+OAuth sign-ins to existing accounts by username, which relies on Pocket ID
+being a trusted IdP.
+
 ### changedetection.io Network and Access Model
 
 Browser fetching and both browser/proxy services are enabled by default in
@@ -1304,7 +1573,10 @@ sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host
 allowlist and denies private and special-use destinations. The proxies are
 per-service and deliberately not shared, so each allowlist stays minimal.
 The database, Redis, exporter, backup, and schema check containers remain on
-`immich-backend` only.
+`immich-backend` only. Traefik also routes TREK's
+[Internal API gateway](#internal-api-gateway) requests (router
+`immich-api-trek`) to the server over `immich-ingress`; the server joins no new
+network.
 
 | Network                  | Members and access                                                                                               |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
@@ -1610,8 +1882,7 @@ alone are not a coordinated archive backup.
 
 ### TREK Network and Access Model
 
-[TREK](services/trek.md) `5.3.0` is active as of **2026-12-12** and pending
-its first deployment through the
+[TREK](services/trek.md) `5.3.0` runs on svlnas, deployed through the
 [post-merge steps](services/trek.md#post-merge-deployment). The owner created
 the dedicated confidential Pocket ID client on 2026-12-12. Live sign-in checks
 are optional post-deploy checks (user decision 2026-12-12). Pocket's backup
@@ -1665,8 +1936,8 @@ may cause two logins. Retain `chain-no-auth-trek` and `OIDC_ONLY=true`. That
 chain uses `middlewares-trek-secure-headers`, which matches the shared secure
 headers but leaves TREK's own CSP in place so its map tile and routing hosts load.
 
-`trek-monitor` restricts `monitoring` requests to the TREK Host and
-exact `/api/health/ready` path, using `chain-no-auth@file`. Gatus targets
+`trek-monitor` restricts `monitoring` requests to the TREK Host, the
+exact `/api/health/ready` path and `GET`, using `chain-no-auth@file`. Gatus targets
 `http://172.30.100.6:8444/api/health/ready` with `Host: trek.${DOMAINNAME}` and
 `client.ignore-redirect=true`. The shared entrypoint's existing
 `monitoring-ipallowlist@file` (`172.30.100.0/29`) and unpublished port remain
@@ -1710,29 +1981,32 @@ can read persisted key files, plaintext scratch and passphrase material, and mod
 Network isolation and the short lifecycle reduce exposure; GPG/SHA1 does not protect against
 a compromised backup container or establish output authenticity.
 
-### Pocket ID Candidate Isolation
+### Pocket ID Isolation
 
-**Current model: controlled post-merge pilot, not deployed as of 2026-11-22.**
-The heading retains the historical link anchor. All three Pocket ID services
-are profile-free. DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}`; active
+Pocket ID runs on svlnas as the production passkey identity provider. All
+three Pocket ID services are profile-free. DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}`; active
 `services/traefik/compose.yaml` attaches to the stack-owned external
 `pocket-id-frontend` bridge.
 
 ```mermaid
 flowchart LR
-    Client["Client: id.${DOMAINNAME}"] --> Traefik["HTTPS Traefik: chain-no-auth"]
+    Client["Client: id.${DOMAINNAME}"] --> Traefik["HTTPS Traefik: chain-no-auth-pocket-id"]
     Traefik --> App["Pocket ID: native passkeys"]
 ```
 
 - **Startup:** init completion → healthy app → one-shot backup. Create the
-    frontend network before deploying Traefik; coordinate cron and use the
-    [ordered handoff](services/pocket-id.md#controlled-post-merge-operator-handoff).
+    frontend network before deploying Traefik; for a rebuild, coordinate cron
+    and use the [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook).
 - **Access:** no host ports or shared backend. The bridge does not restrict
     outbound egress. Native authentication/recovery must not depend on Entra/TFA
     or a Pocket ID-backed Forward Auth chain.
-- **Bootstrap:** the [operator's local-pilot choice](services/pocket-id.md#local-pilot-bootstrap-decision-2026-11-22)
-    accepts first-admin claim risk without a technical restriction. Immediately
-    claim and verify the intended admin; an unexpected claim requires isolation
+- **Rate limit:** `chain-no-auth-pocket-id` is `chain-no-auth` with the loose
+    rate limit. The cold login load preloads 62 JavaScript chunks, and the
+    default limit's `429` responses caused "A critical error occurred"; see
+    [Traefik rate limit](services/pocket-id.md#traefik-rate-limit).
+- **Bootstrap:** the [operator's bootstrap decision](services/pocket-id.md#bootstrap-decision-2026-11-22)
+    accepts first-admin claim risk on a fresh instance without a technical
+    restriction. Immediately claim and verify the intended admin; an unexpected claim requires isolation
     and security-reviewed recovery, not just an account reset.
 - **Privacy:** app Docker log retention, OTEL logs/traces and Pocket ID router
     access logs are disabled. Health/state and backup receipts remain available;
@@ -1740,21 +2014,51 @@ flowchart LR
 - **Isolation:** init uses the pinned BusyBox image above, read-only root,
     no network and only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. It validates inputs
     before changing only `./data` root to the
-    [declared identity](INFRASTRUCTURE.md#pocket-id-candidate-identity-reservation).
+    [declared identity](INFRASTRUCTURE.md#pocket-id-identity).
     Backup also has no network and reads the SQLite source read-only.
 - **Environment:** all three load `tz.env`; only app/init load per-app `.env`.
     Backup receives explicit `DEFAULT_ENCRYPT_PASSPHRASE` without inheriting
     `ENCRYPTION_KEY`, `DOMAINNAME` or raw `DB_ENC_PASSPHRASE`. Restore still
     requires the original app key independently.
 
-The [current adoption review](services/pocket-id.md#current-adoption-review-2026-11-22)
+The [adoption review](services/pocket-id.md#current-adoption-review-2026-11-22)
 owns exact artifact identities, scoped app/init clearance, the backup-only
-exception and dated evidence limits. First-run routing/passkey/client acceptance
-and a verified post-enrollment recovery point are not yet established.
-Entra and existing integrations remain unchanged, except that
+exception and dated evidence limits.
 [Traefik Forward Auth](services/traefik-forward-auth.md#identity-providers)
-now offers Pocket ID as a second login provider on svlnas (see
-[Forward Auth login flow](#forward-auth-login-providers)).
+offers Pocket ID as a second login provider on svlnas (see
+[Forward Auth login flow](#forward-auth-login-providers)), and Dozzle,
+AirTrail, Dawarich and TREK sign in with it natively. Entra ID remains a
+provider.
+
+### Warehouse Network and Access Model
+
+[Warehouse](services/warehouse.md) is a foundation layer pending its first
+deployment through the [rollout after merge](services/warehouse.md#rollout-after-merge).
+It has no web UI, Traefik router, published port, DNS record, or Homepage tile.
+All database traffic stays on the internal `warehouse-backend` network.
+
+| Component               | Access and isolation                                                                                                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `warehouse-db`          | `warehouse-backend` only; runs as `70:70`, read-only root, dropped capabilities; repo-tracked `pg_hba.conf` rejects the `postgres` superuser over TCP and requires SCRAM-SHA-256 for every other role |
+| `warehouse-db-backup`   | `warehouse-backend`; dumps as role `warehouse`; approved one-shot writable-root s6 exception with five capabilities                                                                                   |
+| `warehouse-db-exporter` | `warehouse-backend`; connects as `pg_monitor` role `dw_exporter` with read-only transactions                                                                                                          |
+| `warehouse-init`        | No network; validates secrets, then prepares only `./data/postgres` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                            |
+
+```mermaid
+flowchart LR
+    Alloy["Alloy"] -->|":9187"| Exporter["warehouse-db-exporter"]
+    Exporter -->|"dw_exporter"| DB["warehouse-db"]
+    Backup["warehouse-db-backup"] -->|"pg_dump as warehouse"| DB
+```
+
+Alloy joins `warehouse-backend` to scrape the exporter. At the network level it
+can also reach `warehouse-db:5432`, but it holds no warehouse credentials.
+`_bootstrap` creates `warehouse-backend` as an internal network, the same as
+`dawarich-backend`, and both the warehouse stack and Alloy declare it
+`external: true`. Alloy can therefore join it regardless of deploy order.
+Read-only workstation access through a Traefik TCP route with mTLS is
+a planned follow-up, not part of this model; see the
+[Warehouse roadmap](services/warehouse.md#roadmap).
 
 ### Forward Auth Login Providers
 
@@ -1774,9 +2078,9 @@ flowchart LR
 
 - **Pocket ID access:** restricted only in Pocket ID, by limiting the OIDC client
     to one allowed user group. No Forward Auth `?if=` condition is used.
-- **Pilot risk:** Pocket ID is not approved for production reliance. It is a
-    login option for these apps. Its credentials are required to deploy, even for
-    Entra-only users, but Entra sign-in does not need Pocket ID to be reachable.
+- **Dependency:** Pocket ID is a login option for these apps. Its credentials
+    are required to deploy, even for Entra-only users, but Entra sign-in does not
+    need Pocket ID to be reachable.
 - **Secrets:** `POCKET_ID_CLIENT_ID` and `POCKET_ID_CLIENT_SECRET` live in the
     svlnas `secret.sops.env` only. Missing values fail the init container.
 - **Setup:** see the [manual setup steps](services/traefik-forward-auth.md#pocket-id-manual-setup).
@@ -1869,23 +2173,65 @@ above. See [Internal API gateway](#internal-api-gateway).
 
 ### Dozzle MCP Router
 
-The `dozzle-mcp-rtr` router takes priority over the UI router `dozzle-rtr`
-(`chain-auth@file`) and lets Copilot app agents reach Dozzle's read-only MCP
-server without Forward Auth, but only on exactly `/api/mcp` with `POST` or
-`GET` (Dozzle's handler is stateless, so `DELETE` is not routed) and an
-`X-Dozzle-Mcp-Token` header equal to the SOPS-encrypted
-`DOZZLE_MCP_PROXY_TOKEN`. After a match, `chain-no-auth-mobile@file` limits the
-source to `mobile-ipallowlist` (LAN and VPN) and strips identity headers, and
-`dozzle-mcp-strip` removes the token before the request reaches Dozzle.
-Requests that do not match fall through to Forward Auth. A `HeaderRegexp`
+The UI router `dozzle-rtr` keeps `chain-auth@file` on the whole host. Behind
+Forward Auth, Dozzle signs users in with native Pocket ID OIDC
+(`DOZZLE_AUTH_PROVIDER=oidc`) and takes roles and filters from Pocket ID custom
+claims (see
+[Authentication and Authorization](services/dozzle.md#authentication-and-authorization)).
+
+The `dozzle-mcp-rtr` router takes priority over `dozzle-rtr` and lets Copilot
+app agents reach Dozzle's read-only MCP server without Forward Auth, but only on
+exactly `/api/mcp` with `POST` or `GET` (Dozzle's handler is stateless, so
+`DELETE` is not routed) and an `X-Dozzle-Mcp-Token` header equal to the
+SOPS-encrypted `DOZZLE_MCP_PROXY_TOKEN`. After a match,
+`chain-no-auth-mobile@file` limits the source to `mobile-ipallowlist` (LAN and
+VPN) and strips identity headers, and `dozzle-mcp-strip` removes the header
+secret before the request reaches Dozzle. The router passes `Authorization`
+through: because an auth provider is set, Dozzle requires
+`Authorization: Bearer` with the SOPS-encrypted `DOZZLE_MCP_TOKEN` as an inner
+gate. Requests that do not match fall through to Forward Auth. A `HeaderRegexp`
 guard that requires 128 hex characters makes the router unmatchable if the
 secret is missing at deploy. The `dozzle-monitor` router serves only
 `GET /healthcheck`, so the monitoring entrypoint cannot reach the UI or the
-MCP endpoint. The token is for the owner's desktop Copilot app only, never for
-OpenClaw, Hermes, Paperclip or other automated agents. Dozzle's own `DOZZLE_MCP_TOKEN` is not used
-because Dozzle ignores it without an auth provider; the
+MCP endpoint.
+
+Dozzle's own MCP OAuth and discovery endpoints (`/.well-known/*` and
+`/api/oauth/*`) and its `/api/auth/*` login paths have no router of their own
+and stay behind Forward Auth. Dozzle-native MCP OAuth is app-native, so it does
+not count as a gate under the outer-gate rule from
+[#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280). The tokens are
+for the owner's desktop Copilot app only, never for OpenClaw, Hermes, Paperclip
+or other automated agents. The
 [Dozzle MCP server documentation](services/dozzle.md#mcp-server) covers the
 reasoning, data exposure decision, client setup and validation.
+
+### AirTrail MCP Router
+
+The `airtrail-mcp-rtr` router (priority 110) takes priority over the browser
+router `airtrail-rtr` (`chain-auth-airtrail@file`) and lets Copilot app agents reach
+AirTrail's MCP server without Forward Auth, but only on exactly `/api/mcp`
+with `POST` or `GET` and an `X-Airtrail-Mcp-Token` header equal to the
+SOPS-encrypted `AIRTRAIL_MCP_PROXY_TOKEN`. After a match,
+`chain-no-auth-mobile@file` limits the source to `mobile-ipallowlist` (LAN and
+VPN) and strips identity headers, and `airtrail-mcp-strip` removes the header
+secret before the request reaches AirTrail. Requests that do not match fall
+through to Forward Auth. A `HeaderRegexp` guard that requires 128 hex
+characters makes the router unmatchable if the secret is missing at deploy.
+`airtrail-init` does not check the secret, so a missing value closes only the
+MCP route and AirTrail still starts.
+
+AirTrail is the inner gate. `Authorization: Bearer <AirTrail API key>` passes
+through, AirTrail's `/api/mcp` authenticates from that header only, and every
+tool call needs the key's scopes and the user's role permission. The
+**Copilot MCP** key holds nine read scopes, so the write tools fail. Header
+secrets in labels are readable through `docker inspect` and Dozzle's MCP
+server (see [Gatus Internal Monitoring Entrypoint](#gatus-internal-monitoring-entrypoint)),
+which makes the API key the gate that matters. The header secret and the key
+are for the owner's desktop Copilot app only, never for OpenClaw, Hermes,
+Paperclip or other automated agents. The TREK router `airtrail-api-trek`
+still returns 404 for `/api/mcp`. The
+[AirTrail MCP server documentation](services/airtrail.md#mcp-server) covers
+the scopes, data exposure, client setup and validation.
 
 ### Cloudflare Tunnel through Traefik
 
@@ -1923,7 +2269,7 @@ Auth-protected services (those using `chain-auth@file`) redirect Gatus health ch
 
 **How it works:**
 
-1. Each auth-protected service declares a secondary Traefik router (`<app>-monitor`) that listens on the `monitoring` entrypoint and uses `chain-no-auth@file` instead of `chain-auth@file`.
+1. Each service that Gatus checks through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) declares a secondary Traefik router (`<app>-monitor`) that listens on the `monitoring` entrypoint and uses `chain-no-auth@file` instead of `chain-auth@file`. The router matches only the service Host, the exact path Gatus requests and the `GET` method (see **Router scope** below).
 2. Gatus sends HTTP requests to `http://172.30.100.6:8444` with the appropriate `Host` header. The IP is Traefik's **static address** on `gatus-frontend` (set via `ipv4_address` in `traefik/compose.yaml`) to avoid Docker DNS falling through to the host's external resolver.
 3. Traefik routes the request to the target container over that service's dedicated frontend network.
 4. Gatus endpoints also set `client.ignore-redirect: true` as defense-in-depth — if the monitoring router were misconfigured, Gatus would still detect a redirect rather than silently passing.
@@ -1935,6 +2281,62 @@ Auth-protected services (those using `chain-auth@file`) redirect Gatus health ch
 3. **Entrypoint-level `ipAllowList`.** The `monitoring` entrypoint in `traefik.yml` applies `monitoring-ipallowlist@file` (defined in `middlewares.yml`) which restricts source IPs to the `gatus-frontend` subnet (`172.30.100.0/29`). This runs before any router-level middleware, so it blocks all traffic from other frontend subnets. The `gatus-frontend` network uses a fixed IPAM subnet in `gatus/compose.yaml` to make this deterministic.
 
 All three layers must be defeated for a container on another frontend network to bypass auth via the monitoring entrypoint.
+
+**Router scope (fourth layer):** The `monitoring` entrypoint has no authentication. The source allowlist is its only access control, and `chain-no-auth@file` skips Forward Auth, so a monitor router that matches `Host()` alone serves the whole application to any address in the Gatus subnet. Each monitor router is therefore limited to the single request Gatus makes:
+
+```text
+Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
+```
+
+- Prefer a dedicated health endpoint over `/`. Keep `/` only when the app has no usable unauthenticated one.
+- Use `PathPrefix` only when an exact path is impossible. Add the router to `PREFIX_ROUTERS` in `tests/monitoring/routers.bats` with a comment giving the reason. ``PathPrefix(`/`)`` is never allowed.
+- Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. This includes routers in server overrides that replace the labels with `labels: !override` (the svlazext AdGuard and Traefik Forward Auth routers). Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
+
+| Router                         | Health path         | Note                                                          |
+| ------------------------------ | ------------------- | ------------------------------------------------------------- |
+| `adguard-monitor`              | `/`                 |                                                               |
+| `alloy-monitor`                | `/-/ready`          | svlazext override uses Host `alloy-ext`                       |
+| `bitwarden-monitor`            | `/alive`            | Gatus URL changed from `/`; matches the container healthcheck |
+| `dawarich-monitor`             | `/api/v1/health`    |                                                               |
+| `dozzle-monitor`               | `/healthcheck`      |                                                               |
+| `drawio-monitor`               | `/`                 |                                                               |
+| `echo-server-monitor`          | `/`                 |                                                               |
+| `esphome-monitor`              | `/`                 | Login page while ESPHome login is enabled                     |
+| `excalidraw-monitor`           | `/`                 |                                                               |
+| `frigate-monitor`              | `/api/version`      |                                                               |
+| `home-assistant-monitor`       | `/`                 | Frontend shell; Home Assistant enforces its own login         |
+| `homepage-monitor`             | `/api/healthcheck`  | Gatus URL changed from `/`                                    |
+| `immich-monitor`               | `/api/server/ping`  |                                                               |
+| `karakeep-monitor`             | `/api/health`       |                                                               |
+| `memos-monitor`                | `/healthz`          | Gatus URL changed from `/`                                    |
+| `metube-monitor`               | `/`                 | Static SPA shell                                              |
+| `openclaw-monitor`             | `/healthz`          |                                                               |
+| `outline-monitor`              | `/_health`          |                                                               |
+| `plex-monitor`                 | `/identity`         |                                                               |
+| `sqlite-web-monitor`           | `/`                 | Database overview page                                        |
+| `traefik-forward-auth-monitor` | `/healthz`          |                                                               |
+| `traefik-monitor`              | `/ping`             | Serves `ping@internal`, never `api@internal` (see below)      |
+| `trek-monitor`                 | `/api/health/ready` |                                                               |
+| `tubesync-monitor`             | `/`                 | `/healthcheck` returns 403 to non-localhost clients           |
+| `unifi-guest-monitor`          | `/guest/s/default/` | Static endpoint in `services/gatus/config/config.yaml`        |
+| `unifi-monitor`                | `/status`           | Gatus URL changed from `/`, which redirected to `/manage`     |
+
+Some health paths still return data, reachable only from the Gatus subnet:
+
+- SQLite Web `/` is the database overview: table names and database metadata, no rows. Table pages, `/query/` and `POST` return 404 on `:8444`.
+- Plex `/identity` returns the machine identifier and version.
+- Frigate `/api/version` returns the version. UniFi `/status` returns the version and the server UUID.
+
+`tests/monitoring/routers.bats` enforces the scope offline. It runs in the `monitoring-router-tests` lefthook pre-commit command and in the Tests workflow, and fails when:
+
+- a router on `monitoring` does not match exactly `Host && Path && Method(GET|HEAD)`, or uses `PathPrefix` without a `PREFIX_ROUTERS` entry. It reads Docker labels in every Compose file `dccd.sh` deploys under `services/` (`compose.yaml`, `compose.yml`, `docker-compose.yaml`, `docker-compose.yml`, recursively, skipping `data/` and `backups/`) and in `compose.<server>.yaml` overrides, merged over their base file (a `labels: !override` or `!reset` list replaces the base labels) and every YAML file under `services/traefik/config/rules/`, recursively. A TOML file there fails the guard, because it is not parsed.
+- any router has no entrypoints (`entrypoints` label or `entryPoints` key), or a service enables Traefik (any value Traefik parses as true, such as `true`, `1` or `t`; a non-boolean or interpolated value fails) without an HTTP router label and Traefik would still generate its default HTTP router on every entrypoint (it skips that only for TCP- or UDP-only containers without HTTP service or middleware labels). Traefik label keys are matched case-insensitively, as Traefik reads them. Entrypoint lists are compared with whitespace removed, as Traefik trims each item; an empty item (`https,` or `,internal`) fails the guard. A list label without `=` and a null map value count as empty, as Compose passes them to Traefik, and a label key set twice in one service fails the guard. A service fails when any hop of its `extends` chain (followed across files, as Compose merges every hop) defines `labels`, because inherited labels are not resolved; declare them locally. An `extends` chain with a cycle, a missing service or more than ten hops also fails.
+- a TCP router (Docker label or file provider) has no entrypoints or uses `monitoring`. A TCP router would bypass the HTTP path scoping.
+- a Gatus check through `http://172.30.100.6:8444` (`gatus.url` labels or static endpoints in `services/gatus/config/config.yaml`) has no scoped monitoring router for the same Host, path and method (Gatus defaults to `GET`).
+
+It also fails on a monitoring router that no Gatus check requests, and on entrypoints set through `${...}` interpolation. The guard fails when a file cannot be read or a directory cannot be scanned, instead of passing with no findings. `scripts/check-outer-gates.mjs` exempts `monitoring` as a single-consumer entrypoint; this guard covers that entrypoint instead.
+
+Verified on 2026-12-14 with rootless Podman: upstream Traefik v3.7.19 with the `https` and `monitoring` entrypoints and the repo's file-provider rules (allowlist moved to a test subnet), router labels from the repo compose files, and the pinned images for SQLite Web 0.8.2 (synthetic Home Assistant database), Memos 0.31.0, Homepage v2.8.0, TubeSync v0.19.3 and MeTube 2026.11.24, plus upstream Grafana Alloy v1.18.1 in place of the DHI image. From the Gatus subnet each health path returned 200. Other paths, methods and hosts returned 404, for example SQLite Web `/states/content/`, `/query/` and `POST /`, Alloy `/api/v0/web/components`, `POST /-/reload` and `HEAD /-/ready`, Memos `/api/v1/memos` and Homepage `/` (which also confirms the `entrypoints=https` pin on `homepage-rtr`). From another subnet both checks returned 403. All 24 checks passed. Queried directly, bypassing Traefik, SQLite Web served table rows at `/states/content/`, which is the exposure the scoping blocks.
 
 **Never route a monitor router to `api@internal`.** The monitoring entrypoint has no authentication, so a monitor router exposes its whole service to the Gatus subnet. The Traefik API is not a health check: `/api/rawdata` and `/api/http/routers` list every router rule, including the `Header(...)` secret values of header-secret routers. Use `ping@internal` for Traefik's own health:
 
@@ -1961,7 +2363,7 @@ Other container attempting to use monitoring entrypoint:
     → ipAllowList ✗ (403 Forbidden)
 ```
 
-**Services with monitoring routers:** All services monitored by Gatus have a `-monitor` router on the monitoring entrypoint. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`).
+**Services with monitoring routers:** Every Gatus check through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) uses a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Only the Gatus service itself is excluded (`gatus.enabled=false`). The sidecar also derives HTTPS checks from router hosts for services without a `gatus.url` (for example changedetection); those requests use the normal `https` entrypoint and its middleware chain, not `:8444`. A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
 
 **Configuration locations (keep in sync when changing the subnet):**
 
@@ -2006,11 +2408,11 @@ in the same file-provider configuration.
 
 The `metrics.prometheus` block in `traefik.yml` enables `addRoutersLabels`, `addServicesLabels`, and `addEntryPointsLabels` so per-router, per-service, and per-entrypoint cardinality is exposed. Each Alloy instance scrapes the local Traefik instance running on the same host (works for both svlnas and svlazext, since Traefik's `compose.svlazext.yaml` already lists `alloy-frontend` in its network list).
 
-Alloy additionally scrapes per-app **`postgres_exporter` sidecars** for Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), and Outline (`postgres_outline` job → `outline-db-exporter:9187`) at 60s intervals. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. The exporters live in each app's own compose file and reuse that app's existing `*_DB_PASSWORD` secret — no DB credentials are added to Alloy's `secret.sops.env`. Reachability is provided by joining Alloy to the `dawarich-backend`, `immich-backend`, and `outline-backend` Docker networks (declared `external: true` in `services/alloy/compose.yaml`); `_bootstrap` creates the internal `dawarich-backend` before Alloy and Dawarich, and `compose.svlazext.yaml` drops all three app networks via `networks: !override`, since the apps are not deployed on svlazext. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; Alloy scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included — it uses MongoDB, not Postgres.
+Alloy additionally scrapes per-app **`postgres_exporter` sidecars** for Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), Outline (`postgres_outline` job → `outline-db-exporter:9187`), and Warehouse (`postgres_warehouse` job → `warehouse-db-exporter:9187`) at 60s intervals. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. The exporters live in each app's own compose file. Dawarich, Immich, and Outline reuse that app's existing `*_DB_PASSWORD` secret; Warehouse's exporter connects as the dedicated `pg_monitor` role `dw_exporter` with `DW_EXPORTER_PASSWORD`. No DB credentials are added to Alloy's `secret.sops.env`. Reachability is provided by joining Alloy to the `dawarich-backend`, `immich-backend`, `outline-backend`, and `warehouse-backend` Docker networks (declared `external: true` in `services/alloy/compose.yaml`); `_bootstrap` creates the internal `dawarich-backend` and `warehouse-backend` before Alloy and their apps, and `compose.svlazext.yaml` drops all four app networks via `networks: !override`, since the apps are not deployed on svlazext. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; Alloy scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included — it uses MongoDB, not Postgres.
 
 Alloy also runs the built-in **`prometheus.exporter.github`** component (10m scrape interval, `job=integrations/github_exporter`) which polls the GitHub REST API for `DevSecNinja/truenas-apps` and `DevSecNinja/dotfiles` repo-level stats: rate-limit headroom, stars/forks/watchers, open PR/issue counts, repo size. No new compose service or network — it's an in-process exporter that calls `api.github.com` over the host's public egress. Auth is a fine-grained GitHub PAT (`Metadata` + `Issues` + `Pull requests` read-only on the listed repos), stored as `GITHUB_API_TOKEN` in `services/alloy/secret.sops.env`. **Single-host scrape**: a `discovery.relabel` `keep` rule on `HOSTNAME_OVERRIDE` filters the target list to empty on every host except `svlnas`, so only one Alloy instance polls the API (avoids duplicated metrics and doubled API quota). Pairs with the official Grafana Cloud "GitHub integration" dashboards (GitHub API Usage, GitHub Repository Stats).
 
-Alloy additionally tails the **host systemd journal** via `loki.source.journal`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. The component reads `/var/log/journal` directly: the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` are bind-mounted read-only into the container, and `group_add` adds the host's `systemd-journal` group GID to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The numeric GID differs per host (`102` on svlnas, `999` on svlazext) and is hardcoded per host in `compose.yaml` and `compose.svlazext.yaml` respectively — same per-host override pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Two `loki.process` drop stages run on the stream: a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`, and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both svlnas and svlazext have persistent journaling enabled and ship journal logs.
+Alloy additionally tails the **host systemd journal** via `loki.source.journal`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. The component reads `/var/log/journal` directly: the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` are bind-mounted read-only into the container, and `group_add` adds the host's `systemd-journal` group GID to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The numeric GID differs per host (`102` on svlnas, `999` on svlazext) and is hardcoded per host in `compose.yaml` and `compose.svlazext.yaml` respectively — same per-host override pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Both the container and journal pipelines then pass through `loki.process "cloud_filter"`, the only component that forwards to `loki.write.grafana_cloud`. It drops warehouse container logs and journal audit records that could carry ad-hoc SQL (SQL clients and every `docker` or `podman` `exec` or `run`), which keeps personal warehouse data out of Grafana Cloud (see [Grafana Alloy § Off-Site Filter for Warehouse Data](services/alloy.md#off-site-filter-for-warehouse-data)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both svlnas and svlazext have persistent journaling enabled and ship journal logs.
 
 **Subnets and entrypoints in use:**
 
@@ -2022,19 +2424,110 @@ Alloy additionally tails the **host systemd journal** via `loki.source.journal`,
 
 **Configuration locations (keep in sync when changing the subnet):**
 
-| File                                            | What to update                                                   |
-| ----------------------------------------------- | ---------------------------------------------------------------- |
-| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`                 |
-| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`                    |
-| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`              |
-| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port                   |
-| `services/_bootstrap/compose.yaml`              | `api-trek` network `ipam.config[0].subnet` and `ip_range`        |
-| `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)              |
-| `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`               |
-| `services/dawarich/compose.yaml`                | `dawarich-api-trek` router `ClientIP` matcher                    |
-| `services/_bootstrap/compose.yaml`              | `api-trek-export` network `ipam.config[0].subnet` and `ip_range` |
-| `services/traefik/compose.yaml`                 | Traefik `api-trek-export` `ipv4_address` (`172.30.100.54`)       |
-| `services/trek/compose.yaml`                    | `trek-api-trek-export` router `ClientIP` matcher                 |
+| File                                            | What to update                                            |
+| ----------------------------------------------- | --------------------------------------------------------- |
+| `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`          |
+| `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`             |
+| `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`       |
+| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port            |
+| `services/_bootstrap/compose.yaml`              | `api-trek` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)       |
+| `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`        |
+| `services/dawarich/compose.yaml`                | `dawarich-api-trek` router `ClientIP` matcher             |
+| `services/airtrail/compose.yaml`                | `airtrail-api-trek` router `ClientIP` matcher             |
+
+| `services/_bootstrap/compose.yaml` | `api-trek-export` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml` | Traefik `api-trek-export` `ipv4_address` (`172.30.100.54`) |
+| `services/trek/compose.yaml` | `trek-api-trek-export` router `ClientIP` matcher |
+| `services/_bootstrap/compose.yaml` | `api-openclaw` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml` | Traefik `api-openclaw` `ipv4_address` (`172.30.100.46`) |
+| `services/karakeep/compose.yaml` | `karakeep-api-openclaw` router `ClientIP` matcher |
+| `services/_bootstrap/compose.yaml` | `api-dawarich` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml` | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`) |
+| `services/trek/compose.yaml` | `trek-api-dawarich` router `ClientIP` matcher |
+
+### Permissions-Policy
+
+Every `*-secure-headers` middleware in `services/traefik/config/rules/middlewares.yml`
+sets `permissionsPolicy` (`middlewares-strip-identity-headers` only removes
+request headers). Browsers parse `Permissions-Policy` as a
+structured-field dictionary (`feature=(allowlist)`) and drop the whole header
+on any parse error. Until [#1447](https://github.com/DevSecNinja/truenas-apps/issues/1447)
+the middlewares sent the old Feature-Policy form
+(`camera 'none'; geolocation 'none'; ...`), which browsers ignored, so nothing
+was enforced. `vr` was dropped because it is no longer a policy-controlled
+feature.
+
+Traefik's headers middleware replaces (`Header.Set`) any `Permissions-Policy`
+the backend sends, so Traefik's value is the effective one. For example, the
+OpenClaw gateway sends `camera=(self), microphone=*, geolocation=*, clipboard-write=*`,
+but the browser only sees `middlewares-openclaw-secure-headers`. Features
+Traefik does not list, such as `clipboard-write`, fall back to the browser
+default.
+
+**Rule:**
+
+- **Default (deny-all):** `camera=(), geolocation=(), microphone=(), payment=(), usb=()`
+    on `middlewares-secure-headers`, `middlewares-plex-secure-headers` and
+    `middlewares-bitwarden-secure-headers`.
+- **Grants:** `(self)` only, and only when upstream source shows the app's web
+    UI uses the feature at the pinned version. Record the evidence in a comment
+    above the middleware.
+- **How:** copy `middlewares-secure-headers` into a standalone
+    `middlewares-<app>-secure-headers` that differs only in `permissionsPolicy`,
+    and add a `chain-<auth|no-auth>-<app>` that swaps it in. Do not chain an
+    override after the shared middleware (see the Plex note on response header
+    order in `middlewares.yml`).
+- **Never** loosen the shared `middlewares-secure-headers`.
+
+**Grants:**
+
+| App                                  | Middleware                                  | Chain                                       | Grant                                 | Evidence                                                                                                 |
+| ------------------------------------ | ------------------------------------------- | ------------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Dawarich 1.24.0                      | `middlewares-dawarich-secure-headers`       | `chain-auth-dawarich`                       | `geolocation`                         | Onboarding "use my location" calls `navigator.geolocation` (`onboarding_modal_controller.js`)            |
+| ESPHome 2026.11.2                    | `middlewares-esphome-secure-headers`        | `chain-auth-esphome`                        | `usb`                                 | Device Builder frontend 0.1.387 Raspberry Pi Pico installer uses WebUSB                                  |
+| Frigate 0.18.3                       | `middlewares-frigate-secure-headers`        | `chain-auth-frigate`                        | `microphone`                          | Two-way talk in the WebRTC live view (`WebRTCPlayer.tsx`)                                                |
+| Home Assistant (frontend 20261125.5) | `middlewares-home-assistant-secure-headers` | `chain-no-auth-home-assistant`              | `camera`, `geolocation`, `microphone` | QR scanner (`ha-qr-scanner`), Assist voice (`audio-recorder`), onboarding and zone location              |
+| Immich v3.2.4                        | `middlewares-immich-secure-headers`         | `chain-auth-immich`, `chain-no-auth-immich` | `geolocation`                         | Map locate-me button, a MapLibre `GeolocateControl` (`Map.svelte`)                                       |
+| Memos 0.31.0                         | `middlewares-memos-secure-headers`          | `chain-auth-memos`                          | `geolocation`, `microphone`           | Audio memo recorder (`useAudioRecorder`) and insert location                                             |
+| OpenClaw 2026.12.2                   | `middlewares-openclaw-secure-headers`       | `chain-auth-openclaw`                       | `camera`, `microphone`                | Control UI chat camera capture and Talk mode; location lookup is IP-based, so `geolocation` stays denied |
+| TREK 5.3.0                           | `middlewares-trek-secure-headers`           | `chain-no-auth-trek`                        | `geolocation`                         | Client `useGeolocation`                                                                                  |
+
+The Dawarich, Immich and TREK internal API chains reuse the app middleware.
+Their API responses are not documents, so the policy has no effect there. Web
+Serial and Web Bluetooth (ESPHome) are separate features and not restricted.
+
+**Known limitations (left denied on purpose):**
+
+- **draw.io 32.7.4:** chat dictation uses the Web Speech API, which needs the
+    microphone. Accepted loss: the dictate button does not work.
+- **Homepage v2.9.1:** weather widgets can request browser location. This
+    repository's Homepage config has no weather widget (`settings.yaml` only has
+    commented examples), so nothing breaks. If you add one, use fixed
+    coordinates.
+- **Embedded iframes:** a top-level `()` also denies these features to
+    embedded frames, for example Excalidraw custom embeds.
+- **UniFi and Plex:** closed source. No use was found in their public docs,
+    so they stay on the deny-all default. Check the browser console after
+    upgrades.
+
+**Audited without a grant** (shared deny-all): changedetection.io, Dozzle,
+Gatus, AdGuard Home, Excalidraw, MeTube, sqlite-web, Open Archiver,
+traefik-forward-auth, Homepage, TubeSync, Alloy, the Traefik dashboard,
+echo-server, Bitwarden Lite (QR codes are display-only, billing uses Stripe card
+elements rather than PaymentRequest, and WebAuthn is not `usb`), Pocket ID
+(WebAuthn, not WebUSB), Karakeep, Outline, Plex and UniFi.
+
+**Tests.** `tests/traefik/config.bats` guards the policy:
+
+- Every `permissionsPolicy` parses as a structured-field dictionary, with no
+    duplicate feature and no `vr`.
+- Each secure-headers middleware has an exact expected policy, so a new grant needs a
+    test change.
+- The per-app copies match `middlewares-secure-headers` apart from
+    `permissionsPolicy`.
+- Only the Frigate, ESPHome, Memos and Home Assistant routers use their
+    chains, and each app chain swaps in its own headers middleware.
 
 ### Encoded Characters in Request Paths
 
@@ -2083,7 +2576,8 @@ decision is visible.
 The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
-`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-internal-api-dawarich` and `chain-internal-api-trek`. A rejected path gets its 400
+`chain-no-auth-pocket-id`, `chain-auth-frigate`, `chain-auth-esphome`, `chain-auth-memos`,
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
 [Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).

@@ -15,7 +15,7 @@ services:
     # svlnas). Verify with `getent group systemd-journal` if rebuilding the host.
     group_add: !override
       - "999"
-    # dawarich, immich, and outline are not deployed on svlazext, so their *-backend
+    # airtrail, dawarich, immich, outline, and warehouse are not deployed on svlazext, so their *-backend
     # networks (declared external in compose.yaml) do not exist on this host.
     # Override the list to drop them; the unused external declarations in the
     # top-level `networks:` map are silently ignored as long as no service
@@ -42,7 +42,7 @@ services:
       - "traefik.http.routers.alloy-rtr.service=alloy-svc"
       - "traefik.http.services.alloy-svc.loadbalancer.server.port=12345"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy-ext.${DOMAINNAME}`)"
+      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy-ext.${DOMAINNAME}`) && Path(`/-/ready`) && Method(`GET`)"
       - "traefik.http.routers.alloy-monitor.entrypoints=monitoring"
       - "traefik.http.routers.alloy-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.alloy-monitor.service=alloy-svc"

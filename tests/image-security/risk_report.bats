@@ -16,7 +16,7 @@ setup() {
     export PATH="${WORK}/bin:${PATH}"
     export FAKE_CURL_FIXTURES="${FIXTURES}" FAKE_CURL_LOG="${WORK}/curl.log"
     export IGNOREFILE="${FIXTURES}/trivyignore.yaml"
-    export GITHUB_STEP_SUMMARY="${WORK}/summary.md"
+    export GITHUB_STEP_SUMMARY="${WORK}/summary.md" TODAY=2026-12-17
     unset FAKE_CURL_FAIL
 }
 
@@ -89,4 +89,16 @@ Low private CVE-2026-0004" ]
     report
     grep -q '| High | public-open | example.test/proxy:1 | CVE-2026-0006 | CRITICAL | 6.1; none for mixed-js |' \
         "${GITHUB_STEP_SUMMARY}"
+}
+
+@test "the exception check skips expired entries and matches the result target or purl" {
+    report
+    # The expired public-open entry does not hide the under-declared live one.
+    grep -q '| under-declared | example.test/proxy:1 | CVE-2026-0009 |' "${GITHUB_STEP_SUMMARY}"
+    grep -q '| ok | example.test/db:1 | CVE-2026-0012 | app/node_modules/widget/package.json | private | private |' \
+        "${GITHUB_STEP_SUMMARY}"
+    grep -q '| statement only | example.test/db:1 | CVE-2026-0011 | libold | private | statement text |' \
+        "${GITHUB_STEP_SUMMARY}"
+    # Neither the target match nor the statement-only entry adds a warning.
+    [[ "${output}" == *"::warning::1 .trivyignore.yaml suppression(s)"* ]]
 }

@@ -1,10 +1,12 @@
 #!/bin/bash
 # Checks the proposed and approved image vulnerability exceptions recorded in
 # service READMEs (the text-block template in
-# docs/ARCHITECTURE.md#exception-risk-statements). Every block with a
-# `Status:` and an `Image:` line must state Impact, Exposure, Reachability,
+# docs/ARCHITECTURE.md#exception-risk-statements). Every proposed block
+# (`Status: PROPOSED...` with an `Image:` line), and every approved block that
+# uses any template field, must state Impact, Exposure, Reachability,
 # Exploitation, Likelihood and Risk. Exposure must start with a tier from
 # scripts/image-exposure.sh; Likelihood and Risk with low, medium or high.
+# Approved blocks recorded before the template keep their format until renewal.
 # Approval fields are not checked: only the owner fills them in.
 #
 # Usage: check-exception-statements.sh [README...]  (default: services/*/README.md)
@@ -21,8 +23,12 @@ for readme in "$@"; do
     [[ -f "${readme}" ]] || continue
     # Prints "<line>: <problem>" for every incomplete exception block.
     problems="$(awk '
-        function check(   f) {
+        function check(   f, n) {
             if (!(has["Status"] && has["Image"])) return
+            # Proposals use the full template. A block approved before the
+            # template, with none of its fields, keeps its format until renewal.
+            n = ("Impact" in has) + ("Exposure" in has) + ("Reachability" in has) + ("Exploitation" in has) + ("Likelihood" in has) + ("Risk" in has)
+            if (toupper(val["Status"]) !~ /^PROPOSED/ && n == 0) return
             split("Impact Exposure Reachability Exploitation Likelihood Risk", fields, " ")
             for (f = 1; f in fields; f++)
                 if (!(fields[f] in has) || val[fields[f]] == "")
@@ -46,6 +52,8 @@ for readme in "$@"; do
             has[key] = 1
             val[key] = rest
         }
+        # A fenced block may end at end of file.
+        END { if (inblock) check() }
     ' "${readme}")"
     if [[ -n "${problems}" ]]; then
         while IFS= read -r line; do
