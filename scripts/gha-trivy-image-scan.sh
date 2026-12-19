@@ -21,6 +21,17 @@
 # The merged run has no per-image field, so each result's message ends with an
 # "Image: <reference>" line. The message isn't part of an alert's identity, so
 # adding it doesn't reopen or duplicate alerts.
+#
+# dhi.io images are scanned with the VEX statements Docker publishes for its
+# hardened images (https://docs.docker.com/dhi/how-to/scan/#trivy), so findings
+# Docker marks not_affected are suppressed. The VEX repository is downloaded
+# once per run, and only dhi.io scans use it: it also carries broad package
+# statements that would suppress findings in other images. Each dhi.io scan
+# also gets that image's own VEX document, because Trivy names the image
+# repository_url=dhi.io/<name> while the repository index uses dhi.io, so the
+# repository alone misses image-level statements. A failed VEX download fails
+# the dhi.io scans. Every suppressed finding is listed in the job summary
+# ($GITHUB_STEP_SUMMARY), or on stdout outside GitHub Actions.
 
 set -euo pipefail
 
@@ -37,6 +48,12 @@ mkdir -p sarif-tmp sarif-output
 # Large images (e.g. unifi) can exceed Trivy's default 5m analysis timeout, and
 # a timeout now fails the whole scan.
 export TRIVY_TIMEOUT="${TRIVY_TIMEOUT:-15m}"
+# One cache for the vulnerability database and the DHI VEX repository, so the
+# VEX documents can be located after the download.
+export TRIVY_CACHE_DIR="${TRIVY_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/trivy}"
+
+DHI_VEX_REPO_NAME="dhi"
+DHI_VEX_REPO_URL="https://github.com/docker-hardened-images/advisories"
 
 have_dhi_credentials=false
 if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
@@ -47,25 +64,115 @@ if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
     fi
 fi
 
+# Trivy reads its VEX repository list from $XDG_DATA_HOME/.trivy/vex. Set it
+# for Trivy only: mise also derives its data directory from XDG_DATA_HOME.
+dhi_vex_home=""
+dhi_vex_index=""
+cleanup() {
+    if [[ -n "${dhi_vex_home}" ]]; then
+        rm -rf "${dhi_vex_home}"
+    fi
+}
+trap cleanup EXIT
+
+trivy_with_dhi_vex() {
+    mise exec -- env "XDG_DATA_HOME=${dhi_vex_home}" trivy "$@"
+}
+
+# Configures the DHI VEX repository as the only one and downloads it once.
+prepare_dhi_vex() {
+    dhi_vex_home="$(mktemp -d)"
+    mkdir -p "${dhi_vex_home}/.trivy/vex"
+    printf 'repositories:\n  - name: %s\n    url: %s\n    enabled: true\n' \
+        "${DHI_VEX_REPO_NAME}" "${DHI_VEX_REPO_URL}" >"${dhi_vex_home}/.trivy/vex/repository.yaml"
+    log_state "Downloading the DHI VEX repository"
+    if ! trivy_with_dhi_vex vex repo download; then
+        echo "::error::DHI VEX repository download failed; dhi.io images are not scanned"
+        return 1
+    fi
+    dhi_vex_index="$(find "${TRIVY_CACHE_DIR}/vex/repositories/${DHI_VEX_REPO_NAME}" \
+        -mindepth 2 -maxdepth 2 -name index.json -print -quit 2>/dev/null)" || true
+    if [[ -z "${dhi_vex_index}" ]]; then
+        echo "::error::DHI VEX repository has no index.json; dhi.io images are not scanned"
+        return 1
+    fi
+}
+
+# Prints the image's own DHI VEX document, or nothing when the index has none.
+dhi_image_vex_document() {
+    local name="${1#dhi.io/}" location document
+    name="${name%%@*}"
+    name="${name%%:*}"
+    location="$(jq -r --arg id "pkg:oci/${name}?repository_url=dhi.io" \
+        'first(.packages[] | select(.id == $id) | .location) // empty' "${dhi_vex_index}")" || return 1
+    [[ -n "${location}" ]] || return 0
+    # The location comes from downloaded data: keep it inside the repository.
+    if [[ "${location}" == /* || "${location}" == *..* ]]; then
+        echo "::error::Unexpected DHI VEX location for ${1}: ${location}" >&2
+        return 1
+    fi
+    document="$(dirname "${dhi_vex_index}")/${location}"
+    if [[ ! -f "${document}" ]]; then
+        echo "::error::DHI VEX document missing for ${1}: ${location}" >&2
+        return 1
+    fi
+    printf '%s\n' "${document}"
+}
+
 failed=()
 unscanned=()
+suppressed_reports=()
+dhi_vex_ready=false
 
 # SC2312: set -o pipefail (via set -euo pipefail above) already surfaces pipeline
 # failures — the per-stage warning is a false positive in this context.
 # shellcheck disable=SC2312
-while IFS= read -r full_image; do
-    if [[ "${full_image}" == dhi.io/* && "${have_dhi_credentials}" == false ]]; then
-        unscanned+=("${full_image}")
-        continue
+mapfile -t images < <(
+    grep -rh 'image:' services/*/compose.yaml |
+        grep -v '^[[:space:]]*#' |
+        sed 's/.*image:[[:space:]]*//' |
+        tr -d "'" |
+        sort -u
+)
+
+if [[ "${have_dhi_credentials}" == true && " ${images[*]} " == *" dhi.io/"* ]]; then
+    if prepare_dhi_vex; then
+        dhi_vex_ready=true
+    fi
+fi
+
+scan_args=(--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml)
+
+for full_image in "${images[@]}"; do
+    scanner=(mise exec -- trivy)
+    vex_args=()
+    if [[ "${full_image}" == dhi.io/* ]]; then
+        if [[ "${have_dhi_credentials}" == false ]]; then
+            unscanned+=("${full_image}")
+            continue
+        fi
+        if [[ "${dhi_vex_ready}" == false ]]; then
+            failed+=("${full_image}")
+            continue
+        fi
+        if ! image_vex="$(dhi_image_vex_document "${full_image}")"; then
+            failed+=("${full_image}")
+            continue
+        fi
+        scanner=(trivy_with_dhi_vex)
+        vex_args=(--vex repo --skip-vex-repo-update)
+        if [[ -n "${image_vex}" ]]; then
+            vex_args+=(--vex "${image_vex}")
+        else
+            log_warn "No image-level DHI VEX document for ${full_image}; package-level statements still apply"
+        fi
     fi
     slug=$(echo "${full_image}" | tr '/:@' '_' | tr -cd '[:alnum:]_-')
     outfile="sarif-tmp/${slug}.sarif"
     log_state "Scanning ${full_image}"
-    if mise exec -- trivy image \
-        --scanners vuln \
-        --ignore-unfixed \
-        --severity CRITICAL \
-        --ignorefile .trivyignore.yaml \
+    if "${scanner[@]}" image \
+        "${scan_args[@]}" \
+        "${vex_args[@]}" \
         --format sarif \
         --output "${outfile}" \
         "${full_image}"; then
@@ -82,19 +189,65 @@ while IFS= read -r full_image; do
             echo "::error::${outfile} is not valid SARIF for ${full_image}"
             rm -f "${outfile}" "${outfile}.tmp"
             failed+=("${full_image}")
+            continue
         fi
     else
         echo "::error::trivy scan failed for ${full_image}"
         rm -f "${outfile}"
         failed+=("${full_image}")
+        continue
     fi
-done < <(
-    grep -rh 'image:' services/*/compose.yaml |
-        grep -v '^[[:space:]]*#' |
-        sed 's/.*image:[[:space:]]*//' |
-        tr -d "'" |
-        sort -u
-)
+    # Same scan as JSON with the suppressed findings, for the audit summary.
+    # SARIF would carry them as results and open alerts for them.
+    if [[ "${#vex_args[@]}" -gt 0 ]]; then
+        report="sarif-tmp/${slug}.suppressed.json"
+        if "${scanner[@]}" image \
+            "${scan_args[@]}" \
+            "${vex_args[@]}" \
+            --show-suppressed \
+            --format json \
+            --output "${report}" \
+            "${full_image}" &&
+            jq -e '.Results | type == "array" or . == null' "${report}" >/dev/null 2>&1; then
+            suppressed_reports+=("${full_image}" "${report}")
+        else
+            echo "::error::trivy suppressed-findings report failed for ${full_image}"
+            failed+=("${full_image}")
+        fi
+    fi
+done
+
+# Lists every suppressed finding, so each VEX or .trivyignore decision stays
+# reviewable.
+write_suppressed_summary() {
+    local summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}" rows="" count i
+    for ((i = 0; i < ${#suppressed_reports[@]}; i += 2)); do
+        rows+="$(jq -r --arg image "${suppressed_reports[i]}" '
+            .Results[]?.ExperimentalModifiedFindings[]?
+            | [$image, .Finding.PkgName, .Finding.InstalledVersion,
+               .Finding.VulnerabilityID, .Finding.Severity, .Status,
+               .Statement, .Source]
+            | map(tostring | gsub("\\|"; "\\|") | gsub("\n"; " "))
+            | "| " + join(" | ") + " |"' "${suppressed_reports[i + 1]}")"
+        [[ -z "${rows}" || "${rows}" == *$'\n' ]] || rows+=$'\n'
+    done
+    count="$(printf '%s' "${rows}" | grep -c '^|')" || true
+    {
+        printf '## Suppressed image findings\n\n'
+        if [[ -z "${rows}" ]]; then
+            printf 'No findings were suppressed.\n'
+        else
+            printf '| Image | Package | Installed | Vulnerability | Severity | Status | Statement | Source |\n'
+            printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
+            printf '%s' "${rows}"
+        fi
+    } >>"${summary}"
+    log_result "Listed ${count:-0} suppressed finding(s) in the job summary"
+}
+
+if [ "${#suppressed_reports[@]}" -gt 0 ]; then
+    write_suppressed_summary
+fi
 
 if [ "${#unscanned[@]}" -gt 0 ]; then
     echo "::warning::Not scanned, no dhi.io credentials (set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN): ${unscanned[*]}"
