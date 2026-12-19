@@ -130,3 +130,11 @@ glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tes
 
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify --file '{1}'"
+
+# Blocks a push whose branch conflicts with its PR's base, before CI runs.
+# config-sync ships the script; `bash` runs it whatever its file mode.
+# use_stdin passes Git's ref updates to the script. See "Pre-push conflict
+# check" in config-sync/templates/README.md in DevSecNinja/.github.
+[pre-push.commands.conflict-check]
+run = "bash scripts/pre-push-conflict-check.sh {1} {2}"
+use_stdin = true
