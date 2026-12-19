@@ -368,7 +368,9 @@ In CI, unit and integration test files run in parallel. `test.yml` sets `jobs: "
 `bats --jobs N --no-parallelize-within-files`. Files run concurrently, but tests inside one file
 still run in order. Within-file parallelism polls with `sleep 1` and is slower for this suite's
 many sub-second tests. TAP output and the JUnit `report.xml` keep file order. When GNU parallel is
-missing, the script logs a warning and runs serially. E2E tests (`bats-e2e.yml`) stay serial.
+missing, the script logs a warning and runs serially. Status lines go to stderr, so stdout stays
+pure TAP. Set parallelism only with the `jobs` input: the script rejects `--jobs` in `bats-args`.
+E2E tests (`bats-e2e.yml`) stay serial.
 Unit and integration test files must not share mutable state with other files: use
 `BATS_TEST_TMPDIR` or `mktemp` instead of fixed `/tmp` paths, and avoid fixed ports.
 
