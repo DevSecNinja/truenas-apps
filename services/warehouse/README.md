@@ -2,15 +2,16 @@
 
 Personal data warehouse: a single PostgreSQL 18 database, `warehouse`, with one
 schema per export source. TripIt travel history is the first source and
-Untappd beer check-ins the next; more sources follow later. Data is queried
+Untappd beer check-ins the second; more sources follow later. Data is queried
 read-only, from the owner's workstation through a Postgres MCP server and
 through dashboards.
 
-**Status:** foundation and loader layers, pending first deployment. The
-foundation layer adds the database, its backup, and its metrics. The loader
-layer adds `warehouse-load`, a one-shot that lands export files from an SMB
-inbox, with TripIt as the first source. Untappd and the workstation route are
-follow-up changes listed under [Roadmap](#roadmap).
+**Status:** foundation, loader, and Untappd layers, pending first deployment.
+The foundation layer adds the database, its backup, and its metrics. The
+loader layer adds `warehouse-load`, a one-shot that lands export files from an
+SMB inbox, with TripIt as the first source. The Untappd layer adds the
+`untappd` source and its marts. The workstation route is a follow-up change
+listed under [Roadmap](#roadmap).
 
 ## Why
 
@@ -337,17 +338,22 @@ approving statement. Agents do not fill in this field._
 
 ## Data Model
 
-Schema `meta` holds every stored record. Source schemas such as `tripit`, and
-schema `mart`, hold only views and helper functions; the loader drops and
-recreates them on every run.
+Schema `meta` holds every stored record. Source schemas such as `tripit` and
+`untappd`, and schema `mart`, hold only views and helper functions; the loader
+drops and recreates them on every run.
 
 ```mermaid
 flowchart LR
-    Inbox["inbox/tripit/*.json"] -->|"dw_loader"| Meta["meta: raw_file, raw_record, raw_file_record"]
+    TripItInbox["inbox/tripit/*.json"] -->|"dw_loader"| Meta["meta: raw_file, raw_record, raw_file_record"]
+    UntappdInbox["inbox/untappd/*.json"] -->|"dw_loader"| Meta
     Meta --> Current["meta.raw_current"]
-    Current --> Typed["tripit: trip, item, flight_segment, stay"]
-    Current --> Private["tripit: *_private views"]
-    Typed --> Mart["mart.trip_days"]
+    Current --> TripIt["tripit: trip, item, flight_segment, stay"]
+    Current --> Untappd["untappd: checkin, beer, brewery, venue"]
+    Current --> Private["tripit and untappd: *_private views"]
+    TripIt --> TripDays["mart.trip_days"]
+    Untappd --> UntappdMarts["mart.untappd_* views"]
+    TripDays --> TripCheckins["mart.trip_checkins"]
+    Untappd --> TripCheckins
 ```
 
 ### Landing Schema
@@ -442,11 +448,140 @@ dropped key. Migration `0002_source_drop_keys` adds `meta.sources.drop_keys`.
 No purge or re-key path exists for profile data that already landed, and
 none is needed: nothing was deployed before the exclusion.
 
+### Untappd Schema
+
+| View              | Grain                                           | Main columns                                                                                                                                                             |
+| ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `untappd.beer`    | One row per beer                                | `beer_key`, `beer_id`, name, style, ABV, IBU, brewery, global ratings, `checkin_count`, `rating_count`, `avg_rating`, first and last check-in                            |
+| `untappd.brewery` | One row per brewery                             | `brewery_key`, `brewery_id`, name, city, state, country, `checkin_count`, `beer_count`, `rating_count`, `avg_rating`, first and last check-in                            |
+| `untappd.checkin` | One row per current check-in, including deleted | `checkin_id`, `checked_in_at`, `checkin_date`, beer, brewery, and venue attributes, `rating_score`, `flavor_profiles`, `tagged_friend_count`, `has_comment`, `has_photo` |
+| `untappd.venue`   | One row per venue                               | `venue_key`, name, city, state, country, coordinates, `checkin_count`, `beer_count`, first and last check-in                                                             |
+
+`untappd.checkin` has an `is_deleted` flag. `untappd.beer`,
+`untappd.brewery`, and `untappd.venue` count non-deleted check-ins only and
+take names and attributes from the newest check-in, because Untappd renames
+beers and breweries over time.
+
+- Times are UTC, as Untappd exports them; `checkin_date` is the UTC calendar
+    day.
+- `rating_score` is NULL when empty or `0`, because Untappd's smallest real
+    rating is 0.25. The global ratings follow the same rule.
+- `beer_key` is `bid` (or `beer_id`) and `brewery_key` is `brewery_id`. When
+    an id is missing, the key falls back to a hash of the names.
+- `venue_key` is always a hash of venue name, city, state, and country,
+    because the export has no venue id. Each field keeps its position in the
+    hash, so a missing city or state cannot merge two venues. Check-ins without
+    a venue have no `venue_key` and are not in `untappd.venue`.
+- Tagged friends appear only as `tagged_friend_count`, comments and photos
+    only as `has_comment` and `has_photo`; see
+    [Untappd Privacy](#untappd-privacy).
+
+Private view, readable only by `dw_read_private`:
+
+| View                      | Contents                                       |
+| ------------------------- | ---------------------------------------------- |
+| `untappd.checkin_private` | `checkin_id`, comment, photo URL, `is_deleted` |
+
+Helper SQL functions in `untappd` parse the export: `str`, `num`, `id`,
+`instant`, and `list`. They accept strings or numbers, treat an empty string
+or null as absent, and read a list from a comma-separated string or an array.
+
+### Untappd Export Contract
+
+The source reads the JSON file from Untappd's **Export check-ins**, available
+to Insiders and Supporter members on the Untappd website. Owners without
+Insiders can use the separate `untappd-exporter` skill in ai-toolkit, which
+writes the same shape.
+
+The file is a top-level JSON array of flat objects, one per check-in
+(`RECORDS_PATH=strict $[*]`), keyed by `checkin_id`. Strict mode makes a
+bare object fail the load; in lax mode it would become a one-record snapshot
+and flag every other check-in deleted. Keys:
+
+- **Beer:** `bid`, `beer_name`, `beer_type`, `beer_abv`, `beer_ibu`,
+    `beer_url`
+- **Brewery:** `brewery_id`, `brewery_name`, `brewery_city`, `brewery_state`,
+    `brewery_country`, `brewery_url`
+- **Check-in:** `checkin_id`, `created_at`, `checkin_url`, `rating_score`,
+    `serving_type`, `purchase_venue`, `flavor_profiles`, `total_toasts`,
+    `total_comments`
+- **Global ratings:** `global_rating_score`, `global_weighted_rating_score`
+- **Personal:** `comment`, `photo_url`, `tagged_friends`
+- **Venue:** `venue_name`, `venue_city`, `venue_state`, `venue_country`,
+    `venue_lat`, `venue_lng`
+
+Rules:
+
+- **Required:** `checkin_id` (a positive integer), `created_at`,
+    `beer_name`, and `brewery_name`. Every other key may be missing, empty, or
+    null.
+- **Beer id:** the export key is `bid`, not `beer_id`; `beer_id` is accepted
+    as well.
+- **Values:** strings or numbers; an empty string or null means absent.
+- **`created_at`:** `YYYY-MM-DD HH:MM:SS` in UTC, or ISO-8601 with an offset
+    or `Z`.
+- **Lists:** `flavor_profiles` and `tagged_friends` are a comma-separated
+    string or an array.
+- **Extra keys:** unknown keys, such as `venue_id` or `timezone_offset`, land
+    in `meta.raw_record`; the views ignore them.
+- **Full snapshot:** each file must hold the complete history
+    (`SNAPSHOT=full`). A check-in missing from the newest file is flagged
+    `is_deleted`, so a partial export would mark the rest deleted.
+
+<!-- dprint-ignore -->
+!!! warning "Export JSON, not CSV"
+    Untappd offers CSV and JSON on the same export page; choose JSON. The
+    loader parses each file on the server as JSON, and `FORMAT=json` is the
+    only supported format. Accepting CSV would mean changing the shared
+    `meta.load_file` and `load.sh`, which every source uses. The
+    `untappd-exporter` skill writes JSON as well.
+
+<!-- dprint-ignore -->
+!!! note "File size"
+    The [32 MiB intake limit](#inbox-intake-rules) applies to each export. At
+    roughly 1 KiB per check-in, a history of about 30,000 check-ins approaches
+    it. A larger file is rejected.
+
+### Untappd Privacy
+
+`comment`, `photo_url`, and `tagged_friends` are personal. Untappd's
+`source.conf` sets no `DROP_KEYS`, so all three land unchanged in
+`meta.raw_record` and the history stays complete.
+
+| Field            | Typed views and marts | Private view              | `meta.raw_record` |
+| ---------------- | --------------------- | ------------------------- | ----------------- |
+| `comment`        | `has_comment`         | `untappd.checkin_private` | Unchanged         |
+| `photo_url`      | `has_photo`           | `untappd.checkin_private` | Unchanged         |
+| `tagged_friends` | `tagged_friend_count` | None                      | Unchanged         |
+
+`untappd.checkin_private` is granted to `dw_read_private` only, which no login
+role holds by default. Friend names appear in no view, only in
+`meta.raw_record`, which no reader role can use.
+
+<!-- dprint-ignore -->
+!!! question "Owner decision: tagged friend names"
+    The default keeps friend names in `meta.raw_record` and shows only a count
+    in the views. Setting `DROP_KEYS=tagged_friends` in
+    `sources/untappd/source.conf` would stop them from landing. Dropping a key
+    changes the record hash, so each check-in that carries it gets a new
+    version. Decide before the first Untappd load: `sql/assert.sql` fails
+    every run while a landed record still holds a dropped key, and no purge
+    path exists.
+
 ### Mart Schema
 
-| View             | Grain                                             | Use                                              |
-| ---------------- | ------------------------------------------------- | ------------------------------------------------ |
-| `mart.trip_days` | One row per day of each planned, non-deleted trip | Later joins on `day`, such as check-ins on trips |
+| View                              | Grain                                               | Use                                                                              |
+| --------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `mart.trip_checkins`              | One row per planned trip with check-ins on its days | Check-ins, unique beers, and average rating, joined on the UTC check-in day      |
+| `mart.trip_days`                  | One row per day of each planned, non-deleted trip   | Joins on `day`, such as `mart.trip_checkins`                                     |
+| `mart.untappd_checkins_per_month` | One row per UTC month with check-ins                | Check-ins, unique beers, new beers, average rating                               |
+| `mart.untappd_ratings_vs_global`  | One row per rated beer with a global rating         | Own average, Untappd's weighted global rating, `rating_delta` (own minus global) |
+| `mart.untappd_top_breweries`      | One row per brewery                                 | Check-ins, unique beers, average rating, `checkin_rank`                          |
+| `mart.untappd_top_styles`         | One row per beer style; `Unknown` when missing      | Check-ins, unique beers, average rating, `checkin_rank`                          |
+
+The Untappd marts and `mart.trip_checkins` count non-deleted check-ins only.
+Months and days are UTC calendar periods. The top views are unordered; sort
+by `checkin_rank`.
 
 ## Loader
 
@@ -478,7 +613,8 @@ and the inbox read-only.
 8. **Assertions:** runs `sql/assert.sql` and each source's `assert.sql` once
     more as `warehouse`, after all files.
 9. **Summary:** logs one line of counts per source, for example
-    `tripit: trips=N skipped=N deleted=N items=N`.
+    `tripit: trips=N skipped=N deleted=N items=N` and
+    `untappd: checkins=N deleted=N beers=N breweries=N venues=N`.
 
 The loader then releases its lock and prints exactly one
 `dccd.backup: complete` line, or `dccd.backup: failed` on any error. A fast
@@ -499,6 +635,18 @@ settings of `dw_mcp` and `dw_bi` belong to the layers that enable those
 logins. `sources/tripit/assert.sql` checks that `tripit.trip` covers every
 current trip, that trip and item keys are unique, and that every planned trip
 has a valid date range.
+
+`sources/untappd/assert.sql` checks that:
+
+- `untappd.checkin` covers every current check-in;
+- every `checkin_id` is a unique positive integer;
+- every check-in has `beer_name`, `brewery_name`, and a parseable
+    `created_at`;
+- `rating_score`, when present, is within 0 to 5;
+- `venue_lat`, when present, is within -90 to 90, and `venue_lng` within -180
+    to 180.
+
+Every other Untappd field may be empty or null.
 
 ### Validation Before Commit
 
@@ -531,14 +679,14 @@ letter, use only lowercase letters, digits, and underscores, and must not be
 | `summary.sql` | Optional query that returns the count line for the log                    |
 | `views/*.sql` | Functions and views of the source schema, applied in file-name order      |
 
-| Key            | Meaning                                                                                      | TripIt             |
-| -------------- | -------------------------------------------------------------------------------------------- | ------------------ |
-| `DROP_KEYS`    | Optional comma-separated top-level record keys removed before hashing and landing            | `additionalData`   |
-| `FILE_GLOB`    | File pattern within `inbox/<name>/`; case-sensitive                                          | `*.json`           |
-| `FORMAT`       | Input format; only `json` is supported                                                       | `json`             |
-| `KEY_EXPR`     | SQL expression over `q.rec` that yields the natural key                                      | `q.rec ->> 'uuid'` |
-| `RECORDS_PATH` | SQL/JSON path to the records, lax mode                                                       | `$.trips[*]`       |
-| `SNAPSHOT`     | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full`             |
+| Key            | Meaning                                                                                      | TripIt             | Untappd                  |
+| -------------- | -------------------------------------------------------------------------------------------- | ------------------ | ------------------------ |
+| `DROP_KEYS`    | Optional comma-separated top-level record keys removed before hashing and landing            | `additionalData`   | None                     |
+| `FILE_GLOB`    | File pattern within `inbox/<name>/`; case-sensitive                                          | `*.json`           | `*.json`                 |
+| `FORMAT`       | Input format; only `json` is supported                                                       | `json`             | `json`                   |
+| `KEY_EXPR`     | SQL expression over `q.rec` that yields the natural key                                      | `q.rec ->> 'uuid'` | `q.rec ->> 'checkin_id'` |
+| `RECORDS_PATH` | SQL/JSON path to the records; lax mode unless it starts with `strict`                        | `$.trips[*]`       | `strict $[*]`            |
+| `SNAPSHOT`     | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full`             | `full`                   |
 
 Inside a load transaction, assertions run as `dw_loader`. They can read only
 the `meta` tables granted to it, the typed views, and `mart`, so a source
@@ -608,6 +756,8 @@ in the inbox until it is fixed or removed.
 - psql runs with `VERBOSITY=terse` and `SHOW_CONTEXT=never`.
 - Keys listed in `DROP_KEYS` never land; see
     [Profile Exclusion](#profile-exclusion).
+- Untappd comments, photo URLs, and tagged friends land in `meta` but stay
+    out of typed views and marts; see [Untappd Privacy](#untappd-privacy).
 
 ### Backup Ordering
 
@@ -646,7 +796,7 @@ not change either label.
 
 Export files reach the loader through the SMB share `warehouse-inbox` on
 svlnas. The owner copies each export into a per-source folder such as
-`tripit/`, and the next deployment loads it.
+`tripit/` or `untappd/`, and the next deployment loads it.
 
 The inbox is its own dataset, `vm-pool/warehouse-inbox`, mounted at
 `/mnt/vm-pool/warehouse-inbox`. The apps tree is `0770 truenas_admin`, and SMB
@@ -707,21 +857,22 @@ recursive application off.
 ### Create the Source Folder and Verify
 
 From Windows, connect to `\\svlnas\warehouse-inbox` as the personal user and
-create a folder `tripit`. Then, on svlnas:
+create the folders `tripit` and `untappd`. Then, on svlnas:
 
 ```sh
-sudo -u svc-app-warehouse ls -l /mnt/vm-pool/warehouse-inbox/tripit
+sudo -u svc-app-warehouse ls -l /mnt/vm-pool/warehouse-inbox/tripit /mnt/vm-pool/warehouse-inbox/untappd
 sudo -u svc-app-warehouse touch /mnt/vm-pool/warehouse-inbox/tripit/write-test
+sudo -u svc-app-warehouse touch /mnt/vm-pool/warehouse-inbox/untappd/write-test
 ```
 
-The first command must list the folder. The second must fail with
-`Permission denied`. If it succeeds, delete `write-test` and fix the ACL
+The first command must list both folders. The other two must fail with
+`Permission denied`. If either succeeds, delete `write-test` and fix the ACL
 before deploying.
 
 ### Copy Exports
 
-- Copy each export into its source folder, such as `tripit\`, with a
-    lowercase name ending in `.json`.
+- Copy each export into its source folder, such as `tripit\` or `untappd\`,
+    with a lowercase name ending in `.json`.
 - Copy files, not shortcuts or links; the loader rejects symbolic links and
     anything that is not a regular file.
 - Keep each file at or below 32 MiB.
@@ -734,6 +885,20 @@ before deploying.
 A rejected file fails the deployment and stays in the inbox until you fix or
 remove it. The loader log names it by position, such as `inbox file 3`, never
 by file name. See [Inbox Intake Rules](#inbox-intake-rules).
+
+#### Untappd Export
+
+1. On the Untappd website, as an Insiders or Supporter member, export your
+    check-ins and choose **JSON**. CSV is not accepted; see
+    [Untappd Export Contract](#untappd-export-contract).
+2. Copy the file into `\\svlnas\warehouse-inbox\untappd\` with a lowercase
+    name ending in `.json`. Always copy the complete history.
+3. Wait about 30 seconds after the copy completes, then run `dccd-all`.
+4. Check `sudo docker logs warehouse-load` for a line such as
+    `untappd: checkins=N deleted=N beers=N breweries=N venues=N`.
+
+Exports from the `untappd-exporter` skill go into the same folder; follow
+steps 2 to 4.
 
 ### Inbox Files and Backup
 
@@ -782,6 +947,23 @@ FROM tripit.stay
 WHERE NOT is_deleted
 GROUP BY country
 ORDER BY nights DESC;
+```
+
+Top ten beer styles by check-ins:
+
+```sql
+SELECT checkin_rank, beer_style, checkins, unique_beers, avg_rating
+FROM mart.untappd_top_styles
+ORDER BY checkin_rank
+LIMIT 10;
+```
+
+Check-ins and new beers per month:
+
+```sql
+SELECT month, checkins, new_beers, avg_rating
+FROM mart.untappd_checkins_per_month
+ORDER BY month;
 ```
 
 Recent loads:
@@ -1002,6 +1184,31 @@ its expected counts from `WAREHOUSE_TRIPIT_TRIPS` and
 The offline BATS suite (`tests/warehouse`, 20 cases) passed. The CI e2e job
 runs `tests/warehouse/e2e`.
 
+The Untappd layer adds `tests/warehouse/untappd.bats`, which checks offline
+the source contract, the privacy rules of the views, and the fixtures. It
+also adds Untappd cases to `tests/warehouse/e2e/loader.bats`: landing and
+counts, personal fields kept out of typed views, marts, and logs, equal typed
+rows across export shapes, deleted check-ins, contract violations that never
+become current, and venues that differ only in a missing location field. A
+disposable Podman run of the whole e2e file on 2026-12-17 passed 24 cases and
+skipped the 2 local-only acceptance cases.
+
+The fixtures are synthetic and hold the same five check-ins in three shapes:
+
+- `tests/warehouse/fixtures/untappd-legacy-export.json`: older Insiders
+    export; strings, comma-separated lists, and `YYYY-MM-DD HH:MM:SS` in UTC.
+- `tests/warehouse/fixtures/untappd-iso-export.json`: newer Insiders export;
+    numbers, arrays, ISO-8601 with an offset, and extra keys.
+- `tests/warehouse/fixtures/untappd-fallback-export.json`: the
+    `untappd-exporter` skill's fallback for accounts without Insiders;
+    ISO-8601 with `+00:00`, a `tagged_friends` array, and null for the beer
+    type, ABV and IBU, every venue field, the brewery location,
+    `flavor_profiles`, and the global ratings.
+
+An optional local case loads a real Untappd export when
+`WAREHOUSE_UNTAPPD_EXPORT` points to it and `WAREHOUSE_UNTAPPD_CHECKINS`
+holds the expected check-in count. It prints counts only.
+
 Not exercised: a TrueNAS host deployment, the real SMB share and its NFSv4
 ACL, and DCCD `-B` confirmation, which needs #1337.
 
@@ -1101,7 +1308,7 @@ On `svlnas`, the aliases must already be sourced from
 ### Loader Rollout
 
 1. Before deploying, create the inbox dataset, its ACL, the share, and the
-    `tripit` folder, and verify access, as described under
+    `tripit` and `untappd` folders, and verify access, as described under
     [Inbox Share](#inbox-share).
 2. Deploy:
 
@@ -1144,18 +1351,50 @@ On `svlnas`, the aliases must already be sourced from
     sudo docker exec warehouse-db psql -U warehouse -d warehouse -tAc "SELECT count(*) FROM meta.raw_record WHERE record ? 'additionalData'"
     ```
 
+### Untappd Rollout
+
+1. Settle the [tagged friend names decision](#untappd-privacy) before the
+    first Untappd load.
+2. If the `untappd` folder does not exist yet, create it and verify access as
+    described under
+    [Create the Source Folder and Verify](#create-the-source-folder-and-verify).
+3. Export the check-in history as JSON and copy it into
+    `\\svlnas\warehouse-inbox\untappd\`; see [Untappd Export](#untappd-export).
+4. Deploy, and run `dccd-all` once more if the file is reported as deferred:
+
+    ```sh
+    dccd-all
+    ```
+
+5. Check the loader log:
+
+    ```sh
+    sudo docker logs warehouse-load
+    ```
+
+    It must show one `dccd.backup: complete` line and a count line such as
+    `untappd: checkins=N deleted=0 beers=N breweries=N venues=N`, where
+    `checkins` is the number of check-ins in the export. The first export
+    flags nothing deleted.
+6. Run the acceptance query on svlnas; the counts must match the log line:
+
+    ```sh
+    sudo docker exec warehouse-db psql -U warehouse -d warehouse -c "SELECT count(*) FILTER (WHERE NOT is_deleted) AS checkins, (SELECT count(*) FROM untappd.beer) AS beers FROM untappd.checkin"
+    ```
+
 ## Roadmap
 
-The generic loader and the TripIt source are part of this stack; see
-[Loader](#loader). `mart.trip_days` is the first mart view.
+The generic loader and the TripIt and Untappd sources are part of this stack;
+see [Loader](#loader). The mart views are `mart.trip_days`, the Untappd
+marts, and `mart.trip_checkins`, the first cross-source view.
 
 <!-- dprint-ignore -->
 !!! note "Not yet implemented"
     The items below are planned follow-up changes. None of them is part of
     this stack yet.
 
-1. **Untappd and more marts:** the Untappd source, plus cross-source views in
-    `mart`, such as check-ins on trip days.
+1. **More marts:** further cross-source views in `mart`, such as check-ins
+    matched to trips by location as well as by date.
 2. **Workstation access:** a Traefik TCP route on `:5432` with Postgres
     STARTTLS gated by mTLS (client certificate), allowlisted to LAN and
     WireGuard. Its one-shot `warehouse-db-roles` gives `dw_mcp` its login,

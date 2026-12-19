@@ -2,13 +2,17 @@
 # End-to-end test of the warehouse loader against a disposable copy of the
 # stack: real PostgreSQL, the real warehouse-load service and the synthetic
 # TripIt fixture (ported, unchanged, from the owner's earlier TripIt-to-TREK
-# importer, which this loader replaces). Needs a Compose provider with a
-# Docker-compatible engine. Tests run in order and share one database.
+# importer, which this loader replaces). The Untappd tests use three
+# synthetic fixtures of the same five check-ins: the legacy Insiders export,
+# a newer ISO-8601 Insiders export, and the fallback exporter's shape. Needs a
+# Compose provider with a Docker-compatible engine. Tests run in order and
+# share one database.
 #
 # Optional: WAREHOUSE_TRIPIT_EXPORT=<path to a real TripIt export.json> with
 # WAREHOUSE_TRIPIT_TRIPS and WAREHOUSE_TRIPIT_ITEMS (the expected counts) runs
-# the acceptance check locally. It prints counts only; never commit or copy the
-# export into the repository.
+# the acceptance check locally. WAREHOUSE_UNTAPPD_EXPORT with
+# WAREHOUSE_UNTAPPD_CHECKINS does the same for Untappd. Both print counts
+# only; never commit or copy an export into the repository.
 
 setup_file() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
@@ -86,6 +90,12 @@ sql() {
     compose exec -T warehouse-db psql -X -U postgres -d warehouse -v ON_ERROR_STOP=1 -tA -c "$1"
 }
 
+# Query as a role without a login, through the local superuser.
+sql_role() {
+    compose exec -T warehouse-db psql -X -q -U postgres -d warehouse -v ON_ERROR_STOP=1 -tA \
+        -c "SET ROLE $1" -c "$2"
+}
+
 # Query over TCP as another role.
 sql_as() {
     compose exec -T -e PGPASSWORD="$2" warehouse-db \
@@ -126,6 +136,22 @@ absent() {
 
 completions() {
     grep -c '^dccd\.backup: complete$' <<<"${output}" || true
+}
+
+UNTAPPD_FIXTURES="${BATS_TEST_DIRNAME}/../fixtures"
+# Fingerprint of the typed check-in columns, without the version timestamps.
+UNTAPPD_TYPED="SELECT md5(string_agg(row(c.checkin_id, c.checked_in_at, c.checkin_date, c.beer_key,
+    c.beer_name, c.beer_style, c.beer_abv, c.beer_ibu, c.brewery_key, c.brewery_country, c.venue_key,
+    c.venue_lat, c.venue_lng, c.rating_score, c.serving_type, c.flavor_profiles, c.tagged_friend_count,
+    c.total_toasts, c.total_comments, c.global_weighted_rating_score, c.has_comment, c.has_photo,
+    c.is_deleted)::text, '|' ORDER BY c.checkin_id)) FROM untappd.checkin AS c"
+
+# Writes an Untappd export into the inbox with a fixed modification time.
+put_untappd() {
+    local name=$1 mtime=$2
+    cat >"${INBOX}/untappd/${name}"
+    chmod 0644 "${INBOX}/untappd/${name}"
+    touch -d "${mtime}" "${INBOX}/untappd/${name}"
 }
 
 @test "the first run lands the synthetic export and plans it like the earlier importer" {
@@ -392,6 +418,168 @@ completions() {
     [ "$(sql "SELECT string_agg(left(trip_uuid, 8) || ':' || is_deleted, ' ' ORDER BY is_deleted)
         FROM tripit.item WHERE item_key = '10000000-0000-4000-8000-000000000001'")" = "bbbbbbbb:false aaaaaaaa:true" ]
 }
+@test "an Untappd export lands check-ins, beers, breweries, venues and marts" {
+    mkdir -p "${INBOX}/untappd"
+    chmod 0755 "${INBOX}/untappd"
+    put_untappd legacy.json '2026-01-01 12:00:00' <"${UNTAPPD_FIXTURES}/untappd-legacy-export.json"
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    [ "$(completions)" -eq 1 ]
+    grep -q 'untappd: file [0-9a-f]\{12\} loaded run=[0-9]* records=5 new=5 changed=0 unchanged=0 deleted=0' <<<"${output}"
+    grep -q 'untappd: checkins=5 deleted=0 beers=4 breweries=2 venues=2' <<<"${output}"
+
+    [ "$(sql "SELECT (checked_in_at AT TIME ZONE 'UTC') || '|' || checkin_date || '|' || beer_abv || '|'
+        || rating_score || '|' || array_to_string(flavor_profiles, ',') || '|' || tagged_friend_count
+        || '|' || has_comment || '|' || has_photo FROM untappd.checkin WHERE checkin_id = 1000001")" = \
+        "2025-01-15 19:30:00|2025-01-15|6.5|4.25|hoppy,citrus|2|true|true" ]
+    # An empty rating and Untappd's 0 both mean not rated.
+    [ "$(sql "SELECT string_agg(checkin_id::text, ',' ORDER BY checkin_id) FROM untappd.checkin
+        WHERE rating_score IS NULL")" = "1000004,1000005" ]
+    [ "$(sql "SELECT checkin_count || '|' || avg_rating || '|' || global_weighted_rating_score
+        FROM untappd.beer WHERE beer_id = 2001")" = "2|4.00|3.8" ]
+    [ "$(sql "SELECT brewery_name || '|' || checkin_count || '|' || beer_count
+        FROM untappd.brewery WHERE brewery_id = 3001")" = "Example Brewing Co.|3|2" ]
+    [ "$(sql "SELECT venue_name || '|' || checkin_count || '|' || venue_lat || '|' || venue_lng
+        FROM untappd.venue WHERE venue_city = 'Amsterdam'")" = "Test Taproom|2|52.37|4.89" ]
+
+    [ "$(sql "SELECT string_agg(to_char(month, 'YYYY-MM') || '=' || checkins || '/' || new_beers, ' ' ORDER BY month)
+        FROM mart.untappd_checkins_per_month")" = "2025-01=1/1 2025-02=1/0 2025-05=2/2 2025-06=1/1" ]
+    [ "$(sql "SELECT beer_style || '|' || checkins FROM mart.untappd_top_styles WHERE checkin_rank = 1")" = \
+        "IPA - American|2" ]
+    [ "$(sql "SELECT brewery_name || '|' || checkins FROM mart.untappd_top_breweries WHERE checkin_rank = 1")" = \
+        "Example Brewing Co.|3" ]
+    [ "$(sql "SELECT string_agg(beer_name || '=' || rating_delta, ',' ORDER BY beer_name)
+        FROM mart.untappd_ratings_vs_global")" = "Synthetic Pale Ale=0.20,Synthetic Quad=0.45" ]
+    [ "$(sql "SELECT left(trip_uuid, 8) || '|' || checkins FROM mart.trip_checkins")" = "bbbbbbbb|1" ]
+}
+
+@test "Untappd comments, photos and tagged friends stay out of typed views, marts and logs" {
+    local view
+    for view in untappd.checkin untappd.beer untappd.brewery untappd.venue \
+        mart.untappd_checkins_per_month mart.untappd_top_styles mart.untappd_top_breweries \
+        mart.untappd_ratings_vs_global mart.trip_checkins; do
+        [ "$(sql "SELECT count(*) FROM ${view} AS v WHERE row_to_json(v)::text ~* 'marker'")" = "0" ] || {
+            echo "personal field exposed by ${view}"
+            return 1
+        }
+    done
+    # Kept unchanged in meta; comment and photo only in the private view.
+    [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE source = 'untappd'
+        AND record ->> 'tagged_friends' LIKE '%friend-marker-alpha%'")" = "1" ]
+    [ "$(sql "SELECT comment || '|' || (photo_url IS NOT NULL) FROM untappd.checkin_private
+        WHERE checkin_id = 1000001")" = "SYNTHETIC-COMMENT-MARKER first pour|true" ]
+    if sql "SELECT pg_get_viewdef('untappd.checkin_private')" | grep -q tagged_friends; then
+        echo "tagged friends exposed by untappd.checkin_private"
+        return 1
+    fi
+
+    [ "$(sql_role dw_mcp "SELECT count(*) FROM untappd.checkin")" = "5" ]
+    run sql_role dw_mcp "SELECT count(*) FROM untappd.checkin_private"
+    [ "${status}" -ne 0 ]
+    grep -q 'permission denied' <<<"${output}"
+    [ "$(sql_role dw_bi "SELECT count(*) FROM mart.untappd_top_styles")" = "4" ]
+    run sql_role dw_bi "SELECT count(*) FROM untappd.checkin"
+    [ "${status}" -ne 0 ]
+
+    run_loader
+    [ "${status}" -eq 0 ]
+    absent 'MARKER' "${output}"
+    absent 'friend-marker' "${output}"
+    absent 'MARKER' "$(compose logs warehouse-db 2>&1)"
+}
+
+@test "an ISO-era Untappd export of the same history gives the same typed rows" {
+    before="$(sql "${UNTAPPD_TYPED}")"
+    put_untappd iso.json '2026-02-01 12:00:00' <"${UNTAPPD_FIXTURES}/untappd-iso-export.json"
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    # Numbers instead of strings, arrays instead of lists, local offsets and
+    # extra keys are new versions with the same meaning.
+    grep -q 'untappd: file [0-9a-f]\{12\} loaded run=[0-9]* records=5 new=0 changed=5 unchanged=0 deleted=0' <<<"${output}"
+    [ "$(sql "${UNTAPPD_TYPED}")" = "${before}" ]
+    [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE source = 'untappd' AND record ? 'venue_id'")" = "5" ]
+}
+
+@test "the fallback exporter shape loads with its missing fields as nulls" {
+    times="SELECT string_agg(checkin_id || '@' || (checked_in_at AT TIME ZONE 'UTC'), ',' ORDER BY checkin_id)
+        FROM untappd.checkin"
+    before="$(sql "${times}")"
+    put_untappd fallback.json '2026-03-01 12:00:00' <"${UNTAPPD_FIXTURES}/untappd-fallback-export.json"
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    grep -q 'untappd: file [0-9a-f]\{12\} loaded run=[0-9]* records=5 new=0 changed=5 unchanged=0 deleted=0' <<<"${output}"
+    grep -q 'untappd: checkins=5 deleted=0 beers=4 breweries=2 venues=0' <<<"${output}"
+    [ "$(sql "${times}")" = "${before}" ]
+    [ "$(sql "SELECT count(*) FROM untappd.checkin WHERE beer_style IS NULL AND beer_abv IS NULL
+        AND venue_key IS NULL AND brewery_country IS NULL AND global_weighted_rating_score IS NULL
+        AND flavor_profiles = '{}'")" = "5" ]
+    [ "$(sql "SELECT sum(tagged_friend_count) FROM untappd.checkin")" = "3" ]
+    [ "$(sql "SELECT count(*) FROM mart.untappd_ratings_vs_global")" = "0" ]
+}
+
+@test "a newer Untappd export flags a removed check-in as deleted" {
+    jq 'map(select(.checkin_id != "1000005"))' "${UNTAPPD_FIXTURES}/untappd-legacy-export.json" |
+        put_untappd removed.json '2026-04-01 12:00:00'
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    grep -q 'untappd: file [0-9a-f]\{12\} loaded run=[0-9]* records=4 new=0 changed=0 unchanged=4 deleted=1' <<<"${output}"
+    grep -q 'untappd: checkins=4 deleted=1 beers=3 breweries=2 venues=2' <<<"${output}"
+    [ "$(sql "SELECT is_deleted FROM untappd.checkin WHERE checkin_id = 1000005")" = "t" ]
+}
+
+@test "Untappd files that break the contract never become current" {
+    local state filter expected
+    state="SELECT (SELECT count(*) FROM meta.raw_file WHERE source = 'untappd') || '/'
+        || (SELECT count(*) FROM meta.raw_record WHERE source = 'untappd') || '/' || (${UNTAPPD_TYPED})"
+    before="$(sql "${state}")"
+    while IFS='|' read -r filter expected; do
+        jq "${filter}" "${UNTAPPD_FIXTURES}/untappd-legacy-export.json" |
+            put_untappd invalid.json '2026-05-01 12:00:00'
+        run_loader
+        rm -f "${INBOX}/untappd/invalid.json"
+        [ "${status}" -ne 0 ] || {
+            echo "loaded: ${filter}"
+            return 1
+        }
+        grep -q -- "${expected}" <<<"${output}" || {
+            echo "${output}"
+            echo "expected '${expected}' for ${filter}"
+            return 1
+        }
+        [ "$(sql "${state}")" = "${before}" ]
+    done <<'EOF'
+.[0].rating_score = "7"|untappd rating_score outside 0 to 5
+.[0].rating_score = "great"|untappd rating_score outside 0 to 5
+.[0].rating_score = {}|untappd rating_score outside 0 to 5
+.[0].venue_lat = "95"|untappd venue_lat or venue_lng out of range
+.[2].venue_lng = -181|untappd venue_lat or venue_lng out of range
+.[0].venue_lat = []|untappd venue_lat or venue_lng out of range
+.[2].venue_lng = true|untappd venue_lat or venue_lng out of range
+.[1].beer_name = ""|without beer_name, brewery_name or a valid created_at
+.[1].brewery_name = null|without beer_name, brewery_name or a valid created_at
+.[1].created_at = "yesterday"|without beer_name, brewery_name or a valid created_at
+.[0].checkin_id = "abc"|without a positive integer checkin_id
+.[0].checkin_id = .[1].checkin_id|records repeat a key
+{checkins: .}|failed while extracting records
+.[0]|failed while extracting records
+EOF
+}
+
+@test "venues that differ only in which location field is missing stay separate" {
+    jq '.[0] += {venue_city: "Victoria", venue_state: null, venue_country: "Australia"}
+        | .[3] += {venue_city: null, venue_state: "Victoria", venue_country: "Australia"}' \
+        "${UNTAPPD_FIXTURES}/untappd-legacy-export.json" | put_untappd venues.json '2026-06-01 12:00:00'
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    grep -q 'untappd: checkins=5 deleted=0 beers=4 breweries=2 venues=3' <<<"${output}"
+    [ "$(sql "SELECT count(DISTINCT venue_key) FROM untappd.checkin WHERE venue_name = 'Test Taproom'")" = "2" ]
+}
+
 @test "the backup runs only after a successful load and waits for a running loader" {
     run compose up -d --wait --wait-timeout 300
     echo "${output}"
@@ -434,4 +622,20 @@ completions() {
     [ "${status}" -eq 0 ]
     grep -q "tripit: trips=${WAREHOUSE_TRIPIT_TRIPS} skipped=[0-9]* deleted=[0-9]* items=${WAREHOUSE_TRIPIT_ITEMS}$" <<<"${output}"
     [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE record ? 'additionalData'")" = "0" ]
+}
+
+@test "a real Untappd export loads the expected check-ins (local only)" {
+    [ -n "${WAREHOUSE_UNTAPPD_EXPORT:-}" ] || skip "set WAREHOUSE_UNTAPPD_EXPORT to run the acceptance count"
+    if [ -z "${WAREHOUSE_UNTAPPD_CHECKINS:-}" ]; then
+        echo "set WAREHOUSE_UNTAPPD_CHECKINS to the expected count"
+        return 1
+    fi
+    mkdir -p "${INBOX}/untappd"
+    chmod 0755 "${INBOX}/untappd"
+    put_untappd real-export.json '2026-12-01 12:00:00' <"${WAREHOUSE_UNTAPPD_EXPORT}"
+    run_loader
+    rm -f "${INBOX}/untappd/real-export.json"
+    grep -E '^warehouse-load: untappd: (checkins|file)' <<<"${output}" | sed 's/run=[0-9]*//'
+    [ "${status}" -eq 0 ]
+    grep -q "untappd: checkins=${WAREHOUSE_UNTAPPD_CHECKINS} deleted=" <<<"${output}"
 }
