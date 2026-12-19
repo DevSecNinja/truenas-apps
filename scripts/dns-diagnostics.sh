@@ -52,6 +52,9 @@ DOMAIN_SOURCE="environment"
 UNBOUND_IP=""
 PROBE_IMAGE=""
 PROBE_QUEUE=""
+# unset drops an export inherited from the caller, so the password loaded later
+# never reaches the environment of timeout, sudo or docker.
+unset REDIS_PW
 REDIS_PW=""
 DOCKER=(docker)
 SUDO=()

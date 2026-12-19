@@ -8,6 +8,7 @@
 
 set -uo pipefail
 printf 'docker %s\n' "$*" >>"${MOCK_CALLS}"
+[ -z "${REDIS_PW:-}" ] || printf 'env REDIS_PW=%s\n' "${REDIS_PW}" >>"${MOCK_CALLS}"
 
 answer() {
   local id="$1" srv="$2" port="$3" name="$4" type="$5" flags="$6"

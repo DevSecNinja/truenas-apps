@@ -193,7 +193,8 @@ MOCK
 }
 
 @test "dns-diagnostics: healthy stack passes without leaking the password or domain" {
-    run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
+    # An exported REDIS_PW from the caller must not carry the loaded password to docker.
+    REDIS_PW=decoy run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
     assert_success
     assert_output --partial "PASS  adguard-unbound healthy"
     assert_output --partial "PASS  Unbound 172.30.53.2:5335 refuses clients other than AdGuard"
