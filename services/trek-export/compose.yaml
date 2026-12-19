@@ -1,0 +1,124 @@
+---
+# TREK exporter: a one-shot backup job that keeps an organized, human- and
+# machine-readable copy of every trip under ./data/export, read from TREK's
+# read-only Public API v1 through the Internal API gateway. It runs with the
+# db-backup sidecars on every deployment and `dccd.sh -B` confirms it through
+# the dccd.backup=oneshot label (see README.md and docs/BACKUP.md).
+services:
+  # Validates the key format, then prepares the private runtime roots for the
+  # svc-app-trek-export identity. Never touches ./config (git-tracked).
+  trek-export-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: trek-export-init
+    environment:
+      TREK_API_KEY: ${TREK_API_KEY:-}
+    env_file:
+      - path: ../shared/env/tz.env
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Assign the runtime directories to svc-app-trek-export.
+      - FOWNER # Tighten permissions after transferring ownership.
+      - DAC_OVERRIDE # Traverse the private directories on subsequent starts.
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        case "$${TREK_API_KEY}" in
+          ""|GENERATE|CHANGE_ME)
+            echo "ERROR: the TREK exporter requires a populated TREK_API_KEY" >&2
+            exit 1
+            ;;
+          trek_*) ;;
+          *)
+            echo "ERROR: TREK_API_KEY must be a TREK API key (trek_...)" >&2
+            exit 1
+            ;;
+        esac
+        umask 077
+        for dir in /data /data/export /data/state; do
+          mkdir -p "$${dir}"
+          chown 3137:3137 "$${dir}"
+          chmod 700 "$${dir}"
+        done
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/data/state"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  trek-export:
+    image: dhi.io/python:3.14-debian13
+    container_name: trek-export
+    depends_on:
+      trek-export-init:
+        condition: service_completed_successfully
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "3137:3137" # svc-app-trek-export; provision with truenas-prep-app.sh.
+    environment:
+      TREK_API_KEY: ${TREK_API_KEY:-}
+      TREK_URL: http://trek.internal-api:8446
+      EXPORT_DIR: /export
+      STATE_DIR: /state
+      # Paces requests under TREK's 120 requests per minute per-user limit.
+      REQUEST_INTERVAL_SECONDS: "0.6"
+      DEADLINE_SECONDS: "900"
+      MIN_RUNTIME_SECONDS: "4"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command:
+      - "python3"
+      - "/app/trek_export.py"
+    restart: "no"
+    networks:
+      - api-trek-export # Internal; reaches only Traefik's internal-api entrypoint
+    mem_limit: 128m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    volumes:
+      - ./config:/app:ro
+      - ./data/export:/export
+      - ./data/state:/state
+    labels:
+      # `dccd.sh -B` confirms exit 0, freshness and one "dccd.backup: complete" line.
+      - "dccd.backup=oneshot"
+      - "config.sha256=${CONFIG_HASH:-}"
+    healthcheck:
+      # Healthy while running; MIN_RUNTIME_SECONDS keeps a fast success alive
+      # past the first probe so `up --wait` accepts it, while an early failure
+      # exits first and fails the deployment.
+      test:
+        - "CMD"
+        - "python3"
+        - "-c"
+        - "import os; os.stat('/state')"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+
+networks:
+  # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist).
+  api-trek-export:
+    name: api-trek-export
+    external: true

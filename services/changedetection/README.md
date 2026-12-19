@@ -16,14 +16,14 @@ filtering proxy. No browser version exception is active.
 
 ## Access and Authentication
 
-| Property       | Configuration                                                                                                   |
-| -------------- | --------------------------------------------------------------------------------------------------------------- |
-| URL            | `https://changedetection.${DOMAINNAME}`                                                                         |
-| Traefik router | `changedetection-rtr`, HTTPS, `chain-auth@file`                                                                 |
-| Monitor router | `changedetection-monitor`, internal `monitoring` entrypoint, `chain-no-auth@file`, one static favicon path only |
-| App listener   | Fixed internal port `5000`; no host-published port                                                              |
-| API access     | Behind the same SSO middleware as the entire UI; the monitor router does not reach it                           |
-| Monitoring     | Container health checks and Gatus with email and custom alerts; see [Monitoring](#monitoring)                   |
+| Property       | Configuration                                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| URL            | `https://changedetection.${DOMAINNAME}`                                                                                  |
+| Traefik router | `changedetection-rtr`, HTTPS, `chain-auth@file`                                                                          |
+| Monitor router | `changedetection-monitor`, internal `monitoring` entrypoint, `chain-no-auth@file`, `GET` on one static favicon path only |
+| App listener   | Fixed internal port `5000`; no host-published port                                                                       |
+| API access     | Behind the same SSO middleware as the entire UI; the monitor router does not reach it                                    |
+| Monitoring     | Container health checks and Gatus with email and custom alerts; see [Monitoring](#monitoring)                            |
 
 An application API key does not bypass Traefik SSO. An optional application
 password can be configured under **Settings** as an additional control; this
@@ -34,10 +34,10 @@ is not a new-user account registration flow.
 Gatus checks the app through `changedetection-monitor` on Traefik's internal
 `monitoring` entrypoint; see the
 [Gatus Internal Monitoring Entrypoint](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint).
-The rule adds an exact `Path()` to the host match, so only
-`/static/favicons/favicon-32x32.png` bypasses SSO. The app serves bundled
-`/static/<group>/<file>` assets without a login. The UI, API, screenshots and
-watch data stay behind `changedetection-rtr`.
+The rule adds an exact `Path()` and `Method(GET)` to the host match, so only
+`GET` requests for `/static/favicons/favicon-32x32.png` bypass SSO. The app
+serves bundled `/static/<group>/<file>` assets without a login. The UI, API,
+screenshots and watch data stay behind `changedetection-rtr`.
 
 | Gatus label          | Value                                                        |
 | -------------------- | ------------------------------------------------------------ |
@@ -58,8 +58,9 @@ Alerts follow the shared [Gatus alerting](gatus.md#alerting) thresholds.
 ## Architecture
 
 The application uses the upstream-supported
-`docker.io/dgtlmoon/changedetection.io:0.60.7` image, pinned to
-`sha256:096dae27b5d677b89f0e810fff95a70403271aa3ff3b6437952d2db9be7e74c5`.
+`docker.io/dgtlmoon/changedetection.io` image. Its current tag and digest pin
+are in [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/changedetection/compose.yaml),
+which Renovate updates.
 No smaller or DHI alternative has been adopted for the application itself.
 
 ### Services

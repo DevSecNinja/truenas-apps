@@ -84,9 +84,11 @@ services:
       # joins those networks to scrape the exporters' :9187 endpoint. These
       # apps run on svlnas only — compose.svlazext.yaml drops these networks
       # via `networks: !override`.
+      - airtrail-backend
       - dawarich-backend
       - immich-backend
       - outline-backend
+      - warehouse-backend
     mem_limit: ${MEM_LIMIT:-512m}
     pids_limit: 200
     security_opt:
@@ -147,7 +149,7 @@ services:
       - "traefik.http.routers.alloy-rtr.service=alloy-svc"
       - "traefik.http.services.alloy-svc.loadbalancer.server.port=12345"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy.${DOMAINNAME}`)"
+      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy.${DOMAINNAME}`) && Path(`/-/ready`) && Method(`GET`)"
       - "traefik.http.routers.alloy-monitor.entrypoints=monitoring"
       - "traefik.http.routers.alloy-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.alloy-monitor.service=alloy-svc"
@@ -156,12 +158,16 @@ services:
       - "gatus.headers.Host=alloy.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+      # Config hash — triggers container recreation when ./config changes.
+      # Alloy only reloads config.alloy on SIGHUP or POST /-/reload; it does
+      # not watch the file, so without this label edits never take effect.
+      - "config.sha256=${CONFIG_HASH:-}"
 
   # LinuxServer socket-proxy runs as root by design (requires Docker socket access).
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   alloy-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: alloy-docker-proxy
     deploy:
       update_config:
@@ -182,6 +188,9 @@ services:
       - NETWORKS=1 # Required: discovery.docker queries /networks to compute network labels
       - PING=1 # Required: socket-proxy healthcheck endpoint
       - VERSION=1 # Required: Docker API version negotiation
+      # Required: loki.source.docker tails /containers/{id}/logs. socket-proxy
+      # 3.4.3+ denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
+      - ALLOW_LOGS=1
       - POST=0 # Disallow any POST operations (effectively read-only)
     security_opt:
       - no-new-privileges=true
@@ -206,6 +215,7 @@ services:
 networks:
   alloy-frontend:
     name: alloy-frontend
+    enable_ipv6: false
     driver: bridge
     # Pinned subnet so Traefik's metrics-ipallowlist middleware (in
     # config/rules/middlewares.yml) can restrict :8082 (Prometheus metrics
@@ -215,6 +225,7 @@ networks:
         - subnet: 172.30.100.8/29
   alloy-backend:
     name: alloy-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   dawarich-backend:
@@ -223,6 +234,12 @@ networks:
   immich-backend:
     name: immich-backend
     external: true
+  airtrail-backend:
+    name: airtrail-backend
+    external: true
   outline-backend:
     name: outline-backend
+    external: true
+  warehouse-backend:
+    name: warehouse-backend
     external: true

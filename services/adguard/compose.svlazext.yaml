@@ -3,7 +3,8 @@
 # Applied automatically by dccd.sh -S svlazext on top of compose.yaml.
 #
 # Overrides:
-# - Labels: adjusts dashboard hostname for the svlazext instance
+# - Labels: adjusts dashboard hostname for the svlazext instance and keeps
+#   the config.sha256 config-change label
 services:
   adguard:
     labels: !override
@@ -17,8 +18,12 @@ services:
       - "traefik.docker.network=adguard-frontend"
       ## HTTP Routers
       - "traefik.http.routers.adguard-rtr.rule=Host(`adguard-ext.${DOMAINNAME}`)"
+      - "traefik.http.routers.adguard-rtr.entrypoints=https"
       ## Middlewares
       - "traefik.http.routers.adguard-rtr.middlewares=chain-auth@file"
       ## HTTP Services
       - "traefik.http.routers.adguard-rtr.service=adguard"
       - "traefik.http.services.adguard.loadbalancer.server.port=80"
+      # Config hash: `!override` drops the base label, so repeat it here.
+      # tests/dccd/unit/server_override_config_hash.bats enforces it.
+      - "config.sha256=${CONFIG_HASH:-}"

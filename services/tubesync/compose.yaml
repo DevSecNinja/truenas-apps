@@ -58,7 +58,7 @@ services:
       # Homepage
       - homepage.group=Media
       - homepage.name=TubeSync
-      - homepage.icon=sh-tubesync
+      - homepage.icon=sh-tubesync-light
       - homepage.href=https://tubesync.${DOMAINNAME}
       - homepage.description=YouTube Library
       # Traefik
@@ -73,7 +73,7 @@ services:
       - "traefik.http.routers.tubesync-rtr.service=tubesync"
       - "traefik.http.services.tubesync.loadbalancer.server.port=4848"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.tubesync-monitor.rule=Host(`tubesync.${DOMAINNAME}`)"
+      - "traefik.http.routers.tubesync-monitor.rule=Host(`tubesync.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.tubesync-monitor.entrypoints=monitoring"
       - "traefik.http.routers.tubesync-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.tubesync-monitor.service=tubesync"
@@ -87,4 +87,5 @@ services:
 networks:
   tubesync-frontend:
     name: tubesync-frontend
+    enable_ipv6: false
     driver: bridge

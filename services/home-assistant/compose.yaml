@@ -48,7 +48,7 @@ services:
   #                "[Errno 1] Operation not permitted" and the DHCP
   #                integration silently stops tracking devices.
   home-assistant:
-    image: ghcr.io/home-assistant/home-assistant:2026.12.0@sha256:c9919da0a62f34530d1c640e15c4ec145e86360e22c30d6c55fb59304824f6b6
+    image: ghcr.io/home-assistant/home-assistant:2026.12.2@sha256:03c0f60f78b6957be16883a996aca11ba3b8bb9cdde4110e6f926a85cdcb2c6d
     container_name: home-assistant
     depends_on:
       home-assistant-init:
@@ -102,6 +102,7 @@ services:
       - "traefik.docker.network=home-assistant-frontend"
       ## HTTP Routers
       - "traefik.http.routers.home-assistant-rtr.rule=Host(`home-assistant.${DOMAINNAME}`)"
+      - "traefik.http.routers.home-assistant-rtr.entrypoints=https"
       ## Middlewares
       # HA enforces its own authentication (login page, MFA,
       # long-lived access tokens). The Companion mobile app authenticates
@@ -114,7 +115,7 @@ services:
       - "traefik.http.routers.home-assistant-rtr.service=home-assistant"
       - "traefik.http.services.home-assistant.loadbalancer.server.port=8123"
       ## Monitoring (Gatus — internal entrypoint only)
-      - "traefik.http.routers.home-assistant-monitor.rule=Host(`home-assistant.${DOMAINNAME}`)"
+      - "traefik.http.routers.home-assistant-monitor.rule=Host(`home-assistant.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.home-assistant-monitor.entrypoints=monitoring"
       - "traefik.http.routers.home-assistant-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.home-assistant-monitor.service=home-assistant"
@@ -193,6 +194,7 @@ services:
 networks:
   home-assistant-frontend:
     name: home-assistant-frontend
+    enable_ipv6: false
     driver: bridge
   iot-backend:
     name: iot-backend

@@ -1031,7 +1031,7 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. Dawarich, Open Archiver, and Pocket ID use
+in their compose files today. AirTrail, Dawarich, Open Archiver, Pocket ID, TREK, and Warehouse use
 `docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
 `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
@@ -1050,10 +1050,15 @@ deployment, or storage-layer recovery.
 ### Covered Databases
 
 The table describes configured coverage, not proof of deployment or that the
-latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
+latest run succeeded. Pocket ID, TREK and AirTrail run on svlnas; their
+documented restore evidence is synthetic, not a production restore.
+Warehouse's sidecar is configured for post-merge deployment; its
+[evidence is synthetic](#warehouse-synthetic-restore-evidence), and host
+coverage is not yet verified.
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
+| AirTrail       | PostgreSQL                                          | `airtrail-db-backup`       | nfrastack 4.9.2 | GPG        | `services/airtrail/backups/db-backup/`       |
 | Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4    | GPG        | `services/bitwarden/backups/db-backup/`      |
 | Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2 | GPG        | `services/dawarich/backups/db-backup/`       |
 | Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4    | GPG        | `services/gatus/backups/db-backup/`          |
@@ -1064,16 +1069,17 @@ latest run succeeded. Pocket ID is a controlled post-merge pilot, not deployed.
 | Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02) | `open-archiver-db-backup`  | nfrastack 4.9.2 | GPG        | `services/open-archiver/backups/db-backup/`  |
 | Outline        | PostgreSQL                                          | `outline-db-backup`        | tiredofit v4    | GPG        | `services/outline/backups/db-backup/`        |
 | Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2 | GPG        | `services/pocket-id/backups/db-backup/`      |
+| TREK           | SQLite                                              | `trek-db-backup`           | nfrastack 4.9.2 | GPG        | `services/trek/backups/db-backup/`           |
 | Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
+| Warehouse      | PostgreSQL                                          | `warehouse-db-backup`      | nfrastack 4.9.2 | GPG        | `services/warehouse/backups/db-backup/`      |
 
-### Pocket ID Blocked-Candidate Coverage and Future Restore
+### Pocket ID Coverage and Restore
 
-**Current coverage: controlled post-merge pilot, not deployed as of 2026-11-22.**
-The heading retains its historical link anchor. The
+Pocket ID runs on svlnas in production. The
 [service adoption record](services/pocket-id.md#current-adoption-review-2026-11-22)
 owns exact artifacts, approval bounds and dated evidence; this section owns
-the restore procedure. No production storage-layer coverage or recovery
-objective is established.
+the restore procedure. Storage-layer coverage must be verified separately, and
+no recovery objective is set.
 
 | Recovery input | Requirement                                                                                                        |
 | -------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -1094,13 +1100,13 @@ The unsupported 4.9.2 tag is conditionally accepted only under the
 [backup-only exception](services/pocket-id.md#temporary-backup-risk-exception-2026-11-21),
 with review before **2026-12-21**, no automatic renewal and no other-stack
 coverage. Synthetic recovery/JWKS/retention proof does not establish real
-passkey/client acceptance. Follow the [ordered handoff](services/pocket-id.md#controlled-post-merge-operator-handoff),
-including a new post-enrollment backup and recovery check before production reliance.
+passkey/client recovery. For a rebuild, follow the
+[fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook),
+including a new post-enrollment backup and recovery check.
 
 <!-- dprint-ignore -->
-!!! warning "Controlled restore procedure — not production-validated"
-    Execute pilot operations only after PR #949 is merged and the operator is ready,
-    with valid backup exception clearance. Establish independent recovery of
+!!! warning "Restore procedure not yet exercised on production data"
+    Run it only with valid backup exception clearance. Establish independent recovery of
     the original app key and backup passphrase before relying on recovery.
     Stop all writers before replacing live state. Successful synthetic restore
     does not establish first-admin, passkey or client acceptance.
@@ -1129,7 +1135,7 @@ including a new post-enrollment backup and recovery check before production reli
     after preserving the rollback set, remove old sidecars from the live
     replacement path while all writers remain stopped. Set data directories
     to `0700`, database files to `0600`, and ownership to the
-    [Pocket ID identity](INFRASTRUCTURE.md#pocket-id-candidate-identity-reservation).
+    [Pocket ID identity](INFRASTRUCTURE.md#pocket-id-identity).
     Verify the app can create new journal/WAL files. Do not recursively chown
     tracked configuration; the database belongs only in ignored runtime data.
 6. Start only the compatible app against the recovered state with the **same
@@ -1170,7 +1176,9 @@ policy. Successful guarded synthetic restore alone does not establish
 dependency safety or production acceptance. Pocket ID's
 [dated backup-only exception](services/pocket-id.md#temporary-backup-risk-exception-2026-11-21)
 does not cover Dawarich, Open Archiver, TREK or any other 4.9.2 stack,
-and does not approve v5 migration.
+and does not approve v5 migration. Warehouse has its own
+[proposed, not yet approved exception](services/warehouse.md#proposed-backup-exception);
+its rollout is blocked until the owner approves it.
 
 Keep this constraint until an intentional migration validates:
 
@@ -1297,7 +1305,19 @@ checks alone proves that an artifact decrypts or restores successfully.
     `DB_BACKUP_AGE_RECIPIENT*` in `services/shared/env/db-backup.env`. These
     checks can't prove a backup restores; see the restore drill.
 
-If any check fails, `dccd.sh` fails. Disable the check for one invocation with:
+<!-- dprint-ignore -->
+!!! warning "Keep v5 AGE recipients on classic X25519 keys"
+    nfrastack/db-backup 5.1.0 only accepts classic X25519 recipients (`age1...`).
+    A post-quantum recipient (`age1pq1...`) in `DB_BACKUP_AGE_RECIPIENT*` makes
+    every backup fail at the encrypt stage with
+    `age: parse recipient ...: invalid type "age1pq"`. age-keygen 1.4.0 creates
+    post-quantum keys by default, so generate new keys with `age-keygen -pq=false`.
+    The age 1.4.0 stderr warning when decrypting X25519 files is informational.
+
+If any check fails, `dccd.sh` fails. The failed run is reported to the Gatus
+`docker-compose-cd` endpoint, which alerts on the first failed run and
+resolves after five consecutive successful runs. Disable the check for one
+invocation with:
 
 ```sh
 DCCD_CHECK_BACKUPS=0 dccd-all
@@ -1419,10 +1439,35 @@ TrueNAS host.
     into a fresh PostgreSQL database; this is historical evidence, not a
     post-incident validation of the restored pin.
 
+#### Labelled one-shot backup jobs (`dccd.backup=oneshot`)
+
+One-shot services that are not database sidecars join the same `-B` check
+with the Compose label `dccd.backup=oneshot`:
+
+- Discovery: `check_backup_jobs` selects labelled containers alongside
+    `*-db-backup` services. If a service matches both, the `-db-backup` naming
+    wins; any other label value fails the check.
+- Same checks as the sidecars: wait up to `WAIT_TIMEOUT`, exit `0`, valid
+    start and finish timestamps, finish within 48 hours, and `-a` project
+    scoping.
+- Logs since the latest start must contain exactly one line starting
+    `dccd.backup: complete` and no line starting `dccd.backup: failed`. An
+    exit `0` without the marker fails.
+- Success prints `<service>: successful backup job confirmed in logs (Xm ago)`.
+    A failure makes `dccd.sh` exit `1`, which is reported to the Gatus
+    `docker-compose-cd` endpoint like any other failed run. The endpoint
+    alerts on the first failure (see [How They Run](#how-they-run)).
+- The job must never print secrets; the marker carries only counts or a reason.
+
+Use the label rather than a `backup-check.sh` hook for a job that exits after
+each run, because hooks skip apps without a running container. Current
+consumer: the [TREK exporter](services/trek-export.md#how-it-runs).
+
 ### Restore a Database Dump
 
 For Open Archiver, use [Restore Open Archiver](#restore-open-archiver)
-instead of restoring only its SQL dump with this generic procedure.
+instead of restoring only its SQL dump with this generic procedure. For
+Warehouse, use [Restore Warehouse](#restore-warehouse).
 
 1. Locate the dump file (locally or download from Azure Blob — see [Layer 3 restore](#restore-from-azure-blob)):
 
@@ -1584,6 +1629,472 @@ runtime-produced dump has also been decrypted and restored into a fresh
 PostgreSQL database.
 
 ---
+
+## AirTrail Backup and Restore
+
+AirTrail runs on svlnas. The image gate is cleared by an owner-accepted
+exception (see
+[adoption status](services/airtrail.md#adoption-status-2026-12-16)).
+
+AirTrail's nfrastack `4.9.2` compatibility sidecar, `airtrail-db-backup`, runs
+`backup-now` with `MODE=MANUAL` and `MANUAL_RUN_FOREVER=FALSE` once per full
+`dccd.sh` deployment, after `airtrail` is healthy.
+It uses `DEFAULT_COMPRESSION=ZSTD`, `DEFAULT_CHECKSUM=SHA1`,
+`DEFAULT_ENCRYPT=TRUE`, and `DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE}`
+to write a ZSTD-compressed, GPG-encrypted PostgreSQL dump of `airtrail` with a
+SHA1 sidecar to `./backups/db-backup`. `DEFAULT_CLEANUP_TIME=2880` retains
+artifacts for 48 hours. `ENABLE_NOTIFICATIONS=FALSE` keeps the job on
+`airtrail-backend` only.
+
+The backup identity follows the named-identity pattern of
+[Open Archiver](INFRASTRUCTURE.md#open-archiver-identity) and TREK rather
+than `USER_DBBACKUP`, because this image ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
+([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)).
+`CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `airtrailbackup`
+(`3140:3140`), selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`. The
+[v4 compatibility constraint](#v4-compatibility-constraint) applies.
+
+The dump covers only the database. `./data/uploads` (airline icons and any
+custom uploads) is protected only by the ZFS storage layers; see the
+[Persistent State Inventory](#additional-persistent-paths-in-covered-database-apps).
+
+Synthetic evidence (2026-12-16, rootless Podman): the job exited `0` and wrote
+a `.sql.zst.gpg` owned by `3140`. The dump was decrypted, decompressed and
+restored into a scratch PostgreSQL 18.6, which held 1 flight, 86,551 airports
+and 2 API keys. No restore has been run on the TrueNAS host.
+
+To restore:
+
+1. Stop `airtrail` so nothing writes to the database.
+2. Pick the newest
+    `./backups/db-backup/pgsql_airtrail_airtrail-db_*.sql.zst.gpg` and verify
+    its SHA1 sidecar.
+3. Decrypt with `DB_ENC_PASSPHRASE`, decompress, and pipe the SQL into
+    `psql -h airtrail-db -U airtrail -d airtrail`:
+
+    ```sh
+    gpg --batch --pinentry-mode loopback --passphrase "<DB_ENC_PASSPHRASE>" \
+      -d pgsql_airtrail_airtrail-db_<timestamp>.sql.zst.gpg \
+      | zstd -dc \
+      | psql -h airtrail-db -U airtrail -d airtrail
+    ```
+
+    `psql` must run where `airtrail-db` resolves, on `airtrail-backend`. The
+    synthetic test restored into an empty scratch database; restoring over
+    existing tables was not tested.
+
+4. Restore into the same or a newer AirTrail version; missing migrations apply
+    on start.
+5. Restore `./data/uploads` from a ZFS snapshot if the icons or custom uploads
+    are needed.
+6. Start the stack and check the health endpoint, sign-in and flights.
+
+Upstream documents its own
+[backup guidance](https://airtrail.johan.ohly.dk/docs/administration/backup).
+
+---
+
+## TREK Coverage and Restore
+
+TREK runs on svlnas. It has no Compose profile; registry key `trek` declares
+its dataset, which the [deployment steps](services/trek.md#post-merge-deployment)
+provision. Backups are deployment-triggered.
+
+The owner created the dedicated TREK Pocket ID client on 2026-12-12; live
+sign-in checks are optional post-deploy checks. Pocket's backup exception
+expires **2026-12-21** and covers **Pocket ID only**. TREK's unsupported `4.9.2`
+backup-job risk is separately
+[accepted on 2026-11-22 until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22),
+only within that exact artifact/platform/job/privilege scope, with no automatic renewal.
+Owner @DevSecNinja must review by expiry; expiry removes exception clearance
+but does not automatically stop backups. Deploying after 2026-12-22 without
+a renewed or replacement exception runs the job outside an accepted exception.
+The app image change to `5.3.0` also triggers the exception's immediate-review
+clause, because the job now backs up a `5.3.0` database.
+The [coordinator-supplied image review](services/trek.md#shared-image-review-pocket-coordinator)
+is evidence, not that approval. Its November 21 review found that then-latest
+`5.0.11` lacks a hot-source transaction; do not treat it as a drop-in upgrade.
+Main's [v5 backup harness at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/scripts/gha-backup-restore-test-v5.sh)
+does not prove TREK-specific consistent v5 recovery or supersede the accepted
+exact `4.9.2` job. The [adopted release review](services/trek.md#adopted-release-530-2026-12-12)
+records TREK `5.3.0`; `5.2.0` migrates the database on first start and `5.2.2`
+adds two columns, so a pre-`5.3.0` backup is migrated when restored into `5.3.0`.
+
+| Property        | Implementation                                                                                                                      |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Job / cadence   | `trek-db-backup`, pinned nfrastack `4.9.2`; deployment-triggered one-shot, no autonomous nightly timer                              |
+| Source          | `./data/app:/trek-data:ro`, database `/trek-data/travel.db`                                                                         |
+| Output          | `./backups/db-backup`; GPG-encrypted, ZSTD-compressed binary SQLite and SHA1 sidecar                                                |
+| Retention       | Wrapper-owned 2880 minutes (48 hours), pruned only after the new pair verifies; v4 `DEFAULT_CLEANUP_TIME` unset                     |
+| Verification    | Exactly one new nonempty matching pair, no extra new files; checksum/decrypt/decompress, `quick_check=ok`, `users`/`trips` presence |
+| Environment     | Shared timezone plus explicit backup settings/passphrase; no inherited per-app `.env` or application/OIDC secrets                   |
+| Not in the dump | Original encryption/JWT keys and `./data/uploads`; preserve a matching storage-layer recovery set                                   |
+
+The [wrapper](services/trek.md#backup) runs every stage within one shared
+70-second budget: each stage gets only the remaining time plus a 10-second
+KILL grace. The failure-cleanup scan reserves another 30 seconds (20-second
+timeout plus 10-second KILL grace), and the worst case of about 110 seconds fits
+the default 120-second DCCD backup check (`WAIT_TIMEOUT`). It retains
+pipeline `pipefail`, private scratch cleanup, and stage-named errors; table
+presence alone is not a row-level recovery drill.
+New outputs are the paths absent from a pre-dump inventory of `/backup`, so
+mtimes cannot select a retained file. Right after that inventory, the wrapper
+deletes any leftover `sqlite3_travel_*` file that is not an encrypted dump or its
+SHA1 sidecar (for example plaintext left by an earlier failed cleanup) and fails
+before dumping if it cannot; any other unexpected file in `/backup` makes it
+refuse to dump. A run never succeeds beside a leftover plaintext dump.
+On any failure, including an early dump
+or discovery failure, a bounded scan deletes new files that are not an
+encrypted dump or its SHA1 sidecar; retained files are never touched and the
+original failure status is preserved. Before dumping, the wrapper refuses to run unless the
+local clock is newer than every retained timestamped dump name, so a repeated
+v4 timestamp (clock or DST rollback) fails closed instead of overwriting a
+verified pair.
+After verification, the decrypted verification copy and private GnuPG home are
+deleted before the success message; a failed deletion, or a failed exit cleanup
+after an otherwise successful run, makes the run exit nonzero.
+Only after every check passes does a bounded `prune` stage, inside the same
+budget, delete strictly named `sqlite3_travel_*` files, never the new pair. A dump
+and its SHA1 sidecar expire as a pair: both are deleted only when both are older
+than 2880 minutes, and both are kept if either is still inside the window; an
+expired file whose partner no longer exists is deleted. A failed verification prunes nothing; a failed retention
+scan fails the run without deleting anything. This replaces v4 cleanup, which
+pruned before verification; @DevSecNinja must review it during exception review
+(no renewal or broadening implied).
+The backup sidecar's `/tmp` is an in-memory tmpfs counted against
+`BACKUP_MEM_LIMIT` (default `512m`), and both the dump and the uncompressed
+verification copy pass through it. Keep `travel.db` under about 200 MiB at the
+default limit, or raise `BACKUP_MEM_LIMIT` to at least 2.5 times the database
+size plus 100 MiB. Exceeding it fails the run (OOM kill or write error), which
+DCCD reports as a failed backup, never as a verified one.
+Checksum verification requires one lowercase SHA1 record naming the selected
+dump (two spaces for text mode or space plus `*` for binary mode), then hashes
+the selected dump directly. It does not trust a manifest path to select another
+file. PR #954 tightens checksum verification and adds the shared budget,
+inventory-based discovery, failure cleanup, leftover-plaintext removal, pair-wise
+expiry, and scratch cleanup before success above; no backup artifact, path,
+engine, network, or privileges change, and no new exception is granted. The
+exception's recorded `29c7e97` job and wrapper hash remain historical proof, not
+runtime validation of the revised wrapper.
+Persisted key files remain readable in the source mount: root plus `DAC_OVERRIDE`
+can read them, plaintext scratch and passphrase material, and modify outputs.
+Read-only source, no network and the short job do not eliminate exposure;
+GPG/SHA1 neither protects against a compromised backup container nor establishes output authenticity.
+
+The pre-SSO backup from the first deployment is only an initial baseline.
+[Post-merge step 6](services/trek.md#post-merge-deployment) requires a second
+`dccd-all` after bootstrap, administrator/policy configuration, and setup, with a
+new job `01` receipt and encrypted pair created after setup. Verify representative
+administrator/users/trips, original keys, and uploads from that coordinated
+recovery point before declaring setup complete.
+
+**Historical `5.1.4` evidence:** the recorded 2026-11-21 Linux AMD64
+run upgraded populated `5.1.0` to `5.1.4`, then used the original `4.9.2`
+`/init` and unchanged wrapper against read-only live database/WAL/SHM.
+The writer completed 417 transactions; the snapshot held coherent revision
+`211`. Full recovery of all 554 schema objects, original keys, AES-GCM data,
+uploads, pre-upgrade sessions, and direct-app authorization passed again
+after restored-app recreation. Each cycle produced one encrypted pair and
+the required receipts; under the previous v4 cleanup, 48-hour retention kept
+the 47-hour pair and removed the 49-hour pair (not yet rerun with
+wrapper-owned retention). See [dated evidence](services/trek.md#november-21-candidate-514)
+for ownership, hardening, cleanup, and the historical November 21 test results.
+A synthetic `5.1.4` → `5.3.0` run is recorded under the
+[December 12 synthetic evidence](services/trek.md#december-12-530-upgrade-synthetic).
+
+The [immutable historical record](https://github.com/DevSecNinja/truenas-apps/blob/e37798bde88184534ec54d171e27f0ab1a25792b/services/trek/README.md)
+retains earlier proofs: the October 27 ARM64 timeout produced no encrypted
+output; October 28 mocks proved wrapper/signals, not real crypto; actual
+wrong-schema/sentinel rejection belongs only to the `5.0.0` run.
+Later AMD64 success disproves blanket read-only incompatibility, not those
+dated observations. None of these tests was rerun for this documentation.
+Keys/uploads stayed unchanged while the writer changed the database.
+Changing-upload coordination, actual provider/proxy/SSO, and target-host
+recovery remain [post-merge checks](services/trek.md#post-merge-checks). After
+deployment, verify child snapshots, replicas, and off-site recovery before
+claiming coverage or an RPO.
+
+### TREK Restore Procedure
+
+<!-- dprint-ignore -->
+!!! warning "Coordinated recovery only"
+    Use this procedure on the deployed `trek` app with a reviewed recovery
+    image. Restore the database, original keys, and uploads as one set.
+
+The v4 SQLite `.backup` operation produces a **binary SQLite database**, not
+SQL text. Do not feed the decrypted file to a SQL import command. Select a
+coordinated recovery point containing the dump, original `ENCRYPTION_KEY`,
+persisted encryption/JWT key material under `./data/app`, and matching
+`./data/uploads`. A dump alone is insufficient.
+
+Use **Bash on the approved recovery host**, as the deployment user, from
+`/mnt/vm-pool/apps`. Keep the selected recovery revision fixed: do not run
+`git pull`, `dccd`, its deployment aliases, or `dccd -D` (which still requires
+Git synchronization) during recovery. Run each step separately in the same
+Bash session; **stop on any failure and do not continue to restart**.
+
+1. Validate the selected dump in private scratch, never over live data.
+    `DUMP` is a placeholder for the selected absolute artifact path. The
+    backup pair is owned by `3134:3134` with mode `0600`, so `sudo install`
+    copies it, with its original basenames, into scratch owned by the
+    deployment user; every later check reads only those copies. Supply
+    the matching `DB_ENC_PASSPHRASE` at GPG's prompt, not in command history.
+
+    Session variables (`RECOVERY_REVISION`, `SCRATCH`) are set at the top level
+    so later steps can use them. Every block runs its checks in a
+    `( set -euo pipefail … )` subshell: a failed check ends that block with a
+    nonzero status but keeps the session, its variables, and the scratch path
+    available for cleanup. Stop at the first failing block.
+
+    ```bash
+    umask 077
+    cd /mnt/vm-pool/apps
+    RECOVERY_REVISION=$(git rev-parse HEAD)
+    DUMP=/path/to/selected.sqlite3.zst.gpg
+    SCRATCH=$(mktemp -d /tmp/trek-restore.XXXXXX)
+    (
+        set -euo pipefail
+        [[ "${RECOVERY_REVISION}" =~ ^[0-9a-f]{40}$ && -d "${SCRATCH}" ]]
+        [[ "${DUMP}" == /* ]]
+        sudo test -f "${DUMP}" -a -s "${DUMP}" -a -s "${DUMP}.sha1"
+        mkdir -m 700 "${SCRATCH}/gnupg"
+        COPY="${SCRATCH}/${DUMP##*/}"
+        sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${COPY}"
+        sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}.sha1" "${COPY}.sha1"
+        checksum="$(<"${COPY}.sha1")"
+        expected="${checksum:0:40}"
+        [[ "${expected}" =~ ^[a-f0-9]{40}$ &&
+            ( "${checksum}" == "${expected}  ${COPY##*/}" ||
+                "${checksum}" == "${expected} *${COPY##*/}" ) ]]
+        actual="$(sha1sum -- "${COPY}")"
+        [[ "${actual%% *}" == "${expected}" ]]
+        gpg --homedir "${SCRATCH}/gnupg" \
+            --output "${SCRATCH}/travel.db.zst" --decrypt "${COPY}"
+        zstd --decompress -o "${SCRATCH}/travel.db" "${SCRATCH}/travel.db.zst"
+        test "$(sqlite3 "${SCRATCH}/travel.db" 'PRAGMA integrity_check;')" = ok
+        sqlite3 "${SCRATCH}/travel.db" \
+            'SELECT count(*) FROM users; SELECT count(*) FROM trips;'
+    )
+    ```
+
+    Require integrity `ok` and expected user/trip counts; inspect representative
+    records privately against the selected recovery point. A sidecar naming an
+    older file must fail even if that older file still exists. SHA1 detects
+    accidental corruption, not authenticity.
+2. Pause scheduled/manual deployment and finish backup work. Stop the writer
+    and all other TREK containers, then take and verify a protective snapshot
+    of the current dataset, configuration, and original keys:
+
+    ```bash
+    cd /mnt/vm-pool/apps
+    (
+        set -euo pipefail
+        sudo docker compose --project-name ix-trek -f services/trek/compose.yaml down
+    )
+    ```
+
+    Do not restore over a live WAL or copy only the live `travel.db`.
+    Preserve the stopped database, WAL/SHM, keys, and uploads together.
+3. Restore the matching original `ENCRYPTION_KEY` through
+    [safe human review](CONTRIBUTING.md#safe-human-review), without generating
+    or rotating encryption/JWT keys or `DB_ENC_PASSPHRASE`. Preserve currently
+    issued `OIDC_CLIENT_ID`/`OIDC_CLIENT_SECRET`; do not replace them with the
+    historical pre-issuance empty values.
+
+    **Disclose before any secret operation:** the target, commands, existing
+    identity source, editor temporary plaintext, `${SCRATCH}/.env`, installation
+    into `services/trek/.env`, and cleanup. Use the
+    [existing 1Password/SOPS identity setup](CONTRIBUTING.md#recommended-age-key-setup-1password-cli),
+    or an already provisioned `SOPS_AGE_KEY_FILE`/standard Age identity when
+    1Password is unavailable. The deployment aliases use `${APPS_DIR}/age.key`;
+    direct SOPS needs that existing path configured explicitly if selected.
+    Do not generate an identity or invent a private vault reference.
+    For 1Password, disclose `op` authentication/account checks and any `op signin`;
+    authentication changes the CLI session and grants broader access. Disclose
+    SOPS-triggered `op read "<reference withheld>"` only as a redacted preview,
+    never a standalone command. Never print the key or evaluate the key command.
+    Configure only the selected key source, consistently for all commands.
+
+    Use the existing SOPS binary provisioned by `dccd.sh`, not an assumed
+    development-only `mise` installation on TrueNAS. The selected revision
+    currently caches SOPS at the path below; if unavailable, stop and establish
+    the correct already-provisioned executable with the operator. Exporting
+    `SOPS_BIN` also makes the repository validator use that same binary.
+    Perform the canonical identity preflight, discarding plaintext:
+
+    ```bash
+    export SOPS_BIN=/mnt/vm-pool/apps/bin/sops-v3.13.3
+    (
+        set -euo pipefail
+        test -x "${SOPS_BIN}"
+        "${SOPS_BIN}" decrypt --input-type dotenv --output-type dotenv \
+            services/trek/secret.sops.env >/dev/null
+    )
+    ```
+
+    Complete the editor workflow and metadata checks, reconciling original
+    recovery keys with issued OIDC values. Finalize the selected ciphertext
+    and leave it unchanged throughout the next block. Editing ciphertext
+    **does not update `.env`**. Materialize it directly, without deployment
+    or Git synchronization, as the deployment user (not with `sudo`):
+
+    ```bash
+    (
+        set -euo pipefail
+        umask 077
+        test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
+        test -d "${SCRATCH:?}"
+        test "$(stat -c '%a:%u' -- "${SCRATCH}")" = "700:$(id -u)"
+        ciphertext_before=$(sha256sum services/trek/secret.sops.env)
+        bash scripts/validate-sops-secrets.sh services/trek/secret.sops.env \
+            DOMAINNAME ENCRYPTION_KEY DB_ENC_PASSPHRASE OIDC_CLIENT_ID OIDC_CLIENT_SECRET
+        test ! -e "${SCRATCH}/.env"
+        test ! -L "${SCRATCH}/.env"
+        "${SOPS_BIN:?}" decrypt --input-type dotenv --output-type dotenv \
+            services/trek/secret.sops.env >"${SCRATCH}/.env"
+        test "$(sha256sum services/trek/secret.sops.env)" = "${ciphertext_before}"
+        test -s "${SCRATCH}/.env"
+        awk -F= '
+            /^(DOMAINNAME|ENCRYPTION_KEY|DB_ENC_PASSPHRASE|OIDC_CLIENT_ID|OIDC_CLIENT_SECRET)=/ {
+                value = substr($0, index($0, "=") + 1)
+                if (value == "") exit 1
+                if ($1 == "ENCRYPTION_KEY" &&
+                    (length(value) != 64 || value ~ /[^0-9a-fA-F]/)) exit 1
+            }
+        ' "${SCRATCH}/.env"
+        test ! -L services/trek/.env
+        install -m 600 -- "${SCRATCH}/.env" services/trek/.env
+        test -f services/trek/.env
+        test -s services/trek/.env
+        test -r services/trek/.env
+        test "$(stat -c '%a:%u' -- services/trek/.env)" = "600:$(id -u)"
+        cmp -s -- "${SCRATCH}/.env" services/trek/.env
+    )
+    ```
+
+    The validator decrypts **again** to check required names and unresolved
+    sentinels without printing values; disclose that additional read. The
+    scratch check rejects empty required values and malformed `ENCRYPTION_KEY`.
+    Neither proves that the original key matches the recovery set: confirm
+    that privately before proceeding. `cmp -s` verifies installed bytes without
+    printing them; metadata/readability checks require mode `0600` and deployment
+    user ownership. Stop on failure; resolve ownership with the operator rather
+    than broadening permissions. `.env` is gitignored. Never `source`, `eval`,
+    print, or use `docker compose config` to inspect plaintext secrets.
+4. Stage verified matching `data/app` key material and `data/uploads` under
+    `RECOVERY_SET` (an absolute-path placeholder below, outside the live and
+    rollback trees). Preserve the entire stopped tree at
+    `services/trek/backups/pre-restore/data`, beneath a private `0700` parent.
+    `services/**/backups/` is gitignored; never preserve sensitive state beside
+    the ignored `data/` or `backups/` directories.
+
+    Review the declared child dataset and actual mount layout first. This
+    directory-move procedure requires ordinary data directories on the same
+    filesystem as the preservation path. If a data path is a dataset/mountpoint,
+    or the move crosses filesystems, stop for an operator-reviewed ZFS/copy
+    recovery plan. Do not delete or unmount data to force it through.
+
+    ```bash
+    (
+        set -euo pipefail
+        RECOVERY_SET=/path/to/verified-matching-state
+        ROLLBACK=services/trek/backups/pre-restore
+        sudo test -d "${RECOVERY_SET}/data/app"
+        sudo test -d "${RECOVERY_SET}/data/uploads"
+        test -s "${SCRATCH:?}/travel.db"
+        sudo test -d services/trek/data
+        sudo test ! -L services/trek/data
+        sudo test ! -L services/trek/backups
+        sudo mkdir -p -- services/trek/backups
+        test "$(sudo stat -c %d -- services/trek/data)" = \
+            "$(sudo stat -c %d -- services/trek/backups)"
+        sudo mkdir -m 700 -- "${ROLLBACK}"
+        sudo mv -T -- services/trek/data "${ROLLBACK}/data"
+        sudo test -d "${ROLLBACK}/data"
+        sudo test ! -e services/trek/data
+        sudo cp -a -- "${RECOVERY_SET}/data" services/trek/data
+        sudo rm -f -- services/trek/data/app/travel.db-wal \
+            services/trek/data/app/travel.db-shm
+        sudo cp -- "${SCRATCH}/travel.db" services/trek/data/app/travel.db
+        sudo chown -R svc-app-trek:svc-app-trek \
+            services/trek/data/app services/trek/data/uploads
+        sudo chmod -R u=rwX,g=,o= services/trek/data/app services/trek/data/uploads
+        sudo chmod 700 services/trek/data
+        test "$(sudo sqlite3 services/trek/data/app/travel.db 'PRAGMA integrity_check;')" = ok
+        sudo sqlite3 services/trek/data/app/travel.db \
+            'SELECT count(*) FROM users; SELECT count(*) FROM trips;'
+    )
+    ```
+
+    `mkdir` refuses an existing preservation path, including a symlink; do not
+    overwrite or reuse it on retry. A failed move/copy must stop recovery,
+    not fall through to deletion or restart. Only the replacement tree's
+    WAL/SHM are removed; the rollback tree retains its database, WAL/SHM, keys,
+    and uploads together.
+5. Only after integrity `ok`, expected records, original keys, uploads, `.env`,
+    ownership, and the reviewed recovery image are verified, restart the
+    approved stack with the explicitly selected environment file:
+
+    ```bash
+    (
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
+        sudo docker compose --project-name ix-trek --env-file services/trek/.env \
+            -f services/trek/compose.yaml up -d --wait trek
+    )
+    ```
+
+    This starts only `trek-init` and `trek`. Do not start `trek-db-backup` yet:
+    a successful run prunes backup pairs older than 48 hours, which could delete
+    recovery points before this restore is accepted.
+
+    Verify readiness, existing SSO users and administrator status, authorized
+    and denied trip access, and readable uploaded documents. After those checks
+    pass, preserve the existing backup pairs, then create a fresh encrypted
+    backup before resuming deployment automation, without changing the selected
+    recovery revision:
+
+    ```bash
+    (
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "${RECOVERY_REVISION:?}"
+        sudo mkdir -- services/trek/backups/pre-restore/db-backup
+        sudo cp -a -- services/trek/backups/db-backup/. \
+            services/trek/backups/pre-restore/db-backup/
+        BEFORE="$(sudo find services/trek/backups/db-backup -type f -name 'sqlite3_travel_*' | sort)"
+        sudo docker compose --project-name ix-trek --env-file services/trek/.env \
+            -f services/trek/compose.yaml up -d --no-deps --force-recreate trek-db-backup
+        test "$(sudo timeout 300 docker wait trek-db-backup)" = 0
+        LOGS="$(sudo docker logs trek-db-backup 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+        test "$(grep -cE 'Backup 01 routines finish time: .+ with exit code 0([[:space:]]|$)' <<<"${LOGS}")" = 1
+        if grep -qE 'routines finish time: .+ with exit code (-|[1-9])|reported errors' <<<"${LOGS}"; then
+            exit 1
+        fi
+        test "$(grep -cF 'TREK encrypted backup verified: SHA1, GPG, ZSTD, SQLite integrity and schema.' <<<"${LOGS}")" = 1
+        AFTER="$(sudo find services/trek/backups/db-backup -type f -name 'sqlite3_travel_*' | sort)"
+        NEW="$(comm -13 <(printf '%s\n' "${BEFORE}") <(printf '%s\n' "${AFTER}"))"
+        test "$(grep -cE '\.sqlite3\.zst\.gpg$' <<<"${NEW}")" = 1
+        test "$(grep -cE '\.sqlite3\.zst\.gpg\.sha1$' <<<"${NEW}")" = 1
+    )
+    ```
+
+    `--force-recreate` gives the job a fresh log, so earlier runs cannot satisfy
+    the checks. The block stops unless, within 300 seconds, the job exits `0`,
+    logs exactly one successful job `01` completion and no errors, prints the
+    wrapper's verification message once, and writes exactly one new encrypted
+    dump and SHA1 sidecar. Resume deployment automation only after it passes.
+
+    Remove private decrypted scratch after validation, or after an aborted
+    attempt once no longer needed.
+    Retain the protective snapshot, `services/trek/backups/pre-restore/data` and
+    `services/trek/backups/pre-restore/db-backup` until recovery is accepted.
+
+The 2026-11-21 synthetic full recovery against `5.1.4` succeeded, but did not
+exercise production storage recovery or live provider/proxy/SSO. A target-host
+coordinated recovery check is a [post-merge check](services/trek.md#post-merge-checks).
+Only the [scoped backup exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
+conditionally clears that backup risk until **2026-12-22**, and the `5.3.0`
+app image change requires its immediate owner review.
 
 ## Restore Open Archiver
 
@@ -1806,6 +2317,154 @@ alone do not perform these steps.
 
 ---
 
+## Restore Warehouse
+
+**Pending first deployment.** [Warehouse](services/warehouse.md) holds one
+PostgreSQL database, `warehouse`, dumped by `warehouse-db-backup` as role
+`warehouse`. Recovery restores that dump into a fresh data directory, in which
+the first-init hook has recreated the roles. It adapts the generic
+[PostgreSQL procedure](#restore-a-database-dump) to the Warehouse stack; there
+is no other app file state to coordinate.
+
+<!-- dprint-ignore -->
+!!! warning "Roles and database grants are not in the dump"
+    A single-database `pg_dump` carries no cluster-wide roles and no
+    database-level grants such as `GRANT CONNECT ON DATABASE`. The first-init
+    hook recreates `warehouse`, `dw_exporter`, and the exporter's `CONNECT`
+    grant. Any reader or loader role added later must be recreated from its
+    re-runnable migration, with its `CONNECT` grant, before the dump is
+    restored (step 5).
+
+Use Bash on `svlnas` as the deployment user, and run every step in the same
+session. Stop at the first failing step. The decrypted SQL is plaintext
+personal data; keep it in the private scratch directory only. Supply the
+matching `DB_ENC_PASSPHRASE` at GPG's prompt, retrieved through
+[safe human review](CONTRIBUTING.md#safe-human-review), never in command
+arguments or history.
+
+| Variable  | Example                                                                       | What to set                                                                     |
+| --------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `DUMP`    | `/mnt/vm-pool/apps/services/warehouse/backups/db-backup/SELECTED.sql.zst.gpg` | Absolute path of the selected `pgsql_warehouse_warehouse-db_*.sql.zst.gpg` dump |
+| `SCRATCH` | Set by `mktemp`                                                               | Private scratch directory; leave as generated                                   |
+
+1. List the available dumps, then copy the selected pair into private scratch,
+    compare the `.sha1` sidecar, decrypt, and decompress. The pair is owned by
+    `3139:3139` with mode `0600`, so `sudo install` copies it to files owned by
+    the deployment user; later checks read only those copies.
+
+    ```bash
+    sudo ls -l /mnt/vm-pool/apps/services/warehouse/backups/db-backup/
+    ```
+
+    ```bash
+    umask 077
+    DUMP=/mnt/vm-pool/apps/services/warehouse/backups/db-backup/SELECTED.sql.zst.gpg
+    SCRATCH=$(mktemp -d /tmp/warehouse-restore.XXXXXX)
+    (
+        set -euo pipefail
+        [[ "${DUMP}" == /* ]]
+        sudo test -s "${DUMP}" -a -s "${DUMP}.sha1"
+        mkdir -m 700 "${SCRATCH}/gnupg"
+        COPY="${SCRATCH}/${DUMP##*/}"
+        sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${COPY}"
+        sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}.sha1" "${COPY}.sha1"
+        checksum="$(<"${COPY}.sha1")"
+        expected="${checksum:0:40}"
+        [[ "${expected}" =~ ^[a-f0-9]{40}$ &&
+            ( "${checksum}" == "${expected}  ${COPY##*/}" ||
+                "${checksum}" == "${expected} *${COPY##*/}" ) ]]
+        actual="$(sha1sum -- "${COPY}")"
+        [[ "${actual%% *}" == "${expected}" ]]
+        gpg --homedir "${SCRATCH}/gnupg" \
+            --output "${SCRATCH}/warehouse.sql.zst" --decrypt "${COPY}"
+        zstd --decompress -o "${SCRATCH}/warehouse.sql" "${SCRATCH}/warehouse.sql.zst"
+    )
+    ```
+
+    SHA1 detects accidental corruption, not authenticity.
+2. Pause scheduled and manual deployments so dccd cannot restart the stack.
+    Stop the stack, then take and verify a protective snapshot of the dataset:
+
+    ```bash
+    cd /mnt/vm-pool/apps/services/warehouse
+    sudo docker compose --project-name ix-warehouse -f compose.yaml down
+    ```
+
+    `warehouse-backend` is external and owned by `_bootstrap`, so `down`
+    leaves it in place; Alloy stays attached and the later steps reuse it.
+
+3. Move the current data directory aside rather than deleting it:
+
+    ```bash
+    sudo mv data/postgres "data/postgres.pre-restore-$(date +%Y%m%d-%H%M%S)"
+    ```
+
+4. Start only `warehouse-db`. `warehouse-init` runs first and creates an empty
+    `./data/postgres`; the first-init hook then recreates `warehouse`,
+    `dw_exporter`, and the exporter's `CONNECT` grant. Repeat the inspect
+    command until it prints `healthy`; the health check logs in as `warehouse`,
+    which proves the hook ran.
+
+    ```bash
+    sudo docker compose --project-name ix-warehouse -f compose.yaml up -d warehouse-db
+    sudo docker inspect --format '{{.State.Health.Status}}' warehouse-db
+    ```
+
+5. Recreate every role added after the foundation layer, such as loader or
+    reader roles, by running its re-runnable migration against the fresh
+    database as `warehouse`, then re-apply its `GRANT CONNECT ON DATABASE
+    warehouse`. The foundation layer adds no such roles; this step applies once
+    those migrations exist.
+6. Restore the dump as `warehouse`:
+
+    ```bash
+    sudo docker exec -i warehouse-db psql -v ON_ERROR_STOP=1 -U warehouse -d warehouse < "${SCRATCH}/warehouse.sql"
+    ```
+
+    Any error stops the restore. Do not continue to step 7 after a failure;
+    fix the cause and repeat from step 2, which stops `warehouse-db` before a
+    new empty data directory is prepared.
+7. Start the full stack and verify schemas, representative row counts, and
+    grants against the selected recovery point:
+
+    ```bash
+    sudo docker compose --project-name ix-warehouse -f compose.yaml up -d
+    sudo docker exec warehouse-db psql -U warehouse -d warehouse -c '\dn+'
+    ```
+
+    Confirm that `warehouse-db-backup` exits `0` with a new dump and that
+    `up{job="postgres_warehouse"}` returns to `1`. Then resume scheduled
+    deployments and run `dccd-all` so the backup check confirms job `01`.
+8. Delete the scratch directory:
+
+    ```bash
+    rm -rf -- "${SCRATCH}"
+    ```
+
+    Remove the moved-aside `data/postgres.pre-restore-*` directory only after
+    verification, once a snapshot taken after the restore exists.
+
+### Warehouse Synthetic Restore Evidence
+
+On **2026-12-13**, a disposable rootless Podman stack (docker-compose v5.4.0
+against the Podman socket) ran the Warehouse Compose file with synthetic
+secrets. `warehouse-init` refused a `GENERATE` sentinel, `pg_hba.conf`
+rejected the superuser over TCP while SCRAM logins for other roles worked, the
+role hook created
+the expected roles, the exporter reported `pg_up 1`, and `warehouse-db-backup`
+exited `0` with a GPG+ZSTD dump and SHA1 sidecar owned `3139:3139`, mode
+`0600`. The dump verified, decrypted, and restored as `warehouse` into a
+freshly initialised data directory, reproducing rows, the view, and the table
+and schema grants.
+
+The run found that a single-database dump does not carry cluster-wide roles or
+database-level `CONNECT` grants; step 5 above covers roles added later. A
+TrueNAS host deployment, DCCD `-B` backup confirmation, and the Alloy scrape
+were not exercised. See the
+[full results](services/warehouse.md#synthetic-restore-evidence).
+
+---
+
 ## Restore changedetection.io file state
 
 changedetection.io persists **critical mutable file state**, not SQLite or
@@ -1971,54 +2630,61 @@ sidecar for their primary database, but several also persist additional
 state on disk that the sidecar does **not** include in its dump (it only
 backs up the named database engine, not arbitrary files on the volume).
 
-| Service        | Persistent path                                      | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                     |
-| -------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bitwarden      | `./data/logs`                                        | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                  |
-| Dawarich       | `./data/public`, `./data/storage`                    | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.       |
-| Dawarich       | `./data/watched`                                     | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                       |
-| Dawarich       | `./data/redis`                                       | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                 |
-| Gatus          | `./data/sidecar-config`                              | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                     |
-| Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)   | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                               |
-| Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`) | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                   |
-| Immich         | `./data/model-cache`                                 | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                         |
-| Karakeep       | `./data/karakeep/assets`                             | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                          |
-| Karakeep       | `./data/meilisearch`                                 | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                            |
-| Memos          | — (none beyond the covered database)                 | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                      |
-| Open Archiver  | `./data/archive`                                     | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                        |
-| Open Archiver  | `./data/meilisearch`                                 | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                             |
-| Open Archiver  | `./data/scratch`                                     | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                           |
-| Open Archiver  | `./data/valkey`                                      | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                  |
-| Outline        | `./data/data` (`FILE_STORAGE=local`)                 | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                  |
-| Unifi          | `./data/config`                                      | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                     |
-| Unifi          | `./backups/autobackup`                               | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo. |
+| Service        | Persistent path                                                                               | Classification                                                                                                                               | Storage-layer coverage                     | Notes                                                                                                                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AirTrail       | `./data/uploads`                                                                              | **Critical mutable file state** (airline icons, re-downloaded from upstream, and any custom uploads; small)                                  | vm-pool 3-layer; host verification pending | **Not** included in `airtrail-db-backup`'s PostgreSQL dump. Protected only by the ZFS storage layers; see [AirTrail backup and restore](#airtrail-backup-and-restore).                              |
+| Bitwarden      | `./data/logs`                                                                                 | Regeneratable cache (application logs)                                                                                                       | vm-pool 3-layer                            | Low value; safe to lose.                                                                                                                                                                            |
+| Dawarich       | `./data/public`, `./data/storage`                                                             | **Critical mutable file state** (Rails Active Storage uploads — imports, generated exports, and, if used, photos)                            | vm-pool 3-layer                            | **Not** included in `dawarich-db-backup`'s PostgreSQL dump — that sidecar only backs up `dawarich-db`. File-level state here is only protected by vm-pool ZFS/replication/off-site.                 |
+| Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |
+| Dawarich       | `./data/redis`                                                                                | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                           |
+| Gatus          | `./data/sidecar-config`                                                                       | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                               |
+| Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                                            | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                                         |
+| Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)                                          | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                             |
+| Immich         | `./data/model-cache`                                                                          | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                                   |
+| Karakeep       | `./data/karakeep/assets`                                                                      | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                                    |
+| Karakeep       | `./data/meilisearch`                                                                          | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                                      |
+| Memos          | — (none beyond the covered database)                                                          | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                                |
+| Open Archiver  | `./data/archive`                                                                              | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                                  |
+| Open Archiver  | `./data/meilisearch`                                                                          | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                                       |
+| Open Archiver  | `./data/scratch`                                                                              | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                                     |
+| Open Archiver  | `./data/valkey`                                                                               | **Database/queue state**, including transient MFA state                                                                                      | vm-pool 3-layer; host verification pending | Also covered by DB02 Redis-protocol backup. AOF and RDB persistence; recover only a matching checkpoint or deliberately reset/reconcile.                                                            |
+| Outline        | `./data/data` (`FILE_STORAGE=local`)                                                          | **Critical mutable file state** (uploaded document attachments/images)                                                                       | vm-pool 3-layer                            | **Not** included in `outline-db-backup`'s PostgreSQL dump — attachments are stored as local files, referenced by URL from the database, not as DB blobs.                                            |
+| TREK           | `./data/app` (key material beside `travel.db`, such as the original JWT/encryption key files) | **Critical mutable file state** (persisted keys)                                                                                             | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore the original keys with the database from the same [coordinated recovery point](#trek-coverage-and-restore); do not rotate `ENCRYPTION_KEY`. |
+| TREK           | `./data/uploads`                                                                              | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK)                                                      | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database.                                                     |
+| Unifi          | `./data/config`                                                                               | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                               |
+| Unifi          | `./backups/autobackup`                                                                        | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo.           |
+| Warehouse      | None beyond the covered database                                                              | N/A                                                                                                                                          | vm-pool 3-layer; host verification pending | `./data/postgres` is the database dumped by `warehouse-db-backup`. Export files loaded later are reproducible only while the owner keeps them; the database is the source of truth for history.     |
 
 ### Inventory — Services With No Database Backup Sidecar
 
 Active services' remaining persistent paths are listed below. Retired arr
 datasets are tracked separately under [Retained Arr State](#retained-arr-state).
 
-| Service             | Persistent path                                       | Classification                                                                                        | App-consistent backup?                                                 | Storage-layer coverage                              | Notes                                                                                                                                                                                                                                                                                   |
-| ------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `_bootstrap`        | `/mnt/archive-pool/content/media/**`                  | External/media data                                                                                   | No                                                                     | **archive-pool (media)**                            | Shared media tree created by `content-init`; actual media library.                                                                                                                                                                                                                      |
-| `_bootstrap`        | `/mnt/archive-pool/content/downloads/**`              | Regeneratable cache (transient download staging)                                                      | No                                                                     | **archive-pool (downloads — no off-site)**          | Re-downloadable; explicitly has no off-site copy — see the coverage reference above.                                                                                                                                                                                                    |
-| AdGuard (`adguard`) | `./data/conf/AdGuardHome.yaml`                        | Not app state — overwritten from git-tracked `./config` on every deploy                               | N/A                                                                    | N/A — no persistent config to lose                  | `adguard-init` always re-applies the repo's `AdGuardHome.yaml`; any in-UI changes are intentionally not durable.                                                                                                                                                                        |
-| AdGuard (`adguard`) | `./data/work`                                         | Regeneratable cache (query log + internal stats DB)                                                   | No                                                                     | vm-pool 3-layer                                     | Low value; safe to lose.                                                                                                                                                                                                                                                                |
-| Alloy               | `./data`                                              | Regeneratable cache (Prometheus/Loki WAL, remote-write queue, `remotecfg` cache)                      | No                                                                     | vm-pool 3-layer                                     | Losing it only creates a gap in shipped telemetry history; Alloy resumes scraping/tailing from current state.                                                                                                                                                                           |
-| changedetection.io  | `./data` → `/datastore`                               | **Critical mutable file state** (global/watch/tag JSON, `secret.txt`, history snapshots, screenshots) | No automated app-consistent backup; stop before manual capture         | vm-pool 3-layer                                     | Not SQLite or another formal database; no DB sidecar/dumps. Restore the complete stopped tree; see [file-state restore](#restore-changedetectionio-file-state).                                                                                                                         |
-| Dozzle              | `./data/__default__`                                  | Critical mutable file state (user profile data)                                                       | No                                                                     | vm-pool 3-layer                                     | Small, low-value, easily recreated.                                                                                                                                                                                                                                                     |
-| ESPHome             | `./data/config`                                       | Critical mutable file state (device YAML configs + compiled firmware artifacts)                       | No                                                                     | vm-pool 3-layer                                     | No formal database engine; hand-authored device configs are valuable but not a DB.                                                                                                                                                                                                      |
-| Frigate             | `./data/config` (`frigate.db`)                        | **Database**                                                                                          | **No — moderate/high-confidence gap**                                  | vm-pool 3-layer                                     | Frigate's default SQLite database (recorded event/object metadata) lives under `/config` per the [Frigate configuration reference](https://docs.frigate.video/configuration/advanced/reference/).                                                                                       |
-| Frigate             | `./data/storage`                                      | External/media data (recorded clips/snapshots)                                                        | No                                                                     | vm-pool 3-layer                                     | Distinct from `frigate.db` above; large binary media, not part of the database.                                                                                                                                                                                                         |
-| Matter Server       | `./data`                                              | Critical mutable file state (JSON fabric/device credential storage)                                   | No                                                                     | vm-pool 3-layer                                     | Not a relational/document DB engine, but losing it requires re-pairing every Matter/Thread device — high operational cost despite the classification.                                                                                                                                   |
-| MeTube              | `./data/state`                                        | Regeneratable cache (download history/state)                                                          | No                                                                     | vm-pool 3-layer                                     | Low value; re-downloadable.                                                                                                                                                                                                                                                             |
-| Mosquitto           | `./data/data`                                         | Critical mutable file state / regeneratable cache (persistence file for retained messages & sessions) | No                                                                     | vm-pool 3-layer                                     | Low value — retained state is typically re-published by connected IoT devices.                                                                                                                                                                                                          |
-| OpenClaw            | `./data` (SQLite, global + per-agent)                 | **Database**                                                                                          | Yes: Gateway-scheduled encrypted archive (dccd `backup-check.sh` hook) | vm-pool 3-layer plus encrypted `./backups` archives | Implemented, pending operator rollout; nothing has run on svlnas yet, and snapshot consistency is confirmed at the first archive. Archives hold credentials, and `./data` holds the Copilot token unencrypted at rest; see the [OpenClaw README](services/openclaw.md#database-backup). |
-| OpenClaw            | `./data` (remaining files)                            | Critical mutable file state (`openclaw.json`, workspace data)                                         | Yes: included in the Gateway-scheduled archive (workspace included)    | vm-pool 3-layer plus encrypted `./backups` archives | Gateway config and workspace data; no database engine. Restore from the archive (see the [OpenClaw README](services/openclaw.md#restore-a-verified-archive-to-staging)) or the snapshot, replication, or off-site layer.                                                                |
-| Plex                | `./data/config` (`com.plexapp.plugins.library.db`)    | **Database**                                                                                          | **No — high-confidence gap**                                           | vm-pool 3-layer                                     | Plex's central SQLite library database (watch history, metadata, collections) is well documented by Plex support.                                                                                                                                                                       |
-| Plex                | `./backups` (Plex's own "Scheduled Tasks" backup dir) | Application-native backup (Plex's own periodic database-backup task)                                  | No                                                                     | vm-pool 3-layer                                     | A genuine extra protection layer configured in Plex's own UI (see the [Plex README](services/plex.md)), but it is not independent of the host — same vm-pool dataset, not encrypted or restore-tested here.                                                                             |
-| Traefik             | `./data/acme`                                         | Critical mutable file state (ACME/Let's Encrypt certificates and private keys)                        | No                                                                     | vm-pool 3-layer                                     | Automatically re-obtainable from Let's Encrypt, but subject to rate limits and a brief downtime window during reissuance — not zero-cost to lose.                                                                                                                                       |
-| TubeSync            | `./data/config` (SQLite by default)                   | **Database**                                                                                          | **No — high-confidence gap**                                           | vm-pool 3-layer                                     | TubeSync (Django) defaults to a local SQLite database unless a `DATABASE_CONNECTION` override is configured; no such override is present in this stack's compose file. See the [TubeSync project](https://github.com/meeb/tubesync).                                                    |
-| wmbusmeters         | `./data/logs`, `./data/state`                         | Critical mutable file state / regeneratable cache (meter read-state to prevent duplicate readings)    | No                                                                     | vm-pool 3-layer                                     | Low value; regenerable from live meter transmissions.                                                                                                                                                                                                                                   |
+| Service             | Persistent path                                       | Classification                                                                                                                                   | App-consistent backup?                                                                                 | Storage-layer coverage                              | Notes                                                                                                                                                                                                                                                                                   |
+| ------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `_bootstrap`        | `/mnt/archive-pool/content/media/**`                  | External/media data                                                                                                                              | No                                                                                                     | **archive-pool (media)**                            | Shared media tree created by `content-init`; actual media library.                                                                                                                                                                                                                      |
+| `_bootstrap`        | `/mnt/archive-pool/content/downloads/**`              | Regeneratable cache (transient download staging)                                                                                                 | No                                                                                                     | **archive-pool (downloads — no off-site)**          | Re-downloadable; explicitly has no off-site copy — see the coverage reference above.                                                                                                                                                                                                    |
+| AdGuard (`adguard`) | `./data/conf/AdGuardHome.yaml`                        | Not app state — overwritten from git-tracked `./config` on every deploy                                                                          | N/A                                                                                                    | N/A — no persistent config to lose                  | `adguard-init` always re-applies the repo's `AdGuardHome.yaml`; any in-UI changes are intentionally not durable.                                                                                                                                                                        |
+| AdGuard (`adguard`) | `./data/work`                                         | Regeneratable cache (query log + internal stats DB)                                                                                              | No                                                                                                     | vm-pool 3-layer                                     | Low value; safe to lose.                                                                                                                                                                                                                                                                |
+| Alloy               | `./data`                                              | Regeneratable cache (Prometheus/Loki WAL, remote-write queue, `remotecfg` cache)                                                                 | No                                                                                                     | vm-pool 3-layer                                     | Losing it only creates a gap in shipped telemetry history; Alloy resumes scraping/tailing from current state.                                                                                                                                                                           |
+| changedetection.io  | `./data` → `/datastore`                               | **Critical mutable file state** (global/watch/tag JSON, `secret.txt`, history snapshots, screenshots)                                            | No automated app-consistent backup; stop before manual capture                                         | vm-pool 3-layer                                     | Not SQLite or another formal database; no DB sidecar/dumps. Restore the complete stopped tree; see [file-state restore](#restore-changedetectionio-file-state).                                                                                                                         |
+| Dozzle              | `./data/__default__`                                  | Critical mutable file state (user profile data)                                                                                                  | No                                                                                                     | vm-pool 3-layer                                     | Small, low-value, easily recreated.                                                                                                                                                                                                                                                     |
+| ESPHome             | `./data/config`                                       | Critical mutable file state (device YAML configs + compiled firmware artifacts)                                                                  | No                                                                                                     | vm-pool 3-layer                                     | No formal database engine; hand-authored device configs are valuable but not a DB.                                                                                                                                                                                                      |
+| Frigate             | `./data/config` (`frigate.db`)                        | **Database**                                                                                                                                     | **No — moderate/high-confidence gap**                                                                  | vm-pool 3-layer                                     | Frigate's default SQLite database (recorded event/object metadata) lives under `/config` per the [Frigate configuration reference](https://docs.frigate.video/configuration/advanced/reference/).                                                                                       |
+| Frigate             | `./data/storage`                                      | External/media data (recorded clips/snapshots)                                                                                                   | No                                                                                                     | vm-pool 3-layer                                     | Distinct from `frigate.db` above; large binary media, not part of the database.                                                                                                                                                                                                         |
+| Matter Server       | `./data`                                              | Critical mutable file state (JSON fabric/device credential storage)                                                                              | No                                                                                                     | vm-pool 3-layer                                     | Not a relational/document DB engine, but losing it requires re-pairing every Matter/Thread device — high operational cost despite the classification.                                                                                                                                   |
+| MeTube              | `./data/state`                                        | Regeneratable cache (download history/state)                                                                                                     | No                                                                                                     | vm-pool 3-layer                                     | Low value; re-downloadable.                                                                                                                                                                                                                                                             |
+| Mosquitto           | `./data/data`                                         | Critical mutable file state / regeneratable cache (persistence file for retained messages & sessions)                                            | No                                                                                                     | vm-pool 3-layer                                     | Low value — retained state is typically re-published by connected IoT devices.                                                                                                                                                                                                          |
+| OpenClaw            | `./data` (SQLite, global + per-agent)                 | **Database**                                                                                                                                     | Yes: Gateway-scheduled encrypted archive (dccd `backup-check.sh` hook)                                 | vm-pool 3-layer plus encrypted `./backups` archives | Implemented, pending operator rollout; nothing has run on svlnas yet, and snapshot consistency is confirmed at the first archive. Archives hold credentials, and `./data` holds the Copilot token unencrypted at rest; see the [OpenClaw README](services/openclaw.md#database-backup). |
+| OpenClaw            | `./data` (remaining files)                            | Critical mutable file state (`openclaw.json`, workspace data)                                                                                    | Yes: included in the Gateway-scheduled archive (workspace included)                                    | vm-pool 3-layer plus encrypted `./backups` archives | Gateway config and workspace data; no database engine. Restore from the archive (see the [OpenClaw README](services/openclaw.md#restore-a-verified-archive-to-staging)) or the snapshot, replication, or off-site layer.                                                                |
+| OpenClaw            | `./mcp`                                               | Regeneratable cache (locked Karakeep MCP server install)                                                                                         | No                                                                                                     | vm-pool 3-layer                                     | Reinstalled from the tracked lockfile by `openclaw-mcp-install`; no backup needed. Gitignored; ZFS snapshots of the OpenClaw dataset cover it anyway. See the [OpenClaw README](services/openclaw.md#karakeep-access-read-only).                                                        |
+| Plex                | `./data/config` (`com.plexapp.plugins.library.db`)    | **Database**                                                                                                                                     | **No — high-confidence gap**                                                                           | vm-pool 3-layer                                     | Plex's central SQLite library database (watch history, metadata, collections) is well documented by Plex support.                                                                                                                                                                       |
+| Plex                | `./backups` (Plex's own "Scheduled Tasks" backup dir) | Application-native backup (Plex's own periodic database-backup task)                                                                             | No                                                                                                     | vm-pool 3-layer                                     | A genuine extra protection layer configured in Plex's own UI (see the [Plex README](services/plex.md)), but it is not independent of the host — same vm-pool dataset, not encrypted or restore-tested here.                                                                             |
+| Traefik             | `./data/acme`                                         | Critical mutable file state (ACME/Let's Encrypt certificates and private keys)                                                                   | No                                                                                                     | vm-pool 3-layer                                     | Automatically re-obtainable from Let's Encrypt, but subject to rate limits and a brief downtime window during reissuance — not zero-cost to lose.                                                                                                                                       |
+| TREK exporter       | `./data/export`                                       | Derived export (JSON, Markdown, GPX, ICS), regenerable while the trips exist in TREK; `_deleted/` tombstones are **critical mutable file state** | Is itself a backup artifact: labelled one-shot job (`dccd.backup=oneshot`), fail-closed, atomic writes | vm-pool 3-layer                                     | Implemented, first deployment pending. `_deleted/` keeps the last copy of trips deleted in TREK and is never regenerated or purged automatically; see the [TREK exporter](services/trek-export.md#persistent-state).                                                                    |
+| TREK exporter       | `./data/state`                                        | Informational state (`manifest.json`, `last-run.json`)                                                                                           | No                                                                                                     | vm-pool 3-layer                                     | Losing it loses nothing: the exporter rebuilds its view from the trip ids in `./data/export`.                                                                                                                                                                                           |
+| TubeSync            | `./data/config` (SQLite by default)                   | **Database**                                                                                                                                     | **No — high-confidence gap**                                                                           | vm-pool 3-layer                                     | TubeSync (Django) defaults to a local SQLite database unless a `DATABASE_CONNECTION` override is configured; no such override is present in this stack's compose file. See the [TubeSync project](https://github.com/meeb/tubesync).                                                    |
+| wmbusmeters         | `./data/logs`, `./data/state`                         | Critical mutable file state / regeneratable cache (meter read-state to prevent duplicate readings)                                               | No                                                                                                     | vm-pool 3-layer                                     | Low value; regenerable from live meter transmissions.                                                                                                                                                                                                                                   |
 
 ### Retained Arr State
 
@@ -2196,21 +2862,22 @@ smartctl -H /dev/sdX
 
 All times are local to the TrueNAS host.
 
-| Time                                                   | Task                                                | Type                     |
-| ------------------------------------------------------ | --------------------------------------------------- | ------------------------ |
-| 02:00 Sun (weekly)                                     | S.M.A.R.T. short test (all disks)                   | Disk Health              |
-| 01:00 1st Sat (monthly)                                | S.M.A.R.T. long test (all disks)                    | Disk Health              |
-| 02:00 1st Sun (monthly)                                | ZFS scrub (both pools)                              | Disk Health              |
-| Every hour                                             | vm-pool snapshot                                    | ZFS Periodic Snapshot    |
-| Every day                                              | archive-pool snapshot                               | ZFS Periodic Snapshot    |
-| 03:00 daily                                            | vm-pool → archive-pool replication                  | ZFS Replication          |
-| 04:00 daily                                            | vm-pool → Azure `vm-pool`                           | Cloud Sync (encrypted)   |
-| 05:00 daily                                            | archive-pool/private → Azure `archive-private`      | Cloud Sync (encrypted)   |
-| 06:00 daily                                            | archive-pool/content/media → Azure `archive-media`  | Cloud Sync (encrypted)   |
-| 07:00 daily                                            | archive-pool (catch-all) → Azure `archive-pool`     | Cloud Sync (encrypted)   |
-| Every 15 minutes with the documented `dccd.sh -f` cron | Database dumps (all 9 covered DBs)                  | Database backup sidecars |
-| Every 24h (Gateway-scheduled)                          | OpenClaw encrypted archive to `./backups`           | OpenClaw native backup   |
-| 04:00 weekly (Sat)                                     | Automated tiredofit v4 restore cycle (all DB types) | GitHub Actions           |
+| Time                                                   | Task                                                   | Type                     |
+| ------------------------------------------------------ | ------------------------------------------------------ | ------------------------ |
+| 02:00 Sun (weekly)                                     | S.M.A.R.T. short test (all disks)                      | Disk Health              |
+| 01:00 1st Sat (monthly)                                | S.M.A.R.T. long test (all disks)                       | Disk Health              |
+| 02:00 1st Sun (monthly)                                | ZFS scrub (both pools)                                 | Disk Health              |
+| Every hour                                             | vm-pool snapshot                                       | ZFS Periodic Snapshot    |
+| Every day                                              | archive-pool snapshot                                  | ZFS Periodic Snapshot    |
+| 03:00 daily                                            | vm-pool → archive-pool replication                     | ZFS Replication          |
+| 04:00 daily                                            | vm-pool → Azure `vm-pool`                              | Cloud Sync (encrypted)   |
+| 05:00 daily                                            | archive-pool/private → Azure `archive-private`         | Cloud Sync (encrypted)   |
+| 06:00 daily                                            | archive-pool/content/media → Azure `archive-media`     | Cloud Sync (encrypted)   |
+| 07:00 daily                                            | archive-pool (catch-all) → Azure `archive-pool`        | Cloud Sync (encrypted)   |
+| Every 15 minutes with the documented `dccd.sh -f` cron | Database dumps (all 9 covered DBs)                     | Database backup sidecars |
+| Every 15 minutes with the documented `dccd.sh -f` cron | TREK trip export to `services/trek-export/data/export` | Labelled one-shot job    |
+| Every 24h (Gateway-scheduled)                          | OpenClaw encrypted archive to `./backups`              | OpenClaw native backup   |
+| 04:00 weekly (Sat)                                     | Automated tiredofit v4 restore cycle (all DB types)    | GitHub Actions           |
 
 Tasks are staggered to avoid overlapping I/O on the NAS. The weekly CI pipeline
 (`backup-restore-test.yml`) is independent of the NAS — it spins up ephemeral
@@ -2235,6 +2902,7 @@ Run these checks after initial setup and periodically (monthly recommended):
 - [ ] [Personal home coverage](#personal-home-protection): shared `homes` snapshots/replica contain all user directories, hidden files and `Files` exist off-site per user, and isolated restores preserve or correctly reapply owner-only access without shared-dataset rollback
 - [ ] tiredofit v4 DB restore test: automated weekly by the `backup-restore-test` CI pipeline — check the [Actions tab](https://github.com/DevSecNinja/truenas-apps/actions/workflows/backup-restore-test.yml) for the latest run status
 - [ ] Dawarich nfrastack `4.9.2`: a recent GPG backup, SHA1 sidecar, and successful restore test are recorded
+- [ ] Warehouse nfrastack `4.9.2`: a recent GPG backup and SHA1 sidecar exist, and a host restore test is recorded beside the [synthetic evidence](#warehouse-synthetic-restore-evidence)
 - [ ] Azure restore test: pull one file via rclone with the crypt passphrase and verify contents
 - [ ] All secrets in the [Secrets Inventory](#secrets-inventory) are present and current in your password manager
 - [ ] Cloud Sync email notifications fire on simulated failure (disable network briefly, verify alert arrives)

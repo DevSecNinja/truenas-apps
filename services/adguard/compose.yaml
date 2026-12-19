@@ -46,7 +46,7 @@ services:
     # Same Redis version (8.6.2) as the previous alpine variant; runs as nonroot (UID 65532).
     # Digest intentionally omitted: DHI pruned the previously pinned tag, so Renovate
     # dropped this dep entirely. Renovate re-pins the digest via pinDigests. See #634.
-    image: dhi.io/redis:8.10.0-debian13@sha256:9afde7fc6bcf371d7c9ed7a7f07bc50c07d4e74c678b1b408ee6634886cc4ba7
+    image: dhi.io/redis:8.12.2-debian13@sha256:724ac4594cec40da9c9a070bdb1b8aa2b8c47aee8cc79f31ca83e1c22096ed98
     container_name: adguard-redis
     # --save "" disables RDB snapshots — Redis is used only as an ephemeral DNS
     # cache backend for Unbound. No persistence required; read_only: true is safe.
@@ -63,6 +63,14 @@ services:
       - ""
       - "--tcp-keepalive"
       - "60"
+      # Cap the cache below the 128 MiB container limit. With serve-expired,
+      # Unbound keeps Redis keys up to a day past their TTL, so without a cap
+      # Redis grows until the container is OOM-killed. allkeys-lru evicts the
+      # least recently used records; losing one only costs a fresh lookup.
+      - "--maxmemory"
+      - "96mb"
+      - "--maxmemory-policy"
+      - "allkeys-lru"
       # Password protection — the same value must appear in cachedb.conf via
       # adguard-unbound-init substitution. Argv form avoids shell parsing of
       # special characters in the password.
@@ -112,7 +120,7 @@ services:
 
   adguard-unbound:
     # Validate config with: docker exec adguard-unbound unbound-checkconf
-    image: docker.io/madnuttah/unbound:1.26.1-1@sha256:d86e1adab0f6bf546d94898b5ca7effc34a09d554f21be5ddfc08112257f2254
+    image: docker.io/madnuttah/unbound:1.26.2-0@sha256:e122f1fb49f2499d2932cee74bb998c60e6141844485cd54fa3c6ad31ce131cb
     container_name: adguard-unbound
     depends_on:
       adguard-unbound-init:
@@ -202,7 +210,7 @@ services:
   # without wiping the Redis-backed external DNS cache.
   # Uses network_mode: service to reach Unbound's localhost-only control socket.
   adguard-unbound-flush:
-    image: docker.io/madnuttah/unbound:1.26.1-1@sha256:d86e1adab0f6bf546d94898b5ca7effc34a09d554f21be5ddfc08112257f2254
+    image: docker.io/madnuttah/unbound:1.26.2-0@sha256:e122f1fb49f2499d2932cee74bb998c60e6141844485cd54fa3c6ad31ce131cb
     container_name: adguard-unbound-flush
     depends_on:
       adguard-unbound:
@@ -268,7 +276,7 @@ services:
       - ./config/conf/AdGuardHome.yaml:/seed/AdGuardHome.yaml:ro
 
   adguard:
-    image: docker.io/adguard/adguardhome:v0.107.79@sha256:aba9e3bf0613be3ba3755e1fc311b126e2c24bec25e18b6483894a88283074f0
+    image: docker.io/adguard/adguardhome:v0.107.80@sha256:e2e1b48c832f7705be915873f95de0d5114de573736441d7f2923a8a6293027c
     container_name: adguard
     depends_on:
       adguard-init:
@@ -338,7 +346,7 @@ services:
       - "traefik.http.routers.adguard-rtr.service=adguard"
       - "traefik.http.services.adguard.loadbalancer.server.port=80"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.adguard-monitor.rule=Host(`adguard.${DOMAINNAME}`)"
+      - "traefik.http.routers.adguard-monitor.rule=Host(`adguard.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.adguard-monitor.entrypoints=monitoring"
       - "traefik.http.routers.adguard-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.adguard-monitor.service=adguard"
@@ -354,6 +362,7 @@ services:
 networks:
   adguard-frontend:
     name: adguard-frontend
+    enable_ipv6: false
     driver: bridge
     ipam:
       # ip_range restricts Docker's dynamic IPAM to .128–.254 so the static IPs
@@ -366,5 +375,6 @@ networks:
           ip_range: 172.30.53.128/25
   adguard-backend:
     name: adguard-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

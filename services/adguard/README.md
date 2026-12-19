@@ -70,7 +70,7 @@ Template files and their purpose:
 | Template                                      | Content                                                                                                          |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `config/unbound/conf.d/a-records.conf`        | Local DNS A records for internal hosts (split-horizon)                                                           |
-| `config/unbound/conf.d/server-overrides.conf` | Logging, private-domain, split-horizon zone                                                                      |
+| `config/unbound/conf.d/server-overrides.conf` | Logging, access control, cache sizing, prefetch, serve-expired, private-domain, split-horizon zone               |
 | `config/unbound/zones.d/forward-zones.conf`   | Forward zones — empty by default (full recursive resolution from root); reserved for special-case zone overrides |
 | `config/unbound/conf.d/remote-control.conf`   | Unbound remote-control settings (mounted directly, no substitution)                                              |
 | `config/unbound/conf.d/cachedb.conf`          | `cachedb:` clause pointing to Redis; the password is substituted at deploy time                                  |
@@ -82,7 +82,7 @@ The `envsubst.sh` script verifies that no unresolved `${VAR}` placeholders remai
 | Container               | Role                                                                                                                                                            |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `adguard-unbound-init`  | One-shot init: substitutes `${VAR}` placeholders in Unbound config templates and chowns output to the service identity                                          |
-| `adguard-redis`         | Ephemeral Redis cache backend for Unbound's `cachedb` module — cache survives Unbound restarts but is lost on Redis restart                                     |
+| `adguard-redis`         | Ephemeral Redis cache backend for Unbound's `cachedb` module, capped at 96 MB with LRU eviction; cache survives Unbound restarts but is lost on Redis restart   |
 | `adguard-unbound`       | Recursive DNS resolver; patches and validates the image's ephemeral include directives before executing the upstream entrypoint                                 |
 | `adguard-unbound-flush` | One-shot sidecar: flushes Unbound's cache for `${DOMAINNAME}` via `unbound-control` — clears stale internal entries without wiping the Redis external DNS cache |
 | `adguard-init`          | One-shot init: copies `AdGuardHome.yaml` from repo config into `data/conf/` and chowns `data/work` and `data/conf` to the service identity                      |
@@ -118,6 +118,24 @@ The `adguard-unbound` container deviates from the standard hardening baseline:
 - **`read_only` is omitted**: the image writes a pidfile and auth-zone data under `/usr/local/unbound/` during startup
 - **`cap_add`**: `CHOWN` (entrypoint chown), `DAC_OVERRIDE` only because `sed -i` must rewrite `unbound.conf` within the image filesystem, `SETUID` / `SETGID` (privilege drop to `_unbound`), and `KILL` (Tini signal forwarding after the privilege drop)
 - **`module-config`**: overridden to `"validator cachedb iterator"` in `server-overrides.conf` (default is `"validator iterator"`) to enable the Redis-backed `cachedb` module
+
+### Resolver Tuning
+
+`server-overrides.conf` tunes Unbound for its role as AdGuard's only upstream. [`tests/dccd/unit/adguard_resolver_tuning.bats`](https://github.com/DevSecNinja/truenas-apps/blob/main/tests/dccd/unit/adguard_resolver_tuning.bats) checks these settings against `compose.yaml`.
+
+- **Access control**: only AdGuard's static `adguard-frontend` address (`.3`) and `127.0.0.0/8` (the healthcheck) may query Unbound; all other IPv4 sources are refused. Traefik also joins `adguard-frontend` and could otherwise bypass filtering by querying Unbound directly. The image's `access-control: 0.0.0.0/0 allow` stays in place because Unbound ignores a duplicate netblock, but the two `/1` refuse entries override it by longest-prefix match. `unbound-control` uses its own control socket and is unaffected.
+- **Cache sizes**: `msg-cache-size: 32m`, `rrset-cache-size: 64m`, `key-cache-size: 16m`, `neg-cache-size: 4m`. Unbound uses roughly 2.5 times the configured sizes, about 300 MiB when full, which stays under the 512 MiB container limit (`UNBOUND_MEM_LIMIT`). AdGuard's own cache is disabled, so every query reaches Unbound.
+- **Prefetch**: `prefetch` and `prefetch-key` refresh popular records and DNSSEC keys before they expire.
+- **Serve-expired (RFC 8767)**: Unbound answers from expired cache only when a fresh lookup takes longer than 1.8 s, and at most one day past the TTL (`serve-expired-ttl: 86400`). The value must stay above 0; at 0 Unbound turns off `redis-expire-records` in `cachedb.conf` and Redis keys never expire.
+- **Redis cap**: because serve-expired keeps Redis keys up to a day past their TTL, `adguard-redis` runs with `--maxmemory 96mb --maxmemory-policy allkeys-lru` under its 128 MiB container limit. An evicted record only costs a fresh lookup.
+- **`plex.direct`**: declared as a `private-domain` so Plex secure-connection names (`<ip>.<hash>.plex.direct`) that resolve to LAN addresses are not stripped by the image's private-address rebinding protection.
+- **Blocklist refresh**: AdGuard updates its filter lists every 12 hours (`filtering.filters_update_interval` in `AdGuardHome.yaml`).
+
+To see cache hits, prefetches, and stale answers served:
+
+```sh
+docker exec adguard-unbound unbound-control -c /usr/local/unbound/conf.d/remote-control.conf stats_noreset | grep -E 'total.num.(queries|cachehits|prefetch|expired)'
+```
 
 ### Healthcheck
 
@@ -178,3 +196,13 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 ## Upgrade Notes
 
 No special upgrade procedures are required for this stack. AdGuard Home and Unbound handle schema and data migrations automatically on startup. Image updates are managed by Renovate via digest-pinning PRs.
+
+### v0.107.79: `tls.strict_sni_check` Deprecated
+
+AdGuard Home v0.107.79 deprecated `tls.strict_sni_check` with no replacement (see the upstream [CHANGELOG](https://github.com/AdguardTeam/AdGuardHome/blob/master/CHANGELOG.md)). The key was removed from `config/conf/AdGuardHome.yaml`, and `adguard-init` applies the change on the next deploy. Behaviour is unchanged: the key defaults to `false` when absent, matching the previous explicit value, and only applies when `tls.enabled` is `true`. TLS is disabled in this stack because DoT/DoH is not configured yet. If DoT/DoH is added later, note that strict SNI checking has no supported replacement setting. v0.107.79 logs no deprecation warning for the key, and it still writes `strict_sni_check: false` back into the runtime copy in `data/conf` when it migrates the config on startup. That is expected until upstream removes the field.
+
+Verify after deploy:
+
+1. `docker logs adguard` shows a normal start (`AdGuard Home is available at the following addresses` and `dnsproxy: starting dns proxy server`) with no error mentioning `strict_sni_check` or `failed to parse configuration file`.
+2. `docker inspect --format '{{.State.Health.Status}}' adguard` returns `healthy`.
+3. A DNS query via the host resolves, e.g. `dig @<host-ip> example.com +short` returns an answer.

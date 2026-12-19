@@ -120,9 +120,12 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
 - **Health checks**: Mandatory on every service (required for `--wait` deploys).
 - **Init containers**: Required when a service uses `user: "UID:GID"` with writable volumes. Use the busybox init pattern from ARCHITECTURE.md. Must only chown `./data` (runtime) paths — **never** chown `./config` (git-tracked) directories.
 - **Config volumes**: `./config` directories must always be mounted `:ro`. No container may write to git-tracked config at runtime. If runtime writes are needed, copy to `./data` in an init container.
-- **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`.
+- **Networks**: Each app gets its own `<app>-frontend` network. Must be added to `services/traefik/compose.yaml`. Every network a compose file defines sets `enable_ipv6: false`: IPv4 `ClientIP` and allowlist rules do not match IPv6 clients (`tests/traefik/networks.bats`).
+- **Changing an existing network**: A PR that changes `enable_ipv6`, IPAM/subnet, `internal` or the driver of a network that already exists must state in its description that the owner pauses scheduled DCCD before merging, and link [Recreating Networks After a Configuration Change](../docs/ARCHITECTURE.md#recreating-networks-after-a-configuration-change). New networks need no such step. See [Changing an Existing Docker Network](../docs/CONTRIBUTING.md#changing-an-existing-docker-network).
+- **Router entrypoints and Gatus monitors**: Every Traefik router sets `entrypoints` (without it, a router also attaches to the unauthenticated `monitoring` entrypoint). An `<app>-monitor` router matches only ``Host(...) && Path(`<gatus.url path>`) && Method(`GET`)``; prefer a dedicated health endpoint over `/`. Enforced by `tests/monitoring/routers.bats`. See [Gatus Internal Monitoring Entrypoint](../docs/ARCHITECTURE.md#gatus-internal-monitoring-entrypoint).
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: All stacks reference `../shared/env/tz.env` for timezone.
+- **Homepage icons**: Service tiles (`homepage.icon` labels, `services.yaml`) and bookmarks (`bookmarks.yaml`) use the target's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA; a bookmark to a hosted site with no source repository may use the site's own icon URL. The logo must stand out on the dark slate theme: use the light/white variant for dark or thin glyphs (e.g. `sh-mosquitto-light`), avoid opaque light-coloured square tiles, check the actual file because `-light`/`-dark` meanings differ between catalogues, confirm the URL returns HTTP 200, and render the dashboard to look at it. `mdi-`/`si-` icons need a same-line `# generic-icon: <reason>` comment and are allowed only when the project has no logo, when every official mark is unusable on the dark theme (coloured glyph, reason names the rejected marks), or for `settings.yaml` `layout:` group headings (`mdi-<name>-#<tailwind-400-hex>`). `tests/homepage/icons.bats` enforces this. See [Homepage Dashboard Icons](../docs/ARCHITECTURE.md#homepage-dashboard-icons).
 
 ### Upstream Dependency Maintenance
 
@@ -167,6 +170,12 @@ Minimize runtime dependencies in scripts executed directly on TrueNAS:
 The documented `yq` dependency for `dccd.sh -S <server>` is separate: it
 applies to non-TrueNAS server mode and is explicitly installed by that server's
 provisioning.
+
+**Secrets and sudo audit logging:** TrueNAS 24.10 to 25.10 sudo logs the argv
+and environment of every child process of a cron job. Host scripts must never
+export secrets or put them on argv: read keys with `read_dotenv_value` into
+unexported variables and pass secrets on stdin. See
+[Sudo Audit Logging and Secret Hygiene](../docs/INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene).
 
 ## Adding a New App
 
@@ -277,7 +286,7 @@ Use the skill at `.github/skills/retire-docker-app/SKILL.md` as a checklist. Key
 - **Indent**: 2 spaces for YAML; 4 spaces for Markdown and shell scripts (`.editorconfig`).
 - **Line endings**: LF only, always end files with a newline.
 - **Shell scripts**: Must pass `shellcheck` with the extra checks in `.shellcheckrc` (variable braces, avoid-nullary-conditions, etc.). Format with `shfmt` (4-space indent).
-- **GitHub Actions**: All action refs must be pinned to full commit SHAs with a version comment. Must pass `actionlint` and `zizmor`.
+- **GitHub Actions**: All action refs must be pinned to full commit SHAs with a version comment. Must pass `actionlint` and `zizmor`. Pin `DevSecNinja/.github` refs to a release tag SHA with a `# vX.Y.Z` comment, never `# main`: zizmor's online `ref-version-mismatch` audit flags branch comments once the branch moves. Never add `file.yml:NN` ignores to a zizmor config; they drift when a workflow is edited. `tests/workflows/action_pins.bats` enforces both.
 - **checkov skips**: Use inline `# checkov:skip=CKV_xxx: reason` comments when a skip is justified.
 - **Secrets**: Never commit plaintext secrets. The `.env` files are gitignored. Only `secret.sops.env` (encrypted) is committed.
 - **`data/` and `backups/`**: These directories are gitignored — never try to read or create files there.

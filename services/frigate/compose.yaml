@@ -96,7 +96,7 @@ services:
       # Homepage
       - homepage.group=IoT
       - homepage.name=Frigate
-      - homepage.icon=frigate.svg
+      - homepage.icon=sh-frigate-light
       - homepage.href=https://frigate.${DOMAINNAME}
       - homepage.description=NVR with AI object detection
       # Traefik
@@ -106,12 +106,12 @@ services:
       - "traefik.http.routers.frigate-rtr.rule=Host(`frigate.${DOMAINNAME}`)"
       - "traefik.http.routers.frigate-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.frigate-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.frigate-rtr.middlewares=chain-auth-frigate@file"
       ## HTTP Services
       - "traefik.http.routers.frigate-rtr.service=frigate"
       - "traefik.http.services.frigate.loadbalancer.server.port=5000"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.frigate-monitor.rule=Host(`frigate.${DOMAINNAME}`)"
+      - "traefik.http.routers.frigate-monitor.rule=Host(`frigate.${DOMAINNAME}`) && Path(`/api/version`) && Method(`GET`)"
       - "traefik.http.routers.frigate-monitor.entrypoints=monitoring"
       - "traefik.http.routers.frigate-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.frigate-monitor.service=frigate"
@@ -127,6 +127,7 @@ services:
 networks:
   frigate-frontend:
     name: frigate-frontend
+    enable_ipv6: false
     driver: bridge
   iot-backend:
     name: iot-backend

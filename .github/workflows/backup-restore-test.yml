@@ -7,6 +7,7 @@ on:
       - .github/workflows/backup-restore-test.yml
       - scripts/gha-backup-restore-test.sh
       - scripts/gha-backup-restore-test-v5.sh
+      - scripts/gha-docker-cleanup.sh
   schedule:
     - cron: "0 4 * * 6" # 04:00 UTC every Saturday
   workflow_dispatch: # checkov:skip=CKV_GHA_7: Not a build workflow — only test logs are uploaded.
@@ -23,7 +24,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,13 +39,10 @@ jobs:
 
       - name: Docker cleanup
         if: always()
-        run: |-
-          docker rm -f \
-            backup-test-pg-source backup-test-pg-restore \
-            backup-test-mongo-source backup-test-mongo-restore \
-            2>/dev/null || true
-          docker network rm backup-test-net 2>/dev/null || true
-          docker system prune -f 2>/dev/null || true
+        run: >-
+          bash scripts/gha-docker-cleanup.sh --network backup-test-net
+          backup-test-pg-source backup-test-pg-restore
+          backup-test-mongo-source backup-test-mongo-restore
 
   # Evidence for the db-backup v5 + AGE migration (#80). Runs next to the v4
   # job until every sidecar is migrated.
@@ -56,7 +54,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

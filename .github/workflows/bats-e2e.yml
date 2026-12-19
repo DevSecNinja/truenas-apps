@@ -42,7 +42,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,17 +65,10 @@ jobs:
         env:
           BATS_ARGS: ${{ inputs.bats-args }}
           TEST_DIRS: ${{ inputs.test-dirs }}
-        run: |
-          # shellcheck disable=SC2086
-          mise exec -- bats \
-            --formatter tap \
-            --report-formatter junit \
-            --output . \
-            ${BATS_ARGS} \
-            ${TEST_DIRS}
+        run: bash scripts/gha-run-bats.sh
 
       - name: Publish test results
-        uses: DevSecNinja/.github/actions/test-report@5452dbd33d61b4fc58b1780f57e0b60ff131be75 # v4.10.0
+        uses: DevSecNinja/.github/actions/test-report@660bafe52392fc9d8aa36a571ca8fbc3eb9895d7 # v4.12.2
         if: always()
         with:
           paths: report.xml
@@ -83,9 +76,7 @@ jobs:
 
       - name: Docker cleanup
         if: always()
-        run: |
-          docker compose down --remove-orphans 2>/dev/null || true
-          docker system prune -f 2>/dev/null || true
+        run: bash scripts/gha-docker-cleanup.sh --compose-down
 
       - name: Upload test results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

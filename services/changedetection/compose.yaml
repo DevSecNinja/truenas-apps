@@ -45,7 +45,7 @@ services:
       retries: 3
 
   changedetection:
-    image: docker.io/dgtlmoon/changedetection.io:0.60.9@sha256:04eaae7915bad711160cb15abe160f6d3fabe98bbbd658509d4b7a654000fb2d
+    image: docker.io/dgtlmoon/changedetection.io:0.71.4@sha256:444db9ddda32fbec09b1026d3f9664367209fa1376b7e4f6cb11660fff45eb05
     container_name: changedetection
     depends_on:
       changedetection-init:
@@ -107,7 +107,7 @@ services:
     labels:
       - homepage.group=Productivity
       - homepage.name=changedetection.io
-      - homepage.icon=changedetection.svg
+      - homepage.icon=sh-changedetection-light
       - homepage.href=https://changedetection.${DOMAINNAME}
       - homepage.description=Website Change Monitoring
       - "traefik.enable=true"
@@ -119,7 +119,8 @@ services:
       - "traefik.http.services.changedetection-svc.loadbalancer.server.port=5000"
       ## Monitoring (Gatus — no auth, internal entrypoint only). The exact
       ## Path() exposes one bundled static asset, never the UI, API or watch data.
-      - "traefik.http.routers.changedetection-monitor.rule=Host(`changedetection.${DOMAINNAME}`) && Path(`/static/favicons/favicon-32x32.png`)"
+      - "traefik.http.routers.changedetection-monitor.rule=Host(`changedetection.${DOMAINNAME}`) && Path(`/static/favicons/favicon-32x32.png`)
+        && Method(`GET`)"
       - "traefik.http.routers.changedetection-monitor.entrypoints=monitoring"
       - "traefik.http.routers.changedetection-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.changedetection-monitor.service=changedetection-svc"
@@ -253,6 +254,7 @@ services:
 networks:
   changedetection-frontend:
     name: changedetection-frontend
+    enable_ipv6: false
     driver: bridge
   changedetection-browser:
     name: changedetection-browser
@@ -265,4 +267,5 @@ networks:
           ip_range: 172.30.100.16/30
   changedetection-browser-egress:
     name: changedetection-browser-egress
+    enable_ipv6: false
     driver: bridge

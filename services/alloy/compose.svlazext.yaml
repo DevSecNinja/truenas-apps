@@ -6,7 +6,7 @@
 # - HOSTNAME_OVERRIDE so metrics/logs from this host get the correct
 #   `host="svlazext"` label in Grafana Cloud.
 # - Labels: route Traefik via the svlazext-only DNS name (alloy-ext.*) and
-#   distinguish the Homepage tile.
+#   distinguish the Homepage tile, keeping the config.sha256 label.
 services:
   alloy:
     environment:
@@ -15,7 +15,7 @@ services:
     # svlnas). Verify with `getent group systemd-journal` if rebuilding the host.
     group_add: !override
       - "999"
-    # dawarich, immich, and outline are not deployed on svlazext, so their *-backend
+    # airtrail, dawarich, immich, outline, and warehouse are not deployed on svlazext, so their *-backend
     # networks (declared external in compose.yaml) do not exist on this host.
     # Override the list to drop them; the unused external declarations in the
     # top-level `networks:` map are silently ignored as long as no service
@@ -42,7 +42,7 @@ services:
       - "traefik.http.routers.alloy-rtr.service=alloy-svc"
       - "traefik.http.services.alloy-svc.loadbalancer.server.port=12345"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy-ext.${DOMAINNAME}`)"
+      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy-ext.${DOMAINNAME}`) && Path(`/-/ready`) && Method(`GET`)"
       - "traefik.http.routers.alloy-monitor.entrypoints=monitoring"
       - "traefik.http.routers.alloy-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.alloy-monitor.service=alloy-svc"
@@ -51,3 +51,6 @@ services:
       - "gatus.headers.Host=alloy-ext.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+      # Config hash: `!override` drops the base label, so repeat it here.
+      # tests/dccd/unit/server_override_config_hash.bats enforces it.
+      - "config.sha256=${CONFIG_HASH:-}"

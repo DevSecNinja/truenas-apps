@@ -34,7 +34,7 @@ services:
       # Homepage
       - homepage.group=Infrastructure
       - homepage.name=Echo-Server
-      - homepage.icon=mdi-test-tube-#ffffff
+      - homepage.icon=mdi-test-tube-#ffffff # generic-icon: mendhak/http-https-echo has no project logo
       - homepage.href=https://echo.$DOMAINNAME
       - homepage.description=Testing Web Requests
       # Traefik
@@ -50,7 +50,7 @@ services:
       ### Enable the server port
       - "traefik.http.services.echo-server.loadbalancer.server.port=${HTTP_PORT:-80}"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.echo-server-monitor.rule=Host(`echo.${DOMAINNAME}`)"
+      - "traefik.http.routers.echo-server-monitor.rule=Host(`echo.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.echo-server-monitor.entrypoints=monitoring"
       - "traefik.http.routers.echo-server-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.echo-server-monitor.service=echo-server"
@@ -75,4 +75,5 @@ services:
 networks:
   echo-server-frontend:
     name: echo-server-frontend
+    enable_ipv6: false
     driver: bridge

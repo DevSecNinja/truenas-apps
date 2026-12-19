@@ -30,7 +30,7 @@ jobs:
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.10.13"
+      mise-version: "2026.12.3"
       # A failing linter fails the run, not only gitleaks.
       lint-fail-on-error: true
       # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
@@ -48,7 +48,7 @@ jobs:
   #   steps:
   #     - name: Harden runner
   #       # renovate: datasource=github-tags depName=DevSecNinja/.github
-  #       uses: DevSecNinja/.github/actions/harden-runner@bf22fcfcb4ef94a359eed55cea4b5ce7f5b98167 # main
+  #       uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
 
   #     - name: Checkout code
   #       uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -73,7 +73,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,12 +81,7 @@ jobs:
           persist-credentials: false
 
       - name: Validate compose files
-        run: |
-          find . \( -name 'compose.yaml' -o -name 'compose.yml' -o -name 'docker-compose.yaml' -o -name 'docker-compose.yml' \) -print0 |
-            while IFS= read -r -d '' f; do
-              echo "Validating ${f}..."
-              docker compose -f "${f}" config --quiet
-            done
+        run: bash scripts/gha-validate-compose.sh
 
   dotenv-linter:
     name: dotenv-linter
@@ -94,7 +89,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,12 +101,10 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.12.3
 
       - name: Run dotenv-linter
-        # renovate: datasource=github-releases depName=dotenv-linter/dotenv-linter
-        run: find . -path "*/shared/env/*.env" -not -name "*.sops.env" -print0 | xargs -0 mise exec aqua:dotenv-linter/dotenv-linter@4.0.0
-          -- dotenv-linter check
+        run: bash scripts/gha-dotenv-lint.sh
 
   validate-manifests:
     # Keep this context stable: the main branch ruleset requires it by name.
@@ -120,7 +113,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,7 +125,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.10.13
+          version: 2026.12.3
 
       - name: Validate servers.yaml schema
         run: mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml
@@ -141,24 +134,26 @@ jobs:
         run: mise exec -- check-jsonschema --schemafile truenas-apps.schema.json truenas-apps.json
 
       - name: Validate server app directories exist
-        run: |-
-          mise exec -- yq -r '.servers[].apps // [] | .[]' servers.yaml | sort -u | while IFS= read -r app; do
-            if [ ! -d "services/${app}" ]; then
-              echo "ERROR: App '${app}' in servers.yaml has no services/${app}/ directory"
-              exit 1
-            fi
-            if [ ! -f "services/${app}/compose.yaml" ]; then
-              echo "ERROR: App '${app}' in servers.yaml has no services/${app}/compose.yaml"
-              exit 1
-            fi
-          done
+        run: bash scripts/gha-validate-app-directories.sh servers
 
       - name: Validate TrueNAS app directories exist
-        run: |-
-          apps="$(jq -er '.apps | keys[]' truenas-apps.json)"
-          while IFS= read -r app; do
-            if [ ! -f "services/${app}/compose.yaml" ]; then
-              echo "ERROR: App '${app}' in truenas-apps.json has no services/${app}/compose.yaml"
-              exit 1
-            fi
-          done <<<"${apps}"
+        run: bash scripts/gha-validate-app-directories.sh truenas
+
+  sops-encryption-structure:
+    name: SOPS encryption structure
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Harden runner
+        # renovate: datasource=github-tags depName=DevSecNinja/.github
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Trivy skips *.sops.* files, and a bypassed pre-commit hook would skip
+      # the local check. Re-run the content-silent structural check on every
+      # tracked SOPS dotenv file; nothing is decrypted.
+      - name: Reject plaintext in tracked SOPS dotenv files
+        run: bash scripts/gha-check-sops-encryption.sh

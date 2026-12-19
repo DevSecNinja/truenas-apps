@@ -28,6 +28,7 @@ Home Assistant uses SQLite as its default recorder database. When you need to in
 - `read_only: true` with tmpfs for `/tmp`
 - The `-r` flag enables read-only mode in the application
 - The HA database is mounted `:ro` from `../home-assistant/data/config`
+- The Gatus monitor router on Traefik's `monitoring` entrypoint serves only `GET /`. That page is the database overview: it shows table names and database metadata, but no rows. Table pages and queries return 404 on that entrypoint (see [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint))
 
 ### Dependency
 

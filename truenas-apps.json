@@ -5,6 +5,11 @@
       "account_id": 3101,
       "admin_group_member": false
     },
+    "airtrail": {
+      "account_name": "svc-app-airtrail",
+      "account_id": 3140,
+      "admin_group_member": false
+    },
     "alloy": {
       "account_name": "svc-app-alloy",
       "account_id": 3125,
@@ -85,9 +90,24 @@
       "account_id": 3100,
       "admin_group_member": false
     },
+    "trek": {
+      "account_name": "svc-app-trek",
+      "account_id": 3134,
+      "admin_group_member": false
+    },
+    "trek-export": {
+      "account_name": "svc-app-trek-export",
+      "account_id": 3137,
+      "admin_group_member": false
+    },
     "unifi": {
       "account_name": "svc-app-unifi",
       "account_id": 3108,
+      "admin_group_member": false
+    },
+    "warehouse": {
+      "account_name": "svc-app-warehouse",
+      "account_id": 3139,
       "admin_group_member": false
     },
     "wmbusmeters": {

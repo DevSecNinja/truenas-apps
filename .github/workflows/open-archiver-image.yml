@@ -8,6 +8,7 @@ on:
     paths:
       - services/open-archiver/image/**
       - tests/open-archiver/**
+      - scripts/gha-open-archiver-runtime-check.sh
       - .github/workflows/open-archiver-image.yml
   pull_request:
     paths:
@@ -16,6 +17,7 @@ on:
       - services/traefik/compose*.yaml
       - services/traefik/config/rules/**
       - tests/open-archiver/**
+      - scripts/gha-open-archiver-runtime-check.sh
       - .github/workflows/open-archiver-image.yml
 
 concurrency:
@@ -32,7 +34,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main; zizmor: ignore[ref-version-mismatch] Renovate tracks this branch pin.
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,10 +56,7 @@ jobs:
           tags: open-archiver-test:local
 
       - name: Check non-root offline runtime artifacts
-        run: |-
-          docker run --rm --network none --read-only --cap-drop ALL \
-            --security-opt no-new-privileges --entrypoint node open-archiver-test:local \
-            -e 'const fs=require("fs"); if(process.getuid()!==3132) throw Error("Unexpected UID"); require("/app/packages/backend/node_modules/sqlite3"); for(const p of ["/usr/local/bin/open-archiver-start.mjs","/app/packages/backend/dist/database/migrate.js","/app/packages/backend/src/database/migrations/meta/_journal.json"]) fs.accessSync(p,fs.constants.R_OK);'
+        run: bash scripts/gha-open-archiver-runtime-check.sh open-archiver-test:local
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -69,7 +68,7 @@ jobs:
       packages: write
     steps:
       - name: Harden runner
-        uses: DevSecNinja/.github/actions/harden-runner@76bb084c3dd335be7cc5cfffead44376120eb68c # main; zizmor: ignore[ref-version-mismatch] Renovate tracks this branch pin.
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +79,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Authenticate to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -100,11 +99,7 @@ jobs:
       - name: Verify published runtime artifacts
         env:
           IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
-        run: |-
-          docker run --rm --pull always --platform linux/amd64 --network none --read-only --cap-drop ALL \
-            --security-opt no-new-privileges --entrypoint node \
-            "ghcr.io/devsecninja/truenas-apps/open-archiver@${IMAGE_DIGEST}" \
-            -e 'const fs=require("fs"); if(process.getuid()!==3132) throw Error("Unexpected UID"); require("/app/packages/backend/node_modules/sqlite3"); for(const p of ["/usr/local/bin/open-archiver-start.mjs","/app/packages/backend/dist/database/migrate.js","/app/packages/backend/src/database/migrations/meta/_journal.json"]) fs.accessSync(p,fs.constants.R_OK);'
+        run: bash scripts/gha-open-archiver-runtime-check.sh --pull "ghcr.io/devsecninja/truenas-apps/open-archiver@${IMAGE_DIGEST}"
 
       - name: Record immutable deployment reference
         env:
