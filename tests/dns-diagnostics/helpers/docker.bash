@@ -4,11 +4,13 @@
 # Toggles: MOCK_UNHEALTHY=<container>, MOCK_CACHE_STUCK=1,
 # MOCK_REDIS_POLICY=<policy>, MOCK_WRONG_NAME=<fqdn>, MOCK_NO_DNSSEC=1,
 # MOCK_LEAK_NAME=<fqdn> (public private answer), MOCK_OLD_DIGEST=<container>,
-# MOCK_PROBE_FAIL=1 (docker run fails), MOCK_LOGS_FAIL=1.
+# MOCK_PROBE_FAIL=1 (docker run fails), MOCK_LOGS_FAIL=1,
+# MOCK_STATS1_FAIL=1 (first unbound-control stats read fails).
 
 set -uo pipefail
 printf 'docker %s\n' "$*" >>"${MOCK_CALLS}"
 [ -z "${REDIS_PW:-}" ] || printf 'env REDIS_PW=%s\n' "${REDIS_PW}" >>"${MOCK_CALLS}"
+[ -z "${escaped:-}" ] || printf 'env escaped=%s\n' "${escaped}" >>"${MOCK_CALLS}"
 
 answer() {
   local id="$1" srv="$2" port="$3" name="$4" type="$5" flags="$6"
@@ -147,7 +149,11 @@ exec)
       printf '@@opt %s %s\n' "${opt}" "$(awk -v o="${opt}" '$1 == o { print $2 }' "${MOCK_DIR}/unbound-options")"
     done
     printf '@@status\nversion: 1.26.2\nuptime: 90061 seconds\n@@stats\n'
-    unbound_stats 10
+    if [ -n "${MOCK_STATS1_FAIL:-}" ]; then
+      echo 'error: could not SSL_read'
+    else
+      unbound_stats 10
+    fi
     ;;
   adguard-unbound:unbound-control)
     if [ -n "${MOCK_CACHE_STUCK:-}" ]; then unbound_stats 10; else unbound_stats 12; fi

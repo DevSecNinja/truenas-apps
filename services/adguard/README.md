@@ -200,7 +200,7 @@ If the header shows `NAS IP: unknown`, section 2 reports a `FAIL`; rerun with `-
 
 Expected values come from tracked config (`compose.yaml`, `server-overrides.conf`, `a-records.conf`), so Renovate bumps and config changes need no script edits. Client-side queries run with `drill` in a throwaway `--network host` container from the running Unbound image. Only about 20 queries go through AdGuard, well under its rate limit; the bulk internal-record check queries Unbound directly.
 
-The output is safe to paste. The domain is printed as `<DOMAINNAME>` unless `-S` is given, and only `DOMAINNAME` and the `IP_*` values are read from `.env`. The Redis password goes from `docker inspect` into an unexported variable and reaches `redis-cli` on stdin, never on argv, in the environment or in the output (see [Sudo Audit Logging and Secret Hygiene](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Private addresses such as the NAS IP do appear.
+Review the output before sharing it. The domain is printed as `<DOMAINNAME>` unless `-S` is given, and only `DOMAINNAME` and the `IP_*` values are read from `.env`. The Redis password goes from `docker inspect` into an unexported variable and reaches `redis-cli` on stdin, never on argv, in the environment or in the output (see [Sudo Audit Logging and Secret Hygiene](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Other query names, container log lines and private addresses such as the NAS IP do appear, so redact anything you consider sensitive.
 
 ## Multi-Server Deployment
 

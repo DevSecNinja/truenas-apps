@@ -193,8 +193,8 @@ MOCK
 }
 
 @test "dns-diagnostics: healthy stack passes without leaking the password or domain" {
-    # An exported REDIS_PW from the caller must not carry the loaded password to docker.
-    REDIS_PW=decoy run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
+    # Exported REDIS_PW or escaped from the caller must not carry the password to docker.
+    REDIS_PW=decoy escaped=decoy run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
     assert_success
     assert_output --partial "PASS  adguard-unbound healthy"
     assert_output --partial "PASS  Unbound 172.30.53.2:5335 refuses clients other than AdGuard"
@@ -237,6 +237,10 @@ MOCK
     assert_output --partial "FAIL  photos.<DOMAINNAME> via Unbound: NOERROR 10.9.9.9"
     assert_output --partial "WARN  plex.<DOMAINNAME> has a private address in public DNS (203.0.113.5 10.1.2.3)"
     assert_output --regexp "WARN  adguard runs adguardhome:[^ ]+, compose.yaml has adguardhome:[^ ]+ \(deploy pending\?\)"
+
+    MOCK_STATS1_FAIL=1 run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
+    assert_output --partial "FAIL  cache hits could not be read (? -> 12)"
+    refute_output --partial "PASS  cache hits increase"
 }
 
 @test "dns-diagnostics: docker errors are reported instead of hidden" {

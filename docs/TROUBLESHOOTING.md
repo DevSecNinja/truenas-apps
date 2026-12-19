@@ -70,7 +70,7 @@ If Git cannot list the subjects, DCCD logs a warning and still attempts the pull
 
 ## DNS
 
-Start with `dns-diag` on svlnas. It runs the read-only AdGuard, Unbound and Redis health report in `scripts/dns-diagnostics.sh`, and its output is safe to paste into an issue or chat. See [AdGuard troubleshooting](services/adguard.md#troubleshooting) for the commands, options and checks.
+Start with `dns-diag` on svlnas. It runs the read-only AdGuard, Unbound and Redis health report in `scripts/dns-diagnostics.sh`, and its output is meant to be pasted into an issue or chat after a quick review. See [AdGuard troubleshooting](services/adguard.md#troubleshooting) for the commands, options and checks.
 
 ### Quick Diagnostic Commands
 

@@ -38,6 +38,10 @@ with AdGuard's filtering verdict. A name without a dot gets .<DOMAINNAME>.
 EOF
 }
 
+# unset drops exports inherited from the caller before the first child process,
+# so the Redis password loaded later never reaches a child's environment.
+unset REDIS_PW escaped
+
 APPS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAS_IP=""
 NAS_IP_SOURCE=""
@@ -52,9 +56,6 @@ DOMAIN_SOURCE="environment"
 UNBOUND_IP=""
 PROBE_IMAGE=""
 PROBE_QUEUE=""
-# unset drops an export inherited from the caller, so the password loaded later
-# never reaches the environment of timeout, sudo or docker.
-unset REDIS_PW
 REDIS_PW=""
 DOCKER=(docker)
 SUDO=()
@@ -237,7 +238,7 @@ run_probe() {
     else
         cmd=(run --rm -i --network host --read-only --cap-drop ALL
             --security-opt no-new-privileges --memory 64m --pids-limit 50
-            --entrypoint /bin/sh "${PROBE_IMAGE}" -c "${PROBE_SCRIPT}")
+            --pull never --entrypoint /bin/sh "${PROBE_IMAGE}" -c "${PROBE_SCRIPT}")
     fi
     local out rc line
     out="$(dk 180 "${cmd[@]}" <<<"${pending}" 2>&1)"
@@ -626,10 +627,12 @@ section_unbound() {
 
     out="$(dk 30 exec adguard-unbound "${UNBOUND_CONTROL[@]}" stats_noreset 2>&1)"
     after="$(stat_value total.num.cachehits <<<"${out}")"
-    if [ "${after:-0}" -gt "${before:-0}" ] 2>/dev/null; then
+    if ! [[ "${before}" =~ ^[0-9]+$ && "${after}" =~ ^[0-9]+$ ]]; then
+        fail "cache hits could not be read (${before:-?} -> ${after:-?})"
+    elif [ "${after}" -gt "${before}" ]; then
         pass "cache hits increase (${before} -> ${after})"
     else
-        fail "cache hits did not increase (${before:-?} -> ${after:-?})"
+        fail "cache hits did not increase (${before} -> ${after})"
     fi
     queries="$(stat_value total.num.queries <<<"${out}")"
     hits="$(stat_value total.num.cachehits <<<"${out}")"
@@ -656,21 +659,23 @@ load_redis_password() {
 }
 
 section_redis() {
-    local out want_mm want_policy mm policy escaped
+    local out want_mm want_policy mm policy
     section "4. Redis cache"
     if ! running adguard-redis; then
         fail "adguard-redis is not running; skipping"
         return 0
     fi
     load_redis_password
-    escaped="${REDIS_PW//\\/\\\\}"
-    escaped="${escaped//\"/\\\"}"
+    # Encoded inside the stdin writer, which runs only builtins.
     out="$({
-        [ -z "${REDIS_PW}" ] || printf 'AUTH "%s"\n' "${escaped}"
+        if [ -n "${REDIS_PW}" ]; then
+            escaped="${REDIS_PW//\\/\\\\}"
+            escaped="${escaped//\"/\\\"}"
+            printf 'AUTH "%s"\n' "${escaped}"
+        fi
         printf '%s\n' 'CONFIG GET maxmemory' 'CONFIG GET maxmemory-policy' 'INFO memory' 'INFO stats' 'ECHO @@dbsize' 'DBSIZE'
     } | dk 30 exec -i adguard-redis redis-cli 2>&1)"
     REDIS_PW=""
-    escaped=""
     out="${out//$'\r'/}"
     if grep -Eq '^(WRONGPASS|NOAUTH|ERR|Could not connect)' <<<"${out}"; then
         fail "redis-cli: $(grep -Em1 '^(WRONGPASS|NOAUTH|ERR|Could not connect)' <<<"${out}" | cut -c1-120)"
