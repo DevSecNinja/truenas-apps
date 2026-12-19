@@ -236,6 +236,16 @@ MOCK
     assert_output --regexp "WARN  adguard runs adguardhome:[^ ]+, compose.yaml has adguardhome:[^ ]+ \(deploy pending\?\)"
 }
 
+@test "dns-diagnostics: docker errors are reported instead of hidden" {
+    MOCK_PROBE_FAIL=1 MOCK_LOGS_FAIL=1 run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30
+    assert_failure 1
+    assert_output --partial "FAIL  example.com via AdGuard: no reply: docker exit 125: Error: unable to find image"
+    assert_output --partial "FAIL  AdGuard did not answer in section 2"
+    assert_line --regexp '^PASS  IP_SVLNAS=192\.168\.1\.30: [0-9]+/[0-9]+ names via Unbound$'
+    refute_output --partial "via AdGuard ("
+    assert_output --partial "WARN  adguard-unbound: could not read logs (exit 1): Error response from daemon: mock timeout"
+}
+
 @test "dns-diagnostics: lookups cover every resolver and -S shows the domain" {
     run bash "${SCRIPT}" -d "${FAKE}" -i 192.168.1.30 -S plex example.com
     assert_success

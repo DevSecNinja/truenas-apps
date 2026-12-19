@@ -228,6 +228,9 @@ run_probe() {
             --security-opt no-new-privileges --memory 64m --pids-limit 50
             --entrypoint /bin/sh "${PROBE_IMAGE}" -c "${PROBE_SCRIPT}")
     fi
+    local out rc line
+    out="$(dk 180 "${cmd[@]}" <<<"${pending}" 2>&1)"
+    rc=$?
     while IFS='|' read -r id rcode flags ms answers err; do
         [ -n "${id}" ] || continue
         Q_RCODE["${id}"]="${rcode}"
@@ -235,7 +238,14 @@ run_probe() {
         Q_MS["${id}"]="${ms}"
         Q_A["${id}"]="${answers}"
         Q_ERR["${id}"]="${err}"
-    done < <(dk 180 "${cmd[@]}" <<<"${pending}" 2>&1 | parse_drill)
+    done < <(parse_drill <<<"${out}")
+    # Docker errors (missing image, container not running) print before any
+    # marker; attach them to every query that got no result.
+    line="$(awk '/^@@@ / { exit } NF { print; exit }' <<<"${out}")"
+    while read -r id _; do
+        [ -z "${id}" ] || [ -n "${Q_RCODE[${id}]:-}${Q_ERR[${id}]:-}" ] ||
+            Q_ERR["${id}"]="docker exit ${rc}: ${line:0:160}"
+    done <<<"${pending}"
 }
 
 q_desc() {
@@ -255,24 +265,28 @@ q_has() {
     return 1
 }
 
-# Prints the body of one service in the AdGuard compose file.
-compose_service() {
-    awk -v svc="  $1:" '
+# Prints the first value of a key in one service of the AdGuard compose file.
+# A single awk pass: an early-exiting reader behind a pipe would SIGPIPE the
+# writer and fail under pipefail.
+compose_field() {
+    awk -v svc="  $1:" -v key="$2:" '
         $0 == svc { on = 1; next }
         on && (/^  [A-Za-z0-9_-]+:/ || /^[^ ]/) { exit }
-        on
+        on && $1 == key { print $2; exit }
     ' "${APPS_DIR}/services/adguard/compose.yaml"
 }
 
 compose_image() {
-    compose_service "$1" | awk '$1 == "image:" { print $2; exit }'
+    compose_field "$1" image
 }
 
 # Prints the adguard-redis command value that follows a "- "--flag"" entry.
 compose_redis_arg() {
-    compose_service adguard-redis | awk -v flag="\"$1\"" '
-        $1 == "-" && $2 == flag { getline; v = $2; gsub(/"/, "", v); print v; exit }
-    '
+    awk -v flag="\"$1\"" '
+        $0 == "  adguard-redis:" { on = 1; next }
+        on && (/^  [A-Za-z0-9_-]+:/ || /^[^ ]/) { exit }
+        on && $1 == "-" && $2 == flag { getline; v = $2; gsub(/"/, "", v); print v; exit }
+    ' "${APPS_DIR}/services/adguard/compose.yaml"
 }
 
 overrides_opt() {
@@ -723,8 +737,14 @@ section_domain() {
         if [ "${ADGUARD_UP}" -eq 1 ] && ! { q_has "g_${first}" "${expected}" ||
             { [ "${expected}" = private ] && [ "$(classify_ip "${Q_A[g_${first}]%% *}")" = private ]; }; }; then
             fail "${names[${first}]} via AdGuard: $(q_desc "g_${first}"), expected ${var}=${expected}"
-        elif [ "${good[${var}]}" -eq "${total[${var}]}" ] || ! running adguard-unbound; then
+        elif running adguard-unbound && [ "${good[${var}]}" -ne "${total[${var}]}" ]; then
+            continue
+        elif running adguard-unbound && [ "${ADGUARD_UP}" -eq 1 ]; then
             pass "${var}=${expected}: ${ok_count} names via Unbound, ${names[${first}]} via AdGuard (${Q_MS[g_${first}]:-?} ms)"
+        elif running adguard-unbound; then
+            pass "${var}=${expected}: ${ok_count} names via Unbound"
+        elif [ "${ADGUARD_UP}" -eq 1 ]; then
+            pass "${var}=${expected}: ${names[${first}]} via AdGuard (${Q_MS[g_${first}]:-?} ms)"
         fi
     done
     if [ "${ADGUARD_UP}" -eq 1 ]; then
@@ -819,11 +839,18 @@ section_adguard_api() {
 }
 
 section_logs() {
-    local name lines count
+    local name lines count rc
     section "7. Container log errors and warnings (last hour)"
     for name in "${LONG_RUNNING[@]}"; do
         running "${name}" || continue
-        lines="$(dk 30 logs --since 1h "${name}" 2>&1 | grep -Ei 'error|fail|fatal|panic|warn|oom')"
+        lines="$(dk 30 logs --since 1h "${name}" 2>&1)"
+        rc=$?
+        if [ "${rc}" -ne 0 ]; then
+            lines="${lines%%$'\n'*}"
+            warn "${name}: could not read logs (exit ${rc}): ${lines:0:160}"
+            continue
+        fi
+        lines="$(grep -Ei 'error|fail|fatal|panic|warn|oom' <<<"${lines}")"
         if [ -z "${lines}" ]; then
             info "${name}: none"
             continue
@@ -895,7 +922,7 @@ main() {
         echo "ERROR: docker not found; run this on the host that runs services/adguard." >&2
         return 2
     fi
-    UNBOUND_IP="$(compose_service adguard-unbound | awk '$1 == "ipv4_address:" { print $2; exit }')"
+    UNBOUND_IP="$(compose_field adguard-unbound ipv4_address)"
     UNBOUND_IP="${UNBOUND_IP:-172.30.53.2}"
     load_adguard_env || true
     case "${DOMAINNAME}" in

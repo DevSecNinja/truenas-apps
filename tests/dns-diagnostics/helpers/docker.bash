@@ -3,7 +3,8 @@
 # answers the inspect, exec, run and logs calls dns-diagnostics.sh makes.
 # Toggles: MOCK_UNHEALTHY=<container>, MOCK_CACHE_STUCK=1,
 # MOCK_REDIS_POLICY=<policy>, MOCK_WRONG_NAME=<fqdn>, MOCK_NO_DNSSEC=1,
-# MOCK_LEAK_NAME=<fqdn> (public private answer), MOCK_OLD_DIGEST=<container>.
+# MOCK_LEAK_NAME=<fqdn> (public private answer), MOCK_OLD_DIGEST=<container>,
+# MOCK_PROBE_FAIL=1 (docker run fails), MOCK_LOGS_FAIL=1.
 
 set -uo pipefail
 printf 'docker %s\n' "$*" >>"${MOCK_CALLS}"
@@ -119,8 +120,20 @@ inspect() {
 
 case "$1" in
 inspect) inspect "$@" ;;
-run) probe ;;
-logs) printf 'info: start of service\n[error] mock upstream timeout\n' ;;
+run)
+  if [ -n "${MOCK_PROBE_FAIL:-}" ]; then
+    echo "Error: unable to find image" >&2
+    exit 125
+  fi
+  probe
+  ;;
+logs)
+  if [ -n "${MOCK_LOGS_FAIL:-}" ]; then
+    echo "Error response from daemon: mock timeout" >&2
+    exit 1
+  fi
+  printf 'info: start of service\n[error] mock upstream timeout\n'
+  ;;
 exec)
   case "$2:$3" in
   -i:adguard-unbound) probe ;;
