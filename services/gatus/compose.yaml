@@ -95,6 +95,7 @@ services:
       - "traefik.docker.network=gatus-frontend"
       ## HTTP Routers
       - "traefik.http.routers.gatus-rtr.rule=Host(`status.${DOMAINNAME}`)"
+      - "traefik.http.routers.gatus-rtr.entrypoints=https"
       ## Middlewares
       - "traefik.http.routers.gatus-rtr.middlewares=chain-no-auth@file"
       ## HTTP Services
