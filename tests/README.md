@@ -426,8 +426,18 @@ scan, which means a new one is picked up automatically. Server overrides
 `tests/truenas-prep-app/integration`) run their own directories under a 300-second `timeout`.
 Every bats hook has a `glob`.
 
-`tests/workflows/lefthook_bats_scope.bats` guards the mapping. Every test directory must be in the
-mapper's full-suite list or an explicit allowlist, which holds directories covered by another hook
-and the CI-only integration, E2E and host tests. Every shared helper must select the full suite.
-CI always runs the full unit and integration suites and never uses the mapper. DCCD E2E tests run
-separately with Docker available.
+`tests/workflows/lefthook_bats_scope.bats` guards the mapping. It derives coverage from the hooks
+and CI, which means a new test directory needs no edit to a shared list. A directory that holds
+`.bats` files counts as covered when one of these applies:
+
+- **Pre-commit runs it:** the directory is in `full_suite` in `scripts/lefthook-bats.sh`, or a
+  pre-commit command in `.lefthook.toml` passes it to `bats` (for example
+  `mise exec -- bats tests/<area>`).
+- **Only CI runs it:** it is an `*/integration` directory (CI discovers every non-E2E directory), an
+  `*/e2e` directory listed in a `test-dirs` input of `.github/workflows/test.yml`, or a directory
+  with a `.ci-only` file that says why it has no pre-commit hook. Today only `tests/host` has one.
+  A `.ci-only` file cannot excuse an E2E directory, because CI's automatic discovery skips `*/e2e`.
+
+The check also fails when a hook or the full suite names a directory that does not exist. Every
+shared helper must select the full suite. CI always runs the full unit and integration suites and
+never uses the mapper. DCCD E2E tests run separately with Docker available.

@@ -49,7 +49,10 @@ assert_skips() {
 }
 
 @test "unknown paths fall back to the full suite" {
-    [ "$(printf '%s\n' "${FULL_SUITE}" | wc -l)" -eq 10 ]
+    local listed
+    listed="$(sed -n '/^full_suite=(/,/^)/s/^ \{4\}\([^ #][^ ]*\)$/\1/p' "${SCRIPT}")"
+    [ "$(printf '%s\n' "${listed}" | wc -l)" -gt 1 ]
+    [ "${FULL_SUITE}" = "${listed}" ]
 }
 
 @test "changes covered by other hooks select nothing" {
@@ -181,40 +184,111 @@ EOF
     [ "${output}" = "${FULL_SUITE}" ]
 }
 
-@test "every bats directory is in the full suite or allowlisted" {
-    local allowlist=(
-        # Covered by other pre-commit hooks.
-        tests/workflows
-        tests/homepage
-        tests/alloy
-        tests/trek-export
-        tests/truenas-prep-app/integration
-        tests/host-init
-        tests/monitoring
-        tests/warehouse
-        tests/repo
-        # Integration, e2e and host tests that only CI runs.
-        tests/dccd/integration
-        tests/dccd/e2e
-        tests/sops-secrets/integration
-        tests/trek/integration
-        tests/truenas-destroy-app/integration
-        tests/host
-    )
-    local dir dirs known missing=()
-    known="$(printf '%s\n' "${FULL_SUITE}" "${allowlist[@]}")"
-    while IFS= read -r dir; do
-        [ -d "${REPO_ROOT}/${dir}" ] || missing+=("${dir} (listed but missing)")
-    done <<<"${known}"
+# Prints every directory under tests/ in repository $1 that holds .bats files
+# but that nothing runs, plus every directory a hook runs that does not exist.
+# The coverage is derived, so a new test directory needs no edit to a shared
+# list. A directory is covered when:
+# - pre-commit runs it: it is in the lefthook-bats.sh full suite, or a
+#   pre-commit command in .lefthook.toml passes it to `bats`; or
+# - only CI runs it: an */integration directory (CI runs every non-E2E
+#   directory, see scripts/gha-run-bats.sh), an */e2e directory named in a
+#   test-dirs input of .github/workflows/test.yml, or a directory holding a
+#   .ci-only file that says why it has no pre-commit hook.
+uncovered_bats_dirs() {
+    local root="$1" full hooked ci_e2e dir dirs
+    full="$("${root}/scripts/lefthook-bats.sh" --print)"
+    hooked="$(yq -p toml -o yaml '.["pre-commit"].commands[].run' "${root}/.lefthook.toml" |
+        grep -oE '(^|[^[:alnum:]_.-])bats( +[^ ;&|]+)+' |
+        grep -oE 'tests/[[:alnum:]_./-]*[[:alnum:]_-]' || true)"
+    ci_e2e="$(yq '.jobs[].with."test-dirs" | select(. != null)' "${root}/.github/workflows/test.yml" | tr -s '[:space:]' '\n')"
 
-    dirs="$(cd "${REPO_ROOT}" && find tests -path tests/libs -prune -o -name '*.bats' -print | sed 's|/[^/]*$||' | sort -u)"
-    [ -n "${dirs}" ]
     while IFS= read -r dir; do
-        grep -Fxq -- "${dir}" <<<"${known}" || missing+=("${dir}")
+        [ -z "${dir}" ] || [ -d "${root}/${dir}" ] || echo "${dir} (run but missing)"
+    done <<<"$(printf '%s\n' "${full}" "${hooked}" | LC_ALL=C sort -u)"
+
+    dirs="$(cd "${root}" && find tests -path tests/libs -prune -o -name '*.bats' -print | sed 's|/[^/]*$||' | LC_ALL=C sort -u)"
+    while IFS= read -r dir; do
+        [ -n "${dir}" ] || continue
+        grep -Fxq -- "${dir}" <<<"$(printf '%s\n' "${full}" "${hooked}")" && continue
+        case "${dir}" in
+        */integration) continue ;;
+        */e2e)
+            # CI skips */e2e in its automatic discovery, so a marker can't excuse one.
+            grep -Fxq -- "${dir}" <<<"${ci_e2e}" || echo "${dir}"
+            continue
+            ;;
+        *) ;;
+        esac
+        [ -f "${root}/${dir}/.ci-only" ] || echo "${dir}"
     done <<<"${dirs}"
+}
 
-    [ "${#missing[@]}" -eq 0 ] || {
-        printf 'Add to full_suite in scripts/lefthook-bats.sh or to this allowlist: %s\n' "${missing[@]}"
+# A minimal repository: a stub mapper whose full suite is tests/area-unit, one
+# hook per supported run style, and an E2E job.
+make_fixture() {
+    FIXTURE="${BATS_TEST_TMPDIR}/repo"
+    mkdir -p "${FIXTURE}/scripts" "${FIXTURE}/.github/workflows"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" tests/area-unit\n' >"${FIXTURE}/scripts/lefthook-bats.sh"
+    chmod +x "${FIXTURE}/scripts/lefthook-bats.sh"
+    cat >"${FIXTURE}/.lefthook.toml" <<'EOF'
+[pre-commit.commands.bats]
+run = "bash scripts/lefthook-bats.sh {staged_files}"
+
+[pre-commit.commands.area-hook-tests]
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/area-hook"
+
+[pre-commit.commands.area-quoted-tests]
+run = "TERM=${TERM:-dumb} mise exec -- bats \"$PWD/tests/area-quoted/integration\""
+EOF
+    cat >"${FIXTURE}/.github/workflows/test.yml" <<'EOF'
+---
+jobs:
+  unit-integration:
+    with:
+      test-dirs: auto
+  e2e:
+    with:
+      test-dirs: "tests/dccd/e2e tests/area/e2e"
+EOF
+    local dir
+    for dir in "$@"; do
+        mkdir -p "${FIXTURE}/${dir}"
+        touch "${FIXTURE}/${dir}/a.bats"
+    done
+}
+
+@test "new bats directories are covered by a hook, CI or a .ci-only file without a shared list" {
+    make_fixture tests/area-unit tests/area-hook tests/area-quoted/integration \
+        tests/area/integration tests/area/e2e tests/area-host
+    echo "Runs only on the host." >"${FIXTURE}/tests/area-host/.ci-only"
+
+    run uncovered_bats_dirs "${FIXTURE}"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+}
+
+@test "uncovered bats directories and missing hook directories are still caught" {
+    # Hooks run tests/area-hook and tests/area-quoted/integration, which are missing. bats does
+    # not recurse, so tests/area-unit/nested is not run. A .ci-only file can't excuse an E2E directory.
+    make_fixture tests/area-unit tests/area-unit/nested tests/orphan tests/other/e2e
+    echo "Runs only on the host." >"${FIXTURE}/tests/other/e2e/.ci-only"
+
+    run uncovered_bats_dirs "${FIXTURE}"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = $'tests/area-hook (run but missing)\ntests/area-quoted/integration (run but missing)\ntests/area-unit/nested\ntests/orphan\ntests/other/e2e' ]
+}
+
+@test "every bats directory runs in a pre-commit hook or CI" {
+    local dirs
+    dirs="$(cd "${REPO_ROOT}" && find tests -path tests/libs -prune -o -name '*.bats' -print)"
+    [ -n "${dirs}" ]
+
+    run uncovered_bats_dirs "${REPO_ROOT}"
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ] || {
+        printf 'Not run anywhere: %s\n' "${output}"
+        echo 'Add a pre-commit hook that runs `bats <dir>` in .lefthook.toml, add the directory to full_suite in scripts/lefthook-bats.sh,'
+        echo 'list an */e2e directory in a test-dirs input of .github/workflows/test.yml, or add <dir>/.ci-only saying why only CI runs it.'
         return 1
     }
 }
