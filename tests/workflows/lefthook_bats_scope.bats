@@ -6,19 +6,17 @@ setup() {
     FULL_SUITE="$("${SCRIPT}" --print some/unknown/path)"
 }
 
-# Each path must be selected, directly or through a selected parent directory
-# (a whole directory runs every test file in it). Other selected paths are allowed.
+# Each path must be selected. A .bats file also counts as selected when its own
+# directory is (bats runs every file in a directory it is given, but does not
+# recurse without --recursive, so higher ancestors don't count). Other selected
+# paths are allowed.
 assert_selects() {
-    local path candidate
+    local path
     for path in "$@"; do
-        candidate="${path}"
-        while ! grep -Fxq -- "${candidate}" <<<"${output}"; do
-            [[ "${candidate}" == */* ]] || {
-                printf 'expected %s in the selection:\n%s\n' "${path}" "${output}"
-                return 1
-            }
-            candidate="${candidate%/*}"
-        done
+        grep -Fxq -- "${path}" <<<"${output}" && continue
+        [[ "${path}" == *.bats ]] && grep -Fxq -- "${path%/*}" <<<"${output}" && continue
+        printf 'expected %s in the selection:\n%s\n' "${path}" "${output}"
+        return 1
     done
 }
 

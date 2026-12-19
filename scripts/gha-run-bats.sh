@@ -10,11 +10,16 @@
 set -euo pipefail
 
 if [[ "${TEST_DIRS:-}" == "auto" ]]; then
-    mapfile -t discovered < <(find tests -name '*.bats' -not -path 'tests/libs/*' -not -path '*/e2e/*' -printf '%h\n' | LC_ALL=C sort -u)
-    if ((${#discovered[@]} == 0)); then
+    # Command substitution, not process substitution, so pipefail catches a failed find or sort.
+    if ! discovered_list="$(find tests -name '*.bats' -not -path 'tests/libs/*' -not -path '*/e2e/*' -printf '%h\n' | LC_ALL=C sort -u)"; then
+        echo "::error::TEST_DIRS=auto could not list BATS test directories under tests/" >&2
+        exit 2
+    fi
+    if [[ -z "${discovered_list}" ]]; then
         echo "::error::TEST_DIRS=auto found no BATS test directories under tests/" >&2
         exit 2
     fi
+    mapfile -t discovered <<<"${discovered_list}"
     TEST_DIRS="${discovered[*]}"
     echo "Discovered ${#discovered[@]} BATS test directories: ${TEST_DIRS}" >&2
 fi

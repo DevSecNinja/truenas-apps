@@ -132,3 +132,14 @@ auto_fixture() {
     [[ "${output}" == *"TEST_DIRS=auto found no BATS test directories under tests/"* ]]
     [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
 }
+
+@test "auto fails when find fails, even after listing a directory" {
+    auto_fixture tests/alpha
+    rm "${STUBS}/find"
+    printf '#!%s\necho tests/alpha/x.bats\nexit 1\n' "${BASH}" >"${STUBS}/find"
+    chmod +x "${STUBS}/find"
+    TEST_DIRS=auto run_script
+    [ "${status}" -eq 2 ]
+    [[ "${output}" == *"TEST_DIRS=auto could not list BATS test directories under tests/"* ]]
+    [ ! -e "${BATS_TEST_TMPDIR}/bats.args" ]
+}
