@@ -39,7 +39,7 @@ teardown() {
 
 @test "run record: proves the applied commit and lists recreated containers" {
     _RUN_OLD_SHA="${OLD_SHA}"
-    _RUN_DEPLOYED=1
+    _DEPLOY_ATTEMPTED=2
     _DEPLOY_RECREATED=(adguard traefik adguard)
     _CD_START_TIME=$((EPOCHSECONDS - 42))
     TRUENAS=1
@@ -56,8 +56,8 @@ teardown() {
     assert_output --regexp "^-t dccd -p user\.info -- INFO RESULT dccd_run result=ok .* new_sha=${NEW_SHA} "
 }
 
-@test "run record: a run that did not deploy is skipped at the current commit" {
-    _RUN_DEPLOYED=0
+@test "run record: a run that attempted no app is skipped at the current commit" {
+    _DEPLOY_ATTEMPTED=0
     prepare_run_log
 
     run write_run_record 0
@@ -68,7 +68,7 @@ teardown() {
 }
 
 @test "run record: deploy errors and non-zero exits are failed with the failed apps" {
-    _RUN_DEPLOYED=1
+    _DEPLOY_ATTEMPTED=2
     _DEPLOY_ERRORS=1
     _DEPLOY_FAILED_APPS=(immich)
 
@@ -213,4 +213,25 @@ teardown() {
     assert_equal "$(yq -r "${svc}.read_only" "${compose}")" "true"
     run grep -qx '\.dccd/' "${REPO_ROOT}/.gitignore"
     assert_success
+}
+
+@test "EXIT handlers write the record and keep the script's exit status under set -e" {
+    local handler code
+    for handler in _handle_app_exit _handle_gatus_exit; do
+        for code in 0 3; do
+            run bash -c '
+                set -euo pipefail
+                DCCD_TESTING=1 source "$1"
+                set -euo pipefail
+                BASE_DIR="$2"
+                LOG_JOURNAL=never
+                trap "$3 \$?" EXIT
+                exit "$4"
+            ' _ "${REPO_ROOT}/scripts/dccd.sh" "${BASE_DIR}" "${handler}" "${code}"
+
+            assert_equal "${status}" "${code}"
+            assert_output --partial "dccd_run result="
+            assert_output --partial " exit=${code} "
+        done
+    done
 }

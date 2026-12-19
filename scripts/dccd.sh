@@ -57,7 +57,6 @@ _DEPLOY_RETRY_PASS=0   # Set to 1 while deferred apps are retried
 _COMPOSE_UP_OUTPUT=""  # Compose output of the last failed compose_up_wait_tolerant
 _DHI_LOGIN_OK=0        # Set to 1 by auto_login_dhi when dhi.io login succeeded (skips file-based check)
 _DEPLOY_RECREATED=()   # Containers Compose reported as recreated/restarted (run record)
-_RUN_DEPLOYED=0        # Set to 1 once the run reaches the deployment step (run record)
 # Commit checked out before this run pulled. A git-update re-exec hands it to
 # the new process in DCCD_REEXEC_OLD_SHA, which is unset here so it never
 # reaches a child process's environment.
@@ -1965,8 +1964,6 @@ update_compose_files() {
             return 0
         fi
 
-        _RUN_DEPLOYED=1
-
         # Verify Docker is logged in to dhi.io before pulling any images.
         # auto_login_dhi() above will have handled this if credentials are in
         # services/shared/env/.env; this catches the case where no credentials file
@@ -2181,7 +2178,7 @@ format_run_record() {
 
     if [ "${exit_code}" -ne 0 ] || [ "${_DEPLOY_ERRORS}" -gt 0 ]; then
         result="failed"
-    elif [ "${action}" = "deploy" ] && [ "${_RUN_DEPLOYED}" -eq 0 ]; then
+    elif [ "${action}" = "deploy" ] && [ "${_DEPLOY_ATTEMPTED}" -eq 0 ]; then
         result="skipped"
     else
         result="ok"
@@ -2305,6 +2302,9 @@ _handle_gatus_exit() {
 
     # Clean up quiet-mode buffer
     [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"
+    # A non-zero return from an EXIT trap function under set -e replaces the
+    # script's exit status, so always return 0 to keep the original one.
+    return 0
 }
 
 # EXIT trap handler for single-app runs, which do not report to Gatus.
@@ -2315,6 +2315,7 @@ _handle_app_exit() {
     fi
     write_run_record "${exit_code}"
     [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"
+    return 0
 }
 
 usage() {
@@ -2490,6 +2491,17 @@ if [ "${QUIET}" -eq 1 ]; then
     _QUIET_BUF=$(mktemp /tmp/dccd-quiet.XXXXXX)
     enable_quiet_mode
 fi
+
+# From here on every exit writes a run record. Gatus is only reported for full
+# deployments (not single-app runs), once _CD_START_TIME is set below.
+if [ -z "${APP_FILTER}" ]; then
+    trap '_handle_gatus_exit $?' EXIT
+else
+    trap '_handle_app_exit $?' EXIT
+fi
+
+# shellcheck disable=SC2310  # a missing run log must not stop the deployment
+prepare_run_log || true
 log_info "Base directory is set to ${BASE_DIR}"
 
 # Check if REMOTE_BRANCH is provided
@@ -2633,16 +2645,6 @@ if [ -n "${SERVER_NAME}" ]; then
 fi
 
 _CD_START_TIME=$(date +%s)
-# Only report CD status to Gatus for full deployments, not single-app runs
-if [ -z "${APP_FILTER}" ]; then
-    trap '_handle_gatus_exit $?' EXIT
-else
-    # Single-app runs still need the run record and quiet-mode cleanup
-    trap '_handle_app_exit $?' EXIT
-fi
-
-# shellcheck disable=SC2310  # a missing run log must not stop the deployment
-prepare_run_log || true
 
 # Remove mode: tear down a single app and exit
 if [ -n "${REMOVE_APP}" ]; then
