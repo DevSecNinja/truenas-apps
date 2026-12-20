@@ -1,0 +1,36 @@
+---
+# Network exposure facts for image vulnerability risk statements. See
+# docs/ARCHITECTURE.md#exposure-tiers-and-likelihood.
+#
+# scripts/image-exposure.sh derives an exposure tier for every container from
+# the rendered Compose files: Traefik routers, entrypoints and middlewares,
+# published ports, network_mode and internal networks. It needs only two facts
+# it cannot read from Compose: how reachable each host is, and the tier of a
+# container whose real exposure the labels do not show.
+#
+# Schema: image-exposure.schema.json
+
+# Every server in servers.yaml needs an entry here. A host without an apps
+# list in servers.yaml (TrueNAS mode) runs every app in services/.
+hosts:
+  svlnas:
+    reach: private
+    reason: >-
+      No inbound port forward and no public DNS record; reachable from the LAN
+      and over the WireGuard VPN only.
+  svlazext:
+    reach: public
+    reason: >-
+      Azure VM with a public IP; Traefik publishes 80 and 443 to the internet.
+
+# Explicit tiers where the derived one is wrong. Each needs a reason that
+# names the control the labels do not show. An override that no longer
+# matches a container fails the derivation, so it cannot go stale silently.
+overrides:
+  - app: traefik-forward-auth
+    service: traefik-forward-auth
+    host: svlazext
+    tier: public-app-auth
+    reason: >-
+      It is the Forward Auth service itself, so its router cannot sit behind
+      Forward Auth. It only serves the OIDC login and callback flow.
