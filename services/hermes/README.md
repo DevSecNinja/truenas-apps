@@ -77,10 +77,14 @@ the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership
 
 `services/hermes/` holds `compose.yaml`, `secret.sops.env`, the
 `config/config.yaml` seed, the `config/squid/squid.conf` allowlist and
-`config/backup/backup.sh` (adapted from TREK's). Shared edits: Traefik joins
-`hermes-frontend` and gains `chain-auth-hermes`, Unbound resolves
+`config/backup/backup.sh` (adapted from TREK's). Shared edits: Traefik gains
+the `chain-auth-hermes` middleware, Unbound resolves
 `hermes.${DOMAINNAME}` to `${IP_SVLNAS}`, and `truenas-apps.json` adds key
 `hermes` (`svc-app-hermes`, `3143`, `admin_group_member: false`).
+Traefik does **not** join `hermes-frontend` yet: a blocked candidate adds no
+network dependency to shared Traefik, per
+[per-service isolation](../ARCHITECTURE.md#networking-per-service-isolation).
+The [activation change](#activation-change) adds it.
 
 | Container             | Image                                         | Identity and isolation                                                                                                                                                                                                                                                                                             |
 | --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -110,11 +114,11 @@ flowchart LR
     Proxy -->|"hermes-proxy-out"| OR["openrouter.ai"]
 ```
 
-| Network            | Type                                                           | Members and purpose                                                                                                     |
-| ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `hermes-frontend`  | `internal: true`, `172.30.100.128/29`, dynamic range `.128/30` | `hermes` and Traefik (static `172.30.100.134`, alias `id.${DOMAINNAME}`; `NO_PROXY` lists that host). No internet route |
-| `hermes-egress`    | `internal: true`                                               | `hermes` and the proxy only                                                                                             |
-| `hermes-proxy-out` | Normal bridge                                                  | Proxy only; the stack's single route out                                                                                |
+| Network            | Type                                                           | Members and purpose                                                                                                                                                        |
+| ------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hermes-frontend`  | `internal: true`, `172.30.100.128/29`, dynamic range `.128/30` | `hermes`, and Traefik after the [activation change](#activation-change) (static `172.30.100.134`, alias `id.${DOMAINNAME}`; `NO_PROXY` lists that host). No internet route |
+| `hermes-egress`    | `internal: true`                                               | `hermes` and the proxy only                                                                                                                                                |
+| `hermes-proxy-out` | Normal bridge                                                  | Proxy only; the stack's single route out                                                                                                                                   |
 
 The `/29` is the stack's only claimed subnet, outside `172.30.100.32/27`
 (internal-api consumers) and `172.30.100.64/26` (claimed by open PRs #1349 and
@@ -144,7 +148,11 @@ disabled. `chain-auth-hermes@file` is `chain-auth@file` with the loose rate
 limit, because the Webapp is a build of 987 JavaScript chunks. The default
 secure headers fit: scripts, API calls and WebSockets are same-origin, inline
 script is allowed, and WebAssembly's `'unsafe-eval'` is present. Google Fonts
-(system sans fallback) and optional radio streams stay blocked.
+(system sans fallback) and optional radio streams stay blocked. `hermes-rtr`
+sets `observability.accesslogs=false`: shared Traefik logs `400-599` requests
+with their query string and Alloy forwards them unredacted, so a rejected OIDC
+callback would otherwise leak its `code` and `state`. Hermes loses only its
+router's access diagnostics; its own logs, health checks and metrics remain.
 
 The Webapp honours `X-Forwarded-For` and `X-Forwarded-Proto` only from
 `dashboard.trusted_proxies: ["172.30.100.134"]`, Traefik's static address, and
@@ -281,9 +289,7 @@ and GID `3143` reserved.
     blocked candidate; see [Adoption Status](#adoption-status-2026-12-20).
 
 Before merge: create the [Pocket ID client](#pocket-id-client), then fill the
-[secrets](#secrets-and-owner-setup). Traefik references `hermes-frontend` as
-an external network that exists only after the Custom App starts; pause the
-scheduled DCCD job before merging, or run these steps promptly. Run them on
+[secrets](#secrets-and-owner-setup). Run them on
 svlnas with `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, following the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout).
 
@@ -309,7 +315,8 @@ svlnas with `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, following the
     services: {}
     ```
 
-4. Deploy all apps so Traefik joins `hermes-frontend`:
+4. Merge the [activation change](#activation-change), then deploy all apps so
+    Traefik joins `hermes-frontend`:
 
     ```sh
     dccd-all
@@ -320,6 +327,15 @@ svlnas with `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, following the
     `sudo docker logs hermes-egress-proxy` for unexpected `DENIED` lines, and
     confirm `sudo docker logs hermes-db-backup` shows
     `Hermes encrypted backup verified`. The Gatus check must be green.
+
+### Activation Change
+
+A separate, reviewed pull request merged only after `hermes` runs on svlnas
+adds Traefik to the network. In `services/traefik/compose.yaml` it adds
+`hermes-frontend` to Traefik's `networks` with `ipv4_address: 172.30.100.134`
+and the alias `id.${DOMAINNAME}`, and declares the network as
+`external: true`. Until then the Webapp is unreachable through Traefik, and
+unrelated Traefik deployments do not depend on this stack.
 
 ## Test Evidence
 

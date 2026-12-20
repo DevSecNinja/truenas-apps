@@ -1573,16 +1573,18 @@ Operational setup and file-state backup limitations are documented in the
 
 [Hermes Agent](services/hermes.md) is a blocked candidate and not deployed; see
 its [adoption status](services/hermes.md#adoption-status-2026-12-20).
-Unbound resolves `hermes.${DOMAINNAME}` to `${IP_SVLNAS}`, Traefik joins the
-external `hermes-frontend` network, and registry key `hermes` declares the
-account and dataset. The service documentation has the
+Unbound resolves `hermes.${DOMAINNAME}` to `${IP_SVLNAS}`, and registry key
+`hermes` declares the account and dataset. As a blocked candidate it adds no
+network dependency to shared Traefik: a separate
+[activation change](services/hermes.md#activation-change) attaches Traefik to
+`hermes-frontend`. The service documentation has the
 [flow diagram](services/hermes.md#networks-and-egress).
 
-| Network            | Type                                  | Members and access                                                                                                   |
-| ------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `hermes-frontend`  | `internal: true`, `172.30.100.128/29` | `hermes` and Traefik (static `172.30.100.134`, alias `id.${DOMAINNAME}` for the Pocket ID issuer). No internet route |
-| `hermes-egress`    | `internal: true`                      | `hermes` and `hermes-egress-proxy` only                                                                              |
-| `hermes-proxy-out` | Normal bridge                         | Egress proxy only; the stack's single route out, allowlisted to `openrouter.ai`                                      |
+| Network            | Type                                  | Members and access                                                                                                                 |
+| ------------------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `hermes-frontend`  | `internal: true`, `172.30.100.128/29` | `hermes`; Traefik after activation (static `172.30.100.134`, alias `id.${DOMAINNAME}` for the Pocket ID issuer). No internet route |
+| `hermes-egress`    | `internal: true`                      | `hermes` and `hermes-egress-proxy` only                                                                                            |
+| `hermes-proxy-out` | Normal bridge                         | Egress proxy only; the stack's single route out, allowlisted to `openrouter.ai`                                                    |
 
 `hermes-init` and `hermes-db-backup` run with `network_mode: none`, and no
 container publishes a host port. The dynamic range is `.128/30`, so Traefik's
@@ -1590,10 +1592,10 @@ static `.134` is the only entry in the Webapp's `dashboard.trusted_proxies`;
 keep the subnet, the Traefik `ipv4_address` and that setting in step. There is
 no `api-hermes` consumer network and no Home Assistant network.
 
-| Router           | Entrypoint   | Match and middleware                                                                                                                               | Purpose                    |
-| ---------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `hermes-rtr`     | `https`      | ``Host(`hermes.${DOMAINNAME}`)``; `chain-auth-hermes@file` (Forward Auth outer gate, default secure headers, loose rate limit for the chunk burst) | Webapp on port 9120        |
-| `hermes-monitor` | `monitoring` | Host, exact ``Path(`/api/health`)`` and `GET`; `chain-no-auth@file`                                                                                | Gatus, `[BODY].ok == true` |
+| Router           | Entrypoint   | Match and middleware                                                                                                                                                                                                   | Purpose                    |
+| ---------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `hermes-rtr`     | `https`      | ``Host(`hermes.${DOMAINNAME}`)``; `chain-auth-hermes@file` (Forward Auth outer gate, default secure headers, loose rate limit for the chunk burst); access logs off so a rejected OIDC callback's `code` is not logged | Webapp on port 9120        |
+| `hermes-monitor` | `monitoring` | Host, exact ``Path(`/api/health`)`` and `GET`; `chain-no-auth@file`                                                                                                                                                    | Gatus, `[BODY].ok == true` |
 
 **Sign-in.** Behind Forward Auth, the Webapp uses its own OIDC sign-in with a
 dedicated Pocket ID confidential client (PKCE S256, callback

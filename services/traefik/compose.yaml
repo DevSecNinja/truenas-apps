@@ -123,13 +123,6 @@ services:
       outline-frontend:
       openclaw-frontend:
         ipv4_address: 172.30.100.30
-      # Internal network: static address outside the .128/30 dynamic range,
-      # the only entry in the Hermes Webapp's dashboard.trusted_proxies. The
-      # alias lets Hermes reach the Pocket ID issuer through Traefik.
-      hermes-frontend:
-        ipv4_address: 172.30.100.134
-        aliases:
-          - id.${DOMAINNAME}
       sqlite-web-frontend:
       bitwarden-frontend:
     security_opt:
@@ -345,10 +338,6 @@ networks:
     external: true
   openclaw-frontend:
     name: openclaw-frontend
-    external: true
-  # Internal network owned by the Hermes stack.
-  hermes-frontend:
-    name: hermes-frontend
     external: true
   esphome-frontend:
     name: esphome-frontend

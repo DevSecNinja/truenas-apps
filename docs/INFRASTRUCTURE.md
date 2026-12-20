@@ -1330,8 +1330,8 @@ the image identity, like Outline. `hermes-init` only seeds
 `4.9.2` backup creates and checks image-local `hermesbackup` (`3143:3143`) and
 reads `./data` read-only; see
 [Hermes backup and restore](BACKUP.md#hermes-backup-and-restore).
-`hermes-frontend` (`172.30.100.128/29`) is owned by the Hermes stack and
-referenced by Traefik as external; see the
+`hermes-frontend` (`172.30.100.128/29`) is owned by the Hermes stack; Traefik
+joins it only through the activation change; see the
 [network and access model](ARCHITECTURE.md#hermes-network-and-access-model).
 
 ### OpenClaw Home Assistant Network
