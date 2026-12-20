@@ -23,8 +23,8 @@
           },
           "age_public_key": {
             "type": "string",
-            "description": "Age public key for SOPS encryption. The corresponding private key is stored on the server. Empty string means key not yet generated.",
-            "pattern": "^(age1[a-z0-9]{58})?$"
+            "description": "Age public key for SOPS encryption: classic X25519 (age1...) or post-quantum ML-KEM-768 + X25519 (age1pq1..., age 1.3+). The corresponding private key is stored on the server. Empty string means key not yet generated.",
+            "pattern": "^(age1[a-z0-9]{58}|age1pq1[a-z0-9]{1952})?$"
           },
           "apps": {
             "type": "array",
