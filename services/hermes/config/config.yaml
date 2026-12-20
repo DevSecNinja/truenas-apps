@@ -17,3 +17,9 @@ security:
   # No on-demand PyPI/npm installs or default-plugin fetches at boot; the
   # egress proxy would refuse them anyway.
   allow_lazy_installs: false
+gateway:
+  platforms:
+    # The image's first boot writes an API_SERVER_KEY to ./data/.env, which
+    # would otherwise start the OpenAI-compatible API listener (8642).
+    api_server:
+      enabled: false
