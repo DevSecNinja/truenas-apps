@@ -26,13 +26,14 @@ first change of a series; see [Roadmap](#roadmap).
     Grafana Cloud.
 - **Agent access.** The main consumer later is the owner's desktop agent,
     through read-only MCP servers added in a later change.
-- **Grafana Cloud stays primary** until a 7-day parity check passes and a
-    later change cuts over.
+- **Metrics are local on svlnas.** Since the metrics cut-over, svlnas Alloy
+    writes its metrics only here. Logs still go to Grafana Cloud until a later
+    change, and svlazext keeps Grafana Cloud until it has its own stack.
 
-This change adds only the two stores and their web UIs. Alloy does not write
-to them yet; dual-write is the next change. After deployment both stores are
-empty, apart from the metrics VictoriaMetrics scrapes from itself every 60
-seconds (`-selfScrapeInterval=60s`).
+Alloy writes svlnas metrics to `victoria-metrics` over the internal
+`victoria-backend` network. VictoriaLogs stays empty until Alloy writes logs
+here in a later change. VictoriaMetrics also scrapes itself every 60 seconds
+(`-selfScrapeInterval=60s`).
 
 ## Compose Files
 
@@ -113,10 +114,11 @@ without a health check as healthy. Gatus probes `/health` on both instead.
 | Network             | Members                                      | Access                                                             |
 | ------------------- | -------------------------------------------- | ------------------------------------------------------------------ |
 | `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik | IPv4-only bridge owned by this stack; Traefik joins it as external |
+| `victoria-backend`  | `victoria-metrics`, Alloy                    | Internal IPv4-only bridge owned by this stack; Alloy's write path  |
 | None                | `victoria-init`                              | `network_mode: none`                                               |
 
-Alloy will join a separate internal `victoria-backend` network in the next
-change. That network is not part of this stack yet.
+Alloy joins `victoria-backend` as an external network. dccd retries Alloy
+after this stack when the network does not exist yet.
 
 ### Volumes
 
@@ -350,7 +352,9 @@ On `svlnas`, the aliases must already be sourced from
         `https://victoria-metrics.${DOMAINNAME}/vmui/` and
         `https://victoria-logs.${DOMAINNAME}/select/vmui/`.
     - In VMUI, query `vm_app_version`. The self-scrape series is present.
-    - The VictoriaLogs UI loads. It stays empty until Alloy writes here.
+    - The VictoriaLogs UI loads. It stays empty until Alloy writes logs here.
+    - After the Alloy redeploy, `up{host="svlnas"}` returns Alloy's scrape
+        targets.
     - Gatus shows both monitors healthy.
 
 See the
@@ -364,8 +368,8 @@ and the [Victoria dataset](../INFRASTRUCTURE.md#victoria-dataset).
     The items below are planned follow-up changes. None of them is part of
     this stack yet.
 
-1. **PR 2, Alloy dual-write on svlnas:** Alloy writes to this stack as well as
-    to Grafana Cloud, over an internal `victoria-backend` network.
+1. **Done: metrics cut-over on svlnas.** Alloy writes svlnas metrics only
+    here, over the internal `victoria-backend` network.
 2. **PR 3, svlazext stack:** a small stack of its own on svlazext.
 3. **PR 4, svlazext dual-write:** Alloy on svlazext writes to that stack.
 4. **PR 5, read-only MCP servers:** on svlnas, covering both hosts, for the

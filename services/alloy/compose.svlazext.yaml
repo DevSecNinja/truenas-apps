@@ -11,11 +11,16 @@ services:
   alloy:
     environment:
       - HOSTNAME_OVERRIDE=svlazext
+      # svlazext has no metrics store of its own yet, so its metrics keep going
+      # to Grafana Cloud. Compose interpolates these from the decrypted .env.
+      - METRICS_WRITE_URL=${GRAFANA_PROM_URL:-}
+      - METRICS_WRITE_USERNAME=${GRAFANA_PROM_USERNAME:-}
+      - METRICS_WRITE_PASSWORD=${GRAFANA_PROM_PASSWORD:-}
     # systemd-journal group GID on svlazext (compose.yaml defaults to 102 for
     # svlnas). Verify with `getent group systemd-journal` if rebuilding the host.
     group_add: !override
       - "999"
-    # airtrail, dawarich, immich, outline, and warehouse are not deployed on svlazext, so their *-backend
+    # airtrail, dawarich, immich, outline, warehouse and victoria are not deployed on svlazext, so their *-backend
     # networks (declared external in compose.yaml) do not exist on this host.
     # Override the list to drop them; the unused external declarations in the
     # top-level `networks:` map are silently ignored as long as no service

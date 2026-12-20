@@ -1,8 +1,8 @@
 ---
 # Self-hosted telemetry store for this host (issue #1523): VictoriaMetrics for
 # metrics and VictoriaLogs for logs. Each host keeps only its own data; nothing
-# crosses between svlnas and svlazext. Alloy writes here over the internal
-# network (added in a follow-up change). The read-only web UIs sit behind
+# crosses between svlnas and svlazext. Alloy writes metrics here over the
+# internal victoria-backend network. The read-only web UIs sit behind
 # Forward Auth, and their routers expose read paths only: write, import,
 # delete, snapshot and other admin endpoints are never routed.
 
@@ -69,6 +69,8 @@ services:
     restart: on-failure:3
     networks:
       - victoria-frontend
+      # Alloy's remote_write path; internal, no Traefik.
+      - victoria-backend
     mem_limit: ${VM_MEM_LIMIT:-512m}
     pids_limit: 100
     security_opt:
@@ -191,3 +193,8 @@ networks:
     name: victoria-frontend
     enable_ipv6: false
     driver: bridge
+  victoria-backend:
+    name: victoria-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
