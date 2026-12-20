@@ -1031,7 +1031,7 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. AirTrail, Dawarich, Open Archiver, Pocket ID, TREK, and Warehouse use
+in their compose files today. AirTrail, Dawarich, Open Archiver, Pocket ID, TREK, Wallos, and Warehouse use
 `docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
 `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
@@ -1054,7 +1054,10 @@ latest run succeeded. Pocket ID, TREK and AirTrail run on svlnas; their
 documented restore evidence is synthetic, not a production restore.
 Warehouse's sidecar is configured for post-merge deployment; its
 [evidence is synthetic](#warehouse-synthetic-restore-evidence), and host
-coverage is not yet verified.
+coverage is not yet verified. Wallos's sidecar is configured for post-merge
+deployment and awaits owner approval of its
+[proposed exceptions](services/wallos.md#adoption-status-2026-12-20); its
+[evidence is synthetic](#wallos-backup-and-restore).
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
@@ -1071,6 +1074,7 @@ coverage is not yet verified.
 | Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2 | GPG        | `services/pocket-id/backups/db-backup/`      |
 | TREK           | SQLite                                              | `trek-db-backup`           | nfrastack 4.9.2 | GPG        | `services/trek/backups/db-backup/`           |
 | Unifi          | MongoDB                                             | `unifi-db-backup`          | tiredofit v4    | GPG        | `services/unifi/backups/db-backup/`          |
+| Wallos         | SQLite                                              | `wallos-db-backup`         | nfrastack 4.9.2 | GPG        | `services/wallos/backups/db-backup/`         |
 | Warehouse      | PostgreSQL                                          | `warehouse-db-backup`      | nfrastack 4.9.2 | GPG        | `services/warehouse/backups/db-backup/`      |
 
 ### Pocket ID Coverage and Restore
@@ -1467,7 +1471,8 @@ consumer: the [TREK exporter](services/trek-export.md#how-it-runs).
 
 For Open Archiver, use [Restore Open Archiver](#restore-open-archiver)
 instead of restoring only its SQL dump with this generic procedure. For
-Warehouse, use [Restore Warehouse](#restore-warehouse).
+Warehouse, use [Restore Warehouse](#restore-warehouse). For Wallos, use the
+[Wallos restore procedure](#wallos-restore-procedure).
 
 1. Locate the dump file (locally or download from Azure Blob — see [Layer 3 restore](#restore-from-azure-blob)):
 
@@ -2096,6 +2101,152 @@ Only the [scoped backup exception](services/trek.md#temporary-backup-risk-except
 conditionally clears that backup risk until **2026-12-22**, and the `5.3.0`
 app image change requires its immediate owner review.
 
+## Wallos Backup and Restore
+
+Wallos is a candidate for svlnas. Its image exceptions and its db-backup
+sidecar exception are proposed and await owner approval (see
+[adoption status](services/wallos.md#adoption-status-2026-12-20)).
+
+Wallos's nfrastack `4.9.2` compatibility sidecar, `wallos-db-backup`, runs
+`backup-now` with `MODE=MANUAL` and `MANUAL_RUN_FOREVER=FALSE` once per full
+`dccd.sh` deployment, after `wallos` is healthy. `dccd.sh -B` checks job `01`
+(label `dccd.backup-jobs=01`).
+
+| Property    | Configuration                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------- |
+| Source      | `DB01_TYPE=sqlite3`, `/wallos-data/wallos.db` from a read-only mount of `./data/db`; SQLite online backup API |
+| Output      | `./backups/db-backup`: binary SQLite, ZSTD-compressed, GPG-encrypted with `DB_ENC_PASSPHRASE`, SHA1 sidecar   |
+| Retention   | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                |
+| Network     | `network_mode: none`                                                                                          |
+| Identity    | Image-local `wallosbackup` (`3143:3143`), created and checked by `CONTAINER_INIT_PRE_COMMAND`                 |
+| Not in dump | `./data/logos` (logos, payment icons, avatars) and `setup_token.db`; protected by the ZFS storage layers only |
+
+The backup identity follows the named-identity pattern of AirTrail and TREK,
+because this image ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
+([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)). The
+[v4 compatibility constraint](#v4-compatibility-constraint) applies.
+
+Synthetic evidence (2026-12-20, rootless Podman on a workstation, synthetic
+secrets only): the job exited `0` and wrote
+`sqlite3_wallos_<ts>.sqlite3.zst.gpg`, its `.sha1` and a
+`latest-sqlite3_wallos` symlink, mode `600`, owner `3143`. The SHA1 matched,
+`gpg -d` and `zstd -d` gave a valid SQLite 3 file, and a scratch Wallos
+container (same image and `start.sh`, read-only, `cap_drop: ALL`, no network)
+started on it: `/health.php` returned `OK`, `PRAGMA integrity_check` returned
+`ok`, and a marker row was intact. No restore has been run on the TrueNAS host.
+
+### Wallos Restore Procedure
+
+<!-- dprint-ignore -->
+!!! warning "Not yet exercised on svlnas"
+    The synthetic test above decrypted and started a restored copy, but this
+    host procedure has not been run on production data. Stop at the first
+    failing step.
+
+The dump is a binary SQLite database, not SQL text: it replaces `wallos.db`
+while Wallos is stopped. Run the steps on svlnas as the deployment user, in
+one shell session; the blocks work in zsh and Bash. `gpg`, `zstd`, `sqlite3`
+and `sha1sum` run inside the pinned backup image with `--network none`, so
+nothing is installed on the host. Supply the matching `DB_ENC_PASSPHRASE` at
+GPG's prompt, retrieved through
+[safe human review](CONTRIBUTING.md#safe-human-review), never in command
+arguments or history.
+
+| Variable       | Example                                                                        | What to set                                                                                             |
+| -------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `DUMP`         | `/mnt/vm-pool/apps/services/wallos/backups/db-backup/SELECTED.sqlite3.zst.gpg` | Absolute path of the selected timestamped `sqlite3_wallos_*.sqlite3.zst.gpg`, not the `latest-` symlink |
+| `NAME`         | Derived from `DUMP`                                                            | Leave as set                                                                                            |
+| `SCRATCH`      | Set by `mktemp`                                                                | Private scratch directory; leave as generated                                                           |
+| `BACKUP_IMAGE` | The pinned `wallos-db-backup` image                                            | Leave as set; it matches `services/wallos/compose.yaml`                                                 |
+| `TOOLS`        | `docker run` prefix                                                            | Leave as set: no network, no capabilities, the deployment user's UID, scratch mounted at `/work`        |
+
+1. Pause scheduled and manual deployments. A DCCD run would restart Wallos
+    and start a new backup, which prunes dumps older than 48 hours. Then list
+    the available dumps:
+
+    ```sh
+    sudo ls -l /mnt/vm-pool/apps/services/wallos/backups/db-backup/
+    ```
+
+2. Set the variables and copy the selected pair into private scratch. The pair
+    is owned by `3143:3143` with mode `0600`, so `sudo install` copies it to
+    files owned by the deployment user:
+
+    ```sh
+    umask 077
+    DUMP=/mnt/vm-pool/apps/services/wallos/backups/db-backup/SELECTED.sqlite3.zst.gpg
+    NAME=${DUMP##*/}
+    SCRATCH=$(mktemp -d /tmp/wallos-restore.XXXXXX)
+    BACKUP_IMAGE=docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+    TOOLS=(sudo docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges=true --user "$(id -u):$(id -g)" -v "${SCRATCH}:/work" -w /work)
+    mkdir -m 700 "${SCRATCH}/gnupg"
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}" "${SCRATCH}/${NAME}"
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "${DUMP}.sha1" "${SCRATCH}/${NAME}.sha1"
+    ```
+
+3. Verify the checksum, decrypt (GPG prompts for the passphrase),
+    decompress, and check the restored database:
+
+    ```sh
+    "${TOOLS[@]}" --entrypoint sha1sum "${BACKUP_IMAGE}" -c "${NAME}.sha1"
+    "${TOOLS[@]}" -it --entrypoint gpg "${BACKUP_IMAGE}" --homedir /work/gnupg --pinentry-mode loopback --output /work/wallos.db.zst --decrypt "/work/${NAME}"
+    "${TOOLS[@]}" --entrypoint zstd "${BACKUP_IMAGE}" -d -o /work/wallos.db /work/wallos.db.zst
+    "${TOOLS[@]}" --entrypoint sqlite3 "${BACKUP_IMAGE}" /work/wallos.db 'PRAGMA integrity_check;'
+    "${TOOLS[@]}" --entrypoint sqlite3 "${BACKUP_IMAGE}" /work/wallos.db 'SELECT count(*) FROM user;'
+    ```
+
+    Require `<NAME>: OK` from `sha1sum`, `ok` from the integrity check, and the
+    expected number of users. A sidecar that names another file fails the
+    check. SHA1 detects accidental corruption, not authenticity. Do not run
+    `.recover` on the file.
+
+4. Stop only `wallos`; Traefik, Forward Auth and Pocket ID keep running. Move
+    the current database (and a leftover `wallos.db-journal`, if any) and a
+    copy of the selected encrypted pair into a private pre-restore directory:
+
+    ```sh
+    cd /mnt/vm-pool/apps/services/wallos
+    STAMP=$(date +%Y%m%d-%H%M%S)
+    sudo docker stop wallos
+    sudo mkdir -m 700 "backups/pre-restore-${STAMP}"
+    sudo mv -- data/db/wallos.db "backups/pre-restore-${STAMP}/"
+    if sudo test -e data/db/wallos.db-journal; then sudo mv -- data/db/wallos.db-journal "backups/pre-restore-${STAMP}/"; fi
+    sudo cp -- "${SCRATCH}/${NAME}" "${SCRATCH}/${NAME}.sha1" "backups/pre-restore-${STAMP}/"
+    ```
+
+    Keep these copies out of `./data/db`: it is part of the web root, and only
+    the tracked `nginx.conf` deny rule for `/db/` keeps it unservable.
+
+5. Install the restored database with the ownership and mode that
+    `wallos-init` sets, then start Wallos. Repeat the inspect command until it
+    prints `healthy`:
+
+    ```sh
+    sudo install -o 3143 -g 3143 -m 0660 -- "${SCRATCH}/wallos.db" data/db/wallos.db
+    sudo docker start wallos
+    sudo docker inspect --format '{{.State.Health.Status}}' wallos
+    sudo docker logs --tail 50 wallos
+    ```
+
+    `start.sh` runs `migrate.php` on every start, and the log shows
+    `Database already exist. Checking for upgrades...`. Restore into the same
+    or a newer Wallos version.
+
+6. Sign in with Pocket ID and check representative subscriptions. If logos,
+    payment icons or avatars are missing, restore `./data/logos` from a ZFS
+    snapshot taken close to the dump time; see
+    [Selective File Restore](#selective-file-restore).
+7. Resume deployments and run `dccd-all`. Confirm that the backup check lists
+    `wallos-db-backup` as successful and that a new `.zst.gpg` and `.sha1`
+    exist. Then delete the scratch directory:
+
+    ```sh
+    rm -rf -- "${SCRATCH}"
+    ```
+
+    Remove `backups/pre-restore-*` only after the restore is accepted and a
+    snapshot taken after the restore exists.
+
 ## Restore Open Archiver
 
 **Known security risk: production adoption is not yet approved.** A live
@@ -2653,6 +2804,8 @@ backs up the named database engine, not arbitrary files on the volume).
 | TREK           | `./data/uploads`                                                                              | **Critical mutable file state** (trip files, attachments, and avatars uploaded to TREK)                                                      | vm-pool 3-layer; host verification pending | Not included in `trek-db-backup`'s SQLite dump. Restore from the same [coordinated recovery point](#trek-coverage-and-restore) as the database.                                                     |
 | Unifi          | `./data/config`                                                                               | **Critical mutable file state** (controller runtime config, SSH host keys, cert store)                                                       | vm-pool 3-layer                            | **Not** included in `unifi-db-backup`'s MongoDB dump.                                                                                                                                               |
 | Unifi          | `./backups/autobackup`                                                                        | Application-native backup (UniFi's own periodic `.unf` export)                                                                               | vm-pool 3-layer                            | A genuine extra protection layer from UniFi itself, but it is **not** independent of the host — it lands on the same vm-pool dataset and is not encrypted or restore-tested by this repo.           |
+| Wallos         | `./data/logos`                                                                                | **Critical mutable file state** (subscription logos, payment icons and avatars)                                                              | vm-pool 3-layer; host verification pending | **Not** included in `wallos-db-backup`'s SQLite dump. Restore from a ZFS snapshot; see [Wallos backup and restore](#wallos-backup-and-restore).                                                     |
+| Wallos         | `./data/db` (other than `wallos.db`)                                                          | Database (`setup_token.db`: the setup token for a database restore before the first account exists)                                          | vm-pool 3-layer; host verification pending | `wallos.db` in the same directory is the database dumped by `wallos-db-backup`; `setup_token.db` is not in the dump.                                                                                |
 | Warehouse      | None beyond the covered database                                                              | N/A                                                                                                                                          | vm-pool 3-layer; host verification pending | `./data/postgres` is the database dumped by `warehouse-db-backup`. Export files loaded later are reproducible only while the owner keeps them; the database is the source of truth for history.     |
 
 ### Inventory — Services With No Database Backup Sidecar

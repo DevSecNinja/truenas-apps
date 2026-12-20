@@ -87,6 +87,11 @@ services:
       airtrail-frontend:
         aliases:
           - id.${DOMAINNAME}
+      # Internal network: Wallos reaches the Pocket ID issuer through Traefik
+      # here (it has no direct route out; no_proxy lists the host).
+      wallos-frontend:
+        aliases:
+          - id.${DOMAINNAME}
       # Internal API gateway (internal-api entrypoint, :8446) for TREK.
       # Consumers address providers as http://<provider>.internal-api:8446;
       # add one alias per provider this consumer may reach. The static
@@ -294,6 +299,10 @@ networks:
   # Internal network owned by the AirTrail stack.
   airtrail-frontend:
     name: airtrail-frontend
+    external: true
+  # Internal network owned by the Wallos stack.
+  wallos-frontend:
+    name: wallos-frontend
     external: true
   # Created by _bootstrap, which deploys before Traefik.
   api-trek:

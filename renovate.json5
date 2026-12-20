@@ -323,5 +323,16 @@
       automerge: false,
       groupName: null,
     },
+    {
+      // Each Wallos update must re-pass the image gate (the .trivyignore.yaml
+      // entries are pinned to package versions), and the tracked nginx.conf
+      // and start.sh must be diffed against the new image's own nginx.conf,
+      // startup.sh and crontab (services/wallos/README.md, Upgrades).
+      description: "Require exact-artifact review for every Wallos image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/wallos/compose.yaml"],
+      automerge: false,
+      groupName: null,
+    },
   ],
 }
