@@ -52,6 +52,10 @@ main application:
       reviewed exception meets the policy's narrow scope, evidence, approval,
       and expiry requirements. Do not substitute a global zero-CVE demand or
       runtime-test success for this assessment.
+- [ ] Write any proposed exception with the template in
+      [Exception Risk Statements](../../../docs/ARCHITECTURE.md#exception-risk-statements),
+      including Impact, Exposure, Reachability, Exploitation, Likelihood and
+      Risk. Leave the approval fields empty.
 - [ ] Keep remediation upstream; do not maintain patched dependency locks or
       forks. Retain a blocked candidate pending upstream fixes rather than
       presenting a deploy-now handoff.

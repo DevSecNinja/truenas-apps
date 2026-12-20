@@ -12,8 +12,10 @@ glob = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
 run = "mise exec -- checkov --skip-download -d . --skip-path tests/libs"
 
 [pre-commit.commands.format-yaml]
-run = "mise exec -- yamlfmt {staged_files}"
-glob = ["**/*.yaml", "**/*.yml"]
+# Every stage_fixed command starts with lefthook-safe-paths: stage_fixed re-stages with
+# `git add -- <paths>`, which would expand *, ? and [ (and a leading :) as pathspecs.
+run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- yamlfmt {staged_files}"
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
 stage_fixed = true
 
 [pre-commit.commands.gitleaks]
@@ -25,7 +27,7 @@ glob = ["**/*.sh", "tests/**/*.bash"]
 exclude = ["scripts/lib/**"]
 
 [pre-commit.commands.shfmt]
-run = "mise exec -- shfmt --write {staged_files}"
+run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- shfmt --write {staged_files}"
 glob = ["**/*.sh", "tests/**/*.bash"]
 exclude = ["scripts/lib/**"]
 stage_fixed = true
@@ -35,7 +37,7 @@ run = "mise exec -- trivy fs --scanners misconfig,secret ."
 
 [pre-commit.commands.yamllint]
 run = "mise exec -- yamllint {staged_files}"
-glob = ["**/*.yaml", "**/*.yml"]
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
 
 [pre-commit.commands.zizmor]
 run = "mise exec -- zizmor {staged_files}"
@@ -47,8 +49,13 @@ run = "for f in {staged_files}; do mise exec -- docker-cli-plugin-docker-compose
 glob = ["services/**/compose.yaml", "services/**/compose.yml", "services/**/docker-compose.yaml", "services/**/docker-compose.yml"]
 
 [pre-commit.commands.dprint]
-run = "mise exec -- dprint fmt {staged_files}"
-glob = ["**/*.md"]
+# --allow-no-files: dprint.json excludes some Markdown (e.g. CHANGELOG.md, .github/skills/**); without it a commit staging only those exits 14.
+# "*.md" is listed separately because lefthook's default glob matcher needs a directory for "**/".
+# docs/dprint.json excludes the docs/services/*.md symlinks: with core.symlinks=false dprint would add a newline to the link target and stage_fixed would commit it.
+# tests/repo guards these settings and symlink integrity.
+run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- dprint fmt --allow-no-files -- {staged_files}"
+glob = ["*.md", "**/*.md"]
+stage_fixed = true
 
 [pre-commit.commands.mkdocs-build]
 run = "mise exec -- mkdocs build --strict"
@@ -56,7 +63,7 @@ glob = ["docs/**", "mkdocs.yml"]
 
 [pre-commit.commands.dotenv-linter]
 # Skip on arm (aqua backend has no arm builds) and when the binary is unavailable.
-run = "uname -m | grep -qE 'aarch64|arm64' || ! mise exec -- command -v dotenv-linter >/dev/null 2>&1 || mise exec -- dotenv-linter fix --no-backup {staged_files}"
+run = "bash scripts/lefthook-safe-paths.sh {staged_files} && { uname -m | grep -qE 'aarch64|arm64' || ! mise exec -- command -v dotenv-linter >/dev/null 2>&1 || mise exec -- dotenv-linter fix --no-backup {staged_files}; }"
 glob = ["services/shared/env/*.env"]
 exclude = ["**/*.sops.env"]
 stage_fixed = true
@@ -76,6 +83,22 @@ glob = ["servers.yaml", "services/**/compose.yaml", "scripts/validate-server-app
 [pre-commit.commands.validate-truenas-apps-schema]
 run = "mise exec -- check-jsonschema --schemafile truenas-apps.schema.json truenas-apps.json"
 glob = ["truenas-apps.json", "truenas-apps.schema.json"]
+
+[pre-commit.commands.validate-image-exposure-schema]
+run = "mise exec -- check-jsonschema --schemafile image-exposure.schema.json image-exposure.yaml"
+glob = ["image-exposure.yaml", "image-exposure.schema.json"]
+
+[pre-commit.commands.validate-trivyignore-schema]
+run = "mise exec -- check-jsonschema --schemafile trivyignore.schema.json .trivyignore.yaml"
+glob = [".trivyignore.yaml", "trivyignore.schema.json"]
+
+[pre-commit.commands.exception-statements]
+run = "bash scripts/check-exception-statements.sh"
+glob = ["services/*/README.md", "scripts/check-exception-statements.sh"]
+
+[pre-commit.commands.image-security-tests]
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/image-security"
+glob = ["scripts/image-exposure.sh", "scripts/gha-image-risk-report.sh", "scripts/check-exception-statements.sh", "image-exposure.yaml", "image-exposure.schema.json", ".trivyignore.yaml", "trivyignore.schema.json", "tests/image-security/**"]
 
 [pre-commit.commands.validate-truenas-app-directories]
 run = "jq -er '.apps | keys[]' truenas-apps.json >/dev/null && jq -r '.apps | keys[]' truenas-apps.json | while IFS= read -r app; do app=${app%$'\\r'}; test -f services/${app}/compose.yaml || { echo ERROR: App ${app} in truenas-apps.json has no services/${app}/compose.yaml; exit 1; }; done"
@@ -105,6 +128,12 @@ glob = ["services/*/compose*.yaml", "services/alloy/config/config.alloy", "tests
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/homepage"
 glob = ["services/*/compose*.yaml", "services/homepage/config/services.yaml", "services/homepage/config/bookmarks.yaml", "services/homepage/config/settings.yaml", "tests/homepage/**"]
 
+[pre-commit.commands.repo-path-tests]
+# Fast offline guard on the staged index: symlinks keep their type and target, no path holds
+# pathspec glob characters (stage_fixed would expand them), and the dprint hook scope holds.
+# No glob: any staged path can introduce a glob character or retype a symlink.
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/repo"
+
 # Scoped like truenas-prep-app-tests so the shared bats hook stays within its timeout.
 [pre-commit.commands.trek-export-tests]
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/trek-export"
@@ -128,6 +157,11 @@ glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema
 # Mocked Avahi block and re-apply watcher in scripts/host-init.sh.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/host-init"
 glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tests/setup_libs.sh"]
+
+[pre-commit.commands.dns-diagnostics-tests]
+# Mocked docker checks for scripts/dns-diagnostics.sh against the tracked AdGuard config.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dns-diagnostics"
+glob = ["scripts/dns-diagnostics.sh", "services/adguard/compose.yaml", "services/adguard/config/unbound/**", "tests/dns-diagnostics/**", "tests/setup_libs.sh"]
 
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify --file '{1}'"

@@ -422,6 +422,11 @@ A `pre-push` hook (`scripts/pre-push-conflict-check.sh`, synced from DevSecNinja
 Lefthook runs both the DCCD and SOPS secret unit suites before every commit. CI and the Taskfile also
 include both projects' unit and integration tests; DCCD E2E tests run separately with Docker.
 
+The Tests workflow (`.github/workflows/test.yml`) runs on pull requests and again on every push to
+`main`, because two PRs that pass on their own can still break `main` together. Push runs happen only
+while the repository is public, where Actions minutes are free, and a failing run on `main` opens a
+`ci-failure` issue through the CI failure issue workflow.
+
 The SOPS integration suite creates a fresh temporary Age identity for every test, encrypts a fixture,
 runs generate-once replacement through an offline fake `op`, decrypts and verifies the result, then
 reruns the helper to prove no-op idempotency. Failure paths prove the encrypted SHA-256 is unchanged
@@ -457,6 +462,8 @@ bash scripts/generate-docs-symlinks.sh
 - After retiring a service (stale symlinks are cleaned up automatically)
 
 The symlinks are committed to Git. Git stores them as text files containing the relative target path, so they work across clones on all platforms that support symlinks.
+
+dprint skips these links because `docs/dprint.json`, which owns the `docs/` subtree, excludes `services/**`. `tests/repo/paths.bats` fails a commit or PR when a `docs/services` link is retyped, retargeted or gets a line break; fix it by rerunning `bash scripts/generate-docs-symlinks.sh` or restoring the link with `git checkout HEAD -- <path>`.
 
 ### Link paths in service READMEs
 

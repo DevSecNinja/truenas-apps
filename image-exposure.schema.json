@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "image-exposure.schema.json",
+  "title": "Image Exposure Facts",
+  "description": "Host reachability and explicit exposure tiers for scripts/image-exposure.sh.",
+  "type": "object",
+  "required": ["hosts"],
+  "additionalProperties": false,
+  "properties": {
+    "hosts": {
+      "type": "object",
+      "description": "How reachable each server in servers.yaml is from outside the Docker host.",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["reach", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "reach": {
+            "description": "private: LAN and VPN only. public: reachable from the internet.",
+            "enum": ["private", "public"]
+          },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "overrides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["app", "service", "tier", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "app": { "type": "string", "minLength": 1 },
+          "service": { "type": "string", "minLength": 1 },
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Limit the override to one host. Omit to apply it on every host that runs the app."
+          },
+          "tier": { "$ref": "#/$defs/tier" },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "tier": {
+      "enum": ["isolated", "private", "public-gated", "public-app-auth", "public-open"]
+    }
+  }
+}

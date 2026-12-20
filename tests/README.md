@@ -20,11 +20,15 @@ tests/
 │   ├── unit/                  # Fast, isolated function tests (121 tests)
 │   ├── integration/           # Multi-function workflow tests (69 tests)
 │   └── e2e/                   # Real Docker container tests (4 tests)
+├── dns-diagnostics/           # Mocked docker tests for scripts/dns-diagnostics.sh
 ├── host/                      # By-hand host tests on the real server (see "Host tests")
 │   ├── run.sh                 # Runner: list, plan, run, clean, check
 │   ├── run.bats               # Runner guards, mocked (runs in CI)
 │   └── db-backup-v5/          # One directory per scenario
 ├── host-init/                 # Mocked host-init.sh Avahi block and re-apply watcher tests (7 tests)
+├── image-security/            # Exposure derivation, risk report and exception-statement checks
+│   └── fixtures/              # Fixture repository, Trivy JSON and KEV/EPSS feed responses
+├── repo/                      # Offline Git index guards for symlinks, paths and dprint hook scope
 ├── sops-secrets/
 │   ├── helpers/               # Shared fixtures and command mocks
 │   ├── unit/                  # Mocked secret-generation tests (21 tests)
@@ -210,6 +214,31 @@ DCCD_E2E=1 mise exec -- bats tests/dccd/e2e/
 ```
 
 In CI, E2E tests run in a separate workflow job with Docker available.
+
+### Repository path tests (`tests/repo/`)
+
+This offline suite reads the Git index, so pre-commit checks the staged state and CI checks the
+checked-out commit. `paths.bats` requires every `docs/services` entry to be a symlink to
+`../../services/<name>/README.md`, rejects symlink targets with line breaks or untracked
+destinations, blocks staged changes that retype or retarget an existing symlink (deleting one is
+allowed), and rejects tracked paths containing `*`, `?` or `[` or starting with `:`.
+`stage_fixed.bats` reads the staged `.lefthook.toml` and `docs/dprint.json` and checks that the
+dprint hook covers root-level and nested Markdown, keeps `stage_fixed` and
+`--allow-no-files -- {staged_files}`, that `docs/dprint.json` excludes `services/**`, and that every
+`stage_fixed` command starts with `scripts/lefthook-safe-paths.sh`.
+
+On a `core.symlinks=false` checkout the `docs/services` links are plain text files, and a formatter
+appending a newline would commit a broken link target. Lefthook's `stage_fixed` re-stages files
+with `git add --force -- <paths>`, which reads `*`, `?`, `[` and a leading `:` as pathspec syntax
+and could stage unrelated changes. `lefthook-safe-paths.sh` rejects such paths before the
+formatter runs, so the index stays unchanged.
+
+Lefthook runs the suite on every commit (`repo-path-tests`) and CI runs it from
+`.github/workflows/test.yml`. Run it locally with:
+
+```sh
+mise exec -- bats tests/repo
+```
 
 ### Host tests (`tests/host/`)
 

@@ -139,6 +139,24 @@ resolved: ${resolved}"
   discovery_assert_no_network_fallback
 }
 
+@test "gha_trivy_image_scan: the opt-in risk report runs after the gate and never changes its result" {
+  discovery_mock_monitors
+  export IMAGE_RISK_REPORT=true
+  run bash "${REPO_ROOT}/scripts/gha-trivy-image-scan.sh"
+  # Every report dependency is blocked by the mocks: it only warns.
+  assert_success
+  assert_output --partial "Merged 1 SARIF file(s)"
+  assert_output --partial "::warning::Image exposure derivation failed"
+  assert_output --partial "::warning::Risk report scan failed for ${DISCOVERY_IMAGE}"
+  local gate_line risk_line
+  gate_line="$(grep -n "Scanning ${DISCOVERY_IMAGE}" <<<"${output}" | cut -d: -f1)"
+  risk_line="$(grep -n "Risk scan ${DISCOVERY_IMAGE}" <<<"${output}" | cut -d: -f1)"
+  [[ -n "${gate_line}" && -n "${risk_line}" && "${gate_line}" -lt "${risk_line}" ]] ||
+    fail "risk scan must follow the gate scan (gate ${gate_line}, risk ${risk_line})"
+  run jq -c '[.runs[0].results[].ruleId]' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images.sarif"
+  assert_output '["fixture-image"]'
+}
+
 @test "gha_trivy_image_scan: a failed scan fails without writing the merged SARIF" {
   discovery_mock_monitors
   export DISCOVERY_TRIVY_FAIL=1

@@ -1,0 +1,14 @@
+---
+hosts:
+  home:
+    reach: private
+    reason: LAN and VPN only.
+  edge:
+    reach: public
+    reason: Public IP.
+overrides:
+  - app: portal
+    service: portal
+    host: edge
+    tier: public-app-auth
+    reason: Portal signs users in itself.
