@@ -1758,12 +1758,16 @@ open a scratch shell in the pinned backup image:
 
 ```sh
 dump='sqlite3_state_<timestamp>.sqlite3.zst.gpg'
-sudo rm -rf "${app}/restore"
-sudo install -d -m 0700 "${app}/restore"
+sudo rm -rf "${app}/backups/restore"
+sudo install -d -m 0700 "${app}/backups/restore"
 sudo docker run --rm -it --network none --entrypoint bash -e "dump=${dump}" \
-  -v "${app}/backups/db-backup:/backup:ro" -v "${app}/restore:/restore" \
+  -v "${app}/backups/db-backup:/backup:ro" -v "${app}/backups/restore:/restore" \
   docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
 ```
+
+The scratch directories live under the gitignored `backups/` tree, outside
+the `db-backup` directory the sidecar scans, so the decrypted copy never sits
+untracked in the Git checkout.
 
 In that shell, verify, decrypt and check the dump; the passphrase is read
 from the prompt, not from the command line. Any failure exits the shell, and
@@ -1784,24 +1788,31 @@ exit
 ```
 
 Back on svlnas, replace the live database only when the verified copy exists.
-Move the live file aside, delete its WAL and shared-memory files so they are
-not replayed onto the restored copy, install the restored file as the image
-identity and start the gateway:
+Move the stopped database together with its WAL and shared-memory files into
+a new private recovery directory: committed sessions can still sit only in
+`state.db-wal`, so the three files form the rollback copy, and leaving the
+WAL behind would replay it onto the restored file. Then install the restored
+file as the image identity and start the gateway:
 
 ```sh
-if sudo test -s "${app}/restore/state.db"; then
-  sudo mv "${app}/data/state.db" "${app}/data/state.db.pre-restore"
-  sudo rm -f "${app}/data/state.db-wal" "${app}/data/state.db-shm"
-  sudo install -o 10000 -g 10000 -m 0600 "${app}/restore/state.db" "${app}/data/state.db"
+pre="${app}/backups/pre-restore-$(date +%Y%m%d-%H%M%S)"
+if sudo test -s "${app}/backups/restore/state.db"; then
+  sudo install -d -m 0700 "${pre}"
+  for f in state.db state.db-wal state.db-shm; do
+    if sudo test -e "${app}/data/${f}"; then sudo mv "${app}/data/${f}" "${pre}/"; fi
+  done
+  sudo install -o 10000 -g 10000 -m 0600 "${app}/backups/restore/state.db" "${app}/data/state.db"
   sudo docker start hermes
 else
   echo 'No verified restore; the live state.db is unchanged.' >&2
 fi
 ```
 
-Once `hermes` is healthy and the sessions show in the Webapp, delete
-`${app}/restore` and `state.db.pre-restore`, and resume DCCD. Restore other
-`./data` files from a ZFS snapshot when needed (see
+To undo the restore, stop `hermes`, delete the restored `state.db`, and move
+the files from `${pre}` back into `${app}/data`. Once `hermes` is healthy and
+the sessions show in the Webapp, delete `${app}/backups/restore` and
+`${pre}`, and resume DCCD. Restore other `./data` files from a ZFS snapshot
+when needed (see
 [Snapshot-Protected App Recovery](#snapshot-protected-app-recovery)).
 
 ---

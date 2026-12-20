@@ -144,7 +144,9 @@ API host to `squid.conf` first.
 
 The browser UI is the supported Hermes **Webapp** on port 9120, not the
 deprecated 9119 dashboard. The OpenAI-compatible API server (8642) stays
-disabled. `chain-auth-hermes@file` is `chain-auth@file` with the loose rate
+disabled: the seed sets `gateway.platforms.api_server.enabled: false`,
+because the image's first boot writes an `API_SERVER_KEY` to `./data/.env`
+that would otherwise start it on loopback (seen in the live test). `chain-auth-hermes@file` is `chain-auth@file` with the loose rate
 limit, because the Webapp is a build of 987 JavaScript chunks. The default
 secure headers fit: scripts, API calls and WebSockets are same-origin, inline
 script is allowed, and WebAssembly's `'unsafe-eval'` is present. Google Fonts
@@ -269,15 +271,15 @@ exception to the sidecar convention, awaiting the owner's review; it is not
 approved. Each store's role at `v0.23.6`:
 
 - `response_store.db` and `runs_idempotency.db` belong to the OpenAI-compatible
-    API server, which this stack keeps off.
+    API server, which the seed keeps off (`api_server.enabled: false`).
 - `cron/executions.db` is an audit ledger of cron attempts, capped at 1000
     finished entries; it is not a retry queue.
 - `kanban.db` holds Kanban boards, which are empty until the owner creates
     one. If boards become important, add them to the sidecar instead.
 
 ZFS snapshots of the dataset are atomic, so each holds a crash-consistent
-copy of every SQLite file with its WAL. Restore these files from a snapshot
-with the gateway stopped. See the
+copy of every SQLite file with its WAL. Restore each file together with its
+`-wal` and `-shm` from a snapshot, with the gateway stopped. See the
 [backup exception record](../BACKUP.md#hermes-backup-and-restore).
 
 ## Upgrades and Rollback
@@ -303,12 +305,15 @@ sudo zfs snapshot "vm-pool/apps/services/hermes@pre-upgrade-${from}"
 sudo docker start hermes
 ```
 
-Then merge and deploy. To roll back, revert the pin, stop `hermes`, and copy
-`data/state.db`, the other SQLite files and `data/config.yaml` from
-`/mnt/vm-pool/apps/services/hermes/.zfs/snapshot/pre-upgrade-<version>/`
-over the live files, deleting each database's `-wal` and `-shm` first. Deploy
-the reverted pin, then resume DCCD. Once the upgrade is accepted, destroy the
-snapshot with `sudo zfs destroy vm-pool/apps/services/hermes@pre-upgrade-<version>`.
+Then merge and deploy. To roll back, revert the pin, stop `hermes`, and move
+the live `data/state.db`, the other SQLite files with their `-wal` and `-shm`,
+and `data/config.yaml` into a private directory under `backups/`. Copy the
+same files, including any `-wal` and `-shm`, from
+`/mnt/vm-pool/apps/services/hermes/.zfs/snapshot/pre-upgrade-<version>/data/`
+into `data/`, keeping owner `10000:10000`. Deploy the reverted pin, then
+resume DCCD. Once the upgrade or rollback is accepted, delete that directory
+and destroy the snapshot with
+`sudo zfs destroy vm-pool/apps/services/hermes@pre-upgrade-<version>`.
 
 ## Removal
 
