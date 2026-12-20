@@ -1,0 +1,47 @@
+---
+vulnerabilities:
+  - id: CVE-2026-0009
+    paths:
+      - usr/local/bin/helper
+    statement: Helper never reaches the vulnerable code.
+    impact: Example impact statement.
+    likelihood:
+      exposure: private
+      reachability: Example reachability statement.
+      exploitation: Not in CISA KEV; EPSS 0.001 (2026-12-16).
+      rating: low
+    risk: low
+    expired_at: 2027-03-01
+  # Expired: ignored by the exposure check even though it declares more.
+  - id: CVE-2026-0009
+    paths:
+      - usr/local/bin/helper
+    statement: Expired record of the same exception.
+    impact: Example impact statement.
+    likelihood:
+      exposure: public-open
+      reachability: Example reachability statement.
+      exploitation: Not in CISA KEV; EPSS 0.001 (2026-01-01).
+      rating: low
+    risk: low
+    expired_at: 2026-01-01
+  # Names the result target, not the package path.
+  - id: CVE-2026-0012
+    paths:
+      - app/node_modules/widget
+    statement: Widget is never loaded.
+    impact: Example impact statement.
+    likelihood:
+      exposure: private
+      reachability: Example reachability statement.
+      exploitation: Not in CISA KEV; EPSS 0.001 (2026-12-16).
+      rating: low
+    risk: low
+    expired_at: 2027-03-01
+  # Recorded before the structured fields.
+  - id: CVE-2026-0011
+    purls:
+      - "pkg:apk/alpine/libold@1.0"
+    statement: >-
+      libold is never loaded. Impact: none. Likelihood: none.
+    expired_at: 2027-03-01

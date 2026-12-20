@@ -15,7 +15,7 @@ run = "mise exec -- checkov --skip-download -d . --skip-path tests/libs"
 # Every stage_fixed command starts with lefthook-safe-paths: stage_fixed re-stages with
 # `git add -- <paths>`, which would expand *, ? and [ (and a leading :) as pathspecs.
 run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- yamlfmt {staged_files}"
-glob = ["**/*.yaml", "**/*.yml"]
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
 stage_fixed = true
 
 [pre-commit.commands.gitleaks]
@@ -37,7 +37,7 @@ run = "mise exec -- trivy fs --scanners misconfig,secret ."
 
 [pre-commit.commands.yamllint]
 run = "mise exec -- yamllint {staged_files}"
-glob = ["**/*.yaml", "**/*.yml"]
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
 
 [pre-commit.commands.zizmor]
 run = "mise exec -- zizmor {staged_files}"
@@ -83,6 +83,22 @@ glob = ["servers.yaml", "services/**/compose.yaml", "scripts/validate-server-app
 [pre-commit.commands.validate-truenas-apps-schema]
 run = "mise exec -- check-jsonschema --schemafile truenas-apps.schema.json truenas-apps.json"
 glob = ["truenas-apps.json", "truenas-apps.schema.json"]
+
+[pre-commit.commands.validate-image-exposure-schema]
+run = "mise exec -- check-jsonschema --schemafile image-exposure.schema.json image-exposure.yaml"
+glob = ["image-exposure.yaml", "image-exposure.schema.json"]
+
+[pre-commit.commands.validate-trivyignore-schema]
+run = "mise exec -- check-jsonschema --schemafile trivyignore.schema.json .trivyignore.yaml"
+glob = [".trivyignore.yaml", "trivyignore.schema.json"]
+
+[pre-commit.commands.exception-statements]
+run = "bash scripts/check-exception-statements.sh"
+glob = ["services/*/README.md", "scripts/check-exception-statements.sh"]
+
+[pre-commit.commands.image-security-tests]
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/image-security"
+glob = ["scripts/image-exposure.sh", "scripts/gha-image-risk-report.sh", "scripts/check-exception-statements.sh", "image-exposure.yaml", "image-exposure.schema.json", ".trivyignore.yaml", "trivyignore.schema.json", "tests/image-security/**"]
 
 [pre-commit.commands.validate-truenas-app-directories]
 run = "jq -er '.apps | keys[]' truenas-apps.json >/dev/null && jq -r '.apps | keys[]' truenas-apps.json | while IFS= read -r app; do app=${app%$'\\r'}; test -f services/${app}/compose.yaml || { echo ERROR: App ${app} in truenas-apps.json has no services/${app}/compose.yaml; exit 1; }; done"
@@ -146,6 +162,11 @@ glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema
 # Mocked Avahi block and re-apply watcher in scripts/host-init.sh.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/host-init"
 glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tests/setup_libs.sh"]
+
+[pre-commit.commands.dns-diagnostics-tests]
+# Mocked docker checks for scripts/dns-diagnostics.sh against the tracked AdGuard config.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dns-diagnostics"
+glob = ["scripts/dns-diagnostics.sh", "services/adguard/compose.yaml", "services/adguard/config/unbound/**", "tests/dns-diagnostics/**", "tests/setup_libs.sh"]
 
 [commit-msg.commands.cocogitto]
 run = "mise exec -- cog verify --file '{1}'"

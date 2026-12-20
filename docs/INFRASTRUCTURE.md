@@ -2016,6 +2016,8 @@ public-facing service is added. The desired redundancy is instead a
 
 **TrueNAS (svlnas)** uses TrueNAS mode (`-t`) which has its own app discovery, but is listed in `servers.yaml` for SOPS key scoping.
 
+Every server in `servers.yaml` also needs a host entry (`reach` and `reason`) in `image-exposure.yaml`; `scripts/image-exposure.sh` fails without it. See [Exposure Tiers and Likelihood](ARCHITECTURE.md#exposure-tiers-and-likelihood).
+
 ### Deploying to a Server
 
 Use the `-S <server>` flag with `dccd.sh`:

@@ -20,11 +20,14 @@ tests/
 │   ├── unit/                  # Fast, isolated function tests (121 tests)
 │   ├── integration/           # Multi-function workflow tests (69 tests)
 │   └── e2e/                   # Real Docker container tests (4 tests)
+├── dns-diagnostics/           # Mocked docker tests for scripts/dns-diagnostics.sh
 ├── host/                      # By-hand host tests on the real server (see "Host tests")
 │   ├── run.sh                 # Runner: list, plan, run, clean, check
 │   ├── run.bats               # Runner guards, mocked (runs in CI)
 │   └── db-backup-v5/          # One directory per scenario
 ├── host-init/                 # Mocked host-init.sh Avahi block and re-apply watcher tests (7 tests)
+├── image-security/            # Exposure derivation, risk report and exception-statement checks
+│   └── fixtures/              # Fixture repository, Trivy JSON and KEV/EPSS feed responses
 ├── repo/                      # Offline Git index guards for symlinks, paths and dprint hook scope
 ├── sops-secrets/
 │   ├── helpers/               # Shared fixtures and command mocks

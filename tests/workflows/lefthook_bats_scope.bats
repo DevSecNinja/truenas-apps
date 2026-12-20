@@ -188,11 +188,13 @@ EOF
         tests/homepage
         tests/alloy
         tests/trek-export
+        tests/image-security
         tests/truenas-prep-app/integration
         tests/host-init
         tests/monitoring
         tests/warehouse
         tests/victoria
+        tests/dns-diagnostics
         tests/repo
         # Integration, e2e and host tests that only CI runs.
         tests/dccd/integration

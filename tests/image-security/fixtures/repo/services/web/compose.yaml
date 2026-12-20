@@ -1,0 +1,49 @@
+---
+services:
+  web:
+    image: example.test/web:1
+    networks:
+      - web-frontend
+      - web-backend
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.web-rtr.rule=Host(`web.example.test`)"
+      - "traefik.http.routers.web-rtr.entrypoints=https"
+      - "traefik.http.routers.web-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.web-monitor.rule=Host(`web.example.test`)"
+      - "traefik.http.routers.web-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.web-monitor.middlewares=chain-no-auth@file"
+  web-db:
+    image: example.test/db:1
+    networks:
+      - web-backend
+  web-flush:
+    image: example.test/db:1
+    network_mode: "service:web-db"
+  web-init:
+    image: example.test/busybox:1
+    network_mode: none
+  web-fetcher:
+    image: example.test/fetcher:1
+    networks:
+      - web-backend
+    environment:
+      HTTPS_PROXY: http://web-proxy:3128
+  # A VPN-style pair: web-app shares the namespace of web-vpn and carries the router.
+  web-vpn:
+    image: example.test/vpn:1
+    networks:
+      - web-frontend
+  web-app:
+    image: example.test/app:1
+    network_mode: "service:web-vpn"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.web-app-rtr.rule=Host(`app.example.test`)"
+      - "traefik.http.routers.web-app-rtr.entrypoints=https"
+networks:
+  web-frontend:
+    name: web-frontend
+  web-backend:
+    name: web-backend
+    internal: true

@@ -6,8 +6,11 @@ on:
     paths:
       - .github/workflows/image-security.yml
       - scripts/gha-image-age-check.sh
+      - scripts/gha-image-risk-report.sh
       - scripts/gha-renovate-health-check.sh
       - scripts/gha-trivy-image-scan.sh
+      - scripts/image-exposure.sh
+      - image-exposure.yaml
   schedule:
     - cron: "0 2 * * 6"
   workflow_dispatch:
@@ -46,7 +49,7 @@ jobs:
           # Only crane, pinned in .mise.toml, not the whole toolset.
           install_args: aqua:google/go-containerregistry
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.3
+          version: 2026.12.4
 
       - name: Check image ages and open issues for stale images
         env:
@@ -86,7 +89,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.3
+          version: 2026.12.4
 
       - name: Scan images and build combined SARIF
         env:
@@ -94,6 +97,8 @@ jobs:
           # the dhi.io images are listed as unscanned.
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          # Non-blocking KEV/EPSS risk report after the gate scans.
+          IMAGE_RISK_REPORT: "true"
         run: bash scripts/gha-trivy-image-scan.sh
 
       - name: Upload combined SARIF to GitHub Security tab
