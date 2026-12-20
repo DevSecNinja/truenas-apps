@@ -24,7 +24,7 @@ Alloy collapses what previously required several agents into a single process:
 
 **Per-container metrics** (CPU, memory, network per container) are deliberately deferred. Alloy's only built-in option is `prometheus.exporter.cadvisor`, which wraps the embedded cAdvisor library and requires `privileged: true` plus mounts on `/sys`, `/var/lib/docker`, `/dev/disk`, and `/var/run` — conflicting with the hardened-container posture used elsewhere in this repo. Container logs already surface the signals that matter for alerting (restarts, OOM, crashes), so this is a deliberate Phase 2 decision rather than an oversight.
 
-**Destinations.** Metrics go to one `prometheus.remote_write "metrics"` writer whose target is set per host. On svlnas it is the local [VictoriaMetrics](../victoria/README.md) at `http://victoria-metrics:8428/api/v1/write` over the internal `victoria-backend` network, without credentials (`compose.yaml`). On svlazext, which has no local store yet, `compose.svlazext.yaml` points it at Grafana Cloud with the `GRAFANA_PROM_*` secrets. Logs still go to **Grafana Cloud Free** (Frankfurt region) from both hosts. Since the cut-over, Grafana Cloud dashboards and alert rules no longer receive svlnas metrics; query VMUI instead (issue [#1523](https://github.com/DevSecNinja/truenas-apps/issues/1523)).
+**Destinations.** Metrics go to one `prometheus.remote_write "metrics"` writer whose target is set per host. On svlnas it is the local [VictoriaMetrics](victoria.md) at `http://victoria-metrics:8428/api/v1/write` over the internal `victoria-backend` network, without credentials (`compose.yaml`). On svlazext, which has no local store yet, `compose.svlazext.yaml` points it at Grafana Cloud with the `GRAFANA_PROM_*` secrets. Logs still go to **Grafana Cloud Free** (Frankfurt region) from both hosts. Since the cut-over, Grafana Cloud dashboards and alert rules no longer receive svlnas metrics; query VMUI instead (issue [#1523](https://github.com/DevSecNinja/truenas-apps/issues/1523)).
 
 See [issue #15](https://github.com/DevSecNinja/truenas-apps/issues/15) for the full monitoring/IRM rollout plan.
 
@@ -89,7 +89,7 @@ Managed via `secret.sops.env` (decrypted to `.env` at deploy time):
 | `GRAFANA_LOKI_PASSWORD` | Same Access Policy token (or a separate one with `logs:write` scope)                 |
 | `GITHUB_API_TOKEN`      | Fine-grained GitHub PAT, read-only `Metadata`/`Issues`/`Pull requests` (svlnas only) |
 
-`METRICS_WRITE_URL`, `METRICS_WRITE_USERNAME` and `METRICS_WRITE_PASSWORD` are not secrets. They are set per host in `compose.yaml` (local VictoriaMetrics, empty credentials) and `compose.svlazext.yaml` (interpolated from the `GRAFANA_PROM_*` values). `tests/alloy/metrics_destination.bats` guards both.
+`METRICS_WRITE_URL`, `METRICS_WRITE_USERNAME` and `METRICS_WRITE_PASSWORD` need no SOPS entries of their own. They are set per host in `compose.yaml` (local VictoriaMetrics, empty credentials) and `compose.svlazext.yaml`. On svlazext they are interpolated from the `GRAFANA_PROM_*` secrets, so the resolved values there, including the access token in `METRICS_WRITE_PASSWORD`, are secrets: never print or share the resolved compose config. `tests/alloy/metrics_destination.bats` guards both.
 
 Optional resource overrides: `MEM_LIMIT`, `SOCKET_PROXY_MEM_LIMIT`.
 
