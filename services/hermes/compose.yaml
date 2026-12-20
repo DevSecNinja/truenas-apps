@@ -127,7 +127,10 @@ services:
       retries: 5
       start_period: 120s
     labels:
-      - "config.watch=config/config.yaml"
+      # dccd.sh reads only the stack's first config.watch label, so this one
+      # covers the whole directory: a Squid allowlist or seed change recreates
+      # both containers that carry config.sha256.
+      - "config.watch=config"
       - "config.sha256=${CONFIG_HASH:-}"
       # Homepage
       - homepage.group=Productivity
@@ -144,6 +147,9 @@ services:
       - "traefik.http.routers.hermes-rtr.middlewares=chain-auth-hermes@file"
       - "traefik.http.routers.hermes-rtr.service=hermes-svc"
       - "traefik.http.services.hermes-svc.loadbalancer.server.port=9120"
+      ## Shared 400-599 access logs keep query strings and Alloy forwards them
+      ## unredacted; a rejected OIDC callback would leak its code and state.
+      - "traefik.http.routers.hermes-rtr.observability.accesslogs=false"
       ## Monitoring (Gatus, internal entrypoint, exact health path only)
       - "traefik.http.routers.hermes-monitor.rule=Host(`hermes.${DOMAINNAME}`) && Path(`/api/health`) && Method(`GET`)"
       - "traefik.http.routers.hermes-monitor.entrypoints=monitoring"
@@ -207,7 +213,7 @@ services:
       retries: 3
       start_period: 15s
     labels:
-      - "config.watch=./config/squid"
+      # Recreated through the hermes service's watch of the config directory.
       - "config.sha256=${CONFIG_HASH:-}"
 
 networks:

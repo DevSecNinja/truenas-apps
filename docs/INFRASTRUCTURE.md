@@ -1328,8 +1328,8 @@ the image identity, like Outline. `hermes-init` only seeds
 `./data/config.yaml` once and chowns that file to `10000:10000`. The
 `state.db` backup sidecar, which will run as `3143:3143`, follows in a stacked
 pull request; until then `./data` relies on ZFS snapshots.
-`hermes-frontend` (`172.30.100.128/29`) is owned by the Hermes stack and
-referenced by Traefik as external; see the
+`hermes-frontend` (`172.30.100.128/29`) is owned by the Hermes stack; Traefik
+joins it only through the activation change; see the
 [network and access model](ARCHITECTURE.md#hermes-network-and-access-model).
 
 ### OpenClaw Home Assistant Network
