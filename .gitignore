@@ -3,7 +3,8 @@ bin/**
 site/
 .dccd.lock
 .dccd-maintenance
-# DCCD run records (scripts/dccd.sh write_run_record), printed by dozzle-dccd-runs
+# Run log written by DCCD between #1550 and its revert. Hosts may still have it;
+# keeping it ignored stops it from counting as an uncommitted change.
 .dccd/
 
 # Secrets

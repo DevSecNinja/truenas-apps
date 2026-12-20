@@ -56,14 +56,6 @@ _DEPLOY_DEFERRED=()    # Apps waiting for an external network created later in t
 _DEPLOY_RETRY_PASS=0   # Set to 1 while deferred apps are retried
 _COMPOSE_UP_OUTPUT=""  # Compose output of the last failed compose_up_wait_tolerant
 _DHI_LOGIN_OK=0        # Set to 1 by auto_login_dhi when dhi.io login succeeded (skips file-based check)
-_DEPLOY_RECREATED=()   # Containers Compose reported as recreated/restarted (run record)
-# Commit checked out before this run pulled. A git-update re-exec hands it to
-# the new process in DCCD_REEXEC_OLD_SHA, which is unset here so it never
-# reaches a child process's environment.
-_RUN_OLD_SHA="${DCCD_REEXEC_OLD_SHA:-}"
-unset DCCD_REEXEC_OLD_SHA
-# runs.log rotates to runs.log.1 once it holds this many lines
-_RUN_LOG_MAX_LINES=1000
 # renovate: datasource=github-releases depName=getsops/sops
 SOPS_VERSION="v3.13.3" # SOPS version for secret decryption
 SOPS_INSTALL_DIR=""    # Directory to install SOPS binary (default: <BASE_DIR>/bin)
@@ -678,9 +670,6 @@ record_container_restarts() {
     local count
     count=$(printf '%s\n' "${containers}" | grep -c .)
     _DEPLOY_RESTARTED=$((_DEPLOY_RESTARTED + count))
-    local -a _restarted
-    mapfile -t _restarted <<<"${containers}"
-    _DEPLOY_RECREATED+=("${_restarted[@]}")
 
     log_rule RESULT "${app_name}"
     log_result "${count} container(s) restarted:"
@@ -1880,8 +1869,6 @@ update_compose_files() {
 
         # Re-read local hash now that we are confirmed on the correct branch
         local_hash=$(git "${GIT_OPTS[@]}" rev-parse HEAD)
-        # Keep the pre-pull commit handed over by a git-update re-exec.
-        _RUN_OLD_SHA="${_RUN_OLD_SHA:-${local_hash}}"
         local short_local="${local_hash:0:7}"
         local short_remote="${remote_hash:0:7}"
 
@@ -1917,7 +1904,7 @@ update_compose_files() {
                     # Invoke via bash so re-exec works even when the script file
                     # itself is not marked executable (common on TrueNAS Scale
                     # where the cron entry runs `bash /path/to/dccd.sh`).
-                    DCCD_REEXEC_OLD_SHA="${_RUN_OLD_SHA}" exec bash "${_SCRIPT_PATH}" "${_ORIG_ARGS[@]}"
+                    exec bash "${_SCRIPT_PATH}" "${_ORIG_ARGS[@]}"
                 fi
 
                 # Clean up any services that were removed by the incoming commits
@@ -2085,157 +2072,6 @@ url_encode_simple() {
     printf '%s' "$1" | sed 's/ /%20/g; s/&/%26/g; s/=/%3D/g; s/#/%23/g; s|/|%2F|g'
 }
 
-# Run record: one `dccd_run` line per run that proves which commit a host
-# applied and which containers it recreated. It goes to the journal (tag dccd)
-# and to <BASE_DIR>/.dccd/runs.log, which the dozzle-dccd-runs container prints
-# so Dozzle can show it. Every field is a fixed token: result, host, commit
-# SHAs, app and container names, counts. Never add environment values, secrets,
-# commit subjects or URLs: the line also reaches logger's argv, which sudo's
-# log_subcmds audit records.
-
-# Create the run log before any deployment, so the dozzle-dccd-runs bind mount
-# finds it and Docker does not create a root-owned directory in its place.
-prepare_run_log() {
-    local dir="${BASE_DIR}/.dccd"
-    if [ -L "${dir}" ] || [ -L "${dir}/runs.log" ]; then
-        log_warn "Refusing a symlink at ${dir}; run records reach the journal only"
-        return 1
-    fi
-    if ! (umask 022 && mkdir -p "${dir}" && : >>"${dir}/runs.log") 2>/dev/null; then
-        log_warn "Unable to create ${dir}/runs.log; run records reach the journal only"
-        return 1
-    fi
-}
-
-# Succeed when $1 is a full SHA-1 or SHA-256 commit ID.
-is_commit_sha() {
-    [[ "$1" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]
-}
-
-# Print the commit checked out in BASE_DIR, or "unknown".
-current_run_sha() {
-    local sha
-    sha=$(git -C "${BASE_DIR}" -c "safe.directory=${BASE_DIR}" rev-parse --verify --quiet HEAD 2>/dev/null) || sha=""
-    if is_commit_sha "${sha}"; then
-        printf '%s' "${sha}"
-    else
-        printf 'unknown'
-    fi
-}
-
-# Print the arguments as a comma-separated list, or "none". Drops characters
-# outside [A-Za-z0-9_.-] and duplicates, and keeps at most 20 names plus "+N".
-format_run_names() {
-    local -A seen=()
-    local -a names=()
-    local name list extra=0
-    for name in "$@"; do
-        name="${name//[^A-Za-z0-9_.-]/}"
-        if [ -z "${name}" ] || [ -n "${seen[${name}]:-}" ]; then
-            continue
-        fi
-        seen["${name}"]=1
-        if [ "${#names[@]}" -lt 20 ]; then
-            names+=("${name}")
-        else
-            extra=$((extra + 1))
-        fi
-    done
-    if [ "${#names[@]}" -eq 0 ]; then
-        printf 'none'
-        return 0
-    fi
-    list=$(
-        IFS=,
-        printf '%s' "${names[*]}"
-    )
-    [ "${extra}" -eq 0 ] || list="${list},+${extra}"
-    printf '%s' "${list}"
-}
-
-# Print the run record. Arguments: $1 = script exit code
-format_run_record() {
-    local exit_code="$1" action result scope host old new ts duration="unknown"
-    [[ "${exit_code}" =~ ^[0-9]+$ ]] || exit_code=1
-
-    if [ -n "${REMOVE_APP}" ]; then
-        action="remove"
-        scope="app:${REMOVE_APP}"
-    else
-        action="deploy"
-        [ "${DECRYPT_ONLY}" -eq 0 ] || action="decrypt"
-        if [ -n "${APP_FILTER}" ]; then
-            scope="app:${APP_FILTER}"
-        elif [ -n "${SERVER_NAME}" ]; then
-            scope="server:${SERVER_NAME}"
-        elif [ "${TRUENAS}" -eq 1 ]; then
-            scope="truenas"
-        else
-            scope="all"
-        fi
-    fi
-    scope="${scope//[^A-Za-z0-9_.:-]/}"
-
-    if [ "${exit_code}" -ne 0 ] || [ "${_DEPLOY_ERRORS}" -gt 0 ]; then
-        result="failed"
-    elif [ "${action}" = "deploy" ] && [ "${_DEPLOY_ATTEMPTED}" -eq 0 ]; then
-        result="skipped"
-    else
-        result="ok"
-    fi
-
-    # Short name only: a fully qualified host name would carry the domain.
-    host="${HOSTNAME%%.*}"
-    host="${host//[^A-Za-z0-9_-]/}"
-    new=$(current_run_sha)
-    old="${_RUN_OLD_SHA}"
-    is_commit_sha "${old}" || old="${new}"
-    ts=$(
-        export TZ=UTC
-        printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1
-    )
-    if [[ "${_CD_START_TIME:-}" =~ ^[0-9]+$ ]]; then
-        duration="$((EPOCHSECONDS - _CD_START_TIME))s"
-    fi
-
-    printf 'dccd_run result=%s ts=%s host=%s action=%s scope=%s old_sha=%s new_sha=%s recreated=%s failed=%s exit=%s duration=%s' \
-        "${result}" "${ts}" "${host:-unknown}" "${action}" "${scope}" "${old}" "${new}" \
-        "$(format_run_names "${_DEPLOY_RECREATED[@]}")" \
-        "$(format_run_names "${_DEPLOY_FAILED_APPS[@]}")" \
-        "${exit_code}" "${duration}"
-}
-
-# Append $1 to runs.log, first rotating it to runs.log.1 once it reaches
-# _RUN_LOG_MAX_LINES lines. Rotation renames the file; the container's
-# busybox `tail -F` reopens it by name and prints the new file's records.
-append_run_record() {
-    local line="$1" dir="${BASE_DIR}/.dccd"
-    local file="${dir}/runs.log"
-    local -a lines=()
-    if [ ! -d "${dir}" ] || [ -L "${dir}" ] || [ -L "${file}" ]; then
-        return 1
-    fi
-    if [ -f "${file}" ] && mapfile -t lines <"${file}" &&
-        [ "${#lines[@]}" -ge "${_RUN_LOG_MAX_LINES}" ]; then
-        if [ -L "${file}.1" ] || [ -d "${file}.1" ]; then
-            return 1
-        fi
-        mv -f "${file}" "${file}.1" || return 1
-    fi
-    (umask 022 && printf '%s\n' "${line}" >>"${file}")
-}
-
-# Log the run record and append it to runs.log. Arguments: $1 = exit code
-write_run_record() {
-    local line
-    line=$(format_run_record "$1") || return 0
-    log_result "${line}"
-    # shellcheck disable=SC2310  # a missing run log must not change the exit code
-    if ! append_run_record "${line}" 2>/dev/null; then
-        log_warn "Unable to append the run record to ${BASE_DIR}/.dccd/runs.log"
-    fi
-}
-
 # Report the CD pipeline status to a Gatus external endpoint.
 # Requires GATUS_URL (-G flag) and GATUS_CD_TOKEN (env var) to be set.
 report_cd_status_to_gatus() {
@@ -2287,8 +2123,6 @@ _handle_gatus_exit() {
         flush_output_buffer
     fi
 
-    write_run_record "${exit_code}"
-
     # Report to Gatus
     if [ -n "${_CD_START_TIME:-}" ]; then
         local end_time
@@ -2305,20 +2139,6 @@ _handle_gatus_exit() {
 
     # Clean up quiet-mode buffer
     [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"
-    # A non-zero return from an EXIT trap function under set -e replaces the
-    # script's exit status, so always return 0 to keep the original one.
-    return 0
-}
-
-# EXIT trap handler for single-app runs, which do not report to Gatus.
-_handle_app_exit() {
-    local exit_code="$1"
-    if [ "${exit_code}" -ne 0 ]; then
-        flush_output_buffer
-    fi
-    write_run_record "${exit_code}"
-    [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"
-    return 0
 }
 
 usage() {
@@ -2494,17 +2314,6 @@ if [ "${QUIET}" -eq 1 ]; then
     _QUIET_BUF=$(mktemp /tmp/dccd-quiet.XXXXXX)
     enable_quiet_mode
 fi
-
-# From here on every exit writes a run record. Gatus is only reported for full
-# deployments (not single-app runs), once _CD_START_TIME is set below.
-if [ -z "${APP_FILTER}" ]; then
-    trap '_handle_gatus_exit $?' EXIT
-else
-    trap '_handle_app_exit $?' EXIT
-fi
-
-# shellcheck disable=SC2310  # a missing run log must not stop the deployment
-prepare_run_log || true
 log_info "Base directory is set to ${BASE_DIR}"
 
 # Check if REMOTE_BRANCH is provided
@@ -2648,6 +2457,14 @@ if [ -n "${SERVER_NAME}" ]; then
 fi
 
 _CD_START_TIME=$(date +%s)
+# Only report CD status to Gatus for full deployments, not single-app runs
+if [ -z "${APP_FILTER}" ]; then
+    trap '_handle_gatus_exit $?' EXIT
+else
+    # Single-app runs still need quiet-mode cleanup
+    # shellcheck disable=SC2154  # ec is assigned inside the trap at runtime via $?
+    trap 'ec=$?; [ "${ec}" -ne 0 ] && flush_output_buffer; [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"' EXIT
+fi
 
 # Remove mode: tear down a single app and exit
 if [ -n "${REMOVE_APP}" ]; then
