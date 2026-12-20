@@ -52,8 +52,9 @@ DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.2.0@sha256:947ca860df6379ea8
 # 5.2.0 opens an execution journal in its state directory: the config value,
 # then DBBACKUP_HOME, then /var/lib/dbb if writable, else $HOME/.local/state/dbb.
 # DBBACKUP_USER keeps HOME=/root, so a non-root run fails with "mkdir
-# /root/.local: permission denied", and journal.enabled: false panics instead.
-# Point the state directory at a path every backup identity can write.
+# /root/.local: permission denied", and journal.enabled: false panics instead
+# (nfrastack/db-backup#616, #617). Point the state directory at a path every
+# backup identity can write.
 # https://github.com/nfrastack/db-backup/blob/5.2.0/src/internal/config/config.go
 DBBACKUP_HOME_DIR="/tmp/dbb"
 

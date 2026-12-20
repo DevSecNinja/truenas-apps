@@ -1367,8 +1367,12 @@ checks alone proves that an artifact decrypts or restores successfully.
     test uses `/tmp/dbb`. A read-only container needs that path on a tmpfs.
     `journal.enabled: false` is not a workaround: it panics with a nil pointer
     in `journal.(*Store).RecordStartup`. See the upstream
-    [state directory resolution](https://github.com/nfrastack/db-backup/blob/5.2.0/src/internal/config/config.go).
-    The upstream bug report is pending.
+    [state directory resolution](https://github.com/nfrastack/db-backup/blob/5.2.0/src/internal/config/config.go)
+    and the upstream reports for the
+    [non-root failure (nfrastack/db-backup#616)](https://github.com/nfrastack/db-backup/issues/616)
+    and the
+    [`journal.enabled: false` panic (nfrastack/db-backup#617)](https://github.com/nfrastack/db-backup/issues/617).
+    Remove `DBBACKUP_HOME` only after a release fixes #616.
 
 If any check fails, `dccd.sh` fails. The failed run is reported to the Gatus
 `docker-compose-cd` endpoint, which alerts on the first failed run and
