@@ -45,6 +45,11 @@
       "account_id": 3103,
       "admin_group_member": false
     },
+    "hermes": {
+      "account_name": "svc-app-hermes",
+      "account_id": 3143,
+      "admin_group_member": false
+    },
     "homepage": {
       "account_name": "svc-app-homepage",
       "account_id": 3102,

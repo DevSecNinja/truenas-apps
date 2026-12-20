@@ -571,6 +571,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | dozzle               | `dozzle-init`               | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data`                                                                                                                                                                                              |
 | frigate              | `frigate-init`              | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                           |
 | gatus                | `gatus-init`                | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`)                                                                                                                                                                                                    |
+| hermes               | `hermes-init`               | `docker.io/library/busybox:1.38.0`; fails closed on empty, `GENERATE` or `CHANGE_ME` secrets, then copies the read-only `./config/config.yaml` seed to `./data/config.yaml` only when absent and chowns that file → image identity `10000:10000`; never `./config`                 |
 | home-assistant       | `home-assistant-init`       | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                   |
 | homepage             | _(removed)_                 | None — config is git-tracked and read-only; no init needed                                                                                                                                                                                                                         |
 | immich               | `immich-init`               | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache`                                                                                                                                                                                                 |
@@ -1567,6 +1568,37 @@ apply to this stack; arbitrary per-watch proxy overrides are not covered.
 
 Operational setup and file-state backup limitations are documented in the
 [changedetection.io service guide](services/changedetection.md).
+
+### Hermes Network and Access Model
+
+[Hermes Agent](services/hermes.md) is a blocked candidate and not deployed; see
+its [adoption status](services/hermes.md#adoption-status-2026-12-20).
+Unbound resolves `hermes.${DOMAINNAME}` to `${IP_SVLNAS}`, Traefik joins the
+external `hermes-frontend` network, and registry key `hermes` declares the
+account and dataset. The service documentation has the
+[flow diagram](services/hermes.md#networks-and-egress).
+
+| Network            | Type                                  | Members and access                                                                                                   |
+| ------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `hermes-frontend`  | `internal: true`, `172.30.100.128/29` | `hermes` and Traefik (static `172.30.100.134`, alias `id.${DOMAINNAME}` for the Pocket ID issuer). No internet route |
+| `hermes-egress`    | `internal: true`                      | `hermes` and `hermes-egress-proxy` only                                                                              |
+| `hermes-proxy-out` | Normal bridge                         | Egress proxy only; the stack's single route out, allowlisted to `openrouter.ai`                                      |
+
+`hermes-init` runs with `network_mode: none`, and no
+container publishes a host port. The dynamic range is `.128/30`, so Traefik's
+static `.134` is the only entry in the Webapp's `dashboard.trusted_proxies`;
+keep the subnet, the Traefik `ipv4_address` and that setting in step. There is
+no `api-hermes` consumer network and no Home Assistant network.
+
+| Router           | Entrypoint   | Match and middleware                                                                                                                               | Purpose                    |
+| ---------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `hermes-rtr`     | `https`      | ``Host(`hermes.${DOMAINNAME}`)``; `chain-auth-hermes@file` (Forward Auth outer gate, default secure headers, loose rate limit for the chunk burst) | Webapp on port 9120        |
+| `hermes-monitor` | `monitoring` | Host, exact ``Path(`/api/health`)`` and `GET`; `chain-no-auth@file`                                                                                | Gatus, `[BODY].ok == true` |
+
+**Sign-in.** Behind Forward Auth, the Webapp uses its own OIDC sign-in with a
+dedicated Pocket ID confidential client (PKCE S256, callback
+`https://hermes.${DOMAINNAME}/auth/callback`), restricted to the owner's
+group. The API server (8642) stays disabled.
 
 ### Immich Network and Egress Model
 
