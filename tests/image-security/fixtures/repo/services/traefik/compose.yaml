@@ -1,0 +1,13 @@
+---
+services:
+  traefik:
+    image: example.test/traefik:1
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - web-frontend
+networks:
+  web-frontend:
+    name: web-frontend
+    external: true

@@ -188,6 +188,7 @@ EOF
         tests/homepage
         tests/alloy
         tests/trek-export
+        tests/image-security
         tests/truenas-prep-app/integration
         tests/host-init
         tests/monitoring

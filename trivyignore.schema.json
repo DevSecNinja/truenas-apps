@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "trivyignore.schema.json",
+  "title": "Trivy Image Scan Exceptions",
+  "description": "Reviewed, expiring .trivyignore.yaml entries. Each states its impact, likelihood and resulting risk (docs/ARCHITECTURE.md#exception-risk-statements). Trivy ignores the extra keys.",
+  "type": "object",
+  "required": ["vulnerabilities"],
+  "additionalProperties": false,
+  "properties": {
+    "vulnerabilities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "statement", "expired_at"],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "description": "Every entry is scoped to exact paths or package URLs.",
+            "anyOf": [{ "required": ["paths"] }, { "required": ["purls"] }]
+          },
+          {
+            "description": "New entries use the structured fields. Entries recorded before them state Impact and Likelihood in the statement text until renewal.",
+            "anyOf": [
+              { "required": ["impact", "likelihood", "risk"] },
+              {
+                "not": { "anyOf": [{ "required": ["impact"] }, { "required": ["likelihood"] }, { "required": ["risk"] }] },
+                "properties": { "statement": { "pattern": "Impact[\\s\\S]*Likelihood" } }
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})$" },
+          "paths": {
+            "description": "Exact in-image paths.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "purls": {
+            "description": "Exact package URLs (Trivy ANDs them with paths).",
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "pattern": "^pkg:" }
+          },
+          "statement": { "$ref": "#/$defs/text" },
+          "impact": {
+            "description": "What the CVE allows if the vulnerable code runs.",
+            "$ref": "#/$defs/text"
+          },
+          "likelihood": {
+            "type": "object",
+            "required": ["exposure", "reachability", "exploitation", "rating"],
+            "additionalProperties": false,
+            "properties": {
+              "exposure": {
+                "description": "Highest exposure tier of any image the entry covers (scripts/image-exposure.sh).",
+                "enum": ["isolated", "private", "public-gated", "public-app-auth", "public-open"]
+              },
+              "reachability": {
+                "description": "Whether our use of the image reaches the vulnerable code, and why.",
+                "$ref": "#/$defs/text"
+              },
+              "exploitation": {
+                "description": "CISA KEV listing and FIRST EPSS score, with the date checked.",
+                "$ref": "#/$defs/text",
+                "pattern": "KEV.*EPSS.*\\(\\d{4}-\\d{2}-\\d{2}\\)"
+              },
+              "rating": { "$ref": "#/$defs/level" }
+            }
+          },
+          "risk": {
+            "description": "Impact combined with likelihood.",
+            "$ref": "#/$defs/level"
+          },
+          "expired_at": { "type": "string", "format": "date" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 10 },
+    "level": { "enum": ["low", "medium", "high"] }
+  }
+}
