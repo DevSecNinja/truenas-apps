@@ -1311,10 +1311,9 @@ Pocket ID's backup-only exception does not cover Dawarich; see the
 **Nothing is provisioned (2026-12-20).** Registry key `hermes` declares
 `vm-pool/apps/services/hermes` and the `svc-app-hermes` account (UID and
 primary GID `3143`, no shared-purpose groups, `admin_group_member: false`).
-Hermes is a blocked candidate (see its
-[adoption status](services/hermes.md#adoption-status-2026-12-20)); create
-nothing until the gate is cleared and the
-[rollout](services/hermes.md#rollout-after-the-gate-clears) runs
+Its image gate is cleared by an owner-accepted exception (see its
+[adoption status](services/hermes.md#adoption-status-2026-12-20)); the
+[rollout](services/hermes.md#rollout-after-merge) runs
 `sudo bash scripts/truenas-prep-app.sh hermes`.
 
 | Path       | Owner                                     | Purpose                                                                                  |

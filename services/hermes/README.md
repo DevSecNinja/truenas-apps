@@ -8,19 +8,15 @@ containers (`hermes-*`), frontend network (`hermes-frontend` versus
 `openclaw-frontend`), hostname, data directory, secrets, model-provider
 credentials and egress are all separate. OpenClaw is unchanged.
 
-<!-- dprint-ignore -->
-!!! danger "Blocked candidate: do not deploy"
-    The pinned `v0.23.6` image has 470 fixable HIGH/CRITICAL findings and no
-    exception. The stack is implemented and tested in rootless Podman only.
-    Do not provision the dataset, create the Custom App or run the
-    [rollout](#rollout-after-the-gate-clears) until the
-    [adoption gate](#adoption-status-2026-12-20) is cleared.
+The image gate is cleared by an owner-accepted exception (2026-12-20); see
+[Owner Exception](#owner-exception-2026-12-20). The stack is implemented and
+tested in rootless Podman and is not deployed yet.
 
 ## Adoption Status (2026-12-20)
 
 ### Image Scan
 
-The candidate pin is
+The pin is
 `docker.io/nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b`
 (pushed 2026-12-02, commit `a6d60eda2aa6d0bf59189a79647ca8e35600a141`), the
 newest stable tag past the 14-day digest soak. It is Debian 13.7 with a Python
@@ -56,20 +52,52 @@ in the npm CLI bundle and 5 Python.
 Releases are active, but language and base-image dependencies are refreshed
 manually and irregularly, which matches the findings above.
 
-### Owner Decision and Plan
+### Owner Exception (2026-12-20)
 
-On 2026-12-20 the owner chose option B through the coordinator: `v0.23.6`
-stays a **blocked candidate**, the pull request stays draft, and no
-`.trivyignore.yaml` entries are added for it. When `v1.0.8` clears the soak on
-2027-01-03:
+At first the owner chose to keep `v0.23.6` blocked until `v1.0.8` cleared the
+soak. Later the same day he accepted the image instead, in the Home Lab chat:
+"A. Note that vulns over time just build up. So we can wait but by then we
+prob have just as many vulns. Doesn't mean we should ignore it but you should
+keep asking for an exception in those cases with vuln images."
 
-1. Switch the pin to `v1.0.8` and re-scan that exact digest.
-2. Propose narrow per-path exceptions in this README and `.trivyignore.yaml`,
-    with [risk statements](../ARCHITECTURE.md#exception-risk-statements) and
-    the approval fields left empty.
+```text
+Status:            ACCEPTED BY OWNER 2026-12-20 (chat instruction, quoted above)
+Image:             docker.io/nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+                   (linux/amd64 sha256:1baa7699ef3578af3292b740558f413459adb486b546192367da782877e7d547)
+Covers:            all 470 HIGH/CRITICAL fixable findings (Trivy 0.77, 2026-12-20; table above),
+                   plus the 3 CRITICALs without a fix (libxml2 CVE-2026-6653, openssh-client
+                   CVE-2026-60002, linux-libc-dev CVE-2026-143060)
+Entries:           6 in .trivyignore.yaml, one per CRITICAL, pinned to the exact Debian package
+                   version through purls. The HIGHs get no entry: none is in CISA KEV or has EPSS
+                   >= 0.1, so neither the weekly scan nor the risk report lists them. One that
+                   later enters KEV or crosses the threshold shows up unsuppressed for review.
+Impact:            per finding: kernel header CVEs describe kernel code that is not in the image;
+                   Kerberos, apt, dbus, shadow and glibc ones need code paths Hermes does not run
+                   (KDC/kadmind, package installs, setuid programs); OpenSSL QUIC, zlib, zstd,
+                   urllib3, msgpack and the npm CLI's tar and undici could at worst crash or
+                   misbehave in the gateway or one tool process
+Exposure:          private: svlnas only (LAN or WireGuard); the Webapp router sits behind Forward
+                   Auth, then Pocket ID OIDC; no published port; the API server is off
+Reachability:      low: the gateway and tools run as UID 10000 with no capabilities and
+                   no-new-privileges on a read-only root; the only egress is CONNECT to
+                   openrouter.ai:443 through Squid; the npm CLI only runs if a tool calls it
+Exploitation:      no finding in CISA KEV (catalog 2026.12.18); highest EPSS 0.083 (2026-12-20)
+Likelihood:        low
+Risk:              low
+Compensating:      internal frontend and egress networks, Squid domain allowlist, lazy installs
+                   off, Traefik access logs off for the Webapp router, read-only root, s6 caps
+                   only for /init
+Expiry:            2027-03-20 (90 days) or the switch to v1.0.8, whichever is first
+Approved by:       owner (chat decision, recorded by agent)
+Approval date:     2026-12-20
+Review date:
+```
 
-The gate clears only after the owner approves. Remediation stays upstream, per
-the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
+A follow-up pull request moves the pin to `v1.0.8` after its soak clears on
+2027-01-03 (54 fixable, 0 CRITICAL on 2026-12-20), with a fresh scan and, per
+the owner's instruction, a new exception request for whatever remains.
+Remediation stays upstream, per the
+[adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership).
 
 ## Compose Files and Containers
 
@@ -78,8 +106,8 @@ the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediation-ownership
 Shared edits: Traefik gains the `chain-auth-hermes` middleware, Unbound resolves
 `hermes.${DOMAINNAME}` to `${IP_SVLNAS}`, and `truenas-apps.json` adds key
 `hermes` (`svc-app-hermes`, `3143`, `admin_group_member: false`).
-Traefik does **not** join `hermes-frontend` yet: a blocked candidate adds no
-network dependency to shared Traefik, per
+Traefik does **not** join `hermes-frontend` yet: shared Traefik takes no
+dependency on a network that exists only after the Custom App starts, per
 [per-service isolation](../ARCHITECTURE.md#networking-per-service-isolation).
 The [activation change](#activation-change) adds it.
 
@@ -239,16 +267,11 @@ credentials, memories and skills; ZFS snapshots protect it. The encrypted
 `state.db` backup sidecar and the backup, restore, upgrade, rollback and
 removal documentation follow in a stacked pull request.
 
-## Rollout After the Gate Clears
-
-<!-- dprint-ignore -->
-!!! warning "Only after the adoption gate is cleared"
-    These steps are retained for later. Do not run them while the image is a
-    blocked candidate; see [Adoption Status](#adoption-status-2026-12-20).
+## Rollout After Merge
 
 Before merge: create the [Pocket ID client](#pocket-id-client), then fill the
-[secrets](#secrets-and-owner-setup). Run them on
-svlnas with `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, following the
+[secrets](#secrets-and-owner-setup). After merge, run these steps on svlnas
+with `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, following the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout).
 
 1. Pull and decrypt for Hermes only; dccd reports the missing Custom App and
