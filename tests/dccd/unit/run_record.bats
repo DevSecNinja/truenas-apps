@@ -161,6 +161,26 @@ teardown() {
     assert_output "new1"
 }
 
+@test "append_run_record: refuses a symlinked or directory rotation target" {
+    _RUN_LOG_MAX_LINES=1
+    prepare_run_log
+    printf 'old1\n' >"${RUN_LOG}"
+    mkdir -p "${BASE_DIR}/elsewhere"
+    ln -s "${BASE_DIR}/elsewhere" "${RUN_LOG}.1"
+
+    run append_run_record "new1"
+
+    assert_failure
+    assert_file_not_exists "${BASE_DIR}/elsewhere/runs.log"
+    run cat "${RUN_LOG}"
+    assert_output "old1"
+
+    rm "${RUN_LOG}.1"
+    mkdir "${RUN_LOG}.1"
+    run append_run_record "new1"
+    assert_failure
+    assert_file_not_exists "${RUN_LOG}.1/runs.log"
+}
 @test "prepare_run_log: creates a world-readable log the container can read" {
     run prepare_run_log
 

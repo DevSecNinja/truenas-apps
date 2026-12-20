@@ -2217,6 +2217,9 @@ append_run_record() {
     fi
     if [ -f "${file}" ] && mapfile -t lines <"${file}" &&
         [ "${#lines[@]}" -ge "${_RUN_LOG_MAX_LINES}" ]; then
+        if [ -L "${file}.1" ] || [ -d "${file}.1" ]; then
+            return 1
+        fi
         mv -f "${file}" "${file}.1" || return 1
     fi
     (umask 022 && printf '%s\n' "${line}" >>"${file}")
