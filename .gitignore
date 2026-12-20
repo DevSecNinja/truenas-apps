@@ -3,8 +3,6 @@ bin/**
 site/
 .dccd.lock
 .dccd-maintenance
-# DCCD run records (scripts/dccd.sh write_run_record), printed by dozzle-dccd-runs
-.dccd/
 
 # Secrets
 *.key
