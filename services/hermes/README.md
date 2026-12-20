@@ -237,13 +237,13 @@ sudo docker restart hermes
 
 All paths live in the `vm-pool/apps/services/hermes` dataset.
 
-| Host path                                                                                      | Classification                  | Protection                 |
-| ---------------------------------------------------------------------------------------------- | ------------------------------- | -------------------------- |
-| `./data/state.db` (sessions, messages)                                                         | Database                        | `hermes-db-backup` and ZFS |
-| `./data/kanban.db`, `cron/executions.db`, `response_store.db`, `runs_idempotency.db`           | Secondary databases, not dumped | ZFS snapshots only         |
-| `./data/config.yaml`, `.env`, `auth.json`, `SOUL.md`, `memories/`, `skills/`, `cron/`, `home/` | Critical mutable file state     | ZFS snapshots only         |
-| `./data/logs`, `cache`, `image_cache`, `audio_cache`                                           | Regeneratable                   | None needed                |
-| `./backups/db-backup`                                                                          | Encrypted `state.db` dumps      | ZFS layers                 |
+| Host path                                                                                      | Classification                  | Protection                                    |
+| ---------------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------- |
+| `./data/state.db` (sessions, messages)                                                         | Database                        | `hermes-db-backup` and ZFS                    |
+| `./data/kanban.db`, `cron/executions.db`, `response_store.db`, `runs_idempotency.db`           | Secondary databases, not dumped | ZFS snapshots only (proposed exception below) |
+| `./data/config.yaml`, `.env`, `auth.json`, `SOUL.md`, `memories/`, `skills/`, `cron/`, `home/` | Critical mutable file state     | ZFS snapshots only                            |
+| `./data/logs`, `cache`, `image_cache`, `audio_cache`                                           | Regeneratable                   | None needed                                   |
+| `./backups/db-backup`                                                                          | Encrypted `state.db` dumps      | ZFS layers                                    |
 
 See the [Persistent State Inventory](../BACKUP.md#additional-persistent-paths-in-covered-database-apps).
 
@@ -262,16 +262,53 @@ v5 adoption ([#1555](https://github.com/DevSecNinja/truenas-apps/pull/1555)).
 Status: implemented and synthetically validated in Podman, never run on
 svlnas. See [Hermes backup and restore](../BACKUP.md#hermes-backup-and-restore).
 
+### Proposed Snapshot-Only Exception
+
+The four secondary SQLite stores are not in the dump. This is a **proposed**
+exception to the sidecar convention, awaiting the owner's review; it is not
+approved. Each store's role at `v0.23.6`:
+
+- `response_store.db` and `runs_idempotency.db` belong to the OpenAI-compatible
+    API server, which this stack keeps off.
+- `cron/executions.db` is an audit ledger of cron attempts, capped at 1000
+    finished entries; it is not a retry queue.
+- `kanban.db` holds Kanban boards, which are empty until the owner creates
+    one. If boards become important, add them to the sidecar instead.
+
+ZFS snapshots of the dataset are atomic, so each holds a crash-consistent
+copy of every SQLite file with its WAL. Restore these files from a snapshot
+with the gateway stopped. See the
+[backup exception record](../BACKUP.md#hermes-backup-and-restore).
+
 ## Upgrades and Rollback
 
 - Renovate proposes digest and tag updates; the major `0.x` to `1.x` step is
     merged by hand, and every new digest must pass the image gate again.
-- On start, Hermes writes timestamped backups of `config.yaml` and `.env`,
-    then runs non-interactive config migrations.
-- Rollback: revert the pin, restore `state.db` from the dump taken before the
-    upgrade (DCCD takes one on every deploy), and restore `config.yaml` from
-    the migration backup or a ZFS snapshot.
+- On start, Hermes runs non-interactive config and database migrations. The
+    DCCD dump runs only after the new version is healthy, so it may already
+    hold the migrated schema and is **not** a rollback point.
 - Never run two gateways against the same `./data`.
+
+Before merging an upgrade, pause the scheduled DCCD job and take a
+pre-upgrade point on svlnas. With the gateway stopped, the backup run must
+print `Hermes encrypted backup verified`, and the manual snapshot keeps that
+dump, every SQLite file and the configuration together. Periodic snapshot
+tasks do not prune manually named snapshots.
+
+```sh
+from='v0.23.6' # the version being replaced
+sudo docker stop hermes
+sudo docker start -a hermes-db-backup
+sudo zfs snapshot "vm-pool/apps/services/hermes@pre-upgrade-${from}"
+sudo docker start hermes
+```
+
+Then merge and deploy. To roll back, revert the pin, stop `hermes`, and copy
+`data/state.db`, the other SQLite files and `data/config.yaml` from
+`/mnt/vm-pool/apps/services/hermes/.zfs/snapshot/pre-upgrade-<version>/`
+over the live files, deleting each database's `-wal` and `-shm` first. Deploy
+the reverted pin, then resume DCCD. Once the upgrade is accepted, destroy the
+snapshot with `sudo zfs destroy vm-pool/apps/services/hermes@pre-upgrade-<version>`.
 
 ## Removal
 

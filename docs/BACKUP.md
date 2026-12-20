@@ -1722,6 +1722,21 @@ The dump covers `state.db` (sessions and messages) only. The other SQLite
 files, config, credentials, memories and skills rely on ZFS; see the
 [Persistent State Inventory](#additional-persistent-paths-in-covered-database-apps).
 
+**Proposed snapshot-only exception (owner review pending, not approved).**
+`kanban.db`, `cron/executions.db`, `response_store.db` and
+`runs_idempotency.db` stay outside `hermes-db-backup`. At `v0.23.6` the last
+two serve only the API server, which the stack keeps off. `cron/executions.db`
+is a capped audit ledger of cron attempts, and `kanban.db` holds boards that
+are empty until the owner creates one. Atomic ZFS snapshots hold a
+crash-consistent copy of each file with its WAL. The
+[service README](services/hermes.md#proposed-snapshot-only-exception) gives
+the reasoning; add `kanban.db` to the sidecar if boards become important.
+
+| Field       | Value |
+| ----------- | ----- |
+| Reviewed by |       |
+| Date        |       |
+
 Synthetic evidence (2026-12-20): the job exited `0` and printed
 `Hermes encrypted backup verified`, with the pair owned `3143:3143`, mode
 `0600`. The dump decrypted and decompressed in a scratch nfrastack container,
@@ -1743,6 +1758,7 @@ open a scratch shell in the pinned backup image:
 
 ```sh
 dump='sqlite3_state_<timestamp>.sqlite3.zst.gpg'
+sudo rm -rf "${app}/restore"
 sudo install -d -m 0700 "${app}/restore"
 sudo docker run --rm -it --network none --entrypoint bash -e "dump=${dump}" \
   -v "${app}/backups/db-backup:/backup:ro" -v "${app}/restore:/restore" \
@@ -1750,25 +1766,37 @@ sudo docker run --rm -it --network none --entrypoint bash -e "dump=${dump}" \
 ```
 
 In that shell, verify, decrypt and check the dump; the passphrase is read
-from the prompt, not from the command line. `integrity_check` must print `ok`.
+from the prompt, not from the command line. Any failure exits the shell, and
+the decrypted copy becomes `/restore/state.db` only after SQLite integrity and
+both Hermes tables check out.
 
 ```sh
+set -eo pipefail
 cd /backup && sha1sum -c "${dump}.sha1"
 read -rsp 'DB_ENC_PASSPHRASE: ' pass && echo
-printf '%s\n' "${pass}" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 -d "/backup/${dump}" | zstd -dc > /restore/state.db
-sqlite3 /restore/state.db 'PRAGMA integrity_check; SELECT count(*) FROM sessions;'
+printf '%s\n' "${pass}" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 -d "/backup/${dump}" | zstd -dc > /restore/state.db.tmp
+unset pass
+[ "$(sqlite3 /restore/state.db.tmp 'PRAGMA integrity_check;')" = ok ]
+[ "$(sqlite3 /restore/state.db.tmp "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('sessions','messages');")" = 2 ]
+sqlite3 /restore/state.db.tmp 'SELECT count(*) FROM sessions;'
+mv /restore/state.db.tmp /restore/state.db
 exit
 ```
 
-Back on svlnas, move the live database aside, delete its WAL and shared-memory
-files so they are not replayed onto the restored copy, install the restored
-file as the image identity and start the gateway:
+Back on svlnas, replace the live database only when the verified copy exists.
+Move the live file aside, delete its WAL and shared-memory files so they are
+not replayed onto the restored copy, install the restored file as the image
+identity and start the gateway:
 
 ```sh
-sudo mv "${app}/data/state.db" "${app}/data/state.db.pre-restore"
-sudo rm -f "${app}/data/state.db-wal" "${app}/data/state.db-shm"
-sudo install -o 10000 -g 10000 -m 0600 "${app}/restore/state.db" "${app}/data/state.db"
-sudo docker start hermes
+if sudo test -s "${app}/restore/state.db"; then
+  sudo mv "${app}/data/state.db" "${app}/data/state.db.pre-restore"
+  sudo rm -f "${app}/data/state.db-wal" "${app}/data/state.db-shm"
+  sudo install -o 10000 -g 10000 -m 0600 "${app}/restore/state.db" "${app}/data/state.db"
+  sudo docker start hermes
+else
+  echo 'No verified restore; the live state.db is unchanged.' >&2
+fi
 ```
 
 Once `hermes` is healthy and the sessions show in the Webapp, delete
@@ -2722,7 +2750,7 @@ backs up the named database engine, not arbitrary files on the volume).
 | Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |
 | Dawarich       | `./data/redis`                                                                                | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                           |
 | Gatus          | `./data/sidecar-config`                                                                       | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                               |
-| Hermes         | `./data`: `kanban.db`, `cron/executions.db`, `response_store.db`, `runs_idempotency.db`       | Secondary databases (SQLite)                                                                                                                 | vm-pool 3-layer; host verification pending | **Not** in `hermes-db-backup`, which dumps only `state.db`. ZFS snapshots only; see [Hermes backup and restore](#hermes-backup-and-restore).                                                        |
+| Hermes         | `./data`: `kanban.db`, `cron/executions.db`, `response_store.db`, `runs_idempotency.db`       | Secondary databases (SQLite)                                                                                                                 | vm-pool 3-layer; host verification pending | **Not** in `hermes-db-backup`, which dumps only `state.db`. ZFS snapshots only under a [proposed exception](#hermes-backup-and-restore), owner review pending.                                      |
 | Hermes         | `./data`: `config.yaml`, `.env`, `auth.json`, `SOUL.md`, `memories/`, `skills/`, `cron/`      | **Critical mutable file state** (config, provider credentials, memories, skills, cron jobs, tool `home/`)                                    | vm-pool 3-layer; host verification pending | **Not** in the dump. Restore from a ZFS snapshot; `auth.json` and `.env` can hold provider keys, so treat snapshots as sensitive.                                                                   |
 | Hermes         | `./data/logs`, `cache`, `image_cache`, `audio_cache`                                          | Regeneratable cache                                                                                                                          | vm-pool 3-layer; host verification pending | Safe to lose.                                                                                                                                                                                       |
 | Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                                            | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                                         |
