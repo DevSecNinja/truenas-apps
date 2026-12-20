@@ -1584,7 +1584,7 @@ account and dataset. The service documentation has the
 | `hermes-egress`    | `internal: true`                      | `hermes` and `hermes-egress-proxy` only                                                                              |
 | `hermes-proxy-out` | Normal bridge                         | Egress proxy only; the stack's single route out, allowlisted to `openrouter.ai`                                      |
 
-`hermes-init` runs with `network_mode: none`, and no
+`hermes-init` and `hermes-db-backup` run with `network_mode: none`, and no
 container publishes a host port. The dynamic range is `.128/30`, so Traefik's
 static `.134` is the only entry in the Webapp's `dashboard.trusted_proxies`;
 keep the subnet, the Traefik `ipv4_address` and that setting in step. There is

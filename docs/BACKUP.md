@@ -1031,7 +1031,7 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. AirTrail, Dawarich, Open Archiver, Pocket ID, TREK, and Warehouse use
+in their compose files today. AirTrail, Dawarich, Hermes, Open Archiver, Pocket ID, TREK, and Warehouse use
 `docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
 `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
@@ -1054,7 +1054,8 @@ latest run succeeded. Pocket ID, TREK and AirTrail run on svlnas; their
 documented restore evidence is synthetic, not a production restore.
 Warehouse's sidecar is configured for post-merge deployment; its
 [evidence is synthetic](#warehouse-synthetic-restore-evidence), and host
-coverage is not yet verified.
+coverage is not yet verified. Hermes is a blocked candidate; its sidecar has
+only [synthetic evidence](#hermes-backup-and-restore).
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
@@ -1062,6 +1063,7 @@ coverage is not yet verified.
 | Bitwarden      | SQLite                                              | `bitwarden-db-backup`      | tiredofit v4    | GPG        | `services/bitwarden/backups/db-backup/`      |
 | Dawarich       | PostgreSQL                                          | `dawarich-db-backup`       | nfrastack 4.9.2 | GPG        | `services/dawarich/backups/db-backup/`       |
 | Gatus          | PostgreSQL                                          | `gatus-db-backup`          | tiredofit v4    | GPG        | `services/gatus/backups/db-backup/`          |
+| Hermes         | SQLite (`state.db`)                                 | `hermes-db-backup`         | nfrastack 4.9.2 | GPG        | `services/hermes/backups/db-backup/`         |
 | Home Assistant | SQLite                                              | `home-assistant-db-backup` | tiredofit v4    | GPG        | `services/home-assistant/backups/db-backup/` |
 | Immich         | PostgreSQL                                          | `immich-db-backup`         | tiredofit v4    | GPG        | `services/immich/backups/db-backup/`         |
 | Karakeep       | SQLite                                              | `karakeep-db-backup`       | tiredofit v4    | GPG        | `services/karakeep/backups/db-backup/`       |
@@ -1691,6 +1693,88 @@ To restore:
 
 Upstream documents its own
 [backup guidance](https://airtrail.johan.ohly.dk/docs/administration/backup).
+
+---
+
+## Hermes Backup and Restore
+
+Hermes is a blocked candidate and not deployed (see its
+[adoption status](services/hermes.md#adoption-status-2026-12-20)). Everything
+below is implemented and synthetically validated in rootless Podman; nothing
+has run on svlnas.
+
+`hermes-db-backup` uses the nfrastack `4.9.2` compatibility image with
+`DB01_TYPE=sqlite3` and `DB01_HOST=/hermes-data/state.db`, mounting `./data`
+read-only with `network_mode: none`. DCCD starts it once per deployment after
+`hermes` is healthy (label `dccd.backup-jobs=01`). It writes a GPG-encrypted
+(`DB_ENC_PASSPHRASE`), ZSTD-compressed dump with a SHA1 sidecar to
+`./backups/db-backup`, as image-local `hermesbackup` (`3143:3143`). The
+wrapper `config/backup/backup.sh`, adapted from
+[TREK's](#trek-coverage-and-restore), verifies the checksum, decryption,
+decompression, `PRAGMA quick_check` and the `sessions` and `messages` tables
+before it prunes pairs older than 2880 minutes; `DEFAULT_CLEANUP_TIME` is
+unset. The [v4 compatibility constraint](#v4-compatibility-constraint)
+applies, and the db-backup v5 path waits for the age key rotation
+([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)) and the
+v5 adoption ([#1555](https://github.com/DevSecNinja/truenas-apps/pull/1555)).
+
+The dump covers `state.db` (sessions and messages) only. The other SQLite
+files, config, credentials, memories and skills rely on ZFS; see the
+[Persistent State Inventory](#additional-persistent-paths-in-covered-database-apps).
+
+Synthetic evidence (2026-12-20): the job exited `0` and printed
+`Hermes encrypted backup verified`, with the pair owned `3143:3143`, mode
+`0600`. The dump decrypted and decompressed in a scratch nfrastack container,
+passed `PRAGMA integrity_check` and held 1 session with 2 messages. The restore
+drill below brought `hermes` back healthy with that session.
+
+To restore `state.db`, pause the scheduled DCCD job, then on svlnas stop the
+gateway and list the dumps. Never start a second gateway against the same
+`./data`.
+
+```sh
+app=/mnt/vm-pool/apps/services/hermes
+sudo docker stop hermes
+sudo ls -l "${app}/backups/db-backup"
+```
+
+Set `dump` to the newest `sqlite3_state_<timestamp>.sqlite3.zst.gpg` name, then
+open a scratch shell in the pinned backup image:
+
+```sh
+dump='sqlite3_state_<timestamp>.sqlite3.zst.gpg'
+sudo install -d -m 0700 "${app}/restore"
+sudo docker run --rm -it --network none --entrypoint bash -e "dump=${dump}" \
+  -v "${app}/backups/db-backup:/backup:ro" -v "${app}/restore:/restore" \
+  docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+```
+
+In that shell, verify, decrypt and check the dump; the passphrase is read
+from the prompt, not from the command line. `integrity_check` must print `ok`.
+
+```sh
+cd /backup && sha1sum -c "${dump}.sha1"
+read -rsp 'DB_ENC_PASSPHRASE: ' pass && echo
+printf '%s\n' "${pass}" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 -d "/backup/${dump}" | zstd -dc > /restore/state.db
+sqlite3 /restore/state.db 'PRAGMA integrity_check; SELECT count(*) FROM sessions;'
+exit
+```
+
+Back on svlnas, move the live database aside, delete its WAL and shared-memory
+files so they are not replayed onto the restored copy, install the restored
+file as the image identity and start the gateway:
+
+```sh
+sudo mv "${app}/data/state.db" "${app}/data/state.db.pre-restore"
+sudo rm -f "${app}/data/state.db-wal" "${app}/data/state.db-shm"
+sudo install -o 10000 -g 10000 -m 0600 "${app}/restore/state.db" "${app}/data/state.db"
+sudo docker start hermes
+```
+
+Once `hermes` is healthy and the sessions show in the Webapp, delete
+`${app}/restore` and `state.db.pre-restore`, and resume DCCD. Restore other
+`./data` files from a ZFS snapshot when needed (see
+[Snapshot-Protected App Recovery](#snapshot-protected-app-recovery)).
 
 ---
 
@@ -2638,6 +2722,9 @@ backs up the named database engine, not arbitrary files on the volume).
 | Dawarich       | `./data/watched`                                                                              | Regeneratable cache (drop-folder for GPX/import files)                                                                                       | vm-pool 3-layer                            | Transient — files are typically consumed on import.                                                                                                                                                 |
 | Dawarich       | `./data/redis`                                                                                | Regeneratable cache (Sidekiq job-queue RDB snapshot)                                                                                         | vm-pool 3-layer                            | `--appendonly no`; periodic `--save`. Losing it only requires re-queuing background jobs.                                                                                                           |
 | Gatus          | `./data/sidecar-config`                                                                       | Not app state — regenerated from git-tracked `./config` plus live Docker label discovery on every deploy                                     | N/A — no unique state to lose              | Mirrors the AdGuard `AdGuardHome.yaml` pattern below.                                                                                                                                               |
+| Hermes         | `./data`: `kanban.db`, `cron/executions.db`, `response_store.db`, `runs_idempotency.db`       | Secondary databases (SQLite)                                                                                                                 | vm-pool 3-layer; host verification pending | **Not** in `hermes-db-backup`, which dumps only `state.db`. ZFS snapshots only; see [Hermes backup and restore](#hermes-backup-and-restore).                                                        |
+| Hermes         | `./data`: `config.yaml`, `.env`, `auth.json`, `SOUL.md`, `memories/`, `skills/`, `cron/`      | **Critical mutable file state** (config, provider credentials, memories, skills, cron jobs, tool `home/`)                                    | vm-pool 3-layer; host verification pending | **Not** in the dump. Restore from a ZFS snapshot; `auth.json` and `.env` can hold provider keys, so treat snapshots as sensitive.                                                                   |
+| Hermes         | `./data/logs`, `cache`, `image_cache`, `audio_cache`                                          | Regeneratable cache                                                                                                                          | vm-pool 3-layer; host verification pending | Safe to lose.                                                                                                                                                                                       |
 | Home Assistant | `./data/config` (excluding `home-assistant_v2.db`)                                            | **Critical mutable file state** (`.storage/` entity registry & integration configs, `configuration.yaml`, `secrets.yaml`, custom components) | vm-pool 3-layer                            | **Not** included in `home-assistant-db-backup`'s dump — that sidecar only backs up the SQLite recorder database, not the rest of `/config`.                                                         |
 | Immich         | `/mnt/archive-pool/private/photos/immich` (`upload`)                                          | External/private media data (the actual photo/video library)                                                                                 | **archive-pool (private)**                 | Different coverage than `immich-db-backup` or vm-pool: no hourly snapshots, no cross-pool replication (already on the redundant pool), off-site via Task B, not Task A.                             |
 | Immich         | `./data/model-cache`                                                                          | Regeneratable cache (ML models)                                                                                                              | vm-pool 3-layer                            | Re-downloaded from Hugging Face / ModelScope on demand through `immich-ml-proxy`.                                                                                                                   |
