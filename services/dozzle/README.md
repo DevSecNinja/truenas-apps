@@ -31,7 +31,6 @@ When debugging container issues, tailing logs via `docker logs` on the CLI is sl
 | `dozzle-init`         | One-shot init: with `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets (see [Secrets](#secrets)), then chowns `./data` to `3109:3109` |
 | `dozzle`              | Log viewer web UI with Pocket ID OIDC login and read-only MCP server; connects to Docker via socket proxy                                          |
 | `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `ALLOW_LOGS=1`, `POST=0`)              |
-| `dozzle-dccd-runs`    | Tails the DCCD run log (`/dccd/runs.log`, read-only, no network) so Dozzle shows each svlnas run; see [DCCD Run Records](#dccd-run-records)        |
 
 ### Docker Socket Proxy
 
@@ -434,18 +433,6 @@ A disposable rootless Podman run on 2026-12-16 used Dozzle v11.6.0 with `DOZZLE_
 <!-- dprint-ignore -->
 !!! warning "Not yet validated live"
     No live Pocket ID login and no run through Traefik with OIDC have been done yet. The double-login behaviour, the custom claims, server-side reachability of `id.${DOMAINNAME}` and both gates together stay unverified until the checks in [Switchover Order](#switchover-order) pass.
-
-## DCCD Run Records
-
-DCCD runs as a host cron job and Dozzle reads only container logs, so DCCD's run records would not appear in Dozzle. `dozzle-dccd-runs` closes that gap: it runs `tail -n 20 -F /dccd/runs.log`, and its stdout is the run log. The Dozzle UI and the MCP tools (`search_container_logs`, `get_container_logs` on container `dozzle-dccd-runs`) then show which commit each svlnas run applied. The record fields and host-side checks are in the root README under [Checking the Applied Commit](https://github.com/DevSecNinja/truenas-apps/blob/main/README.md#checking-the-applied-commit).
-
-- **Isolation**: the pinned busybox image from `dozzle-init`, UID `3109`, `network_mode: none`, read-only root, `cap_drop: ALL`, 16 MiB memory limit. Its only mount is `../../.dccd` on `/dccd`, read-only; no Docker socket.
-- **Health**: `test -r /dccd/runs.log`.
-- **Rotation**: DCCD renames `runs.log` to `runs.log.1` at 1000 lines; busybox `tail -F` reopens the new file by name.
-- **Duplicates**: after a restart the container replays the last 20 records, so a record can appear twice. The `ts` field identifies the run.
-- **svlazext**: Dozzle connects only to svlnas's Docker, so svlazext records stay in its journal and `runs.log`. Adding svlazext to Dozzle (for example with a Dozzle agent) is a separate follow-up.
-
-The trade-off is one extra always-running container of about 1 MiB on svlnas, in exchange for deploy visibility in Dozzle. It needs no new secret, UID or TrueNAS Custom App change; it ships inside the existing dozzle Custom App through `dccd-all` or the normal cron run.
 
 ## Upgrade Notes
 
