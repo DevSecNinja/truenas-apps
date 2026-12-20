@@ -1808,8 +1808,9 @@ else
 fi
 ```
 
-To undo the restore, stop `hermes`, delete the restored `state.db`, and move
-the files from `${pre}` back into `${app}/data`. Once `hermes` is healthy and
+To undo the restore, stop `hermes`, delete the restored `state.db` and any
+`state.db-wal` and `state.db-shm` beside it, move the files from `${pre}` back
+into `${app}/data`, and start `hermes`. Once `hermes` is healthy and
 the sessions show in the Webapp, delete `${app}/backups/restore` and
 `${pre}`, and resume DCCD. Restore other `./data` files from a ZFS snapshot
 when needed (see
