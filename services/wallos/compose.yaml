@@ -1,0 +1,323 @@
+---
+# Wallos: self-hosted subscription and expense tracker
+# (https://github.com/ellite/Wallos).
+#
+# ADOPTION STATUS: candidate until the owner approves the proposed image
+# exceptions in services/wallos/README.md (Adoption Status).
+#
+# Persistent state:
+#   ./data/db            SQLite database wallos.db (database; wallos-db-backup)
+#   ./data/logos         subscription logos and avatars (critical mutable file
+#                        state; ZFS snapshots)
+#   ./backups/db-backup  encrypted dumps written by wallos-db-backup
+services:
+  # Refuses to start with an empty or unfilled secret, then gives the runtime
+  # paths to svc-app-wallos. Never touches ./config.
+  wallos-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: wallos-init
+    # Validate exactly the interpolated values Compose passes to the app and
+    # backup (a shell export overrides .env), not a separate env_file read.
+    environment:
+      DOMAINNAME: ${DOMAINNAME:-}
+      WALLOS_OIDC_CLIENT_ID: ${WALLOS_OIDC_CLIENT_ID:-}
+      WALLOS_OIDC_CLIENT_SECRET: ${WALLOS_OIDC_CLIENT_SECRET:-}
+      DB_ENC_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Assign ./data/db and ./data/logos to svc-app-wallos (3145).
+      - FOWNER # Tighten permissions after the ownership change.
+      - DAC_OVERRIDE # Traverse the private runtime paths on repeat starts.
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        for name in DOMAINNAME WALLOS_OIDC_CLIENT_ID WALLOS_OIDC_CLIENT_SECRET DB_ENC_PASSPHRASE; do
+          value="$$(printenv "$${name}" || true)"
+          case "$${value}" in
+            ""|GENERATE|CHANGE_ME)
+              echo "ERROR: Wallos requires a populated $${name}" >&2
+              exit 1
+              ;;
+          esac
+        done
+        mkdir -p /data/db /data/logos/avatars
+        chown -R 3145:3145 /data/db /data/logos
+        chmod -R u=rwX,g=rwX,o= /data/db /data/logos
+    volumes:
+      - ./data:/data
+
+  wallos:
+    image: docker.io/bellamy/wallos:5.13.1@sha256:250a81b57e51c85c76c5763e262183c953226a8404752e8a469e373659fed58e
+    container_name: wallos
+    depends_on:
+      wallos-init:
+        condition: service_completed_successfully
+      wallos-egress-proxy:
+        condition: service_healthy
+    # The image's startup.sh needs root (usermod, chown, root-only dcron).
+    # The repository's start.sh runs the same steps as svc-app-wallos and
+    # schedules the image's own crontab (services/wallos/README.md).
+    user: "3145:3145"
+    command:
+      - sh
+      - /wallos-config/start.sh
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      HOME: /tmp
+      # Pocket ID sign-in (confidential client; callback
+      # https://wallos.${DOMAINNAME}/index.php). The environment locks the
+      # matching admin page fields. Accounts are matched on the email claim,
+      # and only an existing Wallos account can sign in.
+      OIDC_ENABLED: "true"
+      OIDC_PROVIDER_NAME: Pocket ID
+      OIDC_ISSUER: https://id.${DOMAINNAME}
+      OIDC_CLIENT_ID: ${WALLOS_OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${WALLOS_OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URL: https://wallos.${DOMAINNAME}/index.php
+      OIDC_LOGOUT_URL: https://id.${DOMAINNAME}/api/oidc/end-session
+      OIDC_USER_IDENTIFIER: email
+      OIDC_SCOPES: openid email profile
+      OIDC_AUTO_CREATE_USER: "false"
+      OIDC_DISABLE_PASSWORD_LOGIN: "true"
+      OIDC_REQUIRE_EMAIL_VERIFIED: "true"
+      # The issuer resolves to Traefik's private address on wallos-frontend;
+      # Wallos's SSRF guard refuses private addresses that are not listed.
+      SSRF_ALLOWLIST: id.${DOMAINNAME}
+      # Wallos reads only the lowercase names (httpoxy). Outbound HTTP(S)
+      # leaves only through the allowlist proxy; the Pocket ID issuer is
+      # reached directly through Traefik's id.${DOMAINNAME} alias.
+      http_proxy: http://wallos-egress-proxy:3128
+      https_proxy: http://wallos-egress-proxy:3128
+      no_proxy: localhost,127.0.0.1,id.${DOMAINNAME}
+    restart: on-failure:3
+    networks:
+      - wallos-frontend
+      - wallos-egress
+    mem_limit: ${MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      # PHP sessions, uploads, logo caches, nginx temp files and pid. nginx
+      # caps request bodies at 48M so a restore upload fits (nginx.conf).
+      - /tmp:size=128m,mode=1777
+      # Wallos stages restore archives here; nginx denies /.tmp/.
+      - /var/www/html/.tmp:size=128m,uid=3145,gid=3145,mode=0700
+    volumes:
+      - ./data/db:/var/www/html/db
+      - ./data/logos:/var/www/html/images/uploads/logos
+      - ./config/wallos:/wallos-config:ro
+    healthcheck:
+      # GET /health.php through nginx and PHP-FPM answers "OK".
+      test:
+        - "CMD"
+        - "curl"
+        - "-fsS"
+        - "-o"
+        - "/dev/null"
+        - "http://127.0.0.1:8080/health.php"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    labels:
+      - "config.watch=config"
+      - "config.sha256=${CONFIG_HASH:-}"
+      # Homepage
+      - homepage.group=Productivity
+      - homepage.name=Wallos
+      - homepage.icon=sh-wallos
+      - homepage.href=https://wallos.${DOMAINNAME}
+      - homepage.description=Subscription Tracker
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=wallos-frontend"
+      ## Browser access: Forward Auth outside, Pocket ID OIDC inside.
+      - "traefik.http.routers.wallos-rtr.rule=Host(`wallos.${DOMAINNAME}`)"
+      - "traefik.http.routers.wallos-rtr.entrypoints=https"
+      - "traefik.http.routers.wallos-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.wallos-rtr.service=wallos-svc"
+      - "traefik.http.services.wallos-svc.loadbalancer.server.port=8080"
+      ## Monitoring (Gatus, internal entrypoint, exact health path only)
+      - "traefik.http.routers.wallos-monitor.rule=Host(`wallos.${DOMAINNAME}`) && Path(`/health.php`) && Method(`GET`)"
+      - "traefik.http.routers.wallos-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.wallos-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.wallos-monitor.service=wallos-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health.php"
+      - "gatus.headers.Host=wallos.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[BODY] == OK", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+
+  # Public-only allowlist proxy for Wallos's exchange-rate and logo-catalogue
+  # requests. Stateless.
+  wallos-egress-proxy:
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    container_name: wallos-egress-proxy
+    entrypoint:
+      - "/usr/sbin/squid-gnutls"
+    command:
+      - "-N"
+      - "-f"
+      - "/etc/squid/squid.conf"
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "65534:65534" # Stateless proxy; no host-owned persistent paths
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - wallos-egress
+      - wallos-proxy-out
+    # Squid is OOM-killed at startup below 256m on TrueNAS Docker (#1439).
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/squid/squid.conf:/etc/squid/squid.conf:ro
+    healthcheck:
+      # A request for a non-allowlisted host must be refused with 403.
+      test:
+        - "CMD"
+        - "perl"
+        - "-MIO::Socket::INET"
+        - "-e"
+        - >-
+          alarm 4;
+          my $$s = IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>3128,Proto=>"tcp",Timeout=>2) or die "proxy unavailable";
+          $$s->autoflush(1);
+          print $$s "GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+          my $$status = <$$s>;
+          exit(($$status // "") =~ m{^HTTP/1\.[01] 403 } ? 0 : 1);
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # One-shot encrypted SQLite backup (nfrastack v4 compatibility release, as
+  # for AirTrail and TREK). s6-overlay must start as root and rewrites system
+  # files, so the root filesystem stays writable; the root supervisor keeps
+  # only the capabilities listed. MODE=MANUAL + MANUAL_RUN_FOREVER=FALSE runs
+  # one backup and exits; dccd.sh -B starts it on each deploy and checks it.
+  wallos-db-backup:
+    image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+    container_name: wallos-db-backup
+    depends_on:
+      wallos:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - "backup-now"
+    environment:
+      # svc-app-wallos (3145). This compatibility image ignores the legacy
+      # USER_DBBACKUP/GROUP_DBBACKUP variables, so a named image-local
+      # identity is created and asserted before the supervisor starts.
+      DBBACKUP_USER: wallosbackup
+      DBBACKUP_GROUP: wallosbackup
+      CONTAINER_INIT_PRE_COMMAND: >-
+        if ! grep -q '^wallosbackup:' /etc/group; then
+          addgroup -g 3145 wallosbackup || exit 1;
+        fi;
+        if ! id wallosbackup >/dev/null 2>&1; then
+          adduser -D -H -u 3145 -G wallosbackup wallosbackup || exit 1;
+        fi;
+        if [ "$(id -u wallosbackup)" != 3145 ] || [ "$(id -g wallosbackup)" != 3145 ]; then
+          echo "ERROR: Invalid Wallos backup identity" >&2; exit 1;
+        fi
+      CONTAINER_NAME: wallos-db-backup
+      CONTAINER_ENABLE_MONITORING: "FALSE"
+      CONTAINER_ENABLE_SCHEDULING: "FALSE"
+      CHECK_NEW_VERSION: "FALSE"
+      STATS_ENABLED: "FALSE"
+      MODE: MANUAL
+      MANUAL_RUN_FOREVER: "FALSE"
+      ENABLE_NOTIFICATIONS: "FALSE"
+      DEFAULT_CHECKSUM: SHA1
+      DEFAULT_COMPRESSION: ZSTD
+      DEFAULT_CLEANUP_TIME: "2880"
+      DEFAULT_ENCRYPT: "TRUE"
+      DEFAULT_ENCRYPT_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
+      # The SQLite online backup API copies a consistent snapshot while
+      # Wallos keeps writing (rollback journal, busy timeout 5 s).
+      DB01_TYPE: sqlite3
+      DB01_HOST: /wallos-data/wallos.db
+    restart: "no"
+    network_mode: none
+    mem_limit: ${BACKUP_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # s6 assigns backup output ownership.
+      - FOWNER # s6 tightens permissions after ownership changes.
+      - DAC_OVERRIDE # Read the private app database and prepare backup output.
+      - SETUID # s6 drops to the dedicated backup user.
+      - SETGID # s6 drops to the dedicated backup group.
+      - KILL # s6 signals supervised processes with another UID.
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/db:/wallos-data:ro
+      - ./backups/db-backup:/backup
+    labels:
+      - "dccd.backup-jobs=01"
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-r"
+        - "/wallos-data/wallos.db"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      # Probe every second at first so `compose up --wait` sees this one-shot
+      # healthy before the backup finishes and the container exits.
+      start_period: 30s
+      start_interval: 1s
+
+networks:
+  # Internal: Wallos has no direct internet route. Traefik joins it for the
+  # browser and monitor routers, and carries the id.${DOMAINNAME} alias so
+  # the app reaches the Pocket ID issuer through Traefik.
+  wallos-frontend:
+    name: wallos-frontend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  # Wallos to its egress proxy only.
+  wallos-egress:
+    name: wallos-egress
+    enable_ipv6: false
+    internal: true
+  # The proxy's route out; no other container joins it.
+  wallos-proxy-out:
+    name: wallos-proxy-out
+    enable_ipv6: false
+    driver: bridge

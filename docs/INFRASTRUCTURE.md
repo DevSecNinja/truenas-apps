@@ -384,37 +384,38 @@ An SMB password is still required when SSH is public-key-only.
 
 ### App Service Accounts
 
-| UID/GID | TrueNAS user              | Service(s)                                                                                                                    | Git-tracked config?                                                         |
-| ------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| 3101    | `svc-app-adguard`         | adguard, adguard-init, adguard-unbound-init                                                                                   | No (`./data/conf`)                                                          |
-| 3140    | `svc-app-airtrail`        | airtrail, airtrail-db-backup process; airtrail-init ownership target (not provisioned yet)                                    | Read-only Squid config for the egress proxy (`./config`); no runtime writes |
-| 3125    | `svc-app-alloy`           | alloy, alloy-init                                                                                                             | Yes (`./config`)                                                            |
-| 3126    | `svc-app-bitwarden`       | bitwarden                                                                                                                     | No                                                                          |
-| 3131    | `svc-app-changedetection` | changedetection; changedetection-init ownership target                                                                        | No (`./data`)                                                               |
-| 3128    | `svc-app-dawarich`        | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup                                                                 | No                                                                          |
-| 3109    | `svc-app-dozzle`          | dozzle, dozzle-init                                                                                                           | No                                                                          |
-| 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                                          |
-| 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                                          |
-| 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                                          |
-| 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                                            |
-| 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                                          |
-| 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                                          |
-| 3124    | `svc-app-matter`          | matter-server, matter-server-init                                                                                             | No                                                                          |
-| 3129    | `svc-app-memos`           | memos, memos-init                                                                                                             | No                                                                          |
-| 3107    | `svc-app-metube`          | metube, metube-init                                                                                                           | No                                                                          |
-| 3122    | `svc-app-mosquitto`       | mosquitto, mosquitto-init                                                                                                     | Yes (`./config`)                                                            |
-| 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes                     |
-| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init, openclaw-mcp-install                                                                                 | No                                                                          |
-| 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                                          |
-| 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                                         |
-| 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                                            |
-| 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                                               |
-| 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                                       |
-| 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                                                 |
-| 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                                          |
-| 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                                          |
-| 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                             | Read-only SQL init hook (`./config`); no runtime writes                     |
-| 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                                            |
+| UID/GID | TrueNAS user              | Service(s)                                                                                                                    | Git-tracked config?                                                                     |
+| ------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| 3101    | `svc-app-adguard`         | adguard, adguard-init, adguard-unbound-init                                                                                   | No (`./data/conf`)                                                                      |
+| 3140    | `svc-app-airtrail`        | airtrail, airtrail-db-backup process; airtrail-init ownership target (not provisioned yet)                                    | Read-only Squid config for the egress proxy (`./config`); no runtime writes             |
+| 3125    | `svc-app-alloy`           | alloy, alloy-init                                                                                                             | Yes (`./config`)                                                                        |
+| 3126    | `svc-app-bitwarden`       | bitwarden                                                                                                                     | No                                                                                      |
+| 3131    | `svc-app-changedetection` | changedetection; changedetection-init ownership target                                                                        | No (`./data`)                                                                           |
+| 3128    | `svc-app-dawarich`        | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup                                                                 | No                                                                                      |
+| 3109    | `svc-app-dozzle`          | dozzle, dozzle-init                                                                                                           | No                                                                                      |
+| 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                                                      |
+| 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                                                      |
+| 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                                                      |
+| 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                                                        |
+| 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                                                      |
+| 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                                                      |
+| 3124    | `svc-app-matter`          | matter-server, matter-server-init                                                                                             | No                                                                                      |
+| 3129    | `svc-app-memos`           | memos, memos-init                                                                                                             | No                                                                                      |
+| 3107    | `svc-app-metube`          | metube, metube-init                                                                                                           | No                                                                                      |
+| 3122    | `svc-app-mosquitto`       | mosquitto, mosquitto-init                                                                                                     | Yes (`./config`)                                                                        |
+| 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes                                 |
+| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init, openclaw-mcp-install                                                                                 | No                                                                                      |
+| 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                                                      |
+| 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                                                     |
+| 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                                                        |
+| 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                                                           |
+| 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                                                   |
+| 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                                                             |
+| 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                                                      |
+| 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                                                      |
+| 3145    | `svc-app-wallos`          | wallos, wallos-db-backup process; wallos-init ownership target (not provisioned yet)                                          | Read-only start script, nginx, PHP-FPM and Squid config (`./config`); no runtime writes |
+| 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                             | Read-only SQL init hook (`./config`); no runtime writes                                 |
+| 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                                                        |
 
 † The `outlinewiki/outline` image does not support PUID/PGID — it runs as the
 image-internal `node` user, explicitly selected by `user: "1000:1000"`.
@@ -436,6 +437,19 @@ image ignores `USER_DBBACKUP`
 ([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)). The egress
 proxy and exporter use `65534:65534`. UIDs `3135` to `3139` are claimed by open
 pull requests. See [AirTrail](services/airtrail.md).
+
+The registry's `svc-app-wallos` account (key `wallos`, not provisioned yet)
+has UID and primary GID `3145`, no shared-purpose group memberships, and
+`admin_group_member: false`. The app runs directly as `3145:3145`, and
+`wallos-init` assigns `./data/db` and `./data/logos` to it. The nfrastack
+`4.9.2` backup supervisor starts as root, then creates and checks the
+image-local `wallosbackup` identity with the same UID and GID through
+`CONTAINER_INIT_PRE_COMMAND` and `DBBACKUP_USER`/`DBBACKUP_GROUP`. The egress
+proxy uses `65534:65534`. Wallos takes `3145` because `3135`, `3136`, `3138`,
+`3141`, `3142`, `3143` and `3144` are claimed by open pull requests or other
+new apps (#1238 copilot-host, #1247 gitea, #1338 paperless, #1526 signal,
+#1543 victoria, #1557 Hermes, and NetBox). See
+[Wallos](services/wallos.md).
 
 The `svc-app-changedetection` account has UID `3131`, primary group
 `svc-app-changedetection` (GID `3131`), and no shared-purpose group memberships.
@@ -1568,6 +1582,48 @@ Routine init does not repair descendants. Follow the
 with the original `ENCRYPTION_KEY` and independent `DB_ENC_PASSPHRASE` recovery.
 Verify child snapshots, replication, off-site inclusion and recovery before
 claiming storage-layer coverage; a production restore has not been exercised.
+
+### Wallos Dataset
+
+**Nothing is provisioned yet (2026-12-20).** Registry key `wallos` declares
+the child dataset `vm-pool/apps/services/wallos`, listed in the setup dataset
+list. The image is a candidate until the owner approves its proposed
+exceptions (see [adoption status](services/wallos.md#adoption-status-2026-12-20)).
+Do not create the dataset until the pull request merges. Then the
+[after-merge rollout](services/wallos.md#after-merge) provisions it with:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo bash scripts/truenas-prep-app.sh wallos
+```
+
+The helper preserves the checked-out files and creates or verifies the
+`svc-app-wallos` account (UID `3145`) and its matching primary group without
+administrative group membership (`admin_group_member: false`).
+
+| Path                        | Owner                                         | Purpose                                                                                                      |
+| --------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `./data/db`                 | `3145:3145`, mode `u=rwX,g=rwX,o=`            | SQLite `wallos.db` and `setup_token.db`; `wallos.db` is dumped by `wallos-db-backup`                         |
+| `./data/logos`              | `3145:3145`, mode `u=rwX,g=rwX,o=`            | **Critical mutable file state**: subscription logos, payment icons and avatars (`avatars/`); not in the dump |
+| `./backups/db-backup`       | `3145:3145` through the named backup identity | ZSTD-compressed, GPG-encrypted SQLite dumps with SHA1 sidecars, file mode `600`; 48-hour retention           |
+| `./config/wallos`           | Deployment user (Git-tracked)                 | `start.sh`, `nginx.conf` and `php-fpm.conf`, mounted read-only into `wallos`; never chowned by init          |
+| `./config/squid/squid.conf` | Deployment user (Git-tracked)                 | Egress allowlist, mounted read-only into `wallos-egress-proxy`; never chowned by init                        |
+
+`wallos-init` refuses empty, `CHANGE_ME` or `GENERATE` secrets, then creates
+`./data/db` and `./data/logos/avatars`, chowns `./data/db` and `./data/logos`
+recursively to `3145:3145`, and applies `u=rwX,g=rwX,o=`. The app writes
+nothing else to the dataset: PHP sessions, uploads, nginx temp files and
+restore staging live on tmpfs. The nfrastack `4.9.2` backup creates and checks
+image-local `wallosbackup` (`3145:3145`) through
+`DBBACKUP_USER`/`DBBACKUP_GROUP`; see
+[Wallos backup and restore](BACKUP.md#wallos-backup-and-restore).
+
+`wallos-frontend` is owned by the Wallos stack, not `_bootstrap`, and Traefik
+references it as an external network. It exists only after the Custom App
+starts. Storage-layer coverage is unverified until the dataset exists; after
+deployment, verify snapshots, replication and off-site recovery for the child
+dataset before claiming protection. See the
+[network and access model](ARCHITECTURE.md#wallos-network-and-access-model).
 
 ### Warehouse Storage
 

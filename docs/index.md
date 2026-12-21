@@ -67,6 +67,7 @@ The setup follows
 | [TREK exporter](services/trek-export.md)                                                      | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**         |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
+| [Wallos](services/wallos.md)                                                                  | Subscription and expense tracker with native Pocket ID OIDC; **candidate, image exceptions pending owner approval**   |
 | [Warehouse](services/warehouse.md)                                                            | Personal data warehouse on PostgreSQL 18, one schema per export source; **foundation only, first deployment pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
@@ -83,6 +84,10 @@ scheduled redeploys to prevent Traefik from referencing a missing network.
 AirTrail runs on svlnas. Its image gate is cleared by owner-approved
 exceptions; see its
 [adoption status](services/airtrail.md#adoption-status-2026-12-16).
+
+Wallos is a candidate for svlnas. Its image exceptions are proposed and await
+owner approval; see its
+[adoption status](services/wallos.md#adoption-status-2026-12-20).
 
 The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
 generic/unscoped deployment outside TrueNAS mode can start this stack before
@@ -189,6 +194,7 @@ vm-pool/apps/services/trek
 vm-pool/apps/services/trek-export
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
+vm-pool/apps/services/wallos        # not provisioned yet (pending PR #1566)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app

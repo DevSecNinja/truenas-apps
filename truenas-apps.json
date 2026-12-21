@@ -105,6 +105,11 @@
       "account_id": 3108,
       "admin_group_member": false
     },
+    "wallos": {
+      "account_name": "svc-app-wallos",
+      "account_id": 3145,
+      "admin_group_member": false
+    },
     "warehouse": {
       "account_name": "svc-app-warehouse",
       "account_id": 3139,

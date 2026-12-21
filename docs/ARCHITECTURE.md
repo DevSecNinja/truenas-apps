@@ -559,37 +559,38 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 
 **Services using this pattern:**
 
-| Service              | Init container              | Volumes chown'd                                                                                                                                                                                                                                                                    |
-| -------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| _bootstrap           | `content-init`              | `/mnt/archive-pool/content` (full tree: mkdir + chown `:3200` + setgid `2775`)                                                                                                                                                                                                     |
-| adguard              | `adguard-init`              | `./data/work`, `./data/conf`                                                                                                                                                                                                                                                       |
-| adguard              | `adguard-unbound-init`      | `./data/unbound` (generated template output)                                                                                                                                                                                                                                       |
-| airtrail             | `airtrail-init`             | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config`                                                          |
-| alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                             |
-| changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                    |
-| dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                  |
-| dozzle               | `dozzle-init`               | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data`                                                                                                                                                                                              |
-| frigate              | `frigate-init`              | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                           |
-| gatus                | `gatus-init`                | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`)                                                                                                                                                                                                    |
-| home-assistant       | `home-assistant-init`       | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                   |
-| homepage             | _(removed)_                 | None — config is git-tracked and read-only; no init needed                                                                                                                                                                                                                         |
-| immich               | `immich-init`               | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache`                                                                                                                                                                                                 |
-| karakeep             | `karakeep-init`             | `docker.io/library/busybox:1.38.0`; creates and chowns `./backups/db-backup`, then chowns `./data/karakeep` and `./data/meilisearch` → `3130:3130`                                                                                                                                 |
-| matter-server        | `matter-server-init`        | `./data`                                                                                                                                                                                                                                                                           |
-| memos                | `memos-init`                | `./data` → PUID/PGID `3129:3129`                                                                                                                                                                                                                                                   |
-| metube               | `metube-init`               | `./data/state`                                                                                                                                                                                                                                                                     |
-| mosquitto            | `mosquitto-init`            | `./data/data`, `./data/log`                                                                                                                                                                                                                                                        |
-| open-archiver        | `open-archiver-init`        | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
-| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install`                                                                                          |
-| outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
-| plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                    |
-| pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`                                                                 |
-| traefik              | `traefik-init`              | `./data/acme`                                                                                                                                                                                                                                                                      |
-| traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
-| trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
-| trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
-| warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
-| wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
+| Service              | Init container              | Volumes chown'd                                                                                                                                                                                                                                                                     |
+| -------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _bootstrap           | `content-init`              | `/mnt/archive-pool/content` (full tree: mkdir + chown `:3200` + setgid `2775`)                                                                                                                                                                                                      |
+| adguard              | `adguard-init`              | `./data/work`, `./data/conf`                                                                                                                                                                                                                                                        |
+| adguard              | `adguard-unbound-init`      | `./data/unbound` (generated template output)                                                                                                                                                                                                                                        |
+| airtrail             | `airtrail-init`             | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config`                                                           |
+| alloy                | `alloy-init`                | `./data` (WAL + queue)                                                                                                                                                                                                                                                              |
+| changedetection      | `changedetection-init`      | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=`                                                                                                                                                     |
+| dawarich             | `dawarich-init`             | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999`                                                                                                   |
+| dozzle               | `dozzle-init`               | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data`                                                                                                                                                                                               |
+| frigate              | `frigate-init`              | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                            |
+| gatus                | `gatus-init`                | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`)                                                                                                                                                                                                     |
+| home-assistant       | `home-assistant-init`       | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`)                                                                                                                                                                                                    |
+| homepage             | _(removed)_                 | None — config is git-tracked and read-only; no init needed                                                                                                                                                                                                                          |
+| immich               | `immich-init`               | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache`                                                                                                                                                                                                  |
+| karakeep             | `karakeep-init`             | `docker.io/library/busybox:1.38.0`; creates and chowns `./backups/db-backup`, then chowns `./data/karakeep` and `./data/meilisearch` → `3130:3130`                                                                                                                                  |
+| matter-server        | `matter-server-init`        | `./data`                                                                                                                                                                                                                                                                            |
+| memos                | `memos-init`                | `./data` → PUID/PGID `3129:3129`                                                                                                                                                                                                                                                    |
+| metube               | `metube-init`               | `./data/state`                                                                                                                                                                                                                                                                      |
+| mosquitto            | `mosquitto-init`            | `./data/data`, `./data/log`                                                                                                                                                                                                                                                         |
+| open-archiver        | `open-archiver-init`        | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data`  |
+| openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install`                                                                                           |
+| outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                      |
+| plex                 | `plex-init`                 | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200`                                                                                                                                                     |
+| pocket-id            | `pocket-id-init`            | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config`                                                                  |
+| traefik              | `traefik-init`              | `./data/acme`                                                                                                                                                                                                                                                                       |
+| traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                            |
+| trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                              |
+| trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                              |
+| wallos               | `wallos-init`               | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` values of the four required secrets, then creates `./data/db` and `./data/logos/avatars` and chowns only `./data/db` and `./data/logos` → UID/GID `3145:3145`, mode `u=rwX,g=rwX,o=`; never `./config` |
+| warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                               |
+| wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                       |
 
 `trek-init` rejects empty or sentinel-valued required secrets, including both
 OIDC credentials, before changing permissions. It validates
@@ -2032,6 +2033,64 @@ offers Pocket ID as a second login provider on svlnas (see
 [Forward Auth login flow](#forward-auth-login-providers)), and Dozzle,
 AirTrail, Dawarich and TREK sign in with it natively. Entra ID remains a
 provider.
+
+### Wallos Network and Access Model
+
+[Wallos](services/wallos.md) is a candidate for svlnas: its image exceptions
+are proposed and await owner approval; see its
+[adoption status](services/wallos.md#adoption-status-2026-12-20). Unbound
+resolves `wallos.${DOMAINNAME}` to `${IP_SVLNAS}`, shared Traefik joins the
+external `wallos-frontend` network, and registry key `wallos` declares the
+account and dataset. No service has a Compose profile.
+
+```mermaid
+flowchart LR
+    User["Browser"] --> FA["Traefik https: chain-auth"]
+    Gatus["Gatus"] --> Mon["Traefik monitoring: GET /health.php"]
+    FA --> App["wallos: Pocket ID OIDC"]
+    Mon --> App
+    App -->|"wallos-frontend"| PID["Pocket ID via Traefik alias"]
+    App -->|"wallos-egress"| Squid["wallos-egress-proxy"]
+    Squid -->|"wallos-proxy-out"| Net["Allowlisted public hosts"]
+```
+
+| Network            | Type             | Members and access                                                                         |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------ |
+| `wallos-frontend`  | `internal: true` | `wallos` and Traefik; browser and monitor routers, and the issuer alias. No internet route |
+| `wallos-egress`    | `internal: true` | App and egress proxy only                                                                  |
+| `wallos-proxy-out` | Normal bridge    | Egress proxy only; the stack's single route to the internet                                |
+
+`wallos-init` and `wallos-db-backup` run with `network_mode: none`. No
+container publishes a host port.
+
+| Router           | Entrypoint   | Match and middleware                                                                                                                                    | Purpose             |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `wallos-rtr`     | `https`      | ``Host(`wallos.${DOMAINNAME}`)``; shared `chain-auth@file` (Forward Auth outer gate, [#1280](https://github.com/DevSecNinja/truenas-apps/issues/1280))  | Browser UI          |
+| `wallos-monitor` | `monitoring` | Host, exact ``Path(`/health.php`)`` and `GET`; `chain-no-auth@file` (exact-path form, [#1364](https://github.com/DevSecNinja/truenas-apps/issues/1364)) | Gatus, expects `OK` |
+
+The shared CSP and default rate limit fit Wallos; see
+[Access](services/wallos.md#access) for the checks.
+
+**Egress.** PHP's curl honours the lowercase `http_proxy`/`https_proxy`
+variables, so outbound requests leave only through Squid. Its `dstdomain`
+allowlist is `api.frankfurter.dev`, `cdn.jsdelivr.net` and
+`raw.githubusercontent.com`; it also denies private and special-use addresses
+and ports other than 80 and 443. Notification channels are not allowlisted
+yet; see [Egress](services/wallos.md#egress).
+
+**Issuer path.** Traefik carries the alias `id.${DOMAINNAME}` on
+`wallos-frontend`, as on `airtrail-frontend`. Wallos reaches the Pocket ID
+issuer through Traefik, `no_proxy` lists that host, and
+`SSRF_ALLOWLIST=id.${DOMAINNAME}` lets Wallos's SSRF guard accept Traefik's
+private address.
+
+**Sign-in.** Behind Forward Auth, Wallos uses native Pocket ID OIDC: a
+dedicated confidential client without PKCE (Wallos sends none), callback and
+logout callback `https://wallos.${DOMAINNAME}/index.php`, the `email` claim as
+identifier, a verified email required, no automatic account creation, and
+password login disabled while Pocket ID is reachable. See
+[Pocket ID Sign-In](services/wallos.md#pocket-id-sign-in) and
+[Sign-In When Pocket ID Is Down](services/wallos.md#sign-in-when-pocket-id-is-down).
 
 ### Warehouse Network and Access Model
 
