@@ -85,6 +85,7 @@ nav:
       - Excalidraw: services/excalidraw.md
       - Frigate: services/frigate.md
       - Gatus: services/gatus.md
+      - Hermes Agent: services/hermes.md
       - Home Assistant: services/home-assistant.md
       - Homepage: services/homepage.md
       - Immich: services/immich.md

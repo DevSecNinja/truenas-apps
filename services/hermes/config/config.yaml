@@ -1,0 +1,25 @@
+---
+# Seed for ./data/config.yaml. hermes-init copies it only when ./data has no
+# config.yaml yet; afterwards Hermes owns the file (migrations, `hermes config
+# set`). Hermes expands ${DOMAINNAME} from the container environment.
+webapp:
+  enabled: true
+  # The proxy runs in another container, so bind beyond loopback.
+  host: 0.0.0.0
+  port: 9120
+  public_url: "https://hermes.${DOMAINNAME}"
+dashboard:
+  # Traefik's static address on hermes-frontend, the only peer whose
+  # X-Forwarded-For and X-Forwarded-Proto the Webapp honours.
+  trusted_proxies:
+    - "172.30.100.134"
+security:
+  # No on-demand PyPI/npm installs or default-plugin fetches at boot; the
+  # egress proxy would refuse them anyway.
+  allow_lazy_installs: false
+gateway:
+  platforms:
+    # The image's first boot writes an API_SERVER_KEY to ./data/.env, which
+    # would otherwise start the OpenAI-compatible API listener (8642).
+    api_server:
+      enabled: false

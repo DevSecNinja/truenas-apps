@@ -48,6 +48,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Excalidraw](https://excalidraw.com/)                                                         | Virtual whiteboard for hand-drawn diagrams                                                                            |
 | [Frigate](https://frigate.video/)                                                             | NVR with real-time AI object detection                                                                                |
 | [Gatus](https://gatus.io/)                                                                    | Uptime monitoring with alerting and a status page                                                                     |
+| [Hermes Agent](services/hermes/README.md)                                                     | Nous Research AI agent with a browser Webapp, separate from OpenClaw; **owner-accepted exception; not deployed**      |
 | [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                  |
 | [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                          |
 | [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                                |
@@ -86,6 +87,10 @@ scheduled redeploys to prevent Traefik from referencing a missing network.
 AirTrail runs on svlnas. Its image gate is cleared by owner-approved
 exceptions; see its
 [adoption status](services/airtrail/README.md#adoption-status-2026-12-16).
+
+Hermes Agent is not deployed yet. Its image gate is cleared by an
+owner-accepted exception; see its
+[owner exception](services/hermes/README.md#owner-exception-2026-12-20).
 
 The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
 generic/unscoped deployment outside TrueNAS mode can start this stack before
@@ -172,6 +177,7 @@ vm-pool/apps/services/echo-server
 vm-pool/apps/services/esphome
 vm-pool/apps/services/frigate
 vm-pool/apps/services/gatus
+vm-pool/apps/services/hermes        # not provisioned yet
 vm-pool/apps/services/home-assistant
 vm-pool/apps/services/homepage
 vm-pool/apps/services/immich
