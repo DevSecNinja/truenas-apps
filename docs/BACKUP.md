@@ -1747,23 +1747,23 @@ To restore:
 2. Pick the newest
     `./backups/db-backup/pgsql_netbox_netbox-db_*.sql.zst.gpg` and verify its
     SHA1 sidecar.
-3. Decrypt with the stack's `DB_ENC_PASSPHRASE` and decompress:
+3. Decrypt and decompress. gpg prompts for the stack's `DB_ENC_PASSPHRASE`,
+    which keeps it out of shell history and process arguments:
 
     ```sh
-    gpg --batch --pinentry-mode loopback --passphrase "<DB_ENC_PASSPHRASE>" \
-      -d pgsql_netbox_netbox-db_<timestamp>.sql.zst.gpg \
-      | zstd -dc > netbox.sql
+    gpg --pinentry-mode loopback -d pgsql_netbox_netbox-db_<timestamp>.sql.zst.gpg | zstd -dc > netbox.sql
     ```
 
 4. Restore `netbox.sql` into a scratch PostgreSQL 18.7 instance first, with
     `psql -v ON_ERROR_STOP=1`, and inspect it.
 5. The nfrastack `pg_dump` has no `--clean`, so it cannot restore over
     existing tables. Drop and recreate the `netbox` database, owned by
-    `netbox`, then restore into it:
+    `netbox`, then restore into it. `netbox-db` already holds the password in
+    `POSTGRES_PASSWORD`, so it never appears on the host command line:
 
     ```sh
-    sudo docker exec -e PGPASSWORD="<NETBOX_DB_PASSWORD>" netbox-db psql -U netbox -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE netbox' -c 'CREATE DATABASE netbox OWNER netbox'
-    sudo docker exec -i -e PGPASSWORD="<NETBOX_DB_PASSWORD>" netbox-db psql -U netbox -d netbox -v ON_ERROR_STOP=1 < netbox.sql
+    sudo docker exec netbox-db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U netbox -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE netbox" -c "CREATE DATABASE netbox OWNER netbox"'
+    sudo docker exec -i netbox-db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U netbox -d netbox -v ON_ERROR_STOP=1' < netbox.sql
     ```
 
 6. Start `netbox`; its entrypoint applies any pending migrations. Start

@@ -239,13 +239,14 @@ services:
       - ./data/scripts:/opt/netbox/netbox/scripts
       - ./config/pocket_id.py:/etc/netbox/config/pocket_id.py:ro
     healthcheck:
-      # tini is PID 1, so look for the worker among all processes.
+      # Matches an exact rqworker argument outside PID 1: tini (PID 1) carries
+      # the worker command too, and this probe's own source contains the word.
       test:
         - "CMD"
         - "python3"
         - "-c"
-        - "import glob,sys; sys.exit(0 if any(b'rqworker' in open(p,'rb').read() for p in glob.glob('/proc/[0-9]*/cmdline'))
-          else 1)"
+        - "import glob,sys; sys.exit(0 if any(b'rqworker' in open(p,'rb').read().split(bytes(1)) for p in glob.glob('/proc/[0-9]*/cmdline')
+          if p != '/proc/1/cmdline') else 1)"
       interval: 30s
       timeout: 10s
       retries: 3
