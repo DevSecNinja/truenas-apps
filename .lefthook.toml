@@ -149,6 +149,11 @@ glob = ["services/**/compose*.yaml", "services/**/compose*.yml", "services/**/do
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/warehouse"
 glob = ["services/warehouse/**", "services/alloy/**", "services/_bootstrap/compose.yaml", "truenas-apps.json", "tests/warehouse/**"]
 
+[pre-commit.commands.hermes-tests]
+# Fast offline guard: Hermes backup wrapper drift from TREK's, the init secret gate and sidecar invariants.
+run = "TERM=${TERM:-dumb} mise exec -- bats tests/hermes"
+glob = ["services/hermes/**", "services/trek/config/backup.sh", "truenas-apps.json", "tests/hermes/**"]
+
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]

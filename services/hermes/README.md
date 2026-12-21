@@ -102,8 +102,9 @@ Remediation stays upstream, per the
 ## Compose Files and Containers
 
 `services/hermes/` holds `compose.yaml`, `secret.sops.env`, the
-`config/config.yaml` seed and the `config/squid/squid.conf` allowlist.
-Shared edits: Traefik gains the `chain-auth-hermes` middleware, Unbound resolves
+`config/config.yaml` seed, the `config/squid/squid.conf` allowlist and
+`config/backup/backup.sh` (adapted from TREK's). Shared edits: Traefik gains
+the `chain-auth-hermes` middleware, Unbound resolves
 `hermes.${DOMAINNAME}` to `${IP_SVLNAS}`, and `truenas-apps.json` adds key
 `hermes` (`svc-app-hermes`, `3143`, `admin_group_member: false`).
 Traefik does **not** join `hermes-frontend` yet: shared Traefik takes no
@@ -111,11 +112,12 @@ dependency on a network that exists only after the Custom App starts, per
 [per-service isolation](../ARCHITECTURE.md#networking-per-service-isolation).
 The [activation change](#activation-change) adds it.
 
-| Container             | Image                                         | Identity and isolation                                                                                                                                                                                                                                                                        |
-| --------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hermes-init`         | `docker.io/library/busybox:1.38.0`            | Root one-shot, `network_mode: none`, read-only root, only `CHOWN` and `DAC_OVERRIDE`. Refuses an empty, `GENERATE` or `CHANGE_ME` value for `DOMAINNAME`, `HERMES_OIDC_CLIENT_ID` and `HERMES_OIDC_CLIENT_SECRET`, then seeds `./data/config.yaml` once (see [Configuration](#configuration)) |
-| `hermes`              | `docker.io/nousresearch/hermes-agent:v0.23.6` | s6-overlay `/init` starts as root and runs the gateway and every tool as the image's `hermes` user (`10000:10000`). Only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID` and `KILL`. Read-only root (`S6_READ_ONLY_ROOT=1`), tmpfs `/run` and `/tmp`, memory `2048m`, PIDs `100`        |
-| `hermes-egress-proxy` | `docker.io/ubuntu/squid:7.2`                  | `65534:65534`, read-only root, `cap_drop: ALL`, memory `256m`; same image and hardening as AirTrail's proxy. Stateless                                                                                                                                                                        |
+| Container             | Image                                         | Identity and isolation                                                                                                                                                                                                                                                                                             |
+| --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `hermes-init`         | `docker.io/library/busybox:1.38.0`            | Root one-shot, `network_mode: none`, read-only root, only `CHOWN` and `DAC_OVERRIDE`. Refuses an empty, `GENERATE` or `CHANGE_ME` value for `DOMAINNAME`, `HERMES_OIDC_CLIENT_ID`, `HERMES_OIDC_CLIENT_SECRET` and `DB_ENC_PASSPHRASE`, then seeds `./data/config.yaml` once (see [Configuration](#configuration)) |
+| `hermes`              | `docker.io/nousresearch/hermes-agent:v0.23.6` | s6-overlay `/init` starts as root and runs the gateway and every tool as the image's `hermes` user (`10000:10000`). Only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID` and `KILL`. Read-only root (`S6_READ_ONLY_ROOT=1`), tmpfs `/run` and `/tmp`, memory `2048m`, PIDs `100`                             |
+| `hermes-egress-proxy` | `docker.io/ubuntu/squid:7.2`                  | `65534:65534`, read-only root, `cap_drop: ALL`, memory `256m`; same image and hardening as AirTrail's proxy. Stateless                                                                                                                                                                                             |
+| `hermes-db-backup`    | `docker.io/nfrastack/db-backup:4.9.2`         | One-shot after `hermes` is healthy, `network_mode: none`, `./data` read-only. s6 starts as root, then the backup runs as image-local `hermesbackup` (`3143:3143`)                                                                                                                                                  |
 
 Every container sets `no-new-privileges=true` and `cap_drop: ALL`; all images
 are digest-pinned. A `user:` override is refused by the image, and
@@ -123,7 +125,7 @@ are digest-pinned. A `user:` override is refused by the image, and
 the stack runs the image identity `10000`, like Outline's. The six
 capabilities serve `/init` only: in the live test every `hermes` process had
 `CapEff=0` and `NoNewPrivs=1`. `./data` ends up `10000:10000`, mode `0700`.
-`svc-app-hermes` (`3143`) is reserved for the backup sidecar in the stacked pull request.
+`svc-app-hermes` (`3143`) is used only by the backup process.
 
 ## Networks and Egress
 
@@ -209,11 +211,10 @@ the dashboard's dark slate background.
 | `HERMES_OIDC_CLIENT_ID`     | User-supplied (Pocket ID)            | Webapp OIDC client ID                                                       |
 | `HERMES_OIDC_CLIENT_SECRET` | User-supplied (Pocket ID)            | Webapp OIDC client secret                                                   |
 | `OPENROUTER_API_KEY`        | User-supplied; optional for start-up | OpenRouter key; Hermes keeps only a fingerprint in `auth.json`, not the key |
-| `DB_ENC_PASSPHRASE`         | Generated (32 bytes, hex)            | GPG passphrase for the backup sidecar in the stacked PR; unused here        |
+| `DB_ENC_PASSPHRASE`         | Generated (32 bytes, hex)            | GPG passphrase for the `state.db` dumps                                     |
 
 Today the first four values are empty and `DB_ENC_PASSPHRASE` holds the
-encrypted `GENERATE` sentinel, so `hermes-init` fails closed until
-`DOMAINNAME` and both OIDC values are set. Create the
+encrypted `GENERATE` sentinel, so `hermes-init` fails closed. Create the
 [Pocket ID client](#pocket-id-client) first. Then, on the Windows workstation,
 `Set-Location` to the worktree root, run `mise install`, and fill the file
 with the `DotfilesHelpers` module (hex output uses letters and digits only):
@@ -262,10 +263,140 @@ sudo docker restart hermes
 
 ## Persistent State
 
-`./data` (`/opt/data`) holds `state.db` and the other SQLite files, config,
-credentials, memories and skills; ZFS snapshots protect it. The encrypted
-`state.db` backup sidecar and the backup, restore, upgrade, rollback and
-removal documentation follow in a stacked pull request.
+All paths live in the `vm-pool/apps/services/hermes` dataset.
+
+| Host path                                                                                      | Classification                  | Protection                                    |
+| ---------------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------- |
+| `./data/state.db` (sessions, messages)                                                         | Database                        | `hermes-db-backup` and ZFS                    |
+| `./data/kanban.db`, `cron/executions.db`, `response_store.db`, `runs_idempotency.db`           | Secondary databases, not dumped | ZFS snapshots only (proposed exception below) |
+| `./data/config.yaml`, `.env`, `auth.json`, `SOUL.md`, `memories/`, `skills/`, `cron/`, `home/` | Critical mutable file state     | ZFS snapshots only                            |
+| `./data/logs`, `cache`, `image_cache`, `audio_cache`                                           | Regeneratable                   | None needed                                   |
+| `./backups/db-backup`                                                                          | Encrypted `state.db` dumps      | ZFS layers                                    |
+
+See the [Persistent State Inventory](../BACKUP.md#additional-persistent-paths-in-covered-database-apps).
+
+## Backup and Restore
+
+`hermes-db-backup` (nfrastack 4.9.2, `DB01_HOST=/hermes-data/state.db`, label
+`dccd.backup-jobs=01`) runs once per deployment and writes a GPG-encrypted,
+ZSTD-compressed `state.db` dump with a SHA1 sidecar to `./backups/db-backup`.
+`backup.sh` verifies checksum, decryption, decompression, SQLite integrity and
+the `sessions` and `messages` tables before it prunes to 48 hours. The image's
+`hermes backup --quick` cannot produce this artifact (no `gpg`, `sqlite3` or
+`zstd`), and the db-backup v5 path is blocked on the age key rotation
+([#1083](https://github.com/DevSecNinja/truenas-apps/issues/1083)) and the
+v5 adoption ([#1555](https://github.com/DevSecNinja/truenas-apps/pull/1555)).
+
+Status: implemented and synthetically validated in Podman, never run on
+svlnas. See [Hermes backup and restore](../BACKUP.md#hermes-backup-and-restore).
+
+### db-backup Sidecar Exception
+
+`hermes-db-backup` uses the same `docker.io/nfrastack/db-backup:4.9.2` digest
+that already runs for AirTrail, Dawarich, Open Archiver, Pocket ID and TREK.
+Adding it to a new stack still needs its own owner decision, as for
+[AirTrail](airtrail.md#db-backup-sidecar-exception). This is a **proposed**
+exception; the approval fields stay empty until the owner decides. It adds no
+`.trivyignore.yaml` entries: Trivy cannot scope an ignore to one stack, so an
+entry would also hide these findings for the five existing stacks.
+
+The code this job runs was checked in the pinned image. Unlike AirTrail's
+`pg_dump` job, `dbbackup_backup_sqlite3` runs `sqlite3 <db> ".backup ..."` as
+root inside the container, then `zstd`, `gpg -c` and `sha1sum`; `backup.sh`
+then runs `sqlite3` again on the decrypted copy. Hermes keeps FTS5 search
+tables in `state.db`, so the `sqlite` and `sqlite-libs` findings are on an
+exercised path.
+
+```text
+Status:            PROPOSED, owner decision pending
+Image:             docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+                   (linux/amd64), as hermes-db-backup only
+Covers:            all 319 HIGH/CRITICAL fixable findings (8 CRITICAL), Trivy 0.77.0, 2026-12-20:
+                   195 in Alpine packages, 69 in /usr/sbin/influxd, 35 in /usr/sbin/influx,
+                   20 in /usr/local/bin/age; the 8 CRITICALs are in perl, brotli-libs, influx
+                   and influxd, none of which job 01 runs
+Exercised:         sqlite and sqlite-libs 3.53.4-r0 (CVE-2026-119373, -119374, -119379, -119586;
+                   fixed in 3.54.1): FTS5 index, session changeset and .recover bugs. musl
+                   regcomp (CVE-2026-107891) and zlib gz_vacate (CVE-2026-85091) are loaded but
+                   only fed the image's fixed patterns and no gz* file API
+Impact:            code execution inside the backup container
+Exposure:          private: svlnas only; network_mode: none, no published port
+Reachability:      low: needs a crafted state.db, which means Hermes (UID 10000) is already
+                   compromised; the container has no network, ./data is read-only, and its only
+                   writable host path is ./backups/db-backup
+Exploitation:      no finding in CISA KEV (catalog 2026.12.18); highest EPSS 0.016 (2026-12-20),
+                   for CVE-2026-119586 among the exercised findings
+Likelihood:        low
+Risk:              low
+Compensating:      run-and-exit lifecycle, no-new-privileges, six named capabilities, GPG-encrypted
+                   output, fail-closed wrapper, restore into a scratch container first
+Residual:          root s6 with a writable root filesystem; the .backup step runs as root
+Remediation:       the db-backup v5 migration (#1555), unblocked by the AGE key rotation (#1083);
+                   moving Hermes alone would add a one-off backup path
+Expiry:            2027-03-16, or when the v5 migration lands, whichever is first (as AirTrail)
+Approved by:
+Approval date:
+Review date:
+```
+
+### Proposed Snapshot-Only Exception
+
+The four secondary SQLite stores are not in the dump. This is a **proposed**
+exception to the sidecar convention, awaiting the owner's review; it is not
+approved. Each store's role at `v0.23.6`:
+
+- `response_store.db` and `runs_idempotency.db` belong to the OpenAI-compatible
+    API server, which the seed keeps off (`api_server.enabled: false`).
+- `cron/executions.db` is an audit ledger of cron attempts, capped at 1000
+    finished entries; it is not a retry queue.
+- `kanban.db` holds Kanban boards, which are empty until the owner creates
+    one. If boards become important, add them to the sidecar instead.
+
+ZFS snapshots of the dataset are atomic, so each holds a crash-consistent
+copy of every SQLite file with its WAL. Restore each file together with its
+`-wal` and `-shm` from a snapshot, with the gateway stopped. See the
+[backup exception record](../BACKUP.md#hermes-backup-and-restore).
+
+## Upgrades and Rollback
+
+- Renovate proposes digest and tag updates; the major `0.x` to `1.x` step is
+    merged by hand, and every new digest must pass the image gate again.
+- On start, Hermes runs non-interactive config and database migrations. The
+    DCCD dump runs only after the new version is healthy, so it may already
+    hold the migrated schema and is **not** a rollback point.
+- Never run two gateways against the same `./data`.
+
+Before merging an upgrade, pause the scheduled DCCD job and take a
+pre-upgrade point on svlnas. With the gateway stopped, the backup run must
+print `Hermes encrypted backup verified`, and the manual snapshot keeps that
+dump, every SQLite file and the configuration together. Periodic snapshot
+tasks do not prune manually named snapshots.
+
+```sh
+from='v0.23.6' # the version being replaced
+sudo docker stop hermes
+sudo docker start -a hermes-db-backup
+sudo zfs snapshot "vm-pool/apps/services/hermes@pre-upgrade-${from}"
+sudo docker start hermes
+```
+
+Then merge and deploy. To roll back, revert the pin, stop `hermes`, and move
+the live `data/state.db`, the other SQLite files with their `-wal` and `-shm`,
+and `data/config.yaml` into a private directory under `backups/`. Copy the
+same files, including any `-wal` and `-shm`, from
+`/mnt/vm-pool/apps/services/hermes/.zfs/snapshot/pre-upgrade-<version>/data/`
+into `data/`, keeping owner `10000:10000`. Deploy the reverted pin, then
+resume DCCD. Once the upgrade or rollback is accepted, delete that directory
+and destroy the snapshot with
+`sudo zfs destroy vm-pool/apps/services/hermes@pre-upgrade-<version>`.
+
+## Removal
+
+Follow the `retire-docker-app` skill (`.github/skills/retire-docker-app/SKILL.md`)
+and [Retiring an App](../INFRASTRUCTURE.md#retiring-an-app). Before the
+retirement pull request merges, review `destroy-app --dry-run --purge hermes`,
+then run `destroy-app --purge --accept-data-loss hermes` on svlnas. Keep UID
+and GID `3143` reserved.
 
 ## Rollout After Merge
 
@@ -305,8 +436,9 @@ with `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, following the
 
 5. First run: sign in at `https://hermes.${DOMAINNAME}` (Forward Auth, then
     Pocket ID), pick a model, and send a test message. Check
-    `sudo docker logs hermes-egress-proxy` for unexpected `DENIED` lines. The
-    Gatus check must be green.
+    `sudo docker logs hermes-egress-proxy` for unexpected `DENIED` lines, and
+    confirm `sudo docker logs hermes-db-backup` shows
+    `Hermes encrypted backup verified`. The Gatus check must be green.
 
 ### Activation Change
 
@@ -329,7 +461,10 @@ and dummy secrets:
 - `hermes chat` reached `openrouter.ai` through Squid (401 for the dummy
     key); `example.com` through the proxy got 403. A session survived
     `compose down` and `up`.
-- No test secret appeared in any log.
+- The backup printed the verified line (pair `3143:3143`, mode `0600`), and
+    the restore drill came back healthy with the session. No test secret
+    appeared in any log.
 
 Not verified (needs svlnas): Traefik routing, Forward Auth, Pocket ID sign-in
-end to end, the Gatus probe and a real OpenRouter conversation.
+end to end, the Gatus probe, a real OpenRouter conversation, and `dccd -B` on
+the host.

@@ -4,8 +4,10 @@
 # the adoption review are in README.md.
 #
 # Persistent state:
-#   ./data       /opt/data: state.db (SQLite sessions), config.yaml, .env,
-#                auth, memories and skills (ZFS snapshots)
+#   ./data       /opt/data: state.db (SQLite sessions; hermes-db-backup), plus
+#                config.yaml, .env, auth, memories and skills (critical mutable
+#                file state; ZFS snapshots)
+#   ./backups/db-backup  encrypted state.db dumps from hermes-db-backup
 services:
   # Refuses to start without a populated secret file, then seeds the Webapp
   # settings once. Never touches ./config, which it reads only.
@@ -31,7 +33,7 @@ services:
       - "sh"
       - "-ec"
       - |-
-        for name in DOMAINNAME HERMES_OIDC_CLIENT_ID HERMES_OIDC_CLIENT_SECRET; do
+        for name in DOMAINNAME HERMES_OIDC_CLIENT_ID HERMES_OIDC_CLIENT_SECRET DB_ENC_PASSPHRASE; do
           value="$$(printenv "$${name}" || true)"
           case "$${value}" in
             ""|GENERATE|CHANGE_ME)
@@ -215,6 +217,95 @@ services:
     labels:
       # Recreated through the hermes service's watch of the config directory.
       - "config.sha256=${CONFIG_HASH:-}"
+
+  # One-shot encrypted backup of state.db (sessions and messages) with the
+  # nfrastack v4 compatibility release, as for TREK and Pocket ID. backup.sh
+  # fails closed: it verifies SHA1, GPG, ZSTD, SQLite integrity and the
+  # Hermes tables before pruning. s6-overlay must start as root, so
+  # read_only is not set. dccd.sh -B starts it on each deploy and checks it.
+  hermes-db-backup:
+    image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+    container_name: hermes-db-backup
+    depends_on:
+      hermes:
+        condition: service_healthy
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - "bash"
+      - "/hermes-backup/backup.sh"
+    environment:
+      # svc-app-hermes (3143). This compatibility image ignores the legacy
+      # USER_DBBACKUP/GROUP_DBBACKUP variables, so a named image-local
+      # identity is created and asserted before the supervisor starts.
+      DBBACKUP_USER: hermesbackup
+      DBBACKUP_GROUP: hermesbackup
+      CONTAINER_INIT_PRE_COMMAND: >-
+        if ! grep -q '^hermesbackup:' /etc/group; then
+          addgroup -g 3143 hermesbackup || exit 1;
+        fi;
+        if ! id hermesbackup >/dev/null 2>&1; then
+          adduser -D -H -u 3143 -G hermesbackup hermesbackup || exit 1;
+        fi;
+        if [ "$(id -u hermesbackup)" != 3143 ] || [ "$(id -g hermesbackup)" != 3143 ]; then
+          echo "ERROR: Invalid Hermes backup identity" >&2; exit 1;
+        fi
+      CONTAINER_NAME: hermes-db-backup
+      CONTAINER_ENABLE_MONITORING: "FALSE"
+      CONTAINER_ENABLE_SCHEDULING: "FALSE"
+      CHECK_NEW_VERSION: "FALSE"
+      STATS_ENABLED: "FALSE"
+      MODE: MANUAL
+      MANUAL_RUN_FOREVER: "FALSE"
+      ENABLE_NOTIFICATIONS: "FALSE"
+      DEFAULT_CHECKSUM: SHA1
+      DEFAULT_COMPRESSION: ZSTD
+      # DEFAULT_CLEANUP_TIME is intentionally unset: v4 prunes before the
+      # wrapper verifies the new pair. backup.sh applies the 2880-minute
+      # retention only after verification succeeds.
+      DEFAULT_ENCRYPT: "TRUE"
+      DEFAULT_ENCRYPT_PASSPHRASE: ${DB_ENC_PASSPHRASE:-}
+      DB01_TYPE: sqlite3
+      DB01_HOST: /hermes-data/state.db
+    restart: "no"
+    network_mode: none
+    mem_limit: ${BACKUP_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # s6 assigns backup output ownership.
+      - FOWNER # s6 tightens permissions after ownership changes.
+      - DAC_OVERRIDE # Read ./data, which Hermes keeps private to UID 10000.
+      - SETUID # s6 drops to the dedicated backup user.
+      - SETGID # s6 drops to the dedicated backup group.
+      - KILL # s6 signals supervised processes with another UID.
+    read_only: false
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data:/hermes-data:ro
+      - ./backups/db-backup:/backup
+      - ./config/backup:/hermes-backup:ro
+    labels:
+      - "dccd.backup-jobs=01"
+      # Recreated through the hermes service's watch of the config directory.
+      - "config.sha256=${CONFIG_HASH:-}"
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-r"
+        - "/hermes-data/state.db"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      # Probe every second at first so `compose up --wait` sees this one-shot
+      # healthy before the backup finishes and the container exits.
+      start_period: 30s
+      start_interval: 1s
 
 networks:
   # Internal: Hermes has no direct internet route. Traefik joins it at the
