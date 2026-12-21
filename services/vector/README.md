@@ -389,13 +389,17 @@ that Vector misses container logs written when its down."
 
 **Journal.** The `journald` source keeps a cursor checkpoint in
 `./data/vector-journal`, so `vector-journal` resumes after the last entry it
-read. There is no restart gap for the journal. The sink has
+read. Within one boot there is no restart gap for the journal. The sink has
 `acknowledgements` enabled, so the checkpoint moves only after a batch is in
 the disk buffer; a crash or OOM cannot skip entries that were still in
 memory.
 
 - **Measured:** on 2026-12-21 in podman, a marker logged while
     `vector-journal` was stopped arrived exactly once after it started again.
+- **Host reboot:** `current_boot_only` reads only the running boot. Entries
+    from the previous boot that `vector-journal` had not read before the
+    reboot are not shipped. The host journal keeps them; read them on svlnas
+    with `journalctl -b -1`.
 - **Lost checkpoint:** without `./data/vector-journal`, the next start
     begins at now, so lines logged while it was down are skipped. The host
     journal still has them.
@@ -740,18 +744,16 @@ and the [Vector dataset](../INFRASTRUCTURE.md#vector-dataset).
 
 The journal change (#1609) needs no new Custom App, account or dataset:
 `vector-journal` runs in the existing `vector` app as UID 3146, and
-`vector-init` creates `./data/vector-journal`. If the first rollout above runs
-after this change, it deploys `vector-journal` too; skip its last check,
-because Grafana Cloud no longer receives svlnas logs.
+`vector-init` creates `./data/vector-journal`.
 
-The next scheduled DCCD run deploys the change. To deploy it now, run:
+**Prerequisite:** the [first rollout](#first-rollout) is done and Vector
+delivers Docker logs: `{host="svlnas", job="docker"}` shows fresh lines in
+the VictoriaLogs UI. This change stops Alloy's svlnas Docker tail. Merged
+before Vector runs, it would leave svlnas container logs only in Docker on
+the host until the first rollout is done. The journal has no such risk:
+Alloy's svlnas journal reader is already stalled.
 
-```sh
-dccd-app vector
-dccd-app alloy
-```
-
-`dccd-app alloy` applies the Alloy change. Post-deploy checks:
+The next scheduled DCCD run deploys the change. Post-deploy checks:
 
 - Gatus shows `docker_vector-journal` healthy.
 - In the VictoriaLogs UI, `{host="svlnas", job="journal", unit="dccd"}`
