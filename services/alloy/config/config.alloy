@@ -96,8 +96,14 @@ loki.process "cloud_filter" {
 // Host metrics — prometheus.exporter.unix (node_exporter)
 //
 // Reads /proc, /sys, and the rootfs from the host bind-mounts declared in
-// compose.yaml. Expensive collectors (hugetlb, processes, perf, scheduler)
-// are disabled by default to keep cardinality and CPU low.
+// compose.yaml. Expensive collectors (hugetlb, processes, perf, scheduler,
+// cpufreq) stay disabled to keep cardinality and CPU low.
+//
+// Grafana Cloud budget (svlazext only): svlnas writes to its local
+// VictoriaMetrics and keeps every series below. svlazext still writes to
+// Grafana Cloud Free (10k active series), so the relabel blocks drop the
+// series that were trimmed for that budget only when host="svlazext". Remove
+// those `svlazext;` rules once svlazext has its own store (issue #1523).
 ////////////////////////////////////////////////////////////////////////////////
 
 prometheus.exporter.unix "host" {
@@ -105,21 +111,30 @@ prometheus.exporter.unix "host" {
 	procfs_path = "/host/proc"
 	sysfs_path  = "/host/sys"
 
-	// `netstat` is intentionally omitted: it produces ~400 series of
-	// per-protocol TCP/UDP/ICMP counters that are rarely useful at homelab
-	// scale and contribute disproportionately to Grafana Cloud Free's 10k
-	// active-series budget. Re-enable if a specific dashboard needs it.
+	// netstat, conntrack, edac, filefd, nvme, os, pressure, softnet,
+	// thermal_zone and timex were off for Grafana Cloud's series budget. They
+	// are dropped again on svlazext in prometheus.relabel "host".
 	set_collectors = [
+		"conntrack",
 		"cpu",
 		"diskstats",
+		"edac",
+		"filefd",
 		"filesystem",
 		"hwmon",
 		"loadavg",
 		"meminfo",
 		"netdev",
+		"netstat",
+		"nvme",
+		"os",
+		"pressure",
 		"sockstat",
+		"softnet",
 		"stat",
+		"thermal_zone",
 		"time",
+		"timex",
 		"uname",
 		"vmstat",
 		"zfs",
@@ -162,6 +177,14 @@ prometheus.relabel "host" {
 	rule {
 		target_label = "job"
 		replacement  = "integrations/node_exporter"
+	}
+	// Grafana Cloud budget, svlazext only: drop the collectors svlnas added
+	// (netstat alone is about 400 series).
+	rule {
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;node_(netstat|nf_conntrack|edac|filefd|nvme|os|pressure|softnet|thermal_zone|timex)_.*"
+		action        = "drop"
 	}
 }
 
@@ -290,14 +313,21 @@ prometheus.relabel "alloy_self" {
 		target_label = "job"
 		replacement  = "alloy"
 	}
-	// Cardinality control for Grafana Cloud Free's 10k active-series budget.
-	// Drops Go runtime, process-level, and Prometheus library internal
-	// histograms that are not useful for homelab self-monitoring. Keeps
-	// `up`, `alloy_build_info`, `alloy_component_*`, WAL state, and
-	// remote-write health metrics intact.
+	// Noise on every host: Prometheus library internal histograms and pools
+	// that say nothing useful about this lab.
 	rule {
 		source_labels = ["__name__"]
-		regex         = "go_.*|process_.*|prometheus_fanout_latency_.*|prometheus_remote_storage_string_interner_.*|prometheus_target_.*_pool_.*|net_conntrack_.*"
+		regex         = "prometheus_fanout_latency_.*|prometheus_remote_storage_string_interner_.*|prometheus_target_.*_pool_.*|net_conntrack_.*"
+		action        = "drop"
+	}
+	// Grafana Cloud budget, svlazext only: Go runtime and process series. On
+	// svlnas they size Alloy's memory, GC and file descriptors. `up`,
+	// `alloy_build_info`, `alloy_component_*`, WAL state and remote-write
+	// health metrics stay on both hosts.
+	rule {
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;(go_.*|process_.*)"
 		action        = "drop"
 	}
 }
@@ -341,14 +371,13 @@ prometheus.relabel "traefik" {
 		target_label = "job"
 		replacement  = "traefik"
 	}
-	// Drop the per-router/service/entrypoint duration histogram buckets.
-	// At ~25 routers + ~25 services + several entrypoints these contribute
-	// ~600 active series. `_count` and `_sum` are retained, which is enough
-	// to compute average latency — percentile dashboards are unused on this
-	// lab. Re-enable if SLO/percentile views are needed.
+	// Grafana Cloud budget, svlazext only: the per-router/service/entrypoint
+	// duration histogram buckets (about 600 series or more). svlnas keeps them
+	// for p95/p99 latency per router; `_count` and `_sum` stay on both hosts.
 	rule {
-		source_labels = ["__name__"]
-		regex         = "traefik_(router|service|entrypoint)_request_duration_seconds_bucket"
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;traefik_(router|service|entrypoint)_request_duration_seconds_bucket"
 		action        = "drop"
 	}
 }
@@ -366,6 +395,12 @@ prometheus.relabel "traefik" {
 //
 // Connection string is configured on the exporter side (DATA_SOURCE_NAME
 // env var); Alloy needs no DB credentials.
+//
+// Per-table and per-index statistics (`pg_stat_user_tables_*`,
+// `pg_stat_user_indexes_*`, `pg_statio_user_*`) are kept, including for the
+// warehouse (owner decision 2026-12-21). They were dropped for Grafana Cloud's
+// series budget until svlnas got its local store. Labels carry schema, table
+// and index names, never row values.
 ////////////////////////////////////////////////////////////////////////////////
 
 prometheus.scrape "postgres_dawarich" {
@@ -388,12 +423,6 @@ prometheus.relabel "postgres_dawarich" {
 	rule {
 		target_label = "job"
 		replacement  = "postgres_dawarich"
-	}
-	// See the postgres_immich relabel block below for rationale.
-	rule {
-		source_labels = ["__name__"]
-		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
-		action        = "drop"
 	}
 }
 
@@ -418,16 +447,6 @@ prometheus.relabel "postgres_immich" {
 		target_label = "job"
 		replacement  = "postgres_immich"
 	}
-	// Drop per-table and per-index statistics — by far the largest series
-	// contributor on this stack (~17 metrics × ~100 tables = ~1.7k series
-	// per database). Database-level (`pg_stat_database_*`),
-	// background-writer, replication, and connection metrics are retained,
-	// which covers what the homelab dashboards and alerts actually use.
-	rule {
-		source_labels = ["__name__"]
-		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
-		action        = "drop"
-	}
 }
 
 prometheus.scrape "postgres_outline" {
@@ -450,12 +469,6 @@ prometheus.relabel "postgres_outline" {
 	rule {
 		target_label = "job"
 		replacement  = "postgres_outline"
-	}
-	// See the postgres_immich relabel block above for rationale.
-	rule {
-		source_labels = ["__name__"]
-		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
-		action        = "drop"
 	}
 }
 
@@ -480,12 +493,6 @@ prometheus.relabel "postgres_airtrail" {
 		target_label = "job"
 		replacement  = "postgres_airtrail"
 	}
-	// See the postgres_immich relabel block above for rationale.
-	rule {
-		source_labels = ["__name__"]
-		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
-		action        = "drop"
-	}
 }
 
 prometheus.scrape "postgres_warehouse" {
@@ -508,12 +515,6 @@ prometheus.relabel "postgres_warehouse" {
 	rule {
 		target_label = "job"
 		replacement  = "postgres_warehouse"
-	}
-	// See the postgres_immich relabel block above for rationale.
-	rule {
-		source_labels = ["__name__"]
-		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
-		action        = "drop"
 	}
 }
 
