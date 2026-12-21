@@ -40,3 +40,19 @@ setup() {
     assert_line --partial 'regex         = "false"'
     assert_line --partial 'action        = "drop"'
 }
+
+@test "svlnas Alloy tails no container; Vector ships svlnas Docker logs" {
+    local config="${REPO_ROOT}/services/alloy/config/config.alloy"
+    run python3 -c '
+import re, sys
+config = open(sys.argv[1], encoding="utf-8").read()
+block = re.search(r"(?ms)^discovery\.relabel \"containers\" \{.*?^\}", config).group(0)
+rules = re.findall(r"(?ms)rule \{(.*?)\n\t\}", block)
+host_rule = [i for i, r in enumerate(rules) if "target_label = \"host\"" in r]
+drop_rule = [i for i, r in enumerate(rules) if "source_labels = [\"host\"]" in r and "regex         = \"svlnas\"" in r and "action        = \"drop\"" in r]
+print("ok" if host_rule and drop_rule and drop_rule[0] > host_rule[0] else "missing")
+' "${config}"
+    assert_output "ok"
+    run yq -r '.services.vector.environment[]' "${REPO_ROOT}/services/vector/compose.yaml"
+    assert_line 'HOSTNAME_OVERRIDE=svlnas'
+}

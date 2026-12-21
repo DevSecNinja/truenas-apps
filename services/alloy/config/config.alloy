@@ -266,6 +266,14 @@ discovery.relabel "containers" {
 		target_label = "job"
 		replacement  = "docker"
 	}
+	// svlnas ships Docker logs with Vector (services/vector) to its local
+	// VictoriaLogs, so Alloy tails no container there. svlazext keeps this
+	// pipeline until it moves to Vector too (issue #1523).
+	rule {
+		source_labels = ["host"]
+		regex         = "svlnas"
+		action        = "drop"
+	}
 }
 
 loki.source.docker "containers" {

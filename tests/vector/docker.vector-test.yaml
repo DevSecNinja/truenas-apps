@@ -1,0 +1,176 @@
+---
+# Vector unit tests for services/vector/config/vector.yaml, run by
+# tests/vector/config.bats with `vector test`. Each input is a docker_logs
+# event built in VRL: container_name, the container's labels under .label, a
+# message and a timestamp.
+tests:
+  - name: a Compose container gets Alloy's labels and loses the raw label map
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "GET /healthcheck 200"
+          .container_name = "dozzle"
+          .container_id = "0123456789ab"
+          .image = "docker.io/amir20/dozzle:v8"
+          .stream = "stdout"
+          .source_type = "docker_logs"
+          .timestamp = now()
+          .label = {
+            "com.docker.compose.project": "ix-dozzle",
+            "com.docker.compose.service": "dozzle",
+            "homepage.name": "Dozzle"
+          }
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.host, "svlnas")
+              assert_eq!(.job, "docker")
+              assert_eq!(.container, "dozzle")
+              assert_eq!(.compose_project, "ix-dozzle")
+              assert_eq!(.compose_service, "dozzle")
+              assert_eq!(.message, "GET /healthcheck 200")
+              assert_eq!(.image, "docker.io/amir20/dozzle:v8")
+              assert!(!exists(.label))
+              assert!(!exists(.container_name))
+              assert!(!exists(.source_type))
+              assert!(!exists(.opt_out))
+
+  - name: a container without Compose labels is kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "plain docker run"
+          .container_name = "adhoc"
+          .timestamp = now()
+          .label = {}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.container, "adhoc")
+              assert!(is_null(.compose_project))
+
+  - name: alloy.logs=false opts a container out
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "GET /api/auth/invite/secret-token"
+          .container_name = "trek"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-trek", "alloy.logs": "false"}
+
+  - name: alloy.logs=true does not opt a container out
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "kept"
+          .container_name = "opted-in"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-opted-in", "alloy.logs": "true"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.message, "kept")
+
+  - name: warehouse containers on TrueNAS never reach the store
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "DETAIL:  Key (id)=(42) already exists."
+          .container_name = "warehouse-db"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-warehouse", "com.docker.compose.service": "warehouse-db"}
+
+  - name: warehouse containers elsewhere never reach the store
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "loader row 7"
+          .container_name = "warehouse-loader"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "warehouse"}
+
+  - name: a project that only contains the word warehouse is kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "kept"
+          .container_name = "warehouse-docs"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-warehouse-docs"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.compose_project, "ix-warehouse-docs")
+
+  - name: lines older than 167 hours are dropped
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "stale backfill"
+          .container_name = "immich-db-backup"
+          .timestamp = from_unix_timestamp!(to_unix_timestamp(now()) - 168 * 3600)
+          .label = {"com.docker.compose.project": "ix-immich"}
+
+  - name: lines younger than 167 hours are kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "recent backfill"
+          .container_name = "immich-db-backup"
+          .timestamp = from_unix_timestamp!(to_unix_timestamp(now()) - 166 * 3600)
+          .label = {"com.docker.compose.project": "ix-immich"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.message, "recent backfill")
+
+  - name: Vector's own error for a none-driver container is dropped
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "ERROR vector::internal_events::docker_logs: Error in communication with Docker daemon. error=DockerResponseServerError { status_code: 501, message: \"configured logging driver does not support reading\" } ... this container is using the 'none' log driver, cannot read logs"
+          .container_name = "vector"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-vector", "com.docker.compose.service": "vector"}
+
+  - name: other Vector errors are kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "ERROR sink{component_id=victorialogs}: Service call failed."
+          .container_name = "vector"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-vector", "com.docker.compose.service": "vector"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.container, "vector")

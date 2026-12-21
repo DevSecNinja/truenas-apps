@@ -126,6 +126,7 @@ services:
       sqlite-web-frontend:
       bitwarden-frontend:
       victoria-frontend:
+      vector-frontend:
     security_opt:
       - no-new-privileges=true
     cap_drop:
@@ -354,4 +355,7 @@ networks:
     external: true
   victoria-frontend:
     name: victoria-frontend
+    external: true
+  vector-frontend:
+    name: vector-frontend
     external: true

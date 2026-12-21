@@ -1,0 +1,86 @@
+---
+# Vector: ships this host's Docker container logs to the local VictoriaLogs
+# (issue #1523). Replaces Alloy's loki.source.docker pipeline on svlnas with the
+# same labels and filters. Docker is reached only through the read-only
+# vector-docker-proxy; VictoriaLogs over the internal victoria-backend network.
+data_dir: /var/lib/vector
+
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
+sources:
+  docker:
+    type: docker_logs
+    docker_host: http://vector-docker-proxy:2375
+    # Containers with Docker's logging driver `none` (Pocket ID, TREK) have no
+    # log reader, and docker_logs cannot skip them by label before it tails
+    # them. The default 2-second retry hit the proxy about 120 times a minute
+    # per such container. Other containers resume from their last timestamp
+    # after an error, so a longer backoff delays logs but loses none.
+    retry_backoff_secs: 60
+
+transforms:
+  # Labels as Alloy's discovery.relabel "containers" set them.
+  docker_shape:
+    type: remap
+    inputs:
+      - docker
+    source: |
+      .host = get_env_var("HOSTNAME_OVERRIDE") ?? "unknown"
+      .job = "docker"
+      .container = .container_name
+      .compose_project = .label."com.docker.compose.project"
+      .compose_service = .label."com.docker.compose.service"
+      .opt_out = .label."alloy.logs"
+      del(.label)
+      del(.container_name)
+      del(.source_type)
+
+  # Drops, in this order:
+  # - containers labelled alloy.logs=false (they log with Docker's driver
+  #   `none`; tests/alloy/logging.bats requires the label);
+  # - the personal data warehouse Compose project: PostgreSQL can quote row
+  #   values, and agents read VictoriaLogs (owner decision 2026-12-21);
+  # - lines older than 167 hours, as Alloy did, so a re-read of a long-lived
+  #   container's log after a restart cannot flood the store;
+  # - Vector's own error for those `none`-driver containers, once a minute each.
+  docker_filter:
+    type: filter
+    inputs:
+      - docker_shape
+    condition: |
+      project = string(.compose_project) ?? ""
+      ts = timestamp(.timestamp) ?? now()
+      (string(.opt_out) ?? "") != "false" &&
+        !match(project, r'^(ix-warehouse|warehouse)$') &&
+        to_unix_timestamp(now()) - to_unix_timestamp(ts) <= 601200 &&
+        !(.container == "vector" && contains(string(.message) ?? "", "using the 'none' log driver"))
+
+  docker_out:
+    type: remap
+    inputs:
+      - docker_filter
+    source: |
+      del(.opt_out)
+
+sinks:
+  victorialogs:
+    type: elasticsearch
+    inputs:
+      - docker_out
+    endpoints:
+      - http://victoria-logs:9428/insert/elasticsearch/
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    query:
+      _msg_field: message
+      _time_field: timestamp
+      _stream_fields: host,job,container,compose_project,compose_service
+    # Survives VictoriaLogs restarts and short outages (256 MiB is the minimum).
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: block

@@ -154,6 +154,11 @@ glob = ["services/warehouse/**", "services/alloy/**", "services/_bootstrap/compo
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/victoria"
 glob = ["services/victoria/**", "services/traefik/compose.yaml", "services/adguard/config/unbound/conf.d/a-records.conf", "truenas-apps.json", "tests/victoria/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.vector-tests]
+# Fast offline guard: Vector hardening, the read-only Docker proxy and its log filters.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/vector"
+glob = ["services/vector/**", "services/victoria/compose.yaml", "services/traefik/compose.yaml", "truenas-apps.json", "tests/vector/**", "tests/setup_libs.sh"]
+
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]
