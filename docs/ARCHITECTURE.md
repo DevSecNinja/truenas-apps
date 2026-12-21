@@ -2098,8 +2098,9 @@ are never routed, so Traefik answers `404`. The full path list is in the
 path fixtures. Both stores disable their Compose health checks (scratch and
 distroless images); Gatus probes `/health` through the
 [monitoring entrypoint](#gatus-internal-monitoring-entrypoint) instead.
-Alloy joins an internal `victoria-backend` network in a follow-up change; it
-is not part of this model yet.
+Alloy writes svlnas metrics to `victoria-metrics:8428` over the internal
+`victoria-backend` network, which this stack owns and Alloy joins as external.
+No router serves the write path.
 
 ### Forward Auth Login Providers
 

@@ -57,6 +57,12 @@ services:
       # Grafana Cloud. Defaults to svlnas (the TrueNAS host); overridden per
       # non-default host via compose.<server>.yaml (e.g. compose.svlazext.yaml).
       - HOSTNAME_OVERRIDE=svlnas
+      # Metrics destination (config.alloy `prometheus.remote_write "metrics"`):
+      # the local VictoriaMetrics on svlnas, without credentials. svlazext
+      # overrides all three with its Grafana Cloud values (compose.svlazext.yaml).
+      - METRICS_WRITE_URL=http://victoria-metrics:8428/api/v1/write
+      - METRICS_WRITE_USERNAME=
+      - METRICS_WRITE_PASSWORD=
     user: "3125:3125" # svc-app-alloy
     # Supplementary group needed to read the host's systemd journal files
     # under /var/log/journal — they are mode 0640 root:systemd-journal, so a
@@ -89,6 +95,8 @@ services:
       - immich-backend
       - outline-backend
       - warehouse-backend
+      # Internal network to the local VictoriaMetrics (svlnas only).
+      - victoria-backend
     mem_limit: ${MEM_LIMIT:-512m}
     pids_limit: 200
     security_opt:
@@ -243,3 +251,6 @@ networks:
   warehouse-backend:
     name: warehouse-backend
     external: true
+  victoria-backend:
+    name: victoria-backend
+    external: true # Created by the victoria stack; dccd retries Alloy after it
