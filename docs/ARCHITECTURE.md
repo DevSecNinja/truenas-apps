@@ -2760,6 +2760,26 @@ entrypoints serve tiny requests. svlazext uses the same `traefik.yml`.
 60.6s. After the change it got a 200 at 78s with all bytes received.
 `tests/traefik/config.bats` pins the three values.
 
+### Host Status (svlazext, non-TrueNAS monitoring)
+
+`svlazext` is a plain Debian VM, so it has no TrueNAS alerting. The `host-status` app exposes its state through a pull model, with no Prometheus or Grafana involved:
+
+```mermaid
+flowchart LR
+    cron["Root cron on svlazext"] --> producer["host-status-producer.sh"]
+    producer --> file["./data/status.json"]
+    file --> cgi["host-status container"]
+    cgi --> traefik["Traefik on svlazext"]
+    traefik -->|"ipallowlist + header secret"| gatus["Gatus on svlnas"]
+```
+
+- **Producer**: a root cron job (`/etc/cron.d/host-status`) runs `scripts/host-status-producer.sh` every minute. It needs the Docker CLI and `apt-get`, which is why it runs on the host and not in the container.
+- **Container**: a hardened busybox `httpd` (UID `3147`, read-only root, all capabilities dropped, no Docker socket) serves the file through a CGI that adds `status`, `age_seconds`, and `timestamp`. There is no init container; `./data` is mounted read-only and the producer writes it world-readable.
+- **Access**: `status-ext.${DOMAINNAME}` on the svlazext Traefik, `GET` and `HEAD` only, gated by a shared header secret (`X-Status-Token` matched against `STATUS_TOKEN`, the outer gate) plus an `ipAllowList` middleware (`host-status-allow@file`) that `scripts/host-status-allowlist.sh` generates every five minutes from the `STATUS_ALLOWED_HOSTNAME` secret (public IPs only, 24-hour grace, then fail closed). A middleware removes the header before the request reaches the backend. It uses `chain-no-auth@file` because Gatus cannot do forward-auth.
+- **Consumer**: the svlnas Gatus polls it with the `svlazext status - HTTP` and `svlazext updates - HTTP` endpoints.
+
+See [Host Status](services/host-status.md) for setup and the response fields.
+
 ## Docker Socket Proxy
 
 Services never mount `/var/run/docker.sock` directly. Instead, each gets its own [LinuxServer socket-proxy](https://github.com/linuxserver/docker-socket-proxy) instance with minimal permissions:

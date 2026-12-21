@@ -22,6 +22,7 @@ full_suite=(
     tests/dozzle
     tests/dawarich
     tests/airtrail/integration
+    tests/host-status
 )
 # Tests that check every Compose file (image discovery, Traefik router policy,
 # networks, egress proxies, exclusive network membership) glob
@@ -89,6 +90,7 @@ for file in "$@"; do
     services/openclaw/* | scripts/openclaw-ha-* | scripts/lib/openclaw-ha-token.py | tests/openclaw/*) pick "tests/openclaw" ;;
     services/dozzle/* | tests/dozzle/*) pick "tests/dozzle" ;;
     services/dawarich/* | tests/dawarich/*) pick "tests/dawarich" ;;
+    services/host-status/* | scripts/host-status-* | tests/host-status/*) pick "tests/host-status" ;;
     services/airtrail/* | tests/airtrail/*) pick "tests/airtrail/integration" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
     services/adguard/compose*.yaml | services/alloy/compose*.yaml) pick "tests/dccd/unit" ;;
