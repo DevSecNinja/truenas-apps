@@ -77,20 +77,26 @@ shipped() {
     grep -oE '"message":"'"$1"'-[0-9]+"' "${BATS_FILE_TMPDIR}/shipped.json" | sed -E 's/.*-([0-9]+)"$/\1/'
 }
 
-# Watch times (epoch seconds) of the quiet container's log stream.
-quiet_watches() {
-    local quiet_id line
-    quiet_id="$(head -c 12 "${BATS_FILE_TMPDIR}/quiet_id")"
-    grep 'Started watching for container logs' "${BATS_FILE_TMPDIR}/vector.log" | grep -F "${quiet_id}" |
+# Times (epoch seconds) at which Vector started watching a log stream, for
+# the container ID prefix given as $1 (default: any container). Vector logs
+# this line at most once per 10 seconds, so watches of several containers at
+# the same moment show up as one.
+watches() {
+    local line
+    grep 'Started watching for container logs' "${BATS_FILE_TMPDIR}/vector.log" | grep -F "${1:-}" |
         while IFS= read -r line; do
             date -u -d "${line%% *}" +%s
         done
 }
 
-@test "the proxy restart broke the quiet container's stream" {
+quiet_watches() {
+    watches "$(head -c 12 "${BATS_FILE_TMPDIR}/quiet_id")"
+}
+
+@test "the proxy restart broke the log streams" {
     local restarted_at
     restarted_at="$(cat "${BATS_FILE_TMPDIR}/restarted_at")"
-    run quiet_watches
+    run watches
     assert_success
     [[ "$(awk -v r="${restarted_at}" '$1 >= r - 5 && $1 < r + 30' <<<"${output}" | wc -l)" -ge 1 ]] ||
         fail "no re-watch after the proxy restart at ${restarted_at}: ${output}"
