@@ -1793,17 +1793,27 @@ Move the stopped database together with its WAL and shared-memory files into
 a new private recovery directory: committed sessions can still sit only in
 `state.db-wal`, so the three files form the rollback copy, and leaving the
 WAL behind would replay it onto the restored file. Then install the restored
-file as the image identity and start the gateway:
+file as the image identity and start the gateway. The replacement runs in a
+fail-fast subshell, so any failed step leaves `hermes` stopped; `pre` stays
+set in the outer shell for the undo steps below.
 
 ```sh
 pre="${app}/backups/pre-restore-$(date +%Y%m%d-%H%M%S)"
 if sudo test -s "${app}/backups/restore/state.db"; then
-  sudo install -d -m 0700 "${pre}"
-  for f in state.db state.db-wal state.db-shm; do
-    if sudo test -e "${app}/data/${f}"; then sudo mv "${app}/data/${f}" "${pre}/"; fi
-  done
-  sudo install -o 10000 -g 10000 -m 0600 "${app}/backups/restore/state.db" "${app}/data/state.db"
-  sudo docker start hermes
+  (
+    set -e
+    sudo install -d -m 0700 "${pre}"
+    for f in state.db state.db-wal state.db-shm; do
+      if sudo test -e "${app}/data/${f}"; then sudo mv "${app}/data/${f}" "${pre}/"; fi
+    done
+    sudo install -o 10000 -g 10000 -m 0600 "${app}/backups/restore/state.db" "${app}/data/state.db"
+  )
+  replaced=$?
+  if [ "${replaced}" -eq 0 ]; then
+    sudo docker start hermes
+  else
+    echo "Restore failed; hermes stays stopped. Check ${app}/data and ${pre}." >&2
+  fi
 else
   echo 'No verified restore; the live state.db is unchanged.' >&2
 fi
