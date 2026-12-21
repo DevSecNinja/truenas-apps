@@ -161,6 +161,8 @@ services:
       retries: 5
       start_period: 180s
     labels:
+      # Recreate when ./config (pocket_id.py) changes
+      - "config.sha256=${CONFIG_HASH:-}"
       # Homepage
       - homepage.group=Infrastructure
       - homepage.name=NetBox
@@ -251,6 +253,9 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+    labels:
+      # Recreate when ./config (pocket_id.py) changes
+      - "config.sha256=${CONFIG_HASH:-}"
 
   # Cache and job queue only: --save "" keeps nothing on disk, so the root
   # filesystem stays read-only. Queued jobs are lost on a restart; scheduled
