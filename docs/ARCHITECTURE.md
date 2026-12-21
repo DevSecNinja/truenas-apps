@@ -482,7 +482,8 @@ Review date:
 ```
 
 `scripts/check-local-builds.sh` enforces it. It fails when a service in any
-`services/*/compose*.yaml` has `build:` without a block naming that service
+`services/*/compose*.yaml` has `build:`, directly or through a YAML merge key,
+without a block naming that service
 in `services/<app>/README.md`, when a block misses `Status:`, `Source:`,
 `Reason:`, `Impact:`, `Exposure:`, `Likelihood:` or `Risk:`, when the first
 date in `Expiry:` (or `Proposed expiry:`) has passed, and when a block names a

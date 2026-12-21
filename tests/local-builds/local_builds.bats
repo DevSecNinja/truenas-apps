@@ -70,6 +70,23 @@ EOF
     [[ "${output}" == *"compose.svlazext.yaml: service app uses build:"* ]]
 }
 
+@test "a build: inherited through a YAML merge key needs an exception too" {
+    write_exception app-sidecar 2027-01-31
+    cat >"${WORK}/app/compose.yaml" <<'EOF'
+---
+x-local: &local
+  build: .
+services:
+  app:
+    <<: *local
+  app-sidecar:
+    build: https://github.com/example/sidecar.git#0123456789abcdef0123456789abcdef01234567
+EOF
+    run bash "${CHECK}" "${WORK}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"compose.yaml: service app uses build:"* ]]
+}
+
 @test "a complete, unexpired exception passes" {
     write_exception app-sidecar 2027-01-31
     run bash "${CHECK}" "${WORK}"

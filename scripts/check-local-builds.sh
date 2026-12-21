@@ -33,10 +33,11 @@ for app_dir in "${services_dir}"/*/; do
     app_dir="${app_dir%/}"
     readme="${app_dir}/README.md"
 
-    # "<service><TAB><compose file>" for every service with a build: key.
+    # "<service><TAB><compose file>" for every service with a build: key,
+    # including one inherited through a YAML anchor or merge key (<<: *x).
     builds=""
     for compose in "${app_dir}"/compose*.yaml "${app_dir}"/compose*.yml; do
-        if ! found="$(yq -r '.services // {} | to_entries | .[] | select((.value // {}) | has("build")) | .key' "${compose}")"; then
+        if ! found="$(yq -r 'explode(.) | .services // {} | to_entries | .[] | select((.value // {}) | has("build")) | .key' "${compose}")"; then
             fail "${compose}: yq could not parse the file"
             continue
         fi
