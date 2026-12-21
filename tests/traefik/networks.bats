@@ -18,18 +18,32 @@ setup() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
 }
 
-# Prints "<file>\t<network>\t<subnet>" for every IPAM subnet a compose file
-# under $1/services claims. The network is its name: value or its key.
+# Prints "<file>\t<network>\t<identity>\t<subnet>" for every IPAM subnet a
+# compose file under $1/services claims. A network with name: is that one
+# network wherever it is declared. Without name:, Compose scopes it to its
+# project, so its identity is <app>/<key>. An override that omits name:
+# inherits it from another file of the same app.
 subnet_claims() {
-    local root="$1" file name subnet
+    local root="$1" file app key name subnet
+    local -A declared=()
     for file in "${root}"/services/*/compose*.yaml; do
-        while IFS=$'\t' read -r name subnet; do
-            [ -n "${name}" ] || continue
-            printf '%s\t%s\t%s\n' "${file#"${root}"/}" "${name}" "${subnet}"
+        app="${file%/*}"
+        app="${app##*/}"
+        while IFS=$'\t' read -r key name; do
+            [ -n "${key}" ] && declared["${app}/${key}"]="${name}"
+        done < <(yq -r '(.networks // {}) | to_entries[] |
+            select((.value // {}).name != null) | [.key, .value.name] | @tsv' "${file}")
+    done
+    for file in "${root}"/services/*/compose*.yaml; do
+        app="${file%/*}"
+        app="${app##*/}"
+        while IFS=$'\t' read -r key subnet; do
+            [ -n "${key}" ] || continue
+            name="${declared["${app}/${key}"]:-}"
+            printf '%s\t%s\t%s\t%s\n' "${file#"${root}"/}" "${name:-${key}}" "${name:-${app}/${key}}" "${subnet}"
         done < <(yq -r '(.networks // {}) | to_entries[] | .key as $key |
-            ((.value // {}).name // $key) as $name |
             ((.value // {}).ipam.config // [])[] | select(.subnet != null) |
-            [$name, .subnet] | @tsv' "${file}")
+            [$key, .subnet] | @tsv' "${file}")
     done
 }
 
@@ -48,25 +62,25 @@ ipv4_range() {
 
 # Prints one line per pair of networks whose subnets overlap, and per subnet
 # that is not an IPv4 CIDR. Subnets from ${VARIABLES} (the arr-egress macvlan
-# reads its LAN subnet from secrets) are skipped. The same network name
-# declared twice with the same subnet (a base file and a server override) is
-# one network, not a collision. Servers are not told apart: a subnet is kept
+# reads its LAN subnet from secrets) are skipped. The same network declared
+# twice with the same subnet (a base file and a server override) is one
+# network, not a collision. Servers are not told apart: a subnet is kept
 # unique repository-wide so an app can move between svlnas and svlazext.
 subnet_overlaps() {
-    local root="$1" file name subnet range i j
-    local -a files=() names=() subnets=() firsts=() lasts=()
-    while IFS=$'\t' read -r file name subnet; do
+    local root="$1" file name identity subnet range i j
+    local -a files=() names=() identities=() subnets=() firsts=() lasts=()
+    while IFS=$'\t' read -r file name identity subnet; do
         [[ "${subnet}" == *'$'* ]] && continue
         if ! range="$(ipv4_range "${subnet}")"; then
             printf '%s: %s claims %s, not an IPv4 CIDR\n' "${file}" "${name}" "${subnet}"
             continue
         fi
-        files+=("${file}") names+=("${name}") subnets+=("${subnet}")
+        files+=("${file}") names+=("${name}") identities+=("${identity}") subnets+=("${subnet}")
         firsts+=("${range% *}") lasts+=("${range#* }")
     done < <(subnet_claims "${root}")
     for ((i = 0; i < ${#subnets[@]}; i++)); do
         for ((j = i + 1; j < ${#subnets[@]}; j++)); do
-            [ "${names[i]}" = "${names[j]}" ] && [ "${subnets[i]}" = "${subnets[j]}" ] && continue
+            [ "${identities[i]}" = "${identities[j]}" ] && [ "${subnets[i]}" = "${subnets[j]}" ] && continue
             if [ "${firsts[i]}" -le "${lasts[j]}" ] && [ "${firsts[j]}" -le "${lasts[i]}" ]; then
                 printf '%s: %s (%s) overlaps %s: %s (%s)\n' \
                     "${files[i]}" "${names[i]}" "${subnets[i]}" "${files[j]}" "${names[j]}" "${subnets[j]}"
@@ -75,16 +89,21 @@ subnet_overlaps() {
     done
 }
 
-# Writes services/<app>/<file> under $1 with one network per "<name>=<subnet>".
+# Writes services/<app>/<file> under $1 with one network per
+# "<key>[@<name>]=<subnet>".
 write_compose() {
-    local root="$1" path="$2" pair
+    local root="$1" path="$2" pair key
     shift 2
     mkdir -p "${root}/services/${path%/*}"
     {
         printf -- '---\nnetworks:\n'
         for pair in "$@"; do
-            printf '  %s:\n    enable_ipv6: false\n    ipam:\n      config:\n        - subnet: %s\n' \
-                "${pair%%=*}" "${pair#*=}"
+            key="${pair%%=*}"
+            printf '  %s:\n' "${key%%@*}"
+            if [[ "${key}" == *@* ]]; then
+                printf '    name: %s\n' "${key#*@}"
+            fi
+            printf '    enable_ipv6: false\n    ipam:\n      config:\n        - subnet: %s\n' "${pair#*=}"
         done
     } >"${root}/services/${path}"
 }
@@ -165,4 +184,16 @@ write_compose() {
     run subnet_overlaps "${root}"
     assert_success
     assert_output 'services/other/compose.yaml: typo claims 172.30.100.300/29, not an IPv4 CIDR'
+}
+
+@test "#1563: unnamed networks belong to their stack, and an override inherits the base name" {
+    # Two stacks' unnamed default networks are distinct networks. An override
+    # that repeats backend without name: is still app-backend.
+    local root="${BATS_TEST_TMPDIR}/repo"
+    write_compose "${root}" a/compose.yaml default=172.30.100.64/29 backend@app-backend=172.30.100.72/29
+    write_compose "${root}" a/compose.svlazext.yaml backend=172.30.100.72/29
+    write_compose "${root}" b/compose.yaml default=172.30.100.64/29
+    run subnet_overlaps "${root}"
+    assert_success
+    assert_output 'services/a/compose.yaml: default (172.30.100.64/29) overlaps services/b/compose.yaml: default (172.30.100.64/29)'
 }
