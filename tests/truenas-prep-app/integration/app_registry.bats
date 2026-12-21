@@ -15,7 +15,7 @@ teardown() {
   prep_common_teardown
 }
 
-@test "load_app_config: loads exactly the 21 approved simple-model accounts" {
+@test "load_app_config: loads exactly the approved simple-model accounts" {
   local row app account_id admin_group_member
   local -a cases=(
     "adguard|3101|false"
@@ -39,6 +39,8 @@ teardown() {
     "trek|3134|false"
     "trek-export|3137|false"
     "unifi|3108|false"
+    "vector|3146|false"
+    "victoria|3142|false"
     "warehouse|3139|false"
     "wmbusmeters|3123|false"
   )

@@ -24,9 +24,9 @@ first change of a series; see [Roadmap](#roadmap).
     change, and svlazext keeps Grafana Cloud until it has its own stack.
 
 Alloy writes svlnas metrics to `victoria-metrics` over the internal
-`victoria-backend` network. VictoriaLogs stays empty until Alloy writes logs
-here in a later change. VictoriaMetrics also scrapes itself every 60 seconds
-(`-selfScrapeInterval=60s`).
+`victoria-backend` network. [Vector](vector.md) writes svlnas Docker container
+logs to `victoria-logs` over the same network. VictoriaMetrics also scrapes
+itself every 60 seconds (`-selfScrapeInterval=60s`).
 
 ## Compose Files
 
@@ -110,11 +110,11 @@ without a health check as healthy. Gatus probes `/health` on both instead.
 
 ### Networks
 
-| Network             | Members                                      | Access                                                             |
-| ------------------- | -------------------------------------------- | ------------------------------------------------------------------ |
-| `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik | IPv4-only bridge owned by this stack; Traefik joins it as external |
-| `victoria-backend`  | `victoria-metrics`, Alloy                    | Internal IPv4-only bridge owned by this stack; Alloy's write path  |
-| None                | `victoria-init`                              | `network_mode: none`                                               |
+| Network             | Members                                            | Access                                                                         |
+| ------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik       | IPv4-only bridge owned by this stack; Traefik joins it as external             |
+| `victoria-backend`  | `victoria-metrics`, `victoria-logs`, Alloy, Vector | Internal IPv4-only bridge owned by this stack; Alloy's and Vector's write path |
+| None                | `victoria-init`                                    | `network_mode: none`                                                           |
 
 Alloy joins `victoria-backend` as an external network. dccd retries Alloy
 after this stack when the network does not exist yet.

@@ -413,6 +413,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                                                 |
 | 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                                          |
 | 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                                          |
+| 3146    | `svc-app-vector`          | vector; vector-init ownership target (not provisioned yet)                                                                    | Read-only pipeline config (`./config`); no runtime writes                   |
 | 3142    | `svc-app-victoria`        | victoria-metrics, victoria-logs; victoria-init ownership target (not provisioned yet)                                         | No                                                                          |
 | 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                             | Read-only SQL init hook (`./config`); no runtime writes                     |
 | 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                                            |
@@ -649,7 +650,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, TREK, Victoria, and Warehouse use only their dedicated primary groups; they require no
+changedetection.io, Open Archiver, Pocket ID, TREK, Vector, Victoria, and Warehouse use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -680,11 +681,11 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **24 app stacks** using the existing dedicated
+The registry currently declares **25 app stacks** using the existing dedicated
 account model: `adguard`, `airtrail`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
 `open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
-`victoria`, `warehouse`, and `wmbusmeters`.
+`vector`, `victoria`, `warehouse`, and `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
 For a Pocket ID rebuild, use its
@@ -1588,6 +1589,27 @@ shared-purpose group or SMB access is needed.
 backup image manages its output ownership separately. Storage-layer backup
 coverage of the child dataset still needs verification after deployment. See
 [Restore Warehouse](BACKUP.md#restore-warehouse).
+
+### Vector Dataset
+
+Registry key `vector` declares the account below (`account_id: 3146`,
+`admin_group_member: false`) and the `vm-pool/apps/services/vector` dataset.
+The [rollout after merge](services/vector.md#rollout-after-merge) provisions
+them with `truenas-prep-app.sh vector`. No shared-purpose group or SMB access is
+needed.
+
+| Username         | UID  | Primary group    | Primary GID | Shared memberships | Services using the identity              |
+| ---------------- | ---- | ---------------- | ----------- | ------------------ | ---------------------------------------- |
+| `svc-app-vector` | 3146 | `svc-app-vector` | 3146        | None               | `vector`; `vector-init` ownership target |
+
+| Path            | Classification and protection                                                                                           |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `./config`      | Git-tracked pipeline config (`vector.yaml`), mounted read-only; never chowned                                           |
+| `./data/vector` | Sink disk buffer only; no docker_logs checkpoints (regeneratable cache); owned by `3146:3146`, created by `vector-init` |
+
+`vector-docker-proxy` runs as root by design and mounts only the Docker socket,
+read-only. There is no database and no `db-backup` sidecar; see the
+[Vector persistent state](services/vector.md#persistent-state).
 
 ### Victoria Dataset
 
