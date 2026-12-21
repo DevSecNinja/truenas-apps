@@ -56,7 +56,7 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
 
 - Images must always include an explicit registry prefix (e.g. `docker.io/library/busybox`, `ghcr.io/gethomepage/homepage`). Bare image names like `busybox` or `user/image` are not allowed — Docker's implicit `docker.io` default is not reliable across runtimes and Renovate cannot enforce the correct registry without it
 - Images are digest-pinned (`@sha256:...`) — Renovate manages updates via PRs
-- Services built from source (no published image) must pin the git `build:` context to a full commit SHA (`<repo>.git#<sha>`, never a branch) and carry a `# renovate: datasource=git-refs depName=<repo URL> currentValue=main` comment directly above the `build:` line. Renovate then proposes each new upstream commit as a manual-merge PR, and the upstream diff must be reviewed because the code runs on the host. See [Gatus](services/gatus.md#sidecar-build) (`gatus-sidecar`) for the example
+- Services built from source (no published image) need a [local build exception](#image-selection-local-builds-by-exception). They must pin the git `build:` context to a full commit SHA (`<repo>.git#<sha>`, never a branch) and carry a `# renovate: datasource=git-refs depName=<repo URL> currentValue=main` comment directly above the `build:` line. Renovate then proposes each new upstream commit as a manual-merge PR, and the upstream diff must be reviewed because the code runs on the host. See [Gatus](services/gatus.md#sidecar-build) (`gatus-sidecar`) for the example
 - Keep the complete image reference on a literal `image:` source line for Renovate and repository scanners. To share an image, use an `x-app` mapping containing `image:` and merge it with `<<: *app-image`, not a scalar image alias; the extension key must not end in `image`. Prefer unquoted references without inline comments and verify extraction and updates — see “Anti-pattern: Hidden image scalars” in `.github/skills/new-docker-app/SKILL.md`.
 - Every imported image must receive an [upstream dependency maintenance review](#image-selection-upstream-dependency-maintenance); pinning, a fresh tag, and runtime hardening do not establish dependency security.
 - When the same image is published on several registries, prefer the `docker.io` copy — see [Image Selection: Registry Preference](#image-selection-registry-preference) below.
@@ -448,6 +448,50 @@ The scan gate uses `--ignore-unfixed`, so a CRITICAL finding without a fixed ver
 - **Non-blocking.** The gate is unchanged: the SARIF scan still runs `--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml`. A failed exposure derivation, risk scan or report only raises a warning; it never fails the job or changes which code scanning alerts open or close. Without exposure data, every image ranks as `unknown`.
 
 The report is in the job summary of the "Trivy image vulnerability scan" job in the Image Security workflow (`.github/workflows/image-security.yml`). The workflow enables it with `IMAGE_RISK_REPORT=true`; without it, the scan script runs the gate only. Locally, `bash scripts/gha-image-risk-report.sh EXPOSURE_JSON [IMAGE TRIVY_JSON]...` prints it to stdout.
+
+## Image Selection: Local Builds by Exception
+
+Every service runs a CI-built, digest-pinned image by default. A Compose
+service with `build:` instead of a pinned `image:` is a **local build**:
+`scripts/dccd.sh` builds it on the host at deploy time, so it skips the weekly
+Trivy image scan, image attestation, the SBOM and
+the 14-day soak. Local builds are allowed only by exception. When upstream
+publishes no usable image, build one in CI from a first-party builder
+repository instead (as `ghcr.io/devsecninja/excalidraw` does) and pin it like
+any other image.
+
+A local build exception lives in the service README as a `text` block. It
+reuses the [Exception Risk Statements](#exception-risk-statements) fields and
+approval rules, with a `Build:` line instead of `Image:`:
+
+```text
+Status:            PROPOSED - NOT APPROVED
+Build:             <service> (services/<app>/compose.yaml)
+Source:            <build context pinned to a full commit SHA, and the hosts that build it>
+Reason:            <why no CI-built, pinned image exists>
+Skipped controls:  <scans, attestation, SBOM and soak the build skips>
+Impact:            <what a compromised or vulnerable build could do in this container>
+Exposure:          <tier from scripts/image-exposure.sh, then the routes, ports or networks behind it>
+Likelihood:        <low/medium/high, from exposure, source pinning and review>
+Risk:              <low/medium/high: impact combined with likelihood>
+Compensating:      <controls>
+Proposed expiry:   <date, with the exit criteria that end the exception early>
+Approved by:
+Approval date:
+Review date:
+```
+
+`scripts/check-local-builds.sh` enforces it. It fails when a service in any
+`services/*/compose*.yaml` has `build:` without a block naming that service
+in `services/<app>/README.md`, when a block misses `Status:`, `Source:`,
+`Reason:`, `Impact:`, `Exposure:`, `Likelihood:` or `Risk:`, when the first
+date in `Expiry:` (or `Proposed expiry:`) has passed, and when a block names a
+service that no longer uses `build:`. `tests/local-builds/` runs it in CI and
+the `local-builds` Lefthook command runs it before commit. Like the other
+exception checks, it accepts a proposed block so the change can be reviewed
+and does not inspect the approval fields; the owner approves the exception
+before the PR that adds or keeps the build merges. Remove the block in the
+same PR that replaces the build with a pinned image.
 
 ## Image Selection: Registry Preference
 

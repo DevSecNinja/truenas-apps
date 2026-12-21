@@ -120,7 +120,7 @@ docs/
 
 Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID/GID, storage, multi-server) before editing any compose file. Key rules:
 
-- **Images**: Always include explicit registry prefix (`docker.io/library/...`, `ghcr.io/...`). Always digest-pinned (`@sha256:...`). Bare names like `busybox` are forbidden.
+- **Images**: Always include explicit registry prefix (`docker.io/library/...`, `ghcr.io/...`). Always digest-pinned (`@sha256:...`). Bare names like `busybox` are forbidden. A local build (`build:` instead of a pinned `image:`) needs a [local build exception](../docs/ARCHITECTURE.md#image-selection-local-builds-by-exception) in the service README; `scripts/check-local-builds.sh` enforces it.
 - **Image adoption**: Apply [Upstream Dependency Maintenance](../docs/ARCHITECTURE.md#image-selection-upstream-dependency-maintenance) to every imported app, sidecar, init, and build-stage/base image; digest pinning and hardening are not dependency-security approval.
 - **Security**: Every container must have `read_only: true`, `no-new-privileges`, `cap_drop: ALL`, `mem_limit`, `pids_limit: 100`. Add `cap_add` only when provably required with a comment explaining why.
 - **Health checks**: Mandatory on every service (required for `--wait` deploys).

@@ -96,6 +96,11 @@ glob = [".trivyignore.yaml", "trivyignore.schema.json"]
 run = "bash scripts/check-exception-statements.sh"
 glob = ["services/*/README.md", "scripts/check-exception-statements.sh"]
 
+[pre-commit.commands.local-builds]
+# Fast offline guard: a Compose build: needs a local build exception in the service README.
+run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/local-builds"
+glob = ["services/*/compose*.yaml", "services/*/compose*.yml", "services/*/README.md", "scripts/check-local-builds.sh", "tests/local-builds/**"]
+
 [pre-commit.commands.image-security-tests]
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/image-security"
 glob = ["scripts/image-exposure.sh", "scripts/gha-image-risk-report.sh", "scripts/check-exception-statements.sh", "image-exposure.yaml", "image-exposure.schema.json", ".trivyignore.yaml", "trivyignore.schema.json", "tests/image-security/**"]
