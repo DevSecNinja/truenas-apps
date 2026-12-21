@@ -2,8 +2,8 @@
 
 [Vector](https://vector.dev/) log collector for svlnas. It ships the Docker
 container logs of every svlnas container to the local
-[VictoriaLogs](victoria.md) and replaces Grafana Alloy's Docker log pipeline
-on that host. Tracked in
+[VictoriaLogs](victoria.md). During a parity period it runs next to Grafana
+Alloy, which still ships the same logs to Grafana Cloud. Tracked in
 [#1605](https://github.com/DevSecNinja/truenas-apps/issues/1605), part of
 [#1523](https://github.com/DevSecNinja/truenas-apps/issues/1523). This is the
 first collector change of a series; see [Roadmap](#roadmap).
@@ -24,9 +24,15 @@ first collector change of a series; see [Roadmap](#roadmap).
         day old image btw." See [Soak Waiver](#soak-waiver).
     - 17:11 (earlier): keep the warehouse, SQL and exec privacy drops on the
         local VictoriaLogs path too.
-- **Scope of this change.** Only svlnas Docker container logs move. The svlnas
-    journal still goes through Alloy to Grafana Cloud, and svlazext keeps Alloy
-    for everything, until the follow-up changes in the [Roadmap](#roadmap).
+- **Scope of this change.** Vector adds svlnas Docker container logs to
+    VictoriaLogs. Alloy keeps shipping them to Grafana Cloud, so both paths run
+    in parallel until Vector is verified. Alloy's svlnas Docker tail is
+    dropped in the next change, together with the journal move. Dropping it in
+    this change was rejected: a scheduled DCCD run after merge could disable
+    Alloy's tail before the Vector Custom App is provisioned. The svlnas
+    journal still goes through Alloy to Grafana Cloud, and svlazext keeps
+    Alloy for everything, until the follow-up changes in the
+    [Roadmap](#roadmap).
 
 ## Compose Files
 
@@ -36,11 +42,8 @@ first collector change of a series; see [Roadmap](#roadmap).
 - `services/traefik/compose.yaml`: Traefik joins `vector-frontend`.
 - `services/victoria/compose.yaml`: `victoria-logs` joins `victoria-backend`,
     Vector's push path.
-- `services/alloy/config/config.alloy`: `discovery.relabel "containers"` drops
-    every target on svlnas; see
-    [Container Logs on svlnas](alloy.md#container-logs-on-svlnas).
-- `tests/vector/config.bats` and `tests/vector/docker.vector-test.yaml`: see
-    [Tests](#tests).
+- `tests/vector/config.bats`, `tests/vector/e2e/pipeline.bats` and
+    `tests/vector/docker.vector-test.yaml`: see [Tests](#tests).
 
 ## Access
 
@@ -80,8 +83,8 @@ All image references are digest-pinned in `compose.yaml`.
 
 `vector` and `vector-init` set `no-new-privileges`, `cap_drop: ALL`, a
 read-only root filesystem, a memory limit and `pids_limit: 100`. `vector`
-adds a `/tmp` tmpfs. `vector-init` mounts only `./data` and never touches
-`./config`.
+adds a `/tmp` tmpfs and sets `hostname: vector` (see [Own Logs](#own-logs)).
+`vector-init` mounts only `./data` and never touches `./config`.
 
 `vector-docker-proxy` runs as root by design, because it needs the Docker
 socket. `cap_drop: ALL` is therefore omitted, as on every other socket proxy
@@ -133,8 +136,8 @@ after the Victoria stack when the network does not exist yet. See the
 
 ## Pipeline and Filters
 
-`config/vector.yaml` defines one pipeline. The labels and drops match what
-Alloy's Docker pipeline did on svlnas.
+`config/vector.yaml` defines one pipeline. The labels and drops match Alloy's
+Docker pipeline.
 
 ```mermaid
 flowchart LR
@@ -161,12 +164,19 @@ on each record as regular fields.
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Containers labelled `alloy.logs=false`           | They log with Docker's `none` driver; `tests/alloy/logging.bats` requires the label on every such service                                 |
 | Compose project `ix-warehouse` or `warehouse`    | PostgreSQL can quote row values, and agents read VictoriaLogs (owner decision 2026-12-21). `ix-warehouse-docs` and similar names are kept |
-| Lines older than 167 hours                       | Same limit as Alloy, so a re-read of a long-lived container's log after a restart cannot flood the store                                  |
+| Lines older than 167 hours                       | Same limit as Alloy's Docker pipeline; a guard against old lines reaching the store                                                       |
 | Vector's own error for a `none`-driver container | Vector logs it once a minute per such container (see below); other Vector errors are kept                                                 |
 
-The sink's own health check is disabled. The disk buffer keeps lines across
-VictoriaLogs restarts and short outages; 256 MiB is Vector's minimum disk
-buffer size.
+The sink's own health check is disabled. The disk buffer keeps events that
+Vector has already collected across a VictoriaLogs outage or a Vector
+restart; 256 MiB is Vector's minimum disk buffer size.
+
+### Own Logs
+
+`docker_logs` skips the container whose ID starts with Vector's hostname.
+Docker's default hostname is the container ID, which hid Vector's own logs,
+including sink errors. `vector` therefore sets `hostname: vector`. A podman
+test on 2026-12-21 confirmed that Vector's own lines now reach VictoriaLogs.
 
 ### Retry Backoff
 
@@ -176,10 +186,28 @@ default 2-second retry, Vector called the proxy about 120 times a minute for
 each such container (measured). With `retry_backoff_secs: 60` it made 2 log
 requests in 2 minutes.
 
-Other containers resume from their last timestamp after an error, so the
-longer backoff can delay logs but does not lose them. Name-based
-`exclude_containers` was rejected: it matches name prefixes, so `trek` would
-also exclude `trek-export`.
+Within one Vector run, a container's tail resumes from its last seen
+timestamp after an error, so the longer backoff can delay a container's logs
+but does not lose them. Across Vector restarts nothing is replayed; see
+[Restarts and Gaps](#restarts-and-gaps). Name-based `exclude_containers` was
+rejected: it matches name prefixes, so `trek` would also exclude
+`trek-export`.
+
+### Restarts and Gaps
+
+`docker_logs` starts each tail at Vector's own start time and keeps its
+positions in memory only. It does not persist checkpoints. Logs that
+containers write while Vector is stopped are never collected.
+
+- **Measured:** on 2026-12-21 in podman, Vector was stopped for 20 seconds
+    while an app logged one line per second. Exactly those 21 lines (26 to
+    46) never arrived; every line before and after did.
+- **Vector redeploy:** loses a few seconds of logs.
+- **Host reboot:** loses what containers log before Vector is up.
+- **Mitigation:** Docker keeps the source logs on the host (`docker logs`,
+    Dozzle). During the parity period Alloy also ships them to Grafana Cloud.
+
+**Accepted gap: pending owner decision.**
 
 ## Secrets
 
@@ -189,9 +217,16 @@ dccd decrypts `secret.sops.env` to the ignored `.env`. It holds one value.
 | ------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `DOMAINNAME` | User-supplied (shared value) | Host name in the `vector-monitor` router rule and the Gatus `Host` header. `vector-init` fails when it is empty, `GENERATE` or `CHANGE_ME` |
 
-The value is empty in the committed file. The owner sets it before the first
-deploy; see [Rollout After Merge](#rollout-after-merge). Never commit the
-value in plaintext.
+The owner set the value on 2026-12-21; it is committed encrypted. To change it
+later, edit it from a worktree on a Windows workstation with the PowerShell
+DotfilesHelpers module, then commit the encrypted file signed:
+
+```powershell
+mise install
+Invoke-SopsOp -File services/vector/secret.sops.env -Variable DOMAINNAME
+```
+
+Never commit the value in plaintext.
 
 ## Persistent State
 
@@ -199,11 +234,12 @@ value in plaintext.
 | --------------- | ----------------------------- | ----------------------- | ------------------------------------------ |
 | `./data/vector` | `/var/lib/vector` in `vector` | **Regeneratable cache** | vm-pool 3-layer; host verification pending |
 
-`./data/vector` holds the `docker_logs` checkpoints and the sink's disk
-buffer. Losing it at most re-reads or drops a few minutes of buffered log
-lines; Docker keeps the source logs. There is no database and no backup
-sidecar. `./config` is Git-tracked and mounted read-only. The stack has no
-`./backups`. The path is also listed in the
+`./data/vector` holds only the sink's disk buffer. `docker_logs` keeps no
+checkpoints there (see [Restarts and Gaps](#restarts-and-gaps)). Losing the
+directory drops only events still waiting in the buffer; Docker keeps the
+source logs. There is no database and no backup sidecar. `./config` is
+Git-tracked and mounted read-only. The stack has no `./backups`. The path is
+also listed in the
 [Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
 
 ## Upstream Dependency Maintenance
@@ -213,7 +249,7 @@ Reviewed **2026-12-21** under
 
 | Image                                                 | Flag            | Confidence | HIGH/CRITICAL                                                       | Decision                                              |
 | ----------------------------------------------------- | --------------- | ---------- | ------------------------------------------------------------------- | ----------------------------------------------------- |
-| `dhi.io/vector:0.64.0-debian13`                       | well maintained | high       | Trivy: none. Docker Scout: 24 HIGH, none fixable (no fixed version) | Approved under the [soak waiver](#soak-waiver)        |
+| `dhi.io/vector:0.64.0-debian13`                       | well maintained | medium     | Trivy: none. Docker Scout: 24 HIGH, none fixable (no fixed version) | Approved under the [soak waiver](#soak-waiver)        |
 | `docker.io/library/busybox:1.38.0`                    | n/a             | n/a        | n/a                                                                 | Reused; shared pin, see [BusyBox Init](#busybox-init) |
 | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | n/a             | n/a        | n/a                                                                 | Reused; see [Socket Proxy](#socket-proxy)             |
 
@@ -221,24 +257,59 @@ Reviewed **2026-12-21** under
 
 - **Artifact:**
     `dhi.io/vector:0.64.0-debian13@sha256:ca9125009683649bc4a7bef9f3eeef202b9432aa9f5b6b4c3bfa23d286225120`,
-    a multi-arch index for `linux/amd64` and `linux/arm64`. Its
-    `com.docker.dhi.created` label dates the build to 2026-12-16 02:16Z.
+    a manifest list for `linux/amd64` and `linux/arm64`. The amd64 manifest
+    is
+    `sha256:0eb2176c8516e709d3bbec925f63015bebd306afad4c1d6d62cc86f757a20fd1`.
+    Its `com.docker.dhi.created` label dates the build to 2026-12-16 02:16Z.
 - **Source:** a [Docker Hardened Image](https://hub.docker.com/hardened-images/catalog)
-    of Vector, licensed MPL-2.0.
+    of Vector, licensed MPL-2.0. DHI publishes an SBOM and SLSA provenance
+    attestations for it. The catalog's package inventory lists 31 packages:
+    the Debian 13 base (`base-files`, `ca-certificates`, glibc) and the
+    `vector` package.
 - **Release cadence:** Vector releases about every two weeks: 0.60 on
-    2026-10-19 to 0.64 on 2026-12-14.
+    2026-10-19 to 0.64 on 2026-12-14. The next release, 0.65.0, is expected
+    around 2026-12-28. Renovate proposes it after its 14-day soak.
+- **Published policies:**
+    [SECURITY.md](https://github.com/vectordotdev/vector/blob/master/SECURITY.md)
+    describes the vulnerability reporting process, signed commits, protected
+    branches and required reviews.
+- **Dependency tracking:**
+    [Dependabot](https://github.com/vectordotdev/vector/blob/master/.github/dependabot.yml)
+    runs monthly for `cargo`, `docker` and `github-actions`.
+    [`cargo deny`](https://github.com/vectordotdev/vector/blob/master/.github/workflows/deny.yml)
+    checks dependencies against RustSec advisories daily at 05:00 UTC and on
+    pull requests, configured in `deny.toml`.
+- **Effective delivery:** the fixes merged after the v0.64.0 release
+    (2026-12-14) have not reached this artifact. They explain why Docker Scout
+    marks its HIGH findings as "Awaiting upstream fix". Recent merged
+    dependency fixes in `vectordotdev/vector`:
+    - [#27463](https://github.com/vectordotdev/vector/pull/27463),
+        2026-12-07: VRL bump.
+    - [#27547](https://github.com/vectordotdev/vector/pull/27547),
+        2026-12-11: VRL SHA.
+    - [#27592](https://github.com/vectordotdev/vector/pull/27592),
+        2026-12-17: Quinn lockfile.
+    - [#27616](https://github.com/vectordotdev/vector/pull/27616),
+        2026-12-18: legacy zstd 0.13.4.
+    - [#27621](https://github.com/vectordotdev/vector/pull/27621),
+        2026-12-21: OpenID Connect for Pulsar.
 - **Trivy:** Trivy 0.77.0 on 2026-12-21, during the collector spike, scanned
-    the amd64 build of this tag: 0 HIGH/CRITICAL.
-- **Docker Scout:** the DHI catalog lists 24 HIGH findings, all in the
-    `vector` package itself. They are Rust dependency advisories, such as
-    CVE-2026-123587 and CVE-2026-123605, and all are marked "Awaiting upstream
-    fix". No fixed version exists, so none is fixable today. The repository
-    gate blocks only fixable HIGH/CRITICAL findings.
-- **Gaps:** no arm64 scan is recorded. Recheck the Scout findings when a
-    Vector release fixes them.
-- **Flag:** **well maintained**, confidence **high**.
+    the amd64 build: 0 HIGH/CRITICAL.
+- **Docker Scout:** the DHI catalog lists 0 critical, 24 high, 13 medium and
+    5 low findings. All 24 HIGH findings are in the `vector` package itself.
+    They are Rust dependency advisories, such as CVE-2026-123587 and
+    CVE-2026-123605, and all are marked "Awaiting upstream fix". No fixed
+    version exists, so none is fixable today. The repository gate blocks only
+    fixable HIGH/CRITICAL findings.
+- **Gaps:** the arm64 build was not scanned, because this environment has no
+    dhi.io login. svlnas is amd64. svlazext (arm64) does not use this image
+    until a later change, which must scan arm64 first. Recheck the Scout
+    findings when a Vector release fixes them.
+- **Flag:** **well maintained**, confidence **medium**: arm64 is unscanned,
+    and the Scout HIGH findings await an upstream release.
 - **Decision:** **approved** under the owner's
-    [soak waiver](#soak-waiver).
+    [soak waiver](#soak-waiver) for this exact digest. No HIGH/CRITICAL
+    finding is fixable.
 
 ### Socket Proxy
 
@@ -272,17 +343,18 @@ digests. Later Renovate updates soak for the normal 14 days.
 
 ## Tests
 
-| Test                                   | What it checks                                                                                                                                                 |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/alloy/logging.bats`             | svlnas Alloy drops every Docker target, and Vector sets `HOSTNAME_OVERRIDE=svlnas`                                                                             |
-| `tests/vector/config.bats`             | Hardening, digest-pinned images, the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), networks and the Gatus monitor |
-| `tests/vector/docker.vector-test.yaml` | Vector's own unit tests, 11 cases: labels, the opt-out label, both warehouse project names, the 167-hour limit and the `none`-driver error drop                |
+| Test                                   | What it checks                                                                                                                                                                                 |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/vector/config.bats`             | Offline static checks, 6 tests: hardening, digest-pinned images, the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), networks and the Gatus monitor |
+| `tests/vector/e2e/pipeline.bats`       | Opt-in E2E: runs `vector test` with the unit tests below against `config/vector.yaml` and expects all 11 cases to pass                                                                         |
+| `tests/vector/docker.vector-test.yaml` | Vector's own unit tests, 11 cases: labels, the opt-out label, both warehouse project names, the 167-hour limit and the `none`-driver error drop                                                |
 
-`config.bats` runs the unit tests with `vector test` in
-`docker.io/timberio/vector:0.64.0-distroless-libc`, the same Vector release,
-which needs no dhi.io login. It needs docker or podman, so it runs in CI and
-skips on a workstation without either. The `vector-tests` pre-commit hook runs
-`tests/vector`.
+The `vector-tests` pre-commit hook runs `config.bats`. `pipeline.bats` runs on
+GitHub Actions in the existing E2E job, whose test directories include
+`tests/vector/e2e`, or locally with `VECTOR_E2E=1`. It needs docker or podman
+and pulls the public upstream image
+`docker.io/timberio/vector:0.64.0-distroless-libc`, the same Vector release as
+the deployed image. It never pulls the DHI image, so it needs no dhi.io login.
 
 A runtime test with podman on 2026-12-21 ran Vector 0.64.0 as UID 3146 with a
 read-only root and `cap_drop: ALL`, the pinned socket proxy with these flags,
@@ -292,30 +364,18 @@ fields. Warehouse containers and `alloy.logs=false` containers sent 0 lines.
 
 ## Grafana Cloud
 
-svlnas Docker container logs no longer reach Grafana Cloud. Query them in the
+Nothing changes in Grafana Cloud during the parity period: Alloy still ships
+svlnas Docker container logs, the svlnas journal and all svlazext logs there.
+Vector sends the same svlnas container logs to VictoriaLogs. Query them in the
 VictoriaLogs UI at `https://victoria-logs.${DOMAINNAME}/select/vmui/`, for
-example `{host="svlnas", job="docker", compose_service="dozzle"}`. The svlnas
-journal and all svlazext logs still go to Grafana Cloud through Alloy.
+example `{host="svlnas", job="docker", compose_service="dozzle"}`. Once Alloy's
+svlnas Docker tail is dropped in the next change, svlnas container logs reach
+only VictoriaLogs.
 
 ## Rollout After Merge
 
-### Before Merge: Set DOMAINNAME
-
-`DOMAINNAME` is still empty. On a Windows workstation with the PowerShell
-DotfilesHelpers module, set it from a worktree of this branch, then commit the
-encrypted file signed. Replace `<worktree path>` with the local path of that
-worktree:
-
-```powershell
-Set-Location <worktree path>
-mise install
-Invoke-SopsOp -File services/vector/secret.sops.env -Variable DOMAINNAME
-```
-
-### On svlnas
-
-The aliases must already be sourced from
-`/mnt/vm-pool/apps/scripts/aliases.sh`.
+`DOMAINNAME` is already set (see [Secrets](#secrets)). On `svlnas`, the
+aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`.
 
 1. Pull the merged changes and decrypt secrets for this app only:
 
@@ -341,11 +401,11 @@ The aliases must already be sourced from
     services: {}
     ```
 
-4. Run the full deployment. It also redeploys Alloy with the svlnas drop rule
-    and Victoria with `victoria-logs` on `victoria-backend`:
+4. Deploy. The next scheduled DCCD run (every 30 to 60 minutes) deploys it.
+    For a manual run:
 
     ```sh
-    dccd-all
+    dccd-app vector
     ```
 
 5. First-run checks:
@@ -353,7 +413,8 @@ The aliases must already be sourced from
     - In the VictoriaLogs UI, `{host="svlnas", job="docker"}` returns recent
         container lines.
     - `{compose_project=~"ix-warehouse|warehouse"}` returns nothing.
-    - `docker logs alloy` shows no Docker tail errors.
+    - `{host="svlnas", container="vector"}` returns Vector's own lines.
+    - Grafana Cloud still receives `{host="svlnas", job="docker"}` from Alloy.
 
 See the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout)
@@ -368,7 +429,8 @@ and the [Vector dataset](../INFRASTRUCTURE.md#vector-dataset).
 
 1. **svlnas journal:** move the journal from Alloy to Vector, with the upstream
     `timberio/vector` Debian image and `journalctl`. The SQL and exec privacy
-    drops move with it (owner decision 2026-12-21, 17:11).
+    drops move with it (owner decision 2026-12-21, 17:11). The same change
+    drops Alloy's svlnas Docker tail, after Vector is verified here.
 2. **Metrics:** move svlnas metrics from Alloy to vmagent and node_exporter.
 3. **svlazext:** replace Alloy there with Vector and the same alternatives.
 4. **Retire Alloy** once nothing depends on it.
@@ -378,8 +440,8 @@ and the [Vector dataset](../INFRASTRUCTURE.md#vector-dataset).
 - **Image updates:** every new tag or digest needs a fresh exact-artifact
     review and the normal 14-day soak before it merges. The
     [soak waiver](#soak-waiver) covers only the current digest.
-- **Test image:** keep `VECTOR_TEST_IMAGE` in `tests/vector/config.bats` on
-    the same Vector release as the deployed DHI image.
+- **Test image:** keep `VECTOR_TEST_IMAGE` in `tests/vector/e2e/pipeline.bats`
+    on the same Vector release as the deployed DHI image.
 - **`none` logging driver:** a new service with `logging.driver: none` needs
     the `alloy.logs=false` label. `tests/alloy/logging.bats` enforces it, and
     Vector drops the service's error line.

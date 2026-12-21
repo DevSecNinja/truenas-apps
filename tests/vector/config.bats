@@ -1,13 +1,7 @@
 #!/usr/bin/env bats
 # Vector stack (issue #1523): hardening, the read-only Docker proxy, networks,
-# and the Docker log pipeline's behaviour. The behaviour tests run Vector's own
-# unit tests (tests/vector/*.vector-test.yaml) against the real config with
-# `vector test` in a container. They need docker or podman, so they run in CI
-# and skip on a workstation without either.
-
-# Same Vector release as the deployed DHI image; upstream because the test
-# runner needs no dhi.io login.
-VECTOR_TEST_IMAGE="docker.io/timberio/vector:0.64.0-distroless-libc@sha256:f75f686abdee401e65ea3c09f8d7cb404ee26b06716ff205b83c2835ceba1ad3"
+# and the Docker log pipeline's configuration. Offline: reads tracked files
+# only. The pipeline's behaviour is tested by tests/vector/e2e (vector test).
 
 setup_file() {
     command -v yq >/dev/null || {
@@ -99,17 +93,4 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_line 'gatus.url=http://172.30.100.6:8444/health'
     assert_line --partial 'gatus.alerts='
     refute_line --regexp 'entrypoints=https'
-}
-
-@test "Vector unit tests pass against the real config" {
-    local cli
-    cli="$(command -v docker || command -v podman || true)"
-    [[ -n "${cli}" ]] || skip "docker or podman is required to run vector test"
-    run "${cli}" run --rm -e HOSTNAME_OVERRIDE=svlnas \
-        -v "${REPO_ROOT}/services/vector/config:/config:ro" \
-        -v "${REPO_ROOT}/tests/vector:/tests:ro" \
-        "${VECTOR_TEST_IMAGE}" test /config/vector.yaml /tests/docker.vector-test.yaml
-    assert_success
-    refute_output --partial 'failed'
-    assert_output --partial 'warehouse containers on TrueNAS never reach the store ... passed'
 }

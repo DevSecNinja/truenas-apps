@@ -1605,7 +1605,7 @@ needed.
 | Path            | Classification and protection                                                                                           |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `./config`      | Git-tracked pipeline config (`vector.yaml`), mounted read-only; never chowned                                           |
-| `./data/vector` | Docker log checkpoints and the sink's disk buffer (regeneratable cache); owned by `3146:3146`, created by `vector-init` |
+| `./data/vector` | Sink disk buffer only; no docker_logs checkpoints (regeneratable cache); owned by `3146:3146`, created by `vector-init` |
 
 `vector-docker-proxy` runs as root by design and mounts only the Docker socket,
 read-only. There is no database and no `db-backup` sidecar; see the

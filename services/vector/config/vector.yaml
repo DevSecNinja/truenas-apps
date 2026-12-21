@@ -16,8 +16,9 @@ sources:
     # Containers with Docker's logging driver `none` (Pocket ID, TREK) have no
     # log reader, and docker_logs cannot skip them by label before it tails
     # them. The default 2-second retry hit the proxy about 120 times a minute
-    # per such container. Other containers resume from their last timestamp
-    # after an error, so a longer backoff delays logs but loses none.
+    # per such container. Within one Vector run, other containers resume from
+    # their last timestamp after an error, so a longer backoff delays logs but
+    # loses none. Across Vector restarts nothing is replayed (see README.md).
     retry_backoff_secs: 60
 
 transforms:

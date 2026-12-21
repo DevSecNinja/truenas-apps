@@ -54,6 +54,10 @@ services:
     # one-time soak waiver for this exact digest; see README.md.
     image: dhi.io/vector:0.64.0-debian13@sha256:ca9125009683649bc4a7bef9f3eeef202b9432aa9f5b6b4c3bfa23d286225120
     container_name: vector
+    # docker_logs skips the container whose ID starts with this hostname. The
+    # default hostname is the container ID, which would hide Vector's own logs
+    # (sink errors included) from the pipeline.
+    hostname: vector
     depends_on:
       vector-init:
         condition: service_completed_successfully
