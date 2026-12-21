@@ -1054,7 +1054,7 @@ latest run succeeded. Pocket ID, TREK and AirTrail run on svlnas; their
 documented restore evidence is synthetic, not a production restore.
 Warehouse's sidecar is configured for post-merge deployment; its
 [evidence is synthetic](#warehouse-synthetic-restore-evidence), and host
-coverage is not yet verified. Hermes is a blocked candidate; its sidecar has
+coverage is not yet verified. Hermes is not deployed yet; its sidecar has
 only [synthetic evidence](#hermes-backup-and-restore).
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
@@ -1698,10 +1698,11 @@ Upstream documents its own
 
 ## Hermes Backup and Restore
 
-Hermes is a blocked candidate and not deployed (see its
+Hermes is not deployed yet (see its
 [adoption status](services/hermes.md#adoption-status-2026-12-20)). Everything
 below is implemented and synthetically validated in rootless Podman; nothing
-has run on svlnas.
+has run on svlnas. Reusing the nfrastack image in this stack needs its own
+[sidecar exception](services/hermes.md#db-backup-sidecar-exception).
 
 `hermes-db-backup` uses the nfrastack `4.9.2` compatibility image with
 `DB01_TYPE=sqlite3` and `DB01_HOST=/hermes-data/state.db`, mounting `./data`

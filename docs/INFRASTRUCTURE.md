@@ -396,7 +396,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                                          |
 | 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                                          |
 | 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                                          |
-| 3143    | `svc-app-hermes`          | hermes-db-backup process only; `./data` is owned by the image identity `10000:10000` (blocked candidate, not provisioned)     | Read-only seed, Squid and backup files (`./config`)                         |
+| 3143    | `svc-app-hermes`          | hermes-db-backup process only; `./data` is owned by the image identity `10000:10000` (not provisioned)                        | Read-only seed, Squid and backup files (`./config`)                         |
 | 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                                            |
 | 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                                          |
 | 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                                          |
@@ -1311,10 +1311,9 @@ Pocket ID's backup-only exception does not cover Dawarich; see the
 **Nothing is provisioned (2026-12-20).** Registry key `hermes` declares
 `vm-pool/apps/services/hermes` and the `svc-app-hermes` account (UID and
 primary GID `3143`, no shared-purpose groups, `admin_group_member: false`).
-Hermes is a blocked candidate (see its
-[adoption status](services/hermes.md#adoption-status-2026-12-20)); create
-nothing until the gate is cleared and the
-[rollout](services/hermes.md#rollout-after-the-gate-clears) runs
+Its image gate is cleared by an owner-accepted exception (see its
+[adoption status](services/hermes.md#adoption-status-2026-12-20)); the
+[rollout](services/hermes.md#rollout-after-merge) runs
 `sudo bash scripts/truenas-prep-app.sh hermes`.
 
 | Path                  | Owner                                         | Purpose                                                                                  |

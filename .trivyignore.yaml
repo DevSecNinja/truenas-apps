@@ -796,3 +796,152 @@ vulnerabilities:
       via the Squid allowlist. Owner-accepted 2026-12-16 (chat instruction);
       approval record in services/airtrail/README.md.
     expired_at: 2027-03-16
+  # Hermes Agent (services/hermes): docker.io/nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+  # (linux/amd64 sha256:1baa7699ef3578af3292b740558f413459adb486b546192367da782877e7d547).
+  # The owner accepted every HIGH/CRITICAL finding of this image on 2026-12-20
+  # (chat instruction): 470 fixable ones, plus 3 CRITICALs without a fix.
+  # Entries exist only for the 6 CRITICALs, the findings the weekly scan or
+  # the risk report surface; no HIGH is in CISA KEV or has EPSS >= 0.1. Each
+  # is pinned to the exact Debian package version through purls. Approval
+  # record in services/hermes/README.md.
+  - id: CVE-2026-139281
+    purls:
+      - "pkg:deb/debian/linux-libc-dev@6.12.113-1?arch=all&distro=debian-13.7"
+    statement: >-
+      Kernel IPv6 fragment firewall bypass reported against linux-libc-dev,
+      which holds only kernel UAPI headers. Container: svlnas only (LAN or
+      WireGuard), Webapp behind Forward Auth plus Pocket ID OIDC, gateway and
+      tools as UID 10000 with no capabilities, read-only root,
+      no-new-privileges, egress only via the Squid allowlist (openrouter.ai).
+      Owner-accepted 2026-12-20 (chat instruction); approval record in
+      services/hermes/README.md.
+    impact: >-
+      In a vulnerable kernel, a crafted IPv6 fragment header bypasses firewall
+      rules.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: linux-libc-dev ships only kernel UAPI header files for
+        compiling; it contains no kernel code. The container runs on the TrueNAS
+        host kernel, which this package does not change.
+      exploitation: Not in CISA KEV; EPSS 0.016 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-03-20
+  - id: CVE-2026-143060
+    purls:
+      - "pkg:deb/debian/linux-libc-dev@6.12.113-1?arch=all&distro=debian-13.7"
+    statement: >-
+      Kernel ksmbd access-control flaw reported against linux-libc-dev, which
+      holds only kernel UAPI headers. No fix in Debian yet. Container: svlnas
+      only (LAN or WireGuard), Webapp behind Forward Auth plus Pocket ID OIDC,
+      gateway and tools as UID 10000 with no capabilities, read-only root,
+      no-new-privileges, egress only via the Squid allowlist (openrouter.ai).
+      Owner-accepted 2026-12-20 (chat instruction); approval record in
+      services/hermes/README.md.
+    impact: >-
+      In a vulnerable kernel running ksmbd, an SMB client reads files it should
+      not.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: linux-libc-dev ships only kernel UAPI header files for
+        compiling; it contains no kernel code. The container runs on the TrueNAS
+        host kernel, which this package does not change.
+      exploitation: Not in CISA KEV; EPSS 0.007 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-03-20
+  - id: CVE-2026-99083
+    purls:
+      - "pkg:deb/debian/linux-libc-dev@6.12.113-1?arch=all&distro=debian-13.7"
+    statement: >-
+      Kernel ksmbd heap out-of-bounds write reported against linux-libc-dev,
+      which holds only kernel UAPI headers. Container: svlnas only (LAN or
+      WireGuard), Webapp behind Forward Auth plus Pocket ID OIDC, gateway and
+      tools as UID 10000 with no capabilities, read-only root,
+      no-new-privileges, egress only via the Squid allowlist (openrouter.ai).
+      Owner-accepted 2026-12-20 (chat instruction); approval record in
+      services/hermes/README.md.
+    impact: >-
+      In a vulnerable kernel running ksmbd, a crafted Kerberos authentication
+      corrupts kernel memory.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: linux-libc-dev ships only kernel UAPI header files for
+        compiling; it contains no kernel code. The container runs on the TrueNAS
+        host kernel, which this package does not change.
+      exploitation: Not in CISA KEV; EPSS 0.005 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-03-20
+  - id: CVE-2026-99362
+    purls:
+      - "pkg:deb/debian/linux-libc-dev@6.12.113-1?arch=all&distro=debian-13.7"
+    statement: >-
+      Kernel nfsd out-of-bounds write reported against linux-libc-dev, which
+      holds only kernel UAPI headers. Container: svlnas only (LAN or WireGuard),
+      Webapp behind Forward Auth plus Pocket ID OIDC, gateway and tools as UID
+      10000 with no capabilities, read-only root, no-new-privileges, egress only
+      via the Squid allowlist (openrouter.ai). Owner-accepted 2026-12-20 (chat
+      instruction); approval record in services/hermes/README.md.
+    impact: >-
+      In a vulnerable kernel running nfsd, crafted NFSv4 SEQUENCE requests
+      corrupt kernel memory.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: linux-libc-dev ships only kernel UAPI header files for
+        compiling; it contains no kernel code. The container runs on the TrueNAS
+        host kernel, which this package does not change.
+      exploitation: Not in CISA KEV; EPSS 0.083 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-03-20
+  - id: CVE-2026-6653
+    purls:
+      - "pkg:deb/debian/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3?arch=amd64&distro=debian-13.7"
+    statement: >-
+      libxml2 use-after-free on crafted XML. No fix in Debian yet. Container:
+      svlnas only (LAN or WireGuard), Webapp behind Forward Auth plus Pocket ID
+      OIDC, gateway and tools as UID 10000 with no capabilities, read-only root,
+      no-new-privileges, egress only via the Squid allowlist (openrouter.ai).
+      Owner-accepted 2026-12-20 (chat instruction); approval record in
+      services/hermes/README.md.
+    impact: >-
+      Parsing attacker-crafted XML crashes the parsing process (denial of
+      service).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Unlikely: the gateway does not parse XML from the network. A tool could
+        only meet crafted XML from the owner or a model response; fetching web
+        content is blocked by the egress allowlist. A crash ends one tool
+        process, which s6 or the agent restarts.
+      exploitation: Not in CISA KEV; EPSS 0.003 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-03-20
+  - id: CVE-2026-60002
+    purls:
+      - "pkg:deb/debian/openssh-client@10.0p1-7%2Bdeb13u4?arch=amd64&distro=debian-13.7&epoch=1"
+    statement: >-
+      OpenSSH client use-after-free during host key re-exchange. No fix in
+      Debian yet. Container: svlnas only (LAN or WireGuard), Webapp behind
+      Forward Auth plus Pocket ID OIDC, gateway and tools as UID 10000 with no
+      capabilities, read-only root, no-new-privileges, egress only via the Squid
+      allowlist (openrouter.ai). Owner-accepted 2026-12-20 (chat instruction);
+      approval record in services/hermes/README.md.
+    impact: >-
+      A malicious SSH server corrupts the memory of a connecting ssh client.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: the stack configures no SSH use, and an agent tool that
+        ran ssh has no route to an SSH server; the only egress is the HTTP
+        proxy, which allows CONNECT to openrouter.ai:443 only.
+      exploitation: Not in CISA KEV; EPSS 0.004 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-03-20

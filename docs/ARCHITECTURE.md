@@ -1571,11 +1571,12 @@ Operational setup and file-state backup limitations are documented in the
 
 ### Hermes Network and Access Model
 
-[Hermes Agent](services/hermes.md) is a blocked candidate and not deployed; see
-its [adoption status](services/hermes.md#adoption-status-2026-12-20).
+[Hermes Agent](services/hermes.md) is not deployed yet; its image gate is
+cleared by an owner-accepted exception (see its
+[adoption status](services/hermes.md#adoption-status-2026-12-20)).
 Unbound resolves `hermes.${DOMAINNAME}` to `${IP_SVLNAS}`, and registry key
-`hermes` declares the account and dataset. As a blocked candidate it adds no
-network dependency to shared Traefik: a separate
+`hermes` declares the account and dataset. Shared Traefik takes no dependency
+on `hermes-frontend` before the Custom App exists: a separate
 [activation change](services/hermes.md#activation-change) attaches Traefik to
 `hermes-frontend`. The service documentation has the
 [flow diagram](services/hermes.md#networks-and-egress).
