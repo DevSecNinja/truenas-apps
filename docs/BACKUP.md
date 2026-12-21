@@ -1139,7 +1139,12 @@ including a new post-enrollment backup and recovery check.
     `pocket-id.db` in the host folder mapped to `/app/data`. Never combine it
     with stale WAL/SHM:
     after preserving the rollback set, remove old sidecars from the live
-    replacement path while all writers remain stopped. Set data directories
+    replacement path while all writers remain stopped. For a job `01`-only
+    restore, also move the existing `francis.db` and its WAL/SHM out of the
+    folder, so v3 starts a fresh runtime instead of pairing older identities
+    with newer settings, sessions and login codes. Keep a `francis.db` only
+    when it comes from the same stopped point as the restored
+    `pocket-id.db`. Set data directories
     to `0700`, database files to `0600`, and ownership to the
     [Pocket ID identity](INFRASTRUCTURE.md#pocket-id-identity).
     Verify the app can create new journal/WAL files. Do not recursively chown
