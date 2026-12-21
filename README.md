@@ -271,6 +271,7 @@ The [dccd.sh](scripts/dccd.sh) script (based on [loganmarchione/dccd](https://gi
 3. Pulls changes if they differ
 4. Decrypts SOPS secrets with Age
 5. Redeploys each TrueNAS app via `docker compose`
+6. Removes images it built locally (`build:`) that no container uses any more, and prunes build cache unused for 7 days (see [Local Build Cleanup](docs/INFRASTRUCTURE.md#local-build-cleanup))
 
 Run it as a TrueNAS cron job:
 
