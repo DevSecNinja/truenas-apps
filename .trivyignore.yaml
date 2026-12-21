@@ -796,3 +796,169 @@ vulnerabilities:
       via the Squid allowlist. Owner-accepted 2026-12-16 (chat instruction);
       approval record in services/airtrail/README.md.
     expired_at: 2027-03-16
+  # Pocket ID (services/pocket-id): ghcr.io/pocket-id/pocket-id:v3.3.0@sha256:61e663242502fd0db1207219b3837ac08e6cfa3b82c5391b22852a5fd758aa75
+  # (linux/amd64 sha256:43bd9539bc3f196841c584b7c8941505fae80fc9f37c455354cb95068b5c1406).
+  # The Go binary is built with Go 1.27.4; these 6 HIGH stdlib findings are
+  # fixed in Go 1.27.5, which no released Pocket ID image uses yet. The deployed
+  # v2.19.3 has the same findings. Scoped to the app binary path and the exact
+  # stdlib purl, so other Go images stay reported and a rebuilt image with a
+  # newer stdlib no longer matches. Exit: an upstream release built with
+  # Go >= 1.27.5 has passed the 14-day soak and is deployed; then drop these.
+  # Approval record in services/pocket-id/README.md.
+  - id: CVE-2026-97044
+    paths:
+      - app/pocket-id
+    purls:
+      - "pkg:golang/stdlib@v1.27.4"
+    statement: >-
+      Go stdlib IDNA: converting a long, invalid Unicode hostname to ASCII has
+      no label-length limit. Pocket ID v3.3.0 app binary, fix in Go 1.27.5 not
+      yet shipped upstream. Owner-accepted 2026-12-20 (Home Lab chat, verbatim:
+      "Pocket ID 3.3.0 is also fine"); approval record in
+      services/pocket-id/README.md.
+    impact: >-
+      CPU exhaustion in the Pocket ID process while it converts an
+      attacker-chosen hostname, so sign-in slows or stops until the request ends
+      or the container restarts.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Possible: Pocket ID parses URLs supplied by admins (callback URLs, logo
+        URLs) and by clients (CIMD client IDs). The Go fix is not in any
+        released Pocket ID image. Container: svlnas only (LAN or WireGuard),
+        user 3133, read-only root, cap_drop ALL, no-new-privileges, mem_limit
+        256m, Traefik rate limit in front.
+      exploitation: Not in CISA KEV; EPSS 0.0125 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-02-03
+  - id: CVE-2026-97047
+    paths:
+      - app/pocket-id
+    purls:
+      - "pkg:golang/stdlib@v1.27.4"
+    statement: >-
+      Go stdlib net/http: a malicious backend returning very many trailers makes
+      trailer deduplication slow. Pocket ID v3.3.0 app binary, fix in Go 1.27.5
+      not yet shipped upstream. Owner-accepted 2026-12-20 (Home Lab chat,
+      verbatim: "Pocket ID 3.3.0 is also fine"); approval record in
+      services/pocket-id/README.md.
+    impact: >-
+      CPU exhaustion in the Pocket ID process while it handles the response, an
+      IdP slowdown or outage.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Unlikely: it needs a malicious HTTP peer. Pocket ID's outbound peers are
+        GitHub (checksum-pinned upgrade tool), FIDO metadata and configured
+        OIDC/SCIM endpoints. Container: svlnas only (LAN or WireGuard), user
+        3133, read-only root, cap_drop ALL, no-new-privileges, mem_limit 256m,
+        Traefik rate limit in front.
+      exploitation: Not in CISA KEV; EPSS 0.0125 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-02-03
+  - id: CVE-2026-97048
+    paths:
+      - app/pocket-id
+    purls:
+      - "pkg:golang/stdlib@v1.27.4"
+    statement: >-
+      Go stdlib mime: a Content-Type or Content-Disposition header with many RFC
+      2231 continuation parameters causes excessive allocations in form and
+      multipart parsing. Pocket ID v3.3.0 app binary, fix in Go 1.27.5 not yet
+      shipped upstream. Owner-accepted 2026-12-20 (Home Lab chat, verbatim:
+      "Pocket ID 3.3.0 is also fine"); approval record in
+      services/pocket-id/README.md.
+    impact: >-
+      Memory exhaustion: the container hits mem_limit and restarts, so sign-in
+      to every Pocket ID client is down until it is healthy again.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable without authentication: form-encoded endpoints such as
+        /api/oidc/token parse request bodies. Only clients on the LAN or
+        WireGuard reach the router. Container: svlnas only (LAN or WireGuard),
+        user 3133, read-only root, cap_drop ALL, no-new-privileges, mem_limit
+        256m, Traefik rate limit in front.
+      exploitation: Not in CISA KEV; EPSS 0.0114 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-02-03
+  - id: CVE-2026-97049
+    paths:
+      - app/pocket-id
+    purls:
+      - "pkg:golang/stdlib@v1.27.4"
+    statement: >-
+      Go stdlib mime/multipart: a long Content-Disposition header is pinned in
+      memory while only its names count against parsing limits. Pocket ID v3.3.0
+      app binary, fix in Go 1.27.5 not yet shipped upstream. Owner-accepted
+      2026-12-20 (Home Lab chat, verbatim: "Pocket ID 3.3.0 is also fine");
+      approval record in services/pocket-id/README.md.
+    impact: >-
+      Memory exhaustion: the container hits mem_limit and restarts, a short IdP
+      outage.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Mostly after authentication: multipart bodies are parsed by the image
+        and logo upload endpoints. Only clients on the LAN or WireGuard reach
+        the router. Container: svlnas only (LAN or WireGuard), user 3133,
+        read-only root, cap_drop ALL, no-new-privileges, mem_limit 256m, Traefik rate
+        limit in front.
+      exploitation: Not in CISA KEV; EPSS 0.0100 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-02-03
+  - id: CVE-2026-97050
+    paths:
+      - app/pocket-id
+    purls:
+      - "pkg:golang/stdlib@v1.27.4"
+    statement: >-
+      Go stdlib encoding/json: with legacy error semantics, crafted input
+      creates many error values. Pocket ID v3.3.0 app binary, fix in Go 1.27.5
+      not yet shipped upstream. Owner-accepted 2026-12-20 (Home Lab chat,
+      verbatim: "Pocket ID 3.3.0 is also fine"); approval record in
+      services/pocket-id/README.md.
+    impact: >-
+      CPU and memory exhaustion disproportionate to the request size, a slowdown
+      or a restart at mem_limit.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable without authentication: sign-in and WebAuthn endpoints decode
+        JSON bodies. Only clients on the LAN or WireGuard reach the router.
+        Container: svlnas only (LAN or WireGuard), user 3133, read-only root,
+        cap_drop ALL, no-new-privileges, mem_limit 256m, Traefik rate limit in
+        front.
+      exploitation: Not in CISA KEV; EPSS 0.0114 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-02-03
+  - id: CVE-2026-97053
+    paths:
+      - app/pocket-id
+    purls:
+      - "pkg:golang/stdlib@v1.27.4"
+    statement: >-
+      Go stdlib net/http client: with an https:// proxy, an encrypted proxy
+      connection can be pooled under the target host and expose later request
+      content to the proxy. Pocket ID v3.3.0 app binary, fix in Go 1.27.5 not
+      yet shipped upstream. Owner-accepted 2026-12-20 (Home Lab chat, verbatim:
+      "Pocket ID 3.3.0 is also fine"); approval record in
+      services/pocket-id/README.md.
+    impact: >-
+      Disclosure of outbound HTTPS request content to the configured proxy.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: no HTTP_PROXY or HTTPS_PROXY is configured, so Pocket ID
+        connects directly. Container: svlnas only (LAN or WireGuard), user 3133,
+        read-only root, cap_drop ALL, no-new-privileges, mem_limit 256m, Traefik
+        rate limit in front.
+      exploitation: Not in CISA KEV; EPSS 0.0073 (2026-12-20).
+      rating: low
+    risk: low
+    expired_at: 2027-02-03

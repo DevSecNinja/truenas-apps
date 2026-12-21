@@ -340,7 +340,7 @@ The move to Pocket ID is in draft PR [#1145](https://github.com/DevSecNinja/true
 
 ### Pocket ID Group Design
 
-Pocket ID v2.19.3 can set custom claims on users and on groups. Values that parse as JSON are emitted as JSON, others as strings, and group claims are only emitted with the `profile` scope. When a user belongs to several groups that define the same claim key, a user-level claim wins; otherwise Pocket ID picks one group's value in no guaranteed order.
+Pocket ID can set custom claims on users and on groups. Values that parse as JSON are emitted as JSON, others as strings, and group claims are only emitted with the `profile` scope. Since v3, when several of a person's groups set the same key to different values, apps get all values as a list instead of one at random; a user-level claim still overrides groups. The disjoint-group design below still works because each person is in exactly one group.
 
 The design uses two disjoint groups:
 
@@ -358,7 +358,7 @@ This gives the following properties:
 - Only members of `immich-admins` can ever receive admin
 - Moving someone from `immich-admins` to `immich-users` demotes them at their next login
 - Someone in neither group cannot sign in
-- Someone accidentally in both groups may get a different role on each login, but nobody outside `immich-admins` is granted admin
+- Someone accidentally in both groups gets both values as a list; how Immich handles a list is unverified, but nobody outside `immich-admins` can receive `admin`
 - A manual admin toggle in the Immich UI is overwritten at the next login for anyone whose token carries the claim
 
 ### Cutover Steps

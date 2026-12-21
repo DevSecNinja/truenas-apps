@@ -54,7 +54,9 @@ services:
       retries: 3
 
   pocket-id:
-    image: ghcr.io/pocket-id/pocket-id:v2.19.3-distroless@sha256:6a0045a89b80fa6624c091786e7be132a4dde880ca64727a6b019c056b091982
+    # v3 is distroless without a tag suffix. v2 data upgrades one way on first
+    # start; take the README pre-upgrade copy before deploying a v2 database.
+    image: ghcr.io/pocket-id/pocket-id:v3.3.0@sha256:61e663242502fd0db1207219b3837ac08e6cfa3b82c5391b22852a5fd758aa75
     container_name: pocket-id
     depends_on:
       pocket-id-init:
@@ -67,7 +69,10 @@ services:
     environment:
       APP_URL: https://id.${DOMAINNAME}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
-      DB_CONNECTION_STRING: /app/data/pocket-id.db
+      # v3 takes the SQLite folder: pocket-id.db plus the francis.db runtime.
+      DB_CONNECTION_STRING: /app/data
+      # Downloads; the one-time upgrade tool falls back here as /tmp is noexec.
+      CACHE_PATH: /app/data/cache
       FILE_BACKEND: database
       # Only the dedicated Traefik bridge may reach this unexposed listener.
       TRUST_PROXY: "true"
@@ -80,8 +85,7 @@ services:
       LOG_QUERY_ARGS: "false"
       OTEL_LOGS_EXPORTER: none
       OTEL_TRACES_EXPORTER: none
-      ACTORS_HOST: 127.0.0.1
-    # v2.19.3 HTTP logs contain recovery credentials; retain no app stdout logs.
+    # Request-log redaction is unverified on this deployment; keep no app logs.
     logging:
       driver: none
     restart: on-failure:3
