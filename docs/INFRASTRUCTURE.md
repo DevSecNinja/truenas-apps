@@ -54,13 +54,13 @@ The operator has added this small record set to the gateway. Maintain the exact
 hostname each consumer uses, not just a friendly alias, through UniFi's persistent
 **DNS Records** UI. Never edit generated dnsmasq files.
 
-| Hostname role                   | Destination                                                           | Known consumer                                                                             |
-| ------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                                                       |
-| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                                                                 |
-| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                                                         |
-| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access                                   |
-| Pocket ID hostname              | `${IP_SVLNAS}`                                                        | traefik-forward-auth server-side OIDC token, JWKS and userinfo calls to `id.${DOMAINNAME}` |
+| Hostname role                   | Destination                                                           | Known consumer                                                                                                   |
+| ------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Gatus status hostname           | `${IP_SVLNAS}`                                                        | Host-side `dccd.sh` status reporting                                                                             |
+| Home Assistant webhook hostname | `${IP_HOME}`, not assumed to be the NAS                               | Gatus custom alert webhook                                                                                       |
+| JetKVM management hostname      | Existing gateway-owned management record; reuse rather than duplicate | Homepage server-side `siteMonitor`                                                                               |
+| NAS management hostname         | `${IP_SVLNAS}`                                                        | Homepage server-side `siteMonitor` and management access                                                         |
+| Pocket ID hostname              | `${IP_SVLNAS}`                                                        | traefik-forward-auth and Dozzle server-side OIDC discovery, token, JWKS and userinfo calls to `id.${DOMAINNAME}` |
 
 Keep the NAS, Gatus, Home Assistant, and Pocket ID records in Unbound's tracked
 `services/adguard/config/unbound/conf.d/a-records.conf` as well. Update the gateway
@@ -71,7 +71,8 @@ deleting them when an app stops: DNS availability does not imply service
 availability.
 
 The Pocket ID record must be created in the UniFi **DNS Records** UI as well as in
-Unbound. Containers on Docker's default DNS, such as traefik-forward-auth, do not
+Unbound. Containers on Docker's default DNS, such as traefik-forward-auth and
+Dozzle, do not
 query Unbound; they resolve through the host and gateway path, so an Unbound-only
 record is invisible to them.
 
@@ -88,6 +89,12 @@ Important consumer limits:
     inside its container and need the gateway records on the host-derived path.
 - Gatus's `dns-resolver` under `tcp-udp-defaults` applies only to checks using
     those defaults; it is not a global resolver for HTTP checks or alert delivery.
+- The Gatus `traefik-ext - HTTP` and `adguard-ext - HTTP` checks set their own
+    `client.dns-resolver` to the NAS DNS server (`${IP_SVLNAS}`) and need no
+    gateway records. They also fail while NAS AdGuard is down.
+- Gatus probes Pocket ID by IP through Traefik's monitoring entrypoint and no
+    longer uses the gateway `id.${DOMAINNAME}` record. Keep that record for
+    Traefik Forward Auth and LAN clients.
 - `dccd.sh` can pre-resolve its status endpoint with an explicit `-r` resolver.
     Standard deployment aliases do not pass it; do not assume an automatic
     `IP_DNS_SERVER_1` fallback for status reporting.
@@ -168,7 +175,15 @@ The command points at an **unencrypted mirror** of the script, not the repo copy
 
 After adding this entry, delete the three legacy Post Init entries it replaces (the two `ethtool` offload commands and the `host-sysctl.sh` script). Also delete any earlier entry that pointed at the encrypted-pool path `bash /mnt/vm-pool/apps/scripts/host-init.sh` — that path silently no-ops at boot because the dataset is still locked.
 
-To apply the changes without a reboot, run the script by hand once: `sudo bash /mnt/vm-pool/apps/scripts/host-init.sh`.
+To apply the changes without a reboot, run the script by hand once with a clean environment:
+
+```sh
+env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sudo bash /mnt/vm-pool/apps/scripts/host-init.sh
+```
+
+<!-- dprint-ignore -->
+!!! note "Post Init runs before the Avahi config exists"
+    TrueNAS runs Post Init scripts before its middleware writes `/etc/avahi/avahi-daemon.conf` and starts `avahi-daemon`. The boot run alone therefore cannot apply the Avahi fix. Instead it arms the transient `host-init-avahi.path` watcher, which applies the fix once TrueNAS writes the config, and the transient `host-init-avahi-reconcile.timer`, which re-checks it every 5 minutes. See [Boot timing and config regeneration](#boot-timing-and-config-regeneration).
 
 ### Why the script lives on unencrypted storage
 
@@ -202,6 +217,8 @@ The `lib/log.sh` dependency is preserved under `host-init/lib/log.sh` so the rel
 | Avahi mDNS coexistence | Sets `disallow-other-stacks=no` in `/etc/avahi/avahi-daemon.conf`, removes a redundant `deny-interfaces` line, and restarts `avahi-daemon` | Lets the matter-server container share mDNS UDP port 5353 with the host's Avahi, and prevents an overflow-prone interface list from breaking Avahi (see below) |
 | Incus dnsmasq port     | Runs `incus network set incusbr0 raw.dnsmasq="port=5354"`                                                                                  | Moves the `incusbr0` bridge's dnsmasq off port 5353 so it never contends with matter-server's mDNS responder                                                   |
 
+Every full run (Post Init or by hand) applies the NIC, sysctl and Incus blocks. The Avahi block is applied at boot only when `/etc/avahi/avahi-daemon.conf` already exists. Every full run also arms the transient `host-init-avahi.path` watcher, which re-applies it whenever TrueNAS writes to `/etc/avahi`, and the transient `host-init-avahi-reconcile.timer`, which re-checks it every 5 minutes (see [Boot timing and config regeneration](#boot-timing-and-config-regeneration)).
+
 ### Host sysctl Tuning (`igmp_max_memberships`)
 
 The matter-server service uses Zeroconf (mDNS) for device discovery, which tries to join a multicast group on every interface. The default `net.ipv4.igmp_max_memberships` of 20 is too low and the join fails with:
@@ -225,6 +242,90 @@ Setting `disallow-other-stacks=no` in `/etc/avahi/avahi-daemon.conf` lifts Avahi
 The Incus dnsmasq block exists for the same reason: it moves a second 5353 listener (the `incusbr0` bridge's dnsmasq) onto port 5354 so only Avahi and CHIP share 5353.
 
 The block also removes a `deny-interfaces` line from the Avahi config whenever an `allow-interfaces` line is present. Avahi ignores `deny-interfaces` entirely once `allow-interfaces` is set, and TrueNAS auto-populates `deny-interfaces` with every Docker bridge (`br-*`). That list grows unbounded as containers come and go and eventually overflows Avahi's per-line config parse buffer, causing the daemon to fail at startup with `Missing assignment ... <r-...>`. Dropping the redundant line is behaviour-neutral (the allow-list still governs which interfaces Avahi binds) and prevents the overflow from recurring. The block backs up the config before editing and verifies the restart — if `avahi-daemon` fails to come back up, the original config is restored so the host is never left without a working responder.
+
+#### Boot timing and config regeneration
+
+On 18 December 2026, after a TrueNAS software update, matter-server crash-looped with the `Address already in use` error above (exit code 139), and `ss` showed `avahi-daemon` holding `0.0.0.0:5353`. The boot journal showed that host-init had run at Post Init and the other blocks had worked, but the Avahi block had logged `/etc/avahi/avahi-daemon.conf not found, skipping Avahi tuning`. The `/home/truenas_admin/host-init` mirror was present and current. The cause was timing: TrueNAS middleware writes the Avahi config and starts `avahi-daemon` after Post Init scripts run. The middleware can also regenerate the config later (for example after network or service changes), which silently drops `disallow-other-stacks=no` again.
+
+Every full run of `host-init.sh` (Post Init or by hand) therefore arms a watcher and a reconcile timer before it checks the Avahi config:
+
+- **Units:** `systemd-run --unit=host-init-avahi --path-property=PathChanged=/etc/avahi` creates `host-init-avahi.path` and `host-init-avahi.service`. `systemd-run --unit=host-init-avahi-reconcile --on-active=5min --on-unit-active=5min` creates `host-init-avahi-reconcile.timer` and `host-init-avahi-reconcile.service`. Both services run the same script with `--avahi-reapply`.
+- **Directory watch:** the path unit watches the `/etc/avahi` directory, not the file. A directory watch also fires when the file is first created and when it is replaced by an atomic rename, both of which a watch on the file itself can miss. On systemd 257 this was verified to trigger once each for creation, atomic rename and an in-place `sed` edit, with no loop.
+- **Reconcile timer:** on systemd 252 (TrueNAS, Debian 12) a path unit removes its inotify watch while its triggered service runs. If the middleware rewrites the config after the re-apply has edited it but before that run finishes, the write is missed and no new run is scheduled. The timer runs the same idempotent re-apply 5 minutes after it is armed and every 5 minutes after that, which repairs such a missed write within about 5 minutes. systemd's default timer accuracy can add up to a minute.
+- **Settle delay:** `--avahi-reapply` waits 5 seconds so the middleware can finish writing the config and starting `avahi-daemon`, then runs only the Avahi block.
+- **Lock:** boot, manual, watcher and timer runs of the Avahi block take an exclusive `flock` on `/run/host-init-avahi.lock`, so their edits never interleave. `flock` is part of util-linux in the TrueNAS base system. If it is missing, the block logs a warning and runs unlocked.
+- **Convergence:** unrelated writes in `/etc/avahi`, the script's own edits and timer ticks on an already fixed host also trigger a run. That run finds the config already fixed and `avahi-daemon` active, and does nothing.
+- **Quiet no-op:** in `--avahi-reapply` mode the `Avahi already configured ... skipping` message is logged at debug level, which the default INFO level hides. Timer runs and no-op watcher runs therefore do not flood the journal. Real changes and warnings are still logged.
+- **Lifetime:** the units are transient. They disappear at reboot and the next Post Init run creates them again. A run that finds `host-init-avahi.path` or `host-init-avahi-reconcile.timer` already active does not re-arm that unit. If `systemd-run` is missing or fails to arm either unit, the script logs a warning and the rest of the run continues.
+
+When the config does not exist yet, the boot run logs `/etc/avahi/avahi-daemon.conf not found yet; host-init-avahi.path applies the Avahi fix once TrueNAS writes it`. To inspect the units and their runs, the commands below check that the watcher is armed, show when the reconcile timer last fired and fires next, read all host-init log lines from this boot, then show only the watcher-triggered runs and finally only the timer-triggered runs:
+
+```sh
+systemctl status host-init-avahi.path
+systemctl list-timers host-init-avahi-reconcile.timer
+journalctl -t host-init -b
+journalctl -u host-init-avahi.service -b
+journalctl -u host-init-avahi-reconcile.service -b
+```
+
+#### Recovery from a port 5353 conflict
+
+If matter-server fails with `Address already in use`, check which process holds UDP 5353 and whether the Avahi fix is in place:
+
+```sh
+sudo ss -lunpH 'sport = :5353'
+grep -n disallow-other-stacks /etc/avahi/avahi-daemon.conf
+```
+
+If `avahi-daemon` holds the port and the config has no `disallow-other-stacks=no` line, re-apply the fix and redeploy matter-server:
+
+```sh
+env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sudo bash /mnt/vm-pool/apps/scripts/host-init.sh
+dccd-app matter-server
+```
+
+`dccd-app` is an alias from `/mnt/vm-pool/apps/scripts/aliases.sh`, so source that file first. Running the script by hand also arms `host-init-avahi.path` and `host-init-avahi-reconcile.timer` if they are missing, so later config rewrites are repaired until the next reboot.
+
+#### Why matter-server-init does not fail fast
+
+`matter-server-init` is a busybox container with `network_mode: none` and only the `CHOWN` and `DAC_OVERRIDE` capabilities. To detect an exclusive holder of UDP 5353 it would have to join the host network namespace and attempt an `SO_REUSEPORT` bind on a privileged port, which needs `NET_BIND_SERVICE`. That is extra privilege for a one-shot chown container, and busybox has no tool for that bind. `/proc/net/udp` shows that the port is in use, but not whether the holder allows sharing. The init container therefore does not check, matter-server exits on the conflict, and the diagnosis and recovery above apply.
+
+## Sudo Audit Logging and Secret Hygiene
+
+On TrueNAS SCALE 24.10 through 25.10.x (community edition), the middleware-generated sudoers file sets `Defaults log_subcmds` and `Defaults log_format=json`. A cron job configured with **Run As User: truenas_admin** is started by root as `sudo -H -u truenas_admin sh -c '<command>'`. Every command started inside that sudo session, including each child process of `dccd.sh`, is logged as a JSON syslog record (`@cee:{"sudo":{"accept":{...}}}`) that contains:
+
+- `runargv`: the full argument vector of the command
+- `runenv`: the full environment of the command
+
+These records land in the systemd journal, which Alloy ships to Grafana Cloud Loki. TrueNAS also stores them as SUDO events in its own audit database (**System → Audit**). TrueNAS 26.0 and later set the two Defaults only on support-entitled (Enterprise) systems (NAS-140319, "Disable sudo auditing on community edition"), so community hosts on 26.0 or later no longer produce these records.
+
+### Rules for Host Scripts
+
+These rules apply to every script that runs on the TrueNAS host, especially under cron (`dccd.sh`, aliases, helpers). Assume the argv and environment of every child process are logged.
+
+- Never export secrets. Do not `set -a` and `source` a decrypted `.env`: every key then reaches the environment of every child process.
+- Read individual keys into unexported shell variables, with `read_dotenv_value FILE KEY VAR` from `scripts/dccd.sh` or a `grep` into a `local`.
+- Never pass a secret on argv (for example `curl -H "Authorization: Bearer ..."`).
+- Hand secrets to tools on stdin: `docker login --password-stdin`, `curl --config -`, here-strings.
+
+`dccd.sh` follows these rules:
+
+- `unexport_secret_vars` is the first thing the script runs, before any external command, including the script-directory lookup (parameter expansion instead of `dirname`) and library sourcing. It removes the export attribute from inherited variables whose names contain `TOKEN`, `PASSWORD`, `PASSPHRASE`, or `SECRET`; the values stay usable inside the script. `SOPS_*` variables stay exported because `sops` reads them.
+- Only `GATUS_CD_TOKEN`, `DOMAINNAME`, and `GATUS_URL` are read from `services/gatus/.env`, through `read_dotenv_value` (bash builtins only). The file is no longer sourced.
+- The Gatus CD report passes the bearer token to `curl` as a config file on stdin (`curl --config -` with a here-string).
+
+### Host-Side Mitigation
+
+The sudoers Defaults are generated by the middleware and are not configurable from the TrueNAS UI or API. Do not hand-edit `/etc/sudoers`: the middleware regenerates it. The durable host-side fix is upgrading to TrueNAS 26.0 or later, which no longer enables `log_subcmds` and JSON logging on community systems. Until then, the repo-side rules above are what protect 24.10 to 25.10 hosts.
+
+Alloy's journal pipeline adds a second layer. It replaces every complete `runenv` and `submitenv` array with the string `"<redacted>"` before shipping, and fails closed by dropping any line where either key is still followed by anything other than a string (for example a truncated array) (see [Architecture § Alloy Metrics Scrape Entrypoint](ARCHITECTURE.md#alloy-metrics-scrape-entrypoint) and `tests/alloy/journal_sudo_redaction.bats`). `runargv` is shipped as-is for its audit value, so a secret on argv still reaches Loki. Redaction applies only to what Alloy ships: the local journal and the TrueNAS audit database keep the full records.
+
+Sources (checked 2026-12-18):
+
+- TrueNAS 25.10 sudoers template, audit Defaults set unconditionally: [`sudoers.mako` (stable/goldeye)](https://github.com/truenas/middleware/blob/stable/goldeye/src/middlewared/middlewared/etc_files/local/sudoers.mako)
+- TrueNAS 26 sudoers template, audit Defaults for entitled systems only: [`sudoers.mako` (stable/26)](https://github.com/truenas/middleware/blob/stable/26/src/middlewared/middlewared/etc_files/local/sudoers.mako)
+- Cron wrapper `run_command_with_user_context`: [`user_context.py` (stable/goldeye)](https://github.com/truenas/middleware/blob/stable/goldeye/src/middlewared/middlewared/utils/user_context.py)
+- `log_subcmds` and `log_format`: [sudoers manual](https://www.sudo.ws/docs/man/sudoers.man/)
 
 ## UID/GID Allocation
 
@@ -283,35 +384,39 @@ An SMB password is still required when SSH is public-key-only.
 
 ### App Service Accounts
 
-| UID/GID | TrueNAS user              | Service(s)                                                                                                                    | Git-tracked config?                                     |
-| ------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 3101    | `svc-app-adguard`         | adguard, adguard-init, adguard-unbound-init                                                                                   | No (`./data/conf`)                                      |
-| 3125    | `svc-app-alloy`           | alloy, alloy-init                                                                                                             | Yes (`./config`)                                        |
-| 3126    | `svc-app-bitwarden`       | bitwarden                                                                                                                     | No                                                      |
-| 3131    | `svc-app-changedetection` | changedetection; changedetection-init ownership target                                                                        | No (`./data`)                                           |
-| 3128    | `svc-app-dawarich`        | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup                                                                 | No                                                      |
-| 3109    | `svc-app-dozzle`          | dozzle, dozzle-init                                                                                                           | No                                                      |
-| 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                      |
-| 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                      |
-| 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                      |
-| 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                        |
-| 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                      |
-| 3134    | `svc-app-host-status`     | host-status (svlazext only)                                                                                                   | Yes (`./config/www`)                                    |
-| 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                      |
-| 3124    | `svc-app-matter`          | matter-server, matter-server-init                                                                                             | No                                                      |
-| 3129    | `svc-app-memos`           | memos, memos-init                                                                                                             | No                                                      |
-| 3107    | `svc-app-metube`          | metube, metube-init                                                                                                           | No                                                      |
-| 3122    | `svc-app-mosquitto`       | mosquitto, mosquitto-init                                                                                                     | Yes (`./config`)                                        |
-| 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes |
-| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init                                                                                                       | No                                                      |
-| 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                      |
-| 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                     |
-| 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                        |
-| 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                           |
-| 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                   |
-| 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                      |
-| 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                      |
-| 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                        |
+| UID/GID | TrueNAS user              | Service(s)                                                                                                                    | Git-tracked config?                                                         |
+| ------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 3101    | `svc-app-adguard`         | adguard, adguard-init, adguard-unbound-init                                                                                   | No (`./data/conf`)                                                          |
+| 3140    | `svc-app-airtrail`        | airtrail, airtrail-db-backup process; airtrail-init ownership target (not provisioned yet)                                    | Read-only Squid config for the egress proxy (`./config`); no runtime writes |
+| 3125    | `svc-app-alloy`           | alloy, alloy-init                                                                                                             | Yes (`./config`)                                                            |
+| 3126    | `svc-app-bitwarden`       | bitwarden                                                                                                                     | No                                                                          |
+| 3147    | `svc-app-host-status`     | host-status (svlazext only)                                                                                                   | Yes (`./data`)                                                              |
+| 3131    | `svc-app-changedetection` | changedetection; changedetection-init ownership target                                                                        | No (`./data`)                                                               |
+| 3128    | `svc-app-dawarich`        | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup                                                                 | No                                                                          |
+| 3109    | `svc-app-dozzle`          | dozzle, dozzle-init                                                                                                           | No                                                                          |
+| 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                                          |
+| 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                                          |
+| 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                                          |
+| 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                                            |
+| 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                                          |
+| 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                                          |
+| 3124    | `svc-app-matter`          | matter-server, matter-server-init                                                                                             | No                                                                          |
+| 3129    | `svc-app-memos`           | memos, memos-init                                                                                                             | No                                                                          |
+| 3107    | `svc-app-metube`          | metube, metube-init                                                                                                           | No                                                                          |
+| 3122    | `svc-app-mosquitto`       | mosquitto, mosquitto-init                                                                                                     | Yes (`./config`)                                                            |
+| 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes                     |
+| 3127    | `svc-app-openclaw`        | openclaw, openclaw-init, openclaw-mcp-install                                                                                 | No                                                                          |
+| 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                                          |
+| 3133    | `svc-app-pocket-id`       | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned)                           | Read-only backup guard (`./config`)                                         |
+| 3100    | `svc-app-traefik`         | traefik, traefik-init                                                                                                         | Yes (`./config`)                                                            |
+| 3105    | `svc-app-tfa`             | traefik-forward-auth, init                                                                                                    | No (`./data`)                                                               |
+| 3134    | `svc-app-trek`            | trek, trek-db-backup process; trek-init ownership target                                                                      | Read-only backup wrapper (`./config`)                                       |
+| 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                                                 |
+| 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                                          |
+| 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                                          |
+| 3142    | `svc-app-victoria`        | victoria-metrics, victoria-logs; victoria-init ownership target (not provisioned yet)                                         | No                                                                          |
+| 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                             | Read-only SQL init hook (`./config`); no runtime writes                     |
+| 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                                            |
 
 † The `outlinewiki/outline` image does not support PUID/PGID — it runs as the
 image-internal `node` user, explicitly selected by `user: "1000:1000"`.
@@ -321,6 +426,18 @@ It does not replace the main application's image-internal identity:
 `outline-init` still uses `docker.io/library/busybox:1.38.0` to chown
 `./data/data` to `1000:1000`. See:
 https://github.com/outline/outline/discussions/9452
+
+The registry's `svc-app-airtrail` account (key `airtrail`, not
+provisioned yet) has UID and primary GID `3140`, no shared-purpose group
+memberships, and `admin_group_member: false`. The app runs directly as
+`3140:3140`, and `airtrail-init` assigns `./data/uploads` to it. The
+nfrastack `4.9.2` backup supervisor starts as root, then creates and checks the
+image-local `airtrailbackup` identity with the same UID and GID through
+`CONTAINER_INIT_PRE_COMMAND` and `DBBACKUP_USER`/`DBBACKUP_GROUP`, because the
+image ignores `USER_DBBACKUP`
+([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)). The egress
+proxy and exporter use `65534:65534`. UIDs `3135` to `3139` are claimed by open
+pull requests. See [AirTrail](services/airtrail.md).
 
 The `svc-app-changedetection` account has UID `3131`, primary group
 `svc-app-changedetection` (GID `3131`), and no shared-purpose group memberships.
@@ -383,8 +500,7 @@ private data permissions or grant shared media/document group access.
 Registry key `trek` declares the account below (`account_id: 3134`,
 `admin_group_member: false`), separate from Pocket ID's identity.
 `truenas-prep-app.sh trek` provisions it during the
-[post-merge deployment](services/trek.md#post-merge-deployment); host
-provisioning was pending as of 2026-12-12.
+[post-merge deployment](services/trek.md#post-merge-deployment).
 
 | App  | Username       | UID  | Primary group  | Primary GID | Shared memberships | Services using the identity                                           |
 | ---- | -------------- | ---- | -------------- | ----------- | ------------------ | --------------------------------------------------------------------- |
@@ -396,11 +512,29 @@ the same identity, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
 Keep administrative recovery elevated, not enabled by broader group
 access.
 
-#### Pocket ID Candidate Identity Reservation
+#### Warehouse Identity
 
-**Declared, not provisioned as of 2026-11-22.** This heading retains the old
-reservation anchor; `truenas-apps.json` allocates the identity for the
-[controlled post-merge pilot](services/pocket-id.md).
+Registry key `warehouse` declares the account below (`account_id: 3139`,
+`admin_group_member: false`). `truenas-prep-app.sh warehouse` provisions it
+during the [rollout after merge](services/warehouse.md#rollout-after-merge);
+host provisioning is pending.
+
+| App       | Username            | UID  | Primary group       | Primary GID | Shared memberships | Services using the identity          |
+| --------- | ------------------- | ---- | ------------------- | ----------- | ------------------ | ------------------------------------ |
+| Warehouse | `svc-app-warehouse` | 3139 | `svc-app-warehouse` | 3139        | None               | `warehouse-db-backup` backup process |
+
+The backup supervisor starts as root. Its idempotent
+`CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `warehousebackup`
+with this UID and primary GID, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
+PostgreSQL uses image identity `70:70`, which `warehouse-init` assigns to
+`./data/postgres`; the exporter runs as `65534:65534`. Neither needs a TrueNAS
+account.
+
+#### Pocket ID Identity
+
+Registry key `pocket-id` in `truenas-apps.json` declares the account below for
+[Pocket ID](services/pocket-id.md); `truenas-prep-app.sh pocket-id` provisions
+it during the [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook).
 
 | Username            | UID  | Primary group       | Primary GID | Shared memberships | Services using the identity                         |
 | ------------------- | ---- | ------------------- | ----------- | ------------------ | --------------------------------------------------- |
@@ -414,7 +548,7 @@ creates image-local `pocketbackup` with the same UID/primary GID.
 The allocation is unavailable for reuse; verify host allocations before
 preparation. [Synthetic ownership evidence](services/pocket-id.md#current-adoption-review-2026-11-22)
 does not prove TrueNAS provisioning or ACL behavior. Follow the
-[post-merge handoff](services/pocket-id.md#controlled-post-merge-operator-handoff)
+[fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook)
 and [private dataset requirements](#pocket-id-dataset).
 
 ### Retained Arr Account Reservations
@@ -516,7 +650,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, and TREK use only their dedicated primary groups; they require no
+changedetection.io, Open Archiver, Pocket ID, TREK, Victoria, and Warehouse use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -547,15 +681,15 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **20 app stacks** using the existing dedicated
-account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
+The registry currently declares **24 app stacks** using the existing dedicated
+account model: `adguard`, `airtrail`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `unifi`, and
-`wmbusmeters`.
+`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
+`victoria`, `warehouse`, and `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
-Pocket ID is helper-supported for its controlled post-merge pilot; use its
-[ordered handoff](services/pocket-id.md#controlled-post-merge-operator-handoff)
+For a Pocket ID rebuild, use its
+[fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook)
 to sync/decrypt before preparation and create the app network before deploying Traefik.
 
 Each uses the exact `svc-app-<key>` account/group name and a matching UID and
@@ -1021,6 +1155,47 @@ not by broad dataset-level permission resets:
 3. Apply administrative group membership only when the registry requests it.
     Private apps such as Open Archiver require elevated recovery access instead.
 
+### AirTrail Dataset
+
+**Nothing is provisioned yet (2026-12-16).** Registry key
+`airtrail` declares the child dataset `vm-pool/apps/services/airtrail`, listed
+in the setup dataset list. The image gate is cleared by an owner-accepted
+exception (see [adoption status](services/airtrail.md#adoption-status-2026-12-16)).
+Do not create the dataset until the pull request merges. Then the
+[after-merge rollout](services/airtrail.md#after-merge) provisions it with:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo bash scripts/truenas-prep-app.sh airtrail
+```
+
+The helper preserves the checked-out files and creates or verifies the
+`svc-app-airtrail` account (UID `3140`) and its matching primary group without
+administrative group membership (`admin_group_member: false`).
+
+| Path                        | Owner                                         | Purpose                                                                                                                     |
+| --------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `./data/db`                 | PostgreSQL image-internal user                | PostgreSQL 18 cluster (`/var/lib/postgresql`), created with `--data-checksums`                                              |
+| `./data/uploads`            | `3140:3140`, mode `u=rwX,g=rwX,o=`            | **Critical mutable file state**: airline icons (re-downloaded from upstream) and any custom uploads; small, not in the dump |
+| `./backups/db-backup`       | `3140:3140` through the named backup identity | ZSTD-compressed, GPG-encrypted PostgreSQL dumps with SHA1 sidecars; 48-hour retention                                       |
+| `./config/squid/squid.conf` | Deployment user (Git-tracked)                 | Egress allowlist, mounted read-only into `airtrail-egress-proxy`; never chowned by init                                     |
+
+`airtrail-init` chowns only `./data/uploads` to `3140:3140` and applies
+`u=rwX,g=rwX,o=`. Before that it refuses empty, `CHANGE_ME` or `GENERATE`
+secrets and a non-alphanumeric database password. PostgreSQL and
+`airtrail-db-upgrade` manage `./data/db` themselves. The nfrastack `4.9.2`
+backup creates and checks image-local `airtrailbackup` (`3140:3140`) through
+`DBBACKUP_USER`/`DBBACKUP_GROUP`, because the image ignores `USER_DBBACKUP`
+([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)); see
+[AirTrail backup and restore](BACKUP.md#airtrail-backup-and-restore).
+
+`airtrail-frontend` and `airtrail-backend` are owned by the AirTrail stack, not
+`_bootstrap`, and Traefik and Alloy reference them as external networks. They
+exist only after the Custom App starts. Storage-layer coverage is unverified
+until the dataset exists; after deployment, verify snapshots, replication and
+off-site recovery for the child dataset before claiming protection. See the
+[network and access model](ARCHITECTURE.md#airtrail-network-and-access-model).
+
 ### changedetection.io Dataset
 
 Registry key `changedetection` provisions
@@ -1146,6 +1321,73 @@ production Home Assistant on VLAN50, because OpenClaw keeps egress through its
 prerequisite. No dataset, UID, or GID changes are involved. See
 [Architecture](ARCHITECTURE.md#exception-openclaw-home-assistant) and the
 [OpenClaw guide](services/openclaw.md#home-assistant-access-read-only).
+
+### Internal API Gateway Consumer Network (api-openclaw)
+
+The internal `api-openclaw` network is OpenClaw's consumer network for the
+Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by
+`openclaw` and `traefik` only; providers such as Karakeep do not join it. It
+has the fixed subnet `172.30.100.40/29` (dynamic range `172.30.100.40/30`), IPv4-only (`enable_ipv6: false`) from
+the reserved `172.30.100.32/27` consumer block, listed in
+`internal-api-ipallowlist` on Traefik's unpublished `:8446` entrypoint.
+OpenClaw's stdio Karakeep MCP server uses it to reach the
+`karakeep-api-openclaw` router.
+On rollout, run `dccd-app _bootstrap` before `dccd-all` so the network exists
+before Traefik or OpenClaw redeploys; a full `dccd.sh` run processes
+`_bootstrap` first on a fresh host. No dataset, UID, GID, secret, or DNS
+changes are involved; the `./mcp` install directory stays inside the `openclaw`
+dataset. See [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[OpenClaw guide](services/openclaw.md#karakeep-access-read-only).
+
+### Internal API Gateway Consumer Network (api-trek)
+
+The internal `api-trek` network is TREK's consumer network for the
+Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by `trek`
+and `traefik` only; providers such as Dawarich do not join it. It has the fixed
+subnet `172.30.100.32/29` (dynamic range `172.30.100.32/30`), IPv4-only (`enable_ipv6: false`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist` on
+Traefik's unpublished `:8446` entrypoint.
+On rollout, run `dccd-app _bootstrap` before `dccd-all` so the network exists
+before Traefik or TREK redeploys; a full `dccd.sh` run processes `_bootstrap`
+first on a fresh host. No dataset, UID, GID, secret, or DNS changes are
+involved. See [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[TREK guide](services/trek.md#dawarich-integration-setup).
+
+### Internal API Gateway Consumer Network (api-trek-export)
+
+The internal `api-trek-export` network is the TREK exporter's consumer network
+for the Internal API gateway. It is owned by `_bootstrap` (attached to
+`arr-egress-init` so Docker creates it) and referenced as external by
+`trek-export` and `traefik` only; TREK does not join it. It has the fixed
+subnet `172.30.100.48/29` (dynamic range `172.30.100.48/30`), IPv4-only (`enable_ipv6: false`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist`.
+Traefik takes the static address `172.30.100.54` with alias
+`trek.internal-api`. On rollout, run `dccd-app _bootstrap` before `dccd-all`
+so the network exists before Traefik redeploys; a full `dccd.sh` run processes
+`_bootstrap` first on a fresh host. No DNS record is involved. See
+[Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[TREK exporter guide](services/trek-export.md#network-and-router).
+
+### Internal API Gateway Consumer Network (api-dawarich)
+
+The internal `api-dawarich` network is Dawarich's consumer network for the
+Internal API gateway, used by Dawarich's TREK trip import. It is owned by
+`_bootstrap` (attached to `arr-egress-init` so Docker creates it) and
+referenced as external by `dawarich`, `dawarich-sidekiq` and `traefik` only;
+TREK and the other Dawarich containers do not join it. It has the fixed subnet
+`172.30.100.56/29` (dynamic range `172.30.100.56/30`), IPv4-only (`enable_ipv6: false`) from the reserved
+`172.30.100.32/27` consumer block, listed in `internal-api-ipallowlist`.
+Traefik takes the static address `172.30.100.62` with alias
+`trek.internal-api`, and `arr-egress-init` takes the static address
+`172.30.100.61`: the two Dawarich containers fill the `/30` dynamic range, so
+the bootstrap endpoint must sit outside it. On rollout, run `dccd-app _bootstrap` before `dccd-all`
+so the network exists before Traefik or Dawarich redeploys; a full `dccd.sh`
+run processes `_bootstrap` first on a fresh host. No dataset, UID, GID, secret,
+or DNS changes are involved. See
+[Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[Dawarich guide](services/dawarich.md#trek-integration-internal-api-consumer).
 
 ### Karakeep Dataset
 
@@ -1280,12 +1522,41 @@ off-site recovery for the actual child dataset before claiming protection.
 Restore the database, original keys, and uploads as one consistent set; see
 [TREK coverage and restore](BACKUP.md#trek-coverage-and-restore).
 
+### TREK Exporter Dataset
+
+Registry key `trek-export` declares the account below (`account_id: 3137`,
+`admin_group_member: false`) and the `vm-pool/apps/services/trek-export`
+dataset. Host provisioning is pending the
+[exporter rollout](services/trek-export.md#rollout).
+
+| Username              | UID  | Primary group         | Primary GID | Shared memberships | Services using the identity                        |
+| --------------------- | ---- | --------------------- | ----------- | ------------------ | -------------------------------------------------- |
+| `svc-app-trek-export` | 3137 | `svc-app-trek-export` | 3137        | None               | `trek-export`; `trek-export-init` ownership target |
+
+| Path            | Role                                                                         |
+| --------------- | ---------------------------------------------------------------------------- |
+| `./config`      | Git-tracked exporter script, mounted read-only; never chowned by init        |
+| `./data/export` | Organized trip export; `_deleted/` holds tombstones of trips deleted in TREK |
+| `./data/state`  | `manifest.json` and `last-run.json`                                          |
+
+`trek-export-init` creates both data children owned by `3137:3137` with mode
+`0700`. Provision the account and dataset before creating the Custom App:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo bash scripts/truenas-prep-app.sh trek-export
+```
+
+The child dataset falls under the existing recursive vm-pool snapshots,
+replication and off-site Task A; see the exporter's
+[persistent state](services/trek-export.md#persistent-state).
+
 ### Pocket ID Dataset
 
 Registry key `pocket-id` declares `vm-pool/apps/services/pocket-id`.
 The preparation helper preserves the checkout while provisioning the dedicated
 account/group and dataset during the
-[ordered post-merge handoff](services/pocket-id.md#controlled-post-merge-operator-handoff).
+[fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook).
 No shared-purpose group or SMB access is needed.
 
 | Path                  | Classification and protection                                                                                                                                             |
@@ -1295,11 +1566,51 @@ No shared-purpose group or SMB access is needed.
 | `./data`              | Irreplaceable SQLite identity state, database-backed uploads and encrypted signing/session keys; init changes only this root to the declared app identity and mode `0700` |
 
 Routine init does not repair descendants. Follow the
-[bounded restore procedure](BACKUP.md#pocket-id-blocked-candidate-coverage-and-future-restore)
+[bounded restore procedure](BACKUP.md#pocket-id-coverage-and-restore)
 with the original `ENCRYPTION_KEY` and independent `DB_ENC_PASSPHRASE` recovery.
 Verify child snapshots, replication, off-site inclusion and recovery before
-claiming storage-layer coverage; neither provisioning nor production recovery
-is established as of 2026-11-22.
+claiming storage-layer coverage; a production restore has not been exercised.
+
+### Warehouse Storage
+
+Registry key `warehouse` declares `vm-pool/apps/services/warehouse`, listed in
+the setup dataset list; `truenas-prep-app.sh warehouse` creates it during the
+[rollout after merge](services/warehouse.md#rollout-after-merge). No
+shared-purpose group or SMB access is needed.
+
+| Path                                     | Classification and protection                                                                                         |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `./backups/db-backup`                    | GPG-encrypted, ZSTD-compressed `pg_dump` output with SHA1 sidecars; deployment-triggered, 48-hour retention           |
+| `./config/initdb/10-warehouse-roles.sql` | Git-tracked role bootstrap mounted read-only; never chowned                                                           |
+| `./data/postgres`                        | PostgreSQL data directory and source of truth for history; owned by `70:70`, mode `0700`, created by `warehouse-init` |
+
+`warehouse-init` creates only `./data/postgres` and sets `./data` and
+`./data/postgres` to mode `0700`; it does not recurse into existing data. The
+backup image manages its output ownership separately. Storage-layer backup
+coverage of the child dataset still needs verification after deployment. See
+[Restore Warehouse](BACKUP.md#restore-warehouse).
+
+### Victoria Dataset
+
+Registry key `victoria` declares the account below (`account_id: 3142`,
+`admin_group_member: false`) and the `vm-pool/apps/services/victoria` dataset.
+The [rollout after merge](services/victoria.md#rollout-after-merge) provisions
+them with `truenas-prep-app.sh victoria`. No shared-purpose group or SMB access is
+needed.
+
+| Username           | UID  | Primary group      | Primary GID | Shared memberships | Services using the identity                                           |
+| ------------------ | ---- | ------------------ | ----------- | ------------------ | --------------------------------------------------------------------- |
+| `svc-app-victoria` | 3142 | `svc-app-victoria` | 3142        | None               | `victoria-metrics`, `victoria-logs`; `victoria-init` ownership target |
+
+| Path             | Classification and protection                                                     |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `./data/logs`    | VictoriaLogs storage (database); owned by `3142:3142`, created by `victoria-init` |
+| `./data/metrics` | VictoriaMetrics TSDB (database); owned by `3142:3142`, created by `victoria-init` |
+
+There is no `db-backup` sidecar. The approved exception (owner, 2026-12-20) relies on the vm-pool
+snapshot, replication and off-site layers; see the
+[Victoria backup](services/victoria.md#backup). Storage-layer coverage of the
+child dataset still needs verification after deployment.
 
 ## Media Access
 
@@ -1394,7 +1705,7 @@ Create the `archive-pool/content` dataset via the TrueNAS GUI as a **Dataset** (
 
 Do **not** create child datasets beneath it — everything under `content/` must be plain directories on the same filesystem for hardlinks and atomic moves to work.
 
-The `content-init` container (in the `_bootstrap` service) creates the full directory tree, sets group ownership to `media` (GID 3200), and applies the setgid bit (`2775`) on all directories on every deploy. The `_bootstrap` service deploys first because its directory name sorts before all other services alphabetically. No manual shell setup is needed after the dataset exists.
+The `content-init` container (in the `_bootstrap` service) creates the full directory tree, sets group ownership to `media` (GID 3200), and applies the setgid bit (`2775`) on all directories on every deploy. The `_bootstrap` service deploys first because its directory name sorts before all other services alphabetically. No manual shell setup is needed after the dataset exists. It runs `mkdir` and `chown` quietly and prints one summary line, `OK: content tree ready (group 3200, directories 2775)`; errors still go to stderr.
 
 The **setgid bit** (`2775`) on every directory causes new files and subdirectories to inherit the `media` group automatically. `UMASK=002` in writing services ensures new files are created as `664` (group-readable).
 
@@ -1704,6 +2015,8 @@ public-facing service is added. The desired redundancy is instead a
 
 **TrueNAS (svlnas)** uses TrueNAS mode (`-t`) which has its own app discovery, but is listed in `servers.yaml` for SOPS key scoping.
 
+Every server in `servers.yaml` also needs a host entry (`reach` and `reason`) in `image-exposure.yaml`; `scripts/image-exposure.sh` fails without it. See [Exposure Tiers and Likelihood](ARCHITECTURE.md#exposure-tiers-and-likelihood).
+
 ### Deploying to a Server
 
 Use the `-S <server>` flag with `dccd.sh`:
@@ -1733,7 +2046,11 @@ Some apps (notably Traefik) need different configurations per server. Server-spe
 services/<app>/compose.<server>.yaml
 ```
 
-When `dccd.sh -S <server>` detects a matching override file, it automatically applies it using Docker Compose's multi-file syntax (`-f compose.yaml -f compose.<server>.yaml`). Docker Compose's list-replacement semantics mean the override cleanly replaces sections like the network list.
+When `dccd.sh -S <server>` detects a matching override file, it automatically applies it using Docker Compose's multi-file syntax (`-f compose.yaml -f compose.<server>.yaml`). Docker Compose merges most lists and labels from the override into the base by default. The overrides use the `!override` YAML tag to replace a section such as the network or label list instead.
+
+<!-- dprint-ignore -->
+!!! warning "`labels: !override` drops the config-change labels"
+    An overridden label list no longer contains `config.sha256=${CONFIG_HASH:-}` (or `config.watch`) from the base, so the container stops being recreated on config changes. Repeat these labels in the override. See [Config-Change Container Recreation](ARCHITECTURE.md#config-change-container-recreation). `tests/dccd/unit/server_override_config_hash.bats` fails when an override loses them.
 
 **Example**: Traefik on svlnas joins 25+ app frontend networks, but Traefik on svlazext only needs `adguard-frontend`. The override at `services/traefik/compose.svlazext.yaml` replaces the network list and adjusts labels.
 

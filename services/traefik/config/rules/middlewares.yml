@@ -17,6 +17,84 @@ http:
       ipAllowList:
         sourceRange:
           - "172.30.100.8/29"
+    # Restricts the internal-api entrypoint (:8446) to the union of the
+    # Internal API gateway consumer subnets (api-<consumer> networks in
+    # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27).
+    # Applied at the entrypoint level in traefik.yml. This is the single
+    # list of consumers; each router still pins its own consumer with
+    # ClientIP. Add a consumer's /29 here when adding its network.
+    internal-api-ipallowlist:
+      ipAllowList:
+        sourceRange:
+          - "172.30.100.32/29" # api-trek
+          - "172.30.100.40/29" # api-openclaw
+          - "172.30.100.48/29" # api-trek-export
+          - "172.30.100.56/29" # api-dawarich
+    # Encoded characters in the request path (Traefik checks the escaped path
+    # only, never the query string). The https and http entrypoints reject
+    # %00 and %5C for every router; traefik.yml documents why the other five
+    # stay allowed there. A middleware can only add denials after the
+    # entrypoint check, so the strict default below rejects all seven and
+    # goes first in every shared chain. The variants below it re-allow only
+    # what one service generates, each with upstream evidence. Omitted keys
+    # mean "reject", but all seven are listed so each decision is visible.
+    # See docs/ARCHITECTURE.md (Encoded Characters in Request Paths).
+    middlewares-encoded-characters:
+      encodedCharacters:
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+    # MeTube download links put the file path relative to the download dir in
+    # the URL with encodeURIComponent. Default playlist and channel templates
+    # add a folder ("/" as %2F), and yt-dlp keeps "#", "%" and ";" in titles.
+    middlewares-encoded-characters-metube:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: false
+        allowEncodedHash: true
+    # TREK puts packing and todo category names in the path with
+    # encodeURIComponent (e.g. "Clothes/Shoes", "Why?", "#1").
+    middlewares-encoded-characters-trek:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
+    # Home Assistant Media Browser URLs encodeURIComponent the whole
+    # media-source ID, folder names included ("/" as %2F; "#", "?" and ";"
+    # in folder names as %23, %3F and %3B), and local media URLs quote()
+    # file names ("%" as %25).
+    middlewares-encoded-characters-home-assistant:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: true
+        allowEncodedPercent: true
+        allowEncodedQuestionMark: true
+        allowEncodedHash: true
+    # OpenClaw Control UI deep links encode scoped plugin names
+    # ("@openclaw/calendar" becomes %40openclaw%2Fcalendar).
+    middlewares-encoded-characters-openclaw:
+      encodedCharacters:
+        allowEncodedSlash: true
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
     # Restricts mobile app endpoints (routers that skip forward-auth because the
     # native app cannot complete the browser redirect) to the WireGuard VPN
     # and corporate subnets. This list is the single place to add more LAN or VPN subnets
@@ -29,15 +107,29 @@ http:
           # Corporate network
           - "192.168.10.0/24"
     # Removes client-supplied identity headers (an empty value deletes a request header).
-    # Required on every route to a backend that trusts X-Forwarded-User and does not sit
-    # behind forward-auth (OpenClaw mobile and monitoring routers), so the header can only
-    # be set by the forward-auth response (middlewares-forward-auth.authResponseHeaders).
+    # Every shared chain runs it before forward-auth, so a backend only sees an identity
+    # header that the forward-auth response set (middlewares-forward-auth.authResponseHeaders).
+    # Running it after forward-auth would delete X-Forwarded-User. The list covers the
+    # headers traefik-forward-auth emits plus the common proxy-auth names backends trust
+    # (Dozzle forward-proxy reads Remote-User, Remote-Email, Remote-Name, Remote-Filter
+    # and Remote-Roles). tests/traefik/config.bats enforces the order and the list.
     middlewares-strip-identity-headers:
       headers:
         customRequestHeaders:
           X-Forwarded-User: ""
           X-Forwarded-DisplayName: ""
           X-Authenticated-User: ""
+          X-Forwarded-Email: ""
+          X-Forwarded-Groups: ""
+          X-Forwarded-Preferred-Username: ""
+          Remote-User: ""
+          Remote-Email: ""
+          Remote-Name: ""
+          Remote-Groups: ""
+          Remote-Filter: ""
+          Remote-Roles: ""
+          X-Remote-User: ""
+          X-WEBAUTH-USER: ""
     middlewares-rate-limit:
       rateLimit:
         average: 100
@@ -69,7 +161,12 @@ http:
         contentTypeNosniff: true
         browserXssFilter: true
         referrerPolicy: "same-origin"
-        permissionsPolicy: "camera 'none'; geolocation 'none'; microphone 'none'; payment 'none'; usb 'none'; vr 'none';"
+        # Structured-header syntax (feature=(allowlist)); browsers drop the whole
+        # header if it does not parse. Traefik replaces an app's own
+        # Permissions-Policy. Apps whose UI uses one of these features get a
+        # standalone middleware below that grants (self) for it; draw.io's
+        # dictation stays denied on purpose (see docs/ARCHITECTURE.md).
+        permissionsPolicy: "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
         customRequestHeaders:
           X-Forwarded-Proto: https
         customResponseHeaders:
@@ -99,7 +196,7 @@ http:
         contentTypeNosniff: true
         browserXssFilter: true
         referrerPolicy: "same-origin"
-        permissionsPolicy: "camera 'none'; geolocation 'none'; microphone 'none'; payment 'none'; usb 'none'; vr 'none';"
+        permissionsPolicy: "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
         customRequestHeaders:
           X-Forwarded-Proto: https
         customResponseHeaders:
@@ -110,8 +207,9 @@ http:
             'self' data:; connect-src 'self' https://*.plex.tv wss://*.plex.tv https://*.plex.direct https://*.plex.media;
             frame-ancestors 'none'"
     # Standalone Immich-specific headers middleware — replaces middlewares-secure-headers
-    # for Immich. CSP is intentionally open (home-only, not public-facing) to avoid
-    # maintenance as Immich adds new script hashes or external sources with each release.
+    # for Immich. It deliberately sets no Content-Security-Policy: immich-server sends
+    # its own release-maintained CSP (IMMICH_HELMET_FILE=true), and a CSP here would
+    # overwrite it.
     middlewares-immich-secure-headers:
       headers:
         accessControlAllowMethods:
@@ -128,13 +226,14 @@ http:
         contentTypeNosniff: true
         browserXssFilter: true
         referrerPolicy: "same-origin"
-        permissionsPolicy: "camera 'none'; geolocation 'none'; microphone 'none'; payment 'none'; usb 'none'; vr 'none';"
+        # The map's locate-me button is a MapLibre GeolocateControl
+        # (web/src/lib/components/shared-components/map/Map.svelte, v3.2.4).
+        permissionsPolicy: "camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
         customRequestHeaders:
           X-Forwarded-Proto: https
         customResponseHeaders:
           X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
           server: ""
-          Content-Security-Policy: "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:"
     # Standalone Dawarich headers middleware. The map UI fetches its default
     # vector tiles and user-configured basemaps over HTTPS; MapLibre uses workers.
     middlewares-dawarich-secure-headers:
@@ -154,7 +253,9 @@ http:
         contentTypeNosniff: true
         browserXssFilter: true
         referrerPolicy: "same-origin"
-        permissionsPolicy: "camera 'none'; geolocation 'none'; microphone 'none'; payment 'none'; usb 'none'; vr 'none';"
+        # Onboarding's "use my location" for the home area calls
+        # navigator.geolocation (onboarding_modal_controller.js, 1.24.0).
+        permissionsPolicy: "camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
         customRequestHeaders:
           X-Forwarded-Proto: https
         customResponseHeaders:
@@ -163,6 +264,48 @@ http:
           Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
             'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https: wss:; worker-src
             'self' blob:; frame-ancestors 'none'"
+    # Standalone AirTrail headers middleware, replacing middlewares-secure-headers
+    # (see the Plex note on chain ordering). Same protections and CSP, except
+    # the MapLibre globe (AirTrail v3.15.1) needs:
+    #   - connect-src tiles.openfreemap.org: the default basemap's TileJSON,
+    #     vector and raster tiles, glyphs and sprites (fetched, not <img>)
+    #   - connect-src services.arcgisonline.com: the Satellite basemap tiles
+    #   - connect-src api.rainviewer.com, tilecache.rainviewer.com: the
+    #     optional weather radar layer (metadata, then tiles)
+    #   - img-src blob:: icon upload previews and OpenAIP symbols
+    #   - worker-src 'self': MapLibre's same-origin module worker (setWorkerUrl)
+    # Deliberately not allowed: the in-app release check (api.github.com;
+    # Renovate tracks releases) and Google Fonts (fonts.googleapis.com; no
+    # third-party font requests, the system font fallback applies).
+    middlewares-airtrail-secure-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "OPTIONS"
+          - "PUT"
+        accessControlMaxAge: 100
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        customFrameOptionsValue: "DENY"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "same-origin"
+        # Geolocation stays same-origin: MapLibre's GeolocateControl (main map,
+        # visited countries, airport location editor) needs it.
+        permissionsPolicy: "camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+        customResponseHeaders:
+          X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
+          server: ""
+          Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
+            'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org
+            https://services.arcgisonline.com https://api.rainviewer.com https://tilecache.rainviewer.com; worker-src 'self';
+            frame-ancestors 'none'"
     # Standalone TREK headers middleware. Same protections as
     # middlewares-secure-headers, but no Content-Security-Policy override:
     # TREK's helmet CSP already lists the tile, geocoding, routing and weather
@@ -222,7 +365,7 @@ http:
         contentTypeNosniff: true
         browserXssFilter: true
         referrerPolicy: "same-origin"
-        permissionsPolicy: "camera 'none'; geolocation 'none'; microphone 'none'; payment 'none'; usb 'none'; vr 'none';"
+        permissionsPolicy: "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
         customRequestHeaders:
           X-Forwarded-Proto: https
         customResponseHeaders:
@@ -233,11 +376,156 @@ http:
             https://*.duofederal.com; frame-src 'self' https://*.duosecurity.com https://*.duofederal.com; connect-src 'self'
             https://api.pwnedpasswords.com https://api.2fa.directory https://app.simplelogin.io/api/alias/random/new; object-src
             'self' blob:; worker-src 'self' blob:; frame-ancestors 'none'"
+    # Standalone copies of middlewares-secure-headers for apps whose web UI uses
+    # a policy-controlled feature (see the Plex note on chain ordering). Only
+    # permissionsPolicy differs; tests/traefik/config.bats keeps the rest equal
+    # to middlewares-secure-headers. Evidence is at each app's pinned version.
+    # Home Assistant (frontend 20261125.5): camera for the QR scanner
+    # (ha-qr-scanner), microphone for Assist voice (audio-recorder) and
+    # geolocation for onboarding and zone "detect location".
+    middlewares-home-assistant-secure-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "OPTIONS"
+          - "PUT"
+        accessControlMaxAge: 100
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        customFrameOptionsValue: "DENY"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "same-origin"
+        permissionsPolicy: "camera=(self), geolocation=(self), microphone=(self), payment=(), usb=()"
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+        customResponseHeaders:
+          X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
+          server: ""
+          Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
+            'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+    # OpenClaw (2026.12.2): the Control UI chat takes photos with the camera
+    # and Talk mode records the microphone. The gateway's own
+    # Permissions-Policy (camera=(self), microphone=*, geolocation=*) is
+    # replaced by this one; its location lookup is IP-based.
+    middlewares-openclaw-secure-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "OPTIONS"
+          - "PUT"
+        accessControlMaxAge: 100
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        customFrameOptionsValue: "DENY"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "same-origin"
+        permissionsPolicy: "camera=(self), geolocation=(), microphone=(self), payment=(), usb=()"
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+        customResponseHeaders:
+          X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
+          server: ""
+          Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
+            'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+    # Frigate (0.18.3): two-way talk in the WebRTC live view captures the
+    # microphone (web/src/components/player/WebRTCPlayer.tsx).
+    middlewares-frigate-secure-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "OPTIONS"
+          - "PUT"
+        accessControlMaxAge: 100
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        customFrameOptionsValue: "DENY"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "same-origin"
+        permissionsPolicy: "camera=(), geolocation=(), microphone=(self), payment=(), usb=()"
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+        customResponseHeaders:
+          X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
+          server: ""
+          Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
+            'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+    # ESPHome (2026.11.2, Device Builder frontend 0.1.387): the Raspberry Pi
+    # Pico installer flashes over WebUSB. Web Serial and Web Bluetooth are
+    # separate features and not restricted here.
+    middlewares-esphome-secure-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "OPTIONS"
+          - "PUT"
+        accessControlMaxAge: 100
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        customFrameOptionsValue: "DENY"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "same-origin"
+        permissionsPolicy: "camera=(), geolocation=(), microphone=(), payment=(), usb=(self)"
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+        customResponseHeaders:
+          X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
+          server: ""
+          Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
+            'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+    # Memos (0.31.0): the editor records audio memos (useAudioRecorder) and
+    # its insert menu adds the current location (navigator.geolocation).
+    middlewares-memos-secure-headers:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "OPTIONS"
+          - "PUT"
+        accessControlMaxAge: 100
+        hostsProxyHeaders:
+          - "X-Forwarded-Host"
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        customFrameOptionsValue: "DENY"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "same-origin"
+        permissionsPolicy: "camera=(), geolocation=(self), microphone=(self), payment=(), usb=()"
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+        customResponseHeaders:
+          X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
+          server: ""
+          Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
+            'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
     middlewares-forward-auth:
       forwardAuth:
         address: "http://traefik-forward-auth:4181"
         trustForwardHeader: true
         maxResponseBodySize: 1048576 # 1 MiB — prevents DoS via unbounded response
+        # X-Authenticated-User (sub) is emitted but deliberately not forwarded: no app
+        # reads it, and middlewares-strip-identity-headers removes the client's copy.
         authResponseHeaders:
           - "X-Forwarded-User"
           - "X-Forwarded-DisplayName"

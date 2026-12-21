@@ -1,16 +1,25 @@
 ---
 name: Tests
 
-# PR-only (plus dispatch). Branch protection makes the merge commit
-# identical to the last PR head, so re-running on push to main is
-# duplicate work. See DevSecNinja/.github docs/workflow-trigger-conventions.md.
+# Runs on pull requests and on push to main. Branch protection here is not
+# strict, so two PRs that each pass can still break main together (#1334 and
+# #1467); the main run catches that, and the CI failure issue workflow reports
+# it. Every job skips push runs unless the repository is public, where Actions
+# minutes are free, so a repo turned private stops billing for them. See
+# DevSecNinja/.github docs/workflow-trigger-conventions.md.
 on:
   pull_request:
+  push:
+    branches:
+      - main
   workflow_dispatch: # checkov:skip=CKV_GHA_7: Not a build workflow -- no artifacts produced
 
+# A newer push to a PR cancels its running run. A running main run is never
+# cancelled, so a later merge cannot hide its failure; a queued one is
+# superseded, and the newer run tests that commit too.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -21,9 +30,10 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    if: github.event_name != 'push' || !github.event.repository.private
     steps:
       - name: Harden Runner
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,11 +41,11 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: "2026.10.13"
+          version: "2026.12.5"
 
       - name: Run PowerShell SOPS tests
         run: pwsh -NoProfile -NonInteractive -File tests/sops-secrets/powershell/New-SopsEncryptedEnvFile.Tests.ps1
@@ -45,15 +55,14 @@ jobs:
     uses: ./.github/workflows/bats.yml # zizmor: ignore[self-repository] -- Pinned actionlint does not yet support $/ workflow calls.
     permissions:
       contents: read
+    if: github.event_name != 'push' || !github.event.repository.private
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.10.13"
-      test-dirs: >-
-        tests/dccd/unit tests/dccd/integration tests/sops-secrets/unit tests/sops-secrets/integration
-        tests/truenas-prep-app/integration tests/truenas-destroy-app/integration
-        tests/immich tests/pocket-id tests/traefik-forward-auth tests/host
-        tests/trek/integration tests/openclaw tests/host-status
-        tests/workflows tests/homepage
+      mise-version: "2026.12.5"
+      # Every tests/ directory with .bats files except tests/libs and */e2e (scripts/gha-run-bats.sh).
+      test-dirs: auto
+      # Test files run in parallel; scripts/gha-run-bats.sh falls back to serial without GNU parallel.
+      jobs: "4"
       check-name: "Unit & Integration Tests"
 
   e2e:
@@ -61,8 +70,9 @@ jobs:
     uses: ./.github/workflows/bats-e2e.yml # zizmor: ignore[self-repository] -- Pinned actionlint does not yet support $/ workflow calls.
     permissions:
       contents: read
+    if: github.event_name != 'push' || !github.event.repository.private
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.10.13"
+      mise-version: "2026.12.5"
       test-dirs: "tests/dccd/e2e"
       check-name: "dccd E2E Tests"

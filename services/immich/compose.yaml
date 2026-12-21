@@ -70,6 +70,10 @@ services:
       - IMMICH_TRUSTED_PROXIES=172.16.0.0/12
       # Config file path inside the container (processed by immich-config-init from config/immich.yaml)
       - IMMICH_CONFIG_FILE=/config/immich.yaml
+      # Immich's maintained security headers (CSP, COOP/CORP, frame options) from the
+      # bundled server/helmet.json. Traefik's middlewares-immich-secure-headers no longer
+      # sets a CSP, so this one reaches the browser.
+      - IMMICH_HELMET_FILE=true
       # No direct internet route: outbound HTTP(S) goes through the allowlisted
       # immich-server-proxy (OAuth provider only). Node only honors the proxy
       # variables for fetch/http when NODE_USE_ENV_PROXY is set.
@@ -134,19 +138,102 @@ services:
       - "traefik.http.services.immich.loadbalancer.server.port=2283"
       ## Mobile app endpoint — bypasses Traefik forward-auth (mobile uses Bearer tokens, not browser sessions)
       - "traefik.http.routers.immich-mobile-rtr.rule=Host(`photos-mobile.${DOMAINNAME}`)"
+      - "traefik.http.routers.immich-mobile-rtr.entrypoints=https"
       - "traefik.http.routers.immich-mobile-rtr.middlewares=chain-no-auth-immich@file"
       - "traefik.http.routers.immich-mobile-rtr.service=immich"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.immich-monitor.rule=Host(`photos.${DOMAINNAME}`)"
+      - "traefik.http.routers.immich-monitor.rule=Host(`photos.${DOMAINNAME}`) && Path(`/api/server/ping`) && Method(`GET`)"
       - "traefik.http.routers.immich-monitor.entrypoints=monitoring"
       - "traefik.http.routers.immich-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.immich-monitor.service=immich"
+      ## Internal API gateway: TREK -> Immich (docs/ARCHITECTURE.md,
+      ## Internal API gateway). TREK calls http://immich.internal-api:8446
+      ## over its api-trek network. Read-only: GET on the exact paths TREK 5.3
+      ## reads, plus POST on metadata search (a read-only query). /original is
+      ## reached only through Immich's fullsize-thumbnail redirect. TREK's
+      ## opt-in auto-upload (POST /api/assets) is not allowed. Immich still
+      ## requires the user's API key and does not check Host.
+      - >-
+        traefik.http.routers.immich-api-trek.rule=Host(`immich.internal-api`) &&
+        ClientIP(`172.30.100.32/29`) &&
+        ((Method(`GET`) &&
+        (Path(`/api/users/me`) ||
+        Path(`/api/timeline/buckets`) ||
+        Path(`/api/albums`) ||
+        PathRegexp(`^/api/albums/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`) ||
+        PathRegexp(`^/api/assets/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(/thumbnail|/original|/video/playback)?$`)))
+        || (Method(`POST`) && Path(`/api/search/metadata`)))
+      - "traefik.http.routers.immich-api-trek.entrypoints=internal-api"
+      - "traefik.http.routers.immich-api-trek.middlewares=chain-internal-api-immich@file"
+      - "traefik.http.routers.immich-api-trek.service=immich"
+      - "traefik.http.routers.immich-api-trek.observability.accesslogs=true"
+      - "traefik.http.routers.immich-api-trek.observability.metrics=true"
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/api/server/ping"
       - "gatus.headers.Host=photos.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
       # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # Post-rollout database schema check. Starts once immich-server is healthy (its
+  # startup migrations have run) and runs `immich-admin schema-check` via
+  # config/schema-check.sh. On success it stays up as a healthy status holder; on
+  # pending or deleted migrations, schema drift, or a database error it exits
+  # non-zero, so `docker compose up --wait` and dccd.sh report the Immich deploy
+  # as failed. `restart: true` re-runs the check whenever immich-server is
+  # recreated, which covers every image upgrade. The command only reads the database.
+  immich-schema-check:
+    image: ghcr.io/immich-app/immich-server:v3.2.4@sha256:d317916b28090c33eb36b308464ea391f8b7df1d850fcfea227a39ec879718c2
+    container_name: immich-schema-check
+    depends_on:
+      immich-server:
+        condition: service_healthy
+        restart: true
+    entrypoint:
+      - "/bin/sh"
+      - "/schema-check.sh"
+    init: true # Forwards SIGTERM to the idle `sleep` so the container stops promptly
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - DB_HOSTNAME=immich-db
+      - DB_USERNAME=immich
+      - DB_DATABASE_NAME=immich
+      - DB_PASSWORD=${IMMICH_DB_PASSWORD}
+      # The CLI module also opens a BullMQ connection; without these it resolves
+      # the default host `redis` and can crash before printing the report.
+      - REDIS_HOSTNAME=immich-redis
+      - REDIS_PASSWORD=${IMMICH_REDIS_PASSWORD}
+      - NO_COLOR=true
+    user: "65534:65534" # No file access needed; talks to Postgres and Valkey only
+    restart: "no"
+    networks:
+      - immich-backend
+    mem_limit: ${SCHEMA_CHECK_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/schema-check.sh:/schema-check.sh:ro
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-f"
+        - "/tmp/immich-schema-check.ok"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    labels:
       - "config.sha256=${CONFIG_HASH:-}"
 
   # Immich machine learning is a standard Python application (not s6-overlay).
@@ -302,7 +389,7 @@ services:
       - "config.sha256=${CONFIG_HASH:-}"
 
   immich-redis:
-    image: docker.io/valkey/valkey:9-alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b
+    image: docker.io/valkey/valkey:9-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     container_name: immich-redis
     # requirepass via command because the REDIS_PASSWORD env var isn't picked up
     command: >
@@ -416,8 +503,11 @@ services:
     # parses as empty YAML) so the exporter does not log a startup warning
     # about the missing optional auth_modules config. This deployment uses a
     # single DATA_SOURCE_NAME, so no auth_modules config is needed.
+    # --web.disable-exporter-metrics drops the exporter's own Go and process
+    # series; pg_* and the scrape-status metrics are still exported.
     command:
       - --config.file=/dev/null
+      - --web.disable-exporter-metrics
     user: "65534:65534" # nobody:nogroup
     deploy:
       restart_policy:
@@ -508,23 +598,29 @@ networks:
   # ingress; replaces the former non-internal immich-frontend network.
   immich-ingress:
     name: immich-ingress
+    enable_ipv6: false
     driver: bridge
     internal: true
   immich-backend:
     name: immich-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   immich-server-outbound:
     name: immich-server-outbound
+    enable_ipv6: false
     driver: bridge
     internal: true
   immich-server-egress:
     name: immich-server-egress
+    enable_ipv6: false
     driver: bridge
   immich-ml-outbound:
     name: immich-ml-outbound
+    enable_ipv6: false
     driver: bridge
     internal: true
   immich-ml-egress:
     name: immich-ml-egress
+    enable_ipv6: false
     driver: bridge

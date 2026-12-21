@@ -13,7 +13,7 @@ services:
       - path: .env # Decrypted from secret.sops.env
         required: false
       - path: ../shared/env/tz.env
-    user: "3134:3134" # svc-app-host-status
+    user: "3147:3147" # svc-app-host-status
     command:
       - "httpd"
       - "-f" # Foreground
@@ -55,7 +55,9 @@ services:
       # STATUS_ALLOWED_HOSTNAME secret. Until it exists the router is disabled (fails closed).
       # Drop the shared header so it never reaches the backend.
       - "traefik.http.middlewares.host-status-strip.headers.customrequestheaders.X-Status-Token="
-      - "traefik.http.routers.host-status-rtr.middlewares=host-status-allow@file,host-status-strip,chain-no-auth@file"
+      - "traefik.http.routers.host-status-rtr.middlewares=chain-no-auth@file,host-status-allow@file,host-status-strip"
+      # The svlnas Gatus polls this route with a static endpoint (services/gatus/config/config.yaml); no sidecar runs on svlazext.
+      - "gatus.enabled=false"
       ## HTTP Services
       - "traefik.http.routers.host-status-rtr.service=host-status"
       - "traefik.http.services.host-status.loadbalancer.server.port=8080"
@@ -75,3 +77,4 @@ networks:
   host-status-frontend:
     name: host-status-frontend
     driver: bridge
+    enable_ipv6: false

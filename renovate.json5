@@ -211,6 +211,7 @@
         "ghcr.io/home-assistant-libs/python-matter-server",
         "ghcr.io/coleifer/sqlite-web",
         "ghcr.io/bitwarden/lite",
+        "ghcr.io/devsecninja/excalidraw",
       ],
       overrideDatasource: "custom.first-seen",
       // Custom datasources have no default versioning.
@@ -234,6 +235,98 @@
       groupName: "immich",
       automerge: false,
       addLabels: ["merge: manual"],
+    },
+    {
+      // Self-built from upstream source (services/excalidraw/README.md). Image
+      // scans can't see the npm packages bundled into its JavaScript, and the
+      // owner's exception for those covers one digest only, so every new tag
+      // needs owner review after its soak. Name only, so it still matches
+      // after the ledger rule's datasource override.
+      description: "Require owner review for the self-built Excalidraw image",
+      matchPackageNames: ["ghcr.io/devsecninja/excalidraw"],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // OpenClaw runs this MCP server with a Karakeep API key. Review every
+      // bump (release notes, tool list, toolFilter names) before merging, and
+      // keep it on the same version as the deployed Karakeep server image.
+      description: "Require owner review for the OpenClaw Karakeep MCP server package",
+      matchManagers: ["npm"],
+      matchFileNames: ["services/openclaw/karakeep-mcp/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // The weekly batch (shared groups.json5) also takes the `min_version`
+      // pin in .mise.toml, a custom.regex dependency named jdx/mise. Renovate
+      // hands every updated dependency of .mise.toml to `mise lock`, which
+      // rejects jdx/mise because it is not a [tools] entry. mise.lock then
+      // keeps the old versions and every CI job fails to install the bumped
+      // tools ("not in the lockfile"). A branch with only jdx/mise has no
+      // mise-manager update, so Renovate never runs `mise lock` for it.
+      // Renovate already derives the slug from a later groupName; setting
+      // it explicitly keeps the branch name independent of that behaviour.
+      description: "Update the mise version pin on its own branch, apart from the mise tools",
+      matchPackageNames: ["jdx/mise"],
+      groupName: "mise",
+      groupSlug: "mise",
+    },
+    {
+      // A broken tool release or lock file update then only blocks this
+      // branch, not every image update in the weekly batch. Majors keep their
+      // own PRs.
+      description: "Update mise tools and mise.lock on their own branch",
+      matchManagers: ["mise"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "mise tools",
+      groupSlug: "mise-tools",
+    },
+    {
+      // Security updates for these apps must not wait on an unrelated failure
+      // in the weekly batch. Dawarich and changedetection.io also ship large
+      // releases with data migrations that are easier to review on their own.
+      // The 14-day soak and automerge are unchanged.
+      description: "Update security-relevant and fast-moving apps in their own PR",
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "docker.io/amir20/dozzle",
+        "docker.io/dgtlmoon/changedetection.io",
+        "docker.io/freikin/dawarich",
+        "docker.io/outlinewiki/outline",
+      ],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: null,
+    },
+    {
+      // The resolver every LAN client depends on. Its security fixes must not
+      // wait on an unrelated failure in the weekly batch, which held 16
+      // Unbound CVE fixes for weeks in #985. AdGuard Home and Unbound share a
+      // PR so a DNS rollout is one deploy to verify. The 14-day soak and
+      // automerge are unchanged; majors (such as AdGuard Home v1) keep their
+      // own manually merged PR. adguard-redis (dhi.io) is left out on purpose:
+      // it already has its own docker-gated- PR, and grouping it would remove
+      // its pr-cooldown soak.
+      description: "Update the DNS stack (AdGuard Home and Unbound) in its own PR",
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "docker.io/adguard/adguardhome",
+        "docker.io/madnuttah/unbound",
+      ],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "dns stack",
+      groupSlug: "dns-stack",
+    },
+    {
+      // Each new AirTrail digest must re-pass the image gate before merging:
+      // the owner-accepted .trivyignore.yaml entries are pinned to the
+      // current package versions (services/airtrail/README.md, Adoption Status).
+      description: "Require exact-artifact review for every AirTrail image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/airtrail/compose.yaml"],
+      automerge: false,
+      groupName: null,
     },
     {
       description: "Require exact-artifact review for every Trek image update",

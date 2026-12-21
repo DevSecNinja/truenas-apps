@@ -2,6 +2,8 @@
 # Real, offline Compose rendering only: no daemon, pulls or container creation.
 # Candidate refers to image approval, not a Compose service-selection gate.
 
+bats_require_minimum_version 1.5.0
+
 load '../helpers/diagnostics'
 
 setup_file() {
@@ -127,11 +129,11 @@ assert_open_archiver_valkey_limits() {
 
 @test "open_archiver_candidate: unset COMPOSE_PROFILES renders all eight services and their dependency graph" {
     # Keep coverage of the selection query used by generic dccd deployments.
-    run render_open_archiver_candidate "" services
+    run --separate-stderr render_open_archiver_candidate "" services
     assert_success
     local selected="${output}"
 
-    run render_open_archiver_candidate "" json
+    run --separate-stderr render_open_archiver_candidate "" json
     assert_success
     local document="${output}"
     assert_open_archiver_graph "${document}"
@@ -143,55 +145,55 @@ assert_open_archiver_valkey_limits() {
 }
 
 @test "open_archiver_candidate: empty COMPOSE_PROFILES renders all eight services and their dependency graph" {
-    run render_open_archiver_candidate "" json COMPOSE_PROFILES=
+    run --separate-stderr render_open_archiver_candidate "" json COMPOSE_PROFILES=
     assert_success
     assert_open_archiver_graph "${output}"
 }
 
 @test "open_archiver_candidate: unrelated surveillance CLI and environment profiles retain the unprofiled stack" {
-    run render_open_archiver_candidate surveillance json
+    run --separate-stderr render_open_archiver_candidate surveillance json
     assert_success
     assert_open_archiver_graph "${output}"
 
-    run render_open_archiver_candidate "" json COMPOSE_PROFILES=surveillance
+    run --separate-stderr render_open_archiver_candidate "" json COMPOSE_PROFILES=surveillance
     assert_success
     assert_open_archiver_graph "${output}"
 }
 
 @test "open_archiver_candidate: unprofiled Valkey defaults to 192mb with a 512m cap and noeviction" {
-    run render_open_archiver_candidate "" json
+    run --separate-stderr render_open_archiver_candidate "" json
     assert_success
     assert_open_archiver_valkey_limits "${output}" 192mb 536870912
 }
 
 @test "open_archiver_candidate: VALKEY_MAXMEMORY overrides the command independently of the container cap" {
-    run render_open_archiver_candidate "" json VALKEY_MAXMEMORY=384mb
+    run --separate-stderr render_open_archiver_candidate "" json VALKEY_MAXMEMORY=384mb
     assert_success
     assert_open_archiver_valkey_limits "${output}" 384mb 536870912
 }
 
 @test "open_archiver_candidate: VALKEY_MEM_LIMIT overrides the container cap independently of maxmemory" {
-    run render_open_archiver_candidate "" json VALKEY_MEM_LIMIT=1024m
+    run --separate-stderr render_open_archiver_candidate "" json VALKEY_MEM_LIMIT=1024m
     assert_success
     assert_open_archiver_valkey_limits "${output}" 192mb 1073741824
 }
 
 @test "open_archiver_candidate: both explicit Valkey overrides are honored without enabling eviction" {
-    run render_open_archiver_candidate "" json VALKEY_MAXMEMORY=384mb VALKEY_MEM_LIMIT=1024m
+    run --separate-stderr render_open_archiver_candidate "" json VALKEY_MAXMEMORY=384mb VALKEY_MEM_LIMIT=1024m
     assert_success
     assert_open_archiver_valkey_limits "${output}" 384mb 1073741824
 }
 
 @test "open_archiver_candidate: empty Valkey variables use colon-dash defaults independently" {
-    run render_open_archiver_candidate "" json VALKEY_MAXMEMORY= VALKEY_MEM_LIMIT=
+    run --separate-stderr render_open_archiver_candidate "" json VALKEY_MAXMEMORY= VALKEY_MEM_LIMIT=
     assert_success
     assert_open_archiver_valkey_limits "${output}" 192mb 536870912
 
-    run render_open_archiver_candidate "" json VALKEY_MAXMEMORY= VALKEY_MEM_LIMIT=1024m
+    run --separate-stderr render_open_archiver_candidate "" json VALKEY_MEM_LIMIT=1024m VALKEY_MAXMEMORY=
     assert_success
     assert_open_archiver_valkey_limits "${output}" 192mb 1073741824
 
-    run render_open_archiver_candidate "" json VALKEY_MAXMEMORY=384mb VALKEY_MEM_LIMIT=
+    run --separate-stderr render_open_archiver_candidate "" json VALKEY_MAXMEMORY=384mb VALKEY_MEM_LIMIT=
     assert_success
     assert_open_archiver_valkey_limits "${output}" 384mb 536870912
 }

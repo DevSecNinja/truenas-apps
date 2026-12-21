@@ -3,8 +3,8 @@
   "markdown": {
     "list.indentKind": "pythonMarkdown"
   },
-  "excludes": ["**/CHANGELOG.md", "**/release-notes.md"],
+  "excludes": ["**/CHANGELOG.md", "**/release-notes.md", "services/**"],
   "plugins": [
-    "https://plugins.dprint.dev/markdown-0.29.0.wasm"
+    "https://plugins.dprint.dev/markdown-0.30.3.wasm"
   ]
 }

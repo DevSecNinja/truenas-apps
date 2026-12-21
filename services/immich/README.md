@@ -17,12 +17,19 @@ Google Photos and iCloud lock your personal photos into proprietary ecosystems w
 | `https://photos.${DOMAINNAME}`        | Web UI (Traefik forward-auth + Immich OAuth)                                          |
 | `https://photos-mobile.${DOMAINNAME}` | Mobile app endpoint (no Traefik forward-auth — Immich handles its own authentication) |
 
+TREK's Immich photo provider uses the internal-only router `immich-api-trek` on
+Traefik's `internal-api` entrypoint (`:8446`, not published) at
+`http://immich.internal-api:8446`. It allows a read-only path list, and every
+request still needs the user's Immich API key. See
+[TREK: Immich integration](trek.md#immich-integration) and
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway).
+
 ## Architecture
 
 - **Images**: [immich-app/immich-server](https://github.com/immich-app/immich), [immich-app/immich-machine-learning](https://github.com/immich-app/immich), [immich-app/postgres](https://github.com/immich-app/immich) (custom Postgres with pgvecto.rs + vectorchord extensions), [valkey/valkey](https://github.com/valkey-io/valkey)
 - **Hardware transcoding**: Intel QuickSink via `/dev/dri` — switch the `extends.service` entry in `compose.yaml` to match your GPU (cpu, nvenc, rkmpp, vaapi)
 - **User/Group**: `3106:3202` (`svc-app-immich:private-photos`) — all writable paths are owned to this UID:GID by the init container on every deploy
-- **Networks**: `immich-ingress` (Traefik-facing, internal), `immich-backend` (internal: server, ML, Redis, Postgres, exporter, backup), and one internal outbound network plus one egress bridge per proxy. See [Egress Controls](#egress-controls).
+- **Networks**: `immich-ingress` (Traefik-facing, internal), `immich-backend` (internal: server, ML, Redis, Postgres, exporter, backup, schema check), and one internal outbound network plus one egress bridge per proxy. See [Egress Controls](#egress-controls).
 
 ### Config File
 
@@ -36,12 +43,15 @@ processed output to `data/immich.yaml`, which `immich-server` mounts read-only v
 
 Key settings in `config/immich.yaml`:
 
-- **`oauth`**: Microsoft Entra ID OIDC login — credentials from `secret.sops.env`; `autoLaunch` skips
-    the login page; `roleClaim: roles` maps Entra App Roles to Immich admin/user at account creation;
+- **`oauth`**: OIDC login (currently Microsoft Entra ID) with credentials from `secret.sops.env`;
+    `autoLaunch` skips the login page; `roleClaim: immich_role` re-evaluates the admin flag on every
+    login when the identity provider sends that claim (see [Role Sync](#role-sync));
     `mobileRedirectUri` points to `photos-mobile` so the OAuth callback relay bypasses forward-auth
 - **`passwordLogin`**: Disabled — Entra OAuth is the only login method
 - **`storageTemplate`**: Enabled with `{{y}}/{{MM}}/{{filename}}` — organizes originals by year/month
     on disk, keeping the raw file tree readable by any future tool without Immich running
+- **`integrityChecks`**: Missing file, untracked file, and checksum checks pinned to a nightly 04:00
+    schedule (see [Integrity Checks](#integrity-checks))
 - **`server.externalDomain`**: Set to `https://photos.${DOMAINNAME}` for correct share link generation
 
 ### Services
@@ -50,6 +60,7 @@ Key settings in `config/immich.yaml`:
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `immich-init`             | One-shot init: chowns all writable paths to `3106:3202` and substitutes config placeholders                                                               |
 | `immich-server`           | Main API server and web UI                                                                                                                                |
+| `immich-schema-check`     | Post-rollout database check: runs `immich-admin schema-check` once `immich-server` is healthy; fails the deploy on schema drift or pending migrations     |
 | `immich-machine-learning` | Face recognition, CLIP embeddings, smart search                                                                                                           |
 | `immich-server-proxy`     | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID                                                                           |
 | `immich-ml-proxy`         | Squid egress proxy for `immich-machine-learning`; allows HTTPS only to model download hosts                                                               |
@@ -81,7 +92,7 @@ The `immich-db` image is a custom Postgres build from the Immich project that bu
 
 ### Egress Controls
 
-As a defense-in-depth measure, `immich-server` and `immich-machine-learning` join only internal networks and have no direct route to the internet. Each reaches the internet through its own Squid sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host allowlist and denies everything else. The database, Redis, exporter, and backup containers stay on `immich-backend` only and are unaffected.
+As a defense-in-depth measure, `immich-server` and `immich-machine-learning` join only internal networks and have no direct route to the internet. Each reaches the internet through its own Squid sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host allowlist and denies everything else. The database, Redis, exporter, backup, and schema check containers stay on `immich-backend` only and are unaffected.
 
 ```mermaid
 flowchart LR
@@ -93,14 +104,14 @@ flowchart LR
     MP -->|immich-ml-egress| Models[Hugging Face and ModelScope]
 ```
 
-| Network                  | Internal | Members                                                                 |
-| ------------------------ | -------- | ----------------------------------------------------------------------- |
-| `immich-ingress`         | Yes      | `immich-server`, Traefik                                                |
-| `immich-backend`         | Yes      | Server, ML, Redis, Postgres, exporter, backup, and Alloy (metrics only) |
-| `immich-server-outbound` | Yes      | `immich-server`, `immich-server-proxy`                                  |
-| `immich-server-egress`   | No       | `immich-server-proxy` only                                              |
-| `immich-ml-outbound`     | Yes      | `immich-machine-learning`, `immich-ml-proxy`                            |
-| `immich-ml-egress`       | No       | `immich-ml-proxy` only                                                  |
+| Network                  | Internal | Members                                                                               |
+| ------------------------ | -------- | ------------------------------------------------------------------------------------- |
+| `immich-ingress`         | Yes      | `immich-server`, Traefik                                                              |
+| `immich-backend`         | Yes      | Server, ML, Redis, Postgres, exporter, backup, schema check, and Alloy (metrics only) |
+| `immich-server-outbound` | Yes      | `immich-server`, `immich-server-proxy`                                                |
+| `immich-server-egress`   | No       | `immich-server-proxy` only                                                            |
+| `immich-ml-outbound`     | Yes      | `immich-machine-learning`, `immich-ml-proxy`                                          |
+| `immich-ml-egress`       | No       | `immich-ml-proxy` only                                                                |
 
 #### Allowlists
 
@@ -156,6 +167,22 @@ The proxies are deliberately per-service and not shared, so each allowlist stays
 
 A model download failure most likely means the upstream moved files to a CDN host that is not on the allowlist. To identify the host, temporarily set `access_log stdio:/dev/stdout` in `config/squid/ml.conf`, redeploy, retry the download, and read `docker logs immich-ml-proxy`. Add the host as described in [Adding an Allowed Host](#adding-an-allowed-host), then restore `access_log none`. An OAuth login failure follows the same pattern with `immich-server-proxy` and `config/squid/server.conf`.
 
+### Security Headers
+
+`immich-server` sets `IMMICH_HELMET_FILE=true`, which loads the `server/helmet.json` file bundled with each Immich release (see `IMMICH_HELMET_FILE` in the [Immich environment variables docs](https://docs.immich.app/install/environment-variables)). It provides a Content-Security-Policy maintained by the Immich project, plus helmet defaults such as `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, and `X-Frame-Options: SAMEORIGIN`. The policy follows Immich upgrades without changes in this repository.
+
+The Traefik middleware `middlewares-immich-secure-headers` (`services/traefik/config/rules/middlewares.yml`) no longer sets a Content-Security-Policy, because its permissive policy replaced the one Immich sends. Traefik still sets HSTS, `X-Content-Type-Options: nosniff`, the referrer policy, and the permissions policy. The permissions policy allows `geolocation=(self)` so the map's locate-me button (a MapLibre `GeolocateControl`) works on Immich's own origin (see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy)).
+
+The Immich policy allows the map styles and tiles at `tiles.immich.cloud`. Map tiles load in the browser, so this does not affect the server egress allowlist.
+
+**Verify after a deploy.** Forward auth blocks a plain `curl -sI` of the page, so check in the browser instead:
+
+1. Log in at `https://photos.${DOMAINNAME}` and open the devtools **Network** tab
+2. Reload and select the document request; its `Content-Security-Policy` response header contains `tiles.immich.cloud`
+3. Browse the timeline, the map, and a video, and confirm the **Console** shows no CSP violations
+
+**Rollback.** Remove `IMMICH_HELMET_FILE=true` from `immich-server` in `compose.yaml`. The Traefik middleware then sends no CSP for Immich either. To restore the previous behavior completely, also re-add the previous `Content-Security-Policy` entry under `customResponseHeaders` in `middlewares-immich-secure-headers`.
+
 ## Storage Layout
 
 All Immich media is stored under a single bind-mount on archive-pool. Immich creates its subdirectory
@@ -175,6 +202,29 @@ frequently accessed, and never need snapshotting.
 The `private-photos` group (GID 3202) on the originals path means any future tool (e.g. PhotoPrism)
 can be granted read access by joining that group — no ownership restructuring needed.
 
+## Integrity Checks
+
+Immich v3.0.0 added library integrity checks (see [System Integrity](https://docs.immich.app/administration/system-integrity)). `config/immich.yaml` pins their settings, and because the processed file is mounted read-only they cannot be changed in the admin UI.
+
+- **`missingFiles`**: database entries whose file is missing on disk
+- **`untrackedFiles`**: files on disk that Immich does not track
+- **`checksumFiles`**: originals whose checksum no longer matches the one stored in the database. Each run stops after one hour (`timeLimit: 3600000`) and the next night continues, so the whole library (`percentageLimit: 1`) is covered over successive nights
+
+All three are enabled and run at `0 04 * * *` with `job.integrityCheck.concurrency: 1`. The schedule moves Immich's 03:00 default to 04:00 so the archive-pool reads start after the 03:00 daily ZFS replication.
+
+Results appear in the integrity report under **Administration → Maintenance**. Immich does not send alerts for them, so review the report:
+
+- After the first night following a deploy of these settings
+- Monthly
+- After any disk replacement, pool problem, or restore
+
+Handling findings, following the Immich docs:
+
+- **Untracked files**: usually leftover thumbnails or encoded videos. Run the "missing" thumbnail and transcode jobs first; leftover thumbnails and encoded videos still reported afterwards are usually safe to delete. Investigate any other untracked file before removing it
+- **Missing files and checksum mismatches**: investigate case by case, as they can point to a storage problem. Never edit or delete files in the library on disk directly. For an original that was edited on disk, the supported fix is to delete the asset in Immich and upload it again
+
+These checks complement the monthly [ZFS scrub](../BACKUP.md#zfs-scrub-tasks). A scrub verifies and repairs pool blocks; the integrity checks compare Immich's own file checksums against its database, which also catches files that were changed, replaced, or removed through the filesystem.
+
 ## TrueNAS Host Setup
 
 Perform these steps once on the TrueNAS host before first deploy:
@@ -190,7 +240,33 @@ Perform these steps once on the TrueNAS host before first deploy:
 
 The `immich-db` image is a custom Postgres build that bundles `pgvecto.rs` and `vectorchord` extensions. Standard `pgautoupgrade` images do not include these extensions, so **automated Postgres major version upgrades are not supported**. Follow the [Immich database backup and restore docs](https://docs.immich.app/administration/backup-and-restore/) and [Database Upgrades](../DATABASE-UPGRADES.md) before performing any major version upgrade.
 
-Immich application updates may include database migrations that run automatically on startup. Check the [Immich release notes](https://github.com/immich-app/immich/releases) before deploying major version bumps.
+Immich application updates may include database migrations that run automatically on startup. Check the [Immich release notes](https://github.com/immich-app/immich/releases) before deploying major version bumps. After every rollout, [`immich-schema-check`](#schema-check) confirms that the migrations completed and that the schema matches the release.
+
+### Schema Check
+
+`immich-schema-check` uses the same digest-pinned `immich-server` image and runs `config/schema-check.sh`, a wrapper around `immich-admin schema-check` (added in Immich 3.x, see [Server Commands](https://docs.immich.app/administration/server-commands)).
+
+- **Trigger**: starts after `immich-server` is healthy, so the startup migrations have already run. The `depends_on` condition uses `restart: true`, which re-runs the check whenever `immich-server` is recreated, including every image upgrade
+- **Pass**: `immich-admin schema-check` always exits 0, so the wrapper requires the lines `Migrations are up to date` and `No schema drift detected` verbatim. It then writes `/tmp/immich-schema-check.ok`, which the health check tests, and stays up idle (`sleep infinity` under `init: true`)
+- **Fail**: anything else (pending or deleted migrations, schema drift, a database error) makes the wrapper exit 1. `docker compose up --wait` reports the Immich deploy as failed, `dccd.sh` logs the error, and the container stays in `Exited (1)`. The next Immich deploy, or `sudo docker start immich-schema-check` after a fix, runs the check again
+- **Hardening**: user `65534:65534`, read-only root, `/tmp` tmpfs, `cap_drop: ALL`, `no-new-privileges`, `immich-backend` only, `${SCHEMA_CHECK_MEM_LIMIT:-512m}`, and 100 PIDs. It needs the database and Redis settings because the CLI also opens a BullMQ connection
+- **Tests**: `tests/immich/schema-check.bats` covers the wrapper logic and `tests/immich/security-config.bats` the compose wiring
+
+The check was exercised on a disposable v3.2.4 stack: a clean database passed, a dropped index was reported as drift and failed, and a wrong database password failed.
+
+Read the result, or run the check by hand:
+
+```sh
+sudo docker logs immich-schema-check
+sudo docker exec immich-server immich-admin schema-check
+```
+
+If the check fails:
+
+1. Read the report in `sudo docker logs immich-schema-check`
+2. Look for failed migrations in `sudo docker logs immich-server` and recall any recent manual database changes
+3. Read [Schema drift](https://docs.immich.app/errors#schema-drift) in the Immich docs. Do not run the SQL from the report without understanding what it changes
+4. If the schema cannot be repaired safely, restore the encrypted database backup as described in [Restore a Database Dump](../BACKUP.md#restore-a-database-dump)
 
 ### Migrating to immich-ingress
 
@@ -239,18 +315,79 @@ After registration:
     - `IMMICH_OAUTH_CLIENT_SECRET` — Secret value from step 8
     - `IMMICH_OAUTH_ISSUER_URL` — `https://login.microsoftonline.com/TENANT_ID/v2.0` (substitute Directory (tenant) ID from step 5)
 
-### App Roles (admin/user assignment)
+## Role Sync
 
-Immich's `roleClaim` feature does not work with Entra ID: Entra emits app roles as a JSON
-array (e.g. `["admin"]`), but Immich's claim validator requires a scalar string. The check
-silently fails and the account is created as a regular user regardless of the assigned role.
+`config/immich.yaml` sets `oauth.roleClaim: immich_role`, which is also Immich's default. Since Immich v3.1.0 ([immich-app/immich#29991](https://github.com/immich-app/immich/pull/29991)), Immich re-evaluates this claim on every OAuth login and accepts a string or an array:
 
-Admin access is assigned in two ways instead:
+| `immich_role` claim          | Existing account | New account  |
+| ---------------------------- | ---------------- | ------------ |
+| Includes `admin`             | Admin            | Admin        |
+| Includes `user`, not `admin` | Regular user     | Regular user |
+| Missing or any other value   | Unchanged        | Regular user |
 
-- **First user**: The onboarding wizard (first boot) automatically creates an admin account
-- **Subsequent admins**: Go to **Administration → Users → Edit user → toggle Admin** in the Immich web UI
+A missing claim therefore changes nothing, and a new account is never an admin unless the identity provider sends `admin`. Immich requests the `profile` scope (`openid email profile`), which Pocket ID requires before it adds custom claims to the token.
 
-No App Roles configuration in Entra is needed or useful.
+Browser access still passes Traefik Forward Auth before Immich's own OIDC login. Role sync only controls the admin flag inside Immich.
+
+### Current State: Microsoft Entra ID
+
+Immich on `main` still logs in through Microsoft Entra ID, which does not emit `immich_role`. Role sync has no effect, and admin access stays managed in the Immich web UI:
+
+- **First user**: the onboarding wizard (first boot) creates an admin account
+- **Subsequent admins**: **Administration → Users → Edit user → toggle Admin**
+
+The move to Pocket ID is in draft PR [#1145](https://github.com/DevSecNinja/truenas-apps/pull/1145), which adds a Pocket ID `Immich` OIDC client with Allowed User Groups `immich-users`. Role sync becomes active once Immich logs in through Pocket ID.
+
+### Pocket ID Group Design
+
+Pocket ID v2.19.3 can set custom claims on users and on groups. Values that parse as JSON are emitted as JSON, others as strings, and group claims are only emitted with the `profile` scope. When a user belongs to several groups that define the same claim key, a user-level claim wins; otherwise Pocket ID picks one group's value in no guaranteed order.
+
+The design uses two disjoint groups:
+
+| Pocket ID group | Custom claim            | Immich role  |
+| --------------- | ----------------------- | ------------ |
+| `immich-admins` | `immich_role` = `admin` | Admin        |
+| `immich-users`  | `immich_role` = `user`  | Regular user |
+
+- Add both groups to the Allowed User Groups of the `Immich` OIDC client
+- Put each person in exactly one of the two groups
+- Do not set a user-level `immich_role` claim
+
+This gives the following properties:
+
+- Only members of `immich-admins` can ever receive admin
+- Moving someone from `immich-admins` to `immich-users` demotes them at their next login
+- Someone in neither group cannot sign in
+- Someone accidentally in both groups may get a different role on each login, but nobody outside `immich-admins` is granted admin
+- A manual admin toggle in the Immich UI is overwritten at the next login for anyone whose token carries the claim
+
+### Cutover Steps
+
+Complete these before the first Pocket ID login after PR #1145 is deployed, or right away if it already is:
+
+1. In Pocket ID, create the group `immich-admins`
+2. Add your own account to `immich-admins` and remove it from `immich-users`
+3. Add the custom claim `immich_role` = `user` to `immich-users` and `immich_role` = `admin` to `immich-admins`
+4. Add `immich-admins` to the Allowed User Groups of the `Immich` OIDC client
+5. Log in to Immich and confirm **Administration** is visible
+6. Log in as a test non-admin user and confirm **Administration** is not visible
+
+<!-- dprint-ignore -->
+!!! warning "Do not leave the only admin in immich-users"
+    Password login is disabled, so OAuth is the only way in. If the only admin account is in `immich-users`, its next login demotes it and nobody can reach Administration. Finish steps 1 to 4 before that account logs in through Pocket ID.
+
+### Recovering Admin Access
+
+1. Fix the group membership in Pocket ID first: the account belongs in `immich-admins` only
+2. Log in to Immich again; the claim restores admin
+
+If that is not enough, grant admin from the host. The command prompts for the account email:
+
+```sh
+sudo docker exec -it immich-server immich-admin grant-admin
+```
+
+The next login re-applies the claim, so this only lasts if the group membership was fixed first.
 
 ## First-Run Setup
 

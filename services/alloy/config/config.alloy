@@ -1,7 +1,9 @@
 // Grafana Alloy configuration — telemetry collector for the lab.
 //
 // Phase 1 scope (issue #15): host metrics, container metrics, container logs.
-// Ships everything to Grafana Cloud Free (Frankfurt region).
+// Metrics go to the host's metrics store (METRICS_WRITE_URL): the local
+// VictoriaMetrics on svlnas, Grafana Cloud on svlazext until it has its own
+// stack (issue #1523). Logs still go to Grafana Cloud Free (Frankfurt region).
 //
 // Extended integrations scrape Traefik, GitHub, and per-app Postgres exporters
 // and apply log-redaction stages before remote write.
@@ -10,15 +12,19 @@
 // time by dccd.sh). See services/alloy/README.md for the required variables.
 
 ////////////////////////////////////////////////////////////////////////////////
-// Remote-write endpoints (Grafana Cloud)
+// Remote-write endpoints
 ////////////////////////////////////////////////////////////////////////////////
 
-prometheus.remote_write "grafana_cloud" {
+// Per-host destination, set in compose.yaml (svlnas: local VictoriaMetrics on
+// the internal victoria-backend network, no credentials) and overridden in
+// compose.svlazext.yaml (Grafana Cloud, from the GRAFANA_PROM_* secrets).
+// VictoriaMetrics ignores the empty basic_auth header.
+prometheus.remote_write "metrics" {
 	endpoint {
-		url = sys.env("GRAFANA_PROM_URL")
+		url = sys.env("METRICS_WRITE_URL")
 		basic_auth {
-			username = sys.env("GRAFANA_PROM_USERNAME")
-			password = sys.env("GRAFANA_PROM_PASSWORD")
+			username = sys.env("METRICS_WRITE_USERNAME")
+			password = sys.env("METRICS_WRITE_PASSWORD")
 		}
 	}
 
@@ -40,12 +46,64 @@ loki.write "grafana_cloud" {
 	}
 }
 
+// Off-site filter: the only path to loki.write.grafana_cloud. Every log
+// pipeline forwards here, never to the writer directly
+// (tests/alloy/cloud_filter.bats).
+//
+// Personal data warehouse logs never leave the host. PostgreSQL can quote row
+// values in error messages, DETAIL lines and logged statements, so every
+// container of the warehouse Compose project is dropped, including services
+// added later. Docker keeps the logs locally, so Dozzle and `docker logs`
+// still show them.
+//
+// Host journal: sudo audit records carry each command's argv (`runargv`,
+// shipped unredacted), so ad-hoc SQL such as `docker exec warehouse-db psql
+// -c ...` would carry literal values. Two journal stages drop any SQL client
+// invocation in any container or on the host, and every `docker`/`podman`
+// `exec` or `run` command. Docker accepts any unique container ID prefix and
+// the argv is arbitrary, so a warehouse target cannot be recognised reliably;
+// all of them stay off-site. The local journal keeps these audit records.
+// Every drop is counted in
+// loki_process_dropped_lines_total{reason="warehouse_offsite"}.
+loki.process "cloud_filter" {
+	forward_to = [loki.write.grafana_cloud.receiver]
+
+	// ix-warehouse on TrueNAS (Custom App "warehouse"); warehouse elsewhere.
+	stage.match {
+		selector            = "{compose_project=~\"ix-warehouse|warehouse\"}"
+		action              = "drop"
+		drop_counter_reason = "warehouse_offsite"
+	}
+
+	// LogQL needs double-quoted regexes here, so `\b` is escaped twice. The
+	// keywords have no leading `\b`: in sudo's JSON a wrapper script such as
+	// `sh -c "\npsql ..."` puts a JSON-escaped `\n` (a literal `n`) right
+	// before the command. Matching inside longer words only over-drops.
+	stage.match {
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)(psql|pg_dump|pg_dumpall|pg_restore)\\\\b\""
+		action              = "drop"
+		drop_counter_reason = "warehouse_offsite"
+	}
+
+	stage.match {
+		selector            = "{job=\"integrations/node_exporter\"} |~ \"(?i)(docker|podman)\\\\b.*(exec|run)\\\\b\""
+		action              = "drop"
+		drop_counter_reason = "warehouse_offsite"
+	}
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Host metrics — prometheus.exporter.unix (node_exporter)
 //
 // Reads /proc, /sys, and the rootfs from the host bind-mounts declared in
-// compose.yaml. Expensive collectors (hugetlb, processes, perf, scheduler)
-// are disabled by default to keep cardinality and CPU low.
+// compose.yaml. Expensive collectors (hugetlb, processes, perf, scheduler,
+// cpufreq) stay disabled to keep cardinality and CPU low.
+//
+// Grafana Cloud budget (svlazext only): svlnas writes to its local
+// VictoriaMetrics and keeps every series below. svlazext still writes to
+// Grafana Cloud Free (10k active series), so the relabel blocks drop the
+// series that were trimmed for that budget only when host="svlazext". Remove
+// those `svlazext;` rules once svlazext has its own store (issue #1523).
 ////////////////////////////////////////////////////////////////////////////////
 
 prometheus.exporter.unix "host" {
@@ -53,21 +111,30 @@ prometheus.exporter.unix "host" {
 	procfs_path = "/host/proc"
 	sysfs_path  = "/host/sys"
 
-	// `netstat` is intentionally omitted: it produces ~400 series of
-	// per-protocol TCP/UDP/ICMP counters that are rarely useful at homelab
-	// scale and contribute disproportionately to Grafana Cloud Free's 10k
-	// active-series budget. Re-enable if a specific dashboard needs it.
+	// netstat, conntrack, edac, filefd, nvme, os, pressure, softnet,
+	// thermal_zone and timex were off for Grafana Cloud's series budget. They
+	// are dropped again on svlazext in prometheus.relabel "host".
 	set_collectors = [
+		"conntrack",
 		"cpu",
 		"diskstats",
+		"edac",
+		"filefd",
 		"filesystem",
 		"hwmon",
 		"loadavg",
 		"meminfo",
 		"netdev",
+		"netstat",
+		"nvme",
+		"os",
+		"pressure",
 		"sockstat",
+		"softnet",
 		"stat",
+		"thermal_zone",
 		"time",
+		"timex",
 		"uname",
 		"vmstat",
 		"zfs",
@@ -92,7 +159,7 @@ prometheus.scrape "host" {
 }
 
 prometheus.relabel "host" {
-	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+	forward_to = [prometheus.remote_write.metrics.receiver]
 
 	rule {
 		target_label = "host"
@@ -110,6 +177,22 @@ prometheus.relabel "host" {
 	rule {
 		target_label = "job"
 		replacement  = "integrations/node_exporter"
+	}
+	// Grafana Cloud budget, svlazext only: drop the collectors svlnas added
+	// (netstat is about 40 series with Alloy's default field filter).
+	rule {
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;node_(netstat|nf_conntrack|edac|filefd|nvme|os|pressure|softnet|thermal_zone|timex)_.*"
+		action        = "drop"
+	}
+	// Their per-collector health series as well (two per collector); the
+	// health series of the original collectors stay on both hosts.
+	rule {
+		source_labels = ["host", "__name__", "collector"]
+		separator     = ";"
+		regex         = "svlazext;node_scrape_collector_(duration_seconds|success);(conntrack|edac|filefd|netstat|nvme|os|pressure|softnet|thermal_zone|timex)"
+		action        = "drop"
 	}
 }
 
@@ -147,6 +230,17 @@ discovery.docker "containers" {
 discovery.relabel "containers" {
 	targets = discovery.docker.containers.targets
 
+	// Skip containers labelled alloy.logs=false. They run with Docker's
+	// `logging.driver: none` (Pocket ID, TREK), which has no log reader:
+	// every tail attempt fails with HTTP 501 and is retried every few
+	// seconds, flooding alloy-docker-proxy's access log. Docker discovery
+	// does not expose the logging driver, so the opt-out is a label;
+	// tests/alloy/logging.bats requires it on every driver-none service.
+	rule {
+		source_labels = ["__meta_docker_container_label_alloy_logs"]
+		regex         = "false"
+		action        = "drop"
+	}
 	// Promote the container name (strip leading slash) into a label.
 	rule {
 		source_labels = ["__meta_docker_container_name"]
@@ -196,7 +290,7 @@ loki.source.docker "containers" {
 // future alert rule can flag if the drop rate stays non-zero outside of
 // post-restart backfill windows.
 loki.process "containers" {
-	forward_to = [loki.write.grafana_cloud.receiver]
+	forward_to = [loki.process.cloud_filter.receiver]
 
 	stage.drop {
 		older_than          = "167h"
@@ -217,7 +311,7 @@ prometheus.scrape "alloy_self" {
 }
 
 prometheus.relabel "alloy_self" {
-	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+	forward_to = [prometheus.remote_write.metrics.receiver]
 
 	rule {
 		target_label = "host"
@@ -227,14 +321,21 @@ prometheus.relabel "alloy_self" {
 		target_label = "job"
 		replacement  = "alloy"
 	}
-	// Cardinality control for Grafana Cloud Free's 10k active-series budget.
-	// Drops Go runtime, process-level, and Prometheus library internal
-	// histograms that are not useful for homelab self-monitoring. Keeps
-	// `up`, `alloy_build_info`, `alloy_component_*`, WAL state, and
-	// remote-write health metrics intact.
+	// Noise on every host: Prometheus library internal histograms and pools
+	// that say nothing useful about this lab.
 	rule {
 		source_labels = ["__name__"]
-		regex         = "go_.*|process_.*|prometheus_fanout_latency_.*|prometheus_remote_storage_string_interner_.*|prometheus_target_.*_pool_.*|net_conntrack_.*"
+		regex         = "prometheus_fanout_latency_.*|prometheus_remote_storage_string_interner_.*|prometheus_target_.*_pool_.*|net_conntrack_.*"
+		action        = "drop"
+	}
+	// Grafana Cloud budget, svlazext only: Go runtime and process series. On
+	// svlnas they size Alloy's memory, GC and file descriptors. `up`,
+	// `alloy_build_info`, `alloy_component_*`, WAL state and remote-write
+	// health metrics stay on both hosts.
+	rule {
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;(go_.*|process_.*)"
 		action        = "drop"
 	}
 }
@@ -268,7 +369,7 @@ prometheus.scrape "traefik" {
 }
 
 prometheus.relabel "traefik" {
-	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+	forward_to = [prometheus.remote_write.metrics.receiver]
 
 	rule {
 		target_label = "host"
@@ -278,21 +379,20 @@ prometheus.relabel "traefik" {
 		target_label = "job"
 		replacement  = "traefik"
 	}
-	// Drop the per-router/service/entrypoint duration histogram buckets.
-	// At ~25 routers + ~25 services + several entrypoints these contribute
-	// ~600 active series. `_count` and `_sum` are retained, which is enough
-	// to compute average latency — percentile dashboards are unused on this
-	// lab. Re-enable if SLO/percentile views are needed.
+	// Grafana Cloud budget, svlazext only: the per-router/service/entrypoint
+	// duration histogram buckets (about 600 series or more). svlnas keeps them
+	// for p95/p99 latency per router; `_count` and `_sum` stay on both hosts.
 	rule {
-		source_labels = ["__name__"]
-		regex         = "traefik_(router|service|entrypoint)_request_duration_seconds_bucket"
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;traefik_(router|service|entrypoint)_request_duration_seconds_bucket"
 		action        = "drop"
 	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// Postgres — scrape postgres_exporter sidecars deployed alongside Dawarich,
-// Immich, and Outline. Each sidecar joins its app's `*-backend` Docker network
+// Postgres — scrape postgres_exporter sidecars deployed alongside AirTrail,
+// Dawarich, Immich, Outline, and the warehouse. Each sidecar joins its app's `*-backend` Docker network
 // and exposes /metrics on :9187. Alloy joins the same `*-backend` networks
 // (see compose.yaml; dropped on svlazext via compose.svlazext.yaml `!override`).
 //
@@ -303,6 +403,12 @@ prometheus.relabel "traefik" {
 //
 // Connection string is configured on the exporter side (DATA_SOURCE_NAME
 // env var); Alloy needs no DB credentials.
+//
+// Per-table and per-index statistics (`pg_stat_user_tables_*`,
+// `pg_stat_user_indexes_*`, `pg_statio_user_*`) are kept, including for the
+// warehouse (owner decision 2026-12-21). They were dropped for Grafana Cloud's
+// series budget until svlnas got its local store. Labels carry schema, table
+// and index names, never row values.
 ////////////////////////////////////////////////////////////////////////////////
 
 prometheus.scrape "postgres_dawarich" {
@@ -316,7 +422,7 @@ prometheus.scrape "postgres_dawarich" {
 }
 
 prometheus.relabel "postgres_dawarich" {
-	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+	forward_to = [prometheus.remote_write.metrics.receiver]
 
 	rule {
 		target_label = "host"
@@ -325,12 +431,6 @@ prometheus.relabel "postgres_dawarich" {
 	rule {
 		target_label = "job"
 		replacement  = "postgres_dawarich"
-	}
-	// See the postgres_immich relabel block below for rationale.
-	rule {
-		source_labels = ["__name__"]
-		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
-		action        = "drop"
 	}
 }
 
@@ -345,7 +445,7 @@ prometheus.scrape "postgres_immich" {
 }
 
 prometheus.relabel "postgres_immich" {
-	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+	forward_to = [prometheus.remote_write.metrics.receiver]
 
 	rule {
 		target_label = "host"
@@ -354,16 +454,6 @@ prometheus.relabel "postgres_immich" {
 	rule {
 		target_label = "job"
 		replacement  = "postgres_immich"
-	}
-	// Drop per-table and per-index statistics — by far the largest series
-	// contributor on this stack (~17 metrics × ~100 tables = ~1.7k series
-	// per database). Database-level (`pg_stat_database_*`),
-	// background-writer, replication, and connection metrics are retained,
-	// which covers what the homelab dashboards and alerts actually use.
-	rule {
-		source_labels = ["__name__"]
-		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
-		action        = "drop"
 	}
 }
 
@@ -378,7 +468,7 @@ prometheus.scrape "postgres_outline" {
 }
 
 prometheus.relabel "postgres_outline" {
-	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+	forward_to = [prometheus.remote_write.metrics.receiver]
 
 	rule {
 		target_label = "host"
@@ -388,11 +478,51 @@ prometheus.relabel "postgres_outline" {
 		target_label = "job"
 		replacement  = "postgres_outline"
 	}
-	// See the postgres_immich relabel block above for rationale.
+}
+
+prometheus.scrape "postgres_airtrail" {
+	targets = [
+		{ __address__ = "airtrail-db-exporter:9187", instance = "airtrail-db" },
+	]
+	forward_to = [prometheus.relabel.postgres_airtrail.receiver]
+
+	scrape_interval = "60s"
+	scrape_timeout  = "10s"
+}
+
+prometheus.relabel "postgres_airtrail" {
+	forward_to = [prometheus.remote_write.metrics.receiver]
+
 	rule {
-		source_labels = ["__name__"]
-		regex         = "pg_stat_user_tables_.*|pg_stat_user_indexes_.*|pg_statio_user_.*"
-		action        = "drop"
+		target_label = "host"
+		replacement  = sys.env("HOSTNAME_OVERRIDE")
+	}
+	rule {
+		target_label = "job"
+		replacement  = "postgres_airtrail"
+	}
+}
+
+prometheus.scrape "postgres_warehouse" {
+	targets = [
+		{ __address__ = "warehouse-db-exporter:9187", instance = "warehouse-db" },
+	]
+	forward_to = [prometheus.relabel.postgres_warehouse.receiver]
+
+	scrape_interval = "60s"
+	scrape_timeout  = "10s"
+}
+
+prometheus.relabel "postgres_warehouse" {
+	forward_to = [prometheus.remote_write.metrics.receiver]
+
+	rule {
+		target_label = "host"
+		replacement  = sys.env("HOSTNAME_OVERRIDE")
+	}
+	rule {
+		target_label = "job"
+		replacement  = "postgres_warehouse"
 	}
 }
 
@@ -460,7 +590,7 @@ prometheus.scrape "github_truenas_apps" {
 }
 
 prometheus.relabel "github_truenas_apps" {
-	forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+	forward_to = [prometheus.remote_write.metrics.receiver]
 
 	rule {
 		target_label = "host"
@@ -568,7 +698,33 @@ loki.relabel "journal" {
 }
 
 loki.process "journal" {
-	forward_to = [loki.write.grafana_cloud.receiver]
+	forward_to = [loki.process.cloud_filter.receiver]
+
+	// Redact process environments from sudo's JSON audit records. TrueNAS
+	// 24.10-25.10 sudoers sets `log_subcmds` + `log_format=json`, so every
+	// command inside a sudo session (including TrueNAS cron jobs, which run
+	// as `sudo -H -u <user>`) is logged as `@cee:{"sudo":{"accept":{...}}}`
+	// with its full environment in `runenv` (and `submitenv`). The capture
+	// group is the whole array, brackets included, which becomes the JSON
+	// string "<redacted>". It consumes whole JSON strings, so escaped quotes
+	// and `]` inside a value cannot end the match early. Runs on every
+	// journal line, not only syslog_identifier=sudo, in case the record is
+	// relayed under another tag.
+	stage.replace {
+		expression = "\"(?:runenv|submitenv)\"\\s*:\\s*(\\[(?:\\s*\"(?:[^\"\\\\]|\\\\.)*\"\\s*,?)*\\s*\\])"
+		replace    = "\"<redacted>\""
+	}
+
+	// Fail closed: sudo always emits these fields as arrays, and only a
+	// complete redaction above turns one into a string. Drop any line where
+	// either key is still followed by anything other than a string, e.g. a
+	// record truncated before its closing `]`, whatever the entries look
+	// like. Counted in
+	// loki_process_dropped_lines_total{reason="sudo_env_unredacted"}.
+	stage.drop {
+		expression          = "\"(?:runenv|submitenv)\"\\s*:\\s*[^\"\\s]"
+		drop_counter_reason = "sudo_env_unredacted"
+	}
 
 	// Drop low-value PAM session noise from cron and systemd-logind.
 	// These messages fire on every cron tick and login session and contain

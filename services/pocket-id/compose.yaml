@@ -1,5 +1,5 @@
 ---
-# Controlled post-merge pilot; complete the operator setup in README.md.
+# Pocket ID passkey OIDC provider; setup and recovery are in README.md.
 services:
   pocket-id-init:
     image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
@@ -108,6 +108,8 @@ services:
       retries: 3
       start_period: 15s
     labels:
+      # logging.driver none has no log reader; Alloy skips the tail (config.alloy).
+      - alloy.logs=false
       - homepage.group=Infrastructure
       - homepage.name=Pocket ID
       - homepage.icon=sh-pocket-id-light
@@ -118,13 +120,25 @@ services:
       - "traefik.http.routers.pocket-id-rtr.rule=Host(`id.${DOMAINNAME}`)"
       - "traefik.http.routers.pocket-id-rtr.entrypoints=https"
       # OIDC and account recovery must not depend on Entra or forward-auth.
-      # Local pilot choice: no bootstrap access restriction. Any reachable
-      # client can claim the first admin; complete setup immediately (README).
-      - "traefik.http.routers.pocket-id-rtr.middlewares=chain-no-auth@file"
+      # Bootstrap decision: no setup access restriction. On a fresh instance any
+      # reachable client can claim the first admin; claim it immediately (README).
+      # chain-no-auth with the loose rate limit for the cold-load chunk burst.
+      - "traefik.http.routers.pocket-id-rtr.middlewares=chain-no-auth-pocket-id@file"
       - "traefik.http.routers.pocket-id-rtr.service=pocket-id"
       # Rejected recovery-token paths must not enter proxy access logs.
       - "traefik.http.routers.pocket-id-rtr.observability.accesslogs=false"
       - "traefik.http.services.pocket-id.loadbalancer.server.port=1411"
+      ## Monitoring (Gatus — no auth, internal entrypoint only, /healthz only)
+      - "traefik.http.routers.pocket-id-monitor.rule=Host(`id.${DOMAINNAME}`) && Path(`/healthz`) && Method(`GET`)"
+      - "traefik.http.routers.pocket-id-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.pocket-id-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.pocket-id-monitor.service=pocket-id"
+      - "traefik.http.routers.pocket-id-monitor.observability.accesslogs=false"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/healthz"
+      - "gatus.headers.Host=id.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 204", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
   # Pocket ID backup-only risk exception expires 2026-12-21; see README.
   # TODO: [pocket-id] @DevSecNinja review the exact backup exception before 2026-12-21; replace or explicitly re-review it without silently renewing or stopping backups.
@@ -209,4 +223,5 @@ services:
 networks:
   pocket-id-frontend:
     name: pocket-id-frontend
+    enable_ipv6: false
     driver: bridge

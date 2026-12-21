@@ -9,13 +9,18 @@ services:
   # this service has zero writable volumes, so there is no file ownership to manage.
   # No init container needed for the same reason.
   cloudflared:
-    image: docker.io/cloudflare/cloudflared:2026.10.1@sha256:a15a3b50b8dabd57ac2090e9484c0247dba9dfa1f0df4d298d4317f9d69eb2d5
+    image: docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
     container_name: cloudflared
     command:
       - "tunnel"
       - "--no-autoupdate"
       - "--metrics"
       - "0.0.0.0:2000"
+      # Pin IPv4 explicitly: cloudflared 2026.4.0 changed the default from 4 to
+      # auto, and the lab's Docker networks are IPv4-only. Switch to auto only
+      # once IPv6 works end to end from this container.
+      - "--edge-ip-version"
+      - "4"
       - "run"
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -54,3 +59,8 @@ services:
       - homepage.name=Cloudflared
       - homepage.icon=cloudflare.svg
       - homepage.description=Cloudflare Tunnel Agent
+
+# The implicit default network, IPv4-only like every network in this repository.
+networks:
+  default:
+    enable_ipv6: false

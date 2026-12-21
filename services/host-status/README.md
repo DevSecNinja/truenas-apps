@@ -36,10 +36,10 @@ flowchart LR
 ```
 
 - **Image**: `docker.io/library/busybox` (`httpd` in the foreground on port 8080, no extra packages)
-- **User/Group**: `3134:3134` (`svc-app-host-status`)
+- **User/Group**: `3147:3147` (`svc-app-host-status`)
 - **Networks**: `host-status-frontend` (Traefik-facing)
 - **Reverse proxy**: Traefik on svlazext at `status-ext.${DOMAINNAME}`, router restricted to `GET` and `HEAD`
-- **Middlewares**: `host-status-allow@file` (`ipAllowList` generated from the `STATUS_ALLOWED_HOSTNAME` secret, see [Dynamic home IP allowlist](#dynamic-home-ip-allowlist)), `host-status-strip` (removes `X-Status-Token` before the backend), then `chain-no-auth@file`. Gatus cannot complete an OAuth flow, so the outer gate is a header secret: the router only matches requests with `X-Status-Token` equal to `${STATUS_TOKEN}`. Requests without it get `404`. The allowlist and GET/HEAD restriction are extra layers.
+- **Middlewares**: `chain-no-auth@file` first (shared headers and rate limit; main requires it first), `host-status-allow@file` (`ipAllowList` generated from the `STATUS_ALLOWED_HOSTNAME` secret, see [Dynamic home IP allowlist](#dynamic-home-ip-allowlist)) and `host-status-strip` (removes `X-Status-Token` before the backend). Gatus cannot complete an OAuth flow, so the outer gate is a header secret: the router only matches requests with `X-Status-Token` equal to `${STATUS_TOKEN}`. Requests without it get `404`. The allowlist and GET/HEAD restriction are extra layers.
 - **Hardening**: `read_only: true`, `cap_drop: ALL`, `no-new-privileges`, `mem_limit` 32m, `pids_limit` 100, no init container
 - **Volumes**: `./config/www` and `./data`, both mounted read-only
 - **Deployed on**: svlazext only (listed in `servers.yaml`), never on svlnas
@@ -49,7 +49,7 @@ flowchart LR
 | Component                 | Runs as     | Role                                                               |
 | ------------------------- | ----------- | ------------------------------------------------------------------ |
 | `host-status-producer.sh` | root (cron) | Reads Docker state and apt state, writes `./data/status.json`      |
-| `host-status`             | `3134`      | Serves the snapshot through `cgi-bin/status` with freshness fields |
+| `host-status`             | `3147`      | Serves the snapshot through `cgi-bin/status` with freshness fields |
 
 The producer runs as root because it needs the Docker CLI and `apt-get`. The container never receives the Docker socket and cannot write to `./data`.
 
@@ -161,7 +161,7 @@ The endpoint follows the approach of [kashalls/kromgo](https://github.com/kashal
 | No user parameters or queries    | Adopted | The CGI ignores query strings and request bodies                  |
 | `GET` and `HEAD` only            | Adopted | Enforced in the Traefik router rule and again in the CGI (`405`)  |
 | Minimal JSON                     | Adopted | Problem containers only, names and state, no secrets              |
-| Non-root, read-only container    | Adopted | UID `3134`, `read_only`, all capabilities dropped                 |
+| Non-root, read-only container    | Adopted | UID `3147`, `read_only`, all capabilities dropped                 |
 | Prometheus querying              | Skipped | There is no Prometheus in this setup                              |
 | Badge rendering                  | Skipped | Gatus consumes JSON directly                                      |
 | Config-driven metric definitions | Skipped | Too complex for a handful of fixed fields                         |

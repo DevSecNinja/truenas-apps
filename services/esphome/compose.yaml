@@ -6,7 +6,7 @@ services:
   # and other internal paths. read_only and user: are therefore omitted.
   # cap_drop: ALL is still applied; CHOWN/SETUID/SETGID are not needed.
   esphome:
-    image: ghcr.io/esphome/esphome:2026.11.1@sha256:eb1a5383cb1ce62df8683d7d728deaa5d8d78f0de0c6dccc9e3215cda53a1c6f
+    image: ghcr.io/esphome/esphome:2026.11.2@sha256:1898bdecfa289519a5a345178f33a10b9d90fee0600d85349660733098bd1e70
     container_name: esphome
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -54,12 +54,12 @@ services:
       - "traefik.http.routers.esphome-rtr.rule=Host(`esphome.${DOMAINNAME}`)"
       - "traefik.http.routers.esphome-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.esphome-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.esphome-rtr.middlewares=chain-auth-esphome@file"
       ## HTTP Services
       - "traefik.http.routers.esphome-rtr.service=esphome"
       - "traefik.http.services.esphome.loadbalancer.server.port=6052"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.esphome-monitor.rule=Host(`esphome.${DOMAINNAME}`)"
+      - "traefik.http.routers.esphome-monitor.rule=Host(`esphome.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.esphome-monitor.entrypoints=monitoring"
       - "traefik.http.routers.esphome-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.esphome-monitor.service=esphome"
@@ -73,6 +73,7 @@ services:
 networks:
   esphome-frontend:
     name: esphome-frontend
+    enable_ipv6: false
     driver: bridge
   iot-backend:
     name: iot-backend

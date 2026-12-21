@@ -17,6 +17,8 @@ services/**/backups/
 services/**/data/
 # Generated on svlazext by scripts/host-status-allowlist.sh (Traefik file provider)
 services/traefik/config/rules/host-status-allow.yml
+# Locked MCP server installs written by openclaw-mcp-install (regenerated from services/openclaw/karakeep-mcp)
+services/openclaw/mcp/
 
 # App specific
 services/homepage/config/logs/

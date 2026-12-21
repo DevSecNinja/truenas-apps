@@ -163,7 +163,7 @@ Dependency updates are managed by Renovate. Only `renovate.json5` lives in this 
 | `github>DevSecNinja/.github//.renovate/autoMerge.json5`       | Auto-merge policy (`pin`, `pinDigest`, `digest`, `minor`, `patch`)                                                  |
 | `github>DevSecNinja/.github//.renovate/base.json5`            | Shared baseline settings common to all `DevSecNinja` repositories                                                   |
 | `github>DevSecNinja/.github//.renovate/customManagers.json5`  | Regex managers for SOPS version, mise min_version, workflow versions                                                |
-| `github>DevSecNinja/.github//.renovate/groups.json5`          | Grouped updates (postgres, mise)                                                                                    |
+| `github>DevSecNinja/.github//.renovate/groups.json5`          | Grouped updates (weekly "all non-major dependencies" batch, postgres, mise)                                         |
 | `github>DevSecNinja/.github//.renovate/labels.json5`          | PR labels by update type and datasource                                                                             |
 | `github>DevSecNinja/.github//.renovate/packageRules.json5`    | Release age gates, non-Docker-Hub registry gating, stale flag, linuxserver versioning                               |
 | `github>DevSecNinja/.github//.renovate/semanticCommits.json5` | Scoped commit messages with version arrows                                                                          |
@@ -195,6 +195,19 @@ Auto-merged PRs require CI to pass and carry the `[automerge]` commit-message su
 
 Digest-only updates are **disabled by the shared preset** to reduce PR noise and to avoid auto-merging a hijacked mutable tag. This repository re-enables them in `renovate.json5` for mutable Docker channels (`:latest` / `:beta`), explicitly matched rolling Docker version tags, and GitHub Actions / reusable-workflow refs pinned to `main` (#636).
 
+### Grouping exceptions
+
+The shared `groups.json5` preset batches every non-major update into one weekly "all non-major dependencies" PR. A single failing update in that PR blocks every other update in it. Four local rules near the end of `renovate.json5`, just before the AirTrail and Trek review rules (the Trek rule must stay last), take updates out of the batch:
+
+- **`mise` group:** `jdx/mise` only, which covers the `min_version` pin in `.mise.toml` and the workflow `version:` / `mise-version:` pins (all `custom.regex`).
+- **`mise tools` group (slug `mise-tools`):** minor and patch updates from the `mise` manager, together with `mise.lock`. A broken tool release or lock update blocks only this branch, not the image updates in the weekly batch.
+- **One PR per app (`groupName: null`):** minor and patch updates for `docker.io/amir20/dozzle`, `docker.io/dgtlmoon/changedetection.io`, `docker.io/freikin/dawarich` and `docker.io/outlinewiki/outline`. Security updates for these apps must not wait on an unrelated failure in the batch, and Dawarich and changedetection.io ship large releases with data migrations. The 14-day soak and automerge are unchanged.
+- **`dns stack` group (slug `dns-stack`):** minor and patch updates for `docker.io/adguard/adguardhome` and `docker.io/madnuttah/unbound`, in one PR so a DNS rollout is one deploy to verify. Every LAN client depends on this resolver, and its security fixes must not wait on an unrelated failure in the batch, which held 16 Unbound CVE fixes for weeks in [#985](https://github.com/DevSecNinja/truenas-apps/pull/985). The 14-day soak and automerge are unchanged; majors (such as AdGuard Home v1, #1107) keep their own manually merged PR. `dhi.io/redis` (adguard-redis) stays out on purpose because it already gets its own `docker-gated-` PR, and grouping it would drop that branch prefix and with it the `pr-cooldown` soak; `tests/dccd/unit/adguard_renovate_group.bats` enforces this policy.
+
+`jdx/mise` must stay out of the `mise tools` branch. Renovate passes every updated dependency of `.mise.toml` to `mise lock`, which rejects `jdx/mise` because it is not a `[tools]` entry. `mise.lock` then keeps the old versions, Renovate reports an artifact update failure, and every CI job fails to install the bumped tools ("not in the lockfile"), as seen in [#985](https://github.com/DevSecNinja/truenas-apps/pull/985). A branch with only `jdx/mise` has no `mise` manager update, so Renovate never runs `mise lock` for it.
+
+These rules add branches, not capacity. `prConcurrentLimit: 20` still applies, so extra branches can show as **Rate-Limited** on the Dependency Dashboard ([#115](https://github.com/DevSecNinja/truenas-apps/issues/115)) until slots free up.
+
 ### Enforcing the soak without a trusted timestamp
 
 Renovate only derives a release timestamp for Docker images from Docker Hub — it reads `tag_last_pushed` from the `hub.docker.com` API, which is Hub-specific and not part of the OCI specification. The standard Registry V2 `/tags/list` endpoint every other registry serves returns tag names only, and Renovate will not fall back to the OCI `org.opencontainers.image.created` label because the publisher controls it and could forge it to skip the soak.
@@ -214,9 +227,11 @@ Two consequences worth knowing:
 
 Background: ADR 0005 in `DevSecNinja/.github` (`docs/design-decisions/0005-pr-age-cooldown-for-untrusted-timestamps.md`), which classifies `pr-cooldown` as a load-bearing control. For why `docker.io` is preferred when the same image is available on several registries, see [Architecture § Image Selection: Registry Preference](ARCHITECTURE.md#image-selection-registry-preference).
 
-#### Homepage frozen-candidate pilot
+**First-seen release ledger.** Images listed in the `renovate.json5` rule **Release dates for non-Docker-Hub images from the first-seen ledger** skip the gate above. They take their release dates from [DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger), which records when each tag was first seen, so the shared 14-day `minimumReleaseAge` applies natively and Renovate proposes the newest version that is at least 14 days old. Each image must also be listed in the ledger's `images.txt`, or it gets no updates at all (fails closed). Our own Excalidraw build (`ghcr.io/devsecninja/excalidraw`) uses this route: its builder does not soak, and it publishes a `YYYY.MM.DD` release tag per build that the ledger dates.
 
-The pilot started with Homepage and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
+#### Frozen-candidate cohort
+
+This rule started as a Homepage pilot and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
 
 - **Traefik:** `dhi.io/traefik` — single-image update coverage for important infrastructure.
 
@@ -253,6 +268,21 @@ Docker Hardened Images prune entire minor lines. When the tag a compose file is 
 ### Rule precedence note
 
 `packageRules` are applied in the order they appear across all `extends` entries — **last matching rule wins** for each property. `autoMerge.json5` is loaded before `packageRules.json5`, so `packageRules.json5` must not contain a `matchManagers: ["github-actions"]` timing rule or it would override the 3-day exception for `actions/*`.
+
+## Changing an Existing Docker Network
+
+Docker cannot change `enable_ipv6`, IPAM/subnet, `internal` or the driver of a
+network that already exists. A PR that changes any of these on an existing
+network must start its description with this owner step:
+
+> **Owner step before merging:** pause scheduled DCCD on every affected server,
+> then follow
+> [Recreating Networks After a Configuration Change](ARCHITECTURE.md#recreating-networks-after-a-configuration-change).
+
+Merging it while DCCD is scheduled lets the next run stop apps whose network
+is still attached to Traefik or Alloy and leave them down, as on 2026-12-17.
+Adding a new network needs no owner step. Neither does changing only which
+networks a service joins.
 
 ## Commit Message Convention
 
@@ -389,8 +419,15 @@ mise install && mise exec -- lefthook run pre-commit
 Direct `lefthook run` invocations bypass the generated hook launcher and its
 setup step.
 
+A `pre-push` hook (`scripts/pre-push-conflict-check.sh`, synced from DevSecNinja/.github) blocks a push whose branch conflicts with its PR's base branch and lists the conflicting files.
+
 Lefthook runs both the DCCD and SOPS secret unit suites before every commit. CI and the Taskfile also
 include both projects' unit and integration tests; DCCD E2E tests run separately with Docker.
+
+The Tests workflow (`.github/workflows/test.yml`) runs on pull requests and again on every push to
+`main`, because two PRs that pass on their own can still break `main` together. Push runs happen only
+while the repository is public, where Actions minutes are free, and a failing run on `main` opens a
+`ci-failure` issue through the CI failure issue workflow.
 
 The SOPS integration suite creates a fresh temporary Age identity for every test, encrypts a fixture,
 runs generate-once replacement through an offline fake `op`, decrypts and verifies the result, then
@@ -427,6 +464,8 @@ bash scripts/generate-docs-symlinks.sh
 - After retiring a service (stale symlinks are cleaned up automatically)
 
 The symlinks are committed to Git. Git stores them as text files containing the relative target path, so they work across clones on all platforms that support symlinks.
+
+dprint skips these links because `docs/dprint.json`, which owns the `docs/` subtree, excludes `services/**`. `tests/repo/paths.bats` fails a commit or PR when a `docs/services` link is retyped, retargeted or gets a line break; fix it by rerunning `bash scripts/generate-docs-symlinks.sh` or restoring the link with `git checkout HEAD -- <path>`.
 
 ### Link paths in service READMEs
 
