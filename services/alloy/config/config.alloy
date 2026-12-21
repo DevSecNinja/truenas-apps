@@ -179,11 +179,19 @@ prometheus.relabel "host" {
 		replacement  = "integrations/node_exporter"
 	}
 	// Grafana Cloud budget, svlazext only: drop the collectors svlnas added
-	// (netstat alone is about 400 series).
+	// (netstat is about 40 series with Alloy's default field filter).
 	rule {
 		source_labels = ["host", "__name__"]
 		separator     = ";"
 		regex         = "svlazext;node_(netstat|nf_conntrack|edac|filefd|nvme|os|pressure|softnet|thermal_zone|timex)_.*"
+		action        = "drop"
+	}
+	// Their per-collector health series as well (two per collector); the
+	// health series of the original collectors stay on both hosts.
+	rule {
+		source_labels = ["host", "__name__", "collector"]
+		separator     = ";"
+		regex         = "svlazext;node_scrape_collector_(duration_seconds|success);(conntrack|edac|filefd|netstat|nvme|os|pressure|softnet|thermal_zone|timex)"
 		action        = "drop"
 	}
 }

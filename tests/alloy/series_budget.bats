@@ -22,8 +22,9 @@ setup() {
     CONFIG="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/services/alloy/config/config.alloy"
 }
 
-# Prints "<block> <host> <metric> DROPPED|KEPT" for each "<block> <metric>"
-# on stdin, for both hosts.
+# Prints "<block> <host> <series> DROPPED|KEPT" for each
+# "<block> <metric> [<label>=<value> ...]" on stdin, for both hosts. <series>
+# is the metric name, followed by {label=value,...} when labels are given.
 _relabel() {
     python3 /dev/fd/3 "${CONFIG}" 3<<'PY'
 import json
@@ -50,14 +51,16 @@ for name, body in blocks.items():
 for record in sys.stdin.read().split("\n"):
     if not record.strip():
         continue
-    block, metric = record.split()
+    block, metric, *extra = record.split()
+    labels_given = dict(pair.split("=", 1) for pair in extra)
+    shown = metric + ("{" + ",".join(extra) + "}" if extra else "")
     for host in ("svlnas", "svlazext"):
-        series = {"host": host, "__name__": metric}
+        series = {**labels_given, "host": host, "__name__": metric}
         dropped = any(
             re.fullmatch(regex, sep.join(series.get(label, "") for label in labels))
             for labels, sep, regex in rules[block]
         )
-        print(block, host, metric, "DROPPED" if dropped else "KEPT")
+        print(block, host, shown, "DROPPED" if dropped else "KEPT")
 PY
 }
 
@@ -116,4 +119,19 @@ EOF
     assert_success
     [ "$(grep -c ' svlnas .* KEPT$' <<<"${output}")" -eq 10 ] || fail "svlnas must keep all 10: ${output}"
     [ "$(grep -c ' svlazext .* DROPPED$' <<<"${output}")" -eq 10 ] || fail "svlazext must drop all 10: ${output}"
+}
+
+@test "health series of the added collectors are trimmed on svlazext; the original ones stay" {
+    local input="" collector
+    for collector in conntrack edac filefd netstat nvme os pressure softnet thermal_zone timex cpu zfs; do
+        input+="host node_scrape_collector_success collector=${collector}"$'\n'
+        input+="host node_scrape_collector_duration_seconds collector=${collector}"$'\n'
+    done
+    run _relabel <<<"${input}"
+    assert_success
+    [ "$(grep -c ' svlnas .* KEPT$' <<<"${output}")" -eq 24 ] || fail "svlnas must keep all 24: ${output}"
+    [ "$(grep -c ' svlazext .* DROPPED$' <<<"${output}")" -eq 20 ] || fail "svlazext must drop exactly 20: ${output}"
+    assert_line 'host svlazext node_scrape_collector_success{collector=cpu} KEPT'
+    assert_line 'host svlazext node_scrape_collector_duration_seconds{collector=zfs} KEPT'
+    assert_line 'host svlazext node_scrape_collector_success{collector=netstat} DROPPED'
 }
