@@ -46,7 +46,8 @@ EOF
 }
 
 @test "the repository has no local build without an exception" {
-    run bash "${CHECK}"
+    # The real date, so an expired repository exception fails.
+    run env -u CHECK_LOCAL_BUILDS_TODAY bash "${CHECK}"
     [ "${status}" -eq 0 ]
 }
 
