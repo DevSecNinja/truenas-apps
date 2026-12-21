@@ -109,6 +109,16 @@ PY
 /api/v1/status/metric_names_stats
 /api/v1/export
 /api/v1/export/csv
+/prometheus/vmui/
+/prometheus/vmui/config.json
+/prometheus/vmui/timezone
+/prometheus/vmui/custom-dashboards
+/prometheus/api/v1/query
+/prometheus/api/v1/query_range
+/prometheus/api/v1/label/__name__/values
+/prometheus/api/v1/status/tsdb
+/prometheus/api/v1/status/active_queries
+/prometheus/prettify-query
 /api/v1/write
 /api/v1/admin/status/metric_names_stats/reset
 /api/v1/import
@@ -125,11 +135,22 @@ PY
 /metrics
 /-/reload
 /vmuix
+/prometheus/api/v1/write
+/prometheus/api/v1/import
+/prometheus/api/v1/admin/tsdb/delete_series
+/prometheus/api/v1/admin/status/metric_names_stats/reset
+/prometheus/admin/tenants
+/admin/tenants
+/prometheus/vmalert/api/v1/rules
+/vmalert/api/v1/rules
+/prometheus/downsampling-filters-debug
+/prometheus/flags
+/prometheus/vmuix
 PATHS
     assert_success
     local i
-    for i in $(seq 0 12); do assert_line --index "${i}" "ALLOW"; done
-    for i in $(seq 13 28); do assert_line --index "${i}" "DENY"; done
+    for i in $(seq 0 22); do assert_line --index "${i}" "ALLOW"; done
+    for i in $(seq 23 49); do assert_line --index "${i}" "DENY"; done
 }
 
 @test "the VictoriaLogs UI router serves the web UI and /select only" {

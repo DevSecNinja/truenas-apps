@@ -54,19 +54,24 @@ here in a later change. VictoriaMetrics also scrapes itself every 60 seconds
 The UI routers match read paths only. Any other path has no router, and
 Traefik answers `404`.
 
-| Router                 | Allowed paths                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `victoria-metrics-rtr` | `/`, `/vmui`, `/vmui/*`; under `/api/v1/`: `query`, `query_range`, `query_exemplars`, `series`, `labels`, `label/<name>/values`, `metadata`, `export`, `export/csv`, `status/tsdb`, `status/top_queries`, `status/active_queries`, `status/buildinfo`, `status/metric_names_stats`; VMUI helpers `/prettify-query`, `/expand-with-exprs`, `/metric-relabel-debug`, `/downsampling-filters-debug`, `/retention-filters-debug` |
-| `victoria-logs-rtr`    | `/`, `/select/*`                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Router                 | Allowed paths                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `victoria-metrics-rtr` | `/`, `/vmui`, `/vmui/*`; under `/api/v1/`: `query`, `query_range`, `query_exemplars`, `series`, `labels`, `label/<name>/values`, `metadata`, `export`, `export/csv`, `status/tsdb`, `status/top_queries`, `status/active_queries`, `status/buildinfo`, `status/metric_names_stats`; VMUI helpers `/prettify-query`, `/expand-with-exprs`, `/metric-relabel-debug`, `/downsampling-filters-debug`, `/retention-filters-debug`. Every path except `/` and the two enterprise-only helpers `/downsampling-filters-debug` and `/retention-filters-debug` is also allowed under a `/prometheus` prefix, because VMUI opened at `/vmui/` uses `<origin>/prometheus` as its server URL |
+| `victoria-logs-rtr`    | `/`, `/select/*`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 The API and helper paths are exact matches (`PathRegexp` anchored with `^`
-and `$`), so `/api/v1/export/native` is not routed. These are never routed:
-write, import and insert endpoints, admin delete, snapshots, `/internal/*`,
-`/flags`, `/metrics` and `/-/reload`. VMUI's alert explorer (`/vmalert/*`,
-no vmalert runs here) and tenant list (`/admin/tenants`, cluster only) are
-not routed either. The list was checked against every endpoint the VMUI
+and `$`), so `/api/v1/export/native` is not routed. These are never routed,
+with or without the `/prometheus` prefix: write, import and insert
+endpoints, admin delete, snapshots, `/internal/*`, `/flags`, `/metrics` and
+`/-/reload`. VMUI's alert explorer (`/vmalert/*`) is not routed because
+`-vmalert.proxyURL` is not set; `/vmui/config.json` reports vmalert as
+disabled, and VMUI hides the Alerting menu. The tenant list
+(`/admin/tenants`) is not routed because single-node VictoriaMetrics returns
+`400` "unsupported path" and VMUI calls it only for cluster
+`/select/<tenant>/` URLs. The list was checked against every endpoint the VMUI
 source calls at v1.158.0. The check was repeated at v1.159.0: VMUI calls the
-same 52 endpoints, so the list is unchanged. `tests/victoria/compose.bats` evaluates both rules
+same 52 endpoints. Those checks missed that VMUI sends them under its
+`/prometheus` server URL, which the prefix now covers. `tests/victoria/compose.bats` evaluates both rules
 against fixtures of allowed and denied paths.
 
 ## Architecture

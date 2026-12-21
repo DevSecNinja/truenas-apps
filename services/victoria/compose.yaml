@@ -97,16 +97,19 @@ services:
       # Traefik
       - "traefik.enable=true"
       - "traefik.docker.network=victoria-frontend"
-      ## HTTP Routers: VMUI and the read-only query API it calls
+      ## HTTP Routers: VMUI and the read-only query API it calls. VMUI opened
+      ## at /vmui/ uses <origin>/prometheus as its server URL, so every API
+      ## path is also allowed under the /prometheus prefix.
       - >-
         traefik.http.routers.victoria-metrics-rtr.rule=Host(`victoria-metrics.${DOMAINNAME}`) &&
         (Path(`/`) ||
-        Path(`/vmui`) ||
-        PathPrefix(`/vmui/`) ||
-        PathRegexp(`^/api/v1/(query|query_range|query_exemplars|series|labels|metadata|export|export/csv)$`) ||
-        PathRegexp(`^/api/v1/label/[^/]+/values$`) ||
-        PathRegexp(`^/api/v1/status/(tsdb|top_queries|active_queries|buildinfo|metric_names_stats)$`) ||
-        PathRegexp(`^/(prettify-query|expand-with-exprs|metric-relabel-debug|downsampling-filters-debug|retention-filters-debug)$`))
+        PathRegexp(`^(/prometheus)?/vmui(/.*)?$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/(query|query_range|query_exemplars|series)$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/(labels|metadata|export|export/csv)$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/label/[^/]+/values$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/status/(tsdb|top_queries|active_queries|buildinfo|metric_names_stats)$`) ||
+        PathRegexp(`^(/prometheus)?/(prettify-query|expand-with-exprs|metric-relabel-debug)$`) ||
+        PathRegexp(`^/(downsampling-filters-debug|retention-filters-debug)$`))
       - "traefik.http.routers.victoria-metrics-rtr.entrypoints=https"
       ## Middlewares
       - "traefik.http.routers.victoria-metrics-rtr.middlewares=chain-auth@file"
