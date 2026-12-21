@@ -111,6 +111,19 @@ http:
           - "middlewares-rate-limit-loose"
           - "middlewares-airtrail-secure-headers"
           - "middlewares-forward-auth"
+    # chain-auth with the loose rate limit, like AirTrail. The Hermes Agent
+    # v0.23.6 Webapp is a Vite build of 987 JS chunks whose entry imports 150
+    # of them, which would trip the default burst on a cold load. The default
+    # CSP fits: scripts, styles, WebSockets and API calls are same-origin;
+    # only its optional Google Fonts and radio streams stay blocked.
+    chain-auth-hermes:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
+          - "middlewares-secure-headers"
+          - "middlewares-forward-auth"
     # chain-auth with MeTube's encoded-characters exemption.
     chain-auth-metube:
       chain:

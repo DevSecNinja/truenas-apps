@@ -396,6 +396,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3119    | `svc-app-drawio`          | drawio                                                                                                                        | No                                                                          |
 | 3104    | `svc-app-echo`            | echo-server                                                                                                                   | No                                                                          |
 | 3103    | `svc-app-gatus`           | gatus, gatus-db-backup                                                                                                        | No                                                                          |
+| 3143    | `svc-app-hermes`          | No process yet (reserved for the planned backup sidecar); `./data` is owned by image identity `10000:10000`; not provisioned  | Read-only seed and Squid config (`./config`)                                |
 | 3102    | `svc-app-homepage`        | homepage, homepage-init                                                                                                       | Yes (`./config`)                                                            |
 | 3106    | `svc-app-immich`          | immich-server, immich-ml, immich-init                                                                                         | No                                                                          |
 | 3130    | `svc-app-karakeep`        | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup                                           | No                                                                          |
@@ -1306,6 +1307,31 @@ invalid bigint conversion; `4.9.2` preserves the proven v4 workflow but is an
 unsupported artifact from the actively maintained nfrastack upstream project.
 Pocket ID's backup-only exception does not cover Dawarich; see the
 [v4 compatibility constraint](BACKUP.md#v4-compatibility-constraint).
+
+### Hermes Dataset
+
+**Nothing is provisioned (2026-12-20).** Registry key `hermes` declares
+`vm-pool/apps/services/hermes` and the `svc-app-hermes` account (UID and
+primary GID `3143`, no shared-purpose groups, `admin_group_member: false`).
+Its image gate is cleared by an owner-accepted exception (see its
+[adoption status](services/hermes.md#adoption-status-2026-12-20)); the
+[rollout](services/hermes.md#rollout-after-merge) runs
+`sudo bash scripts/truenas-prep-app.sh hermes`.
+
+| Path       | Owner                                     | Purpose                                                                                  |
+| ---------- | ----------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `./data`   | Image identity `10000:10000`, mode `0700` | Hermes home: `state.db` and other SQLite files, config, credentials, memories and skills |
+| `./config` | Deployment user (Git-tracked)             | `config.yaml` seed and Squid allowlist, mounted read-only; never chowned                 |
+
+The image's s6-overlay `/init` starts as root and runs the gateway and tools as
+its `hermes` user (`10000`); a `user:` override is refused, so the stack keeps
+the image identity, like Outline. `hermes-init` only seeds
+`./data/config.yaml` once and chowns that file to `10000:10000`. The
+`state.db` backup sidecar, which will run as `3143:3143`, follows in a stacked
+pull request; until then `./data` relies on ZFS snapshots.
+`hermes-frontend` (`172.30.100.128/29`) is owned by the Hermes stack; Traefik
+joins it only through the activation change; see the
+[network and access model](ARCHITECTURE.md#hermes-network-and-access-model).
 
 ### OpenClaw Home Assistant Network
 

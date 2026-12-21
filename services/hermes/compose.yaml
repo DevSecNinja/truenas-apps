@@ -1,0 +1,242 @@
+---
+# Hermes Agent (https://github.com/NousResearch/hermes-agent), separate from
+# OpenClaw: own state, secrets, networks, routes and egress. Setup, access and
+# the adoption review are in README.md.
+#
+# Persistent state:
+#   ./data       /opt/data: state.db (SQLite sessions), config.yaml, .env,
+#                auth, memories and skills (ZFS snapshots)
+services:
+  # Refuses to start without a populated secret file, then seeds the Webapp
+  # settings once. Never touches ./config, which it reads only.
+  hermes-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: hermes-init
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to hand the seeded config.yaml to the image's hermes user (10000)
+      - DAC_OVERRIDE # Hermes keeps ./data private to 10000; UID 0 needs this to look inside on later deploys
+    read_only: true
+    command:
+      - "sh"
+      - "-ec"
+      - |-
+        for name in DOMAINNAME HERMES_OIDC_CLIENT_ID HERMES_OIDC_CLIENT_SECRET; do
+          value="$$(printenv "$${name}" || true)"
+          case "$${value}" in
+            ""|GENERATE|CHANGE_ME)
+              echo "ERROR: Hermes requires a populated $${name}" >&2
+              exit 1
+              ;;
+          esac
+        done
+        if [ ! -e /data/config.yaml ]; then
+          umask 077
+          cp /seed/config.yaml /data/config.yaml
+          chown 10000:10000 /data/config.yaml
+          echo "Seeded config.yaml"
+        fi
+    volumes:
+      - ./data:/data
+      - ./config/config.yaml:/seed/config.yaml:ro
+
+  hermes:
+    image: docker.io/nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+    container_name: hermes
+    depends_on:
+      hermes-init:
+        condition: service_completed_successfully
+      hermes-egress-proxy:
+        condition: service_healthy
+    # The image's s6-overlay /init must start as root: it fixes ./data
+    # ownership, then runs the gateway and every tool as the image's hermes
+    # user (10000) through s6-setuidgid. A `user:` override is refused, and
+    # HERMES_UID remapping rewrites /etc, which read_only forbids.
+    command:
+      - "gateway"
+      - "run"
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      DOMAINNAME: ${DOMAINNAME}
+      # Lets s6-overlay run with a read-only root; it stages itself in /run.
+      S6_READ_ONLY_ROOT: "1"
+      HERMES_DISABLE_LAZY_INSTALLS: "1"
+      # The gateway reaches the internet only through the allowlist proxy.
+      # Pocket ID is reached directly through Traefik's id.${DOMAINNAME}
+      # alias on hermes-frontend.
+      HTTP_PROXY: http://hermes-egress-proxy:3128
+      HTTPS_PROXY: http://hermes-egress-proxy:3128
+      http_proxy: http://hermes-egress-proxy:3128
+      https_proxy: http://hermes-egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,id.${DOMAINNAME}
+      no_proxy: localhost,127.0.0.1,id.${DOMAINNAME}
+      # Webapp sign-in: Pocket ID (confidential client with PKCE; callback in
+      # README "Pocket ID Client"). Traefik Forward Auth is the outer gate.
+      HERMES_DASHBOARD_OIDC_ISSUER: https://id.${DOMAINNAME}
+      HERMES_DASHBOARD_OIDC_CLIENT_ID: ${HERMES_OIDC_CLIENT_ID:-}
+      HERMES_DASHBOARD_OIDC_CLIENT_SECRET: ${HERMES_OIDC_CLIENT_SECRET:-}
+      # Initial model provider; its host is the only egress allowlist entry.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    restart: on-failure:3
+    networks:
+      - hermes-frontend
+      - hermes-egress
+    # Upstream recommends 2-4 GiB; Chromium browser tools are blocked by the
+    # egress allowlist, so 2 GiB covers the gateway and its tool processes.
+    mem_limit: ${MEM_LIMIT:-2048m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # /init corrects ./data ownership to hermes (10000)
+      - DAC_OVERRIDE # /init (UID 0) traverses ./data, which hermes keeps private
+      - FOWNER # /init adjusts modes on files it does not own
+      - SETUID # s6-setuidgid drops the gateway and tools to hermes
+      - SETGID # s6-setuidgid drops the gateway and tools to hermes
+      - KILL # s6 signals supervised processes that run as hermes
+    read_only: true
+    tmpfs:
+      - /run:exec,mode=0755
+      - /tmp:mode=1777
+    volumes:
+      - ./data:/opt/data
+    healthcheck:
+      # Public liveness endpoint of the Webapp listener; no sign-in needed.
+      test:
+        - "CMD"
+        - "curl"
+        - "-fsS"
+        - "-o"
+        - "/dev/null"
+        - "http://127.0.0.1:9120/api/health"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    labels:
+      # dccd.sh reads only the stack's first config.watch label, so this one
+      # covers the whole directory: a Squid allowlist or seed change recreates
+      # both containers that carry config.sha256.
+      - "config.watch=config"
+      - "config.sha256=${CONFIG_HASH:-}"
+      # Homepage
+      - homepage.group=Productivity
+      - homepage.name=Hermes Agent
+      - homepage.icon=sh-hermes-agent-light
+      - homepage.href=https://hermes.${DOMAINNAME}
+      - homepage.description=AI Agent
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=hermes-frontend"
+      ## Browser access: Forward Auth outside, Pocket ID OIDC inside.
+      - "traefik.http.routers.hermes-rtr.rule=Host(`hermes.${DOMAINNAME}`)"
+      - "traefik.http.routers.hermes-rtr.entrypoints=https"
+      - "traefik.http.routers.hermes-rtr.middlewares=chain-auth-hermes@file"
+      - "traefik.http.routers.hermes-rtr.service=hermes-svc"
+      - "traefik.http.services.hermes-svc.loadbalancer.server.port=9120"
+      ## Shared 400-599 access logs keep query strings and Alloy forwards them
+      ## unredacted; a rejected OIDC callback would leak its code and state.
+      - "traefik.http.routers.hermes-rtr.observability.accesslogs=false"
+      ## Monitoring (Gatus, internal entrypoint, exact health path only)
+      - "traefik.http.routers.hermes-monitor.rule=Host(`hermes.${DOMAINNAME}`) && Path(`/api/health`) && Method(`GET`)"
+      - "traefik.http.routers.hermes-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.hermes-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.hermes-monitor.service=hermes-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/api/health"
+      - "gatus.headers.Host=hermes.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[BODY].ok == true", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+
+  # Public-only allowlist proxy for the gateway's model-provider calls.
+  hermes-egress-proxy:
+    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    container_name: hermes-egress-proxy
+    entrypoint:
+      - "/usr/sbin/squid-gnutls"
+    command:
+      - "-N"
+      - "-f"
+      - "/etc/squid/squid.conf"
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "65534:65534" # Stateless proxy; no host-owned persistent paths
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - hermes-egress
+      - hermes-proxy-out
+    # Squid is OOM-killed at startup below 256m on TrueNAS Docker (#1439).
+    mem_limit: ${PROXY_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config/squid/squid.conf:/etc/squid/squid.conf:ro
+    healthcheck:
+      # A request for a non-allowlisted host must be refused with 403.
+      test:
+        - "CMD"
+        - "perl"
+        - "-MIO::Socket::INET"
+        - "-e"
+        - >-
+          alarm 4;
+          my $$s = IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>3128,Proto=>"tcp",Timeout=>2) or die "proxy unavailable";
+          $$s->autoflush(1);
+          print $$s "GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+          my $$status = <$$s>;
+          exit(($$status // "") =~ m{^HTTP/1\.[01] 403 } ? 0 : 1);
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      # Recreated through the hermes service's watch of the config directory.
+      - "config.sha256=${CONFIG_HASH:-}"
+
+networks:
+  # Internal: Hermes has no direct internet route. Traefik joins it at the
+  # static .134 (outside the .128/30 dynamic range), the only address in the
+  # Webapp's dashboard.trusted_proxies, and carries the id.${DOMAINNAME}
+  # alias so the Webapp reaches the Pocket ID issuer through Traefik.
+  hermes-frontend:
+    name: hermes-frontend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.100.128/29
+          ip_range: 172.30.100.128/30
+  # Hermes to its egress proxy only.
+  hermes-egress:
+    name: hermes-egress
+    enable_ipv6: false
+    internal: true
+  # The proxy's route out; no other container joins it.
+  hermes-proxy-out:
+    name: hermes-proxy-out
+    enable_ipv6: false
+    driver: bridge
