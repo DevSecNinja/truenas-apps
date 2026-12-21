@@ -202,7 +202,7 @@ services:
 
   # Public-only allowlist proxy for AirTrail's server-side downloads. Stateless.
   airtrail-egress-proxy:
-    image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
+    image: docker.io/ubuntu/squid:7.2-26.04_stable@sha256:ce85cbfd7261f87b3679b2972e65e275cbf32676219b3bd01ba4039f1fb6fd44
     container_name: airtrail-egress-proxy
     entrypoint:
       - "/usr/sbin/squid-gnutls"
