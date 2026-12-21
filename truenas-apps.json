@@ -65,6 +65,11 @@
       "account_id": 3122,
       "admin_group_member": false
     },
+    "netbox": {
+      "account_name": "svc-app-netbox",
+      "account_id": 3144,
+      "admin_group_member": false
+    },
     "open-archiver": {
       "account_name": "svc-app-open-archiver",
       "account_id": 3132,

@@ -144,6 +144,11 @@ glob = ["services/trek-export/**", "tests/trek-export/**", "tests/setup_libs.sh"
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/monitoring"
 glob = ["services/**/compose*.yaml", "services/**/compose*.yml", "services/**/docker-compose*.yaml", "services/**/docker-compose*.yml", "services/gatus/config/config.yaml", "services/traefik/config/rules/**", "tests/monitoring/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.netbox-tests]
+# Fast offline guard: NetBox isolation, its Traefik headers and the init secret check.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/netbox"
+glob = ["services/netbox/**", "services/traefik/compose.yaml", "services/traefik/config/rules/**", "tests/netbox/**", "tests/setup_libs.sh"]
+
 [pre-commit.commands.warehouse-tests]
 # Fast offline guard: warehouse hardening, role bootstrap and backup invariants.
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/warehouse"

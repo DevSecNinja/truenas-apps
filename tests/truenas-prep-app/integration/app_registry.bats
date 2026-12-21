@@ -31,6 +31,7 @@ teardown() {
     "karakeep|3130|false"
     "memos|3129|false"
     "mosquitto|3122|false"
+    "netbox|3144|false"
     "open-archiver|3132|false"
     "openclaw|3127|false"
     "outline|3120|false"
