@@ -18,6 +18,77 @@ setup() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
 }
 
+# Prints "<file>\t<network>\t<subnet>" for every IPAM subnet a compose file
+# under $1/services claims. The network is its name: value or its key.
+subnet_claims() {
+    local root="$1" file name subnet
+    for file in "${root}"/services/*/compose*.yaml; do
+        while IFS=$'\t' read -r name subnet; do
+            [ -n "${name}" ] || continue
+            printf '%s\t%s\t%s\n' "${file#"${root}"/}" "${name}" "${subnet}"
+        done < <(yq -r '(.networks // {}) | to_entries[] | .key as $key |
+            ((.value // {}).name // $key) as $name |
+            ((.value // {}).ipam.config // [])[] | select(.subnet != null) |
+            [$name, .subnet] | @tsv' "${file}")
+    done
+}
+
+# Prints "<first> <last>" as integers for an IPv4 CIDR, or fails.
+ipv4_range() {
+    local cidr="$1" a b c d len size start
+    [[ "${cidr}" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/([0-9]{1,2})$ ]] || return 1
+    a=$((10#${BASH_REMATCH[1]})) b=$((10#${BASH_REMATCH[2]})) c=$((10#${BASH_REMATCH[3]})) d=$((10#${BASH_REMATCH[4]}))
+    len=$((10#${BASH_REMATCH[5]}))
+    [ "${a}" -le 255 ] && [ "${b}" -le 255 ] && [ "${c}" -le 255 ] && [ "${d}" -le 255 ] &&
+        [ "${len}" -le 32 ] || return 1
+    size=$((1 << (32 - len)))
+    start=$((((a << 24) | (b << 16) | (c << 8) | d) & ~(size - 1) & 0xFFFFFFFF))
+    printf '%d %d\n' "${start}" "$((start + size - 1))"
+}
+
+# Prints one line per pair of networks whose subnets overlap, and per subnet
+# that is not an IPv4 CIDR. Subnets from ${VARIABLES} (the arr-egress macvlan
+# reads its LAN subnet from secrets) are skipped. The same network name
+# declared twice with the same subnet (a base file and a server override) is
+# one network, not a collision. Servers are not told apart: a subnet is kept
+# unique repository-wide so an app can move between svlnas and svlazext.
+subnet_overlaps() {
+    local root="$1" file name subnet range i j
+    local -a files=() names=() subnets=() firsts=() lasts=()
+    while IFS=$'\t' read -r file name subnet; do
+        [[ "${subnet}" == *'$'* ]] && continue
+        if ! range="$(ipv4_range "${subnet}")"; then
+            printf '%s: %s claims %s, not an IPv4 CIDR\n' "${file}" "${name}" "${subnet}"
+            continue
+        fi
+        files+=("${file}") names+=("${name}") subnets+=("${subnet}")
+        firsts+=("${range% *}") lasts+=("${range#* }")
+    done < <(subnet_claims "${root}")
+    for ((i = 0; i < ${#subnets[@]}; i++)); do
+        for ((j = i + 1; j < ${#subnets[@]}; j++)); do
+            [ "${names[i]}" = "${names[j]}" ] && [ "${subnets[i]}" = "${subnets[j]}" ] && continue
+            if [ "${firsts[i]}" -le "${lasts[j]}" ] && [ "${firsts[j]}" -le "${lasts[i]}" ]; then
+                printf '%s: %s (%s) overlaps %s: %s (%s)\n' \
+                    "${files[i]}" "${names[i]}" "${subnets[i]}" "${files[j]}" "${names[j]}" "${subnets[j]}"
+            fi
+        done
+    done
+}
+
+# Writes services/<app>/<file> under $1 with one network per "<name>=<subnet>".
+write_compose() {
+    local root="$1" path="$2" pair
+    shift 2
+    mkdir -p "${root}/services/${path%/*}"
+    {
+        printf -- '---\nnetworks:\n'
+        for pair in "$@"; do
+            printf '  %s:\n    enable_ipv6: false\n    ipam:\n      config:\n        - subnet: %s\n' \
+                "${pair%%=*}" "${pair#*=}"
+        done
+    } >"${root}/services/${path}"
+}
+
 @test "every network a compose file defines sets enable_ipv6: false" {
     local file name value checked=0
     local -a offenders=()
@@ -52,4 +123,46 @@ setup() {
     if [ "${#offenders[@]}" -gt 0 ]; then
         fail "default network not IPv4-only:$(printf '\n  %s' "${offenders[@]}")"
     fi
+}
+
+@test "no two compose networks claim overlapping IPv4 subnets" {
+    run subnet_claims "${REPO_ROOT}"
+    assert_success
+    # Non-vacuous: gatus, alloy, changedetection, openclaw, AdGuard and the
+    # api-* consumer networks pin their subnets.
+    [ "$(grep -c . <<<"${output}")" -ge 10 ] || fail "only found:${output:+$'\n'}${output}"
+    run subnet_overlaps "${REPO_ROOT}"
+    assert_success
+    assert_output ''
+}
+
+@test "#1563: two networks claiming the same subnet in different stacks fail" {
+    # #1349 (warehouse-frontend) and #1526 (a Signal consumer) both claimed
+    # 172.30.100.64/29.
+    local root="${BATS_TEST_TMPDIR}/repo"
+    write_compose "${root}" _bootstrap/compose.yaml warehouse-frontend=172.30.100.64/29
+    write_compose "${root}" signal/compose.yaml api-signal-gatus=172.30.100.64/29
+    run subnet_overlaps "${root}"
+    assert_success
+    assert_output 'services/_bootstrap/compose.yaml: warehouse-frontend (172.30.100.64/29) overlaps services/signal/compose.yaml: api-signal-gatus (172.30.100.64/29)'
+}
+
+@test "#1563: a subnet inside another network's larger subnet fails, adjacent blocks pass" {
+    local root="${BATS_TEST_TMPDIR}/repo"
+    write_compose "${root}" a/compose.yaml wide=172.30.100.64/26 next=172.30.100.128/29
+    write_compose "${root}" b/compose.svlazext.yaml narrow=172.30.100.120/29 below=172.30.100.56/29
+    run subnet_overlaps "${root}"
+    assert_success
+    assert_output 'services/a/compose.yaml: wide (172.30.100.64/26) overlaps services/b/compose.svlazext.yaml: narrow (172.30.100.120/29)'
+}
+
+@test "#1563: an override repeating its network, secret subnets and malformed CIDRs" {
+    local root="${BATS_TEST_TMPDIR}/repo"
+    # shellcheck disable=SC2016 # a literal ${VARIABLE}, as in _bootstrap's arr-egress
+    write_compose "${root}" app/compose.yaml app-frontend=172.30.100.0/29 egress='${EGRESS_SUBNET}'
+    write_compose "${root}" app/compose.svlazext.yaml app-frontend=172.30.100.0/29
+    write_compose "${root}" other/compose.yaml typo=172.30.100.300/29
+    run subnet_overlaps "${root}"
+    assert_success
+    assert_output 'services/other/compose.yaml: typo claims 172.30.100.300/29, not an IPv4 CIDR'
 }

@@ -856,6 +856,20 @@ middlewares, static `ipv4_address` assumptions and trusted-proxy lists. On
 2026-12-16 Dawarich's Ruby client reached TREK's gateway from
 `fdd0:0:0:3d::2`, and every call returned `404`.
 
+#### Fixed Subnets
+
+Most networks take a subnet from the Docker daemon. A network pins an IPAM
+subnet when something depends on its addresses (an `ipAllowList`, a `ClientIP`
+matcher, a trusted-proxy list or a static `ipv4_address`) or when its
+addressing should stay stable. Pinned blocks come from `172.30.100.0/24`, and
+no two networks may overlap.
+`tests/traefik/networks.bats` fails when two networks in any
+`services/*/compose*.yaml` (base files and server overrides alike) claim
+overlapping IPv4 subnets. A block stays unique across svlnas and svlazext, so
+an app can move between them. The test skips subnets read from secrets, such as
+`arr-egress`'s `${EGRESS_SUBNET}`, and cannot see open pull requests: check
+their diffs before picking a block.
+
 #### Recreating Networks After a Configuration Change
 
 Docker cannot change `enable_ipv6`, IPAM/subnet, `internal` or the driver of an
