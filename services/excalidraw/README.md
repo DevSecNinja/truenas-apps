@@ -124,9 +124,9 @@ Likelihood:        low; nanoid none, socket.io-parser very low (the collaboratio
 Risk:              low
 Compensating:      stateless static app; private exposure behind authentication; the builder reports the lockfile findings in every run's summary
 Expiry:            the next upstream update of the pin or 2027-03-21, whichever comes first
-Approved by:
-Approval date:
-Review date:
+Approved by:       DevSecNinja (owner), chat decision "1 2"
+Approval date:     2026-12-21
+Review date:       2027-03-21
 ```
 
 Remediation belongs upstream; the builder repo reports these findings in each run's summary.
