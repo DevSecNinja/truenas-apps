@@ -20,13 +20,13 @@ setup() {
 
 # Prints "<file>\t<network>\t<identity>\t<subnet>" for every IPAM subnet a
 # compose file under $1/services claims. A network with name: is that one
-# network wherever it is declared. Without name:, Compose scopes it to its
-# project, so its identity is <app>/<key>. An override that omits name:
-# inherits it from another file of the same app.
+# network wherever it is declared. An override that omits name: inherits it
+# from the app's compose.yaml. Without any name:, Compose scopes the network
+# to its project, so its identity is <app>/<key>.
 subnet_claims() {
     local root="$1" file app key name subnet
     local -A declared=()
-    for file in "${root}"/services/*/compose*.yaml; do
+    for file in "${root}"/services/*/compose.yaml; do
         app="${file%/*}"
         app="${app##*/}"
         while IFS=$'\t' read -r key name; do
@@ -37,13 +37,14 @@ subnet_claims() {
     for file in "${root}"/services/*/compose*.yaml; do
         app="${file%/*}"
         app="${app##*/}"
-        while IFS=$'\t' read -r key subnet; do
+        # "|" keeps an empty name field, which a tab would collapse.
+        while IFS='|' read -r key name subnet; do
             [ -n "${key}" ] || continue
-            name="${declared["${app}/${key}"]:-}"
+            name="${name:-${declared["${app}/${key}"]:-}}"
             printf '%s\t%s\t%s\t%s\n' "${file#"${root}"/}" "${name:-${key}}" "${name:-${app}/${key}}" "${subnet}"
         done < <(yq -r '(.networks // {}) | to_entries[] | .key as $key |
-            ((.value // {}).ipam.config // [])[] | select(.subnet != null) |
-            [$key, .subnet] | @tsv' "${file}")
+            (.value // {}) as $value | ($value.ipam.config // [])[] | select(.subnet != null) |
+            [$key, ($value.name // ""), .subnet] | join("|")' "${file}")
     done
 }
 
@@ -188,12 +189,18 @@ write_compose() {
 
 @test "#1563: unnamed networks belong to their stack, and an override inherits the base name" {
     # Two stacks' unnamed default networks are distinct networks. An override
-    # that repeats backend without name: is still app-backend.
+    # that repeats backend without name: is still app-backend, but one that
+    # renames it (c) declares a different network.
     local root="${BATS_TEST_TMPDIR}/repo"
     write_compose "${root}" a/compose.yaml default=172.30.100.64/29 backend@app-backend=172.30.100.72/29
     write_compose "${root}" a/compose.svlazext.yaml backend=172.30.100.72/29
     write_compose "${root}" b/compose.yaml default=172.30.100.64/29
+    write_compose "${root}" c/compose.yaml backend@nas-backend=172.30.100.80/29
+    write_compose "${root}" c/compose.svlazext.yaml backend@azure-backend=172.30.100.80/29
     run subnet_overlaps "${root}"
     assert_success
-    assert_output 'services/a/compose.yaml: default (172.30.100.64/29) overlaps services/b/compose.yaml: default (172.30.100.64/29)'
+    assert_output - <<'EOF'
+services/a/compose.yaml: default (172.30.100.64/29) overlaps services/b/compose.yaml: default (172.30.100.64/29)
+services/c/compose.svlazext.yaml: azure-backend (172.30.100.80/29) overlaps services/c/compose.yaml: nas-backend (172.30.100.80/29)
+EOF
 }
