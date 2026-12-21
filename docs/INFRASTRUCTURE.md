@@ -1593,10 +1593,8 @@ coverage of the child dataset still needs verification after deployment. See
 
 Registry key `victoria` declares the account below (`account_id: 3142`,
 `admin_group_member: false`) and the `vm-pool/apps/services/victoria` dataset.
-The stack is a blocked candidate. Do not provision it until its
-[adoption gate](services/victoria.md#adoption-gate) clears; the
-[rollout after merge](services/victoria.md#rollout-after-merge) then runs
-`truenas-prep-app.sh victoria`. No shared-purpose group or SMB access is
+The [rollout after merge](services/victoria.md#rollout-after-merge) provisions
+them with `truenas-prep-app.sh victoria`. No shared-purpose group or SMB access is
 needed.
 
 | Username           | UID  | Primary group      | Primary GID | Shared memberships | Services using the identity                                           |
@@ -1608,7 +1606,7 @@ needed.
 | `./data/logs`    | VictoriaLogs storage (database); owned by `3142:3142`, created by `victoria-init` |
 | `./data/metrics` | VictoriaMetrics TSDB (database); owned by `3142:3142`, created by `victoria-init` |
 
-There is no `db-backup` sidecar. The proposed exception (pending owner approval) relies on the vm-pool
+There is no `db-backup` sidecar. The approved exception (owner, 2026-12-20) relies on the vm-pool
 snapshot, replication and off-site layers; see the
 [Victoria backup](services/victoria.md#backup). Storage-layer coverage of the
 child dataset still needs verification after deployment.

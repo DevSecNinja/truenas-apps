@@ -2139,6 +2139,9 @@ _handle_gatus_exit() {
 
     # Clean up quiet-mode buffer
     [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"
+    # A non-zero return from an EXIT trap function under set -e replaces the
+    # script's exit status, so always return 0 to keep the original one.
+    return 0
 }
 
 usage() {

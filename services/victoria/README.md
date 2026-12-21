@@ -7,13 +7,6 @@ logs, each with its own web UI. Tracked in
 [#1523](https://github.com/DevSecNinja/truenas-apps/issues/1523). This is the
 first change of a series; see [Roadmap](#roadmap).
 
-<!-- dprint-ignore -->
-!!! danger "Blocked candidate: do not deploy"
-    The VictoriaMetrics image has known fixable HIGH findings. The pull
-    request stays in draft, and nothing may be deployed until the
-    [adoption gate](#adoption-gate) clears. `DOMAINNAME` is also still empty;
-    see [Secrets](#secrets).
-
 ## Why
 
 - **Per-host stores.** Decision "option E, per-host stacks": each host runs its
@@ -72,7 +65,8 @@ write, import and insert endpoints, admin delete, snapshots, `/internal/*`,
 `/flags`, `/metrics` and `/-/reload`. VMUI's alert explorer (`/vmalert/*`,
 no vmalert runs here) and tenant list (`/admin/tenants`, cluster only) are
 not routed either. The list was checked against every endpoint the VMUI
-source calls at v1.158.0. `tests/victoria/compose.bats` evaluates both rules
+source calls at v1.158.0. The check was repeated at v1.159.0: VMUI calls the
+same 52 endpoints, so the list is unchanged. `tests/victoria/compose.bats` evaluates both rules
 against fixtures of allowed and denied paths.
 
 ## Architecture
@@ -93,7 +87,7 @@ All image references are digest-pinned in `compose.yaml`.
 | ------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `victoria-init`    | `docker.io/library/busybox:1.38.0`                            | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/metrics` and `./data/logs` as `3142:3142` |
 | `victoria-logs`    | `docker.io/victoriametrics/victoria-logs:v1.56.0`             | VictoriaLogs on `:9428`; distroless Debian 13; runs as `3142:3142`; storage `./data/logs:/vlogs`                                                                          |
-| `victoria-metrics` | `docker.io/victoriametrics/victoria-metrics:v1.158.0-scratch` | VictoriaMetrics single-node on `:8428`; scratch image with the binary only; runs as `3142:3142`; storage `./data/metrics:/storage`                                        |
+| `victoria-metrics` | `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | VictoriaMetrics single-node on `:8428`; scratch image with the binary only; runs as `3142:3142`; storage `./data/metrics:/storage`                                        |
 
 Every container sets `no-new-privileges`, `cap_drop: ALL`, a read-only root
 filesystem, a memory limit and `pids_limit: 100`. Both stores add a `/tmp`
@@ -144,9 +138,9 @@ dccd decrypts `secret.sops.env` to the ignored `.env`. It holds one value.
 | ------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `DOMAINNAME` | User-supplied | Host names in the router rules, Homepage links and Gatus `Host` headers. `victoria-init` fails when it is empty, `GENERATE` or `CHANGE_ME` |
 
-The committed value is still empty. The owner sets it to `<DOMAINNAME>` before
-merge, from the worktree on a Windows workstation with the PowerShell
-DotfilesHelpers module, then commits the encrypted file signed:
+The owner set the value on 2026-12-21; it is committed encrypted. To change it
+later, edit it from a worktree on a Windows workstation with the PowerShell
+DotfilesHelpers module, then commit the encrypted file signed:
 
 ```powershell
 mise install
@@ -167,45 +161,49 @@ Both paths hold telemetry history only. The stack has no `./config` and no
 
 ## Backup
 
-Proposed exception, pending owner approval: there is no `db-backup` sidecar. The exception is also
-recorded in the
+Approved exception: there is no `db-backup` or `vmbackup` sidecar. The owner
+approved it on 2026-12-20: "Possibly inconsistent metrics backup is acceptable
+as an exception too". The same reasoning covers the logs store. The exception
+is also recorded in the
 [Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
 
-| Aspect      | Decision                                                                                                                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scope       | `./data/metrics` and `./data/logs`                                                                                                                                                          |
-| Data value  | Telemetry history only. Loss is acceptable but not ideal; Grafana Cloud stays the primary backend until cutover                                                                             |
-| Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point                                                                                                           |
-| Coverage    | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A)                   |
-| Off-site    | **Known gap, owner acceptance needed.** Task A copies live files without a snapshot, so the Azure copy is not a consistent recovery point. It may be unusable after losing both local pools |
-| Restore     | Stop the app, then roll the child dataset back to a snapshot; see [Layer 1](../BACKUP.md#layer-1-zfs-periodic-snapshots)                                                                    |
-| Alternative | A `vmbackup` one-shot, if metrics history becomes important                                                                                                                                 |
+| Aspect      | Decision                                                                                                                                                                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scope       | `./data/metrics` and `./data/logs`                                                                                                                                                                        |
+| Data value  | Telemetry history only. Since the metrics cut-over this is the only copy of svlnas metrics; logs still reach Grafana Cloud. Loss is acceptable but not ideal                                              |
+| Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point                                                                                                                         |
+| Coverage    | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A)                                 |
+| Off-site    | **Accepted gap** (owner, 2026-12-20). Task A copies live files without a snapshot, so the Azure copy may be torn and is not a consistent recovery point. It may be unusable after losing both local pools |
+| Restore     | Stop the app, then roll the child dataset back to a snapshot; see [Layer 1](../BACKUP.md#layer-1-zfs-periodic-snapshots)                                                                                  |
+| Alternative | A `vmbackup` one-shot, if metrics history becomes important                                                                                                                                               |
 
 A rollback restores both stores to the same point. Storage-layer coverage of
 the child dataset is not yet verified on the host.
 
 The local layers (snapshots and the cross-pool replica) are consistent; the
 off-site layer is not. Losing both local pools may therefore lose all
-telemetry history. Closing the gap needs an application-consistent copy, such
-as a `vmbackup` one-shot and VictoriaLogs partition snapshots written to
-`./backups`, which Task A would then upload. The exception stays pending until
-the owner accepts the gap or asks for that copy.
+telemetry history. The owner accepted this risk. If telemetry history becomes
+important, an application-consistent copy closes the gap: a `vmbackup`
+one-shot and VictoriaLogs partition snapshots written to `./backups`, which
+Task A would then upload.
 
 ## Upstream Dependency Maintenance
 
-Reviewed **2026-12-19** under
+Reviewed **2026-12-19**, re-reviewed **2026-12-21** under
 [Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance).
 Each image was scanned at its exact pinned digest for `linux/amd64` (svlnas)
 and `linux/arm64` (the later svlazext stack) with Trivy 0.77.0, the
-repository's mise-pinned version, using the remote image source. Counts are
+repository's mise-pinned version, using the remote image source. The first
+scans ran on 2026-12-19. On 2026-12-21 the VictoriaMetrics v1.159.0 digest
+was scanned and VictoriaLogs was re-scanned. Counts are
 raw Trivy entries. The vulnerability database timestamp is not recorded in
 this review.
 
-| Image                                                         | Flag            | Confidence | HIGH/CRITICAL in the exact artifact | Decision                                              |
-| ------------------------------------------------------------- | --------------- | ---------- | ----------------------------------- | ----------------------------------------------------- |
-| `docker.io/library/busybox:1.38.0`                            | n/a             | n/a        | n/a                                 | Reused; shared pin, see [BusyBox init](#busybox-init) |
-| `docker.io/victoriametrics/victoria-logs:v1.56.0`             | well maintained | high       | None                                | Approved artifact; soak waived for initial adoption   |
-| `docker.io/victoriametrics/victoria-metrics:v1.158.0-scratch` | well maintained | high       | 8 HIGH, 0 CRITICAL (Go binary)      | **Blocked candidate**; no exception requested         |
+| Image                                                         | Flag            | Confidence | HIGH/CRITICAL in the exact artifact | Decision                                                                   |
+| ------------------------------------------------------------- | --------------- | ---------- | ----------------------------------- | -------------------------------------------------------------------------- |
+| `docker.io/library/busybox:1.38.0`                            | n/a             | n/a        | n/a                                 | Reused; shared pin, see [BusyBox init](#busybox-init)                      |
+| `docker.io/victoriametrics/victoria-logs:v1.56.0`             | well maintained | high       | None                                | Approved artifact; re-scanned 2026-12-21; soak waived for initial adoption |
+| `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | well maintained | high       | None                                | Approved; soak waived for initial adoption                                 |
 
 ### DHI Catalog
 
@@ -218,43 +216,32 @@ the upstream official images on Docker Hub.
 ### VictoriaMetrics
 
 - **Artifact:**
-    `docker.io/victoriametrics/victoria-metrics:v1.158.0-scratch@sha256:9f41a91a12e6e71405f6312110a2e1c624be056bc0438de351b86b3a8afaa93d`,
-    pushed 2026-12-07
+    `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch@sha256:82794458c1cee439af233cf9d71f04b30a12c3cb8438df195dd87009fb742402`,
+    pushed 2026-12-21
     ([tags](https://hub.docker.com/r/victoriametrics/victoria-metrics/tags)).
-    No OS packages; 21 Go packages in `victoria-metrics-prod`.
-- **Scan:** 8 HIGH, 0 CRITICAL, all in the Go binary, identical on amd64 and
-    arm64:
-    - Go stdlib 1.27.4: CVE-2026-97044, CVE-2026-97047, CVE-2026-97048,
-        CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053; fixed in Go 1.27.5.
-    - `golang.org/x/net` v0.62.0: CVE-2026-97044 and CVE-2026-97047; fixed in
-        0.64.0.
-- **Variant:** the default Alpine 3.25 variant also carries busybox
-    CVE-2026-124747 (HIGH). The `-scratch` variant avoids it.
+    No OS packages; 21 Go packages.
+- **Scan:** 0 vulnerabilities on amd64 and arm64.
+- **History:** the previously reviewed v1.158.0-scratch had 8 HIGH findings
+    in Go stdlib 1.27.4 and `golang.org/x/net` v0.62.0, fixed by Go 1.27.5.
+    It was never adopted.
+- **Variant:** at v1.158.0 the default Alpine 3.25 variant also carried
+    busybox CVE-2026-124747 (HIGH). The `-scratch` variant avoids it.
 - **Dependency tracking:** the repository has `.github/dependabot.yml` and
     `renovate.json`.
-- **Effective delivery:** go.mod commits on 2026-12-09 ("deployment: update
-    Go builder from Go1.27.4 to Go1.27.5") and 2026-12-17 ("make vendor
-    update"). The tip of the
-    [changelog](https://github.com/VictoriaMetrics/VictoriaMetrics/blob/master/docs/victoriametrics/changelog/CHANGELOG.md)
-    lists v1.159.0 (release candidate) with "SECURITY: upgrade Go builder from
-    Go1.27.4 to Go1.27.5". v1.159.0 is not yet a published
+- **Effective delivery:** the Go 1.27.5 builder update (go.mod commit on
+    2026-12-09) landed in the v1.159.0
     [release](https://github.com/VictoriaMetrics/VictoriaMetrics/releases),
-    so the pinned v1.158.0 does not contain the fixes.
+    published 2026-12-21. Its notes include "SECURITY: upgrade Go builder from
+    Go1.27.4 to Go1.27.5".
 - **Published policies:**
     [SECURITY.md](https://github.com/VictoriaMetrics/VictoriaMetrics/blob/master/SECURITY.md);
     releases about every two weeks; LTS lines with 12 months of security
     backports are published for enterprise.
-- **Gaps:** the published artifact lags the merged fixes by one release. LTS
-    lines are enterprise releases, so this stack follows the latest community
-    release.
+- **Gaps:** LTS lines are enterprise releases, so this stack follows the
+    latest community release.
 - **Flag:** **well maintained**, confidence **high**. Dependency tooling is
-    present and the fixes are merged; the published artifact lags by one
-    release.
-- **Decision:** **blocked candidate**. Known fixable HIGH findings block
-    adoption. No exception is requested, so reachability was not analysed.
-    Remediation is upstream: adopt v1.159.0 (`-scratch`) once it is a GA
-    release (not the release candidate) and a fresh scan of its exact digest
-    is clean. The owner waived the 14-day soak for this initial adoption; see
+    present, and the Go fix shipped in the next regular release.
+- **Decision:** **approved**. Adopted under the owner's soak waiver; see
     [Soak Waiver](#soak-waiver).
 
 ### VictoriaLogs
@@ -264,7 +251,8 @@ the upstream official images on Docker Hub.
     pushed 2026-12-11
     ([tags](https://hub.docker.com/r/victoriametrics/victoria-logs/tags)).
     Distroless Debian 13.4 with 5 OS packages and 18 Go packages.
-- **Scan:** 0 vulnerabilities on amd64 and arm64.
+- **Scan:** 0 vulnerabilities on amd64 and arm64, on 2026-12-19 and again on
+    2026-12-21.
 - **Dependency tracking:** the repository has Dependabot and Renovate
     configuration.
 - **Effective delivery:** go.mod commit on 2026-12-09 updates the Go builder
@@ -289,29 +277,29 @@ change.
 
 The owner waived the 14-day soak for the initial adoption of the Victoria
 images on 2026-12-19: "Lets skip the soak for this Victoria one". The waiver
-covers VictoriaLogs v1.56.0 and VictoriaMetrics v1.159.0 once it is a GA
-release. It does not cover release candidates, does not relax the
+covers VictoriaLogs v1.56.0 and the VictoriaMetrics v1.159.0 GA release. It
+does not cover release candidates, does not relax the
 vulnerability gate, and does not apply to later Renovate updates, which soak
 as normal.
 
 ### Adoption Gate
 
-The gate clears when all of these hold:
+The gate cleared on 2026-12-21:
 
-1. VictoriaMetrics v1.159.0 `-scratch` is a GA release and a fresh Trivy scan
-    of its exact digest on amd64 and arm64 shows no fixable HIGH or CRITICAL
-    findings. This review and the digest pin are updated.
-2. `DOMAINNAME` is set in `secret.sops.env`.
+1. VictoriaMetrics v1.159.0 `-scratch` is a GA release, published
+    2026-12-21. A fresh Trivy scan of its exact digest on amd64 and arm64
+    shows 0 vulnerabilities. The digest pin and this review are updated.
+2. VictoriaLogs v1.56.0, still the latest release, was re-scanned the same
+    day with 0 vulnerabilities.
+3. The VMUI endpoint check was repeated at v1.159.0. The
+    [read-only path allowlist](#read-only-path-allowlist) is unchanged.
 
-Until then the pull request stays in draft. Any other image change needs a
+The owner approved the [backup exception](#backup) on 2026-12-20.
+
+The owner set `DOMAINNAME` on 2026-12-21. Any other image change needs a
 fresh review.
 
 ## Rollout After Merge
-
-<!-- dprint-ignore -->
-!!! danger "Do not execute until the adoption gate clears"
-    These steps are kept for later. Do not run any of them while this stack
-    is a blocked candidate; see [Adoption Gate](#adoption-gate).
 
 On `svlnas`, the aliases must already be sourced from
 `/mnt/vm-pool/apps/scripts/aliases.sh`.
