@@ -48,12 +48,15 @@ setup_file() {
     "${CLI}" run -d --name "${PREFIX}-chatter" --label "vector-e2e=${PREFIX}" "${busybox_image}" \
         sh -c 'i=0; while :; do i=$((i + 1)); echo "chatter-$i"; sleep 0.5; done' >/dev/null
     "${CLI}" run -d --name "${PREFIX}-quiet" --label "vector-e2e=${PREFIX}" "${busybox_image}" \
-        sh -c 'sleep 5; echo quiet-1; echo quiet-2; echo quiet-3; exec sleep 100000' >/dev/null
+        sh -c 'sleep 5; echo quiet-1; echo quiet-2; echo quiet-3; exec sleep 100000' \
+        >"${BATS_FILE_TMPDIR}/quiet_id"
 
     sleep 20
     "${CLI}" restart -t 1 "${PREFIX}-proxy" >/dev/null
-    # The quiet container has been idle for over a minute by then, so HAProxy
-    # has cut its stream and Vector has re-read it.
+    date -u +%s >"${BATS_FILE_TMPDIR}/restarted_at"
+    # Vector re-watches the quiet container about 2 seconds after the restart.
+    # That stream then stays idle, so HAProxy cuts it about a minute later and
+    # Vector re-reads the container a second time.
     sleep 80
 
     "${CLI}" logs "${PREFIX}-vector" >"${BATS_FILE_TMPDIR}/shipped.json" 2>"${BATS_FILE_TMPDIR}/vector.log"
@@ -74,11 +77,34 @@ shipped() {
     grep -oE '"message":"'"$1"'-[0-9]+"' "${BATS_FILE_TMPDIR}/shipped.json" | sed -E 's/.*-([0-9]+)"$/\1/'
 }
 
-@test "the proxy restart and the idle timeout both broke log streams" {
-    local errors
-    errors="$(grep -c 'Error in communication with Docker daemon' "${BATS_FILE_TMPDIR}/vector.log" || true)"
-    ((errors >= 2)) || fail "expected at least 2 stream errors, got ${errors}: $(cat "${BATS_FILE_TMPDIR}/vector.log")"
-    [[ "$(grep -c 'Started watching for container logs' "${BATS_FILE_TMPDIR}/vector.log")" -ge 4 ]]
+# Watch times (epoch seconds) of the quiet container's log stream.
+quiet_watches() {
+    local quiet_id line
+    quiet_id="$(head -c 12 "${BATS_FILE_TMPDIR}/quiet_id")"
+    grep 'Started watching for container logs' "${BATS_FILE_TMPDIR}/vector.log" | grep -F "${quiet_id}" |
+        while IFS= read -r line; do
+            date -u -d "${line%% *}" +%s
+        done
+}
+
+@test "the proxy restart broke the quiet container's stream" {
+    local restarted_at
+    restarted_at="$(cat "${BATS_FILE_TMPDIR}/restarted_at")"
+    run quiet_watches
+    assert_success
+    [[ "$(awk -v r="${restarted_at}" '$1 >= r - 5 && $1 < r + 30' <<<"${output}" | wc -l)" -ge 1 ]] ||
+        fail "no re-watch after the proxy restart at ${restarted_at}: ${output}"
+}
+
+@test "the idle timeout later broke the quiet container's stream again" {
+    local restarted_at
+    restarted_at="$(cat "${BATS_FILE_TMPDIR}/restarted_at")"
+    run quiet_watches
+    assert_success
+    # Only HAProxy's 1-minute idle timeout re-watches it 45 seconds or more
+    # after the restart: the container logs nothing after its first 3 lines.
+    [[ "$(awk -v r="${restarted_at}" '$1 >= r + 45' <<<"${output}" | wc -l)" -ge 1 ]] ||
+        fail "no idle-timeout re-watch after ${restarted_at}: ${output} $(cat "${BATS_FILE_TMPDIR}/vector.log")"
 }
 
 @test "no line is shipped twice" {
