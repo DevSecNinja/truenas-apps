@@ -2066,9 +2066,8 @@ a planned follow-up, not part of this model; see the
 
 ### Victoria Network and Access Model
 
-[Victoria](services/victoria.md) is a blocked candidate and must not be
-deployed until its [adoption gate](services/victoria.md#adoption-gate) clears.
-It runs VictoriaMetrics and VictoriaLogs on svlnas. Unbound resolves
+[Victoria](services/victoria.md) runs VictoriaMetrics and VictoriaLogs on
+svlnas. Unbound resolves
 `victoria-metrics.${DOMAINNAME}` and `victoria-logs.${DOMAINNAME}` to
 `${IP_SVLNAS}`, and Traefik joins the stack's IPv4-only `victoria-frontend`
 bridge. No container publishes a host port. `victoria-init` runs with

@@ -67,7 +67,7 @@ The setup follows
 | [TREK exporter](services/trek-export.md)                                                      | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**         |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
-| [Victoria](services/victoria.md)                                                              | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs; **blocked candidate**                             |
+| [Victoria](services/victoria.md)                                                              | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                    |
 | [Warehouse](services/warehouse.md)                                                            | Personal data warehouse on PostgreSQL 18, one schema per export source; **foundation only, first deployment pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
@@ -190,7 +190,7 @@ vm-pool/apps/services/trek
 vm-pool/apps/services/trek-export
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
-vm-pool/apps/services/victoria      # blocked candidate; do not provision yet
+vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app
