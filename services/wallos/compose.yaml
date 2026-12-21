@@ -32,7 +32,7 @@ services:
     cap_drop:
       - ALL
     cap_add:
-      - CHOWN # Assign ./data/db and ./data/logos to svc-app-wallos (3143).
+      - CHOWN # Assign ./data/db and ./data/logos to svc-app-wallos (3145).
       - FOWNER # Tighten permissions after the ownership change.
       - DAC_OVERRIDE # Traverse the private runtime paths on repeat starts.
     read_only: true
@@ -50,7 +50,7 @@ services:
           esac
         done
         mkdir -p /data/db /data/logos/avatars
-        chown -R 3143:3143 /data/db /data/logos
+        chown -R 3145:3145 /data/db /data/logos
         chmod -R u=rwX,g=rwX,o= /data/db /data/logos
     volumes:
       - ./data:/data
@@ -66,7 +66,7 @@ services:
     # The image's startup.sh needs root (usermod, chown, root-only dcron).
     # The repository's start.sh runs the same steps as svc-app-wallos and
     # schedules the image's own crontab (services/wallos/README.md).
-    user: "3143:3143"
+    user: "3145:3145"
     command:
       - sh
       - /wallos-config/start.sh
@@ -111,10 +111,11 @@ services:
       - ALL
     read_only: true
     tmpfs:
-      # PHP sessions, uploads, logo caches, nginx temp files and pid.
+      # PHP sessions, uploads, logo caches, nginx temp files and pid. nginx
+      # caps request bodies at 48M so a restore upload fits (nginx.conf).
       - /tmp:size=128m,mode=1777
       # Wallos stages restore archives here; nginx denies /.tmp/.
-      - /var/www/html/.tmp:size=128m,uid=3143,gid=3143,mode=0700
+      - /var/www/html/.tmp:size=128m,uid=3145,gid=3145,mode=0700
     volumes:
       - ./data/db:/var/www/html/db
       - ./data/logos:/var/www/html/images/uploads/logos
@@ -233,19 +234,19 @@ services:
     command:
       - "backup-now"
     environment:
-      # svc-app-wallos (3143). This compatibility image ignores the legacy
+      # svc-app-wallos (3145). This compatibility image ignores the legacy
       # USER_DBBACKUP/GROUP_DBBACKUP variables, so a named image-local
       # identity is created and asserted before the supervisor starts.
       DBBACKUP_USER: wallosbackup
       DBBACKUP_GROUP: wallosbackup
       CONTAINER_INIT_PRE_COMMAND: >-
         if ! grep -q '^wallosbackup:' /etc/group; then
-          addgroup -g 3143 wallosbackup || exit 1;
+          addgroup -g 3145 wallosbackup || exit 1;
         fi;
         if ! id wallosbackup >/dev/null 2>&1; then
-          adduser -D -H -u 3143 -G wallosbackup wallosbackup || exit 1;
+          adduser -D -H -u 3145 -G wallosbackup wallosbackup || exit 1;
         fi;
-        if [ "$(id -u wallosbackup)" != 3143 ] || [ "$(id -g wallosbackup)" != 3143 ]; then
+        if [ "$(id -u wallosbackup)" != 3145 ] || [ "$(id -g wallosbackup)" != 3145 ]; then
           echo "ERROR: Invalid Wallos backup identity" >&2; exit 1;
         fi
       CONTAINER_NAME: wallos-db-backup

@@ -2118,7 +2118,7 @@ Wallos's nfrastack `4.9.2` compatibility sidecar, `wallos-db-backup`, runs
 | Output      | `./backups/db-backup`: binary SQLite, ZSTD-compressed, GPG-encrypted with `DB_ENC_PASSPHRASE`, SHA1 sidecar   |
 | Retention   | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                |
 | Network     | `network_mode: none`                                                                                          |
-| Identity    | Image-local `wallosbackup` (`3143:3143`), created and checked by `CONTAINER_INIT_PRE_COMMAND`                 |
+| Identity    | Image-local `wallosbackup` (`3145:3145`), created and checked by `CONTAINER_INIT_PRE_COMMAND`                 |
 | Not in dump | `./data/logos` (logos, payment icons, avatars) and `setup_token.db`; protected by the ZFS storage layers only |
 
 The backup identity follows the named-identity pattern of AirTrail and TREK,
@@ -2129,7 +2129,7 @@ because this image ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
 Synthetic evidence (2026-12-20, rootless Podman on a workstation, synthetic
 secrets only): the job exited `0` and wrote
 `sqlite3_wallos_<ts>.sqlite3.zst.gpg`, its `.sha1` and a
-`latest-sqlite3_wallos` symlink, mode `600`, owner `3143`. The SHA1 matched,
+`latest-sqlite3_wallos` symlink, mode `600`, owned by the app UID (`3143` in that run; the account later moved to `3145`). The SHA1 matched,
 `gpg -d` and `zstd -d` gave a valid SQLite 3 file, and a scratch Wallos
 container (same image and `start.sh`, read-only, `cap_drop: ALL`, no network)
 started on it: `/health.php` returned `OK`, `PRAGMA integrity_check` returned
@@ -2169,7 +2169,7 @@ arguments or history.
     ```
 
 2. Set the variables and copy the selected pair into private scratch. The pair
-    is owned by `3143:3143` with mode `0600`, so `sudo install` copies it to
+    is owned by `3145:3145` with mode `0600`, so `sudo install` copies it to
     files owned by the deployment user:
 
     ```sh
@@ -2202,9 +2202,13 @@ arguments or history.
 
 4. Stop only `wallos`; Traefik, Forward Auth and Pocket ID keep running. Move
     the current database (and a leftover `wallos.db-journal`, if any) and a
-    copy of the selected encrypted pair into a private pre-restore directory:
+    copy of the selected encrypted pair into a private pre-restore directory.
+    The subshell stops at the first failing command, so nothing moves unless
+    Wallos stopped:
 
     ```sh
+    (
+    set -e
     cd /mnt/vm-pool/apps/services/wallos
     STAMP=$(date +%Y%m%d-%H%M%S)
     sudo docker stop wallos
@@ -2212,18 +2216,27 @@ arguments or history.
     sudo mv -- data/db/wallos.db "backups/pre-restore-${STAMP}/"
     if sudo test -e data/db/wallos.db-journal; then sudo mv -- data/db/wallos.db-journal "backups/pre-restore-${STAMP}/"; fi
     sudo cp -- "${SCRATCH}/${NAME}" "${SCRATCH}/${NAME}.sha1" "backups/pre-restore-${STAMP}/"
+    echo "pre-restore copy: backups/pre-restore-${STAMP}"
+    )
     ```
 
-    Keep these copies out of `./data/db`: it is part of the web root, and only
-    the tracked `nginx.conf` deny rule for `/db/` keeps it unservable.
+    Continue only when it prints the `pre-restore copy` line. Keep these
+    copies out of `./data/db`: it is part of the web root, and only the
+    tracked `nginx.conf` deny rule for `/db/` keeps it unservable.
 
 5. Install the restored database with the ownership and mode that
-    `wallos-init` sets, then start Wallos. Repeat the inspect command until it
-    prints `healthy`:
+    `wallos-init` sets, then start Wallos. Wallos starts only after the
+    install succeeds; without a database it would create a new, empty one.
+    Repeat the inspect command until it prints `healthy`:
 
     ```sh
-    sudo install -o 3143 -g 3143 -m 0660 -- "${SCRATCH}/wallos.db" data/db/wallos.db
+    (
+    set -e
+    cd /mnt/vm-pool/apps/services/wallos
+    test -s "${SCRATCH}/wallos.db"
+    sudo install -o 3145 -g 3145 -m 0660 -- "${SCRATCH}/wallos.db" data/db/wallos.db
     sudo docker start wallos
+    )
     sudo docker inspect --format '{{.State.Health.Status}}' wallos
     sudo docker logs --tail 50 wallos
     ```

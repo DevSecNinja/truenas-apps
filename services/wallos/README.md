@@ -43,9 +43,7 @@ Auth, with native Pocket ID sign-in inside
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `wallos.${DOMAINNAME}`
     A record to `${IP_SVLNAS}`.
 - `truenas-apps.json`: registry key `wallos` (account `svc-app-wallos`,
-    `account_id` 3143, `admin_group_member: false`).
-- `.trivyignore.yaml`: nine proposed, purl-scoped entries for the Wallos image
-    (see [Proposed Image Exception](#proposed-image-exception)).
+    `account_id` 3145, `admin_group_member: false`).
 - `renovate.json5`: Wallos Compose updates need manual review (automerge off).
 - `tests/wallos/integration/compose.bats` and
     `tests/wallos/fixtures/cronjobs-v5.13.1`: static Compose checks and the
@@ -69,10 +67,10 @@ All images are digest-pinned in Compose. Every container sets
 
 | Container             | Image                                 | Identity and isolation                                                                                                                                                                                                                                                                                                                                                  |
 | --------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wallos-init`         | `docker.io/library/busybox:1.38.0`    | Root one-shot, `network_mode: none`, read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Refuses empty, `CHANGE_ME` or `GENERATE` values of `DOMAINNAME`, `WALLOS_OIDC_CLIENT_ID`, `WALLOS_OIDC_CLIENT_SECRET` and `DB_ENC_PASSPHRASE`, then creates and chowns only `./data/db` and `./data/logos` to `3143:3143`, mode `u=rwX,g=rwX,o=`. Never touches `./config` |
-| `wallos`              | `docker.io/bellamy/wallos:5.13.1`     | `user: 3143:3143`, runs `start.sh` from `./config/wallos` (read-only). Read-only root, `cap_drop: ALL`, tmpfs `/tmp` and `/var/www/html/.tmp`, `HOME=/tmp`, memory `512m`, PIDs `100`, restart `on-failure:3`                                                                                                                                                           |
+| `wallos-init`         | `docker.io/library/busybox:1.38.0`    | Root one-shot, `network_mode: none`, read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Refuses empty, `CHANGE_ME` or `GENERATE` values of `DOMAINNAME`, `WALLOS_OIDC_CLIENT_ID`, `WALLOS_OIDC_CLIENT_SECRET` and `DB_ENC_PASSPHRASE`, then creates and chowns only `./data/db` and `./data/logos` to `3145:3145`, mode `u=rwX,g=rwX,o=`. Never touches `./config` |
+| `wallos`              | `docker.io/bellamy/wallos:5.13.1`     | `user: 3145:3145`, runs `start.sh` from `./config/wallos` (read-only). Read-only root, `cap_drop: ALL`, tmpfs `/tmp` and `/var/www/html/.tmp`, `HOME=/tmp`, memory `512m`, PIDs `100`, restart `on-failure:3`                                                                                                                                                           |
 | `wallos-egress-proxy` | `docker.io/ubuntu/squid:7.2`          | `65534:65534`, read-only root, `cap_drop: ALL`, memory `256m`; mounts `./config/squid/squid.conf:ro`. Stateless. Same pinned digest as AirTrail, Karakeep, Immich and changedetection.io                                                                                                                                                                                |
-| `wallos-db-backup`    | `docker.io/nfrastack/db-backup:4.9.2` | One-shot after `wallos` is healthy, `network_mode: none`. s6 starts as root with a writable root and only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID`, `KILL`; the backup runs as image-local `wallosbackup` (`3143:3143`). See [Database Backup](#database-backup)                                                                                           |
+| `wallos-db-backup`    | `docker.io/nfrastack/db-backup:4.9.2` | One-shot after `wallos` is healthy, `network_mode: none`. s6 starts as root with a writable root and only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID`, `KILL`; the backup runs as image-local `wallosbackup` (`3145:3145`). See [Database Backup](#database-backup)                                                                                           |
 
 The app health check runs `curl -fsS http://127.0.0.1:8080/health.php`
 (nginx and PHP-FPM answer `OK`). The proxy health check expects `403` for a
@@ -300,11 +298,11 @@ starts `dcron`, whose `/usr/sbin/crond` is mode `0700` and root-only. None of
 that works with `user:`, `read_only: true` and `cap_drop: ALL`, so the stack
 mounts three tracked files from `./config/wallos`:
 
-| File           | Why it exists                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start.sh`     | Keeps upstream's order as UID 3143: `createdatabase.php`, `migrate.php`, creates `logos/avatars`, then starts PHP-FPM, nginx, the [scheduler](#scheduler), and the startup jobs `updatenextpayment.php` and `updateexchange.php`. If PHP-FPM, nginx or the scheduler exits, the container exits non-zero (`on-failure:3`)                                                                                                                                                                                   |
-| `nginx.conf`   | Location rules copied verbatim from the image's `/etc/nginx/nginx.conf` (5.13.1), including the deny rules for `*.db`, PHP under `images/uploads/logos/`, `/.tmp/` and `/includes/*.php`. Differences: no `user`, pid and temp paths on `/tmp`, errors to stderr, access log off, IPv4 port `8080`, absolute includes, `server_tokens off`, no `conf.d` include, and an added deny rule for everything under `/db/` (upstream denies only names ending in `.db`, which leaves `wallos.db-journal` servable) |
-| `php-fpm.conf` | Loads the image's pool files, then binds FastCGI to `127.0.0.1:9000`. The image's `docker.conf` sets `listen = 9000` on all interfaces, which would let any container on a shared network talk FastCGI to PHP. FPM access log is off                                                                                                                                                                                                                                                                        |
+| File           | Why it exists                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start.sh`     | Keeps upstream's order as UID 3145: `createdatabase.php`, `migrate.php`, creates `logos/avatars`, then starts PHP-FPM, nginx, the [scheduler](#scheduler), and the startup jobs `updatenextpayment.php` and `updateexchange.php`. If PHP-FPM, nginx or the scheduler exits, the container exits non-zero (`on-failure:3`)                                                                                                                                                                                                                                                                                                       |
+| `nginx.conf`   | Location rules copied verbatim from the image's `/etc/nginx/nginx.conf` (5.13.1), including the deny rules for `*.db`, PHP under `images/uploads/logos/`, `/.tmp/` and `/includes/*.php`. Differences: no `user`, pid and temp paths on `/tmp`, errors to stderr, access log off, IPv4 port `8080`, absolute includes, `server_tokens off`, no `conf.d` include, an added deny rule for everything under `/db/` (upstream denies only names ending in `.db`, which leaves `wallos.db-journal` servable), and a 48 MiB request body limit instead of 256 MiB so a restore upload fits the 128 MiB `/tmp` and `.tmp` tmpfs mounts |
+| `php-fpm.conf` | Loads the image's pool files, then binds FastCGI to `127.0.0.1:9000`. The image's `docker.conf` sets `listen = 9000` on all interfaces, which would let any container on a shared network talk FastCGI to PHP. FPM access log is off                                                                                                                                                                                                                                                                                                                                                                                            |
 
 `createdatabase.php` prints a "Setup token for database restore" line;
 `start.sh` redacts the token from the log. The token stays in
@@ -419,15 +417,23 @@ CVE-2026-150246 (HIGH).
 
 ### Proposed Image Exception
 
-The nine entries are in `.trivyignore.yaml`, each scoped by purls to the exact
-package versions, with `expired_at: 2027-03-20`. A rebuilt image or a new
-finding is reported again. Agents only propose: the approval fields stay empty
-until the owner decides.
+The nine entries are proposed, not yet in `.trivyignore.yaml`: an entry there
+makes an exception effective in the scan, so it waits for the owner's approval
+([Exception Risk Statements](../ARCHITECTURE.md#exception-risk-statements)).
+None of the findings is CRITICAL, so the scan gate passes without them; until
+then they appear in the weekly image risk report. Agents only propose: the
+approval fields stay empty until the owner decides.
+
+After approval, append the block under
+[Entries for `.trivyignore.yaml`](#entries-for-trivyignoreyaml) to
+`.trivyignore.yaml` with the approval date filled in. Each entry is scoped by
+purls to the exact package versions and expires on 2027-03-20, so a rebuilt
+image or a new finding is reported again.
 
 ```text
 Status:            PROPOSED - NOT APPROVED
 Image:             docker.io/bellamy/wallos:5.13.1@sha256:250a81b57e51c85c76c5763e262183c953226a8404752e8a469e373659fed58e (linux/amd64 sha256:359cd663cb64b05b9d0b0075b5175babfe8611df92d3efdcfc40367b6b8f93f6)
-Covers:            9 HIGH Alpine 3.24.4 findings as 9 purl-scoped entries in .trivyignore.yaml: busybox 1.37.0-r31 (CVE-2026-124747, CVE-2026-140044, CVE-2026-38754), OpenSSL 3.5.9-r1 (CVE-2026-107494, CVE-2026-124709), SQLite 3.53.4-r0 (CVE-2026-119373, CVE-2026-119374, CVE-2026-119379, CVE-2026-119586)
+Covers:            9 HIGH Alpine 3.24.4 findings as 9 purl-scoped .trivyignore.yaml entries (added after approval): busybox 1.37.0-r31 (CVE-2026-124747, CVE-2026-140044, CVE-2026-38754), OpenSSL 3.5.9-r1 (CVE-2026-107494, CVE-2026-124709), SQLite 3.53.4-r0 (CVE-2026-119373, CVE-2026-119374, CVE-2026-119379, CVE-2026-119586)
 Does not cover:    any other finding, package version or digest; the db-backup sidecar (separate exception below)
 Impact:            heap overflows in busybox wget, ash and SQLite (crash, possibly code execution in the affected process), file disclosure through busybox httpd, memory exhaustion in OpenSSL QUIC
 Exposure:          private: svlnas only (LAN or WireGuard); web UI behind Forward Auth and Pocket ID; no published ports; internal networks with egress only through the Squid allowlist
@@ -435,11 +441,215 @@ Reachability:      not reached: no wget or httpd use, no QUIC (curl without HTTP
 Exploitation:      Not in CISA KEV (catalog 2026.12.18); EPSS 0.0024 to 0.0158 (2026-12-19)
 Likelihood:        low: private exposure, vulnerable code paths not reached, no known exploitation
 Risk:              low: impact up to code execution in one process, combined with low likelihood
-Compensating:      non-root 3143, read-only root, cap_drop ALL, no-new-privileges; FastCGI on loopback only; no direct internet; Forward Auth outside, Pocket ID OIDC inside
+Compensating:      non-root 3145, read-only root, cap_drop ALL, no-new-privileges; FastCGI on loopback only; no direct internet; Forward Auth outside, Pocket ID OIDC inside
 Proposed expiry:   2027-03-20, or the next adopted Wallos digest (which needs a fresh gate scan), whichever is first
 Approved by:
 Approval date:
 Review date:
+```
+
+#### Entries for `.trivyignore.yaml`
+
+Proposed, not active. Append after approval and replace `<date>`:
+
+```yaml
+# Wallos (services/wallos): docker.io/bellamy/wallos:5.13.1@sha256:250a81b57e51c85c76c5763e262183c953226a8404752e8a469e373659fed58e
+# (linux/amd64 sha256:359cd663cb64b05b9d0b0075b5175babfe8611df92d3efdcfc40367b6b8f93f6,
+# Alpine 3.24.4). Owner-approved on <date>; approval record in
+# services/wallos/README.md. All nine are HIGH Alpine package findings with a fixed version;
+# none is CRITICAL. Every entry is pinned to the exact package versions
+# through purls, so a rebuilt image or a new finding is reported again.
+# Wallos 6.2.0 already ships the OpenSSL and three of the SQLite fixes and
+# passes its 14-day soak on 2026-12-30.
+- id: CVE-2026-124747
+  purls:
+    - "pkg:apk/alpine/busybox@1.37.0-r31?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/busybox-binsh@1.37.0-r31?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/ssl_client@1.37.0-r31?arch=x86_64&distro=3.24.4"
+  statement: >-
+    BusyBox wget heap overflow when resuming an FTP download. Nothing in the
+    Wallos container runs wget: PHP fetches with libcurl, and start.sh and the
+    healthcheck use curl.
+  impact: >-
+    A malicious FTP server or on-path attacker can overflow the heap of a
+    resuming wget process, which can crash it or run code as that process.
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: no wget call in Wallos 5.13.1, start.sh or the
+      healthcheck, and FTP cannot pass the Squid allowlist (ports 80 and 443
+      to three hosts).
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0036 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
+- id: CVE-2026-140044
+  purls:
+    - "pkg:apk/alpine/busybox@1.37.0-r31?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/busybox-binsh@1.37.0-r31?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/ssl_client@1.37.0-r31?arch=x86_64&distro=3.24.4"
+  statement: >-
+    BusyBox httpd started by the busybox-extras OpenRC service serves / as
+    root. The image has no OpenRC and no busybox-extras, and nothing starts
+    httpd; nginx serves Wallos.
+  impact: >-
+    An unauthenticated client could read any file the httpd process can read.
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: the OpenRC service that starts httpd does not exist in
+      the image, and start.sh starts only PHP-FPM, nginx and the scheduler.
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0073 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
+- id: CVE-2026-38754
+  purls:
+    - "pkg:apk/alpine/busybox@1.37.0-r31?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/busybox-binsh@1.37.0-r31?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/ssl_client@1.37.0-r31?arch=x86_64&distro=3.24.4"
+  statement: >-
+    BusyBox ash heap overflow in ifsbreakup() on crafted input. start.sh runs
+    in ash, but its only inputs are the image's own crontab, validated against
+    a fixed pattern, and date output.
+  impact: >-
+    Crafted shell input can crash the ash process (denial of service).
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: no request data reaches a shell. PHP-FPM serves requests,
+      and the scheduler splits only the image crontab and date output.
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0024 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
+- id: CVE-2026-107494
+  purls:
+    - "pkg:apk/alpine/libcrypto3@3.5.9-r1?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/libssl3@3.5.9-r1?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/openssl@3.5.9-r1?arch=x86_64&distro=3.24.4"
+  statement: >-
+    OpenSSL QUIC stack queues RETIRE_CONNECTION_ID frames without bound. PHP's
+    libcurl is built without HTTP/3, nginx has no quic listener, and outbound
+    traffic only crosses Squid as HTTP CONNECT over TCP.
+  impact: >-
+    A malicious QUIC peer can exhaust the memory of the process that runs the
+    QUIC connection (denial of service).
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: no QUIC connection exists. php -r curl_version() reports
+      no HTTP3 feature, nginx.conf listens on TCP 8080 only, and the internal
+      networks carry no UDP route out.
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0050 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
+- id: CVE-2026-124709
+  purls:
+    - "pkg:apk/alpine/libcrypto3@3.5.9-r1?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/libssl3@3.5.9-r1?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/openssl@3.5.9-r1?arch=x86_64&distro=3.24.4"
+  statement: >-
+    OpenSSL QUIC server keeps rejected stream state until the connection ends.
+    Wallos runs no QUIC server: nginx serves plain HTTP on TCP 8080 behind
+    Traefik.
+  impact: >-
+    A client that completes a QUIC handshake can grow server memory without
+    bound (denial of service).
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: no process in the container accepts QUIC connections;
+      nginx.conf has no quic listener.
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0052 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
+- id: CVE-2026-119373
+  purls:
+    - "pkg:apk/alpine/sqlite@3.53.4-r0?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/sqlite-dev@3.53.4-r0?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/sqlite-libs@3.53.4-r0?arch=x86_64&distro=3.24.4"
+  statement: >-
+    SQLite FTS5 prefix MATCH on a detail=none table with negative rowids
+    overflows the heap. PHP loads libsqlite3, but Wallos 5.13.1 creates no FTS
+    tables and runs no MATCH query.
+  impact: >-
+    Heap corruption in the PHP worker that runs the query, at least a crash.
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: Wallos sends only its own fixed SQL. A database restore
+      could bring FTS5 tables, but restore is an admin page behind Forward Auth
+      and Pocket ID, and Wallos never queries such tables.
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0032 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
+- id: CVE-2026-119374
+  purls:
+    - "pkg:apk/alpine/sqlite@3.53.4-r0?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/sqlite-dev@3.53.4-r0?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/sqlite-libs@3.53.4-r0?arch=x86_64&distro=3.24.4"
+  statement: >-
+    SQLite deleting from a corrupted FTS5 index with secure-delete overflows
+    the heap. Wallos 5.13.1 has no FTS5 tables and never deletes from one.
+  impact: >-
+    Heap corruption in the PHP worker that runs the delete; the CVE names code
+    execution.
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: the crafted database would have to come in through the
+      admin-only restore page (behind Forward Auth and Pocket ID), and Wallos
+      would still have to delete from its FTS5 table, which its SQL never does.
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0034 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
+- id: CVE-2026-119379
+  purls:
+    - "pkg:apk/alpine/sqlite@3.53.4-r0?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/sqlite-dev@3.53.4-r0?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/sqlite-libs@3.53.4-r0?arch=x86_64&distro=3.24.4"
+  statement: >-
+    SQLite sqlite3changeset_apply() heap overflow on crafted changesets. The
+    session extension API is not exposed by PHP, and Wallos applies no
+    changesets.
+  impact: >-
+    Heap corruption in the process that applies the changeset; the CVE names
+    code execution.
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: PHP's sqlite3 and pdo_sqlite extensions have no changeset
+      API, and the sqlite3 CLI is not run by Wallos.
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0027 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
+- id: CVE-2026-119586
+  purls:
+    - "pkg:apk/alpine/sqlite@3.53.4-r0?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/sqlite-dev@3.53.4-r0?arch=x86_64&distro=3.24.4"
+    - "pkg:apk/alpine/sqlite-libs@3.53.4-r0?arch=x86_64&distro=3.24.4"
+  statement: >-
+    sqlite3 CLI .recover output can carry planted dot-commands that run when
+    piped back into sqlite3. Wallos never runs the CLI, and the documented
+    restore uses the backup image's sqlite3 without .recover.
+  impact: >-
+    Commands planted in a crafted database run as the operator who pipes the
+    .recover output into sqlite3.
+  likelihood:
+    exposure: private
+    reachability: >-
+      Not reachable: needs an operator to run .recover on a crafted database
+      and pipe the output into sqlite3 by hand; no service does.
+    exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.0158 (2026-12-19).
+    rating: low
+  risk: low
+  expired_at: 2027-03-20
 ```
 
 ### db-backup Sidecar Exception
@@ -466,7 +676,7 @@ Compose:
 - s6-overlay must start as root, so the root filesystem stays writable. The
     root supervisor keeps only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`,
     `SETGID` and `KILL`, with `no-new-privileges`. The backup runs as
-    image-local `wallosbackup` (`3143:3143`).
+    image-local `wallosbackup` (`3145:3145`).
 
 **Residual risk:** a compromised backup container runs as root with
 `DAC_OVERRIDE`, can read `DB_ENC_PASSPHRASE`, and can tamper with backup
@@ -497,7 +707,7 @@ first.
 | Retention              | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                                                |
 | Output                 | `./backups/db-backup`                                                                                                                         |
 | Network                | `network_mode: none`                                                                                                                          |
-| Backup identity        | Image-local `wallosbackup`, `3143:3143`, created and checked by `CONTAINER_INIT_PRE_COMMAND` and selected by `DBBACKUP_USER`/`DBBACKUP_GROUP` |
+| Backup identity        | Image-local `wallosbackup`, `3145:3145`, created and checked by `CONTAINER_INIT_PRE_COMMAND` and selected by `DBBACKUP_USER`/`DBBACKUP_GROUP` |
 
 The SQLite online backup API copies a consistent snapshot while Wallos keeps
 writing. The nfrastack image ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
@@ -511,7 +721,7 @@ workstation with synthetic secrets only:
 - Registered a test owner and set a marker (`firstname=RestoreMarker`).
 - `wallos-db-backup` exited `0` and logged "Backup 01 routines finish time ...
     exit code 0". It wrote `sqlite3_wallos_<ts>.sqlite3.zst.gpg`, its `.sha1`
-    and a `latest-sqlite3_wallos` symlink, mode `600`, owner `3143`.
+    and a `latest-sqlite3_wallos` symlink, mode `600`, owned by the app UID (`3143` in that run; the account later moved to `3145`).
 - The SHA1 matched the encrypted file. `gpg -d` with the passphrase, then
     `zstd -d`, gave a valid SQLite 3 file.
 - A scratch Wallos container (same image and `start.sh`, read-only,
@@ -677,8 +887,8 @@ Run the host steps on svlnas with the aliases from
 - The `renovate.json5` rule for `services/wallos/compose.yaml` turns automerge
     off, so every Wallos update is merged by hand after review.
 - Every new digest needs a fresh image-gate scan and the 14-day soak. The
-    `.trivyignore.yaml` entries are pinned to package versions, so a new image
-    reports its findings again.
+    approved `.trivyignore.yaml` entries are pinned to package versions, so a
+    new image reports its findings again.
 - On every Wallos update, diff the new image's `/etc/nginx/nginx.conf`,
     `/var/www/html/startup.sh` and crontab against the tracked files and the
     5.13.1 crontab fixture. Port relevant upstream changes into `nginx.conf`

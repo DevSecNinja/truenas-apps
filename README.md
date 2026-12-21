@@ -197,7 +197,7 @@ vm-pool/apps/services/trek
 vm-pool/apps/services/trek-export
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
-vm-pool/apps/services/wallos        # not provisioned yet (issue #1553)
+vm-pool/apps/services/wallos        # not provisioned yet (pending PR #1566)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts Wallos as svc-app-wallos (3143) on a read-only root filesystem.
+# Starts Wallos as svc-app-wallos (3145) on a read-only root filesystem.
 #
 # The image's own startup.sh needs root: it rewrites the www-data UID with
 # usermod, chowns the web root and starts dcron, whose binary is root-only
@@ -53,10 +53,12 @@ job_command() {
 
 # Succeeds when value $1 matches cron field $2, whose wildcard covers $3 to $4.
 # Supports *, N, N-M, comma lists and /step. Returns 1 when the value does
-# not match and 2 when the field uses any other syntax.
+# not match and 2 when any list item uses other syntax; every item is
+# checked, so the result never depends on the current time.
 field_matches() {
     value="$(decimal "$1")"
     rest="$2,"
+    matched=1
     while [ -n "${rest}" ]; do
         part="${rest%%,*}"
         rest="${rest#*,}"
@@ -99,10 +101,10 @@ field_matches() {
         fi
         if [ "${value}" -ge "${low}" ] && [ "${value}" -le "${high}" ] &&
             [ "$(((value - low) % step))" -eq 0 ]; then
-            return 0
+            matched=0
         fi
     done
-    return 1
+    return "${matched}"
 }
 
 # Sets due=1 when value $1 does not match field $2 ($3 to $4). Returns 2 for

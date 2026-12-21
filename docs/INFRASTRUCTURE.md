@@ -413,7 +413,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                | No (read-only script mount)                                                             |
 | 3118    | `svc-app-tubesync`        | tubesync                                                                                                                      | No                                                                                      |
 | 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                        | No                                                                                      |
-| 3143    | `svc-app-wallos`          | wallos, wallos-db-backup process; wallos-init ownership target (not provisioned yet)                                          | Read-only start script, nginx, PHP-FPM and Squid config (`./config`); no runtime writes |
+| 3145    | `svc-app-wallos`          | wallos, wallos-db-backup process; wallos-init ownership target (not provisioned yet)                                          | Read-only start script, nginx, PHP-FPM and Squid config (`./config`); no runtime writes |
 | 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                             | Read-only SQL init hook (`./config`); no runtime writes                                 |
 | 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                 | Yes (`./config`)                                                                        |
 
@@ -439,15 +439,16 @@ proxy and exporter use `65534:65534`. UIDs `3135` to `3139` are claimed by open
 pull requests. See [AirTrail](services/airtrail.md).
 
 The registry's `svc-app-wallos` account (key `wallos`, not provisioned yet)
-has UID and primary GID `3143`, no shared-purpose group memberships, and
-`admin_group_member: false`. The app runs directly as `3143:3143`, and
+has UID and primary GID `3145`, no shared-purpose group memberships, and
+`admin_group_member: false`. The app runs directly as `3145:3145`, and
 `wallos-init` assigns `./data/db` and `./data/logos` to it. The nfrastack
 `4.9.2` backup supervisor starts as root, then creates and checks the
 image-local `wallosbackup` identity with the same UID and GID through
 `CONTAINER_INIT_PRE_COMMAND` and `DBBACKUP_USER`/`DBBACKUP_GROUP`. The egress
-proxy uses `65534:65534`. Wallos takes `3143` because `3135`, `3136`, `3138`,
-`3141` and `3142` are claimed by open pull requests (#1238 copilot-host,
-#1247 gitea, #1338 paperless, #1526 signal, #1543 victoria). See
+proxy uses `65534:65534`. Wallos takes `3145` because `3135`, `3136`, `3138`,
+`3141`, `3142`, `3143` and `3144` are claimed by open pull requests or other
+new apps (#1238 copilot-host, #1247 gitea, #1338 paperless, #1526 signal,
+#1543 victoria, #1557 Hermes, and NetBox). See
 [Wallos](services/wallos.md).
 
 The `svc-app-changedetection` account has UID `3131`, primary group
@@ -1597,23 +1598,23 @@ sudo bash scripts/truenas-prep-app.sh wallos
 ```
 
 The helper preserves the checked-out files and creates or verifies the
-`svc-app-wallos` account (UID `3143`) and its matching primary group without
+`svc-app-wallos` account (UID `3145`) and its matching primary group without
 administrative group membership (`admin_group_member: false`).
 
 | Path                        | Owner                                         | Purpose                                                                                                      |
 | --------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `./data/db`                 | `3143:3143`, mode `u=rwX,g=rwX,o=`            | SQLite `wallos.db` and `setup_token.db`; `wallos.db` is dumped by `wallos-db-backup`                         |
-| `./data/logos`              | `3143:3143`, mode `u=rwX,g=rwX,o=`            | **Critical mutable file state**: subscription logos, payment icons and avatars (`avatars/`); not in the dump |
-| `./backups/db-backup`       | `3143:3143` through the named backup identity | ZSTD-compressed, GPG-encrypted SQLite dumps with SHA1 sidecars, file mode `600`; 48-hour retention           |
+| `./data/db`                 | `3145:3145`, mode `u=rwX,g=rwX,o=`            | SQLite `wallos.db` and `setup_token.db`; `wallos.db` is dumped by `wallos-db-backup`                         |
+| `./data/logos`              | `3145:3145`, mode `u=rwX,g=rwX,o=`            | **Critical mutable file state**: subscription logos, payment icons and avatars (`avatars/`); not in the dump |
+| `./backups/db-backup`       | `3145:3145` through the named backup identity | ZSTD-compressed, GPG-encrypted SQLite dumps with SHA1 sidecars, file mode `600`; 48-hour retention           |
 | `./config/wallos`           | Deployment user (Git-tracked)                 | `start.sh`, `nginx.conf` and `php-fpm.conf`, mounted read-only into `wallos`; never chowned by init          |
 | `./config/squid/squid.conf` | Deployment user (Git-tracked)                 | Egress allowlist, mounted read-only into `wallos-egress-proxy`; never chowned by init                        |
 
 `wallos-init` refuses empty, `CHANGE_ME` or `GENERATE` secrets, then creates
 `./data/db` and `./data/logos/avatars`, chowns `./data/db` and `./data/logos`
-recursively to `3143:3143`, and applies `u=rwX,g=rwX,o=`. The app writes
+recursively to `3145:3145`, and applies `u=rwX,g=rwX,o=`. The app writes
 nothing else to the dataset: PHP sessions, uploads, nginx temp files and
 restore staging live on tmpfs. The nfrastack `4.9.2` backup creates and checks
-image-local `wallosbackup` (`3143:3143`) through
+image-local `wallosbackup` (`3145:3145`) through
 `DBBACKUP_USER`/`DBBACKUP_GROUP`; see
 [Wallos backup and restore](BACKUP.md#wallos-backup-and-restore).
 

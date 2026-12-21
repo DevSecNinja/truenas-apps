@@ -79,14 +79,14 @@ run_init() {
 	assert_compose_value '[.services | to_entries[] | select((.value | has("ports")) or .value.privileged == true) | .key] | length' 0
 }
 
-@test "compose: Wallos runs as 3143 without capabilities through the tracked start script" {
-	assert_compose_value '.services.wallos.user' '3143:3143'
+@test "compose: Wallos runs as 3145 without capabilities through the tracked start script" {
+	assert_compose_value '.services.wallos.user' '3145:3145'
 	assert_compose_value '.services.wallos | has("cap_add")' false
 	assert_compose_value '.services.wallos.command | join(" ")' 'sh /wallos-config/start.sh'
 	assert_compose_value '.services.wallos.volumes | join(",")' \
 		'./data/db:/var/www/html/db,./data/logos:/var/www/html/images/uploads/logos,./config/wallos:/wallos-config:ro'
 	assert_compose_value '.services.wallos.tmpfs | join(",")' \
-		'/tmp:size=128m,mode=1777,/var/www/html/.tmp:size=128m,uid=3143,gid=3143,mode=0700'
+		'/tmp:size=128m,mode=1777,/var/www/html/.tmp:size=128m,uid=3145,gid=3145,mode=0700'
 	assert_compose_value '[.services[] | (.volumes // []) | .[] | select(test("^[.]/config") and (test(":ro$") | not))] | length' 0
 	assert_compose_value '.services.wallos.depends_on."wallos-init".condition' service_completed_successfully
 	assert_compose_value '.services.wallos.healthcheck.test | join(" ")' \
@@ -140,7 +140,7 @@ run_init() {
 	assert_compose_value '.services."wallos-db-backup".volumes | join(",")' \
 		'./data/db:/wallos-data:ro,./backups/db-backup:/backup'
 	assert_compose_value '.services."wallos-db-backup".labels | join(",")' 'dccd.backup-jobs=01'
-	assert_compose_value '.services."wallos-db-backup".environment.CONTAINER_INIT_PRE_COMMAND | (test("addgroup -g 3143 ") and test("adduser -D -H -u 3143 "))' true
+	assert_compose_value '.services."wallos-db-backup".environment.CONTAINER_INIT_PRE_COMMAND | (test("addgroup -g 3145 ") and test("adduser -D -H -u 3145 "))' true
 }
 
 @test "wallos-init: synthetic secrets create and chown only the runtime paths" {
@@ -148,7 +148,7 @@ run_init() {
 	run_init
 	assert_success
 	run cat "${TEST_ROOT}/calls"
-	assert_output $'mkdir -p /data/db /data/logos/avatars\nchown -R 3143:3143 /data/db /data/logos\nchmod -R u=rwX,g=rwX,o= /data/db /data/logos'
+	assert_output $'mkdir -p /data/db /data/logos/avatars\nchown -R 3145:3145 /data/db /data/logos\nchmod -R u=rwX,g=rwX,o= /data/db /data/logos'
 }
 
 @test "wallos-init: an empty, CHANGE_ME or GENERATE secret stops before any change" {
@@ -171,6 +171,9 @@ run_init() {
 	assert_output --regexp $'^\\s*pid\\s+/tmp/nginx.pid;\n\\s*access_log\\s+off;\n\\s*listen\\s+8080;$'
 	run grep -c 'fastcgi_pass   127.0.0.1:9000;' "${conf}"
 	assert_output 2
+	# The body limit must fit nginx's buffer and PHP's copy on the 128m /tmp.
+	run grep -E '^\s*client_max_body_size ' "${conf}"
+	assert_output --regexp '^\s*client_max_body_size 48M;$'
 	run grep -E '^listen' "${CONFIG}/wallos/php-fpm.conf"
 	assert_output 'listen = 127.0.0.1:9000'
 }
@@ -184,7 +187,9 @@ run_init() {
 		[ "${status}" -eq "${expected}" ] ||
 			fail "field_matches ${value} '${field}' ${low} ${high}: status ${status}, expected ${expected}"
 	done
-	for case in 'mon' '@daily' '1-' '*/0' '60' '5/x' '?' 'L'; do
+	for case in 'mon' '@daily' '1-' '*/0' '60' '5/x' '?' 'L' '0,mon' '1,,2' '0,60'; do
+		start_fn field_matches 0 "${case}" 0 59
+		[ "${status}" -eq 2 ] || fail "'${case}' must be rejected at minute 0, got ${status}"
 		start_fn field_matches 1 "${case}" 0 59
 		[ "${status}" -eq 2 ] || fail "'${case}' must be rejected, got ${status}"
 	done
