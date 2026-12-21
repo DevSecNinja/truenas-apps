@@ -54,10 +54,19 @@ setup_file() {
     sleep 20
     "${CLI}" restart -t 1 "${PREFIX}-proxy" >/dev/null
     date -u +%s >"${BATS_FILE_TMPDIR}/restarted_at"
-    # Vector re-watches the quiet container about 2 seconds after the restart.
+    # Vector re-watches the quiet container a few seconds after the restart.
     # That stream then stays idle, so HAProxy cuts it about a minute later and
-    # Vector re-reads the container a second time.
-    sleep 80
+    # Vector re-reads the container a second time. Wait up to 150 seconds for
+    # that second re-watch, then 10 more for its replay to pass the pipeline.
+    local quiet_id restarted_at deadline=$((SECONDS + 150))
+    quiet_id="$(head -c 12 "${BATS_FILE_TMPDIR}/quiet_id")"
+    restarted_at="$(cat "${BATS_FILE_TMPDIR}/restarted_at")"
+    while ((SECONDS < deadline)); do
+        "${CLI}" logs --since "$((restarted_at + 45))" "${PREFIX}-vector" 2>&1 >/dev/null |
+            grep 'Started watching for container logs' | grep -qF "${quiet_id}" && break
+        sleep 5
+    done
+    sleep 10
 
     "${CLI}" logs "${PREFIX}-vector" >"${BATS_FILE_TMPDIR}/shipped.json" 2>"${BATS_FILE_TMPDIR}/vector.log"
 }

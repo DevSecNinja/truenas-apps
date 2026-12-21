@@ -30,9 +30,9 @@ first collector change of a series; see [Roadmap](#roadmap).
     dropped in the next change, together with the journal move. Dropping it in
     this change was rejected: a scheduled DCCD run after merge could disable
     Alloy's tail before the Vector Custom App is provisioned. The svlnas
-    journal still goes through Alloy to Grafana Cloud, and svlazext keeps
-    Alloy for everything, until the follow-up changes in the
-    [Roadmap](#roadmap).
+    journal stays routed through Alloy, whose journal reader is stalled (see
+    above), and svlazext keeps Alloy for everything, until the follow-up
+    changes in the [Roadmap](#roadmap).
 
 ## Compose Files
 
@@ -253,7 +253,9 @@ Three defences remove the replay:
 **Trade-off:** the sink's 256 MiB disk buffer blocks when full. If it fills
 during a long VictoriaLogs outage (roughly 3 hours at the 2 GB/day upper
 estimate) and the source stalls for more than 15 minutes, the lines read late
-are older than the age window and are dropped.
+are older than the age window and are dropped. The dedupe cache is also
+bounded: a burst of more than 200,000 lines within 20 minutes evicts keys
+early, so a replay right after such a burst can ship some lines twice.
 
 `tests/vector/e2e/replay.bats` proves the fix. It runs the real pipeline,
 with the sink swapped for stdout, against the real socket proxy image. It
@@ -440,7 +442,10 @@ fields. Warehouse containers and `alloy.logs=false` containers sent 0 lines.
 ## Grafana Cloud
 
 Nothing changes in Grafana Cloud during the parity period: Alloy still ships
-svlnas Docker container logs, the svlnas journal and all svlazext logs there.
+svlnas Docker container logs and all svlazext logs there. The svlnas journal
+stays routed through Alloy, but its reader is stalled (see [Why](#why)), so
+little or no svlnas journal data reaches Grafana Cloud until the journal moves
+to Vector.
 Vector sends the same svlnas container logs to VictoriaLogs. Query them in the
 VictoriaLogs UI at `https://victoria-logs.${DOMAINNAME}/select/vmui/`, for
 example `{host="svlnas", job="docker", compose_service="dozzle"}`. Once Alloy's
