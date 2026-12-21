@@ -105,6 +105,7 @@ nav:
       - TREK exporter: services/trek-export.md
       - TubeSync: services/tubesync.md
       - Unifi: services/unifi.md
+      - Victoria: services/victoria.md
       - Warehouse: services/warehouse.md
       - wmbusmeters: services/wmbusmeters.md
   - Retired Services: RETIRED-SERVICES.md

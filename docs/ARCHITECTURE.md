@@ -588,6 +588,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
 | trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
+| victoria             | `victoria-init`             | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/metrics` and `./data/logs` and chowns them → UID/GID `3142:3142`; never `./config`                                          |
 | warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
 
@@ -2063,6 +2064,43 @@ Read-only workstation access through a Traefik TCP route with mTLS is
 a planned follow-up, not part of this model; see the
 [Warehouse roadmap](services/warehouse.md#roadmap).
 
+### Victoria Network and Access Model
+
+[Victoria](services/victoria.md) runs VictoriaMetrics and VictoriaLogs on
+svlnas. Unbound resolves
+`victoria-metrics.${DOMAINNAME}` and `victoria-logs.${DOMAINNAME}` to
+`${IP_SVLNAS}`, and Traefik joins the stack's IPv4-only `victoria-frontend`
+bridge. No container publishes a host port. `victoria-init` runs with
+`network_mode: none`.
+
+```mermaid
+flowchart LR
+    User["Browser"] --> FA["Traefik https: chain-auth"]
+    Gatus["Gatus"] --> Mon["Traefik monitoring: GET /health"]
+    FA -->|"read-only paths"| VM["victoria-metrics :8428"]
+    FA -->|"read-only paths"| VL["victoria-logs :9428"]
+    Mon --> VM
+    Mon --> VL
+```
+
+| Router                     | Entrypoint   | Match and middleware                                                                                                                                                | Purpose                                         |
+| -------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `victoria-logs-monitor`    | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file`                                                                                                     | Gatus                                           |
+| `victoria-logs-rtr`        | `https`      | ``Host(`victoria-logs.${DOMAINNAME}`)`` and ``Path(`/`)`` or ``PathPrefix(`/select/`)``; `chain-auth@file`                                                          | Web UI at `/select/vmui/` and the `/select` API |
+| `victoria-metrics-monitor` | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file`                                                                                                     | Gatus                                           |
+| `victoria-metrics-rtr`     | `https`      | ``Host(`victoria-metrics.${DOMAINNAME}`)`` and `/`, `/vmui`, `/vmui/*`, exact read-only `/api/v1/` query and status paths, and five VMUI helpers; `chain-auth@file` | VMUI and the read-only query API                |
+
+The UI routers allowlist read paths only. Write, import and insert endpoints,
+admin delete, snapshots, `/internal/*`, `/flags`, `/metrics` and `/-/reload`
+are never routed, so Traefik answers `404`. The full path list is in the
+[Victoria README](services/victoria.md#read-only-path-allowlist).
+`tests/victoria/compose.bats` checks both rules against allowed and denied
+path fixtures. Both stores disable their Compose health checks (scratch and
+distroless images); Gatus probes `/health` through the
+[monitoring entrypoint](#gatus-internal-monitoring-entrypoint) instead.
+Alloy joins an internal `victoria-backend` network in a follow-up change; it
+is not part of this model yet.
+
 ### Forward Auth Login Providers
 
 Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
@@ -2325,6 +2363,8 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | `tubesync-monitor`             | `/`                                  | `/healthcheck` returns 403 to non-localhost clients           |
 | `unifi-guest-monitor`          | `/guest/s/default/`                  | Static endpoint in `services/gatus/config/config.yaml`        |
 | `unifi-monitor`                | `/status`                            | Gatus URL changed from `/`, which redirected to `/manage`     |
+| `victoria-logs-monitor`        | `/health`                            |                                                               |
+| `victoria-metrics-monitor`     | `/health`                            |                                                               |
 
 An upstream release can rename the changedetection static asset; the check then fails until the `Path()` and `gatus.url` point at a file that exists. See [changedetection.io monitoring](services/changedetection.md#monitoring) and [Pocket ID monitoring](services/pocket-id.md#monitoring).
 
