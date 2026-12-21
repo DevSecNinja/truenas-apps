@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Opt-in E2E (see helpers.bash): runs Vector's own unit tests
-# (tests/vector/*.vector-test.yaml) against services/vector/config/vector.yaml
-# with `vector test`.
+# (tests/vector/*.vector-test.yaml) against the Docker log and journal
+# pipelines in services/vector/config with `vector test`.
 
 setup() {
     load '../../libs/bats-support/load'
@@ -23,4 +23,15 @@ setup() {
     refute_output --partial 'failed'
     assert_output --partial 'warehouse containers on TrueNAS never reach the store ... passed'
     [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 14 ]] || fail "expected 14 passed cases: ${output}"
+}
+
+@test "Vector unit tests pass against the real journal pipeline" {
+    run "${CLI}" run --rm -e HOSTNAME_OVERRIDE=svlnas \
+        -v "${REPO_ROOT}/services/vector/config:/config:ro" \
+        -v "${REPO_ROOT}/tests/vector:/tests:ro" \
+        "${VECTOR_TEST_IMAGE}" test /config/journal.yaml /tests/journal.vector-test.yaml
+    assert_success
+    refute_output --partial 'failed'
+    assert_output --partial 'a truncated runenv array fails closed ... passed'
+    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 9 ]] || fail "expected 9 passed cases: ${output}"
 }

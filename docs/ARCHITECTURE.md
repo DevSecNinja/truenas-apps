@@ -588,7 +588,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
 | trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
-| vector               | `vector-init`               | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vector` and chowns it → UID/GID `3146:3146`; never `./config`                                                               |
+| vector               | `vector-init`               | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vector` and `./data/vector-journal` and chowns them → UID/GID `3146:3146`; never `./config`                                 |
 | victoria             | `victoria-init`             | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/metrics` and `./data/logs` and chowns them → UID/GID `3142:3142`; never `./config`                                          |
 | warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
@@ -1023,8 +1023,9 @@ needed by active Dawarich, IoT, OpenClaw, TREK, TREK exporter, and Warehouse ser
 retirement.
 
 The egress check logs only `OK` or `FAIL` with a fixed reason. It never prints
-the DDNS hostname or either public IP, because Alloy ships container logs to
-Grafana Cloud unredacted (on svlnas, Vector also ships them to VictoriaLogs).
+the DDNS hostname or either public IP, because container logs are shipped
+unredacted: on svlnas, Vector ships them only to the local VictoriaLogs; on
+svlazext, Alloy ships them to Grafana Cloud.
 It reads `DDNS_DOMAIN` from its environment at run
 time, so the hostname is not stored in the container's `Cmd` either. It counts
 only the A records in the answer. Before this, BusyBox `nslookup`'s own resolver
@@ -1214,8 +1215,9 @@ TREK's browser router.
     must send keys in headers. TREK sends `Authorization: Bearer` to Dawarich
     and `x-api-key` to Immich.
 
-Where to look: Traefik container logs (`docker logs traefik`, also forwarded by
-Alloy to Grafana Cloud Loki and by Vector to VictoriaLogs) filtered on the pair's router (`dawarich-api-trek`
+Where to look: Traefik container logs (`docker logs traefik`; on svlnas also
+forwarded by Vector to the local VictoriaLogs, on svlazext by Alloy to Grafana
+Cloud Loki) filtered on the pair's router (`dawarich-api-trek`
 or `airtrail-api-trek`) or on sources from the `api-*` subnets, and the Grafana
 metrics for the router.
 
@@ -2116,37 +2118,43 @@ distroless images); Gatus probes `/health` through the
 [monitoring entrypoint](#gatus-internal-monitoring-entrypoint) instead.
 Alloy writes svlnas metrics to `victoria-metrics:8428` over the internal
 `victoria-backend` network, which this stack owns and Alloy joins as external.
-[Vector](services/vector.md) writes svlnas Docker container logs to
-`victoria-logs:9428` over the same network.
+[Vector](services/vector.md) writes svlnas Docker container logs and the
+svlnas journal to `victoria-logs:9428` over the same network.
 No router serves the write path.
 
 ### Vector Network and Access Model
 
-[Vector](services/vector.md) ships svlnas Docker container logs to
-VictoriaLogs, in parallel with Alloy's Grafana Cloud pipeline during a parity
-period. It has no UI, no Homepage tile and no DNS record, and no
-container publishes a host port. Logs are read in the
+[Vector](services/vector.md) ships svlnas Docker container logs (`vector`)
+and the svlnas systemd journal (`vector-journal`) to VictoriaLogs. Alloy no
+longer ships svlnas logs. Vector has no UI, no Homepage tile and no DNS
+record, and no container publishes a host port. Logs are read in the
 [VictoriaLogs UI](#victoria-network-and-access-model).
 
 ```mermaid
 flowchart LR
     Proxy["vector-docker-proxy (read-only socket)"] -->|"vector-backend"| Vector["vector :8686"]
+    Host["host journal, read-only"] --> Journal["vector-journal :8686"]
     Vector -->|"victoria-backend"| VL["victoria-logs :9428"]
+    Journal -->|"victoria-backend"| VL
     Gatus["Gatus"] --> Mon["Traefik monitoring: GET /health"]
     Mon -->|"vector-frontend"| Vector
+    Mon -->|"vector-frontend"| Journal
 ```
 
-| Network            | Members                                              | Access                                                                  |
-| ------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------- |
-| `vector-backend`   | `vector`, `vector-docker-proxy`                      | Internal; the only path to the Docker API                               |
-| `vector-frontend`  | `vector`, Traefik                                    | Monitoring only: router `vector-monitor` on the `monitoring` entrypoint |
-| `victoria-backend` | `vector`, `victoria-logs`, `victoria-metrics`, Alloy | Internal, owned by the Victoria stack; Vector's push path               |
+| Network            | Members                                                                | Access                                                                                                |
+| ------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `vector-backend`   | `vector`, `vector-docker-proxy`                                        | Internal; the only path to the Docker API                                                             |
+| `vector-frontend`  | `vector`, `vector-journal`, Traefik                                    | Monitoring only: routers `vector-monitor` and `vector-journal-monitor` on the `monitoring` entrypoint |
+| `victoria-backend` | `vector`, `vector-journal`, `victoria-logs`, `victoria-metrics`, Alloy | Internal, owned by the Victoria stack; Vector's push path                                             |
 
 `vector-docker-proxy` mounts the Docker socket read-only and allows only
 `CONTAINERS`, `EVENTS`, `INFO`, `PING`, `VERSION` and `ALLOW_LOGS`, with
-`POST=0`. `vector-init` runs with `network_mode: none`. Gatus reaches
-`vector-monitor` through Traefik's monitoring IP with a
-`Host: vector.${DOMAINNAME}` header, so no DNS record is needed.
+`POST=0`. `vector-journal` does not join `vector-backend` and has no Docker
+socket access; it mounts only the host journal and `/etc/machine-id`
+read-only. `vector-init` runs with `network_mode: none`. Gatus reaches
+`vector-monitor` and `vector-journal-monitor` through Traefik's monitoring IP
+with a `Host: vector.${DOMAINNAME}` or `Host: vector-journal.${DOMAINNAME}`
+header, so no DNS record is needed.
 
 ### Forward Auth Login Providers
 
@@ -2380,39 +2388,40 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 - Use `PathPrefix` only when an exact path is impossible. Add the router to `PREFIX_ROUTERS` in `tests/monitoring/routers.bats` with a comment giving the reason. ``PathPrefix(`/`)`` is never allowed.
 - Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. This includes routers in server overrides that replace the labels with `labels: !override` (the svlazext AdGuard and Traefik Forward Auth routers). Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
 
-| Router                         | Health path                          | Note                                                          |
-| ------------------------------ | ------------------------------------ | ------------------------------------------------------------- |
-| `adguard-monitor`              | `/`                                  |                                                               |
-| `alloy-monitor`                | `/-/ready`                           | svlazext override uses Host `alloy-ext`                       |
-| `bitwarden-monitor`            | `/alive`                             | Gatus URL changed from `/`; matches the container healthcheck |
-| `changedetection-monitor`      | `/static/favicons/favicon-32x32.png` | Bundled static asset; the main router uses `chain-auth@file`  |
-| `dawarich-monitor`             | `/api/v1/health`                     |                                                               |
-| `dozzle-monitor`               | `/healthcheck`                       |                                                               |
-| `drawio-monitor`               | `/`                                  |                                                               |
-| `echo-server-monitor`          | `/`                                  |                                                               |
-| `esphome-monitor`              | `/`                                  | Login page while ESPHome login is enabled                     |
-| `excalidraw-monitor`           | `/`                                  |                                                               |
-| `frigate-monitor`              | `/api/version`                       |                                                               |
-| `home-assistant-monitor`       | `/`                                  | Frontend shell; Home Assistant enforces its own login         |
-| `homepage-monitor`             | `/api/healthcheck`                   | Gatus URL changed from `/`                                    |
-| `immich-monitor`               | `/api/server/ping`                   |                                                               |
-| `karakeep-monitor`             | `/api/health`                        |                                                               |
-| `memos-monitor`                | `/healthz`                           | Gatus URL changed from `/`                                    |
-| `metube-monitor`               | `/`                                  | Static SPA shell                                              |
-| `openclaw-monitor`             | `/healthz`                           |                                                               |
-| `outline-monitor`              | `/_health`                           |                                                               |
-| `plex-monitor`                 | `/identity`                          |                                                               |
-| `pocket-id-monitor`            | `/healthz`                           | Access logs disabled, like `pocket-id-rtr`                    |
-| `sqlite-web-monitor`           | `/`                                  | Database overview page                                        |
-| `traefik-forward-auth-monitor` | `/healthz`                           |                                                               |
-| `traefik-monitor`              | `/ping`                              | Serves `ping@internal`, never `api@internal` (see below)      |
-| `trek-monitor`                 | `/api/health/ready`                  |                                                               |
-| `tubesync-monitor`             | `/`                                  | `/healthcheck` returns 403 to non-localhost clients           |
-| `unifi-guest-monitor`          | `/guest/s/default/`                  | Static endpoint in `services/gatus/config/config.yaml`        |
-| `unifi-monitor`                | `/status`                            | Gatus URL changed from `/`, which redirected to `/manage`     |
-| `vector-monitor`               | `/health`                            | Vector API on `:8686`; no UI router and no DNS record         |
-| `victoria-logs-monitor`        | `/health`                            |                                                               |
-| `victoria-metrics-monitor`     | `/health`                            |                                                               |
+| Router                         | Health path                          | Note                                                                     |
+| ------------------------------ | ------------------------------------ | ------------------------------------------------------------------------ |
+| `adguard-monitor`              | `/`                                  |                                                                          |
+| `alloy-monitor`                | `/-/ready`                           | svlazext override uses Host `alloy-ext`                                  |
+| `bitwarden-monitor`            | `/alive`                             | Gatus URL changed from `/`; matches the container healthcheck            |
+| `changedetection-monitor`      | `/static/favicons/favicon-32x32.png` | Bundled static asset; the main router uses `chain-auth@file`             |
+| `dawarich-monitor`             | `/api/v1/health`                     |                                                                          |
+| `dozzle-monitor`               | `/healthcheck`                       |                                                                          |
+| `drawio-monitor`               | `/`                                  |                                                                          |
+| `echo-server-monitor`          | `/`                                  |                                                                          |
+| `esphome-monitor`              | `/`                                  | Login page while ESPHome login is enabled                                |
+| `excalidraw-monitor`           | `/`                                  |                                                                          |
+| `frigate-monitor`              | `/api/version`                       |                                                                          |
+| `home-assistant-monitor`       | `/`                                  | Frontend shell; Home Assistant enforces its own login                    |
+| `homepage-monitor`             | `/api/healthcheck`                   | Gatus URL changed from `/`                                               |
+| `immich-monitor`               | `/api/server/ping`                   |                                                                          |
+| `karakeep-monitor`             | `/api/health`                        |                                                                          |
+| `memos-monitor`                | `/healthz`                           | Gatus URL changed from `/`                                               |
+| `metube-monitor`               | `/`                                  | Static SPA shell                                                         |
+| `openclaw-monitor`             | `/healthz`                           |                                                                          |
+| `outline-monitor`              | `/_health`                           |                                                                          |
+| `plex-monitor`                 | `/identity`                          |                                                                          |
+| `pocket-id-monitor`            | `/healthz`                           | Access logs disabled, like `pocket-id-rtr`                               |
+| `sqlite-web-monitor`           | `/`                                  | Database overview page                                                   |
+| `traefik-forward-auth-monitor` | `/healthz`                           |                                                                          |
+| `traefik-monitor`              | `/ping`                              | Serves `ping@internal`, never `api@internal` (see below)                 |
+| `trek-monitor`                 | `/api/health/ready`                  |                                                                          |
+| `tubesync-monitor`             | `/`                                  | `/healthcheck` returns 403 to non-localhost clients                      |
+| `unifi-guest-monitor`          | `/guest/s/default/`                  | Static endpoint in `services/gatus/config/config.yaml`                   |
+| `unifi-monitor`                | `/status`                            | Gatus URL changed from `/`, which redirected to `/manage`                |
+| `vector-journal-monitor`       | `/health`                            | `vector-journal`'s Vector API on `:8686`; no UI router and no DNS record |
+| `vector-monitor`               | `/health`                            | Vector API on `:8686`; no UI router and no DNS record                    |
+| `victoria-logs-monitor`        | `/health`                            |                                                                          |
+| `victoria-metrics-monitor`     | `/health`                            |                                                                          |
 
 An upstream release can rename the changedetection static asset; the check then fails until the `Path()` and `gatus.url` point at a file that exists. See [changedetection.io monitoring](services/changedetection.md#monitoring) and [Pocket ID monitoring](services/pocket-id.md#monitoring).
 
@@ -2512,9 +2521,11 @@ Alloy additionally scrapes per-app **`postgres_exporter` sidecars** for Dawarich
 
 Alloy also runs the built-in **`prometheus.exporter.github`** component (10m scrape interval, `job=integrations/github_exporter`) which polls the GitHub REST API for `DevSecNinja/truenas-apps` and `DevSecNinja/dotfiles` repo-level stats: rate-limit headroom, stars/forks/watchers, open PR/issue counts, repo size. No new compose service or network — it's an in-process exporter that calls `api.github.com` over the host's public egress. Auth is a fine-grained GitHub PAT (`Metadata` + `Issues` + `Pull requests` read-only on the listed repos), stored as `GITHUB_API_TOKEN` in `services/alloy/secret.sops.env`. **Single-host scrape**: a `discovery.relabel` `keep` rule on `HOSTNAME_OVERRIDE` filters the target list to empty on every host except `svlnas`, so only one Alloy instance polls the API (avoids duplicated metrics and doubled API quota). Pairs with the official Grafana Cloud "GitHub integration" dashboards (GitHub API Usage, GitHub Repository Stats).
 
-Docker container logs are shipped per host. Alloy's `loki.source.docker` ships them from both hosts to Grafana Cloud. On svlnas, [Vector](services/vector.md) also reads them, through its own read-only socket proxy, and writes them to the local VictoriaLogs over `victoria-backend` during a parity period. It sets the same labels Alloy uses (`host`, `job=docker`, `container`, `compose_project`, `compose_service`) and applies the same drops: `alloy.logs=false` containers and the warehouse Compose project. Vector also drops replays after a log stream error: lines more than 15 minutes old, plus a 20-minute dedupe ([Vector § Replays After Stream Errors](services/vector.md#replays-after-stream-errors)); Alloy keeps its own 167-hour limit. Alloy stops tailing svlnas containers in a later change, once Vector is verified ([Vector roadmap](services/vector.md#roadmap)). Query svlnas container logs in the VictoriaLogs UI, for example `{host="svlnas", job="docker", compose_service="dozzle"}`.
+Docker container logs are shipped per host. On svlnas, [Vector](services/vector.md) reads them, through its own read-only socket proxy, and writes them only to the local VictoriaLogs over `victoria-backend`. It sets the same labels Alloy uses (`host`, `job=docker`, `container`, `compose_project`, `compose_service`) and applies the same drops: `alloy.logs=false` containers and the warehouse Compose project. Vector also drops replays after a log stream error: lines more than 15 minutes old, plus a 20-minute dedupe ([Vector § Replays After Stream Errors](services/vector.md#replays-after-stream-errors)). Alloy's `discovery.relabel "containers"` drops every svlnas target after setting the `host` label, so Alloy's `loki.source.docker` ships container logs to Grafana Cloud from svlazext only, with its own 167-hour limit. Query svlnas container logs in the VictoriaLogs UI, for example `{host="svlnas", job="docker", compose_service="dozzle"}`.
 
-Alloy additionally tails the **host systemd journal** via `loki.source.journal`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. The component reads `/var/log/journal` directly: the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` are bind-mounted read-only into the container, and `group_add` adds the host's `systemd-journal` group GID to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The numeric GID differs per host (`102` on svlnas, `999` on svlazext) and is hardcoded per host in `compose.yaml` and `compose.svlazext.yaml` respectively — same per-host override pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Both the container and journal pipelines then pass through `loki.process "cloud_filter"`, the only component that forwards to `loki.write.grafana_cloud`. It drops warehouse container logs and journal audit records that could carry ad-hoc SQL (SQL clients and every `docker` or `podman` `exec` or `run`), which keeps personal warehouse data out of Grafana Cloud (see [Grafana Alloy § Off-Site Filter for Warehouse Data](services/alloy.md#off-site-filter-for-warehouse-data)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both svlnas and svlazext have persistent journaling enabled and route journal logs through Alloy to Grafana Cloud. On svlnas that pipeline is stalled: the DHI Alloy image cannot read zstd-compressed journal entries. The svlnas journal moves to Vector in a later change ([Vector roadmap](services/vector.md#roadmap)).
+The **host systemd journal** is also shipped per host. On svlnas, `vector-journal` in the [Vector](services/vector.md) app reads it with the upstream `timberio/vector` Debian image's `journalctl` and writes it only to the local VictoriaLogs, with `job=journal`, a transport-aware `unit`, sudo `runenv`/`submitenv` redaction and the same privacy drops as Alloy's `cloud_filter`, plus a drop of `dccd` lines with secret-looking assignments ([Vector § Journal Pipeline](services/vector.md#journal-pipeline)). It runs as UID 3146 with the svlnas `systemd-journal` GID `102` via `group_add` and resumes from a cursor checkpoint in `./data/vector-journal`. Alloy cannot do this on svlnas: the DHI Alloy image cannot read zstd-compressed journal entries. Query the svlnas journal in the VictoriaLogs UI, for example `{host="svlnas", job="journal", unit="dccd"}`.
+
+On svlazext, Alloy tails the host journal via `loki.source.journal` in `services/alloy/config/journal.alloy`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. svlnas runs `config.alloy` alone; `compose.svlazext.yaml` overrides `command` to run the whole `/etc/alloy` directory, so `journal.alloy` loads there and forwards to `config.alloy`'s `cloud_filter`. The component reads `/var/log/journal` directly: `compose.svlazext.yaml` bind-mounts the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` read-only into the container, and `group_add` adds the svlazext `systemd-journal` group GID (`999`) to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The GID is hardcoded in the per-host override, the same pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Both the container and journal pipelines then pass through `loki.process "cloud_filter"`, the only component that forwards to `loki.write.grafana_cloud`. It drops warehouse container logs and journal audit records that could carry ad-hoc SQL (SQL clients and every `docker` or `podman` `exec` or `run`), which keeps personal warehouse data out of Grafana Cloud (see [Grafana Alloy § Off-Site Filter for Warehouse Data](services/alloy.md#off-site-filter-for-warehouse-data)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both hosts have persistent journaling enabled. svlazext routes its journal through Alloy to Grafana Cloud; the svlnas journal reaches only the local VictoriaLogs.
 
 **Subnets and entrypoints in use:**
 
