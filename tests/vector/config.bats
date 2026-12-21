@@ -86,6 +86,19 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_line 'vector-frontend'
 }
 
+@test "replays after a stream error are deduplicated before the sink" {
+    run yq -r '[.transforms.docker_dedupe.inputs[0], .transforms.docker_out.inputs[0], .sinks.victorialogs.inputs[0]] | join(",")' "${CONFIG}"
+    assert_output 'docker_filter,docker_dedupe,docker_out'
+    [ "$(yq -r '.transforms.docker_dedupe.fields.match | join(",")' "${CONFIG}")" = "dedupe_key" ]
+    # The key must outlive the 900-second age window plus the retry wait.
+    (($(yq -r '.transforms.docker_dedupe.time_settings.max_age_ms' "${CONFIG}") > (900 + $(yq -r '.sources.docker.retry_backoff_secs' "${CONFIG}")) * 1000))
+    run yq -r '.transforms.docker_filter.condition' "${CONFIG}"
+    assert_output --partial '<= 900 &&'
+    run q '.services."vector-docker-proxy".environment[]'
+    assert_line 'TIMEOUT_CLIENT=1440'
+    assert_line 'TIMEOUT_SERVER=1440'
+}
+
 @test "Gatus monitors Vector's /health through the monitoring entrypoint" {
     run q '.services.vector.labels[]'
     assert_line 'traefik.http.routers.vector-monitor.rule=Host(`vector.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)'

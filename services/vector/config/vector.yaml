@@ -13,12 +13,13 @@ sources:
   docker:
     type: docker_logs
     docker_host: http://vector-docker-proxy:2375
-    # Containers with Docker's logging driver `none` (Pocket ID, TREK) have no
-    # log reader, and docker_logs cannot skip them by label before it tails
-    # them. The default 2-second retry hit the proxy about 120 times a minute
-    # per such container. Within one Vector run, other containers resume from
-    # their last timestamp after an error, so a longer backoff delays logs but
-    # loses none. Across Vector restarts nothing is replayed (see README.md).
+    # Wait before re-tailing a container after a stream error. Errors come
+    # from proxy restarts, HAProxy's idle timeout and, on Podman, containers
+    # with the logging driver `none` (Docker answers those once with 501 and
+    # Vector stops). After any such error Vector 0.64 re-reads the container
+    # from its own start time, not from the last line it shipped, so
+    # docker_filter and docker_dedupe remove that replay. The default
+    # 2-second retry made a re-read every 2 seconds per failing container.
     retry_backoff_secs: 60
 
 transforms:
@@ -34,6 +35,13 @@ transforms:
       .compose_project = .label."com.docker.compose.project"
       .compose_service = .label."com.docker.compose.service"
       .opt_out = .label."alloy.logs"
+      # One line of one container: Docker timestamps have nanoseconds.
+      .dedupe_key = encode_base64(sha2(join([
+        string(.container_id) ?? "",
+        to_string(.timestamp) ?? "",
+        string(.stream) ?? "",
+        string(.message) ?? ""
+      ], "\n"), variant: "SHA-512/256"))
       del(.label)
       del(.container_name)
       del(.source_type)
@@ -43,9 +51,14 @@ transforms:
   #   `none`; tests/alloy/logging.bats requires the label);
   # - the personal data warehouse Compose project: PostgreSQL can quote row
   #   values, and agents read VictoriaLogs (owner decision 2026-12-21);
-  # - lines older than 167 hours, as Alloy did, so a re-read of a long-lived
-  #   container's log after a restart cannot flood the store;
-  # - Vector's own error for those `none`-driver containers, once a minute each.
+  # - lines more than 15 minutes old: docker_logs reads only from Vector's
+  #   start, so an older line is a replay after a stream error (see the
+  #   source). Normal lines arrive within seconds, and lines from the 60 s
+  #   retry gap are younger than this. Stalls longer than 15 minutes (the
+  #   disk buffer full during a long VictoriaLogs outage) lose lines;
+  # - Vector's own error for those `none`-driver containers: Docker's
+  #   "does not support reading" (once per container start) and Podman's
+  #   "'none' log driver" (once a minute each).
   docker_filter:
     type: filter
     inputs:
@@ -55,15 +68,33 @@ transforms:
       ts = timestamp(.timestamp) ?? now()
       (string(.opt_out) ?? "") != "false" &&
         !match(project, r'^(ix-warehouse|warehouse)$') &&
-        to_unix_timestamp(now()) - to_unix_timestamp(ts) <= 601200 &&
-        !(.container == "vector" && contains(string(.message) ?? "", "using the 'none' log driver"))
+        to_unix_timestamp(now()) - to_unix_timestamp(ts) <= 900 &&
+        !(.container == "vector" && match(string(.message) ?? "",
+          r'configured logging driver does not support reading|using the .none. log driver'))
+
+  # The rest of a replay: lines up to 15 minutes old that were already
+  # shipped. The cache keeps each key for 20 minutes, longer than the age
+  # window plus the retry wait; 200,000 keys hold 20 minutes at about
+  # 165 lines a second, above the 2 GB/day upper estimate (about 115).
+  docker_dedupe:
+    type: dedupe
+    inputs:
+      - docker_filter
+    fields:
+      match:
+        - dedupe_key
+    cache:
+      num_events: 200000
+    time_settings:
+      max_age_ms: 1200000
 
   docker_out:
     type: remap
     inputs:
-      - docker_filter
+      - docker_dedupe
     source: |
       del(.opt_out)
+      del(.dedupe_key)
 
 sinks:
   victorialogs:

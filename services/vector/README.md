@@ -42,8 +42,9 @@ first collector change of a series; see [Roadmap](#roadmap).
 - `services/traefik/compose.yaml`: Traefik joins `vector-frontend`.
 - `services/victoria/compose.yaml`: `victoria-logs` joins `victoria-backend`,
     Vector's push path.
-- `tests/vector/config.bats`, `tests/vector/e2e/pipeline.bats` and
-    `tests/vector/docker.vector-test.yaml`: see [Tests](#tests).
+- `tests/vector/config.bats`, `tests/vector/e2e/` (`helpers.bash`,
+    `pipeline.bats`, `replay.bats`) and `tests/vector/docker.vector-test.yaml`:
+    see [Tests](#tests).
 
 ## Access
 
@@ -136,36 +137,38 @@ after the Victoria stack when the network does not exist yet. See the
 
 ## Pipeline and Filters
 
-`config/vector.yaml` defines one pipeline. The labels and drops match Alloy's
-Docker pipeline.
+`config/vector.yaml` defines one pipeline. The labels, the opt-out drop and
+the warehouse drop match Alloy's Docker pipeline.
 
 ```mermaid
 flowchart LR
     Proxy["vector-docker-proxy"] --> Src["docker (docker_logs)"]
     Src --> Shape["docker_shape (remap)"]
     Shape --> Filter["docker_filter"]
-    Filter --> Out["docker_out (remap)"]
+    Filter --> Dedupe["docker_dedupe (dedupe)"]
+    Dedupe --> Out["docker_out (remap)"]
     Out --> Sink["victorialogs (elasticsearch)"]
     Sink --> VL["victoria-logs :9428"]
 ```
 
-| Component       | Type            | What it does                                                                                                                                                                          |
-| --------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docker`        | `docker_logs`   | Reads container logs from `http://vector-docker-proxy:2375`; `retry_backoff_secs: 60` (see below)                                                                                     |
-| `docker_shape`  | `remap`         | Sets `host` from `HOSTNAME_OVERRIDE` (`svlnas`), `job=docker`, `container`, `compose_project` and `compose_service`; removes the raw label map, `container_name` and `source_type`    |
-| `docker_filter` | `filter`        | Applies the drops in the next table                                                                                                                                                   |
-| `docker_out`    | `remap`         | Removes the internal `opt_out` field                                                                                                                                                  |
-| `victorialogs`  | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,container,compose_project,compose_service`; gzip; 256 MiB disk buffer that blocks when full |
+| Component       | Type            | What it does                                                                                                                                                                                                       |
+| --------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `docker`        | `docker_logs`   | Reads container logs from `http://vector-docker-proxy:2375`; `retry_backoff_secs: 60` (see below)                                                                                                                  |
+| `docker_shape`  | `remap`         | Sets `host` from `HOSTNAME_OVERRIDE` (`svlnas`), `job=docker`, `container`, `compose_project` and `compose_service`; adds the internal `dedupe_key`; removes the raw label map, `container_name` and `source_type` |
+| `docker_filter` | `filter`        | Applies the drops in the next table                                                                                                                                                                                |
+| `docker_dedupe` | `dedupe`        | Drops a line whose `dedupe_key` was seen in the last 20 minutes; cache of 200,000 keys (see [Replays After Stream Errors](#replays-after-stream-errors))                                                           |
+| `docker_out`    | `remap`         | Removes the internal `opt_out` and `dedupe_key` fields, so neither is shipped                                                                                                                                      |
+| `victorialogs`  | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,container,compose_project,compose_service`; gzip; 256 MiB disk buffer that blocks when full                              |
 
 Other `docker_logs` fields, such as `container_id`, `image` and `stream`, stay
 on each record as regular fields.
 
-| Drop                                             | Reason                                                                                                                                    |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Containers labelled `alloy.logs=false`           | They log with Docker's `none` driver; `tests/alloy/logging.bats` requires the label on every such service                                 |
-| Compose project `ix-warehouse` or `warehouse`    | PostgreSQL can quote row values, and agents read VictoriaLogs (owner decision 2026-12-21). `ix-warehouse-docs` and similar names are kept |
-| Lines older than 167 hours                       | Same limit as Alloy's Docker pipeline; a guard against old lines reaching the store                                                       |
-| Vector's own error for a `none`-driver container | Vector logs it once a minute per such container (see below); other Vector errors are kept                                                 |
+| Drop                                             | Reason                                                                                                                                                                                                              |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Containers labelled `alloy.logs=false`           | They log with Docker's `none` driver; `tests/alloy/logging.bats` requires the label on every such service                                                                                                           |
+| Compose project `ix-warehouse` or `warehouse`    | PostgreSQL can quote row values, and agents read VictoriaLogs (owner decision 2026-12-21). `ix-warehouse-docs` and similar names are kept                                                                           |
+| Lines more than 15 minutes old                   | A replay after a log stream error; see [Replays After Stream Errors](#replays-after-stream-errors)                                                                                                                  |
+| Vector's own error for a `none`-driver container | Docker's "does not support reading" (once per container start) and Podman's "'none' log driver" (once a minute per such container; see below). Only lines from the `vector` container; other Vector errors are kept |
 
 The sink's own health check is disabled. The disk buffer keeps events that
 Vector has already collected across a VictoriaLogs outage or a Vector
@@ -181,17 +184,82 @@ test on 2026-12-21 confirmed that Vector's own lines now reach VictoriaLogs.
 ### Retry Backoff
 
 Pocket ID and TREK use Docker's `none` logging driver, which has no log reader.
-`docker_logs` cannot skip them by label before it tries to tail them. With the
-default 2-second retry, Vector called the proxy about 120 times a minute for
-each such container (measured). With `retry_backoff_secs: 60` it made 2 log
-requests in 2 minutes.
+`docker_logs` cannot skip them by label before it tries to tail them.
 
-Within one Vector run, a container's tail resumes from its last seen
-timestamp after an error, so the longer backoff can delay a container's logs
-but does not lose them. Across Vector restarts nothing is replayed; see
+- **Docker** answers with HTTP 501 "configured logging driver does not
+    support reading". Vector treats that as permanent: it logs the error once
+    per container start and does not retry.
+- **Podman** answers with HTTP 500 "this container is using the 'none' log
+    driver". Vector retries it. With the default 2-second retry, Vector called
+    the proxy about 120 times a minute for each such container (measured in
+    podman). With `retry_backoff_secs: 60` it made 2 log requests in 2
+    minutes.
+
+The backoff also delays re-tailing a container after a proxy restart or an
+idle cut. Lines that the container writes during that wait are still
+collected: the next tail re-reads the container, and the
+[replay defences](#replays-after-stream-errors) keep each line once. Across
+Vector restarts nothing is replayed; see
 [Restarts and Gaps](#restarts-and-gaps). Name-based `exclude_containers` was
 rejected: it matches name prefixes, so `trek` would also exclude
 `trek-export`.
+
+### Replays After Stream Errors
+
+After any Docker log stream error, Vector 0.64's `docker_logs` re-reads that
+container from Vector's own start time, not from the last line it shipped.
+Without a defence, every line the container wrote since Vector started is
+shipped again. In the v0.64.0 source (`src/sources/docker_logs/mod.rs`),
+`EventStreamBuilder::start` builds a new `ContainerLogInfo` from
+`core.now_timestamp` after a stream error and drops `last_log`. As of
+2026-12-21 the behaviour is unchanged on upstream master, and no upstream
+issue exists yet.
+
+Two triggers break a log stream:
+
+- **Socket proxy restart:** every open log stream fails.
+- **Idle timeout:** the socket proxy's HAProxy closes a log stream that has
+    been idle for its timeout (default 10 minutes). This is the more common
+    trigger: a quiet container would be re-read every 10 minutes.
+
+Measured on 2026-12-21 in podman:
+
+- Restarting only the proxy 20 seconds after Vector started produced 63
+    lines, of which 44 were unique: every line from before the restart was
+    shipped again.
+- With a 1-minute HAProxy timeout, a quiet container's 3 lines were replayed
+    after every idle cut.
+
+Three defences remove the replay:
+
+- **15-minute age window:** `docker_filter` drops lines more than 900
+    seconds old. `docker_logs` reads only from Vector's own start time, so an
+    older line can only be a replay. Normal lines arrive within seconds, and
+    lines written during the 60-second retry wait are younger than 15 minutes
+    and are kept.
+- **20-minute dedupe:** `docker_shape` sets `dedupe_key` to a base64
+    SHA-512/256 hash of the container ID, the line's nanosecond Docker
+    timestamp, the stream and the message. `docker_dedupe` drops a line whose
+    key it has seen in the last 20 minutes (`max_age_ms: 1200000`), longer
+    than the age window plus the retry wait. Its cache of 200,000 keys holds
+    20 minutes at about 165 lines a second, above the about 115 lines a second
+    implied by the 2 GB/day upper estimate. `docker_out` removes the key, so
+    it is never shipped.
+- **One-day proxy idle timeout:** `vector-docker-proxy` sets
+    `TIMEOUT_CLIENT=1440` and `TIMEOUT_SERVER=1440` (minutes), so quiet
+    containers are not re-read every 10 minutes. The pipeline drops the
+    replay either way.
+
+**Trade-off:** the sink's 256 MiB disk buffer blocks when full. If it fills
+during a long VictoriaLogs outage (roughly 3 hours at the 2 GB/day upper
+estimate) and the source stalls for more than 15 minutes, the lines read late
+are older than the age window and are dropped.
+
+`tests/vector/e2e/replay.bats` proves the fix. It runs the real pipeline,
+with the sink swapped for stdout, against the real socket proxy image. It
+restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut,
+then checks that every line is shipped exactly once with no gaps. With
+`docker_dedupe` bypassed, it fails on duplicated lines. See [Tests](#tests).
 
 ### Restarts and Gaps
 
@@ -207,7 +275,8 @@ containers write while Vector is stopped are never collected.
 - **Mitigation:** Docker keeps the source logs on the host (`docker logs`,
     Dozzle). During the parity period Alloy also ships them to Grafana Cloud.
 
-**Accepted gap: pending owner decision.**
+**Accepted gap.** Accepted by the owner on 2026-12-21 (19:14): "1606 accepted
+that Vector misses container logs written when its down."
 
 ## Secrets
 
@@ -343,18 +412,22 @@ digests. Later Renovate updates soak for the normal 14 days.
 
 ## Tests
 
-| Test                                   | What it checks                                                                                                                                                                                 |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/vector/config.bats`             | Offline static checks, 6 tests: hardening, digest-pinned images, the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), networks and the Gatus monitor |
-| `tests/vector/e2e/pipeline.bats`       | Opt-in E2E: runs `vector test` with the unit tests below against `config/vector.yaml` and expects all 11 cases to pass                                                                         |
-| `tests/vector/docker.vector-test.yaml` | Vector's own unit tests, 11 cases: labels, the opt-out label, both warehouse project names, the 167-hour limit and the `none`-driver error drop                                                |
+| Test                                   | What it checks                                                                                                                                                                                                                                                                                                       |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/vector/config.bats`             | Offline static checks, 7 tests: hardening, digest-pinned images, the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitor                                                       |
+| `tests/vector/e2e/helpers.bash`        | Shared by the E2E tests: the pinned test image `VECTOR_TEST_IMAGE` and the opt-in check                                                                                                                                                                                                                              |
+| `tests/vector/e2e/pipeline.bats`       | Opt-in E2E: runs `vector test` with the unit tests below against `config/vector.yaml` and expects all 14 cases to pass                                                                                                                                                                                               |
+| `tests/vector/e2e/replay.bats`         | Opt-in E2E: runs the real pipeline (sink swapped for stdout) against the real socket proxy image, restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut, then checks that every line is shipped exactly once with no gaps. Fails on duplicated lines when `docker_dedupe` is bypassed          |
+| `tests/vector/docker.vector-test.yaml` | Vector's own unit tests, 14 cases: labels, the opt-out label, both warehouse project names, the 15-minute replay window and the retry-gap keep, the dedupe key, the Docker and Podman `none`-driver errors as separate cases, the `none`-driver wording from another container (kept) and other Vector errors (kept) |
 
-The `vector-tests` pre-commit hook runs `config.bats`. `pipeline.bats` runs on
-GitHub Actions in the existing E2E job, whose test directories include
-`tests/vector/e2e`, or locally with `VECTOR_E2E=1`. It needs docker or podman
-and pulls the public upstream image
+The `vector-tests` pre-commit hook runs `config.bats`. `pipeline.bats` and
+`replay.bats` run on GitHub Actions in the existing E2E job, whose test
+directories include `tests/vector/e2e`, or locally with `VECTOR_E2E=1`. They
+need docker or podman and pull the public upstream image
 `docker.io/timberio/vector:0.64.0-distroless-libc`, the same Vector release as
-the deployed image. It never pulls the DHI image, so it needs no dhi.io login.
+the deployed image. They never pull the DHI image, so they need no dhi.io
+login. `replay.bats` also pulls the socket-proxy and busybox images pinned in
+`compose.yaml`.
 
 A runtime test with podman on 2026-12-21 ran Vector 0.64.0 as UID 3146 with a
 read-only root and `cap_drop: ALL`, the pinned socket proxy with these flags,
@@ -401,12 +474,17 @@ aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`.
     services: {}
     ```
 
-4. Deploy. The next scheduled DCCD run (every 30 to 60 minutes) deploys it.
-    For a manual run:
+4. Run the final deployment:
 
     ```sh
-    dccd-app vector
+    dccd-all
     ```
+
+    The new Custom App created `vector-frontend`. `dccd-all` then redeploys
+    Traefik so it attaches to that network, and deploys VictoriaLogs on
+    `victoria-backend` alongside Vector. It runs in the normal order, with the
+    backup freshness check, as in the brand-new Custom App rollout linked
+    below.
 
 5. First-run checks:
     - Gatus shows `docker_vector` healthy.
@@ -440,10 +518,17 @@ and the [Vector dataset](../INFRASTRUCTURE.md#vector-dataset).
 - **Image updates:** every new tag or digest needs a fresh exact-artifact
     review and the normal 14-day soak before it merges. The
     [soak waiver](#soak-waiver) covers only the current digest.
-- **Test image:** keep `VECTOR_TEST_IMAGE` in `tests/vector/e2e/pipeline.bats`
+- **Test image:** keep `VECTOR_TEST_IMAGE` in `tests/vector/e2e/helpers.bash`
     on the same Vector release as the deployed DHI image.
 - **`none` logging driver:** a new service with `logging.driver: none` needs
     the `alloy.logs=false` label. `tests/alloy/logging.bats` enforces it, and
     Vector drops the service's error line.
-- **Retry backoff:** keep `retry_backoff_secs: 60` while any service uses the
-    `none` driver; see [Retry Backoff](#retry-backoff).
+- **Retry backoff:** keep `retry_backoff_secs: 60`. Docker does not retry
+    `none`-driver containers, but Podman does, once per backoff. The backoff
+    is also the wait before re-tailing after a proxy restart or idle cut, and
+    the dedupe window must stay longer than the age window plus this wait
+    (`config.bats` checks it). See [Retry Backoff](#retry-backoff) and
+    [Replays After Stream Errors](#replays-after-stream-errors).
+- **Replay defences:** revisit the dedupe cache (200,000 keys) and the
+    15-minute age window if svlnas log volume grows well beyond about 165
+    lines a second. If upstream fixes the replay, simplify the defences.
