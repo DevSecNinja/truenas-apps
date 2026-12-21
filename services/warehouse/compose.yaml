@@ -62,8 +62,9 @@ services:
       retries: 3
 
   # The upstream Alpine entrypoint runs the role-bootstrap hook on first
-  # initialisation. `postgres` stays a local-only superuser; the `warehouse`
-  # owner role and the exporter role are created by config/initdb.
+  # initialisation. `postgres` is a local-only superuser (Unix socket via
+  # `docker exec`); the `warehouse` owner role and the exporter role are
+  # created by config/initdb.
   warehouse-db:
     image: docker.io/library/postgres:18.7-alpine3.25@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     container_name: warehouse-db
@@ -81,6 +82,15 @@ services:
       WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:-}
       DW_EXPORTER_PASSWORD: ${DW_EXPORTER_PASSWORD:-}
     restart: on-failure:3
+    # `postgres` is local-only: config/postgres/pg_hba.conf rejects it over TCP.
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    labels:
+      # PostgreSQL reads pg_hba.conf only at start or reload; recreate on change.
+      - "config.watch=config/postgres"
+      - "config.sha256=${CONFIG_HASH:-}"
     networks:
       - warehouse-backend
     mem_limit: ${DB_MEM_LIMIT:-512m}
@@ -97,6 +107,7 @@ services:
     volumes:
       - ./data/postgres:/var/lib/postgresql
       - ./config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro
+      - ./config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
       # Probe through the owner role so a missing bootstrap fails the deploy.
       test:
@@ -203,14 +214,23 @@ services:
         if [ "$(id -u warehousebackup)" != 3139 ] || [ "$(id -g warehousebackup)" != 3139 ]; then
           echo "ERROR: Invalid warehouse backup identity" >&2; exit 1;
         fi;
-        waited=0;
-        until PGPASSWORD="$${DB01_PASS}" PGCONNECT_TIMEOUT=10 psql -X -h "$${DB01_HOST}" -U "$${DB01_USER}" -d "$${DB01_NAME}"
-        -tAc 'SELECT pg_try_advisory_lock(727500101) AND pg_advisory_unlock(727500101)' 2>/dev/null | grep -qx t; do
-          if [ "$${waited}" -ge 900 ]; then
-            echo "ERROR: warehouse-load still holds its lock; backup not started" >&2; exit 1;
-          fi;
-          if [ "$${waited}" -eq 0 ]; then echo "waiting for warehouse-load to finish"; fi;
-          sleep 1; waited=$$((waited + 1));
+        deadline=$$(($$(date +%s) + $${LOADER_LOCK_WAIT_SECONDS:-900})); notified=0;
+        lock_sql='SELECT pg_try_advisory_lock(727500101) AND pg_advisory_unlock(727500101)';
+        while :; do
+        if state=$$(PGPASSWORD="$${DB01_PASS}" PGCONNECT_TIMEOUT=10 PGOPTIONS='-c statement_timeout=10s'
+        psql -X -h "$${DB01_HOST}" -U "$${DB01_USER}" -d "$${DB01_NAME}" -tAc "$${lock_sql}" 2>/dev/null);
+        then probe=ok; else probe=failed; fi;
+        if [ "$${probe}" = ok ] && [ "$${state}" = t ]; then break; fi;
+        if [ "$$(date +%s)" -ge "$${deadline}" ]; then
+        if [ "$${probe}" = failed ]; then
+        echo "ERROR: could not query warehouse-db for the loader lock; backup not started" >&2;
+        else echo "ERROR: warehouse-load still holds its lock; backup not started" >&2; fi;
+        exit 1;
+        fi;
+        if [ "$${probe}" = ok ] && [ "$${notified}" -eq 0 ]; then
+        echo "waiting for warehouse-load to finish"; notified=1;
+        fi;
+        sleep 1;
         done
       CONTAINER_NAME: warehouse-db-backup
       CONTAINER_ENABLE_MONITORING: "FALSE"
@@ -250,12 +270,16 @@ services:
     volumes:
       - ./backups/db-backup:/backup
     healthcheck:
+      # Probe every second while starting: Docker's first probe otherwise comes
+      # after `interval`, and `up --wait` fails a one-shot that already exited.
       test:
         - "CMD-SHELL"
         - "test -d /backup"
       interval: 10s
       timeout: 5s
       retries: 3
+      start_period: 60s
+      start_interval: 1s
 
   # postgres_exporter for Alloy, connecting as the pg_monitor-only dw_exporter
   # role. The image is FROM scratch (no shell or probe tools), so liveness is

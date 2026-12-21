@@ -24,13 +24,13 @@ permissions:
 jobs:
   # --- Centralized reusable lint workflow from DevSecNinja/.github ---
   lint:
-    uses: DevSecNinja/.github/.github/workflows/lint.yml@7f47ce5a0a00e8c36357e547fd66e5dac102f072 # v5.3.0
+    uses: DevSecNinja/.github/.github/workflows/lint.yml@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
     permissions:
       contents: read
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.11.15"
+      mise-version: "2026.12.4"
       # A failing linter fails the run, not only gitleaks.
       lint-fail-on-error: true
       # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
@@ -73,7 +73,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,7 +89,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,11 +97,11 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.15
+          version: 2026.12.4
 
       - name: Run dotenv-linter
         run: bash scripts/gha-dotenv-lint.sh
@@ -113,7 +113,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,17 +121,26 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.15
+          version: 2026.12.4
 
       - name: Validate servers.yaml schema
         run: mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml
 
       - name: Validate truenas-apps.json schema
         run: mise exec -- check-jsonschema --schemafile truenas-apps.schema.json truenas-apps.json
+
+      - name: Validate image-exposure.yaml schema
+        run: mise exec -- check-jsonschema --schemafile image-exposure.schema.json image-exposure.yaml
+
+      - name: Validate .trivyignore.yaml risk statements
+        run: mise exec -- check-jsonschema --schemafile trivyignore.schema.json .trivyignore.yaml
+
+      - name: Validate README exception risk statements
+        run: bash scripts/check-exception-statements.sh
 
       - name: Validate server app directories exist
         run: bash scripts/gha-validate-app-directories.sh servers
@@ -145,7 +154,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

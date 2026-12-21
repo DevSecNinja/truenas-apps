@@ -347,6 +347,14 @@ workflows. No version exception is active. See
 | `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites        |
 | `karakeep-frontend`       | Web and workers; Traefik access plus outbound crawling and optional AI calls |
 
+Karakeep joins no OpenClaw network. OpenClaw's read-only Karakeep MCP server
+reaches the API only through the
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) router
+`karakeep-api-openclaw`: `GET` on the search and single-bookmark paths, from
+the `api-openclaw` subnet only, forwarded over `karakeep-frontend`.
+See [OpenClaw: Karakeep Access](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#karakeep-access-read-only) for the
+`bookmarks:read` API key, agent configuration, and setup steps.
+
 ## Secrets
 
 Store these values in `secret.sops.env`, committed only in SOPS-encrypted form

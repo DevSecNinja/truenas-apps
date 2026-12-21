@@ -574,12 +574,12 @@ item_containers() {
 }
 
 item_snapshot() {
-    host_query zfs snapshot \
+    if ! host_query zfs snapshot \
         -o "org.truenas-apps:destroy-app=${APP}" \
-        -o "org.truenas-apps:destroy-mode=${MODE}" "${SNAPSHOT}" || {
+        -o "org.truenas-apps:destroy-mode=${MODE}" "${SNAPSHOT}"; then
         log_error "Snapshot ${SNAPSHOT} failed; nothing was wiped"
         return 1
-    }
+    fi
     log_hint "Snapshot kept. Remove it later with: sudo zfs destroy ${SNAPSHOT}"
 }
 

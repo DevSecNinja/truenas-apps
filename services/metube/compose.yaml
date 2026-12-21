@@ -108,12 +108,15 @@ services:
       - "traefik.http.routers.metube-rtr.rule=Host(`metube.${DOMAINNAME}`)"
       - "traefik.http.routers.metube-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.metube-rtr.middlewares=chain-auth@file"
+      # chain-auth plus MeTube's encoded-characters exemption: download links
+      # carry the playlist/channel folder and video title in the path ("/",
+      # "#", "%" and ";").
+      - "traefik.http.routers.metube-rtr.middlewares=chain-auth-metube@file"
       ## HTTP Services
       - "traefik.http.routers.metube-rtr.service=metube"
       - "traefik.http.services.metube.loadbalancer.server.port=8081"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.metube-monitor.rule=Host(`metube.${DOMAINNAME}`)"
+      - "traefik.http.routers.metube-monitor.rule=Host(`metube.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.metube-monitor.entrypoints=monitoring"
       - "traefik.http.routers.metube-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.metube-monitor.service=metube"
@@ -127,4 +130,5 @@ services:
 networks:
   metube-frontend:
     name: metube-frontend
+    enable_ipv6: false
     driver: bridge

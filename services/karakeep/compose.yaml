@@ -66,7 +66,7 @@ services:
       - ./data/meilisearch:/meilisearch
 
   karakeep:
-    image: ghcr.io/karakeep-app/karakeep:0.35.0@sha256:6f7d32ef296ddf1fc7c67ff56b8a201b7006a6a47b92b202afee1338841b353d
+    image: ghcr.io/karakeep-app/karakeep:0.36.0@sha256:b6edd18580d4db13093fcddc6cd1fafc9787524a265c4060352f34c91ca8c9d2
     container_name: karakeep
     depends_on:
       karakeep-chrome:
@@ -165,10 +165,28 @@ services:
       ## Remove the proxy token before forwarding to Karakeep.
       - "traefik.http.middlewares.karakeep-mobile-strip.headers.customrequestheaders.X-Karakeep-Proxy-Token="
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.karakeep-monitor.rule=Host(`karakeep.${DOMAINNAME}`)"
+      - "traefik.http.routers.karakeep-monitor.rule=Host(`karakeep.${DOMAINNAME}`) && Path(`/api/health`) && Method(`GET`)"
       - "traefik.http.routers.karakeep-monitor.entrypoints=monitoring"
       - "traefik.http.routers.karakeep-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.karakeep-monitor.service=karakeep-svc"
+      ## Internal API gateway: OpenClaw -> Karakeep (docs/ARCHITECTURE.md,
+      ## Internal API gateway). OpenClaw's stdio Karakeep MCP server calls
+      ## http://karakeep.internal-api:8446 over its api-openclaw network. GET on
+      ## exactly the two paths that @karakeep/mcp's search-bookmarks and
+      ## get-bookmark tools call; Karakeep still requires the bookmarks:read key.
+      ## Bookmark IDs are cuid2 (lowercase letters and digits); check-url is the
+      ## only other single-segment GET route and is excluded explicitly.
+      - >-
+        traefik.http.routers.karakeep-api-openclaw.rule=Host(`karakeep.internal-api`) &&
+        ClientIP(`172.30.100.40/29`) &&
+        Method(`GET`) &&
+        (Path(`/api/v1/bookmarks/search`) ||
+        (PathRegexp(`^/api/v1/bookmarks/[a-z0-9]+$`) && !Path(`/api/v1/bookmarks/check-url`)))
+      - "traefik.http.routers.karakeep-api-openclaw.entrypoints=internal-api"
+      - "traefik.http.routers.karakeep-api-openclaw.middlewares=chain-internal-api-karakeep@file"
+      - "traefik.http.routers.karakeep-api-openclaw.service=karakeep-svc"
+      - "traefik.http.routers.karakeep-api-openclaw.observability.accesslogs=true"
+      - "traefik.http.routers.karakeep-api-openclaw.observability.metrics=true"
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/api/health"
       - "gatus.headers.Host=karakeep.${DOMAINNAME}"
@@ -176,7 +194,7 @@ services:
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
   karakeep-workers:
-    image: ghcr.io/karakeep-app/karakeep:0.35.0@sha256:6f7d32ef296ddf1fc7c67ff56b8a201b7006a6a47b92b202afee1338841b353d
+    image: ghcr.io/karakeep-app/karakeep:0.36.0@sha256:b6edd18580d4db13093fcddc6cd1fafc9787524a265c4060352f34c91ca8c9d2
     container_name: karakeep-workers
     depends_on:
       karakeep:
@@ -398,7 +416,7 @@ services:
       - "config.sha256=${CONFIG_HASH:-}"
 
   karakeep-meilisearch:
-    image: docker.io/getmeili/meilisearch:v1.54.0@sha256:0bf32debcbfa8ba4e418679025f4935884972171513c92f0584689ff994a61df
+    image: docker.io/getmeili/meilisearch:v1.59.0@sha256:159db8c7967f7443f7f4b73fe0382e31cbdc27727641d9867d246c71685ad0e5
     container_name: karakeep-meilisearch
     depends_on:
       karakeep-init:
@@ -447,9 +465,11 @@ services:
 networks:
   karakeep-frontend:
     name: karakeep-frontend
+    enable_ipv6: false
     driver: bridge
   karakeep-backend:
     name: karakeep-backend
+    enable_ipv6: false
     internal: true
   karakeep-browser:
     name: karakeep-browser
@@ -458,4 +478,5 @@ networks:
     internal: true
   karakeep-browser-egress:
     name: karakeep-browser-egress
+    enable_ipv6: false
     driver: bridge

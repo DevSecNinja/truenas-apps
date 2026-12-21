@@ -45,7 +45,13 @@ case "$1" in
         case "$*" in
             *Config.Image*) echo "ghcr.io/openclaw/openclaw:test" ;;
             *State.Running*) echo "${MOCK_RUNNING:-false}" ;;
-            *) echo "${MOCK_HEALTH:-healthy}" ;;
+            *)
+                if [ -n "${MOCK_HEALTH_FILE:-}" ]; then
+                    cat "${MOCK_HEALTH_FILE}"
+                else
+                    echo "${MOCK_HEALTH:-healthy}"
+                fi
+                ;;
         esac
         exit 0
         ;;
@@ -327,19 +333,32 @@ assert identity["name"] == "Home Assistant"
 }
 
 @test "a TERM signal during the health wait triggers the recovery" {
-  OPENCLAW_PROFILE_HEALTH_ATTEMPTS=60 OPENCLAW_PROFILE_HEALTH_INTERVAL=1 MOCK_HEALTH=starting bash "${SCRIPT}" apply >"${WORK}/out" 2>&1 &
+  echo starting >"${WORK}/health"
+  OPENCLAW_PROFILE_HEALTH_ATTEMPTS=60 OPENCLAW_PROFILE_HEALTH_INTERVAL=1 MOCK_HEALTH_FILE="${WORK}/health" bash "${SCRIPT}" apply >"${WORK}/out" 2>&1 &
   pid=$!
-  for _ in $(seq 1 30); do
-    grep -q "Starting the gateway" "${WORK}/out" && break
+  # Only wait_healthy inspects Health.Status, so its first probe marks the start
+  # of the health wait that the signal must interrupt.
+  for _ in $(seq 1 50); do
+    grep -q "Health.Status" "${MOCK_LOG}/docker.calls" 2>/dev/null && break
     sleep 0.2
   done
-  sleep 1
+  if ! grep -q "Health.Status" "${MOCK_LOG}/docker.calls" 2>/dev/null; then
+    kill -TERM "${pid}" 2>/dev/null || true
+    wait "${pid}" || true
+    fail "The apply never started the health wait"
+  fi
   kill -TERM "${pid}"
+  # Bash defers the TERM trap until the in-flight probe or sleep returns and
+  # then exits 143 whatever that probe saw, so only the recovery's restart
+  # wait depends on this.
+  echo healthy >"${WORK}/health"
   rc=0
   wait "${pid}" || rc=$?
   [ "${rc}" -eq 143 ]
   run cat "${DATA}/openclaw.json"
   assert_output "{ original: true }"
+  run cat "${WORK}/out"
+  assert_output --partial "healthy again with the pre-run configuration"
 }
 
 @test "a finished apply leaves a complete backup and no partial directory" {

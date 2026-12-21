@@ -27,7 +27,7 @@ services:
       - ./backups:/backups
 
   plex:
-    image: docker.io/linuxserver/plex:version-1.43.3.10896-cb3ebc72d@sha256:de95bb12db3ed4e34ad5983113b8af967cfd77786e15669c0703c22133e10107
+    image: docker.io/linuxserver/plex:version-1.43.5.11079-b3b13e506@sha256:e9a7eb6f771e25099d09a6f8fbdbcc6fe0a1366287236685f3256c2e9304d73f
     container_name: plex
     depends_on:
       plex-init:
@@ -97,13 +97,14 @@ services:
       - "traefik.enable=true"
       - "traefik.docker.network=plex-frontend"
       - "traefik.http.routers.plex-rtr.rule=Host(`plex.${DOMAINNAME}`)"
+      - "traefik.http.routers.plex-rtr.entrypoints=https"
       - "traefik.http.routers.plex-rtr.middlewares=chain-no-auth-plex@file"
       - "traefik.http.routers.plex-rtr.service=plex"
       - "traefik.http.services.plex.loadbalancer.server.scheme=https"
       - "traefik.http.services.plex.loadbalancer.server.port=32400"
       - "traefik.http.services.plex.loadbalancer.serverstransport=insecure-skip-verify@file"
       ## Monitoring (Gatus — internal entrypoint only)
-      - "traefik.http.routers.plex-monitor.rule=Host(`plex.${DOMAINNAME}`)"
+      - "traefik.http.routers.plex-monitor.rule=Host(`plex.${DOMAINNAME}`) && Path(`/identity`) && Method(`GET`)"
       - "traefik.http.routers.plex-monitor.entrypoints=monitoring"
       - "traefik.http.routers.plex-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.plex-monitor.service=plex"
@@ -116,4 +117,5 @@ services:
 networks:
   plex-frontend:
     name: plex-frontend
+    enable_ipv6: false
     driver: bridge

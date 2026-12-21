@@ -55,6 +55,7 @@ q() {
     [ "$(q '.networks."warehouse-backend".external')" = "true" ]
     # _bootstrap owns the network so Alloy can deploy before the warehouse exists.
     [ "$(yq -r '.networks."warehouse-backend".internal' "${REPO_ROOT}/services/_bootstrap/compose.yaml")" = "true" ]
+    [ "$(yq -r '.networks."warehouse-backend".enable_ipv6' "${REPO_ROOT}/services/_bootstrap/compose.yaml")" = "false" ]
     [ "$(q '[.services[] | select(.ports != null)] | length')" = "0" ]
     [ "$(q '[.services[].labels[]? | select(test("^traefik\\."))] | length')" = "0" ]
     [ "$(q '.services."warehouse-init".network_mode')" = "none" ]
@@ -64,9 +65,21 @@ q() {
     [ "$(q '.services."warehouse-db".user')" = "70:70" ]
     [ "$(q '.services."warehouse-db".environment.POSTGRES_USER')" = "postgres" ]
     [ "$(q '.services."warehouse-db".environment.POSTGRES_DB')" = "warehouse" ]
-    q '.services."warehouse-db".volumes[]' |
-        grep -qx './config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro'
-    q '.services."warehouse-db".healthcheck.test[1]' | grep -q -- '-U warehouse -d warehouse'
+    grep -qx './config/initdb/10-warehouse-roles.sql:/docker-entrypoint-initdb.d/10-warehouse-roles.sql:ro' \
+        <<<"$(q '.services."warehouse-db".volumes[]')"
+    grep -q -- '-U warehouse -d warehouse' <<<"$(q '.services."warehouse-db".healthcheck.test[1]')"
+}
+
+@test "the superuser is local-only and every TCP login uses SCRAM" {
+    local hba="${REPO_ROOT}/services/warehouse/config/postgres/pg_hba.conf"
+    [ "$(q '.services."warehouse-db".command | join(" ")')" = "postgres -c hba_file=/etc/postgresql/pg_hba.conf" ]
+    grep -qx './config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro' <<<"$(q '.services."warehouse-db".volumes[]')"
+    # Only the rule lines, in order: the reject must precede the SCRAM allow.
+    [ "$(grep -Ev '^\s*(#|$)' "${hba}" | tr -s ' ' | paste -sd '|')" = \
+        "local all all trust|host all postgres all reject|host all all all scram-sha-256" ]
+    # DCCD recreates the database when the HBA file changes.
+    grep -qx 'config.watch=config/postgres' <<<"$(q '.services."warehouse-db".labels[]')"
+    grep -qxF 'config.sha256=${CONFIG_HASH:-}' <<<"$(q '.services."warehouse-db".labels[]')"
 }
 
 @test "the role hook keeps the owner and exporter non-superuser and closes PUBLIC access" {
@@ -85,8 +98,8 @@ q() {
 }
 
 @test "the exporter connects as the monitoring role, not the owner" {
-    q '.services."warehouse-db-exporter".environment.DATA_SOURCE_NAME' |
-        grep -q '^postgresql://dw_exporter:\${DW_EXPORTER_PASSWORD:-}@warehouse-db:5432/warehouse?'
+    grep -q '^postgresql://dw_exporter:\${DW_EXPORTER_PASSWORD:-}@warehouse-db:5432/warehouse?' \
+        <<<"$(q '.services."warehouse-db-exporter".environment.DATA_SOURCE_NAME')"
 }
 
 @test "the database backup sidecar matches the DCCD freshness contract" {
@@ -102,7 +115,7 @@ q() {
     [ "$(q "${env}.DB01_TYPE")" = "pgsql" ]
     [ "$(q "${env}.DB01_NAME")" = "warehouse" ]
     [ "$(q '.services."warehouse-db-backup".volumes | join(",")')" = "./backups/db-backup:/backup" ]
-    q "${env}.CONTAINER_INIT_PRE_COMMAND" | grep -q 'adduser -D -H -u 3139 -G warehousebackup warehousebackup'
+    grep -q 'adduser -D -H -u 3139 -G warehousebackup warehousebackup' <<<"$(q "${env}.CONTAINER_INIT_PRE_COMMAND")"
 }
 
 @test "the backup identity matches the provisioning registry" {
@@ -139,9 +152,9 @@ q() {
 
 @test "Alloy scrapes the exporter on svlnas only" {
     local alloy="${REPO_ROOT}/services/alloy"
-    yq -r '.services.alloy.networks[]' "${alloy}/compose.yaml" | grep -qx 'warehouse-backend'
+    grep -qx 'warehouse-backend' < <(yq -r '.services.alloy.networks[]' "${alloy}/compose.yaml")
     [ "$(yq -r '.networks."warehouse-backend".external' "${alloy}/compose.yaml")" = "true" ]
-    if yq -r '.services.alloy.networks[]' "${alloy}/compose.svlazext.yaml" | grep -qx 'warehouse-backend'; then
+    if grep -qx 'warehouse-backend' < <(yq -r '.services.alloy.networks[]' "${alloy}/compose.svlazext.yaml"); then
         echo "svlazext has no warehouse-backend network"
         return 1
     fi
@@ -186,10 +199,21 @@ q() {
 
 @test "load errors never echo record values" {
     local loader="${REPO_ROOT}/services/warehouse/config/loader"
-    # File content reaches the server only as a \copy payload, never as SQL text.
-    grep -qF "\\copy load_doc FROM PROGRAM 'base64 -w 0 -- \"\$LOAD_FILE\" 2>/dev/null'" "${loader}/sql/load.sql"
-    # The file name travels in a temporary table, never in statement text.
-    grep -qF "(SELECT m.file_name FROM load_meta AS m)" "${loader}/sql/load.sql"
+    # File content and name reach the server only as \copy payloads, never as
+    # SQL text, and the read stops one byte past the size limit.
+    grep -qF "\\copy load_doc FROM PROGRAM 'head -c \"\$LOAD_READ_BYTES\" -- \"\$LOAD_FILE\" 2>/dev/null | base64 -w 0'" "${loader}/sql/load.sql"
+    grep -qF "\\copy load_meta FROM PROGRAM 'printf %s \"\$LOAD_FILE_NAME\" | base64 -w 0'" "${loader}/sql/load.sql"
+    if grep -q ":'file_name'" "${loader}/sql/load.sql"; then
+        echo "load.sql must not interpolate the file name"
+        return 1
+    fi
+    grep -qF '{ head -c "$((MAX_FILE_BYTES + 1))" | sha256sum; } 2>/dev/null <"${file}"' "${loader}/load.sh"
+    # The loader password reaches the server as \copy data, never in SQL text.
+    grep -qF "\\copy loader_secret FROM PROGRAM 'printenv DW_LOADER_PASSWORD'" "${loader}/sql/roles.sql"
+    if grep -Eq "getenv|:'loader_password'" "${loader}/sql/roles.sql"; then
+        echo "roles.sql must not interpolate the loader password"
+        return 1
+    fi
     if grep -v '^[[:space:]]*--' "${loader}/sql/meta.sql" | grep -q 'SQLERRM'; then
         echo "meta.sql must not re-raise SQLERRM"
         return 1
@@ -227,9 +251,38 @@ q() {
 }
 @test "the backup waits for the loader in Compose and when started on its own" {
     [ "$(q '.services."warehouse-db-backup".depends_on."warehouse-load".condition')" = "service_completed_successfully" ]
+    # `up --wait` must see the one-shot healthy before it exits.
+    [ "$(q '.services."warehouse-db-backup".healthcheck.start_interval')" = "1s" ]
     local key
     key="$(sed -n 's/^LOCK_KEY=//p' "${REPO_ROOT}/services/warehouse/config/loader/load.sh")"
     [[ "${key}" =~ ^[0-9]+$ ]]
     q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND' |
         grep -qF "SELECT pg_try_advisory_lock(${key}) AND pg_advisory_unlock(${key})"
+}
+@test "the backup gate script keeps each command on one line after YAML folding" {
+    # A folded scalar keeps the line break next to a more-indented line, so a
+    # wrapped command would run its options or redirect as a separate command.
+    local script
+    script="$(q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND')"
+    if grep -nE '^[[:space:]]*(-|>|2>)' <<<"${script}"; then
+        return 1
+    fi
+    grep -qE 'psql -X -h "\$\$\{DB01_HOST\}" -U "\$\$\{DB01_USER\}" -d "\$\$\{DB01_NAME\}" -tAc' <<<"${script}"
+}
+@test "source schema names are quoted in generated DDL" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader/load.sh"
+    grep -qF "printf 'DROP SCHEMA IF EXISTS \"%s\" CASCADE;\n'" "${loader}"
+    grep -qF "printf 'CREATE SCHEMA \"%s\";\n'" "${loader}"
+}
+@test "the view rebuild applies its grants in the same transaction, after the roles" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader/load.sh" roles_line rebuild_line
+    grep -qF "printf '\\\\i %s\\nCOMMIT;\\n' \"\${LOADER_DIR}/sql/grants.sql\"" "${loader}"
+    roles_line="$(sed -n '/^main()/,/^}/{/sql\/roles\.sql/=}' "${loader}")"
+    rebuild_line="$(sed -n '/^main()/,/^}/{/^ *rebuild_views$/=}' "${loader}")"
+    [ -n "${roles_line}" ] && [ -n "${rebuild_line}" ]
+    [ "${roles_line}" -lt "${rebuild_line}" ]
+    if grep -vE '^[[:space:]]*--' "${REPO_ROOT}/services/warehouse/config/loader/sql/roles.sql" |
+        grep -E 'raw_current|SCHEMA mart|ON FUNCTION|ALL FUNCTIONS'; then
+        return 1
+    fi
 }

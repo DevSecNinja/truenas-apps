@@ -35,6 +35,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | App                                                                                           | Purpose                                                                                                               |
 | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html)                             | DNS filtering and ad blocking with Unbound resolver                                                                   |
+| [AirTrail](services/airtrail/README.md)                                                       | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception**       |
 | [Alloy](https://grafana.com/oss/alloy/)                                                       | Telemetry collector — host metrics, container metrics, logs                                                           |
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/)                         | Self-hosted password manager (SQLite-backed, single container)                                                        |
 | [changedetection.io](https://changedetection.io/)                                             | Website change monitoring with browser fetching and notifications                                                     |
@@ -59,11 +60,12 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [OpenClaw](https://github.com/openclaw/openclaw)                                              | Self-hosted personal AI assistant and gateway                                                                         |
 | [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                  |
 | [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                                |
-| [Pocket ID](services/pocket-id/README.md)                                                     | Passkey OIDC provider alongside Entra — **controlled post-merge pilot; not deployed as of 2026-11-22**                |
+| [Pocket ID](services/pocket-id/README.md)                                                     | Passkey OIDC provider alongside Entra for Forward Auth and native app sign-in                                         |
 | [SQLite Web](https://github.com/coleifer/sqlite-web)                                          | SQLite database browser for Home Assistant                                                                            |
 | [Traefik](https://traefik.io/)                                                                | Reverse proxy with automatic SSL via Cloudflare DNS                                                                   |
-| [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID (pilot)                                                        |
-| [TREK](services/trek/README.md)                                                               | Collaborative travel planner with native Pocket ID OIDC; **active, first deployment pending**                         |
+| [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth)                  | SSO authentication via Microsoft Entra ID or Pocket ID                                                                |
+| [TREK](services/trek/README.md)                                                               | Collaborative travel planner with native Pocket ID OIDC                                                               |
+| [TREK exporter](services/trek-export/README.md)                                               | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**         |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
 | [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18, one schema per source; **TripIt and Untappd loaders; first deploy pending** |
@@ -81,25 +83,26 @@ creation. Let the Custom App create its network before applying the reviewed,
 tracked Traefik network entries and running the final `dccd-all`. Coordinate
 scheduled redeploys to prevent Traefik from referencing a missing network.
 
+AirTrail runs on svlnas. Its image gate is cleared by owner-approved
+exceptions; see its
+[adoption status](services/airtrail/README.md#adoption-status-2026-12-16).
+
 The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
 generic/unscoped deployment outside TrueNAS mode can start this stack before
 its Custom App exists; do not use those paths before the activation
 prerequisites are complete.
 
 [Pocket ID](services/pocket-id/README.md), introduced by
-[PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), is a user-approved
-**controlled post-merge pilot**. **As of 2026-11-22**, it is not deployed or
-approved for production reliance. The [current adoption review](services/pocket-id/README.md#current-adoption-review-2026-11-22)
+[PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), is the
+production passkey identity provider on svlnas. [Traefik Forward Auth](services/pocket-id/README.md#traefik-forward-auth-oidc-client)
+offers it next to Entra ID, and Dozzle, AirTrail, Dawarich and TREK sign in
+with it natively. The [adoption review](services/pocket-id/README.md#current-adoption-review-2026-11-22)
 records scoped app/init clearance and the backup-only exception requiring
 review before **2026-12-21**, with no automatic renewal.
-Follow the [ordered deployment and post-enrollment backup runbook](services/pocket-id/README.md#controlled-post-merge-operator-handoff).
-The [local-pilot choice](services/pocket-id/README.md#local-pilot-bootstrap-decision-2026-11-22)
-accepts first-admin claim risk without a technical restriction: immediately
-claim and verify the intended admin; isolate an unexpectedly claimed instance.
-Independent key recovery and real routing/passkey/client acceptance are still
-required. Entra and existing integrations remain unchanged, except that
-[Traefik Forward Auth](services/pocket-id/README.md#traefik-forward-auth-oidc-client)
-now offers Pocket ID as a second login option on svlnas.
+For a rebuild, follow the [fresh deployment runbook](services/pocket-id/README.md#fresh-deployment-runbook);
+its [bootstrap decision](services/pocket-id/README.md#bootstrap-decision-2026-11-22)
+accepts first-admin claim risk on a fresh instance. Keep independent recovery
+of the original app key and backup passphrase.
 
 The unused arr stack (Bazarr, Lidarr, Prowlarr, qBittorrent, Radarr, SABnzbd,
 Sonarr, and Spottarr) was retired from the repository on **2026-10-25**.
@@ -113,22 +116,17 @@ requires operator verification.
 
 [TREK](services/trek/README.md) ([#948](https://github.com/DevSecNinja/truenas-apps/issues/948))
 is a travel planner that signs users in through a dedicated Pocket ID client.
-**As of 2026-12-12**, TREK `5.3.0` is an active app pending its first
-deployment: it has no Compose profile, registry key `trek` declares its
-account and dataset, and its DNS record and Traefik `trek-frontend` attachment
-are in place. The adopted image had no fixable HIGH/CRITICAL findings in a
+TREK `5.3.0` runs on svlnas: it has no Compose profile, registry key `trek`
+declares its account and dataset, and its DNS record and Traefik
+`trek-frontend` attachment are in place. The adopted image had no fixable HIGH/CRITICAL findings in a
 Trivy scan on 2026-12-12; see the
 [adopted release review](services/trek/README.md#adopted-release-530-2026-12-12).
-Follow the [post-merge deployment](services/trek/README.md#post-merge-deployment)
-steps: `dccd-app trek`, preparation, Custom App creation, then `dccd-all`.
 TREK sets `TREK_SERVICES: "off"` to avoid automatic enrollment in upstream
 hosted map services; no community-sharing consent is granted.
 TREK's separate [backup-only exception](services/trek/README.md#temporary-backup-risk-exception-2026-11-22)
 expires **2026-12-22** with no automatic renewal. The owner must review it
 by that date, and immediately because the app image changed to `5.3.0`.
-Pocket's backup exception (**2026-12-21**) applies only to Pocket ID. On
-2026-11-22 and 2026-12-05 the operator reported Pocket ID live in production
-(not independently verified); the Pocket ID status above is historical.
+Pocket's backup exception (**2026-12-21**) applies only to Pocket ID.
 
 ## Personal Home Folders
 
@@ -163,6 +161,7 @@ Create a nested dataset hierarchy in the TrueNAS UI for granular snapshot and ba
 vm-pool/apps          # root — holds the git repo
 vm-pool/apps/services      # parent for all app datasets
 vm-pool/apps/services/adguard
+vm-pool/apps/services/airtrail      # not provisioned yet (pending PR #1397)
 vm-pool/apps/services/alloy
 vm-pool/apps/services/bitwarden
 vm-pool/apps/services/changedetection
@@ -190,6 +189,7 @@ vm-pool/apps/services/sqlite-web
 vm-pool/apps/services/traefik
 vm-pool/apps/services/traefik-forward-auth
 vm-pool/apps/services/trek
+vm-pool/apps/services/trek-export
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
 vm-pool/apps/services/warehouse
@@ -277,6 +277,34 @@ Run it as a TrueNAS cron job:
 ```sh
 bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -k /mnt/vm-pool/apps/age.key
 ```
+
+### Checking the Applied Commit
+
+Every run that gets past the deployment lock and the maintenance marker check writes one run record on exit. It goes to the journal (tag `dccd`, shipped to Grafana Cloud by Alloy) and to `<repo>/.dccd/runs.log` (gitignored, rotated to `runs.log.1` at 1000 lines):
+
+```text
+dccd_run result=ok ts=2026-12-19T20:15:03Z host=svlnas action=deploy scope=truenas old_sha=<40-hex> new_sha=<40-hex> recreated=adguard,traefik failed=none exit=0 duration=84s
+```
+
+- `result`: `ok`, `failed` (non-zero exit or any app error, including a failed backup check) or `skipped` (nothing to deploy)
+- `action`: `deploy`, `decrypt` (`-D`) or `remove` (`-R`); `scope`: `truenas`, `server:<name>`, `app:<name>` or `all`
+- `old_sha`: commit before the pull; `new_sha`: full commit checked out at exit (the applied commit)
+- `recreated` / `failed`: containers Compose recreated or restarted, and apps that failed, or `none`
+
+Fields hold only fixed tokens (SHAs, host, app and container names, counts), never secrets, environment values or commit subjects.
+
+To confirm a merge was applied, compare the full merge commit SHA with `new_sha`:
+
+- **Dozzle (svlnas only)**: open container `dozzle-dccd-runs` and search for the SHA, or use the Dozzle MCP to search `dozzle-dccd-runs` for `new_sha=<sha>`. See [DCCD Run Records](services/dozzle/README.md#dccd-run-records).
+- **On the host**:
+
+  ```sh
+  tail -n 5 /mnt/vm-pool/apps/.dccd/runs.log   # svlnas
+  tail -n 5 /opt/apps/.dccd/runs.log           # svlazext
+  sudo journalctl -t dccd --since -2h --no-pager | grep -F 'dccd_run ' | grep -v -e '@cee' -e runenv
+  ```
+
+`result=skipped` with `new_sha=<merge sha>` still proves the host is at that commit; nothing needed recreating. `recreated=` lists what the run actually restarted.
 
 ### Multi-Server Deployment
 

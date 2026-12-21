@@ -83,12 +83,17 @@ external-endpoints:
     token: "${GATUS_CD_TOKEN}"
     heartbeat:
       interval: 25h
+    # Every alert here needs failure-threshold: 1. Otherwise it inherits the
+    # provider default-alert threshold, and the next successful run resets the
+    # count before a single failed run or missed heartbeat can alert.
     alerts:
       - type: email
-        description: "CD pipeline has not reported in 25 hours"
+        description: "CD pipeline reported a failure or has not reported in 25 hours"
         send-on-resolved: true
+        failure-threshold: 1
         # - type: custom
-        #   description: "CD pipeline has not reported in 25 hours"
+        #   description: "CD pipeline reported a failure or has not reported in 25 hours"
+        #   failure-threshold: 1
 
 endpoints:
   #
@@ -143,6 +148,8 @@ endpoints:
     group: External
     client:
       ignore-redirect: true # Don't follow forward-auth redirect
+      # Internal-only record; Docker DNS forwards to the router, which lacks it.
+      dns-resolver: "udp://${IP_SVLNAS}:53"
     conditions:
       - "[STATUS] == any(200, 302, 303, 307)"
       - "[CERTIFICATE_EXPIRATION] > 48h"
@@ -154,6 +161,8 @@ endpoints:
     group: External
     client:
       ignore-redirect: true # Don't follow forward-auth redirect
+      # Internal-only record; Docker DNS forwards to the router, which lacks it.
+      dns-resolver: "udp://${IP_SVLNAS}:53"
     conditions:
       - "[STATUS] == any(200, 302, 303, 307)"
       - "[CERTIFICATE_EXPIRATION] > 48h"

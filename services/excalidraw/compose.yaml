@@ -71,7 +71,7 @@ services:
       - "traefik.http.routers.excalidraw-rtr.service=excalidraw"
       - "traefik.http.services.excalidraw.loadbalancer.server.port=80"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.excalidraw-monitor.rule=Host(`excalidraw.${DOMAINNAME}`)"
+      - "traefik.http.routers.excalidraw-monitor.rule=Host(`excalidraw.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.excalidraw-monitor.entrypoints=monitoring"
       - "traefik.http.routers.excalidraw-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.excalidraw-monitor.service=excalidraw"
@@ -85,4 +85,5 @@ services:
 networks:
   excalidraw-frontend:
     name: excalidraw-frontend
+    enable_ipv6: false
     driver: bridge

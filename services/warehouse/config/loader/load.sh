@@ -1,7 +1,8 @@
 #!/bin/sh
 # Warehouse loader: a one-shot job that runs with the DCCD backups. It applies
-# the schema migrations, rebuilds the source and mart views, re-creates the
-# roles and grants, loads every new export file from the read-only inbox, and
+# the schema migrations, re-creates the roles, rebuilds the source and mart
+# views together with their grants, loads every new export file from the
+# read-only inbox, and
 # checks the result. It logs counts and file hashes only, never values or
 # file names.
 #
@@ -26,6 +27,10 @@ MAX_FILE_BYTES=${MAX_FILE_BYTES:-33554432}
 # deployment loads them. Windows copies keep the source's modification time
 # once the copy completes.
 SETTLE_SECONDS=${SETTLE_SECONDS:-30}
+# The view rebuild runs as the owner, which has no role timeouts. A reader
+# transaction left open would otherwise block its DROP statements, and with
+# them the deployment and backup, indefinitely.
+REBUILD_LOCK_TIMEOUT_SECONDS=${REBUILD_LOCK_TIMEOUT_SECONDS:-60}
 
 export PGHOST="${PGHOST:-warehouse-db}"
 export PGPORT="${PGPORT:-5432}"
@@ -113,7 +118,9 @@ acquire_lock() {
         exec psql -X -q -v ON_ERROR_STOP=1 -o /dev/null -f "${fifo}" >/dev/null 2>&1
     ) &
     lock_pid=$!
-    exec 3>"${fifo}"
+    # Read-write so the open never blocks: if psql exits before opening the
+    # FIFO (for example, it cannot connect), the loop below still notices.
+    exec 3<>"${fifo}"
     # The server-side timeout bounds the wait even if this script cannot
     # interrupt it; psql then exits and the loop below fails the run.
     printf 'SET lock_timeout = %s;\nSELECT pg_advisory_lock(%s);\n' "'${LOCK_TIMEOUT_SECONDS}s'" "${LOCK_KEY}" >&3
@@ -130,6 +137,17 @@ acquire_lock() {
         sleep 1
         waited=$((waited + 1))
     done
+}
+
+# The lock session must still hold the lock before each step that changes the
+# database; otherwise another loader may already have it. psql would not see a
+# server-side disconnect while it waits on the FIFO, so ask the server.
+require_lock() {
+    held=$(printf '%s\n' "SELECT count(*) FROM pg_locks AS l
+        JOIN pg_stat_activity AS a USING (pid)
+        WHERE l.locktype = 'advisory' AND l.granted AND l.objid = ${LOCK_KEY}
+            AND a.application_name = :'app';" | psql_owner -tA -v app="${lock_app}") || held=""
+    [ "${held}" = 1 ] || fail "lost the loader lock session; stopping before further changes"
 }
 
 # DDL on views would break a pg_dump that is already running.
@@ -200,6 +218,14 @@ register_sources() {
         *[!A-Za-z0-9_,]* | ,* | *, | *,,*) fail "${source}: DROP_KEYS must be comma-separated key names" ;;
         *) ;;
         esac
+        # A new dropped key must not already be in stored history: the loader
+        # cannot rewrite landed records, so that change needs a migration.
+        conflict=$(printf '%s\n' "SELECT count(*) FROM meta.raw_record AS r
+            WHERE r.source = :'source'
+                AND r.record ?| coalesce(string_to_array(nullif(:'drop_keys', ''), ','), '{}');" |
+            psql_owner -tA -v source="${source}" -v drop_keys="${drop_keys}")
+        [ "${conflict}" = 0 ] ||
+            fail "${source}: DROP_KEYS lists keys stored in ${conflict} landed records; add a migration that redacts them first"
         printf '%s\n' "SELECT :'records_path'::jsonpath;" "
 INSERT INTO meta.sources (source, snapshot, records_path, key_expr, drop_keys, config_sha256)
 VALUES (:'source', :'snapshot', :'records_path', :'key_expr',
@@ -226,13 +252,14 @@ WHERE meta.sources.config_sha256 <> excluded.config_sha256;" |
 rebuild_views() {
     defs="${WORK_DIR}/definitions.sql"
     {
-        printf 'BEGIN;\nDROP SCHEMA IF EXISTS mart CASCADE;\n'
+        printf "BEGIN;\nSET LOCAL lock_timeout = '%ss';\n" "${REBUILD_LOCK_TIMEOUT_SECONDS}"
+        printf 'DROP SCHEMA IF EXISTS mart CASCADE;\n'
         for source in ${sources}; do
-            printf 'DROP SCHEMA IF EXISTS %s CASCADE;\n' "${source}"
+            printf 'DROP SCHEMA IF EXISTS "%s" CASCADE;\n' "${source}"
         done
         printf 'DROP VIEW IF EXISTS meta.raw_current CASCADE;\n\\i %s\n' "${LOADER_DIR}/sql/meta.sql"
         for source in ${sources}; do
-            printf 'CREATE SCHEMA %s;\n' "${source}"
+            printf 'CREATE SCHEMA "%s";\n' "${source}"
             for file in "${LOADER_DIR}/sources/${source}/views"/*.sql; do
                 [ -f "${file}" ] && printf '\\i %s\n' "${file}"
             done
@@ -241,9 +268,12 @@ rebuild_views() {
         for file in "${LOADER_DIR}"/mart/*.sql; do
             [ -f "${file}" ] && printf '\\i %s\n' "${file}"
         done
-        printf 'COMMIT;\n'
+        # Grants go in the same transaction, so readers never see the new
+        # views without them.
+        printf '\\i %s\nCOMMIT;\n' "${LOADER_DIR}/sql/grants.sql"
     } >"${defs}"
-    psql_owner -f "${defs}"
+    psql_owner -v source_schemas="${sources}" -f "${defs}" ||
+        fail "the view rebuild failed, for example because a reader held a lock past ${REBUILD_LOCK_TIMEOUT_SECONDS}s; the previous views are unchanged"
     rm -f "${defs}"
 }
 
@@ -255,7 +285,10 @@ load_file() {
     mtime=$5
     # Read through stdin with stderr discarded: no tool here may print the
     # file name, which can itself be personal.
-    sha=$({ sha256sum <"${file}"; } 2>/dev/null | cut -d ' ' -f 1)
+    # Never read past the limit, even if the file grows after its size check.
+    # The redirect covers the group, so an unreadable file yields no hash, and
+    # stderr is redirected first so the shell's open error cannot name it.
+    sha=$({ head -c "$((MAX_FILE_BYTES + 1))" | sha256sum; } 2>/dev/null <"${file}" | cut -d ' ' -f 1)
     case "${sha}" in
     [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
     *)
@@ -273,9 +306,9 @@ load_file() {
     errors="${WORK_DIR}/load-errors.txt"
     # load.sql streams this file through \copy ... FROM PROGRAM, then checks
     # the result before it commits.
-    export LOAD_FILE="${file}"
+    export LOAD_FILE="${file}" LOAD_FILE_NAME="${file##*/}" LOAD_READ_BYTES="$((MAX_FILE_BYTES + 1))"
     if result=$(psql_loader -tA -f "${LOADER_DIR}/sql/load.sql" \
-        -v source="${source}" -v file_sha256="${sha}" -v file_name="${file##*/}" \
+        -v source="${source}" -v file_sha256="${sha}" \
         -v file_mtime="${mtime}" -v loader_version="${LOADER_VERSION}" \
         -v generic_assertions="${LOADER_DIR}/sql/assert.sql" \
         -v source_assertions="${source_assertions}" 2>"${errors}"); then
@@ -362,6 +395,7 @@ load_inbox() {
                 log "${source}: ${label} was modified ${age}s ago; deferred to the next run"
                 continue
             fi
+            require_lock
             load_file "${source}" "${file}" "${label}" "${size}" "${mtime}" || failures=$((failures + 1))
         done
         log "${source}: ${index} inbox files checked"
@@ -391,11 +425,17 @@ main() {
 
     acquire_lock
     apply_migrations
+    require_lock
     register_sources
+    require_lock
+    # Roles first: the rebuild grants its views to these roles in the same
+    # transaction.
+    psql_owner -o /dev/null -f "${LOADER_DIR}/sql/roles.sql"
     wait_for_dumps
+    require_lock
     rebuild_views
-    psql_owner -o /dev/null -v source_schemas="${sources}" -f "${LOADER_DIR}/sql/roles.sql"
     load_inbox
+    require_lock
     check_and_summarise
 
     release_lock

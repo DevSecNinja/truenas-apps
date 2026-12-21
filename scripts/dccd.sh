@@ -45,15 +45,25 @@ BACKUP_CHECK_KILL_AFTER=10 # Grace seconds before SIGKILL once the timeout expir
 GATUS_URL=""               # Gatus instance URL for CD status reporting (e.g., https://status.example.com)
 QUIET=0                    # Quiet mode: suppress output unless deploying or error
 GATUS_DNS_SERVER=""        # DNS server for Gatus curl calls (e.g., 192.168.1.1 — overrides system resolver just for Gatus)
-# GATUS_URL, GATUS_CD_TOKEN, and GATUS_DNS_SERVER can also be sourced from services/gatus/.env (already decrypted on disk)
-# GATUS_DNS_SERVER falls back to IP_DNS_SERVER_1 from the same .env file if -r is not supplied
+# GATUS_URL and GATUS_CD_TOKEN can also be read from services/gatus/.env (already decrypted on disk, never exported)
 _DEPLOY_ERRORS=0       # Count of deployment failures (non-fatal errors logged during deploy)
 _DEPLOY_ATTEMPTED=0    # Count of deployment attempts
 _DEPLOY_CHANGED=0      # Count of apps where containers were recreated/updated
 _DEPLOY_UNCHANGED=0    # Count of apps where no changes were detected
 _DEPLOY_RESTARTED=0    # Count of containers restarted/recreated during deployment
 _DEPLOY_FAILED_APPS=() # Names of failed apps
+_DEPLOY_DEFERRED=()    # Apps waiting for an external network created later in the run
+_DEPLOY_RETRY_PASS=0   # Set to 1 while deferred apps are retried
+_COMPOSE_UP_OUTPUT=""  # Compose output of the last failed compose_up_wait_tolerant
 _DHI_LOGIN_OK=0        # Set to 1 by auto_login_dhi when dhi.io login succeeded (skips file-based check)
+_DEPLOY_RECREATED=()   # Containers Compose reported as recreated/restarted (run record)
+# Commit checked out before this run pulled. A git-update re-exec hands it to
+# the new process in DCCD_REEXEC_OLD_SHA, which is unset here so it never
+# reaches a child process's environment.
+_RUN_OLD_SHA="${DCCD_REEXEC_OLD_SHA:-}"
+unset DCCD_REEXEC_OLD_SHA
+# runs.log rotates to runs.log.1 once it holds this many lines
+_RUN_LOG_MAX_LINES=1000
 # renovate: datasource=github-releases depName=getsops/sops
 SOPS_VERSION="v3.13.3" # SOPS version for secret decryption
 SOPS_INSTALL_DIR=""    # Directory to install SOPS binary (default: <BASE_DIR>/bin)
@@ -64,10 +74,36 @@ SOPS_BIN=""            # Path to SOPS binary (set by ensure_sops)
 # Functions
 ########################################
 
+# Remove the export attribute from secret-looking variables (values stay usable
+# in this shell) so no child process inherits them. SOPS_* is left alone because
+# sops itself reads SOPS_AGE_KEY* from its environment.
+unexport_secret_vars() {
+    local name
+    while IFS= read -r name; do
+        # shellcheck disable=SC2163 # Un-exports the variable named by $name.
+        case "${name}" in
+        SOPS_*) ;;
+        *TOKEN* | *PASSWORD* | *PASSPHRASE* | *SECRET*) export -n "${name}" ;;
+        *) ;;
+        esac
+    done < <(compgen -e)
+}
+
+# Before any external command runs: TrueNAS cron runs this script inside a
+# root-submitted sudo session, and sudo's log_subcmds audit logs every child's
+# argv and environment. Everything up to here and the script-dir lookup below
+# use bash builtins only.
+if [[ "${DCCD_TESTING:-}" != "1" ]]; then
+    unexport_secret_vars
+fi
+
 # Source the vendored log.sh library for severity/kind helpers, journald
 # integration, ANSI/newline injection protection, and TTY-aware colours.
 # See docs/logging.md in DevSecNinja/dotfiles for the full API.
-_DCCD_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_dccd_source="${BASH_SOURCE[0]}"
+[[ "${_dccd_source}" == */* ]] || _dccd_source="./${_dccd_source}"
+_dccd_source_dir="${_dccd_source%/*}"
+_DCCD_SCRIPT_DIR="$(cd "${_dccd_source_dir:-/}" && pwd)"
 # shellcheck source=lib/log.sh disable=SC1091
 . "${_DCCD_SCRIPT_DIR}/lib/log.sh"
 # shellcheck source=lib/deployment-lock.sh disable=SC1091
@@ -435,7 +471,7 @@ check_dhi_login() {
     [ "${#files_to_scan[@]}" -eq 0 ] && return 0
 
     # No dhi.io images in scope — nothing to check
-    if ! grep -l "dhi\.io/" "${files_to_scan[@]}" 2>/dev/null | grep -q .; then
+    if ! grep -qs "dhi\.io/" "${files_to_scan[@]}"; then
         return 0
     fi
 
@@ -444,7 +480,7 @@ check_dhi_login() {
     # run via sudo, so check root's config (/root/.docker/config.json).
     local docker_cfg
     docker_cfg=$(${SUDO} cat /root/.docker/config.json 2>/dev/null || true)
-    if [ -z "${docker_cfg}" ] || ! printf '%s' "${docker_cfg}" | grep -q '"dhi\.io"'; then
+    if [ -z "${docker_cfg}" ] || ! grep -q '"dhi\.io"' <<<"${docker_cfg}"; then
         log_error "One or more compose files reference dhi.io images but Docker is not logged in."
         log_error "Automated (recommended): add credentials to services/shared/env/secret.sops.env:"
         log_error "DOCKERHUB_USERNAME=<your-dockerhub-username>"
@@ -642,6 +678,9 @@ record_container_restarts() {
     local count
     count=$(printf '%s\n' "${containers}" | grep -c .)
     _DEPLOY_RESTARTED=$((_DEPLOY_RESTARTED + count))
+    local -a _restarted
+    mapfile -t _restarted <<<"${containers}"
+    _DEPLOY_RECREATED+=("${_restarted[@]}")
 
     log_rule RESULT "${app_name}"
     log_result "${count} container(s) restarted:"
@@ -749,6 +788,9 @@ done'
 # Verify every Compose-managed database backup container has exited successfully
 # within the configured freshness window. Active jobs are allowed to finish for
 # up to WAIT_TIMEOUT seconds, shared across all backup containers.
+# Other one-shot services opt in with the label dccd.backup=oneshot: they get
+# the same exit, timestamp and freshness checks and must log exactly one
+# "dccd.backup: complete" line (and no "dccd.backup: failed" line) per run.
 # Optional $1 scopes discovery to a Compose project; empty checks all projects.
 check_backup_jobs() {
     local all_containers backup_containers
@@ -760,13 +802,15 @@ check_backup_jobs() {
         ${SUDO} docker ps -a \
             --filter "label=com.docker.compose.service" \
             "${project_filter[@]}" \
-            --format '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Label "dccd.backup-jobs"}}' \
+            --format '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Label "dccd.backup-jobs"}}\t{{.Label "dccd.backup"}}' \
             2>/dev/null
     ); then
         log_error "Unable to discover database backup containers"
         return 1
     fi
-    backup_containers=$(printf '%s\n' "${all_containers}" | awk -F '\t' '$3 ~ /-db-backup$/')
+    # Empty fields become "-": read collapses consecutive tab separators.
+    backup_containers=$(printf '%s\n' "${all_containers}" | awk 'BEGIN { FS = OFS = "\t" }
+        $3 ~ /-db-backup$/ || $5 != "" { for (i = 1; i <= 5; i++) if ($i == "") $i = "-"; print }')
 
     if [ -z "${backup_containers}" ]; then
         log_warn "No database backup containers found; skipping backup freshness check"
@@ -781,10 +825,19 @@ check_backup_jobs() {
 
     local checked=0
     local failed=0
-    local container_id container_name service_name expected_jobs
-    while IFS=$'\t' read -r container_id container_name service_name expected_jobs; do
+    local container_id container_name service_name expected_jobs backup_mode
+    while IFS=$'\t' read -r container_id container_name service_name expected_jobs backup_mode; do
         [ -z "${container_id}" ] && continue
         checked=$((checked + 1))
+        [ "${expected_jobs}" = "-" ] && expected_jobs=""
+        # The -db-backup naming convention wins; otherwise the label decides.
+        if [[ "${service_name}" == *-db-backup ]]; then
+            backup_mode=""
+        elif [ "${backup_mode}" != "oneshot" ]; then
+            log_error "${container_name}: invalid dccd.backup label (only oneshot is supported)"
+            failed=$((failed + 1))
+            continue
+        fi
 
         local state exit_code started_at finished_at
         local inspect_output=""
@@ -861,6 +914,34 @@ check_backup_jobs() {
             ); then
                 log_error "${container_name}: unable to read backup logs"
                 failed=$((failed + 1))
+                continue
+            fi
+
+            local age_display
+            if [ "${age_seconds}" -lt 3600 ]; then
+                age_display="$((age_seconds / 60))m"
+            else
+                age_display="$((age_seconds / 60 / 60))h"
+            fi
+
+            if [ "${backup_mode}" = "oneshot" ]; then
+                local oneshot_line oneshot_completions=0 oneshot_failed=0
+                while IFS= read -r oneshot_line; do
+                    if [[ "${oneshot_line}" =~ ^dccd\.backup:\ complete([[:space:]]|$) ]]; then
+                        oneshot_completions=$((oneshot_completions + 1))
+                    elif [[ "${oneshot_line}" =~ ^dccd\.backup:\ failed([[:space:]]|$) ]]; then
+                        oneshot_failed=1
+                    fi
+                done <<<"${backup_logs}"
+                if [ "${oneshot_failed}" -eq 1 ]; then
+                    log_error "${container_name}: backup job reported a failure"
+                    failed=$((failed + 1))
+                elif [ "${oneshot_completions}" -ne 1 ]; then
+                    log_error "${container_name}: expected one 'dccd.backup: complete' line in this run, found ${oneshot_completions}"
+                    failed=$((failed + 1))
+                else
+                    log_result "${service_name}: successful backup job confirmed in logs (${age_display} ago)"
+                fi
                 continue
             fi
 
@@ -973,12 +1054,6 @@ check_backup_jobs() {
                 continue
             fi
 
-            local age_display
-            if [ "${age_seconds}" -lt 3600 ]; then
-                age_display="$((age_seconds / 60))m"
-            else
-                age_display="$((age_seconds / 60 / 60))h"
-            fi
             log_result "${service_name}: successful backup confirmed in logs (${age_display} ago)"
         fi
     done <<<"${backup_containers}"
@@ -1099,148 +1174,216 @@ redeploy_truenas_apps() {
         exit 1
     fi
 
+    _DEPLOY_DEFERRED=()
+    local app_dir
     for app_dir in "${src_dir}"/*/; do
-        local app_name
-        app_name=$(basename "${app_dir}")
-
-        # TrueNAS does not allow underscores in app names. Strip leading
-        # underscores so directory names like _bootstrap map to the TrueNAS
-        # app name "bootstrap" while preserving the sort-first behaviour.
-        local truenas_app_name="${app_name#_}"
-        local project_name="ix-${truenas_app_name}"
-        local app_config_dir="${TRUENAS_APPS_BASE}/${truenas_app_name}/versions"
-
-        # If APP_FILTER is set, only deploy the matching app
-        if [ -n "${APP_FILTER}" ] && [ "${app_name}" != "${APP_FILTER}" ]; then
-            continue
-        fi
-
-        # If EXCLUDE is set and the app matches, skip it
-        if [ -n "${EXCLUDE}" ] && [[ "${app_name}" == *"${EXCLUDE}"* ]]; then
-            log_state "Skipping excluded app '${app_name}'"
-            continue
-        fi
-
-        # Skip empty directories (stale dataset mount points after a service is retired)
-        if [ ! -f "${app_dir}/compose.yaml" ] && [ ! -f "${app_dir}/compose.yml" ] &&
-            [ ! -f "${app_dir}/docker-compose.yaml" ] && [ ! -f "${app_dir}/docker-compose.yml" ]; then
-            continue
-        fi
-
-        if [ ! -d "${app_config_dir}" ]; then
-            log_info "TrueNAS app config directory not found: ${app_config_dir}, skipping..."
-            continue
-        fi
-
-        # Auto-detect the version directory (use the latest/only version)
-        local version_dir
-        version_dir=$(find "${app_config_dir}" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-
-        if [ -z "${version_dir}" ]; then
-            log_error "No version directory found in ${app_config_dir}, skipping..."
-            continue
-        fi
-
-        local rendered_dir="${version_dir}/templates/rendered"
-        local compose_file="${rendered_dir}/docker-compose.yaml"
-
-        if [ ! -f "${compose_file}" ]; then
-            log_error "Compose file not found: ${compose_file}, skipping..."
-            continue
-        fi
-
-        local version
-        version=$(basename "${version_dir}")
-
-        # Validate the compose file before touching any running containers
-        if ! ${SUDO} docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-name "${project_name}" --file "${compose_file}" config --quiet 2>/dev/null; then
-            log_warn "${app_name}: Skipping deployment — compose config validation failed"
-            continue
-        fi
-
-        # Skip apps where all services require a profile that isn't active
-        local _services
-        _services=$(${SUDO} docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-name "${project_name}" --file "${compose_file}" config --services 2>/dev/null)
-        if [ -z "${_services}" ]; then
-            log_info "${app_name}: Skipping — no services match active profiles"
-            continue
-        fi
-
-        log_state "Deploying TrueNAS app ${app_name} (version ${version}, project ${project_name})"
-        _DEPLOY_ATTEMPTED=$((_DEPLOY_ATTEMPTED + 1))
-
-        # Compute and export a hash of the app's watched config path so compose.yaml
-        # labels that reference ${CONFIG_HASH:-} change when config files change,
-        # causing Docker Compose to recreate affected containers automatically.
-        # Read the config.watch label from the git-tracked compose file (not the
-        # TrueNAS-rendered one) so the setting is version-controlled with the app.
-        local config_watch
-        local git_compose="${BASE_DIR}/services/${app_name}/compose.yaml"
-        config_watch=$(get_config_watch_path "${git_compose}")
-        CONFIG_HASH=$(compute_config_hash "${BASE_DIR}/services/${app_name}" "${config_watch}")
-        export CONFIG_HASH
-        # Persist CONFIG_HASH to .env for compose interpolation; see write_config_hash_env.
-        write_config_hash_env "${BASE_DIR}/services/${app_name}" "${CONFIG_HASH}"
-
-        # Capture image state before pulling so we can report what changed
-        local img_before
-        # shellcheck disable=SC2310  # || true is intentional; function may fail when no containers exist
-        img_before=$(get_project_image_info "${project_name}") || true
-
-        # Pull images (unless NO_PULL is set)
-        if [ "${NO_PULL}" -eq 0 ]; then
-            pull_compose_images_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}"
-        else
-            log_state "Skipping image pull for ${app_name} (no-pull mode)"
-        fi
-
-        # Deploy
-        log_state "Starting containers for ${app_name}"
-        if [[ "${project_name}" == *bootstrap* ]]; then
-            # One-shot project: run in foreground and abort when the container exits.
-            # --abort-on-container-exit is incompatible with -d, which is fine — we
-            # want to block until the init work is done before deploying later apps.
-            log_info "${app_name} output suppressed — check 'sudo docker compose --project-name ${project_name} logs' if needed"
-            local bootstrap_output
-            # shellcheck disable=SC2310  # set -e disable in `if !` is acceptable here; we handle the failure explicitly
-            if ! bootstrap_output=$(run_compose_command \
-                --project-name "${project_name}" \
-                --file "${compose_file}" \
-                up \
-                --build \
-                --abort-on-container-exit \
-                2>&1); then
-                log_error "${app_name} one-shot container failed - check 'sudo docker compose --project-name ${project_name} logs' for details"
-                printf '%s\n' "${bootstrap_output}" | log_data ERROR "${app_name}: Docker Compose failed"
-                dump_project_logs_tail "${project_name}"
-                _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
-                _DEPLOY_FAILED_APPS+=("${app_name}")
-            fi
-        else
-            # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-            if ! compose_up_wait_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}" >/dev/null; then
-                log_error "${app_name} deployment failed - see Compose error and container diagnostics"
-                dump_project_logs_tail "${project_name}"
-                _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
-                _DEPLOY_FAILED_APPS+=("${app_name}")
-            fi
-        fi
-
-        # Report which images changed (or not) and track changed/unchanged counts
-        local img_after
-        # shellcheck disable=SC2310  # || true is intentional; function may fail when no containers exist
-        img_after=$(get_project_image_info "${project_name}") || true
-        log_image_changes "${app_name}" "${img_before}" "${img_after}"
-        if [ -n "${img_before}" ] && [ -n "${img_after}" ]; then
-            if [ "${img_before}" != "${img_after}" ]; then
-                _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-            else
-                _DEPLOY_UNCHANGED=$((_DEPLOY_UNCHANGED + 1))
-            fi
-        elif [ -z "${img_before}" ] && [ -n "${img_after}" ]; then
-            _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-        fi
+        deploy_truenas_app "${app_dir}"
     done
+    retry_deferred_deploys deploy_truenas_app
+}
+
+# Deploy one TrueNAS Custom App from its services/<app>/ directory.
+# Arguments: $1 = app directory (with trailing slash)
+deploy_truenas_app() {
+    local app_dir=$1
+    local app_name
+    app_name=$(basename "${app_dir}")
+
+    # TrueNAS does not allow underscores in app names. Strip leading
+    # underscores so directory names like _bootstrap map to the TrueNAS
+    # app name "bootstrap" while preserving the sort-first behaviour.
+    local truenas_app_name="${app_name#_}"
+    local project_name="ix-${truenas_app_name}"
+    local app_config_dir="${TRUENAS_APPS_BASE}/${truenas_app_name}/versions"
+
+    # If APP_FILTER is set, only deploy the matching app
+    if [ -n "${APP_FILTER}" ] && [ "${app_name}" != "${APP_FILTER}" ]; then
+        return 0
+    fi
+
+    # If EXCLUDE is set and the app matches, skip it
+    if [ -n "${EXCLUDE}" ] && [[ "${app_name}" == *"${EXCLUDE}"* ]]; then
+        log_state "Skipping excluded app '${app_name}'"
+        return 0
+    fi
+
+    # Skip empty directories (stale dataset mount points after a service is retired)
+    if [ ! -f "${app_dir}/compose.yaml" ] && [ ! -f "${app_dir}/compose.yml" ] &&
+        [ ! -f "${app_dir}/docker-compose.yaml" ] && [ ! -f "${app_dir}/docker-compose.yml" ]; then
+        return 0
+    fi
+
+    if [ ! -d "${app_config_dir}" ]; then
+        log_info "TrueNAS app config directory not found: ${app_config_dir}, skipping..."
+        return 0
+    fi
+
+    # Auto-detect the version directory (use the latest/only version)
+    local version_dir
+    version_dir=$(find "${app_config_dir}" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+
+    if [ -z "${version_dir}" ]; then
+        log_error "No version directory found in ${app_config_dir}, skipping..."
+        return 0
+    fi
+
+    local rendered_dir="${version_dir}/templates/rendered"
+    local compose_file="${rendered_dir}/docker-compose.yaml"
+
+    if [ ! -f "${compose_file}" ]; then
+        log_error "Compose file not found: ${compose_file}, skipping..."
+        return 0
+    fi
+
+    local version
+    version=$(basename "${version_dir}")
+
+    # Validate the compose file before touching any running containers
+    if ! ${SUDO} docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-name "${project_name}" --file "${compose_file}" config --quiet 2>/dev/null; then
+        log_warn "${app_name}: Skipping deployment — compose config validation failed"
+        return 0
+    fi
+
+    # Skip apps where all services require a profile that isn't active
+    local _services
+    _services=$(${SUDO} docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-name "${project_name}" --file "${compose_file}" config --services 2>/dev/null)
+    if [ -z "${_services}" ]; then
+        log_info "${app_name}: Skipping — no services match active profiles"
+        return 0
+    fi
+
+    log_state "Deploying TrueNAS app ${app_name} (version ${version}, project ${project_name})"
+    _DEPLOY_ATTEMPTED=$((_DEPLOY_ATTEMPTED + 1))
+
+    # Compute and export a hash of the app's watched config path so compose.yaml
+    # labels that reference ${CONFIG_HASH:-} change when config files change,
+    # causing Docker Compose to recreate affected containers automatically.
+    # Read the config.watch label from the git-tracked compose file (not the
+    # TrueNAS-rendered one) so the setting is version-controlled with the app.
+    local config_watch
+    local git_compose="${BASE_DIR}/services/${app_name}/compose.yaml"
+    config_watch=$(get_config_watch_path "${git_compose}")
+    CONFIG_HASH=$(compute_config_hash "${BASE_DIR}/services/${app_name}" "${config_watch}")
+    export CONFIG_HASH
+    # Persist CONFIG_HASH to .env for compose interpolation; see write_config_hash_env.
+    write_config_hash_env "${BASE_DIR}/services/${app_name}" "${CONFIG_HASH}"
+
+    # Capture image state before pulling so we can report what changed
+    local img_before
+    # shellcheck disable=SC2310  # || true is intentional; function may fail when no containers exist
+    img_before=$(get_project_image_info "${project_name}") || true
+
+    # Pull images (unless NO_PULL is set)
+    if [ "${NO_PULL}" -eq 0 ]; then
+        pull_compose_images_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}"
+    else
+        log_state "Skipping image pull for ${app_name} (no-pull mode)"
+    fi
+
+    # Deploy
+    log_state "Starting containers for ${app_name}"
+    if [[ "${project_name}" == *bootstrap* ]]; then
+        # One-shot project: run in foreground and abort when the container exits.
+        # --abort-on-container-exit is incompatible with -d, which is fine — we
+        # want to block until the init work is done before deploying later apps.
+        log_info "${app_name} output suppressed — check 'sudo docker compose --project-name ${project_name} logs' if needed"
+        local bootstrap_output
+        # shellcheck disable=SC2310  # set -e disable in `if !` is acceptable here; we handle the failure explicitly
+        if ! bootstrap_output=$(run_compose_command \
+            --project-name "${project_name}" \
+            --file "${compose_file}" \
+            up \
+            --build \
+            --abort-on-container-exit \
+            2>&1); then
+            log_error "${app_name} one-shot container failed - check 'sudo docker compose --project-name ${project_name} logs' for details"
+            printf '%s\n' "${bootstrap_output}" | log_data ERROR "${app_name}: Docker Compose failed"
+            dump_project_logs_tail "${project_name}"
+            _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
+            _DEPLOY_FAILED_APPS+=("${app_name}")
+        fi
+    else
+        # shellcheck disable=SC2310  # failure is handled by the surrounding if block
+        if ! compose_up_wait_tolerant "${app_name}" --project-name "${project_name}" --file "${compose_file}" >/dev/null; then
+            # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
+            if defer_missing_external_network "${app_name}" "${app_dir}" "${_COMPOSE_UP_OUTPUT}"; then
+                return 0
+            fi
+            log_error "${app_name} deployment failed - see Compose error and container diagnostics"
+            log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
+            dump_project_logs_tail "${project_name}"
+            _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
+            _DEPLOY_FAILED_APPS+=("${app_name}")
+        fi
+    fi
+
+    # Report which images changed (or not) and track changed/unchanged counts
+    local img_after
+    # shellcheck disable=SC2310  # || true is intentional; function may fail when no containers exist
+    img_after=$(get_project_image_info "${project_name}") || true
+    log_image_changes "${app_name}" "${img_before}" "${img_after}"
+    if [ -n "${img_before}" ] && [ -n "${img_after}" ]; then
+        if [ "${img_before}" != "${img_after}" ]; then
+            _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
+        else
+            _DEPLOY_UNCHANGED=$((_DEPLOY_UNCHANGED + 1))
+        fi
+    elif [ -z "${img_before}" ] && [ -n "${img_after}" ]; then
+        _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
+    fi
+}
+
+# Compose rejects a project whose external network does not exist yet. Apps
+# deploy alphabetically, so a consumer such as Alloy or Traefik can run before
+# the app that creates the network, typically after networks were recreated.
+EXTERNAL_NETWORK_MISSING_PATTERN='declared as external, but could not be found'
+
+# Queue an app for one retry after the remaining apps when its deployment
+# failed only because an external network does not exist yet. The attempt is
+# not counted, so the retry is the one that reaches the deployment summary.
+# Arguments: $1 = app name, $2 = argument the retry passes to the deploy function,
+#            $3 = Compose output of the failed deployment
+# Returns: 0 when deferred, 1 when the caller must record the failure
+defer_missing_external_network() {
+    local app_name=$1 retry_arg=$2 deploy_output=$3
+
+    if [ "${_DEPLOY_RETRY_PASS}" -eq 1 ]; then
+        return 1
+    fi
+    if ! grep -qF "${EXTERNAL_NETWORK_MISSING_PATTERN}" <<<"${deploy_output}"; then
+        return 1
+    fi
+
+    log_warn "${app_name}: an external network does not exist yet; retrying after the remaining apps"
+    _DEPLOY_DEFERRED+=("${retry_arg}")
+    _DEPLOY_ATTEMPTED=$((_DEPLOY_ATTEMPTED - 1))
+    return 0
+}
+
+log_missing_external_network_hint() {
+    if grep -qF "${EXTERNAL_NETWORK_MISSING_PATTERN}" <<<"$1"; then
+        log_hint "An external network still did not exist after every other app deployed. Check that the app that creates it deployed successfully."
+    fi
+}
+
+# Retry deferred apps once, in their original order, after every other app.
+# Arguments: $1 = deploy function, called with each deferred argument
+retry_deferred_deploys() {
+    local deploy_fn=$1
+
+    if [ "${#_DEPLOY_DEFERRED[@]}" -eq 0 ]; then
+        return 0
+    fi
+
+    local -a deferred=("${_DEPLOY_DEFERRED[@]}")
+    _DEPLOY_DEFERRED=()
+    log_state "Retrying ${#deferred[@]} app(s) that use an external network created later in this run"
+    _DEPLOY_RETRY_PASS=1
+    local retry_arg
+    for retry_arg in "${deferred[@]}"; do
+        "${deploy_fn}" "${retry_arg}"
+    done
+    _DEPLOY_RETRY_PASS=0
 }
 
 # Remove a compose project by stopping its containers and removing its networks.
@@ -1379,12 +1522,17 @@ pull_compose_images_tolerant() {
 # Args: $1 = app_name (for log messages); $2…$N = compose flag args
 #       (e.g. --project-name X --file Y --file Z)
 # Globals: SUDO, WAIT_TIMEOUT, COMPOSE_PROFILE_ARGS (via run_compose_command)
-# Outputs: deploy output to stdout on real failure; nothing on success
+# Outputs: deploy output to stdout and _COMPOSE_UP_OUTPUT on real failure;
+#          nothing on success. Callers that classify the failure should call
+#          this in the current shell and read _COMPOSE_UP_OUTPUT: capturing
+#          stdout with $(...) runs it in a subshell and loses the
+#          _DEPLOY_RESTARTED update from record_container_restarts.
 # Returns: 0 on success (incl. healthcheck-fallback success), 1 on real failure
 compose_up_wait_tolerant() {
     local app_name=$1
     shift
     local out rc
+    _COMPOSE_UP_OUTPUT=""
     out=$(run_compose_command "$@" up -d --build --quiet-pull --wait --wait-timeout "${WAIT_TIMEOUT}" 2>&1)
     rc=$?
     if [ "${rc}" -eq 0 ]; then
@@ -1392,7 +1540,7 @@ compose_up_wait_tolerant() {
         return 0
     fi
 
-    if echo "${out}" | grep -q "has no healthcheck configured"; then
+    if grep -q "has no healthcheck configured" <<<"${out}"; then
         # Verify the containers actually came up before declaring success.
         local running_count
         running_count=$(run_compose_command "$@" ps --status=running --quiet 2>/dev/null | wc -l)
@@ -1410,7 +1558,8 @@ compose_up_wait_tolerant() {
 
     # Cron may hide stdout; keep the actual Compose failure on stderr.
     printf '%s\n' "${out}" | log_data ERROR "${app_name}: Docker Compose failed (exit ${rc})"
-    # Preserve stdout for callers that classify specific Compose errors.
+    # Preserve the output for callers that classify specific Compose errors.
+    _COMPOSE_UP_OUTPUT="${out}"
     echo "${out}"
     return 1
 }
@@ -1481,13 +1630,15 @@ redeploy_compose_file() {
         if grep -q "Recreate" "${TMPRESTART}"; then
             log_info "Redeploying compose file for ${file}"
             _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-            local deploy_output
             # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-            if ! deploy_output=$(compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}"); then
-                log_error "Failed to deploy ${file} - containers may be unhealthy"
-                if echo "${deploy_output}" | grep -q "declared as external, but could not be found"; then
-                    log_hint "An external network has not been created yet. This usually means a dependency app deploys later (alphabetically). Re-run the deployment to resolve this."
+            if ! compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}" >/dev/null; then
+                # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
+                if defer_missing_external_network "${app_name}" "${file}" "${_COMPOSE_UP_OUTPUT}"; then
+                    _DEPLOY_CHANGED=$((_DEPLOY_CHANGED - 1))
+                    return 0
                 fi
+                log_error "Failed to deploy ${file} - containers may be unhealthy"
+                log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
                 _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
                 _DEPLOY_FAILED_APPS+=("${app_name}")
             fi
@@ -1498,17 +1649,62 @@ redeploy_compose_file() {
     else
         log_state "Redeploying compose file for ${file}"
         _DEPLOY_CHANGED=$((_DEPLOY_CHANGED + 1))
-        local deploy_output
         # shellcheck disable=SC2310  # failure is handled by the surrounding if block
-        if ! deploy_output=$(compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}"); then
-            log_error "Failed to deploy ${file} - containers may be unhealthy"
-            if echo "${deploy_output}" | grep -q "declared as external, but could not be found"; then
-                log_hint "An external network has not been created yet. This usually means a dependency app deploys later (alphabetically). Re-run the deployment to resolve this."
+        if ! compose_up_wait_tolerant "${app_name}" "${compose_file_args[@]}" >/dev/null; then
+            # shellcheck disable=SC2310  # the return code selects deferral, it is not an error
+            if defer_missing_external_network "${app_name}" "${file}" "${_COMPOSE_UP_OUTPUT}"; then
+                _DEPLOY_CHANGED=$((_DEPLOY_CHANGED - 1))
+                return 0
             fi
+            log_error "Failed to deploy ${file} - containers may be unhealthy"
+            log_missing_external_network_hint "${_COMPOSE_UP_OUTPUT}"
             _DEPLOY_ERRORS=$((_DEPLOY_ERRORS + 1))
             _DEPLOY_FAILED_APPS+=("${app_name}")
         fi
     fi
+}
+
+# Deploy compose files in the given order (standard and server mode), then
+# retry the ones deferred for a missing external network.
+# Arguments: $@ = compose files
+redeploy_compose_files() {
+    _DEPLOY_DEFERRED=()
+    local file
+    for file in "$@"; do
+        deploy_compose_app "${file}"
+    done
+    retry_deferred_deploys deploy_compose_app
+}
+
+# Apply the app filter, exclusion and server override for one compose file,
+# then deploy it.
+# Arguments: $1 = compose file
+deploy_compose_app() {
+    local file=$1
+    local dir
+    dir=$(dirname "${file}")
+
+    # If APP_FILTER is set, only deploy the matching app
+    if [ -n "${APP_FILTER}" ] && [ "${dir##*/}" != "${APP_FILTER}" ]; then
+        return 0
+    fi
+
+    # If EXCLUDE is set and the directory contains the pattern, skip it
+    if [ -n "${EXCLUDE}" ] && [[ "${dir}" == *"${EXCLUDE}"* ]]; then
+        return 0
+    fi
+
+    # Check for a server-specific compose override file
+    local -a override_args=()
+    if [ -n "${SERVER_NAME}" ]; then
+        local override_file="${dir}/compose.${SERVER_NAME}.yaml"
+        if [ -f "${override_file}" ]; then
+            log_info "Applying server override: ${override_file}"
+            override_args=("${override_file}")
+        fi
+    fi
+
+    redeploy_compose_file "${file}" "${override_args[@]}"
 }
 
 # sync_host_init — mirror host-init.sh and its log.sh dependency to unencrypted
@@ -1684,6 +1880,8 @@ update_compose_files() {
 
         # Re-read local hash now that we are confirmed on the correct branch
         local_hash=$(git "${GIT_OPTS[@]}" rev-parse HEAD)
+        # Keep the pre-pull commit handed over by a git-update re-exec.
+        _RUN_OLD_SHA="${_RUN_OLD_SHA:-${local_hash}}"
         local short_local="${local_hash:0:7}"
         local short_remote="${remote_hash:0:7}"
 
@@ -1719,7 +1917,7 @@ update_compose_files() {
                     # Invoke via bash so re-exec works even when the script file
                     # itself is not marked executable (common on TrueNAS Scale
                     # where the cron entry runs `bash /path/to/dccd.sh`).
-                    exec bash "${_SCRIPT_PATH}" "${_ORIG_ARGS[@]}"
+                    DCCD_REEXEC_OLD_SHA="${_RUN_OLD_SHA}" exec bash "${_SCRIPT_PATH}" "${_ORIG_ARGS[@]}"
                 fi
 
                 # Clean up any services that were removed by the incoming commits
@@ -1806,37 +2004,7 @@ update_compose_files() {
                 done < <(discover_compose_files)
             fi
 
-            for file in "${other_files[@]}" "${traefik_files[@]}"; do
-                # Extract the directory containing the file
-                dir=$(dirname "${file}")
-
-                # If APP_FILTER is set, only deploy the matching app
-                if [ -n "${APP_FILTER}" ]; then
-                    if [ "${dir##*/}" != "${APP_FILTER}" ]; then
-                        continue
-                    fi
-                fi
-
-                # If EXCLUDE is set
-                if [ -n "${EXCLUDE}" ]; then
-                    # If the directory does not contain the exclude pattern
-                    if [[ "${dir}" == *"${EXCLUDE}"* ]]; then
-                        continue
-                    fi
-                fi
-
-                # Check for a server-specific compose override file
-                local -a override_args=()
-                if [ -n "${SERVER_NAME}" ]; then
-                    local override_file="${dir}/compose.${SERVER_NAME}.yaml"
-                    if [ -f "${override_file}" ]; then
-                        log_info "Applying server override: ${override_file}"
-                        override_args=("${override_file}")
-                    fi
-                fi
-
-                redeploy_compose_file "${file}" "${override_args[@]}"
-            done
+            redeploy_compose_files "${other_files[@]}" "${traefik_files[@]}"
         fi
     fi
 
@@ -1890,9 +2058,182 @@ update_compose_files() {
 
 }
 
+# Set shell variable $3 (unexported) to the value of key $2 in dotenv file $1.
+# Builtins only: no value reaches a child process argv or environment, which
+# sudo's log_subcmds audit would log. The last assignment wins, as with
+# `source`. Returns 1 when the key is absent.
+read_dotenv_value() {
+    local file="$1" key="$2" var="$3" line value found=1
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%$'\r'}"
+        [ "${line#"${key}="}" != "${line}" ] || continue
+        value="${line#"${key}="}"
+        if [ "${#value}" -ge 2 ]; then
+            case "${value}" in
+            \"*\" | \'*\') value="${value:1:${#value}-2}" ;;
+            *) ;;
+            esac
+        fi
+        found=0
+    done <"${file}"
+    [ "${found}" -eq 0 ] || return 1
+    printf -v "${var}" '%s' "${value}"
+}
+
 # Simple URL encoding for query string values (handles spaces and common special chars)
 url_encode_simple() {
     printf '%s' "$1" | sed 's/ /%20/g; s/&/%26/g; s/=/%3D/g; s/#/%23/g; s|/|%2F|g'
+}
+
+# Run record: one `dccd_run` line per run that proves which commit a host
+# applied and which containers it recreated. It goes to the journal (tag dccd)
+# and to <BASE_DIR>/.dccd/runs.log, which the dozzle-dccd-runs container prints
+# so Dozzle can show it. Every field is a fixed token: result, host, commit
+# SHAs, app and container names, counts. Never add environment values, secrets,
+# commit subjects or URLs: the line also reaches logger's argv, which sudo's
+# log_subcmds audit records.
+
+# Create the run log before any deployment, so the dozzle-dccd-runs bind mount
+# finds it and Docker does not create a root-owned directory in its place.
+prepare_run_log() {
+    local dir="${BASE_DIR}/.dccd"
+    if [ -L "${dir}" ] || [ -L "${dir}/runs.log" ]; then
+        log_warn "Refusing a symlink at ${dir}; run records reach the journal only"
+        return 1
+    fi
+    if ! (umask 022 && mkdir -p "${dir}" && : >>"${dir}/runs.log") 2>/dev/null; then
+        log_warn "Unable to create ${dir}/runs.log; run records reach the journal only"
+        return 1
+    fi
+}
+
+# Succeed when $1 is a full SHA-1 or SHA-256 commit ID.
+is_commit_sha() {
+    [[ "$1" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]
+}
+
+# Print the commit checked out in BASE_DIR, or "unknown".
+current_run_sha() {
+    local sha
+    sha=$(git -C "${BASE_DIR}" -c "safe.directory=${BASE_DIR}" rev-parse --verify --quiet HEAD 2>/dev/null) || sha=""
+    if is_commit_sha "${sha}"; then
+        printf '%s' "${sha}"
+    else
+        printf 'unknown'
+    fi
+}
+
+# Print the arguments as a comma-separated list, or "none". Drops characters
+# outside [A-Za-z0-9_.-] and duplicates, and keeps at most 20 names plus "+N".
+format_run_names() {
+    local -A seen=()
+    local -a names=()
+    local name list extra=0
+    for name in "$@"; do
+        name="${name//[^A-Za-z0-9_.-]/}"
+        if [ -z "${name}" ] || [ -n "${seen[${name}]:-}" ]; then
+            continue
+        fi
+        seen["${name}"]=1
+        if [ "${#names[@]}" -lt 20 ]; then
+            names+=("${name}")
+        else
+            extra=$((extra + 1))
+        fi
+    done
+    if [ "${#names[@]}" -eq 0 ]; then
+        printf 'none'
+        return 0
+    fi
+    list=$(
+        IFS=,
+        printf '%s' "${names[*]}"
+    )
+    [ "${extra}" -eq 0 ] || list="${list},+${extra}"
+    printf '%s' "${list}"
+}
+
+# Print the run record. Arguments: $1 = script exit code
+format_run_record() {
+    local exit_code="$1" action result scope host old new ts duration="unknown"
+    [[ "${exit_code}" =~ ^[0-9]+$ ]] || exit_code=1
+
+    if [ -n "${REMOVE_APP}" ]; then
+        action="remove"
+        scope="app:${REMOVE_APP}"
+    else
+        action="deploy"
+        [ "${DECRYPT_ONLY}" -eq 0 ] || action="decrypt"
+        if [ -n "${APP_FILTER}" ]; then
+            scope="app:${APP_FILTER}"
+        elif [ -n "${SERVER_NAME}" ]; then
+            scope="server:${SERVER_NAME}"
+        elif [ "${TRUENAS}" -eq 1 ]; then
+            scope="truenas"
+        else
+            scope="all"
+        fi
+    fi
+    scope="${scope//[^A-Za-z0-9_.:-]/}"
+
+    if [ "${exit_code}" -ne 0 ] || [ "${_DEPLOY_ERRORS}" -gt 0 ]; then
+        result="failed"
+    elif [ "${action}" = "deploy" ] && [ "${_DEPLOY_ATTEMPTED}" -eq 0 ]; then
+        result="skipped"
+    else
+        result="ok"
+    fi
+
+    # Short name only: a fully qualified host name would carry the domain.
+    host="${HOSTNAME%%.*}"
+    host="${host//[^A-Za-z0-9_-]/}"
+    new=$(current_run_sha)
+    old="${_RUN_OLD_SHA}"
+    is_commit_sha "${old}" || old="${new}"
+    ts=$(
+        export TZ=UTC
+        printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+    )
+    if [[ "${_CD_START_TIME:-}" =~ ^[0-9]+$ ]]; then
+        duration="$((EPOCHSECONDS - _CD_START_TIME))s"
+    fi
+
+    printf 'dccd_run result=%s ts=%s host=%s action=%s scope=%s old_sha=%s new_sha=%s recreated=%s failed=%s exit=%s duration=%s' \
+        "${result}" "${ts}" "${host:-unknown}" "${action}" "${scope}" "${old}" "${new}" \
+        "$(format_run_names "${_DEPLOY_RECREATED[@]}")" \
+        "$(format_run_names "${_DEPLOY_FAILED_APPS[@]}")" \
+        "${exit_code}" "${duration}"
+}
+
+# Append $1 to runs.log, first rotating it to runs.log.1 once it reaches
+# _RUN_LOG_MAX_LINES lines. Rotation renames the file; the container's
+# busybox `tail -F` reopens it by name and prints the new file's records.
+append_run_record() {
+    local line="$1" dir="${BASE_DIR}/.dccd"
+    local file="${dir}/runs.log"
+    local -a lines=()
+    if [ ! -d "${dir}" ] || [ -L "${dir}" ] || [ -L "${file}" ]; then
+        return 1
+    fi
+    if [ -f "${file}" ] && mapfile -t lines <"${file}" &&
+        [ "${#lines[@]}" -ge "${_RUN_LOG_MAX_LINES}" ]; then
+        if [ -L "${file}.1" ] || [ -d "${file}.1" ]; then
+            return 1
+        fi
+        mv -f "${file}" "${file}.1" || return 1
+    fi
+    (umask 022 && printf '%s\n' "${line}" >>"${file}")
+}
+
+# Log the run record and append it to runs.log. Arguments: $1 = exit code
+write_run_record() {
+    local line
+    line=$(format_run_record "$1") || return 0
+    log_result "${line}"
+    # shellcheck disable=SC2310  # a missing run log must not change the exit code
+    if ! append_run_record "${line}" 2>/dev/null; then
+        log_warn "Unable to append the run record to ${BASE_DIR}/.dccd/runs.log"
+    fi
 }
 
 # Report the CD pipeline status to a Gatus external endpoint.
@@ -1912,7 +2253,11 @@ report_cd_status_to_gatus() {
     [ -n "${error_msg}" ] && query="${query}&error=$(url_encode_simple "${error_msg}")"
     [ -n "${duration}" ] && query="${query}&duration=${duration}"
 
-    local -a curl_opts=(-fsSL --max-time 30 -X POST -H "Authorization: Bearer ${GATUS_CD_TOKEN}")
+    # The bearer token reaches curl as a config file on stdin (a here-string),
+    # never on argv or in the environment: sudo's log_subcmds audit logs both.
+    local -a curl_opts=(--config - -fsSL --max-time 30 -X POST)
+    local header_token="${GATUS_CD_TOKEN//\\/\\\\}"
+    header_token="${header_token//\"/\\\"}"
     # --dns-servers requires curl built with c-ares (AsynchDNS), which is not universal.
     # Instead, pre-resolve the hostname via dig and use --resolve (works on all curl builds).
     if [ -n "${GATUS_DNS_SERVER}" ]; then
@@ -1924,7 +2269,8 @@ report_cd_status_to_gatus() {
 
     local curl_output
     if curl_output=$(curl "${curl_opts[@]}" \
-        "${GATUS_URL%/}/api/v1/endpoints/${key}/external?${query}" 2>&1 >/dev/null); then
+        "${GATUS_URL%/}/api/v1/endpoints/${key}/external?${query}" \
+        <<<"header = \"Authorization: Bearer ${header_token}\"" 2>&1 >/dev/null); then
         log_info "CD status (success=${success}) reported to Gatus"
     else
         log_warn "Failed to report CD status to Gatus${curl_output:+: ${curl_output}}"
@@ -1940,6 +2286,8 @@ _handle_gatus_exit() {
     if [ "${exit_code}" -ne 0 ]; then
         flush_output_buffer
     fi
+
+    write_run_record "${exit_code}"
 
     # Report to Gatus
     if [ -n "${_CD_START_TIME:-}" ]; then
@@ -1957,6 +2305,20 @@ _handle_gatus_exit() {
 
     # Clean up quiet-mode buffer
     [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"
+    # A non-zero return from an EXIT trap function under set -e replaces the
+    # script's exit status, so always return 0 to keep the original one.
+    return 0
+}
+
+# EXIT trap handler for single-app runs, which do not report to Gatus.
+_handle_app_exit() {
+    local exit_code="$1"
+    if [ "${exit_code}" -ne 0 ]; then
+        flush_output_buffer
+    fi
+    write_run_record "${exit_code}"
+    [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"
+    return 0
 }
 
 usage() {
@@ -1967,7 +2329,7 @@ usage() {
     Options:
       -a <name>       Only deploy the specified app (optional - matches directory name)
       -b <name>       Specify the remote branch to track (default: main)
-      -B              Check database backup jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the app when -a is used)
+      -B              Check database backup jobs and dccd.backup=oneshot jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the app when -a is used)
       -d <path>       Specify the base directory of the git repository (required)
       -D              Decrypt-only: git sync then decrypt all SOPS secret files, skip deploying
       -f              Force redeploy, skip the hash comparison check (optional)
@@ -2132,6 +2494,17 @@ if [ "${QUIET}" -eq 1 ]; then
     _QUIET_BUF=$(mktemp /tmp/dccd-quiet.XXXXXX)
     enable_quiet_mode
 fi
+
+# From here on every exit writes a run record. Gatus is only reported for full
+# deployments (not single-app runs), once _CD_START_TIME is set below.
+if [ -z "${APP_FILTER}" ]; then
+    trap '_handle_gatus_exit $?' EXIT
+else
+    trap '_handle_app_exit $?' EXIT
+fi
+
+# shellcheck disable=SC2310  # a missing run log must not stop the deployment
+prepare_run_log || true
 log_info "Base directory is set to ${BASE_DIR}"
 
 # Check if REMOTE_BRANCH is provided
@@ -2211,16 +2584,18 @@ fi
 
 log_info "Wait timeout is set to ${WAIT_TIMEOUT}s (0 = no timeout)"
 
-# Source the already-decrypted gatus .env to pick up GATUS_CD_TOKEN and
-# DOMAINNAME. The -G flag takes precedence over the derived URL.
+# Read GATUS_CD_TOKEN, DOMAINNAME and GATUS_URL from the already-decrypted
+# gatus .env into unexported shell variables. Never source or `set -a` a
+# secrets file here: exported values reach every child process, and sudo's
+# log_subcmds audit (on by default in TrueNAS 24.10-25.10) logs each child's
+# full environment to the journal. The -G flag takes precedence over the file.
 _gatus_env="${BASE_DIR}/services/gatus/.env"
 if [ -f "${_gatus_env}" ]; then
     _saved_gatus_url="${GATUS_URL}"
     _saved_gatus_dns="${GATUS_DNS_SERVER}"
-    set -a
-    # shellcheck disable=SC1090
-    source "${_gatus_env}"
-    set +a
+    read_dotenv_value "${_gatus_env}" GATUS_CD_TOKEN GATUS_CD_TOKEN || true
+    read_dotenv_value "${_gatus_env}" DOMAINNAME DOMAINNAME || true
+    read_dotenv_value "${_gatus_env}" GATUS_URL GATUS_URL || true
     # Restore CLI-supplied URL so -G always takes precedence over the file
     if [ -n "${_saved_gatus_url}" ]; then
         GATUS_URL="${_saved_gatus_url}"
@@ -2273,14 +2648,6 @@ if [ -n "${SERVER_NAME}" ]; then
 fi
 
 _CD_START_TIME=$(date +%s)
-# Only report CD status to Gatus for full deployments, not single-app runs
-if [ -z "${APP_FILTER}" ]; then
-    trap '_handle_gatus_exit $?' EXIT
-else
-    # Single-app runs still need quiet-mode cleanup
-    # shellcheck disable=SC2154  # ec is assigned inside the trap at runtime via $?
-    trap 'ec=$?; [ "${ec}" -ne 0 ] && flush_output_buffer; [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"' EXIT
-fi
 
 # Remove mode: tear down a single app and exit
 if [ -n "${REMOVE_APP}" ]; then
