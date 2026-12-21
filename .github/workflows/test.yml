@@ -45,7 +45,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: "2026.12.4"
+          version: "2026.12.5"
 
       - name: Run PowerShell SOPS tests
         run: pwsh -NoProfile -NonInteractive -File tests/sops-secrets/powershell/New-SopsEncryptedEnvFile.Tests.ps1
@@ -58,7 +58,7 @@ jobs:
     if: github.event_name != 'push' || !github.event.repository.private
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.12.4"
+      mise-version: "2026.12.5"
       # Every tests/ directory with .bats files except tests/libs and */e2e (scripts/gha-run-bats.sh).
       test-dirs: auto
       # Test files run in parallel; scripts/gha-run-bats.sh falls back to serial without GNU parallel.
@@ -73,6 +73,6 @@ jobs:
     if: github.event_name != 'push' || !github.event.repository.private
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.12.4"
+      mise-version: "2026.12.5"
       test-dirs: "tests/dccd/e2e"
       check-name: "dccd E2E Tests"
