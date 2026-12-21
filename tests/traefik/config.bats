@@ -221,6 +221,7 @@ setup() {
         "middlewares-home-assistant-secure-headers|camera=(self), geolocation=(self), microphone=(self), payment=(), usb=()"
         "middlewares-immich-secure-headers|camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
         "middlewares-memos-secure-headers|camera=(), geolocation=(self), microphone=(self), payment=(), usb=()"
+        "middlewares-netbox-secure-headers|${deny}"
         "middlewares-openclaw-secure-headers|camera=(self), geolocation=(), microphone=(self), payment=(), usb=()"
         "middlewares-plex-secure-headers|${deny}"
         "middlewares-secure-headers|${deny}"

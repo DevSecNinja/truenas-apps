@@ -156,6 +156,14 @@ http:
           - "middlewares-rate-limit"
           - "middlewares-memos-secure-headers"
           - "middlewares-forward-auth"
+    chain-auth-netbox:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-netbox-secure-headers"
+          - "middlewares-forward-auth"
     # Internal API gateway chain for Dawarich as a provider (internal-api
     # entrypoint only; one chain-internal-api-<provider> per provider).
     # Identity headers are stripped like in every shared chain. Dawarich

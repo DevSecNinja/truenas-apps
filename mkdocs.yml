@@ -93,6 +93,7 @@ nav:
       - Memos: services/memos.md
       - MeTube: services/metube.md
       - Mosquitto: services/mosquitto.md
+      - NetBox: services/netbox.md
       - Open Archiver: services/open-archiver.md
       - OpenClaw: services/openclaw.md
       - Outline: services/outline.md

@@ -403,6 +403,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3129    | `svc-app-memos`           | memos, memos-init                                                                                                             | No                                                                          |
 | 3107    | `svc-app-metube`          | metube, metube-init                                                                                                           | No                                                                          |
 | 3122    | `svc-app-mosquitto`       | mosquitto, mosquitto-init                                                                                                     | Yes (`./config`)                                                            |
+| 3144    | `svc-app-netbox`          | netbox, netbox-worker, netbox-db-backup process; netbox-init ownership target (not provisioned yet)                           | Read-only Python config (`./config`); no runtime writes                     |
 | 3132    | `svc-app-open-archiver`   | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes                     |
 | 3127    | `svc-app-openclaw`        | openclaw, openclaw-init, openclaw-mcp-install                                                                                 | No                                                                          |
 | 3120    | `svc-app-outline`         | outline-db-backup†                                                                                                            | No                                                                          |
@@ -464,6 +465,27 @@ root, then maps `USER_DBBACKUP` and `GROUP_DBBACKUP` to `3130` so the backup
 process uses this identity. `karakeep-chrome` uses DHI's `65532:65532`,
 while its proxy uses `65534:65534`.
 Neither needs a new TrueNAS account or shared-group membership.
+
+#### NetBox Identity
+
+Registry key `netbox` declares the account below (`account_id: 3144`,
+`admin_group_member: false`). `truenas-prep-app.sh netbox` provisions it
+during the [rollout after merge](services/netbox.md#after-merge); host
+provisioning is pending.
+
+| App    | Username         | UID  | Primary group    | Primary GID | Shared memberships | Services using the identity                                                                  |
+| ------ | ---------------- | ---- | ---------------- | ----------- | ------------------ | -------------------------------------------------------------------------------------------- |
+| NetBox | `svc-app-netbox` | 3144 | `svc-app-netbox` | 3144        | None               | `netbox`, `netbox-worker`, `netbox-db-backup` backup process, `netbox-init` ownership target |
+
+The app and worker run directly as `3144:3144`. Init and the backup supervisor
+start as root; they do not run as the host account. The backup's
+`CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `netboxbackup`
+with this UID and primary GID, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`,
+because the image ignores `USER_DBBACKUP`
+([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)).
+PostgreSQL uses the DHI image identity `70:70`, which `netbox-init` assigns to
+`./data/db`, as for Warehouse. Valkey keeps nothing on disk. Neither needs a
+TrueNAS account.
 
 #### Open Archiver Identity
 
@@ -648,7 +670,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, TREK, and Warehouse use only their dedicated primary groups; they require no
+changedetection.io, NetBox, Open Archiver, Pocket ID, TREK, and Warehouse use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID  | Group               | Purpose                                                                    | Active services using as primary group                 |
@@ -679,10 +701,10 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **22 app stacks** using the existing dedicated
-account model: `adguard`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
+The registry currently declares **24 app stacks** using the existing dedicated
+account model: `adguard`, `airtrail`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
+`netbox`, `open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
 `warehouse`, and `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
@@ -1428,6 +1450,43 @@ pre-owned child when the image resets the read-write mount root to root
 ownership, so host output remains exactly `./backups/db-backup`. ZFS snapshots,
 replication, and off-site sync protect the full child dataset, including saved
 assets and the regeneratable search index that are outside the SQLite backup.
+
+### NetBox Dataset
+
+**Nothing is provisioned yet (2026-12-20).** Registry key `netbox` declares
+the child dataset `vm-pool/apps/services/netbox`, listed in the setup dataset
+list. Do not create it before the pull request merges; the
+[after-merge rollout](services/netbox.md#after-merge) provisions it with:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo bash scripts/truenas-prep-app.sh netbox
+```
+
+The helper preserves the checked-out files and creates or verifies the
+`svc-app-netbox` account (UID `3144`) and its matching primary group without
+administrative group membership.
+
+| Path                    | Owner                                         | Purpose                                                                               |
+| ----------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `./data/db`             | `70:70` (DHI PostgreSQL image), mode `700`    | PostgreSQL 18 cluster (`/var/lib/postgresql`), created with `--data-checksums`        |
+| `./data/media`          | `3144:3144`, mode `u=rwX,g=rwX,o=`            | **Critical mutable file state**: image attachments; not in the dump                   |
+| `./data/scripts`        | `3144:3144`, mode `u=rwX,g=rwX,o=`            | **Critical mutable file state**: custom scripts uploaded in the UI; not in the dump   |
+| `./backups/db-backup`   | `3144:3144` through the named backup identity | ZSTD-compressed, GPG-encrypted PostgreSQL dumps with SHA1 sidecars; 48-hour retention |
+| `./config/pocket_id.py` | Deployment user (Git-tracked)                 | Pocket ID PKCE and button label, mounted read-only into `netbox` and `netbox-worker`  |
+
+`netbox-init` refuses empty, `CHANGE_ME` or `GENERATE` secrets and a
+`NETBOX_SECRET_KEY` or `NETBOX_API_TOKEN_PEPPER` under 50 characters. It then
+chowns `./data/media` and `./data/scripts` to `3144:3144` and `./data/db` to
+`70:70`, and never touches `./config`. Valkey has no persistent path. See
+[NetBox backup and restore](BACKUP.md#netbox-backup-and-restore).
+
+`netbox-frontend` (`172.30.100.136/29`) and `netbox-backend` are owned by the
+NetBox stack, not `_bootstrap`, and Traefik references `netbox-frontend` as an
+external network. It exists only after the Custom App starts. Storage-layer
+coverage is unverified until the dataset exists; after deployment, verify
+snapshots, replication and off-site recovery for the child dataset before
+claiming protection.
 
 ### Open Archiver Dataset
 

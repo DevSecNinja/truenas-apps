@@ -1,0 +1,427 @@
+---
+# NetBox: IPAM and DCIM source of truth for the home lab
+# (https://github.com/netbox-community/netbox, #1563).
+#
+# Images: Docker Hardened Images for NetBox, PostgreSQL and Valkey. The DHI
+# NetBox image keeps netbox-docker's layout: configuration comes from the
+# environment (/etc/netbox/config/configuration.py), and every extra *.py in
+# /etc/netbox/config is loaded after it.
+#
+# Persistent state:
+#   ./data/db        PostgreSQL (database; netbox-db-backup sidecar)
+#   ./data/media     image attachments (critical mutable file state; ZFS snapshots)
+#   ./data/scripts   custom scripts uploaded in the UI (critical mutable file
+#                    state; ZFS snapshots)
+#   ./backups/db-backup  encrypted dumps written by netbox-db-backup
+# Valkey holds only the cache and the job queue (no persistence).
+x-netbox: &netbox
+  image: dhi.io/netbox:4.7.7@sha256:e01f2973fb085130c99e5ade4b5b97cb30dbec214eef5b60ff97df8da3cc7425
+
+x-netbox-environment: &netbox-environment
+  ALLOWED_HOSTS: netbox.${DOMAINNAME}
+  CSRF_TRUSTED_ORIGINS: https://netbox.${DOMAINNAME}
+  TIME_ZONE: Europe/Amsterdam
+  SECRET_KEY: ${NETBOX_SECRET_KEY}
+  API_TOKEN_PEPPER_1: ${NETBOX_API_TOKEN_PEPPER}
+  DB_HOST: netbox-db
+  DB_NAME: netbox
+  DB_USER: netbox
+  DB_PASSWORD: ${NETBOX_DB_PASSWORD}
+  DB_SSLMODE: disable
+  REDIS_HOST: netbox-valkey
+  REDIS_PASSWORD: ${NETBOX_VALKEY_PASSWORD}
+  REDIS_DATABASE: "0"
+  REDIS_CACHE_DATABASE: "1"
+  # No calls home: no census, release check, plugin catalog, RSS widget or
+  # NetBox Copilot script (static.copilot.netboxlabs.ai, which the CSP would
+  # also block).
+  ISOLATED_DEPLOYMENT: "true"
+  COPILOT_ENABLED: "false"
+  METRICS_ENABLED: "false"
+  # Native Pocket ID sign-in behind the Forward Auth gate. PKCE and the
+  # button label live in config/pocket_id.py. Header-based remote auth stays
+  # off: only the OIDC backend signs users in.
+  REMOTE_AUTH_ENABLED: "false"
+  REMOTE_AUTH_BACKEND: social_core.backends.open_id_connect.OpenIdConnectAuth
+  SOCIAL_AUTH_OIDC_OIDC_ENDPOINT: https://id.${DOMAINNAME}
+  SOCIAL_AUTH_OIDC_KEY: ${NETBOX_OIDC_CLIENT_ID}
+  SOCIAL_AUTH_OIDC_SECRET: ${NETBOX_OIDC_CLIENT_SECRET}
+  SOCIAL_AUTH_OIDC_SCOPE: openid profile email
+  # The owner signs in with Pocket ID and is promoted once (README, First
+  # Run); no local superuser or default password is created.
+  SKIP_SUPERUSER: "true"
+  HOME: /tmp
+
+services:
+  # Refuses to start with an empty or unfilled secret, then gives the runtime
+  # paths to their users: NetBox runs as svc-app-netbox (3144), PostgreSQL as
+  # the DHI image user 70. Never touches ./config.
+  netbox-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: netbox-init
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to assign the runtime paths to their service users
+      - FOWNER # Required to tighten permissions after the ownership change
+      - DAC_OVERRIDE # Required to traverse the paths if previously chowned away from root
+    read_only: true
+    command:
+      - "sh"
+      - "-c"
+      - |-
+        for value in \
+          "$${DOMAINNAME:-}" \
+          "$${NETBOX_SECRET_KEY:-}" \
+          "$${NETBOX_API_TOKEN_PEPPER:-}" \
+          "$${NETBOX_DB_PASSWORD:-}" \
+          "$${NETBOX_VALKEY_PASSWORD:-}" \
+          "$${NETBOX_OIDC_CLIENT_ID:-}" \
+          "$${NETBOX_OIDC_CLIENT_SECRET:-}" \
+          "$${DB_ENC_PASSPHRASE:-}"; do
+          if [ -z "$${value}" ] || [ "$${value}" = "CHANGE_ME" ] || [ "$${value}" = "GENERATE" ]; then
+            echo "ERROR: NetBox secrets contain an empty, CHANGE_ME or GENERATE value" >&2
+            exit 1
+          fi
+        done
+        if [ "$${#NETBOX_SECRET_KEY}" -lt 50 ] || [ "$${#NETBOX_API_TOKEN_PEPPER}" -lt 50 ]; then
+          echo "ERROR: NETBOX_SECRET_KEY and NETBOX_API_TOKEN_PEPPER need at least 50 characters" >&2
+          exit 1
+        fi
+        touch /scripts/__init__.py &&
+        chown -R 3144:3144 /media /scripts &&
+        chmod -R u=rwX,g=rwX,o= /media /scripts &&
+        chown -R 70:70 /db &&
+        chmod 700 /db
+    volumes:
+      - ./data/media:/media
+      - ./data/scripts:/scripts
+      - ./data/db:/db
+
+  netbox:
+    <<: *netbox
+    container_name: netbox
+    depends_on:
+      netbox-init:
+        condition: service_completed_successfully
+      netbox-db:
+        condition: service_healthy
+      netbox-valkey:
+        condition: service_healthy
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      <<: *netbox-environment
+      GRANIAN_WORKERS: "2"
+    user: "3144:3144" # svc-app-netbox
+    deploy:
+      update_config:
+        order: stop-first # The entrypoint applies migrations before the app serves traffic
+        failure_action: rollback
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - netbox-frontend
+      - netbox-backend
+    mem_limit: ${MEM_LIMIT:-1536m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/media:/opt/netbox/netbox/media
+      - ./data/scripts:/opt/netbox/netbox/scripts
+      - ./config/pocket_id.py:/etc/netbox/config/pocket_id.py:ro
+    healthcheck:
+      # The DHI image has Python but no curl or wget.
+      test:
+        - "CMD"
+        - "python3"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8080/login/', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    labels:
+      # Homepage
+      - homepage.group=Infrastructure
+      - homepage.name=NetBox
+      - homepage.icon=sh-netbox-light
+      - homepage.href=https://netbox.${DOMAINNAME}
+      - homepage.description=IPAM
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=netbox-frontend"
+      ## Browser access: Forward Auth outside, Pocket ID OIDC inside. The chain
+      ## lets the cable trace embed its same-origin SVG (middlewares.yml).
+      - "traefik.http.routers.netbox-rtr.rule=Host(`netbox.${DOMAINNAME}`)"
+      - "traefik.http.routers.netbox-rtr.entrypoints=https"
+      - "traefik.http.routers.netbox-rtr.middlewares=chain-auth-netbox@file"
+      - "traefik.http.routers.netbox-rtr.service=netbox-svc"
+      - "traefik.http.services.netbox-svc.loadbalancer.server.port=8080"
+      ## The Pocket ID callback carries the one-time code and state in its
+      ## query string: same chain, but out of the 4xx/5xx access log.
+      - "traefik.http.routers.netbox-auth-rtr.rule=Host(`netbox.${DOMAINNAME}`) && PathPrefix(`/oauth/complete/`)"
+      - "traefik.http.routers.netbox-auth-rtr.entrypoints=https"
+      - "traefik.http.routers.netbox-auth-rtr.priority=90"
+      - "traefik.http.routers.netbox-auth-rtr.middlewares=chain-auth-netbox@file"
+      - "traefik.http.routers.netbox-auth-rtr.observability.accesslogs=false"
+      - "traefik.http.routers.netbox-auth-rtr.service=netbox-svc"
+      ## Monitoring (Gatus, internal entrypoint, exact login path only)
+      - "traefik.http.routers.netbox-monitor.rule=Host(`netbox.${DOMAINNAME}`) && Path(`/login/`) && Method(`GET`)"
+      - "traefik.http.routers.netbox-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.netbox-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.netbox-monitor.service=netbox-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/login/"
+      - "gatus.headers.Host=netbox.${DOMAINNAME}"
+      - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 2000\"]"
+      - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+
+  # Background jobs (webhooks, scripts and the scheduled housekeeping system
+  # job). Starts after the web container has applied migrations.
+  netbox-worker:
+    <<: *netbox
+    container_name: netbox-worker
+    command:
+      - "/opt/netbox/venv/bin/python"
+      - "/opt/netbox/netbox/manage.py"
+      - "rqworker"
+      - "high"
+      - "default"
+      - "low"
+    depends_on:
+      netbox:
+        condition: service_healthy
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      <<: *netbox-environment
+    user: "3144:3144" # svc-app-netbox
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - netbox-backend
+    mem_limit: ${WORKER_MEM_LIMIT:-768m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/media:/opt/netbox/netbox/media
+      - ./data/scripts:/opt/netbox/netbox/scripts
+      - ./config/pocket_id.py:/etc/netbox/config/pocket_id.py:ro
+    healthcheck:
+      # tini is PID 1, so look for the worker among all processes.
+      test:
+        - "CMD"
+        - "python3"
+        - "-c"
+        - "import glob,sys; sys.exit(0 if any(b'rqworker' in open(p,'rb').read() for p in glob.glob('/proc/[0-9]*/cmdline'))
+          else 1)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Cache and job queue only: --save "" keeps nothing on disk, so the root
+  # filesystem stays read-only. Queued jobs are lost on a restart; scheduled
+  # jobs are queued again by NetBox.
+  netbox-valkey:
+    image: dhi.io/valkey:9.2.2-debian13@sha256:b42b2cd40646a9a5f8cde5a3160c4c35ddd8782fb936b1cbdbc2e1435da03ecb
+    container_name: netbox-valkey
+    command:
+      - "valkey-server"
+      - "--save"
+      - ""
+      - "--appendonly"
+      - "no"
+      - "--requirepass"
+      - "${NETBOX_VALKEY_PASSWORD}"
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - netbox-backend
+    mem_limit: ${VALKEY_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test:
+        - "CMD"
+        - "valkey-cli"
+        - "--no-auth-warning"
+        - "-a"
+        - "${NETBOX_VALKEY_PASSWORD}"
+        - "ping"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # The DHI PostgreSQL image runs as its postgres user (70) from the start,
+  # with no root entrypoint or gosu, so it keeps cap_drop: ALL. netbox-init
+  # gives ./data/db to 70:70.
+  netbox-db:
+    image: dhi.io/postgres:18.7-alpine3.24@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75
+    container_name: netbox-db
+    depends_on:
+      netbox-init:
+        condition: service_completed_successfully
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - POSTGRES_DB=netbox
+      - POSTGRES_USER=netbox
+      - POSTGRES_PASSWORD=${NETBOX_DB_PASSWORD}
+      - POSTGRES_INITDB_ARGS=--data-checksums
+    deploy:
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+        window: 120s
+    networks:
+      - netbox-backend
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+    pids_limit: 100
+    shm_size: 128mb
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql:mode=1777 # Socket and lock file (the Docker default mode, which Podman does not apply)
+    volumes:
+      - ./data/db:/var/lib/postgresql
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # One-shot encrypted PostgreSQL backup (nfrastack v4 compatibility release,
+  # as for AirTrail and Dawarich). s6-overlay must start as root, so read_only
+  # and cap_drop: ALL are not set. MODE=MANUAL + MANUAL_RUN_FOREVER=FALSE runs
+  # one backup and exits; dccd.sh -B starts it on each deploy and checks it.
+  netbox-db-backup:
+    image: docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412
+    container_name: netbox-db-backup
+    depends_on:
+      netbox:
+        condition: service_healthy
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    command:
+      - "backup-now"
+    environment:
+      # svc-app-netbox (3144). This compatibility image ignores the legacy
+      # USER_DBBACKUP/GROUP_DBBACKUP variables, so a named image-local
+      # identity is created and asserted before the supervisor starts.
+      DBBACKUP_USER: netboxbackup
+      DBBACKUP_GROUP: netboxbackup
+      CONTAINER_INIT_PRE_COMMAND: >-
+        if ! grep -q '^netboxbackup:' /etc/group; then
+          addgroup -g 3144 netboxbackup || exit 1;
+        fi;
+        if ! id netboxbackup >/dev/null 2>&1; then
+          adduser -D -H -u 3144 -G netboxbackup netboxbackup || exit 1;
+        fi;
+        if [ "$(id -u netboxbackup)" != 3144 ] || [ "$(id -g netboxbackup)" != 3144 ]; then
+          echo "ERROR: Invalid NetBox backup identity" >&2; exit 1;
+        fi
+      CONTAINER_NAME: netbox-db-backup
+      CONTAINER_ENABLE_MONITORING: "FALSE"
+      CONTAINER_ENABLE_SCHEDULING: "FALSE"
+      CHECK_NEW_VERSION: "FALSE"
+      STATS_ENABLED: "FALSE"
+      MODE: MANUAL
+      MANUAL_RUN_FOREVER: "FALSE"
+      ENABLE_NOTIFICATIONS: "FALSE"
+      DEFAULT_CHECKSUM: SHA1
+      DEFAULT_COMPRESSION: ZSTD
+      DEFAULT_CLEANUP_TIME: "2880"
+      DEFAULT_ENCRYPT: "TRUE"
+      DEFAULT_ENCRYPT_PASSPHRASE: ${DB_ENC_PASSPHRASE}
+      DB01_TYPE: pgsql
+      DB01_HOST: netbox-db
+      DB01_NAME: netbox
+      DB01_USER: netbox
+      DB01_PORT: "5432"
+      DB01_PASS: ${NETBOX_DB_PASSWORD}
+    restart: "no"
+    networks:
+      - netbox-backend
+    mem_limit: ${BACKUP_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    volumes:
+      - ./backups/db-backup:/backup
+
+networks:
+  # Internal: NetBox has no direct internet route (ISOLATED_DEPLOYMENT).
+  # Traefik joins it for the browser and monitor routers and carries the
+  # id.${DOMAINNAME} alias, so NetBox reaches the Pocket ID issuer through
+  # Traefik. Pinned to a free /29 so the IPAM's own network has a stable
+  # record.
+  netbox-frontend:
+    name: netbox-frontend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.100.136/29
+  netbox-backend:
+    name: netbox-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true

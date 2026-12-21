@@ -56,6 +56,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Memos](https://usememos.com/)                                                                | Private note-taking and knowledge service                                                                             |
 | [MeTube](https://github.com/alexta69/metube)                                                  | YouTube downloader via yt-dlp with a web UI                                                                           |
 | [Mosquitto](https://mosquitto.org/)                                                           | MQTT broker for IoT device communication                                                                              |
+| [NetBox](services/netbox/README.md)                                                           | IPAM and DCIM source of truth for the home lab's addressing; **implemented, first deployment pending**                |
 | [Open Archiver](https://hub.docker.com/r/logiclabshq/open-archiver)                           | Encrypted email archive with search/OCR — **blocked candidate; adoption approval and reviewed activation required**   |
 | [OpenClaw](https://github.com/openclaw/openclaw)                                              | Self-hosted personal AI assistant and gateway                                                                         |
 | [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                  |
@@ -86,6 +87,10 @@ scheduled redeploys to prevent Traefik from referencing a missing network.
 AirTrail runs on svlnas. Its image gate is cleared by owner-approved
 exceptions; see its
 [adoption status](services/airtrail/README.md#adoption-status-2026-12-16).
+
+[NetBox](services/netbox/README.md) is implemented but not deployed. Its
+earliest merge and deploy date is **2026-12-30**, after the 14-day digest
+soak; see its [rollout](services/netbox/README.md#rollout-owner-steps).
 
 The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
 generic/unscoped deployment outside TrueNAS mode can start this stack before
@@ -180,6 +185,7 @@ vm-pool/apps/services/matter-server
 vm-pool/apps/services/memos
 vm-pool/apps/services/metube
 vm-pool/apps/services/mosquitto
+vm-pool/apps/services/netbox        # not provisioned yet (first deployment pending)
 vm-pool/apps/services/open-archiver
 vm-pool/apps/services/openclaw
 vm-pool/apps/services/outline

@@ -1031,7 +1031,7 @@ database sidecars' 48-hour cleanup policy.
 ## Application-Level Database Backups
 
 The following stateful databases have application-consistent backup sidecars
-in their compose files today. AirTrail, Dawarich, Open Archiver, Pocket ID, TREK, and Warehouse use
+in their compose files today. AirTrail, Dawarich, NetBox, Open Archiver, Pocket ID, TREK, and Warehouse use
 `docker.io/nfrastack/db-backup:4.9.2`; the other stacks currently use
 `tiredofit/db-backup` v4. These are configured to produce compressed, encrypted
 dump files independent of ZFS snapshots — providing an application-consistent recovery
@@ -1054,7 +1054,8 @@ latest run succeeded. Pocket ID, TREK and AirTrail run on svlnas; their
 documented restore evidence is synthetic, not a production restore.
 Warehouse's sidecar is configured for post-merge deployment; its
 [evidence is synthetic](#warehouse-synthetic-restore-evidence), and host
-coverage is not yet verified.
+coverage is not yet verified. NetBox's sidecar is likewise configured for
+post-merge deployment; its [evidence is synthetic](#netbox-backup-and-restore).
 
 | Service        | Database                                            | Backup sidecar             | Image family    | Encryption | Output path                                  |
 | -------------- | --------------------------------------------------- | -------------------------- | --------------- | ---------- | -------------------------------------------- |
@@ -1066,6 +1067,7 @@ coverage is not yet verified.
 | Immich         | PostgreSQL                                          | `immich-db-backup`         | tiredofit v4    | GPG        | `services/immich/backups/db-backup/`         |
 | Karakeep       | SQLite                                              | `karakeep-db-backup`       | tiredofit v4    | GPG        | `services/karakeep/backups/db-backup/`       |
 | Memos          | SQLite                                              | `memos-db-backup`          | tiredofit v4    | GPG        | `services/memos/backups/db-backup/`          |
+| NetBox         | PostgreSQL                                          | `netbox-db-backup`         | nfrastack 4.9.2 | GPG        | `services/netbox/backups/db-backup/`         |
 | Open Archiver  | PostgreSQL (DB01), Valkey via Redis protocol (DB02) | `open-archiver-db-backup`  | nfrastack 4.9.2 | GPG        | `services/open-archiver/backups/db-backup/`  |
 | Outline        | PostgreSQL                                          | `outline-db-backup`        | tiredofit v4    | GPG        | `services/outline/backups/db-backup/`        |
 | Pocket ID      | SQLite                                              | `pocket-id-db-backup`      | nfrastack 4.9.2 | GPG        | `services/pocket-id/backups/db-backup/`      |
@@ -1178,7 +1180,9 @@ dependency safety or production acceptance. Pocket ID's
 does not cover Dawarich, Open Archiver, TREK or any other 4.9.2 stack,
 and does not approve v5 migration. Warehouse has its own
 [proposed, not yet approved exception](services/warehouse.md#proposed-backup-exception);
-its rollout is blocked until the owner approves it.
+its rollout is blocked until the owner approves it. NetBox's
+[proposed sidecar exception](services/netbox.md#db-backup-sidecar-exception)
+likewise awaits the owner.
 
 Keep this constraint until an intentional migration validates:
 
@@ -1467,7 +1471,9 @@ consumer: the [TREK exporter](services/trek-export.md#how-it-runs).
 
 For Open Archiver, use [Restore Open Archiver](#restore-open-archiver)
 instead of restoring only its SQL dump with this generic procedure. For
-Warehouse, use [Restore Warehouse](#restore-warehouse).
+Warehouse, use [Restore Warehouse](#restore-warehouse). For NetBox, use
+[NetBox backup and restore](#netbox-backup-and-restore): its dump has no
+`--clean`, so the database is recreated first.
 
 1. Locate the dump file (locally or download from Azure Blob — see [Layer 3 restore](#restore-from-azure-blob)):
 
@@ -1691,6 +1697,89 @@ To restore:
 
 Upstream documents its own
 [backup guidance](https://airtrail.johan.ohly.dk/docs/administration/backup).
+
+---
+
+## NetBox Backup and Restore
+
+NetBox is not deployed yet; see its
+[rollout](services/netbox.md#rollout-owner-steps). The nfrastack sidecar
+needs the owner's decision on a
+[proposed exception](services/netbox.md#db-backup-sidecar-exception).
+
+NetBox's nfrastack `4.9.2` compatibility sidecar, `netbox-db-backup`, runs
+`backup-now` with `MODE=MANUAL` and `MANUAL_RUN_FOREVER=FALSE` once per DCCD
+deployment, after `netbox` is healthy. `dccd.sh -B` fails the deployment if it
+exits non-zero or its last run is older than 48 hours. It uses
+`DEFAULT_COMPRESSION=ZSTD`, `DEFAULT_CHECKSUM=SHA1`, `DEFAULT_ENCRYPT=TRUE`,
+and `DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE}` to write a
+ZSTD-compressed, GPG-encrypted `pg_dump` of `netbox` with a SHA1 sidecar to
+`./backups/db-backup`. `DEFAULT_CLEANUP_TIME=2880` retains artifacts for 48
+hours. `ENABLE_NOTIFICATIONS=FALSE` keeps the job on `netbox-backend` only.
+
+`CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `netboxbackup`
+(`3144:3144`), selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`, because the image
+ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
+([#1382](https://github.com/DevSecNinja/truenas-apps/issues/1382)). The
+[v4 compatibility constraint](#v4-compatibility-constraint) applies.
+
+The dump covers only the database. `./data/media` (image attachments) and
+`./data/scripts` (uploaded custom scripts) are protected only by the ZFS
+storage layers; Valkey keeps nothing on disk. See the
+[Persistent State Inventory](#additional-persistent-paths-in-covered-database-apps).
+
+Synthetic evidence (2026-12-20, Podman 5.8.6, docker-compose, synthetic
+secrets): with a seeded prefix `172.30.100.136/29`, the job exited `0` and
+wrote `pgsql_netbox_netbox-db_<timestamp>.sql.zst.gpg` (120,067 bytes) and its
+`.sha1`, both owned by `3144:3144` with mode `0600`. `gpg -d | zstd -d` gave a
+29,870-line dump. A restore into a scratch `dhi.io/postgres` 18.7 instance with
+`ON_ERROR_STOP` succeeded, and 1/1 prefix and 208/208 public tables matched the
+source. No restore has been run on svlnas.
+
+To restore:
+
+1. Stop `netbox` and `netbox-worker` so nothing writes to the database:
+
+    ```sh
+    sudo docker stop netbox netbox-worker
+    ```
+
+2. Pick the newest
+    `./backups/db-backup/pgsql_netbox_netbox-db_*.sql.zst.gpg` and verify its
+    SHA1 sidecar.
+3. Decrypt with the stack's `DB_ENC_PASSPHRASE` and decompress:
+
+    ```sh
+    gpg --batch --pinentry-mode loopback --passphrase "<DB_ENC_PASSPHRASE>" \
+      -d pgsql_netbox_netbox-db_<timestamp>.sql.zst.gpg \
+      | zstd -dc > netbox.sql
+    ```
+
+4. Restore `netbox.sql` into a scratch PostgreSQL 18.7 instance first, with
+    `psql -v ON_ERROR_STOP=1`, and inspect it.
+5. The nfrastack `pg_dump` has no `--clean`, so it cannot restore over
+    existing tables. Drop and recreate the `netbox` database, owned by
+    `netbox`, then restore into it:
+
+    ```sh
+    sudo docker exec -e PGPASSWORD="<NETBOX_DB_PASSWORD>" netbox-db psql -U netbox -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE netbox' -c 'CREATE DATABASE netbox OWNER netbox'
+    sudo docker exec -i -e PGPASSWORD="<NETBOX_DB_PASSWORD>" netbox-db psql -U netbox -d netbox -v ON_ERROR_STOP=1 < netbox.sql
+    ```
+
+6. Start `netbox`; its entrypoint applies any pending migrations. Start
+    `netbox-worker` once `netbox` is healthy:
+
+    ```sh
+    sudo docker start netbox
+    sudo docker start netbox-worker
+    ```
+
+7. Restore `./data/media` and `./data/scripts` from a ZFS snapshot if image
+    attachments or custom scripts are needed.
+8. Delete `netbox.sql`, then check sign-in, a known prefix and the Gatus
+    NetBox check.
+
+Restore only into the same or a newer NetBox version.
 
 ---
 
@@ -2644,6 +2733,9 @@ backs up the named database engine, not arbitrary files on the volume).
 | Karakeep       | `./data/karakeep/assets`                                                                      | **Critical mutable file state** (saved assets)                                                                                               | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; restore it from the snapshot, replication, or off-site layer that matches the required recovery point.                                                    |
 | Karakeep       | `./data/meilisearch`                                                                          | Regeneratable cache (full-text search index)                                                                                                 | vm-pool 3-layer                            | **Not** included in `karakeep-db-backup`; the search index can be regenerated.                                                                                                                      |
 | Memos          | — (none beyond the covered database)                                                          | N/A                                                                                                                                          | N/A                                        | Memos 0.30 defaults attachment storage to SQLite blobs, so `memos-db-backup` already covers attachments — see the [Memos README](services/memos.md#database-backup).                                |
+| NetBox         | `./data/media`                                                                                | **Critical mutable file state** (image attachments)                                                                                          | vm-pool 3-layer; host verification pending | **Not** included in `netbox-db-backup`'s PostgreSQL dump. Protected only by the ZFS storage layers; see [NetBox backup and restore](#netbox-backup-and-restore).                                    |
+| NetBox         | `./data/scripts`                                                                              | **Critical mutable file state** (custom scripts uploaded in the UI)                                                                          | vm-pool 3-layer; host verification pending | **Not** included in `netbox-db-backup`'s PostgreSQL dump. Protected only by the ZFS storage layers.                                                                                                 |
+| NetBox         | None for Valkey                                                                               | N/A                                                                                                                                          | N/A                                        | Cache and job queue only; `--save ""` and `--appendonly no` keep nothing on disk.                                                                                                                   |
 | Open Archiver  | `./data/archive`                                                                              | **Critical mutable file state** (encrypted messages and attachments)                                                                         | vm-pool 3-layer; host verification pending | Not included in database dumps. Restore from the same coordinated checkpoint as PostgreSQL and any queue state. Preserve the original storage key.                                                  |
 | Open Archiver  | `./data/meilisearch`                                                                          | Regeneratable cache containing **sensitive searchable plaintext**                                                                            | vm-pool 3-layer; host verification pending | Not dumped by the sidecar; full reindex required after loss. Maintain private access even though rebuildable.                                                                                       |
 | Open Archiver  | `./data/scratch`                                                                              | Regeneratable scratch with possible plaintext/in-flight imports                                                                              | vm-pool 3-layer; host verification pending | Drain work and stop the app before reviewed cleanup; do not treat active imports as disposable.                                                                                                     |
