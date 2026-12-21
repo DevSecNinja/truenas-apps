@@ -7,12 +7,6 @@ logs, each with its own web UI. Tracked in
 [#1523](https://github.com/DevSecNinja/truenas-apps/issues/1523). This is the
 first change of a series; see [Roadmap](#roadmap).
 
-<!-- dprint-ignore -->
-!!! note "Set `DOMAINNAME` before merge"
-    `DOMAINNAME` in `secret.sops.env` is still empty, and `victoria-init`
-    refuses to start without it. The owner sets it before merge; see
-    [Secrets](#secrets).
-
 ## Why
 
 - **Per-host stores.** Decision "option E, per-host stacks": each host runs its
@@ -142,9 +136,9 @@ dccd decrypts `secret.sops.env` to the ignored `.env`. It holds one value.
 | ------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `DOMAINNAME` | User-supplied | Host names in the router rules, Homepage links and Gatus `Host` headers. `victoria-init` fails when it is empty, `GENERATE` or `CHANGE_ME` |
 
-The committed value is still empty. The owner sets it to `<DOMAINNAME>` before
-merge, from the worktree on a Windows workstation with the PowerShell
-DotfilesHelpers module, then commits the encrypted file signed:
+The owner set the value on 2026-12-21; it is committed encrypted. To change it
+later, edit it from a worktree on a Windows workstation with the PowerShell
+DotfilesHelpers module, then commit the encrypted file signed:
 
 ```powershell
 mise install
@@ -300,8 +294,8 @@ The gate cleared on 2026-12-21:
 
 The owner approved the [backup exception](#backup) on 2026-12-20.
 
-One owner step remains before merge: set `DOMAINNAME` in `secret.sops.env`;
-see [Secrets](#secrets). Any other image change needs a fresh review.
+The owner set `DOMAINNAME` on 2026-12-21. Any other image change needs a
+fresh review.
 
 ## Rollout After Merge
 
