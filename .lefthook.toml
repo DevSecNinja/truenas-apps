@@ -121,7 +121,7 @@ glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zi
 [pre-commit.commands.alloy-logging-tests]
 # Fast offline guard: services with logging.driver none carry alloy.logs=false so Alloy skips their tail.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/alloy"
-glob = ["services/*/compose*.yaml", "services/alloy/config/config.alloy", "tests/alloy/**", "tests/setup_libs.sh"]
+glob = ["services/*/compose*.yaml", "services/alloy/config/config.alloy", "services/alloy/config/journal.alloy", "tests/alloy/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.homepage-icon-tests]
 # Fast offline guard: generic mdi-/si- Homepage icons need a generic-icon reason.

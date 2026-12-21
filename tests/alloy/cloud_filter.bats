@@ -22,6 +22,8 @@ setup() {
     load '../libs/bats-assert/load'
 
     CONFIG="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/services/alloy/config/config.alloy"
+    # The journal pipeline, loaded only on svlazext.
+    JOURNAL_CONFIG="${CONFIG%/*}/journal.alloy"
 }
 
 # Prints DROPPED or KEPT for each "<stream labels as JSON>\t<line>" on stdin,
@@ -73,7 +75,7 @@ print("forward_to = [loki.write.grafana_cloud.receiver]" in block)
 }
 
 @test "every log pipeline forwards through cloud_filter" {
-    run grep -A1 -E '^loki\.process "(containers|journal)" \{' "${CONFIG}"
+    run grep -h -A1 -E '^loki\.process "(containers|journal)" \{' "${CONFIG}" "${JOURNAL_CONFIG}"
     assert_success
     [[ $(grep -c 'forward_to = \[loki\.process\.cloud_filter\.receiver\]' <<<"${output}") -eq 2 ]] ||
         fail "containers and journal must forward to cloud_filter: ${output}"

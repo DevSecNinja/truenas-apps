@@ -56,9 +56,10 @@ loki.write "grafana_cloud" {
 // added later. Docker keeps the logs locally, so Dozzle and `docker logs`
 // still show them.
 //
-// Host journal: sudo audit records carry each command's argv (`runargv`,
-// shipped unredacted), so ad-hoc SQL such as `docker exec warehouse-db psql
-// -c ...` would carry literal values. Two journal stages drop any SQL client
+// Host journal (svlazext only; see journal.alloy): sudo audit records carry
+// each command's argv (`runargv`, shipped unredacted), so ad-hoc SQL such as
+// `docker exec warehouse-db psql -c ...` would carry literal values. Two
+// journal stages drop any SQL client
 // invocation in any container or on the host, and every `docker`/`podman`
 // `exec` or `run` command. Docker accepts any unique container ID prefix and
 // the argv is arbitrary, so a warehouse target cannot be recognised reliably;
@@ -265,6 +266,14 @@ discovery.relabel "containers" {
 	rule {
 		target_label = "job"
 		replacement  = "docker"
+	}
+	// svlnas container logs go to the local VictoriaLogs through the vector
+	// app (services/vector), never to Grafana Cloud. svlazext keeps this tail
+	// until it has its own collector (issue #1523).
+	rule {
+		source_labels = ["host"]
+		regex         = "svlnas"
+		action        = "drop"
 	}
 }
 
@@ -599,167 +608,5 @@ prometheus.relabel "github_truenas_apps" {
 	rule {
 		target_label = "job"
 		replacement  = "integrations/github_exporter"
-	}
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// Host systemd journal — loki.source.journal
-//
-// Tails the host's persistent journal (bind-mounted at /var/log/journal in
-// compose.yaml). Surfaces signals not visible from container logs alone:
-//   - dccd.sh deploy output (logger tag "dccd")
-//   - sshd auth events
-//   - smartd / zfs / kernel events (OOM, link flaps, pool degradation)
-//   - systemd unit failures
-//
-// Labels: `unit`, `syslog_identifier`, `transport`, and `level` (from
-// __journal_priority_keyword) are promoted from journal fields. `host`,
-// `instance`, and `job=integrations/node_exporter` are static. `__journal__boot_id`
-// is intentionally NOT promoted — it's bounded but a fresh stream per reboot
-// adds up over months. Higher-cardinality fields like `_PID` or `_HOSTNAME`
-// stay on the line.
-//
-// Job/instance label set matches the metrics stream above so Grafana Cloud's
-// "Linux Server" integration "Logs" dashboard works without modification.
-//
-// Cursor state: stored in /var/lib/alloy/data/<component>/positions.yml so
-// restarts resume where they left off.
-//
-// Filtering: a small loki.process drop stage removes trivial high-volume
-// PAM/cron session-open/close pairs that have no operational value, and a
-// stale-entry drop matching the docker pipeline's 167h cutoff guards Cloud
-// Free's 168h ingest window after long Alloy outages.
-////////////////////////////////////////////////////////////////////////////////
-
-loki.relabel "journal" {
-	// Used purely as a rules source via `.rules` from loki.source.journal —
-	// log entries are not routed through this component, so forward_to is
-	// an empty list (the argument is required syntax).
-	forward_to = []
-
-	// `unit` is populated transport-aware so that syslog-transport entries
-	// (notably `dccd.sh` via `logger -t dccd` from a cron-spawned shell) end
-	// up under their syslog identifier in the Grafana Cloud "Linux Server /
-	// Logs" dashboard's `unit` variable. Naive priority of
-	// `__journal__systemd_unit` does not work because TrueNAS' cron spawns
-	// the user shell inside a transient `session-<N>.scope` unit, so
-	// `__journal__systemd_unit` is set to that useless scope name rather than
-	// being empty. Prefer the syslog identifier when transport == syslog;
-	// otherwise fall back to the actual systemd unit (sshd.service,
-	// smartd.service, etc.).
-	//
-	// Truth table:
-	//   transport=syslog,  identifier=dccd,         systemd_unit=session-*.scope -> unit=dccd
-	//   transport=syslog,  identifier=sudo,         systemd_unit=""              -> unit=sudo
-	//   transport=stdout,  identifier=sshd,         systemd_unit=sshd.service    -> unit=sshd.service
-	//   transport=journal, identifier=systemd,      systemd_unit=systemd-logind  -> unit=systemd-logind.service
-	//   transport=kernel,  identifier=kernel,       systemd_unit=""              -> unit=""
-	rule {
-		source_labels = ["__journal__transport", "__journal_syslog_identifier"]
-		separator     = ";"
-		regex         = "syslog;(.+)"
-		target_label  = "unit"
-		replacement   = "$1"
-	}
-	// Only fires when the rule above did not (so `unit` is still empty) AND
-	// `__journal__systemd_unit` is non-empty. Compares against the joined
-	// "<unit>;<systemd_unit>" string and matches only when it starts with `;`.
-	rule {
-		source_labels = ["unit", "__journal__systemd_unit"]
-		separator     = ";"
-		regex         = ";(.+)"
-		target_label  = "unit"
-		replacement   = "$1"
-	}
-	rule {
-		source_labels = ["__journal_syslog_identifier"]
-		target_label  = "syslog_identifier"
-	}
-	rule {
-		source_labels = ["__journal__transport"]
-		target_label  = "transport"
-	}
-	rule {
-		source_labels = ["__journal_priority_keyword"]
-		target_label  = "level"
-	}
-	rule {
-		target_label = "host"
-		replacement  = sys.env("HOSTNAME_OVERRIDE")
-	}
-	rule {
-		target_label = "instance"
-		replacement  = sys.env("HOSTNAME_OVERRIDE")
-	}
-	rule {
-		target_label = "job"
-		replacement  = "integrations/node_exporter"
-	}
-}
-
-loki.process "journal" {
-	forward_to = [loki.process.cloud_filter.receiver]
-
-	// Redact process environments from sudo's JSON audit records. TrueNAS
-	// 24.10-25.10 sudoers sets `log_subcmds` + `log_format=json`, so every
-	// command inside a sudo session (including TrueNAS cron jobs, which run
-	// as `sudo -H -u <user>`) is logged as `@cee:{"sudo":{"accept":{...}}}`
-	// with its full environment in `runenv` (and `submitenv`). The capture
-	// group is the whole array, brackets included, which becomes the JSON
-	// string "<redacted>". It consumes whole JSON strings, so escaped quotes
-	// and `]` inside a value cannot end the match early. Runs on every
-	// journal line, not only syslog_identifier=sudo, in case the record is
-	// relayed under another tag.
-	stage.replace {
-		expression = "\"(?:runenv|submitenv)\"\\s*:\\s*(\\[(?:\\s*\"(?:[^\"\\\\]|\\\\.)*\"\\s*,?)*\\s*\\])"
-		replace    = "\"<redacted>\""
-	}
-
-	// Fail closed: sudo always emits these fields as arrays, and only a
-	// complete redaction above turns one into a string. Drop any line where
-	// either key is still followed by anything other than a string, e.g. a
-	// record truncated before its closing `]`, whatever the entries look
-	// like. Counted in
-	// loki_process_dropped_lines_total{reason="sudo_env_unredacted"}.
-	stage.drop {
-		expression          = "\"(?:runenv|submitenv)\"\\s*:\\s*[^\"\\s]"
-		drop_counter_reason = "sudo_env_unredacted"
-	}
-
-	// Drop low-value PAM session noise from cron and systemd-logind.
-	// These messages fire on every cron tick and login session and contain
-	// no actionable information.
-	stage.match {
-		selector = "{syslog_identifier=~\"CRON|systemd-logind\"} |~ \"pam_unix.*session (opened|closed)\""
-		action   = "drop"
-	}
-
-	// Stale-entry guardrail — same 167h cutoff as the docker pipeline (see
-	// the comment above `loki.process "containers"`). Protects against the
-	// 168h ingest window in Grafana Cloud Free's Loki when Alloy has been
-	// down long enough that the journal cursor points to entries older than
-	// the cutoff. Counted in
-	// loki_process_dropped_lines_total{reason="too_old_for_cloud_free"}.
-	stage.drop {
-		older_than          = "167h"
-		drop_counter_reason = "too_old_for_cloud_free"
-	}
-}
-
-loki.source.journal "host" {
-	path          = "/var/log/journal"
-	relabel_rules = loki.relabel.journal.rules
-	forward_to    = [loki.process.journal.receiver]
-	// Cap how far back the source reads on first start (or after losing its
-	// cursor). 12h is enough to bridge typical maintenance windows but well
-	// under the 167h Loki ingest cutoff, so a fresh tail can never produce
-	// rejected batches. Matches the Grafana Cloud "Linux Server" reference
-	// config.
-	max_age = "12h0m0s"
-	labels = {
-		// Static label echoed by the relabel rules above; kept here for
-		// clarity so the source's stream identity is obvious without chasing
-		// the rule list.
-		job = "integrations/node_exporter",
 	}
 }

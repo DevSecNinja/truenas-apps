@@ -34,6 +34,8 @@ q() { yq -r "$1" "${COMPOSE}"; }
     [ "$(q '.services."vector-init".cap_drop | join(",")')" = "ALL" ]
     [ "$(q '.services."vector-init".cap_add | join(",")')" = "CHOWN" ]
     [ "$(q '.services.vector.cap_add')" = "null" ]
+    [ "$(q '.services."vector-journal".cap_drop | join(",")')" = "ALL" ]
+    [ "$(q '.services."vector-journal".cap_add')" = "null" ]
 }
 
 @test "every image has a registry prefix and a digest, and Vector is the DHI image" {
@@ -42,6 +44,8 @@ q() { yq -r "$1" "${COMPOSE}"; }
         [[ "${image}" =~ ^[a-z0-9.-]+\.[a-z]+/[^@]+:[^@]+@sha256:[0-9a-f]{64}$ ]] || fail "unpinned image: ${image}"
     done < <(q '.services[].image')
     [[ "$(q '.services.vector.image')" == dhi.io/vector:*@sha256:* ]]
+    # journalctl is not in the DHI image; the upstream Debian variant has it.
+    [[ "$(q '.services."vector-journal".image')" == docker.io/timberio/vector:*-debian@sha256:* ]]
 }
 
 @test "Vector runs as the registered service account with only ./data writable" {
@@ -72,6 +76,29 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_output 'http://vector-docker-proxy:2375'
 }
 
+@test "vector-journal reads only the journal, read-only, with the systemd-journal group" {
+    local id
+    id="$(yq -r '.apps.vector.account_id' "${REPO_ROOT}/truenas-apps.json")"
+    [ "$(q '.services."vector-journal".user')" = "${id}:${id}" ]
+    [ "$(q '.services."vector-journal".group_add | join(",")')" = "102" ]
+    run q '.services."vector-journal".volumes[]'
+    assert_line './config:/etc/vector:ro'
+    assert_line './data/vector-journal:/var/lib/vector'
+    assert_line '/var/log/journal:/var/log/journal:ro'
+    assert_line '/etc/machine-id:/etc/machine-id:ro'
+    [ "${#lines[@]}" -eq 4 ]
+    refute_output --partial 'docker.sock'
+    run q '.services."vector-init".command[2]'
+    assert_output --partial "chown ${id}:${id} /data/vector /data/vector-journal"
+    [ "$(q '.services."vector-journal".command | join(" ")')" = "--config /etc/vector/journal.yaml" ]
+    [ "$(q '.services."vector-journal".healthcheck.disable')" != "true" ]
+    run yq -r '.sources.journal | [.type, .journal_directory, .current_boot_only] | join(",")' "${REPO_ROOT}/services/vector/config/journal.yaml"
+    assert_output 'journald,/var/log/journal,true'
+    run yq -r '.sinks.victorialogs.endpoints[]' "${REPO_ROOT}/services/vector/config/journal.yaml"
+    assert_output 'http://victoria-logs:9428/insert/elasticsearch/'
+    # The checkpoint must not pass events that are not yet in the disk buffer.
+    [ "$(yq -r '.sinks.victorialogs.acknowledgements.enabled' "${REPO_ROOT}/services/vector/config/journal.yaml")" = "true" ]
+}
 @test "networks: the proxy is internal-only and Vector pushes over victoria-backend" {
     [ "$(q '.services."vector-docker-proxy".networks | join(",")')" = "vector-backend" ]
     [ "$(q '.networks."vector-backend".internal')" = "true" ]
@@ -104,6 +131,14 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_line 'traefik.http.routers.vector-monitor.rule=Host(`vector.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)'
     assert_line 'traefik.http.routers.vector-monitor.entrypoints=monitoring'
     assert_line 'gatus.url=http://172.30.100.6:8444/health'
-    assert_line --partial 'gatus.alerts='
-    refute_line --regexp 'entrypoints=https'
+    run q '.services."vector-journal".labels[]'
+    assert_line 'traefik.http.routers.vector-journal-monitor.rule=Host(`vector-journal.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)'
+    assert_line 'traefik.http.routers.vector-journal-monitor.entrypoints=monitoring'
+    assert_line 'gatus.headers.Host=vector-journal.${DOMAINNAME}'
+    local service
+    for service in vector vector-journal; do
+        run q ".services.\"${service}\".labels[]"
+        assert_line --partial 'gatus.alerts='
+        refute_line --regexp 'entrypoints=https'
+    done
 }
