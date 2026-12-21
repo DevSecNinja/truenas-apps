@@ -227,6 +227,8 @@ Two consequences worth knowing:
 
 Background: ADR 0005 in `DevSecNinja/.github` (`docs/design-decisions/0005-pr-age-cooldown-for-untrusted-timestamps.md`), which classifies `pr-cooldown` as a load-bearing control. For why `docker.io` is preferred when the same image is available on several registries, see [Architecture § Image Selection: Registry Preference](ARCHITECTURE.md#image-selection-registry-preference).
 
+**First-seen release ledger.** Images listed in the `renovate.json5` rule **Release dates for non-Docker-Hub images from the first-seen ledger** skip the gate above. They take their release dates from [DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger), which records when each tag was first seen, so the shared 14-day `minimumReleaseAge` applies natively and Renovate proposes the newest version that is at least 14 days old. Each image must also be listed in the ledger's `images.txt`, or it gets no updates at all (fails closed). Our own Excalidraw build (`ghcr.io/devsecninja/excalidraw`) uses this route: its builder does not soak, and it publishes a `YYYY.MM.DD` release tag per build that the ledger dates.
+
 #### Frozen-candidate cohort
 
 This rule started as a Homepage pilot and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:

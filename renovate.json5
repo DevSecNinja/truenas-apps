@@ -211,6 +211,7 @@
         "ghcr.io/home-assistant-libs/python-matter-server",
         "ghcr.io/coleifer/sqlite-web",
         "ghcr.io/bitwarden/lite",
+        "ghcr.io/devsecninja/excalidraw",
       ],
       overrideDatasource: "custom.first-seen",
       // Custom datasources have no default versioning.
