@@ -99,7 +99,37 @@ Image scans cannot attribute the bundled JavaScript to npm packages. A Trivy sca
 - Mostly build tooling (brace-expansion, minimatch, cross-spawn, vite, rollup, postcss, immutable) and the `examples/` Next.js workspace (next 14.1.4)
 - A few may be in the browser bundle (socket.io-parser, nanoid, protobufjs)
 
-The same applies to the previous upstream image. Reachability is not yet analysed. Remediation belongs upstream; the builder repo reports these findings in each run's summary.
+Applicability, assessed 2026-12-21 against the published `2026.12.21` image. The image ships only the static bundle served by nginx, and its source maps list every bundled module with its exact version:
+
+- **Not shipped** (build-time, dev-time, examples or Node-only): brace-expansion, browserslist, cross-spawn, immutable, minimatch, picomatch, postcss, rollup, source-map-js and vite (the Vite and Sass toolchain, ESLint, cross-env); next 14.1.4 (the `examples/with-nextjs` workspace, which the image build never compiles); `@grpc/grpc-js`, protobufjs and websocket-driver (Node builds of Firebase; the browser bundle uses Firestore's WebChannel transport); ws (engine.io-client uses the browser's native WebSocket)
+- **Shipped, not reachable**: nanoid 3.3.8 and 4.0.2 (CVE-2026-67213, CVE-2026-67214, CVE-2026-73086). Each needs a caller-controlled size of 0, a negative size or one of at least 2^31, `customAlphabet`/`customRandom` or `nanoid/non-secure`. Every call site passes a constant (default 21, 12 or 40), and the browser build draws from `crypto.getRandomValues` per call without the shared pool
+- **Shipped, server-side advisory**: socket.io-parser 4.2.4 (CVE-2026-33151, CVE-2026-69185) describes a server buffering attachments from a crafted client packet. The client's decoder is the same code, so the only path in this app is the collaboration server (`oss-collab.excalidraw.com`) exhausting the memory of a user's own tab during a live session. That server already relays all scene data
+
+The owner accepted the two shipped packages for this pin on 2026-12-21 at 14:05 CET. Asked whether to "Accept the 2 shipped-but-not-exploitable packages as an exception for this pin only", expiring at the next upstream update or on 2027-03-21, and whether to mark [#1583](https://github.com/DevSecNinja/truenas-apps/pull/1583) ready for review, @DevSecNinja answered, verbatim:
+
+> "1 2"
+
+Image scans do not attribute these findings to the image, so no `.trivyignore.yaml` entry exists; this record is the exception.
+
+```text
+Status:            APPROVED by the owner in chat, 2026-12-21 14:05 CET (quoted above)
+Image:             ghcr.io/devsecninja/excalidraw:2026.12.21@sha256:072c1195603c5d18ec5d45098909f6f016e235280c0f97af38e90cd73d32634d (linux/amd64 sha256:fcc79ecec66e42d6d3b5d58df0c1ff22c9e7d9498fe191f102f6ea75df37be16, linux/arm64 sha256:6b5427b5d4e3d6ae865f0250da34c4401848b9d0ff70292097c7bcbcd8be3cfb)
+Covers:            nanoid 3.3.8 and 4.0.2 (CVE-2026-67213, CVE-2026-67214, CVE-2026-73086) and socket.io-parser 4.2.4 (CVE-2026-33151, CVE-2026-69185), bundled in the static JavaScript under /usr/share/nginx/html/assets/
+Does not cover:    any other finding, any other digest, or these packages in any later build
+Impact:            nanoid: none in this app; the CVEs hang the tab or make IDs predictable only for a caller-controlled size, and every call site passes a constant. socket.io-parser: low; memory exhaustion of the user's own browser tab, no data access
+Exposure:          private; svlnas only, Traefik https entrypoint behind chain-auth@file, LAN and WireGuard VPN
+Reachability:      nanoid: not reachable; call sites pass 21, 12 or 40, and customAlphabet, customRandom and nanoid/non-secure are not used. socket.io-parser: reachable only from excalidraw's collaboration server (oss-collab.excalidraw.com) during a live session, affecting only that user's own tab
+Exploitation:      Not in CISA KEV (catalog 2026.12.18); EPSS 0.0033 to 0.0056 (2026-12-20)
+Likelihood:        low; nanoid none, socket.io-parser very low (the collaboration server would have to be malicious or compromised)
+Risk:              low
+Compensating:      stateless static app; private exposure behind authentication; the builder reports the lockfile findings in every run's summary
+Expiry:            the next upstream update of the pin or 2027-03-21, whichever comes first
+Approved by:
+Approval date:
+Review date:
+```
+
+Remediation belongs upstream; the builder repo reports these findings in each run's summary.
 
 ### Risk Statement
 
@@ -107,7 +137,7 @@ Risk of the exception itself: the supply chain of building upstream code ourselv
 
 - **Impact**: a compromised upstream commit or npm dependency would be built and served to authenticated users' browsers, where the drawings are stored. The container holds no server-side state
 - **Exposure**: `private`. svlnas only, on the Traefik `https` entrypoint behind `chain-auth@file`, reachable from the LAN and over the WireGuard VPN
-- **Likelihood**: low. Every published digest soaks 14 days in this repository before it is deployed, the build runs without write tokens, and publishing happens only after the scan gate
+- **Likelihood**: low. Every published digest soaks 14 days in this repository before it is deployed, except the first (`2026.12.21`), which the owner waived once on 2026-12-21 (see [#1583](https://github.com/DevSecNinja/truenas-apps/pull/1583)). The build runs without write tokens, and publishing happens only after the scan gate
 - **Risk**: low
 
 ### Exit Criteria and Review
