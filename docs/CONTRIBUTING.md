@@ -231,7 +231,7 @@ Background: ADR 0005 in `DevSecNinja/.github` (`docs/design-decisions/0005-pr-ag
 
 #### Frozen-candidate cohort
 
-This rule started as a Homepage pilot and was expanded in [#793](https://github.com/DevSecNinja/truenas-apps/pull/793). Homepage, both Immich app images and Home Assistant have since moved to the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
+Only Traefik still uses this rule. Homepage, both Immich app images and Home Assistant take their release dates from the first-seen release ledger (T207), where the 14-day soak is native and nothing needs freezing. The local `renovate.json5` rule **Freeze Traefik update candidates while they complete the cooldown** sets `rebaseWhen: "never"` for datasource `docker`, overriding the shared `DevSecNinja/.github` setting `rebaseWhen: "conflicted"` only for:
 
 - **Traefik:** `dhi.io/traefik` — single-image update coverage for important infrastructure.
 
