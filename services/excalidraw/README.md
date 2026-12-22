@@ -57,6 +57,7 @@ Fixable HIGH/CRITICAL findings, 2026-12-20:
 - **`dhi.io/nginx:1.30.9-alpine3.23`** (base alone, 13 packages): 0, and 0 findings of any severity
 - **`dhi.io/nginx:1.30.9-debian13`** (alternative base, 18 packages): 0 fixable; 42 findings of any severity, including 2 unfixed HIGH
 - **Self-built image, first published digest** (`ghcr.io/devsecninja/excalidraw:2026.12.21@sha256:072c1195603c5d18ec5d45098909f6f016e235280c0f97af38e90cd73d32634d`, `linux/amd64` and `linux/arm64`, Trivy 0.77.0, DB 2026-12-21): 0, and 0 findings of any severity on both platforms (Alpine 3.23, 13 packages). The earlier local Podman build of `d9c9e1c` (2026-12-20) gave the same result. `gh attestation verify` passes for this digest, with SLSA provenance from DevSecNinja/excalidraw-image on `refs/heads/main`
+- **Self-built image, first semver release** (`ghcr.io/devsecninja/excalidraw:1.0.0@sha256:533e8ac5626329423cd5e3b65e29396c27c8de20df1de4c9afed3ebaee610f52`, published 2026-12-22, `linux/amd64` `sha256:09ae46c380ad44b033e379f9215a3824bd49e41aa1934c70a6c4261fe7d8ed85` and `linux/arm64` `sha256:cb6341a16ee132640556fc47c4f0225d1b44fb68d4592be40982ba5acd5a1777`, Trivy 0.77.0, 2026-12-22): 0 on both platforms. `gh attestation verify --owner DevSecNinja` passes for this digest, with provenance from DevSecNinja/excalidraw-image `.github/workflows/build.yml` on `refs/tags/v1.0.0`
 
 A local functional test of that build on 2026-12-20 ran it read-only as UID 65532 behind `127.0.0.1` and drove it with Playwright: the page loaded, a rectangle and an ellipse were drawn and kept in local storage, and the PNG export produced a valid image.
 
@@ -73,7 +74,7 @@ Packaging only. There are no source patches and no dependency overrides: the app
 - **App configuration**: the same `.env.production` as upstream, so the app behaves like upstream's image. Collaboration, share links and libraries use excalidraw.com services
 - **Upstream pin**: a full commit SHA on upstream's `release` branch, currently [`d9c9e1c`](https://github.com/excalidraw/excalidraw/commit/d9c9e1cedb295af1f2357394464c486fd66be23f) (2026-12-06)
 - **Build job**: runs without a write or OIDC token. It builds `linux/amd64` and `linux/arm64` with an SBOM and `mode=max` provenance into an OCI archive, then Trivy-scans each platform and fails on any fixable HIGH/CRITICAL finding
-- **Publish job**: never runs upstream code. It pushes by digest to GHCR, adds a GitHub build provenance attestation, and only then moves `latest`
+- **Publish job**: runs only for Release Please `vX.Y.Z` tags and never runs upstream code. It pushes the image to GHCR as `X.Y.Z` plus a `<upstream-sha12>-<repo-sha12>` traceability tag, adds a GitHub build provenance attestation, moves `latest` only forward to the highest release, and then publishes the GitHub Release with the digest in its notes
 - **Lockfile report**: a report-only Trivy scan of upstream's `pnpm-lock.yaml` goes to the job summary
 
 To verify the attestation of a digest, set `DIGEST` to the `sha256:` value pinned in `compose.yaml`:
@@ -105,6 +106,8 @@ Applicability, assessed 2026-12-21 against the published `2026.12.21` image. The
 - **Shipped, not reachable**: nanoid 3.3.8 and 4.0.2 (CVE-2026-67213, CVE-2026-67214, CVE-2026-73086). Each needs a caller-controlled size of 0, a negative size or one of at least 2^31, `customAlphabet`/`customRandom` or `nanoid/non-secure`. Every call site passes a constant (default 21, 12 or 40), and the browser build draws from `crypto.getRandomValues` per call without the shared pool
 - **Shipped, server-side advisory**: socket.io-parser 4.2.4 (CVE-2026-33151, CVE-2026-69185) describes a server buffering attachments from a crafted client packet. The client's decoder is the same code, so the only path in this app is the collaboration server (`oss-collab.excalidraw.com`) exhausting the memory of a user's own tab during a live session. That server already relays all scene data
 
+The `1.0.0` image builds the same upstream commit (`d9c9e1c`) on the same base (`dhi.io/nginx:1.30.9-alpine3.23`) as `2026.12.21` and ships no source maps ([DevSecNinja/excalidraw-image#12](https://github.com/DevSecNinja/excalidraw-image/pull/12)). With `sourceMappingURL` comments removed, all 403 files under `/usr/share/nginx/html` of the two `linux/amd64` images are identical except `sitemap.xml`, which differs only in its `<lastmod>` build timestamp. The 138 bundled JavaScript files are unchanged, and the assessment above applies to `1.0.0` unchanged. Because the image no longer ships source maps, later assessments must read module versions from upstream's `pnpm-lock.yaml` and a local build at the pinned commit.
+
 The owner accepted the two shipped packages for this pin on 2026-12-21 at 14:05 CET. Asked whether to "Accept the 2 shipped-but-not-exploitable packages as an exception for this pin only", expiring at the next upstream update or on 2027-03-21, and whether to mark [#1583](https://github.com/DevSecNinja/truenas-apps/pull/1583) ready for review, @DevSecNinja answered, verbatim:
 
 > "1 2"
@@ -126,6 +129,26 @@ Compensating:      stateless static app; private exposure behind authentication;
 Expiry:            the next upstream update of the pin or 2027-03-21, whichever comes first
 Approved by:       DevSecNinja (owner), chat decision "1 2"
 Approval date:     2026-12-21
+Review date:       2027-03-21
+```
+
+Proposed for `1.0.0`, pending the owner's decision:
+
+```text
+Status:            PROPOSED, awaiting the owner's decision
+Image:             ghcr.io/devsecninja/excalidraw:1.0.0@sha256:533e8ac5626329423cd5e3b65e29396c27c8de20df1de4c9afed3ebaee610f52 (linux/amd64 sha256:09ae46c380ad44b033e379f9215a3824bd49e41aa1934c70a6c4261fe7d8ed85, linux/arm64 sha256:cb6341a16ee132640556fc47c4f0225d1b44fb68d4592be40982ba5acd5a1777)
+Covers:            nanoid 3.3.8 and 4.0.2 (CVE-2026-67213, CVE-2026-67214, CVE-2026-73086) and socket.io-parser 4.2.4 (CVE-2026-33151, CVE-2026-69185), bundled in the static JavaScript under /usr/share/nginx/html/assets/
+Does not cover:    any other finding, any other digest, or these packages in any later build
+Impact:            nanoid: none in this app; the CVEs hang the tab or make IDs predictable only for a caller-controlled size, and every call site passes a constant. socket.io-parser: low; memory exhaustion of the user's own browser tab, no data access
+Exposure:          private; svlnas only, Traefik https entrypoint behind chain-auth@file, LAN and WireGuard VPN
+Reachability:      nanoid: not reachable; call sites pass 21, 12 or 40, and customAlphabet, customRandom and nanoid/non-secure are not used. socket.io-parser: reachable only from excalidraw's collaboration server (oss-collab.excalidraw.com) during a live session, affecting only that user's own tab
+Exploitation:      Not in CISA KEV (catalog 2026.12.18); EPSS 0.0033 to 0.0056 (2026-12-20) (not re-checked for this proposal)
+Likelihood:        low; nanoid none, socket.io-parser very low (the collaboration server would have to be malicious or compromised)
+Risk:              low
+Compensating:      stateless static app; private exposure behind authentication; the builder reports the lockfile findings in every run's summary
+Expiry:            the next upstream update of the pin or 2027-03-21, whichever comes first
+Approved by:       (owner fills in)
+Approval date:     (owner fills in)
 Review date:       2027-03-21
 ```
 
@@ -159,5 +182,5 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 No special upgrade procedures. Stateless container. Image updates arrive in two steps:
 
-1. **Build** in [DevSecNinja/excalidraw-image](https://github.com/DevSecNinja/excalidraw-image): one weekly Renovate PR collects the newest upstream `release` commit and base image updates without a soak. It merges once the build and Trivy gate pass, and the merge publishes a new digest.
-2. **Release tag** in this repository: the builder publishes a `YYYY.MM.DD` release tag per build, and [DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger) records when each tag was first seen. Through the ledger rule in `renovate.json5` (see [Contributing](../CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp)), Renovate proposes the newest tag that is at least 14 days old, pinned to the digest the ledger first saw, so builder rebuilds never restart the soak. These PRs never automerge: the owner reviews each tag, because image scans can't see the bundled JavaScript and its exception covers one digest only. A tag merges before it is 14 days old only on the owner's explicit waiver in chat for that specific digest, for example to ship a fixable HIGH or CRITICAL fix; the waiver is recorded verbatim with its date in the PR. Agents never expedite.
+1. **Build** in [DevSecNinja/excalidraw-image](https://github.com/DevSecNinja/excalidraw-image): Renovate opens a weekly PR for the upstream `release` pin (`feat(deps)`, a minor release) and a weekly build-inputs PR for the `node:24` builder digest and `dhi.io/nginx` (`fix(deps)`, a patch release). Both merge without a soak once the build and Trivy gate pass. Merged changes publish nothing until the owner merges the next Release Please PR, which publishes `X.Y.Z`.
+2. **Release tag** in this repository: the builder publishes an `X.Y.Z` release tag per Release Please release, and [DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger) records when each tag was first seen. Through the ledger rule in `renovate.json5` (see [Contributing](../CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp)), Renovate proposes the newest tag that is at least 14 days old, pinned to the digest the ledger first saw, so builder rebuilds never restart the soak. These PRs never automerge: the owner reviews each tag, because image scans can't see the bundled JavaScript and its exception covers one digest only. A tag merges before it is 14 days old only on the owner's explicit waiver in chat for that specific digest, for example to ship a fixable HIGH or CRITICAL fix; the waiver is recorded verbatim with its date in the PR. Agents never expedite.
