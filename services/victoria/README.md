@@ -411,15 +411,19 @@ verifies the encryption and commits; the owner does not commit.
 `Invoke-SopsOp` comes from the dotfiles `DotfilesHelpers` module:
 
 ```powershell
+Invoke-SopsOp -File services/jwt-gate/secret.sops.env -Variable DOMAINNAME,JWT_GATE_COPILOT_CLIENT_ID
 Invoke-SopsOp -Mode Generate -File services/jwt-gate/secret.sops.env -Variable VICTORIA_METRICS_MCP_TOKEN=32
 Invoke-SopsOp -Mode Generate -File services/jwt-gate/secret.sops.env -Variable VICTORIA_LOGS_MCP_TOKEN=32
 Invoke-SopsOp -File services/jwt-gate/secret.sops.env
 Invoke-SopsOp -File services/victoria/secret.sops.env -Variable VICTORIA_METRICS_MCP_TOKEN,VICTORIA_LOGS_MCP_TOKEN
 ```
 
-1. The first two store 32 random bytes each as lowercase hex.
-2. The third opens the decrypted jwt-gate file to copy the two values.
-3. Paste them at the fourth command's prompts, then close the jwt-gate file
+1. The first prompts for `DOMAINNAME` and for the client ID that Pocket ID
+    shows for the `Copilot app` client ([Step A](#step-a-pocket-id)); jwt-gate
+    accepts tokens from that client only.
+2. The next two store 32 random bytes each as lowercase hex.
+3. The fourth opens the decrypted jwt-gate file to copy the two token values.
+4. Paste them at the fifth command's prompts, then close the jwt-gate file
     without changes.
 
 On other platforms, follow

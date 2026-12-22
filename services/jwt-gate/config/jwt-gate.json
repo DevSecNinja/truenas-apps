@@ -3,17 +3,20 @@
   "algorithms": ["RS256"],
   "leeway": "30s",
   "max_token_lifetime": "10m",
+  "trusted_proxies": ["172.30.100.158"],
   "routes": {
     "victoria-metrics": {
       "resource": "https://victoria-metrics.${DOMAINNAME}/mcp",
       "scope": "read:metrics",
       "resource_name": "VictoriaMetrics MCP",
+      "allowed_clients": ["${JWT_GATE_COPILOT_CLIENT_ID}"],
       "upstream_token_env": "VICTORIA_METRICS_MCP_TOKEN"
     },
     "victoria-logs": {
       "resource": "https://victoria-logs.${DOMAINNAME}/mcp",
       "scope": "read:logs",
       "resource_name": "VictoriaLogs MCP",
+      "allowed_clients": ["${JWT_GATE_COPILOT_CLIENT_ID}"],
       "upstream_token_env": "VICTORIA_LOGS_MCP_TOKEN"
     }
   }

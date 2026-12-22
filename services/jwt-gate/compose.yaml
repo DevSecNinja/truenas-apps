@@ -91,3 +91,10 @@ networks:
     enable_ipv6: false
     driver: bridge
     internal: true
+    ipam:
+      # Pinned because config/jwt-gate.json trusts exactly one peer: Traefik's
+      # static .158. ip_range keeps Docker's dynamic IPAM in .152/30 (gateway
+      # .153, usable .154-.155), so no other container can take .158.
+      config:
+        - subnet: 172.30.100.152/29
+          ip_range: 172.30.100.152/30

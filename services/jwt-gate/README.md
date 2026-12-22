@@ -111,9 +111,9 @@ Review date:       2027-03-21
 
 ## Networks
 
-| Network             | Members           | Access                                                                                                                                    |
-| ------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `jwt-gate-frontend` | jwt-gate, Traefik | Internal, IPv4-only. Traefik calls the gate here, and carries the `id.${DOMAINNAME}` alias the gate uses for Pocket ID discovery and JWKS |
+| Network             | Members           | Access                                                                                                                                                                         |
+| ------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `jwt-gate-frontend` | jwt-gate, Traefik | Internal, IPv4-only, `172.30.100.152/29`. Traefik (static `.158`) calls the gate here, and carries the `id.${DOMAINNAME}` alias the gate uses for Pocket ID discovery and JWKS |
 
 The gate has no internet route. Pocket ID's certificate is the wildcard
 certificate Traefik serves, which the gate verifies with its CA bundle.
@@ -121,17 +121,22 @@ certificate Traefik serves, which the gate verifies with its CA bundle.
 Only Traefik may reach the gate: it trades a valid route token for that
 route's upstream token, so nothing else may join `jwt-gate-frontend`, and the
 gate publishes no port. `tests/jwt-gate/compose.bats` enforces both across
-every compose file.
+every compose file. The gate also enforces it itself: `trusted_proxies` in
+`config/jwt-gate.json` lists only Traefik's static `172.30.100.158`, and the
+gate refuses any other peer with 403. The subnet is pinned for that address;
+`ip_range` keeps Docker's dynamic addresses in `.152/30`, and the whole subnet
+is not trusted because its gateway is the Docker host.
 
 ## Secrets
 
 dccd decrypts `secret.sops.env` to the ignored `.env`, which the gate reads.
 
-| Variable                     | Source              | Purpose                                                                          |
-| ---------------------------- | ------------------- | -------------------------------------------------------------------------------- |
-| `DOMAINNAME`                 | User-supplied       | Issuer and resource URLs in `config/jwt-gate.json`                               |
-| `VICTORIA_METRICS_MCP_TOKEN` | Generated, 32 bytes | Static bearer for `victoria-metrics-mcp`; the same value is its `MCP_AUTH_TOKEN` |
-| `VICTORIA_LOGS_MCP_TOKEN`    | Generated, 32 bytes | Static bearer for `victoria-logs-mcp`; the same value is its `MCP_AUTH_TOKEN`    |
+| Variable                     | Source              | Purpose                                                                           |
+| ---------------------------- | ------------------- | --------------------------------------------------------------------------------- |
+| `DOMAINNAME`                 | User-supplied       | Issuer and resource URLs in `config/jwt-gate.json`                                |
+| `JWT_GATE_COPILOT_CLIENT_ID` | User-supplied       | Client ID of the Pocket ID `Copilot app` client: `allowed_clients` on every route |
+| `VICTORIA_METRICS_MCP_TOKEN` | Generated, 32 bytes | Static bearer for `victoria-metrics-mcp`; the same value is its `MCP_AUTH_TOKEN`  |
+| `VICTORIA_LOGS_MCP_TOKEN`    | Generated, 32 bytes | Static bearer for `victoria-logs-mcp`; the same value is its `MCP_AUTH_TOKEN`     |
 
 The gate refuses to start when a named upstream token is missing, shorter
 than 32 characters or still a sentinel.
@@ -143,7 +148,11 @@ Features). One public OIDC client per consuming app, starting with
 **Copilot app**: PKCE on, loopback redirects, restricted to the owner's
 group, access token lifetime 5 minutes, refresh token lifetime 7 days. Each
 API is granted to the clients that may use it; a token is always bound to
-one API's audience, so a metrics token is refused on the logs route.
+one API's audience, so a metrics token is refused on the logs route. The
+gate also checks the token's `client_id`: every route lists only the
+`Copilot app` client (`JWT_GATE_COPILOT_CLIENT_ID`), so a token that another
+Pocket ID client obtains for the same API is refused. A new consuming app
+adds its client ID to `allowed_clients` of the routes it may use.
 
 ## Health
 
@@ -182,3 +191,49 @@ Approval date:     2026-12-21
 Until `0.1.0` is published, the pin in `compose.yaml` is a placeholder and
 this stack is not deployed. Its digest, Trivy result and provenance check
 are recorded here when it is pinned.
+
+## Rollout After Merge
+
+jwt-gate is a brand-new Custom App, but it is not in the
+`truenas-apps.json` registry: it runs as the image's `65532:65532` and has no
+data, so it needs no host account or dataset (apps without one are deferred
+to [issue #772](https://github.com/DevSecNinja/truenas-apps/issues/772)).
+Skip `truenas-prep-app.sh`. Deploy it before the
+[Victoria MCP servers](victoria.md#mcp-servers-rollout), and only once
+`compose.yaml` pins the real `0.1.0` digest.
+
+On `svlnas`, the aliases must already be sourced from
+`/mnt/vm-pool/apps/scripts/aliases.sh`.
+
+1. Pull the merged changes and decrypt secrets for this app only:
+
+    ```sh
+    dccd-app jwt-gate
+    ```
+
+    dccd reports that the TrueNAS app config directory for `jwt-gate` is
+    missing and skips the app. This is expected. Do not run `dccd-all` first:
+    Traefik already references `jwt-gate-frontend`, which the Custom App
+    creates.
+2. In the TrueNAS UI, create a **Custom App named `jwt-gate`** with this YAML:
+
+    ```yaml
+    include:
+      - /mnt/vm-pool/apps/services/jwt-gate/compose.yaml
+    services: {}
+    ```
+
+3. Run the full deployment, so Traefik joins `jwt-gate-frontend`:
+
+    ```sh
+    dccd-all
+    ```
+
+4. First-run checks, from the LAN or VPN:
+    - Gatus shows the `jwt-gate` monitor healthy (`/readyz` is 200 once the
+        Pocket ID signing keys are loaded).
+    - The `jwt-gate` log (Dozzle) shows the keys loaded and no config
+        errors.
+    - `https://victoria-metrics.${DOMAINNAME}/.well-known/oauth-protected-resource/mcp`
+        returns JSON with `resource` set to that host's `/mcp` URL and
+        `authorization_servers` set to `https://id.${DOMAINNAME}`.
