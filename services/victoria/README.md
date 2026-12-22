@@ -42,13 +42,13 @@ every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
 
 ## Access
 
-| Surface                   | Configuration                                                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| VictoriaMetrics UI (VMUI) | `https://victoria-metrics.${DOMAINNAME}/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint               |
-| VictoriaLogs UI           | `https://victoria-logs.${DOMAINNAME}/select/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint           |
-| Ports                     | None published; Traefik reaches both stores over `victoria-frontend`                                                     |
-| Homepage                  | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group  |
-| Gatus                     | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor` |
+| Surface                   | Configuration                                                                                                                                                                                                                                                                                |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VictoriaMetrics UI (VMUI) | `https://victoria-metrics.${DOMAINNAME}/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                                                                                                                   |
+| VictoriaLogs UI           | `https://victoria-logs.${DOMAINNAME}/select/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                                                                                                               |
+| Ports                     | None published; Traefik reaches both stores over `victoria-frontend`                                                                                                                                                                                                                         |
+| Homepage                  | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group                                                                                                                                                                      |
+| Gatus                     | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`. The `TrueNAS syslog - freshness` endpoint runs one instant query through `victoria-metrics-query-monitor`; see [Monitoring Query Router](#monitoring-query-router) |
 
 ### Read-Only Path Allowlist
 
@@ -74,6 +74,28 @@ source calls at v1.158.0. The check was repeated at v1.159.0: VMUI calls the
 same 52 endpoints. Those checks missed that VMUI sends them under its
 `/prometheus` server URL, which the prefix now covers. `tests/victoria/compose.bats` evaluates both rules
 against fixtures of allowed and denied paths.
+
+#### Monitoring Query Router
+
+`victoria-metrics-query-monitor` serves the Gatus check
+`TrueNAS syslog - freshness` (see
+[Vector](vector.md#truenas-syslog-pipeline)) on the `monitoring` entrypoint
+with `chain-no-auth@file`. Its rule is
+``Host(`victoria-metrics.${DOMAINNAME}`) && Path(`/api/v1/query`) && Method(`GET`)``:
+GET on the exact instant-query path only. `/api/v1/query_range`,
+`/api/v1/export`, the series paths and the admin paths are not routed on
+that entrypoint. The monitoring entrypoint admits only the Gatus subnet
+(`172.30.100.0/29`).
+
+<!-- dprint-ignore -->
+!!! warning "The Gatus subnet can read every metric"
+    Traefik cannot match query parameters, so the router does not pin the
+    query. The Gatus subnet can run any PromQL instant query over every
+    metric: host, Traefik, PostgreSQL schema and table names, and the Vector
+    and VictoriaLogs statistics. It cannot read log content. Owner acceptance
+    pending: the Gatus subnet can run any PromQL instant query over all
+    metrics (no log content). A VictoriaLogs query router was rejected
+    because it would expose all log content, audit events included.
 
 ## Architecture
 

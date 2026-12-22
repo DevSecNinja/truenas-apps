@@ -123,7 +123,7 @@ when `./config` changes; see
 | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `vmagent-frontend`                                                                               | `vmagent` (reserved `172.30.100.146`), Traefik       | IPv4-only bridge owned by this stack, pinned to `172.30.100.144/29`. vmagent scrapes Traefik's `:8082` metrics entrypoint; Traefik serves the monitor router |
 | `vmagent-backend`                                                                                | `vmagent`, `node-exporter`                           | Internal IPv4-only bridge owned by this stack; the only path to node_exporter                                                                                |
-| `victoria-backend`                                                                               | `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal network owned by the [Victoria](victoria.md) stack; vmagent's write path and its scrape path to VictoriaLogs                                        |
+| `victoria-backend`                                                                               | `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal network owned by the [Victoria](victoria.md) stack; vmagent's write path and its scrape path to VictoriaLogs and `vector-syslog`                    |
 | `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each app's `<app>-db-exporter`         | External internal networks next to each database; vmagent scrapes the exporter on `:9187`                                                                    |
 | None                                                                                             | `vmagent-init`                                       | `network_mode: none`                                                                                                                                         |
 
@@ -195,7 +195,12 @@ outage does not lose samples until the queue is full.
 | `postgres_outline`           | `outline-db-exporter:9187`   | `outline-db`    | `outline-backend`   |
 | `postgres_warehouse`         | `warehouse-db-exporter:9187` | `warehouse-db`  | `warehouse-backend` |
 | `victoria-logs`              | `victoria-logs:9428`         | `victoria-logs` | `victoria-backend`  |
+| `vector-syslog`              | `vector-syslog:9598`         | `vector-syslog` | `victoria-backend`  |
 | `vmagent`                    | `localhost:8429`             | `vmagent`       | None (self)         |
+
+`vector-syslog` serves one counter, `truenas_syslog_received_lines_total`,
+for the Gatus TrueNAS syslog freshness check; see
+[Vector](vector.md#truenas-syslog-pipeline).
 
 VictoriaMetrics is not in the list: it scrapes itself
 (`-selfScrapeInterval=60s` in the Victoria stack, `job="victoria-metrics"`,
@@ -453,7 +458,7 @@ AirTrail Custom App must be running, as it had to be for Alloy.
     - In the VictoriaMetrics UI, `up{host="svlnas"}` returns `1` for
         `integrations/node_exporter`, `traefik`, `postgres_airtrail`,
         `postgres_dawarich`, `postgres_immich`, `postgres_outline`,
-        `postgres_warehouse`, `victoria-logs` and `vmagent`.
+        `postgres_warehouse`, `victoria-logs`, `vector-syslog` and `vmagent`.
     - `count by (job) ({host="svlnas"})` returns series for each of those
         jobs.
 

@@ -125,7 +125,7 @@ s() { yq -r "$1" "${SCRAPE}"; }
     run s '.scrape_configs[].job_name'
     assert_output "$(printf '%s\n' integrations/node_exporter traefik \
         postgres_airtrail postgres_dawarich postgres_immich postgres_outline postgres_warehouse \
-        victoria-logs vmagent)"
+        victoria-logs vector-syslog vmagent)"
     [ "$(s '.global.external_labels.host')" = "svlnas" ]
     [ "$(s '.global.scrape_interval')" = "60s" ]
     local job

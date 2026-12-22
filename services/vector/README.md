@@ -74,13 +74,13 @@ logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
 
 ## Access
 
-| Surface  | Configuration                                                                                                                                                                                        |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| UI       | None. Read the logs in the VictoriaLogs UI at `https://victoria-logs.${DOMAINNAME}/select/vmui/` (Forward Auth)                                                                                      |
-| Ports    | `127.0.0.1:5514/tcp` on `vector-syslog`, loopback only, for TrueNAS syslog. Nothing on the LAN can reach it                                                                                          |
-| DNS      | No record. Gatus reaches the monitor routers through Traefik's monitoring IP with a `Host: vector.${DOMAINNAME}`, `Host: vector-journal.${DOMAINNAME}` or `Host: vector-syslog.${DOMAINNAME}` header |
-| Homepage | No tile                                                                                                                                                                                              |
-| Gatus    | `GET /health` (Vector API on `:8686`) through routers `vector-monitor`, `vector-journal-monitor` and `vector-syslog-monitor` on the `monitoring` entrypoint; alerts by email and the custom provider |
+| Surface  | Configuration                                                                                                                                                                                                                                                                                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UI       | None. Read the logs in the VictoriaLogs UI at `https://victoria-logs.${DOMAINNAME}/select/vmui/` (Forward Auth)                                                                                                                                                                                                                                                                 |
+| Ports    | `127.0.0.1:5514/tcp` on `vector-syslog`, loopback only, for TrueNAS syslog. Nothing on the LAN can reach it                                                                                                                                                                                                                                                                     |
+| DNS      | No record. Gatus reaches the monitor routers through Traefik's monitoring IP with a `Host: vector.${DOMAINNAME}`, `Host: vector-journal.${DOMAINNAME}` or `Host: vector-syslog.${DOMAINNAME}` header                                                                                                                                                                            |
+| Homepage | No tile                                                                                                                                                                                                                                                                                                                                                                         |
+| Gatus    | `GET /health` (Vector API on `:8686`) through routers `vector-monitor`, `vector-journal-monitor` and `vector-syslog-monitor` on the `monitoring` entrypoint; alerts by email and the custom provider. The static endpoint `TrueNAS syslog - freshness` checks that TrueNAS still sends syslog, through VictoriaMetrics; see [TrueNAS Syslog Pipeline](#truenas-syslog-pipeline) |
 
 Example queries in the VictoriaLogs UI:
 
@@ -106,6 +106,7 @@ flowchart TD
     Traefik["Traefik monitoring entrypoint"] -->|"GET /health"| Vector
     Traefik -->|"GET /health"| Journal
     Traefik -->|"GET /health"| Syslog
+    VMA["vmagent"] -->|"scrape :9598"| Syslog
     Vector -->|"Elasticsearch bulk API"| VL["victoria-logs :9428"]
     Journal -->|"Elasticsearch bulk API"| VL
     Syslog -->|"Elasticsearch bulk API"| VL
@@ -115,13 +116,13 @@ flowchart TD
 
 All image references are digest-pinned in `compose.yaml`.
 
-| Container             | Image                                                 | Role                                                                                                                                                                                                                     |
-| --------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `vector`              | `dhi.io/vector:0.64.0-debian13`                       | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428`                                              |
-| `vector-docker-proxy` | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | Read-only Docker API on the internal `vector-backend` network; same digest as `alloy-docker-proxy`                                                                                                                       |
-| `vector-init`         | `docker.io/library/busybox:1.38.0`                    | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` as `3146:3146`               |
-| `vector-journal`      | `docker.io/timberio/vector:0.64.0-debian`             | Upstream Debian image (multi-arch index) with `journalctl`; runs as `3146:3146` with the supplementary group `102` (`systemd-journal` on svlnas); reads the host journal read-only and pushes it to `victoria-logs:9428` |
-| `vector-syslog`       | `dhi.io/vector:0.64.0-debian13`                       | Same image and digest as `vector`; runs as `3146:3146`; receives TrueNAS remote syslog on `127.0.0.1:5514/tcp` and pushes the kept lines to `victoria-logs:9428`                                                         |
+| Container             | Image                                                 | Role                                                                                                                                                                                                                      |
+| --------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vector`              | `dhi.io/vector:0.64.0-debian13`                       | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428`                                               |
+| `vector-docker-proxy` | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | Read-only Docker API on the internal `vector-backend` network; same digest as `alloy-docker-proxy`                                                                                                                        |
+| `vector-init`         | `docker.io/library/busybox:1.38.0`                    | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` as `3146:3146`                |
+| `vector-journal`      | `docker.io/timberio/vector:0.64.0-debian`             | Upstream Debian image (multi-arch index) with `journalctl`; runs as `3146:3146` with the supplementary group `102` (`systemd-journal` on svlnas); reads the host journal read-only and pushes it to `victoria-logs:9428`  |
+| `vector-syslog`       | `dhi.io/vector:0.64.0-debian13`                       | Same image and digest as `vector`; runs as `3146:3146`; receives TrueNAS remote syslog on `127.0.0.1:5514/tcp` and pushes the kept lines to `victoria-logs:9428`; serves the freshness counter on `:9598` (not published) |
 
 `vector`, `vector-journal`, `vector-syslog` and `vector-init` set
 `no-new-privileges`, `cap_drop: ALL`, a read-only root filesystem, a memory
@@ -167,12 +168,12 @@ but no curl or wget, so the check opens a connection to the API on
 
 ### Networks
 
-| Network            | Members                                                                                     | Access                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `vector-backend`   | `vector`, `vector-docker-proxy`                                                             | Internal IPv4-only bridge owned by this stack; the only path to the Docker API  |
-| `vector-frontend`  | `vector`, `vector-journal`, `vector-syslog`, Traefik                                        | IPv4-only bridge owned by this stack; monitoring only, no UI router             |
-| `victoria-backend` | `victoria-metrics`, `victoria-logs`, `vmagent`, `vector`, `vector-journal`, `vector-syslog` | Internal network owned by the [Victoria](victoria.md) stack; Vector's push path |
-| None               | `vector-init`                                                                               | `network_mode: none`                                                            |
+| Network            | Members                                                                                     | Access                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `vector-backend`   | `vector`, `vector-docker-proxy`                                                             | Internal IPv4-only bridge owned by this stack; the only path to the Docker API                                                    |
+| `vector-frontend`  | `vector`, `vector-journal`, `vector-syslog`, Traefik                                        | IPv4-only bridge owned by this stack; monitoring only, no UI router                                                               |
+| `victoria-backend` | `victoria-metrics`, `victoria-logs`, `vmagent`, `vector`, `vector-journal`, `vector-syslog` | Internal network owned by the [Victoria](victoria.md) stack; Vector's push path and vmagent's scrape path to `vector-syslog:9598` |
+| None               | `vector-init`                                                                               | `network_mode: none`                                                                                                              |
 
 `vector`, `vector-journal` and `vector-syslog` join `victoria-backend` as an
 external network. dccd retries Vector after the Victoria stack when the
@@ -180,7 +181,9 @@ network does not exist yet. `vector-journal` and `vector-syslog` do not join
 `vector-backend`, so they have no path to the Docker API. `vector-syslog`
 publishes `127.0.0.1:5514/tcp`, the only published port in the app, on
 loopback only. `scripts/image-exposure.sh` ignores loopback ports, so the
-exposure tier is unchanged. See the
+exposure tier is unchanged. Its freshness exporter on `:9598` is not
+published: only members of `victoria-backend` and `vector-frontend` can reach
+it, and it serves one tagless counter. See the
 [Vector network and access model](../ARCHITECTURE.md#vector-network-and-access-model).
 
 ### Volumes
@@ -428,14 +431,19 @@ flowchart LR
     Shape --> Filter["truenas_filter"]
     Filter --> Sink["victorialogs (elasticsearch)"]
     Sink --> VL["victoria-logs :9428"]
+    Src --> Count["truenas_received (log_to_metric)"]
+    Count --> Exp["freshness (prometheus_exporter :9598)"]
+    VMA["vmagent"] -->|"scrape"| Exp
 ```
 
-| Component        | Type            | What it does                                                                                                                                                                                                                                                   |
-| ---------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `truenas`        | `syslog`        | `mode: tcp` on `0.0.0.0:5514`, `connection_limit: 4`. Reads syslog-ng's `syslog()` driver output: RFC 5424 with octet-counted framing over TCP (`ip-protocol(6)`). Compose publishes the port on `127.0.0.1` only                                              |
-| `truenas_shape`  | `remap`         | Sets the fields in the next table; replaces each complete `runenv` and `submitenv` JSON array with `"<redacted>"`, like `journal_shape`; redacts secret-named JSON keys and `credentials_data` (see below); keeps only those fields, `message` and `timestamp` |
-| `truenas_filter` | `filter`        | Keeps only TrueNAS's own programs, then applies the drops below                                                                                                                                                                                                |
-| `victorialogs`   | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,identifier`; gzip; 256 MiB disk buffer with `when_full: block`, so a full buffer blocks the TCP reads and syslog-ng queues                                           |
+| Component          | Type                  | What it does                                                                                                                                                                                                                                                   |
+| ------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `truenas`          | `syslog`              | `mode: tcp` on `0.0.0.0:5514`, `connection_limit: 4`. Reads syslog-ng's `syslog()` driver output: RFC 5424 with octet-counted framing over TCP (`ip-protocol(6)`). Compose publishes the port on `127.0.0.1` only                                              |
+| `truenas_shape`    | `remap`               | Sets the fields in the next table; replaces each complete `runenv` and `submitenv` JSON array with `"<redacted>"`, like `journal_shape`; redacts secret-named JSON keys and `credentials_data` (see below); keeps only those fields, `message` and `timestamp` |
+| `truenas_filter`   | `filter`              | Keeps only TrueNAS's own programs, then applies the drops below                                                                                                                                                                                                |
+| `truenas_received` | `log_to_metric`       | Counts every line from `truenas`, before `truenas_filter`, in one counter `truenas_syslog_received_lines_total` with no tags                                                                                                                                   |
+| `freshness`        | `prometheus_exporter` | Serves only that counter on `0.0.0.0:9598`, with `flush_period_secs: 0` so the counter never expires and restarts between lines. Not published; vmagent scrapes it over `victoria-backend`                                                                     |
+| `victorialogs`     | `elasticsearch`       | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,identifier`; gzip; 256 MiB disk buffer with `when_full: block`, so a full buffer blocks the TCP reads and syslog-ng queues                                           |
 
 | Field        | Value                                                                                                                                                                                                         |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -487,6 +495,20 @@ Tracked in [#1641](https://github.com/DevSecNinja/truenas-apps/issues/1641).
 
 **nginx.** TrueNAS 25.10.0 does not forward its nginx log files through
 syslog-ng. `TNAUDIT_MIDDLEWARE` `AUTHENTICATION` events cover web UI logins.
+
+**Freshness.** `docker_vector-syslog` only checks the Vector API, not whether
+TrueNAS still sends (#1638). `truenas_received` counts lines before
+`truenas_filter`, so the journal part of the stream keeps the counter moving.
+The exporter holds no log content and no tags. vmagent scrapes it as job
+`vector-syslog`. The static Gatus endpoint `TrueNAS syslog - freshness`
+queries `sum(increase(truenas_syslog_received_lines_total[30m]))` every
+5 minutes through the `victoria-metrics-query-monitor` router (see
+[Victoria](victoria.md#read-only-path-allowlist)) and expects a result above
+0. It fails when no line arrived for 30 minutes or the series is missing.
+With the default failure threshold of 5, the alert follows about 25 minutes
+after the window empties. A TCP check on `5514` is not possible: the port is
+published on `127.0.0.1` only, and Gatus has no network path to
+`vector-syslog`. The freshness check covers the listener end to end.
 
 ### Restarts and Gaps
 
@@ -767,7 +789,7 @@ for the normal 14 days.
 
 | Test                                    | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/vector/config.bats`              | Offline static checks, 9 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitors of `vector`, `vector-journal` and `vector-syslog`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `tests/vector/config.bats`              | Offline static checks, 10 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitors of `vector`, `vector-journal` and `vector-syslog`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tests/vector/e2e/helpers.bash`         | Shared by the E2E tests: the pinned test image `VECTOR_TEST_IMAGE` and the opt-in check                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `tests/vector/e2e/pipeline.bats`        | Opt-in E2E: runs `vector test` with the unit tests below against all three pipelines and expects every case to pass: 14 for `config/vector.yaml`, 11 for `config/journal.yaml` and 24 for `config/syslog.yaml`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `tests/vector/e2e/replay.bats`          | Opt-in E2E: runs the real pipeline (sink swapped for stdout) against the real socket proxy image, restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut, checks that Vector re-watched the streams after the restart and the quiet container again after the idle cut, then checks that every line is shipped exactly once with no gaps. Fails on duplicated lines when `docker_dedupe` is bypassed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -818,6 +840,12 @@ destination stanza,
     stream field was called `app` then; it is `identifier` now.
 - The `sshd` and `sudo` lines were dropped.
 - A `runenv` array arrived as `"<redacted>"`.
+
+A fourth runtime test on 2026-12-22 in podman checked the freshness signal.
+After 3 TCP lines, the Vector 0.64.0 pipeline exposed
+`truenas_syslog_received_lines_total 3`. VictoriaMetrics v1.159.0 returned
+`"18"` for a rising counter, `"0"` for a flat counter with 60 minutes of
+history, and an empty result for a missing series.
 
 ## Grafana Cloud
 
@@ -918,7 +946,8 @@ The TrueNAS syslog change (#1630) needs no new Custom App, account, dataset,
 network, subnet or DNS record. `vector-syslog` runs in the existing `vector`
 app as UID 3146, and `vector-init` creates `./data/vector-syslog`. Adding
 members to existing networks is not a network config change, so no DCCD pause
-is needed.
+is needed. The freshness check (#1638) changes no network either: vmagent
+and `vector-syslog` already share `victoria-backend`.
 
 1. The next scheduled DCCD run deploys `vector-syslog`.
 2. On svlnas, check the port binding and the TrueNAS version:
@@ -946,6 +975,7 @@ is needed.
     a `TNAUDIT_MIDDLEWARE` `system.advanced.update` event.
 4. Post-deploy checks:
     - Gatus shows `docker_vector-syslog` healthy.
+    - Gatus shows `TrueNAS syslog - freshness` healthy.
     - In the VictoriaLogs UI, `{host="svlnas", job="truenas"} _time:15m`
         returns lines.
     - When audit logs are included,

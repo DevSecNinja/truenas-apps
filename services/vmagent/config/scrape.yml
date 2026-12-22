@@ -73,6 +73,14 @@ scrape_configs:
           - "victoria-logs:9428"
         labels:
           instance: victoria-logs
+  # vector-syslog serves one counter, truenas_syslog_received_lines_total, for
+  # the Gatus freshness check (issue #1638). Both join victoria-backend.
+  - job_name: vector-syslog
+    static_configs:
+      - targets:
+          - "vector-syslog:9598"
+        labels:
+          instance: vector-syslog
   - job_name: vmagent
     static_configs:
       - targets:

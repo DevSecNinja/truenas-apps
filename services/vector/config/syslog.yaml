@@ -111,7 +111,32 @@ transforms:
         !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
         !match(msg, r'(?i)(docker|podman)\b.*(exec|run)\b')
 
+  # Freshness signal for Gatus (issue #1638): one counter of every line
+  # TrueNAS sends, counted before truenas_filter so the journal part of the
+  # stream keeps it moving. No tags: nothing from the lines themselves.
+  truenas_received:
+    type: log_to_metric
+    inputs:
+      - truenas
+    metrics:
+      - type: counter
+        field: message
+        namespace: truenas_syslog
+        name: received_lines_total
+
 sinks:
+  # Only the counter above. vmagent scrapes it over victoria-backend; the port
+  # is not published.
+  freshness:
+    type: prometheus_exporter
+    inputs:
+      - truenas_received
+    address: 0.0.0.0:9598
+    # Never expire the counter. With the 60-second default, a counter idle for
+    # longer restarts at 1 on the next line, and increase() would read zero
+    # across gaps. It is one tagless series, so it cannot grow.
+    flush_period_secs: 0
+
   victorialogs:
     type: elasticsearch
     inputs:
