@@ -4,7 +4,10 @@
 # crosses between svlnas and svlazext. Alloy writes metrics and Vector writes
 # logs here over the internal victoria-backend network. The read-only web UIs sit behind
 # Forward Auth, and their routers expose read paths only: write, import,
-# delete, snapshot and other admin endpoints are never routed.
+# delete, snapshot and other admin endpoints are never routed. Two read-only
+# MCP servers serve the owner's desktop Copilot app on /mcp, behind the
+# jwt-gate Pocket ID token check, the LAN/VPN allowlist and a static bearer
+# that only jwt-gate holds (README "MCP Servers").
 
 services:
   # Validates the deploy-time secret, then prepares the two storage directories
@@ -71,6 +74,8 @@ services:
       - victoria-frontend
       # Alloy's remote_write path; internal, no Traefik.
       - victoria-backend
+      # Read path for victoria-metrics-mcp; internal.
+      - victoria-mcp
     mem_limit: ${VM_MEM_LIMIT:-512m}
     pids_limit: 100
     security_opt:
@@ -147,6 +152,8 @@ services:
       - victoria-frontend
       # Vector's push path (Elasticsearch bulk API); internal, no Traefik.
       - victoria-backend
+      # Read path for victoria-logs-mcp; internal.
+      - victoria-mcp
     mem_limit: ${VL_MEM_LIMIT:-512m}
     pids_limit: 100
     security_opt:
@@ -193,6 +200,194 @@ services:
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
+  # Read-only MCP server over VictoriaMetrics for the owner's desktop Copilot
+  # app (README "MCP Servers"). It reaches the store only over the internal
+  # victoria-mcp network and has no internet route. The shell wrapper refuses
+  # to start without a 64-hex inner bearer: with an empty MCP_AUTH_TOKEN the
+  # server would serve /mcp without authentication.
+  victoria-metrics-mcp:
+    image: ghcr.io/victoriametrics/mcp-victoriametrics:v1.23.0@sha256:b3a829204e7e3e900b8c10adff8d956598ecced54d13ceb5a109638c046348cc
+    container_name: victoria-metrics-mcp
+    depends_on:
+      victoria-metrics:
+        condition: service_started
+    user: "3142:3142" # svc-app-victoria
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |-
+        token="$${MCP_AUTH_TOKEN:-}"
+        case "$${token}" in
+          *[!0-9a-f]*) token="" ;;
+        esac
+        if [ "$${#token}" -ne 64 ]; then
+          echo "ERROR: VICTORIA_METRICS_MCP_TOKEN must be 64 lowercase hex characters" >&2
+          exit 1
+        fi
+        exec /usr/local/bin/mcp-victoriametrics
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      MCP_SERVER_MODE: http
+      MCP_LISTEN_ADDR: ":8080"
+      MCP_AUTH_TOKEN: ${VICTORIA_METRICS_MCP_TOKEN:-}
+      # Debug logs MCP request and result payloads.
+      MCP_LOG_LEVEL: info
+      VM_INSTANCE_ENTRYPOINT: http://victoria-metrics:8428
+      VM_INSTANCE_TYPE: single
+      # Upstream's default list, set explicitly because an empty value would
+      # enable raw export, flags, the debug helpers and test_rules (writes
+      # temporary files).
+      MCP_DISABLED_TOOLS: export,flags,metric_relabel_debug,downsampling_filters_debug,retention_filters_debug,test_rules
+    restart: on-failure:3
+    networks:
+      - victoria-mcp
+    mem_limit: ${VM_MCP_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      # The embedded documentation index unpacks under os.TempDir().
+      - /tmp
+    healthcheck:
+      # BusyBox wget from the Alpine image; plain HTTP to loopback only.
+      test:
+        - "CMD"
+        - "wget"
+        - "-q"
+        - "--spider"
+        - "http://127.0.0.1:8080/health/liveness"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=victoria-mcp"
+      ## MCP for Copilot app agents. Outer gate: the jwt-gate ForwardAuth
+      ## middleware (services/jwt-gate) validates the Pocket ID access token
+      ## (aud = this resource, scope read:metrics), LAN/VPN only. On success
+      ## it replaces Authorization with VICTORIA_METRICS_MCP_TOKEN, which the
+      ## server checks as its inner gate. On failure the client gets the
+      ## gate's 401 or 403 with WWW-Authenticate resource_metadata. GET and
+      ## DELETE carry the SSE stream and session teardown. Any other request
+      ## on this host matches no router here and gets 404.
+      - >-
+        traefik.http.routers.victoria-metrics-mcp-rtr.rule=Host(`victoria-metrics.${DOMAINNAME}`) &&
+        Path(`/mcp`) &&
+        (Method(`POST`) || Method(`GET`) || Method(`DELETE`))
+      - "traefik.http.routers.victoria-metrics-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.victoria-metrics-mcp-rtr.priority=110"
+      - "traefik.http.routers.victoria-metrics-mcp-rtr.middlewares=chain-no-auth-mobile@file,jwt-gate-victoria-metrics@docker"
+      - "traefik.http.routers.victoria-metrics-mcp-rtr.service=victoria-metrics-mcp-svc"
+      - "traefik.http.routers.victoria-metrics-mcp-rtr.observability.accesslogs=true"
+      - "traefik.http.routers.victoria-metrics-mcp-rtr.observability.metrics=true"
+      - "traefik.http.services.victoria-metrics-mcp-svc.loadbalancer.server.port=8080"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.victoria-metrics-mcp-monitor.rule=Host(`victoria-metrics.${DOMAINNAME}`) && Path(`/health/readiness`)
+        && Method(`GET`)"
+      - "traefik.http.routers.victoria-metrics-mcp-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.victoria-metrics-mcp-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.victoria-metrics-mcp-monitor.service=victoria-metrics-mcp-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health/readiness"
+      - "gatus.headers.Host=victoria-metrics.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+
+  # Read-only MCP server over VictoriaLogs; same gates and network as
+  # victoria-metrics-mcp.
+  victoria-logs-mcp:
+    image: ghcr.io/victoriametrics/mcp-victorialogs:v1.12.0@sha256:ff1850217a3ce09f27a07497f1aea54306959f151c6020139368ec340d448fd8
+    container_name: victoria-logs-mcp
+    depends_on:
+      victoria-logs:
+        condition: service_started
+    user: "3142:3142" # svc-app-victoria
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |-
+        token="$${MCP_AUTH_TOKEN:-}"
+        case "$${token}" in
+          *[!0-9a-f]*) token="" ;;
+        esac
+        if [ "$${#token}" -ne 64 ]; then
+          echo "ERROR: VICTORIA_LOGS_MCP_TOKEN must be 64 lowercase hex characters" >&2
+          exit 1
+        fi
+        exec /usr/local/bin/mcp-victorialogs
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      MCP_SERVER_MODE: http
+      MCP_LISTEN_ADDR: ":8081"
+      MCP_AUTH_TOKEN: ${VICTORIA_LOGS_MCP_TOKEN:-}
+      # Debug logs MCP request and result payloads.
+      MCP_LOG_LEVEL: info
+      VL_INSTANCE_ENTRYPOINT: http://victoria-logs:9428
+      # Upstream disables nothing by default; flags shows the server's
+      # command-line configuration.
+      MCP_DISABLED_TOOLS: flags
+    restart: on-failure:3
+    networks:
+      - victoria-mcp
+    mem_limit: ${VL_MCP_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      # The embedded documentation index unpacks under os.TempDir().
+      - /tmp
+    healthcheck:
+      # BusyBox wget from the Alpine image; plain HTTP to loopback only.
+      test:
+        - "CMD"
+        - "wget"
+        - "-q"
+        - "--spider"
+        - "http://127.0.0.1:8081/health/liveness"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=victoria-mcp"
+      ## MCP for Copilot app agents; see victoria-metrics-mcp. Outer gate:
+      ## jwt-gate-victoria-logs (aud = this resource, scope read:logs).
+      ## Inner gate: Authorization: Bearer VICTORIA_LOGS_MCP_TOKEN.
+      - >-
+        traefik.http.routers.victoria-logs-mcp-rtr.rule=Host(`victoria-logs.${DOMAINNAME}`) &&
+        Path(`/mcp`) &&
+        (Method(`POST`) || Method(`GET`) || Method(`DELETE`))
+      - "traefik.http.routers.victoria-logs-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.victoria-logs-mcp-rtr.priority=110"
+      - "traefik.http.routers.victoria-logs-mcp-rtr.middlewares=chain-no-auth-mobile@file,jwt-gate-victoria-logs@docker"
+      - "traefik.http.routers.victoria-logs-mcp-rtr.service=victoria-logs-mcp-svc"
+      - "traefik.http.routers.victoria-logs-mcp-rtr.observability.accesslogs=true"
+      - "traefik.http.routers.victoria-logs-mcp-rtr.observability.metrics=true"
+      - "traefik.http.services.victoria-logs-mcp-svc.loadbalancer.server.port=8081"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.victoria-logs-mcp-monitor.rule=Host(`victoria-logs.${DOMAINNAME}`) && Path(`/health/readiness`)
+        && Method(`GET`)"
+      - "traefik.http.routers.victoria-logs-mcp-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.victoria-logs-mcp-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.victoria-logs-mcp-monitor.service=victoria-logs-mcp-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health/readiness"
+      - "gatus.headers.Host=victoria-logs.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+
 networks:
   victoria-frontend:
     name: victoria-frontend
@@ -200,6 +395,13 @@ networks:
     driver: bridge
   victoria-backend:
     name: victoria-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  # The MCP servers' only network: Traefik in, the two stores out, no
+  # internet route. Traefik joins it as external.
+  victoria-mcp:
+    name: victoria-mcp
     enable_ipv6: false
     driver: bridge
     internal: true

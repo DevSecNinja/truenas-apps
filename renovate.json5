@@ -213,6 +213,8 @@
         "ghcr.io/bitwarden/lite",
         "ghcr.io/devsecninja/excalidraw",
         "ghcr.io/devsecninja/jwt-gate",
+        "ghcr.io/victoriametrics/mcp-victoriametrics",
+        "ghcr.io/victoriametrics/mcp-victorialogs",
       ],
       overrideDatasource: "custom.first-seen",
       // Custom datasources have no default versioning.

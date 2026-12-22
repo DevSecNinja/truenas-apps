@@ -2366,6 +2366,36 @@ older than an hour because Pocket ID is unreachable, the gate answers 503;
 there is no fallback credential. The design follows #1387 and the owner's
 decision of 2026-12-21 for an out-of-process gate.
 
+### Victoria MCP Routers
+
+The `victoria-metrics-mcp-rtr` and `victoria-logs-mcp-rtr` routers (priority
+110, `https`) let Copilot app agents reach the two read-only Victoria MCP
+servers on svlnas, but only on exactly `/mcp` with `POST`, `GET` or `DELETE`
+(the SSE stream and session teardown). The middlewares are
+`chain-no-auth-mobile@file` (the `mobile-ipallowlist` LAN/VPN allowlist and
+identity header stripping) and the [jwt-gate](services/jwt-gate.md)
+ForwardAuth `jwt-gate-victoria-metrics@docker` or
+`jwt-gate-victoria-logs@docker`. jwt-gate validates the client's Pocket ID
+access token (signature, issuer, the route's `/mcp` audience and the
+`read:metrics` or `read:logs` scope) and, on success, replaces
+`Authorization` with the SOPS-encrypted bearer of that server
+(`VICTORIA_METRICS_MCP_TOKEN` or `VICTORIA_LOGS_MCP_TOKEN`). Each server checks
+that bearer as its inner gate, and its entrypoint wrapper refuses to start
+without a valid one. The bearers live only in the jwt-gate and MCP container
+environments, never in labels. If a `jwt-gate-*` middleware is missing,
+Traefik drops the router and the route is unavailable, not open.
+
+No Forward Auth router matches `/mcp` on these hosts, so a request that does
+not match gets Traefik's 404 rather than a Forward Auth fallback. The
+`victoria-metrics-mcp-monitor` and `victoria-logs-mcp-monitor` routers serve
+only `GET /health/readiness` on the monitoring entrypoint; nothing else on the
+MCP listener is routed. The jwt-gate stack serves the RFC 9728 metadata at
+`/.well-known/oauth-protected-resource/mcp` on both hosts. Access is for the
+owner's desktop Copilot app only, never for OpenClaw, Hermes, Paperclip or
+other automated agents. The
+[Victoria MCP server documentation](services/victoria.md#mcp-servers) covers
+the tools, data exposure, client setup and the adoption gate.
+
 ### Cloudflare Tunnel through Traefik
 
 Services that need internet exposure without opening inbound ports use **Cloudflare Tunnel** (`cloudflared`) combined with Traefik. The cloudflared agent establishes an outbound-only connection to Cloudflare's edge network, then forwards requests to Traefik over the shared Docker network. Traefik applies its standard label-based routing and middleware chain before reaching the backend service.

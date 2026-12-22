@@ -132,6 +132,7 @@ services:
       bitwarden-frontend:
       victoria-frontend:
       vector-frontend:
+      victoria-mcp:
     security_opt:
       - no-new-privileges=true
     cap_drop:
@@ -366,4 +367,7 @@ networks:
     external: true
   vector-frontend:
     name: vector-frontend
+    external: true
+  victoria-mcp:
+    name: victoria-mcp
     external: true
