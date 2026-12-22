@@ -24,7 +24,9 @@ tests:
             source: |
               assert_eq!(.host, "svlnas")
               assert_eq!(.job, "truenas")
-              assert_eq!(.app, "MIDDLEWARE")
+              assert_eq!(.identifier, "MIDDLEWARE")
+              assert!(!exists(.unit))
+              assert!(!exists(.app))
               assert_eq!(.level, "err")
               assert_eq!(.facility, "user")
               assert_eq!(.pid, 1234)
@@ -48,7 +50,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.app, "TNAUDIT_MIDDLEWARE")
+              assert_eq!(.identifier, "TNAUDIT_MIDDLEWARE")
               assert_eq!(.level, "notice")
 
   - name: app lifecycle lines are kept
@@ -65,7 +67,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.app, "APP_LIFECYCLE")
+              assert_eq!(.identifier, "APP_LIFECYCLE")
               assert_eq!(.level, "info")
 
   - name: zettarepl lines are kept and an unknown severity becomes info
@@ -82,7 +84,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.app, "ZETTAREPL")
+              assert_eq!(.identifier, "ZETTAREPL")
               assert_eq!(.level, "info")
 
   - name: the decoder's emergency severity becomes emerg
@@ -99,7 +101,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.app, "MIDDLEWARE")
+              assert_eq!(.identifier, "MIDDLEWARE")
               assert_eq!(.level, "emerg")
 
   - name: the decoder's critical severity becomes crit
@@ -116,7 +118,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.app, "MIDDLEWARE")
+              assert_eq!(.identifier, "MIDDLEWARE")
               assert_eq!(.level, "crit")
 
   - name: the decoder's warn severity becomes warning
@@ -133,7 +135,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.app, "MIDDLEWARE")
+              assert_eq!(.identifier, "MIDDLEWARE")
               assert_eq!(.level, "warning")
 
   - name: the journal part of the stream is dropped

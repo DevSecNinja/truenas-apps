@@ -120,11 +120,11 @@ q() { yq -r "$1" "${COMPOSE}"; }
     run yq -r '.sources.truenas | [.type, .mode, .address] | join(",")' "${syslog}"
     assert_output 'syslog,tcp,0.0.0.0:5514'
     run yq -r '.transforms.truenas_filter.condition' "${syslog}"
-    assert_output --partial "match(app, r'^(MIDDLEWARE|"
+    assert_output --partial "match(ident, r'^(MIDDLEWARE|"
     refute_output --partial 'TNAUDIT_SYSTEM'
     refute_output --partial 'sudo'
     run yq -r '[.sinks.victorialogs.endpoints[0], .sinks.victorialogs.query._stream_fields, .sinks.victorialogs.inputs[0]] | join(" ")' "${syslog}"
-    assert_output 'http://victoria-logs:9428/insert/elasticsearch/ host,job,app truenas_filter'
+    assert_output 'http://victoria-logs:9428/insert/elasticsearch/ host,job,identifier truenas_filter'
 }
 @test "networks: the proxy is internal-only and Vector pushes over victoria-backend" {
     [ "$(q '.services."vector-docker-proxy".networks | join(",")')" = "vector-backend" ]

@@ -50,7 +50,9 @@ transforms:
         "message": msg,
         "host": get_env_var("HOSTNAME_OVERRIDE") ?? "unknown",
         "job": "truenas",
-        "app": string(.appname) ?? "",
+        # The syslog tag as sent (not lowercased), like journal.yaml's
+        # identifier. Syslog carries no systemd unit, so there is no unit field.
+        "identifier": string(.appname) ?? "",
         "level": level,
         "facility": .facility,
         "pid": .procid
@@ -71,9 +73,9 @@ transforms:
     inputs:
       - truenas_shape
     condition: |
-      app = string(.app) ?? ""
+      ident = string(.identifier) ?? ""
       msg = string(.message) ?? ""
-      match(app, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
+      match(ident, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
         !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
         !match(msg, r'(?i)\b[A-Z0-9_]*(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=') &&
         !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
@@ -93,7 +95,7 @@ sinks:
     query:
       _msg_field: message
       _time_field: timestamp
-      _stream_fields: host,job,app
+      _stream_fields: host,job,identifier
     # A full buffer blocks the TCP reads, so syslog-ng queues instead of
     # Vector dropping lines.
     buffer:

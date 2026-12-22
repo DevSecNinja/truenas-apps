@@ -87,9 +87,9 @@ Example queries in the VictoriaLogs UI:
 ```text
 {host="svlnas", job="docker", compose_service="dozzle"}
 {host="svlnas", job="journal", unit="dccd"}
-{job="truenas", app="MIDDLEWARE"} level:error
-{job="truenas", app="TNAUDIT_MIDDLEWARE"}
-{job="truenas", app="APP_LIFECYCLE"}
+{job="truenas", identifier="MIDDLEWARE"} level:err
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"}
+{job="truenas", identifier="APP_LIFECYCLE"}
 ```
 
 ## Architecture
@@ -429,34 +429,34 @@ flowchart LR
     Sink --> VL["victoria-logs :9428"]
 ```
 
-| Component        | Type            | What it does                                                                                                                                                                                                      |
-| ---------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `truenas`        | `syslog`        | `mode: tcp` on `0.0.0.0:5514`, `connection_limit: 4`. Reads syslog-ng's `syslog()` driver output: RFC 5424 with octet-counted framing over TCP (`ip-protocol(6)`). Compose publishes the port on `127.0.0.1` only |
-| `truenas_shape`  | `remap`         | Sets the fields in the next table; replaces each complete `runenv` and `submitenv` JSON array with `"<redacted>"`, like `journal_shape`; keeps only those fields, `message` and `timestamp`                       |
-| `truenas_filter` | `filter`        | Keeps only TrueNAS's own programs, then applies the drops below                                                                                                                                                   |
-| `victorialogs`   | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,app`; gzip; 256 MiB disk buffer with `when_full: block`, so a full buffer blocks the TCP reads and syslog-ng queues     |
+| Component        | Type            | What it does                                                                                                                                                                                                         |
+| ---------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `truenas`        | `syslog`        | `mode: tcp` on `0.0.0.0:5514`, `connection_limit: 4`. Reads syslog-ng's `syslog()` driver output: RFC 5424 with octet-counted framing over TCP (`ip-protocol(6)`). Compose publishes the port on `127.0.0.1` only    |
+| `truenas_shape`  | `remap`         | Sets the fields in the next table; replaces each complete `runenv` and `submitenv` JSON array with `"<redacted>"`, like `journal_shape`; keeps only those fields, `message` and `timestamp`                          |
+| `truenas_filter` | `filter`        | Keeps only TrueNAS's own programs, then applies the drops below                                                                                                                                                      |
+| `victorialogs`   | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,identifier`; gzip; 256 MiB disk buffer with `when_full: block`, so a full buffer blocks the TCP reads and syslog-ng queues |
 
-| Field      | Value                                                                                                                                                                                                         |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host`     | `HOSTNAME_OVERRIDE` (`svlnas`)                                                                                                                                                                                |
-| `job`      | `truenas`                                                                                                                                                                                                     |
-| `app`      | The syslog program (`appname`), for example `MIDDLEWARE`                                                                                                                                                      |
-| `level`    | Journal-style severity keyword (`emerg` to `debug`). The syslog decoder's `emergency`, `critical`, `error` and `warn` become `emerg`, `crit`, `err` and `warning`; anything missing or unknown becomes `info` |
-| `facility` | The syslog facility                                                                                                                                                                                           |
-| `pid`      | The syslog `procid`                                                                                                                                                                                           |
+| Field        | Value                                                                                                                                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host`       | `HOSTNAME_OVERRIDE` (`svlnas`)                                                                                                                                                                                |
+| `job`        | `truenas`                                                                                                                                                                                                     |
+| `identifier` | The syslog tag (`appname`) as sent, not lowercased, for example `MIDDLEWARE` or `TNAUDIT_MIDDLEWARE`. Syslog carries no systemd unit, so there is no `unit` field                                             |
+| `level`      | Journal-style severity keyword (`emerg` to `debug`). The syslog decoder's `emergency`, `critical`, `error` and `warn` become `emerg`, `crit`, `err` and `warning`; anything missing or unknown becomes `info` |
+| `facility`   | The syslog facility                                                                                                                                                                                           |
+| `pid`        | The syslog `procid`                                                                                                                                                                                           |
 
 The other fields of the syslog source, such as `hostname`, `source_ip`,
 `msgid` and `version`, are dropped.
 
 `truenas_filter` applies these rules in this order:
 
-| Rule                                                                                                                                                                                 | Reason                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keep only `app` in `APP_LIFECYCLE`, `APP_MIGRATION`, `DOCKER_IMAGE`, `FAILOVER`, `MIDDLEWARE`, `NETDATA_API`, `TNAUDIT_MIDDLEWARE`, `TNAUDIT_SMB`, `TRUENAS_CONNECT` and `ZETTAREPL` | Every other program in the stream is the journal again, which `vector-journal` already ships                                                                                     |
-| `sudo` and `TNAUDIT_SYSTEM` (Linux auditd, STIG mode) are never kept                                                                                                                 | Both can carry command lines                                                                                                                                                     |
-| Drop any line whose `runenv` or `submitenv` is still not a string                                                                                                                    | Fails closed when the redaction did not match, for example on a truncated array                                                                                                  |
-| Drop any line with a secret-looking assignment                                                                                                                                       | A name containing `PASSWORD`, `PASSPHRASE`, `SECRET`, `TOKEN` or `API_KEY`, followed by `=` (case-insensitive). Applies to every program, not only `dccd` as in `journal_filter` |
-| Drop SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run`                                                                      | Warehouse privacy (owner decision 2026-12-21); the same regexes as `journal_filter`                                                                                              |
+| Rule                                                                                                                                                                                        | Reason                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep only `identifier` in `APP_LIFECYCLE`, `APP_MIGRATION`, `DOCKER_IMAGE`, `FAILOVER`, `MIDDLEWARE`, `NETDATA_API`, `TNAUDIT_MIDDLEWARE`, `TNAUDIT_SMB`, `TRUENAS_CONNECT` and `ZETTAREPL` | Every other program in the stream is the journal again, which `vector-journal` already ships                                                                                     |
+| `sudo` and `TNAUDIT_SYSTEM` (Linux auditd, STIG mode) are never kept                                                                                                                        | Both can carry command lines                                                                                                                                                     |
+| Drop any line whose `runenv` or `submitenv` is still not a string                                                                                                                           | Fails closed when the redaction did not match, for example on a truncated array                                                                                                  |
+| Drop any line with a secret-looking assignment                                                                                                                                              | A name containing `PASSWORD`, `PASSPHRASE`, `SECRET`, `TOKEN` or `API_KEY`, followed by `=` (case-insensitive). Applies to every program, not only `dccd` as in `journal_filter` |
+| Drop SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run`                                                                             | Warehouse privacy (owner decision 2026-12-21); the same regexes as `journal_filter`                                                                                              |
 
 There is no age limit.
 
@@ -797,8 +797,8 @@ destination stanza,
 `syslog("127.0.0.1" port(5514) ip-protocol(6) transport(tcp))`:
 
 - `MIDDLEWARE` and `TNAUDIT_MIDDLEWARE` lines arrived as the streams
-    `{app="MIDDLEWARE",host="svlnas",job="truenas"}` and
-    `{app="TNAUDIT_MIDDLEWARE",host="svlnas",job="truenas"}`.
+    one stream per program with `host="svlnas"` and `job="truenas"`. The
+    stream field was called `app` then; it is `identifier` now.
 - The `sshd` and `sudo` lines were dropped.
 - A `runenv` array arrived as `"<redacted>"`.
 
@@ -932,14 +932,14 @@ is needed.
     - In the VictoriaLogs UI, `{host="svlnas", job="truenas"} _time:15m`
         returns lines.
     - When audit logs are included,
-        `{job="truenas", app="TNAUDIT_MIDDLEWARE"}` shows the syslog form
+        `{job="truenas", identifier="TNAUDIT_MIDDLEWARE"}` shows the syslog form
         save.
-    - `{job="truenas", app="sudo"}` returns nothing.
+    - `{job="truenas", identifier="sudo"}` returns nothing.
     - `{job="truenas"} runenv` returns nothing except `<redacted>` values.
 5. After 48 hours, check the volume per program:
 
     ```text
-    _time:1d {job="truenas"} | stats by (app) count() rows, sum_len(_msg) bytes
+    _time:1d {job="truenas"} | stats by (identifier) count() rows, sum_len(_msg) bytes
     ```
 
 **Rollback:** clear the **Syslog Server** field in TrueNAS.
