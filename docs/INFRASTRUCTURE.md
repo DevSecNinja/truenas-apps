@@ -2117,6 +2117,15 @@ When `dccd.sh -S <server>` detects a matching override file, it automatically ap
 
 Shared config (traefik.yml, rules/, TLS options) is reused via the same volume mounts — no config duplication.
 
+### Local Build Cleanup
+
+A service with `build:` instead of a pinned `image:` is built on the host by `docker compose up --build`. Every rebuild leaves the previous image behind untagged, a service that switches to a pinned image leaves its last build behind, and the BuildKit cache grows with each build. After every run that deploys, in every mode (`-t`, `-S` or the default), `dccd.sh` runs `cleanup_local_builds`:
+
+1. **Images.** It lists images carrying the `com.docker.compose.project` label, which Compose sets, with `com.docker.compose.service`, on every image it builds; pulled images do not carry it. It keeps only images whose project is one dccd deploys: `ix-<app>` on TrueNAS or `<app>` elsewhere, for each `services/<app>/` directory, plus projects torn down earlier in the same run. It skips any image that a container, running or stopped, was created from. It removes the rest with `docker image rm` by tag, or by ID when untagged, without `--force`, so Docker itself refuses an image still in use. Each removal is logged as `Removed unused local build <tag> (<id>) of <project>/<service>`.
+2. **Build cache.** It runs `docker builder prune --all --force --filter until=168h`, which removes only build cache that no build has used for 7 days, and logs the reclaimed total.
+
+The cleanup never runs `docker image prune -a` or `docker system prune` (the opt-in `-p` flag does). If it cannot list or inspect containers, it removes nothing. A failure only logs a warning; it never fails the deployment. A removed build is rebuilt from its pinned `build:` context the next time Compose needs it. It does not touch Docker networks or volumes.
+
 ### Per-Server Age Keys
 
 Each server has its own Age keypair for SOPS decryption. The `.sops.yaml` creation_rules scope which servers can decrypt which app secrets:
@@ -2223,6 +2232,6 @@ Retirement is the inverse of adding an app. Use the skill at `.github/skills/ret
 Key mechanisms:
 
 - **`dccd-down <app>`** (or `dccd.sh -R <app>`): Server-aware teardown that applies compose overrides and uses the correct project name for each deployment mode.
-- **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup.
+- **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup. Images the app built locally are removed by the [local build cleanup](#local-build-cleanup) in the same run.
 - **`destroy-app`**: Run `destroy-app --dry-run --purge <app>`, then the real purge, **before** the retirement PR is merged and deployed. The [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`), but refuses apps missing from `truenas-apps.json` and needs `services/<app>/compose.yaml`, so it cannot run after the retirement merge. In that case, clean up manually. Because the purge deletes the host user and group, the retirement PR must record the app's UID and GID in a retained-reservations table (see [Retained Arr Account Reservations](#retained-arr-account-reservations)) and never reuse them.
 - **Retired services log**: Add an entry to `docs/RETIRED-SERVICES.md` with the retirement date, reason, and the last active commit hash so the old configuration is easy to find.
