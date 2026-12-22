@@ -44,5 +44,5 @@ setup() {
     assert_success
     refute_output --partial 'failed'
     assert_output --partial 'sudo and Linux audit records are dropped ... passed'
-    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 7 ]] || fail "expected 7 passed cases: ${output}"
+    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 12 ]] || fail "expected 12 passed cases: ${output}"
 }

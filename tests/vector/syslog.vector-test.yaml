@@ -11,7 +11,7 @@ tests:
           .message = "[2026/12/22 09:00:00] (ERROR) middlewared.job.run():520 - Job failed"
           .appname = "MIDDLEWARE"
           .hostname = "svlnas"
-          .severity = "err"
+          .severity = "error"
           .facility = "user"
           .procid = 1234
           .source_ip = "10.88.0.1"
@@ -32,7 +32,9 @@ tests:
               assert!(!exists(.hostname))
               assert!(!exists(.version))
 
-  - name: middleware audit events and the other middleware logs are kept
+  # One input per case: `vector test` passes a condition when any output
+  # event matches it.
+  - name: middleware audit events are kept
     inputs:
       - insert_at: truenas_shape
         type: vrl
@@ -41,6 +43,16 @@ tests:
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "TNAUDIT_MIDDLEWARE")
+              assert_eq!(.level, "notice")
+
+  - name: app lifecycle lines are kept
+    inputs:
       - insert_at: truenas_shape
         type: vrl
         source: |
@@ -48,6 +60,16 @@ tests:
           .appname = "APP_LIFECYCLE"
           .severity = "info"
           .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "APP_LIFECYCLE")
+              assert_eq!(.level, "info")
+
+  - name: zettarepl lines are kept and an unknown severity becomes info
+    inputs:
       - insert_at: truenas_shape
         type: vrl
         source: |
@@ -60,8 +82,59 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert!(includes(["TNAUDIT_MIDDLEWARE", "APP_LIFECYCLE", "ZETTAREPL"], .app))
-              assert!(includes(["notice", "info"], .level))
+              assert_eq!(.app, "ZETTAREPL")
+              assert_eq!(.level, "info")
+
+  - name: the decoder's emergency severity becomes emerg
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "pool degraded"
+          .appname = "MIDDLEWARE"
+          .severity = "emergency"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "MIDDLEWARE")
+              assert_eq!(.level, "emerg")
+
+  - name: the decoder's critical severity becomes crit
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "pool faulted"
+          .appname = "MIDDLEWARE"
+          .severity = "critical"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "MIDDLEWARE")
+              assert_eq!(.level, "crit")
+
+  - name: the decoder's warn severity becomes warning
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "disk temperature high"
+          .appname = "MIDDLEWARE"
+          .severity = "warn"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.app, "MIDDLEWARE")
+              assert_eq!(.level, "warning")
 
   - name: the journal part of the stream is dropped
     no_outputs_from:

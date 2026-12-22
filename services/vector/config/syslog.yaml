@@ -28,10 +28,17 @@ transforms:
     inputs:
       - truenas
     source: |
-      levels = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
+      # Journal-style level keywords, as journal_shape sets them. Vector's
+      # syslog decoder names four severities differently (emergency,
+      # critical, error, warn); anything unknown becomes info.
+      levels = {
+        "emerg": "emerg", "emergency": "emerg", "alert": "alert",
+        "crit": "crit", "critical": "crit", "err": "err", "error": "err",
+        "warning": "warning", "warn": "warning", "notice": "notice",
+        "info": "info", "debug": "debug"
+      }
       sev = downcase(string(.severity) ?? "")
-      level = "info"
-      if includes(levels, sev) { level = sev }
+      level = string(get(levels, [sev]) ?? "info") ?? "info"
       # Each complete JSON string array becomes the string "<redacted>". The
       # pattern consumes whole JSON strings, so escaped quotes and `]` inside
       # a value cannot end the match early.
