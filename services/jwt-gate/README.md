@@ -118,6 +118,11 @@ Review date:       2027-03-21
 The gate has no internet route. Pocket ID's certificate is the wildcard
 certificate Traefik serves, which the gate verifies with its CA bundle.
 
+Only Traefik may reach the gate: it trades a valid route token for that
+route's upstream token, so nothing else may join `jwt-gate-frontend`, and the
+gate publishes no port. `tests/jwt-gate/compose.bats` enforces both across
+every compose file.
+
 ## Secrets
 
 dccd decrypts `secret.sops.env` to the ignored `.env`, which the gate reads.
@@ -155,10 +160,11 @@ One JSON line per decision on stdout: route, forwarded method, host, path
 ## Image
 
 `ghcr.io/devsecninja/jwt-gate` is built by DevSecNinja/jwt-gate on a Docker
-Hardened static base, runs as `65532:65532`, and needs no writable path. The
-build gates on Trivy and publishes attested `YYYY.MM.DD` tags. Renovate
-updates the pin by digest through the first-seen ledger, so every new tag
-soaks 14 days; updates merge by hand.
+Hardened static base, runs as `65532:65532`, and needs no writable path.
+Releases are semver: release-please cuts `vX.Y.Z`, and the build gates on
+Trivy and publishes the attested image tag `X.Y.Z`, which never moves.
+Renovate updates the pin by digest through the first-seen ledger, so every
+new release soaks 14 days; updates merge by hand.
 
 The first pin is release `0.1.0`, the first semver release cut by
 DevSecNinja/jwt-gate's release-please. The owner waived its soak once, in
