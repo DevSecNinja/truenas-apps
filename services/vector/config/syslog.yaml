@@ -81,6 +81,9 @@ transforms:
   # - any line whose runenv/submitenv is still not a string (fail closed);
   # - any line where a secret-named JSON key or credentials_data still holds
   #   anything but "<redacted>", null or TrueNAS's "********" (fail closed);
+  # - any line with a \u escape of a printable ASCII character (space to ~),
+  #   which TrueNAS's json.dumps never writes and could spell a secret key
+  #   name (fail closed);
   # - any line with a secret-looking assignment;
   # - SQL client invocations and every docker/podman exec or run (warehouse
   #   privacy; owner decision 2026-12-21).
@@ -92,15 +95,18 @@ transforms:
       ident = string(.identifier) ?? ""
       msg = string(.message) ?? ""
       # Complete, escape-aware member names in both encodings: a quote
-      # escaped inside a key must not end the name early.
+      # escaped inside a key must not end the name early. Each check runs on
+      # its own copy with only its own layer's safe pairs removed, so a
+      # removal in one encoding cannot delete text the other check needs.
       plain_key = r'(?i)"(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:[^"\\]|\\.)*"\s*:\s*'
       escaped_key = r'(?i)\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*'
-      settled = replace(msg, r'(?i)\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*(?:\\"<redacted>\\"|\\"\*+\\"|null)', "")
-      settled = replace(settled, r'(?i)"(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:[^"\\]|\\.)*"\s*:\s*(?:"<redacted>"|"\*+"|null)', "")
+      settled_escaped = replace(msg, r'(?i)\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*(?:\\"<redacted>\\"|\\"\*+\\"|null)', "")
+      settled_plain = replace(msg, r'(?i)"(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:[^"\\]|\\.)*"\s*:\s*(?:"<redacted>"|"\*+"|null)', "")
       match(ident, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
         !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
-        !match(settled, escaped_key) &&
-        !match(settled, plain_key) &&
+        !match(settled_escaped, escaped_key) &&
+        !match(settled_plain, plain_key) &&
+        !match(msg, r'(?i)\\u00(?:[2-6][0-9a-f]|7[0-9a-e])') &&
         !match(msg, r'(?i)\b[A-Z0-9_]*(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=') &&
         !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
         !match(msg, r'(?i)(docker|podman)\b.*(exec|run)\b')

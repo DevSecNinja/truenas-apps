@@ -124,8 +124,10 @@ q() { yq -r "$1" "${COMPOSE}"; }
     refute_output --partial 'TNAUDIT_SYSTEM'
     refute_output --partial 'sudo'
     # Secret-named JSON keys fail closed when the redaction misses them.
-    assert_output --partial '!match(settled, escaped_key)'
-    assert_output --partial '!match(settled, plain_key)'
+    assert_output --partial '!match(settled_escaped, escaped_key)'
+    assert_output --partial '!match(settled_plain, plain_key)'
+    # Unicode escapes of printable ASCII can spell a secret name; never kept.
+    assert_output --partial '[2-6][0-9a-f]|7[0-9a-e]'
     run yq -r '[.sinks.victorialogs.endpoints[0], .sinks.victorialogs.query._stream_fields, .sinks.victorialogs.inputs[0]] | join(" ")' "${syslog}"
     assert_output 'http://victoria-logs:9428/insert/elasticsearch/ host,job,identifier truenas_filter'
 }
