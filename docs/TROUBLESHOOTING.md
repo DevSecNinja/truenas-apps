@@ -52,6 +52,14 @@ whole run fails: DCCD logs an error for each unknown app, suggests close
 matches, lists the valid apps and exits 1. For example,
 `dccd-app doesnotexist doesnotexist2` reports both names and exits 1, and
 `dccd-app dozzle dozle` deploys nothing and suggests `dozzle`.
+If the sync pulled a commit that retires a service, DCCD still tears that
+service down in a rejected run, because the next run would find the checkout up
+to date and lose the list of removed services.
+In server mode (`-S`), DCCD re-reads `servers.yaml` after the pull, so an app
+the incoming commit assigns to the server is accepted. Only `compose.yaml`
+counts as an app's Compose file, because that is the only file server mode
+deploys; an app not assigned to the server is reported as unknown with that
+reason.
 App-filtered runs do not report to Gatus, so a typo does not mark the CD
 pipeline as broken.
 

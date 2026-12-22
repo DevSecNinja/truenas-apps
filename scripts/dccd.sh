@@ -316,16 +316,31 @@ describe_app_filter() {
     fi
 }
 
-# Succeed when services/$1/ holds a Compose file and $1 is not excluded by -x.
+# Succeed when -x excludes app $1, testing the same subject as the deploy path:
+# the app name in TrueNAS mode, the ./services/<app> directory otherwise.
+app_excluded() {
+    local subject="./services/$1"
+    if [ "${TRUENAS}" -eq 1 ]; then
+        subject="$1"
+    fi
+    [ -n "${EXCLUDE}" ] && [[ "${subject}" == *"${EXCLUDE}"* ]]
+}
+
+# Succeed when services/$1/ holds a Compose file the deploy path reads and $1
+# is not excluded by -x. A server apps list deploys only compose.yaml.
 is_deployable_app() {
     local app="$1" file
+    local -a files=(compose.yaml compose.yml docker-compose.yaml docker-compose.yml)
     if [ -z "${app}" ] || [[ "${app}" == */* || "${app}" == .* ]]; then
         return 1
     fi
-    if [ -n "${EXCLUDE}" ] && [[ "${app}" == *"${EXCLUDE}"* ]]; then
+    if app_excluded "${app}"; then
         return 1
     fi
-    for file in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+    if [ "${#SERVER_APPS[@]}" -gt 0 ]; then
+        files=(compose.yaml)
+    fi
+    for file in "${files[@]}"; do
         [ -f "${BASE_DIR}/services/${app}/${file}" ] && return 0
     done
     return 1
@@ -390,12 +405,14 @@ validate_app_filter() {
 
     local candidate matches reason distance
     for app in "${unknown[@]}"; do
-        if [ -n "${EXCLUDE}" ] && [[ "${app}" == *"${EXCLUDE}"* ]]; then
+        if [[ "${app}" == */* || "${app}" == .* ]]; then
+            reason="an app name cannot contain '/' or start with '.'"
+        elif app_excluded "${app}"; then
             reason="it matches the -x exclude pattern '${EXCLUDE}' and is not a deployable app"
         elif is_deployable_app "${app}"; then
             reason="it is not assigned to server '${SERVER_NAME}' in servers.yaml"
-        elif [[ "${app}" == */* || "${app}" == .* ]]; then
-            reason="an app name cannot contain '/' or start with '.'"
+        elif [ -d "${BASE_DIR}/services/${app}" ] && [ "${#SERVER_APPS[@]}" -gt 0 ]; then
+            reason="services/${app}/ has no compose.yaml, the only Compose file a server apps list deploys"
         elif [ -d "${BASE_DIR}/services/${app}" ]; then
             reason="services/${app}/ has no Compose file"
         else
@@ -2051,7 +2068,17 @@ update_compose_files() {
                     exec bash "${_SCRIPT_PATH}" "${_ORIG_ARGS[@]}"
                 fi
 
-                # Clean up any services that were removed by the incoming commits
+                # Pick up server assignments added by the incoming commits so
+                # the -a validation below accepts a newly assigned app.
+                if [ -n "${SERVER_NAME}" ]; then
+                    SERVER_APPS=()
+                    parse_server_apps
+                fi
+
+                # Clean up any services that were removed by the incoming commits.
+                # This applies the merged retirement and runs even when the -a
+                # validation below then rejects the run: deferring it would lose
+                # the removed-service list, since the next run is up to date.
                 if [ -z "${DCCD_RECOVERY_APP:-}" ] && [ "${DECRYPT_ONLY}" -eq 0 ]; then
                     cleanup_orphaned_projects "${dir}" "${_pre_pull_apps}"
                 fi
@@ -2592,30 +2619,11 @@ if [ -n "${GATUS_URL}" ]; then
     fi
 fi
 
-# Parse server app list if server mode is enabled
+# Parse server app list if server mode is enabled. Requested -a apps are
+# checked against it after the git sync (validate_app_filter), so an app
+# assigned by the incoming commits is accepted.
 if [ -n "${SERVER_NAME}" ]; then
     parse_server_apps
-
-    # If APP_FILTER is set and SERVER_APPS is populated, verify every requested
-    # app is actually assigned to this server. An app not in the list would
-    # cause a silent no-op, so fail early with a clear message instead.
-    if [ -n "${APP_FILTER}" ] && [ "${#SERVER_APPS[@]}" -gt 0 ]; then
-        _unassigned=()
-        IFS=',' read -r -a _requested_apps <<<"${APP_FILTER}"
-        for _requested_app in "${_requested_apps[@]}"; do
-            if [[ " ${SERVER_APPS[*]} " != *" ${_requested_app} "* ]]; then
-                _unassigned+=("${_requested_app}")
-            fi
-        done
-        if [ "${#_unassigned[@]}" -gt 0 ]; then
-            for _requested_app in "${_unassigned[@]}"; do
-                log_error "App '${_requested_app}' is not assigned to server '${SERVER_NAME}' in servers.yaml"
-            done
-            log_error "Assigned apps: ${SERVER_APPS[*]}"
-            exit 1
-        fi
-        unset _unassigned _requested_apps _requested_app
-    fi
 fi
 
 _CD_START_TIME=$(date +%s)

@@ -41,6 +41,26 @@ _run_dccd() {
         bash "${REPO_ROOT}/scripts/dccd.sh" -d "${BASE_DIR}" -x shared -n -f "$@"
 }
 
+# Git stub for a run that pulls one incoming commit; the pull runs the
+# executable ${MOCK_LOG}/on-pull to apply that commit's file changes.
+_stub_incoming_commit() {
+    # shellcheck disable=SC2016 # Expansion occurs inside the generated PATH stub.
+    printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >> "${MOCK_LOG}/git.calls"' \
+        'case " $* " in' \
+        '*" rev-parse HEAD "*) echo 1111111111111111111111111111111111111111 ;;' \
+        '*" rev-parse origin/main "*) echo 2222222222222222222222222222222222222222 ;;' \
+        '*" log "*) echo "2222222 feat: incoming" ;;' \
+        '*" pull "*) "${MOCK_LOG}/on-pull" ;;' \
+        'esac' 'exit 0' >"${MOCK_BIN}/git"
+    chmod +x "${MOCK_BIN}/git"
+}
+
+_run_dccd_with_pull() {
+    run env -u DCCD_TESTING -u BASH_ENV -u ENV -u COMPOSE_PROFILES -u GATUS_CD_TOKEN \
+        HOME="${BASE_DIR}" TMPDIR="${BASE_DIR}" LC_ALL=C \
+        bash "${REPO_ROOT}/scripts/dccd.sh" -d "${BASE_DIR}" -x shared -f "$@"
+}
+
 _assert_nothing_decrypted_or_deployed() {
     assert_failure 1
     assert_output --partial "Nothing was decrypted or deployed"
@@ -114,4 +134,69 @@ _assert_nothing_decrypted_or_deployed() {
     assert_mock_called_with docker "-f ./services/beta/compose.yaml up -d"
     run grep -F -- "services/_bootstrap/" "${MOCK_LOG}/docker.calls"
     assert_failure
+}
+
+
+@test "dccd_main: an unknown app still applies the pull's service retirement, then deploys nothing" {
+    mkdir -p "${BASE_DIR}/services/retired"
+    printf 'services: {}\n' >"${BASE_DIR}/services/retired/compose.yaml"
+    printf '%s\n' '#!/bin/bash' "rm -rf '${BASE_DIR}/services/retired'" >"${MOCK_LOG}/on-pull"
+    chmod +x "${MOCK_LOG}/on-pull"
+    _stub_incoming_commit
+    _run_dccd_with_pull -a doesnotexist
+    assert_failure 1
+    assert_output --partial "Detected removed service 'retired'"
+    assert_output --partial "Unknown app 'doesnotexist'"
+    refute_output --partial "skipping decryption"
+    refute_output --partial "Deployment Summary"
+    assert_mock_called_with git "pull --quiet origin main"
+    run grep -F -- " up " "${MOCK_LOG}/docker.calls"
+    assert_failure
+}
+
+@test "dccd_main: -x is matched against the directory path a Compose-mode deploy skips" {
+    _run_dccd -a alpha -x services/alpha
+    assert_failure 1
+    assert_output --partial "Unknown app 'alpha': it matches the -x exclude pattern 'services/alpha'"
+    assert_mock_not_called docker
+}
+
+# yq stub serving the server's apps list from ${MOCK_LOG}/server-apps.
+_stub_server_apps() {
+    touch "${BASE_DIR}/servers.yaml"
+    printf '%s\n' "$@" >"${MOCK_LOG}/server-apps"
+    # shellcheck disable=SC2016 # Expansion occurs inside the generated PATH stub.
+    printf '%s\n' '#!/bin/bash' 'case "$*" in' \
+        '*"has(\"apps\")"*) echo true ;;' \
+        '*".apps[]"*) cat "${MOCK_LOG}/server-apps" ;;' \
+        '*) echo present ;;' 'esac' >"${MOCK_BIN}/yq"
+    chmod +x "${MOCK_BIN}/yq"
+}
+
+@test "dccd_main: server mode accepts an app assigned by the incoming commit" {
+    mkdir -p "${BASE_DIR}/services/gamma"
+    printf 'services:\n  web:\n    image: synthetic.invalid/web:test\n' >"${BASE_DIR}/services/gamma/compose.yaml"
+    _stub_server_apps alpha
+    printf '%s\n' '#!/bin/bash' "printf 'alpha\ngamma\n' >'${MOCK_LOG}/server-apps'" >"${MOCK_LOG}/on-pull"
+    chmod +x "${MOCK_LOG}/on-pull"
+    _stub_incoming_commit
+    _run_dccd_with_pull -S unit -a gamma
+    assert_success
+    assert_output --partial "All 1 app(s) deployed successfully"
+    assert_mock_called_with docker "-f ./services/gamma/compose.yaml up -d"
+    run grep -F -- "services/alpha/" "${MOCK_LOG}/docker.calls"
+    assert_failure
+}
+
+@test "dccd_main: server mode rejects unassigned apps and apps without compose.yaml" {
+    mkdir -p "${BASE_DIR}/services/delta"
+    printf 'services: {}\n' >"${BASE_DIR}/services/delta/compose.yml"
+    _stub_server_apps alpha delta
+    _run_dccd -S unit -a beta -a delta
+    assert_failure 1
+    assert_output --partial "Unknown app 'beta': it is not assigned to server 'unit' in servers.yaml"
+    assert_output --partial "Unknown app 'delta': services/delta/ has no compose.yaml, the only Compose file a server apps list deploys"
+    assert_output --partial "Valid apps: alpha"
+    refute_output --partial "skipping decryption"
+    assert_mock_not_called docker
 }
