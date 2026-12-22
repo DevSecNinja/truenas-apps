@@ -32,7 +32,7 @@ HOST_INIT_SYNC_DEST="${HOST_INIT_SYNC_DEST:-/home/truenas_admin/host-init}"
 DECRYPT_ONLY=0   # Decrypt SOPS files and exit (skip deploy)
 FORCE=0          # Force redeploy, skip hash check
 NO_PULL=0        # Skip pulling images (for local testing)
-APP_FILTER=""    # Only deploy this specific app (empty = all)
+APP_FILTER=""    # Comma-separated apps to deploy, from one or more -a options (empty = all)
 REMOVE_APP=""    # Tear down this specific app (empty = none)
 SERVER_NAME=""   # Server name from servers.yaml (empty = deploy all)
 SERVER_APPS=()   # Apps assigned to the server (populated by parse_server_apps)
@@ -279,6 +279,171 @@ parse_server_apps() {
     log_info "Server '${SERVER_NAME}' has ${#SERVER_APPS[@]} app(s): ${SERVER_APPS[*]}"
 }
 
+# Add the app names in $1 (separated by commas or whitespace) to APP_FILTER,
+# skipping empty names and duplicates. Called once per -a option.
+add_app_filter() {
+    local -a apps=()
+    local app
+    IFS=',' read -r -a apps <<<"${1//[[:space:]]/,}"
+    for app in "${apps[@]}"; do
+        [ -n "${app}" ] || continue
+        app_selected_exactly "${app}" && continue
+        APP_FILTER="${APP_FILTER:+${APP_FILTER},}${app}"
+    done
+}
+
+# Succeed when $1 is one of the apps in APP_FILTER (false when it is empty).
+app_selected_exactly() {
+    [[ ",${APP_FILTER}," == *",${1},"* ]]
+}
+
+# Succeed when no -a filter is set or $1 is one of the requested apps.
+app_selected() {
+    [ -z "${APP_FILTER}" ] || app_selected_exactly "$1"
+}
+
+# Print the -a selection for log messages: app 'a' or apps 'a', 'b'.
+describe_app_filter() {
+    local -a apps=()
+    local app list=""
+    IFS=',' read -r -a apps <<<"${APP_FILTER}"
+    for app in "${apps[@]}"; do
+        list="${list:+${list}, }'${app}'"
+    done
+    if [ "${#apps[@]}" -eq 1 ]; then
+        printf 'app %s' "${list}"
+    else
+        printf 'apps %s' "${list}"
+    fi
+}
+
+# Succeed when -x excludes app $1, testing the same subject as the deploy path:
+# the app name in TrueNAS mode, the ./services/<app> directory otherwise.
+app_excluded() {
+    local subject="./services/$1"
+    if [ "${TRUENAS}" -eq 1 ]; then
+        subject="$1"
+    fi
+    [ -n "${EXCLUDE}" ] && [[ "${subject}" == *"${EXCLUDE}"* ]]
+}
+
+# Succeed when services/$1/ holds a Compose file the deploy path reads and $1
+# is not excluded by -x. A server apps list deploys only compose.yaml.
+is_deployable_app() {
+    local app="$1" file
+    local -a files=(compose.yaml compose.yml docker-compose.yaml docker-compose.yml)
+    if [ -z "${app}" ] || [[ "${app}" == */* || "${app}" == .* ]]; then
+        return 1
+    fi
+    if app_excluded "${app}"; then
+        return 1
+    fi
+    if [ "${#SERVER_APPS[@]}" -gt 0 ]; then
+        files=(compose.yaml)
+    fi
+    for file in "${files[@]}"; do
+        [ -f "${BASE_DIR}/services/${app}/${file}" ] && return 0
+    done
+    return 1
+}
+
+# Print the Levenshtein distance between $1 and $2.
+edit_distance() {
+    local a="$1" b="$2"
+    local -i i j cost best la=${#1} lb=${#2}
+    local -a prev=() cur=()
+    for ((j = 0; j <= lb; j++)); do
+        prev[j]=${j}
+    done
+    for ((i = 1; i <= la; i++)); do
+        cur=("${i}")
+        for ((j = 1; j <= lb; j++)); do
+            cost=1
+            if [ "${a:i-1:1}" = "${b:j-1:1}" ]; then
+                cost=0
+            fi
+            best=$((prev[j] + 1))
+            if ((cur[j - 1] + 1 < best)); then
+                best=$((cur[j - 1] + 1))
+            fi
+            if ((prev[j - 1] + cost < best)); then
+                best=$((prev[j - 1] + cost))
+            fi
+            cur[j]=${best}
+        done
+        prev=("${cur[@]}")
+    done
+    printf '%s' "${prev[lb]}"
+}
+
+# Exit before any secret is decrypted, registry login or deployment happens
+# when an -a app is not deployable: services/<app>/ must hold a Compose file,
+# must not match the -x pattern and, in server mode, must be assigned to the
+# server. Every unknown app is reported, with close matches and the valid apps.
+# Runs after the git sync, so an app added by the incoming commits is known.
+validate_app_filter() {
+    [ -n "${APP_FILTER}" ] || return 0
+
+    local -a requested=() valid=() unknown=()
+    local app dir
+    for dir in "${BASE_DIR}/services"/*/; do
+        app="${dir%/}"
+        app="${app##*/}"
+        is_deployable_app "${app}" || continue
+        if [ "${#SERVER_APPS[@]}" -gt 0 ] && [[ " ${SERVER_APPS[*]} " != *" ${app} "* ]]; then
+            continue
+        fi
+        valid+=("${app}")
+    done
+
+    IFS=',' read -r -a requested <<<"${APP_FILTER}"
+    for app in "${requested[@]}"; do
+        if [[ " ${valid[*]} " != *" ${app} "* ]]; then
+            unknown+=("${app}")
+        fi
+    done
+    [ "${#unknown[@]}" -eq 0 ] && return 0
+
+    local candidate matches reason distance
+    for app in "${unknown[@]}"; do
+        if [[ "${app}" == */* || "${app}" == .* ]]; then
+            reason="an app name cannot contain '/' or start with '.'"
+        elif app_excluded "${app}"; then
+            reason="it matches the -x exclude pattern '${EXCLUDE}' and is not a deployable app"
+        elif is_deployable_app "${app}"; then
+            reason="it is not assigned to server '${SERVER_NAME}' in servers.yaml"
+        elif [ -d "${BASE_DIR}/services/${app}" ] && [ "${#SERVER_APPS[@]}" -gt 0 ]; then
+            reason="services/${app}/ has no compose.yaml, the only Compose file a server apps list deploys"
+        elif [ -d "${BASE_DIR}/services/${app}" ]; then
+            reason="services/${app}/ has no Compose file"
+        else
+            reason="services/${app}/ does not exist"
+        fi
+        log_error "Unknown app '${app}': ${reason}"
+
+        matches=""
+        for candidate in "${valid[@]}"; do
+            distance=$(edit_distance "${app}" "${candidate}")
+            if [ "${distance}" -le 2 ] ||
+                { [ "${#app}" -ge 3 ] && [[ "${candidate}" == *"${app}"* || "${app}" == *"${candidate}"* ]]; }; then
+                matches="${matches:+${matches}, }${candidate}"
+            fi
+        done
+        if [ -n "${matches}" ]; then
+            log_hint "Did you mean: ${matches}?"
+        fi
+    done
+
+    local valid_list
+    valid_list=$(
+        IFS=','
+        printf '%s' "${valid[*]}"
+    )
+    log_hint "Valid apps: ${valid_list//,/, }"
+    log_error "Nothing was decrypted or deployed; fix the app name(s) and retry"
+    exit 1
+}
+
 decrypt_sops_files() {
     local src_dir="${BASE_DIR}/services"
 
@@ -446,16 +611,16 @@ check_dhi_login() {
 
     if [ "${#SERVER_APPS[@]}" -gt 0 ]; then
         for app in "${SERVER_APPS[@]}"; do
-            [ -n "${APP_FILTER}" ] && [ "${app}" != "${APP_FILTER}" ] && continue
+            app_selected "${app}" || continue
             local f="${compose_dir}/${app}/compose.yaml"
             [ -f "${f}" ] && files_to_scan+=("${f}")
         done
     else
+        local rel
         # shellcheck disable=SC2312  # find exit code in process substitution is non-fatal
         while IFS= read -r f; do
-            if [ -n "${APP_FILTER}" ]; then
-                [[ "${f}" == *"${APP_FILTER}"* ]] || continue
-            fi
+            rel="${f#"${compose_dir}/"}"
+            app_selected "${rel%%/*}" || continue
             files_to_scan+=("${f}")
         done < <(find "${compose_dir}" \( -name data -o -name backups \) -prune -o \
             -type f \( -name 'compose.yaml' -o -name 'compose.yml' \) -print 2>/dev/null)
@@ -1186,10 +1351,8 @@ deploy_truenas_app() {
     local project_name="ix-${truenas_app_name}"
     local app_config_dir="${TRUENAS_APPS_BASE}/${truenas_app_name}/versions"
 
-    # If APP_FILTER is set, only deploy the matching app
-    if [ -n "${APP_FILTER}" ] && [ "${app_name}" != "${APP_FILTER}" ]; then
-        return 0
-    fi
+    # If APP_FILTER is set, only deploy the requested apps
+    app_selected "${app_name}" || return 0
 
     # If EXCLUDE is set and the app matches, skip it
     if [ -n "${EXCLUDE}" ] && [[ "${app_name}" == *"${EXCLUDE}"* ]]; then
@@ -1760,10 +1923,8 @@ deploy_compose_app() {
     local dir
     dir=$(dirname "${file}")
 
-    # If APP_FILTER is set, only deploy the matching app
-    if [ -n "${APP_FILTER}" ] && [ "${dir##*/}" != "${APP_FILTER}" ]; then
-        return 0
-    fi
+    # If APP_FILTER is set, only deploy the requested apps
+    app_selected "${dir##*/}" || return 0
 
     # If EXCLUDE is set and the directory contains the pattern, skip it
     if [ -n "${EXCLUDE}" ] && [[ "${dir}" == *"${EXCLUDE}"* ]]; then
@@ -1994,7 +2155,17 @@ update_compose_files() {
                     exec bash "${_SCRIPT_PATH}" "${_ORIG_ARGS[@]}"
                 fi
 
-                # Clean up any services that were removed by the incoming commits
+                # Pick up server assignments added by the incoming commits so
+                # the -a validation below accepts a newly assigned app.
+                if [ -n "${SERVER_NAME}" ]; then
+                    SERVER_APPS=()
+                    parse_server_apps
+                fi
+
+                # Clean up any services that were removed by the incoming commits.
+                # This applies the merged retirement and runs even when the -a
+                # validation below then rejects the run: deferring it would lose
+                # the removed-service list, since the next run is up to date.
                 if [ -z "${DCCD_RECOVERY_APP:-}" ] && [ "${DECRYPT_ONLY}" -eq 0 ]; then
                     cleanup_orphaned_projects "${dir}" "${_pre_pull_apps}"
                 fi
@@ -2015,6 +2186,10 @@ update_compose_files() {
             fi
         fi
     fi
+
+    # Reject unknown -a apps now that the checkout is current, before any
+    # secret is decrypted, registry login or deployment happens.
+    validate_app_filter
 
     # In decrypt-only mode always run decryption, even when there are no new commits
     if [ "${DECRYPT_ONLY}" -eq 1 ]; then
@@ -2240,9 +2415,9 @@ usage() {
     Usage: $0 [OPTIONS]
 
     Options:
-      -a <name>       Only deploy the specified app (optional - matches directory name)
+      -a <name>       Only deploy the specified app(s) (optional - matches directory names; repeat -a or use a comma list for several apps, deployed in one run; an unknown app fails the run before anything is decrypted or deployed)
       -b <name>       Specify the remote branch to track (default: main)
-      -B              Check database backup jobs and dccd.backup=oneshot jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the app when -a is used)
+      -B              Check database backup jobs and dccd.backup=oneshot jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the apps when -a is used)
       -d <path>       Specify the base directory of the git repository (required)
       -D              Decrypt-only: git sync then decrypt all SOPS secret files, skip deploying
       -f              Force redeploy, skip the hash comparison check (optional)
@@ -2260,12 +2435,13 @@ usage() {
       -x <path>       Exclude directories matching the specified pattern (optional - relative to the base directory)
       -G <url>        Gatus instance URL to report CD status to (optional - falls back to GATUS_URL/GATUS_CD_TOKEN from services/gatus/.env)
       -r <ip>         DNS server to use for Gatus curl calls (optional - overrides system resolver for Gatus only, requires curl with c-ares)
-      -S <server>     Server mode: deploy only apps assigned to <server> in servers.yaml (mutually exclusive with -t; combine with -a to target a single app)
+      -S <server>     Server mode: deploy only apps assigned to <server> in servers.yaml (mutually exclusive with -t; combine with -a to target specific apps)
 
     Example:    /path/to/dccd.sh -b master -d /path/to/git_repo -g -k /path/to/age/keys.txt -o "--env-file /path/to/my.env" -p -x ignore_this_directory
     TrueNAS:    /path/to/dccd.sh -t -d /path/to/git_repo -k /path/to/age/keys.txt -p
     Cron:       /path/to/dccd.sh -t -d /path/to/git_repo -x shared -q
     Local:      /path/to/dccd.sh -d /path/to/git_repo -f -n -a plex
+    Two apps:   /path/to/dccd.sh -d /path/to/git_repo -f -a dozzle -a drawio
     Server:     /path/to/dccd.sh -d /path/to/git_repo -S svlazext -k /path/to/age.key -f
     Server+app: /path/to/dccd.sh -d /path/to/git_repo -S svlazext -k /path/to/age.key -f -a plex
     Remove:     /path/to/dccd.sh -d /path/to/git_repo -R openspeedtest
@@ -2298,10 +2474,12 @@ fi
 # Options
 ########################################
 
+_APP_OPTION_SEEN=0
 while getopts ":a:b:Bd:DfgG:k:hno:pqR:r:s:S:tw:x:" opt; do
     case "${opt}" in
     a)
-        APP_FILTER="${OPTARG}"
+        _APP_OPTION_SEEN=1
+        add_app_filter "${OPTARG}"
         ;;
     b)
         REMOTE_BRANCH="${OPTARG}"
@@ -2399,6 +2577,12 @@ if [ -z "${BASE_DIR}" ]; then
     usage
 fi
 
+# An -a without any app name must not silently widen the run to every app
+if [ "${_APP_OPTION_SEEN}" -eq 1 ] && [ -z "${APP_FILTER}" ]; then
+    log_error "Option -a requires at least one app name"
+    usage
+fi
+
 dccd_acquire_lock || exit $?
 dccd_check_maintenance || exit $?
 
@@ -2455,7 +2639,7 @@ fi
 
 # Check if APP_FILTER is provided
 if [ -n "${APP_FILTER}" ]; then
-    log_info "Will only deploy app '${APP_FILTER}'"
+    log_info "Will only deploy $(describe_app_filter)"
 fi
 
 # Check if SERVER_NAME is provided and validate mutual exclusivity
@@ -2525,36 +2709,19 @@ if [ -n "${GATUS_URL}" ]; then
     fi
 fi
 
-# Parse server app list if server mode is enabled
+# Parse server app list if server mode is enabled. Requested -a apps are
+# checked against it after the git sync (validate_app_filter), so an app
+# assigned by the incoming commits is accepted.
 if [ -n "${SERVER_NAME}" ]; then
     parse_server_apps
-
-    # If APP_FILTER is set and SERVER_APPS is populated, verify the requested
-    # app is actually assigned to this server. An app not in the list would
-    # cause a silent no-op, so fail early with a clear message instead.
-    if [ -n "${APP_FILTER}" ] && [ "${#SERVER_APPS[@]}" -gt 0 ]; then
-        _filter_found=0
-        for _srv_app in "${SERVER_APPS[@]}"; do
-            if [ "${_srv_app}" = "${APP_FILTER}" ]; then
-                _filter_found=1
-                break
-            fi
-        done
-        if [ "${_filter_found}" -eq 0 ]; then
-            log_error "App '${APP_FILTER}' is not assigned to server '${SERVER_NAME}' in servers.yaml"
-            log_error "Assigned apps: ${SERVER_APPS[*]}"
-            exit 1
-        fi
-        unset _filter_found _srv_app
-    fi
 fi
 
 _CD_START_TIME=$(date +%s)
-# Only report CD status to Gatus for full deployments, not single-app runs
+# Only report CD status to Gatus for full deployments, not app-filtered runs
 if [ -z "${APP_FILTER}" ]; then
     trap '_handle_gatus_exit $?' EXIT
 else
-    # Single-app runs still need quiet-mode cleanup
+    # App-filtered runs still need quiet-mode cleanup
     # shellcheck disable=SC2154  # ec is assigned inside the trap at runtime via $?
     trap 'ec=$?; [ "${ec}" -ne 0 ] && flush_output_buffer; [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"' EXIT
 fi
@@ -2604,18 +2771,25 @@ fi
 
 _backup_check_failed=0
 if [ "${CHECK_BACKUPS}" -eq 1 ]; then
-    _backup_project="${APP_FILTER}"
-    if [ -n "${_backup_project}" ] && [ "${TRUENAS}" -eq 1 ]; then
-        _backup_project="ix-${_backup_project#_}"
+    # One pass per requested app, or a single unscoped pass without -a
+    _backup_apps=("")
+    if [ -n "${APP_FILTER}" ]; then
+        IFS=',' read -r -a _backup_apps <<<"${APP_FILTER}"
     fi
-    # shellcheck disable=SC2310  # failure is returned after execution timing is logged
-    if ! check_backup_jobs "${_backup_project}"; then
-        _backup_check_failed=1
-    fi
-    # shellcheck disable=SC2310  # failure is returned after execution timing is logged
-    if ! run_app_backup_checks "${APP_FILTER}"; then
-        _backup_check_failed=1
-    fi
+    for _backup_app in "${_backup_apps[@]}"; do
+        _backup_project="${_backup_app}"
+        if [ -n "${_backup_project}" ] && [ "${TRUENAS}" -eq 1 ]; then
+            _backup_project="ix-${_backup_project#_}"
+        fi
+        # shellcheck disable=SC2310  # failure is returned after execution timing is logged
+        if ! check_backup_jobs "${_backup_project}"; then
+            _backup_check_failed=1
+        fi
+        # shellcheck disable=SC2310  # failure is returned after execution timing is logged
+        if ! run_app_backup_checks "${_backup_app}"; then
+            _backup_check_failed=1
+        fi
+    done
 fi
 
 _end_time=$(date +%s)
@@ -2627,7 +2801,8 @@ if [ "${_backup_check_failed}" -eq 1 ]; then
 fi
 
 if [ -n "${APP_FILTER}" ] && [ "${_DEPLOY_ERRORS}" -gt 0 ]; then
-    log_error "App '${APP_FILTER}' deployment failed"
+    _app_description=$(describe_app_filter)
+    log_error "${_app_description^} deployment failed"
     exit 1
 fi
 

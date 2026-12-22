@@ -2124,7 +2124,8 @@ The `-S` flag:
 - Only decrypts `secret.sops.env` files for those apps (not all apps)
 - Only deploys compose stacks for those apps
 - Auto-detects server-specific compose overrides (`compose.<server>.yaml`)
-- Is mutually exclusive with `-a` (single app filter) and `-t` (TrueNAS mode)
+- Can be combined with `-a` (repeatable, or a comma list) to deploy only some of the server's apps; every requested app must be assigned to the server
+- Is mutually exclusive with `-t` (TrueNAS mode)
 - Requires `yq` on `PATH`
 
 ### Compose Overrides
