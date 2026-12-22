@@ -35,3 +35,14 @@ setup() {
     assert_output --partial 'a truncated runenv array fails closed ... passed'
     [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 11 ]] || fail "expected 11 passed cases: ${output}"
 }
+
+@test "Vector unit tests pass against the real TrueNAS syslog pipeline" {
+    run "${CLI}" run --rm -e HOSTNAME_OVERRIDE=svlnas \
+        -v "${REPO_ROOT}/services/vector/config:/config:ro" \
+        -v "${REPO_ROOT}/tests/vector:/tests:ro" \
+        "${VECTOR_TEST_IMAGE}" test /config/syslog.yaml /tests/syslog.vector-test.yaml
+    assert_success
+    refute_output --partial 'failed'
+    assert_output --partial 'sudo and Linux audit records are dropped ... passed'
+    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 12 ]] || fail "expected 12 passed cases: ${output}"
+}
