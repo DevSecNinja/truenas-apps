@@ -36,21 +36,33 @@ it until you re-source the helper, as described in
 
 ## Deploying Multiple Apps
 
-`dccd-app dozzle drawio` force-deploys only those apps, in argument order.
+`dccd-app dozzle drawio` force-deploys only those apps in a single DCCD run:
+one git pull, one secret decryption, one registry login and one Deployment
+Summary. Apps deploy in the normal DCCD order (the same order as a full run),
+not in argument order.
 Comma-separated names (`dccd-app dozzle,drawio`) and mixed arguments also work.
 Whitespace between names is accepted, including in quoted arguments such as
 `dccd-app 'dozzle, drawio'`.
-If an app fails, the helper reports its name, returns that failure status, and
-does not attempt later apps.
-Targeted DCCD runs return a failure status when Compose deployment errors are
-recorded, so the helper can stop before deploying the next app.
 App selection matches the directory name exactly; requesting `traefik` does
 not also deploy `traefik-forward-auth`.
 
+DCCD checks every requested name right after the git sync, before it decrypts
+secrets, logs in to registries or deploys anything. If any name is unknown, the
+whole run fails: DCCD logs an error for each unknown app, suggests close
+matches, lists the valid apps and exits 1. For example,
+`dccd-app doesnotexist doesnotexist2` reports both names and exits 1, and
+`dccd-app dozzle dozle` deploys nothing and suggests `dozzle`.
+App-filtered runs do not report to Gatus, so a typo does not mark the CD
+pipeline as broken.
+
+If a deployment fails, the helper prints `ERROR: dccd-app failed (exit N).` and
+returns DCCD's failure status. The Deployment Summary lists the failed apps.
+
 Older helpers rely on scalar word splitting, which passes multiple names as
 one app in default Zsh. Updating the checked-out file does not replace functions
-already loaded in your shell. Once the checkout contains the fix, re-source the
-helper on TrueNAS before retrying:
+already loaded in your shell. A shell that loaded the previous helper still
+runs one DCCD pass per app until it re-sources the helper. Once the checkout
+contains the fix, re-source the helper on TrueNAS before retrying:
 
 ```sh
 source /mnt/vm-pool/apps/scripts/aliases.sh
