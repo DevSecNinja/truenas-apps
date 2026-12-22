@@ -1,0 +1,20 @@
+{
+  "issuer": "https://id.${DOMAINNAME}",
+  "algorithms": ["RS256"],
+  "leeway": "30s",
+  "max_token_lifetime": "10m",
+  "routes": {
+    "victoria-metrics": {
+      "resource": "https://victoria-metrics.${DOMAINNAME}/mcp",
+      "scope": "read:metrics",
+      "resource_name": "VictoriaMetrics MCP",
+      "upstream_token_env": "VICTORIA_METRICS_MCP_TOKEN"
+    },
+    "victoria-logs": {
+      "resource": "https://victoria-logs.${DOMAINNAME}/mcp",
+      "scope": "read:logs",
+      "resource_name": "VictoriaLogs MCP",
+      "upstream_token_env": "VICTORIA_LOGS_MCP_TOKEN"
+    }
+  }
+}

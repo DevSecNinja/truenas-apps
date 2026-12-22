@@ -2329,6 +2329,43 @@ still returns 404 for `/api/mcp`. The
 [AirTrail MCP server documentation](services/airtrail.md#mcp-server) covers
 the scopes, data exposure, client setup and validation.
 
+### Edge-Validated Bearer Tokens (jwt-gate)
+
+Machine clients that cannot pass Forward Auth, such as the GitHub Copilot app's
+MCP client, sign in to Pocket ID once and send short-lived Pocket ID API
+access tokens. The first-party [jwt-gate](services/jwt-gate.md) validates them
+at the edge as a ForwardAuth server, out of Traefik's process:
+
+- **Outer gate.** A route uses the `jwt-gate-<route>@docker` ForwardAuth
+    middleware together with `chain-no-auth-mobile@file` (LAN and VPN). The
+    gate accepts only RFC 9068 access tokens signed with `RS256` by Pocket ID's
+    JWKS keys. It checks `iss`, `aud` (the route's resource URL), the time
+    claims and a 10-minute lifetime cap, requires `sub`, `client_id` and
+    `jti`, and requires the route's scope in the `scope` claim. A token for
+    one API is refused on every other route.
+- **Upstream credential.** Every route has one: the gate returns the
+    service's static bearer in `Authorization` through `authResponseHeaders`,
+    which replaces the client's JWT, so the client's token is never passed
+    through. The static token lives only in the
+    `jwt-gate` stack's environment, not in Traefik's environment or in labels.
+- **Discovery.** The gate's 401 carries
+    `WWW-Authenticate: Bearer resource_metadata=...`, and a LAN/VPN-only,
+    `GET`-only metadata router per host serves the RFC 9728 document at
+    `/.well-known/oauth-protected-resource/<path>`. That router has no outer
+    gate by design (clients read it before they hold a token); the owner
+    approved it as an [exception](services/jwt-gate.md#metadata-routes) on
+    2026-12-21.
+- **Clients.** Pocket ID has one public client per consuming app (PKCE,
+    loopback redirects, the owner's group, 5-minute access tokens, 7-day
+    refresh tokens), and each API is granted per service.
+
+Traefik reaches the gate over the internal `jwt-gate-frontend` network, which
+also carries Traefik's `id.${DOMAINNAME}` alias, so the gate reaches Pocket ID
+without an internet route. Until the signing keys load, or when they are
+older than an hour because Pocket ID is unreachable, the gate answers 503;
+there is no fallback credential. The design follows #1387 and the owner's
+decision of 2026-12-21 for an out-of-process gate.
+
 ### Cloudflare Tunnel through Traefik
 
 Services that need internet exposure without opening inbound ports use **Cloudflare Tunnel** (`cloudflared`) combined with Traefik. The cloudflared agent establishes an outbound-only connection to Cloudflare's edge network, then forwards requests to Traefik over the shared Docker network. Traefik applies its standard label-based routing and middleware chain before reaching the backend service.

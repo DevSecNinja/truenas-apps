@@ -1,0 +1,178 @@
+# jwt-gate
+
+[jwt-gate](https://github.com/DevSecNinja/jwt-gate) is the edge gate for
+APIs that machine clients reach with Pocket ID API access tokens. It is a
+Traefik ForwardAuth server: per route it validates the bearer JWT and the
+route's scope, swaps in the upstream's static token, and serves the RFC 9728
+Protected Resource Metadata that MCP clients use to find Pocket ID.
+
+## Why
+
+- **Edge-validated tokens.** Machine clients such as the GitHub Copilot app
+    cannot pass Forward Auth. With Pocket ID API tokens they sign in once
+    through Pocket ID and get short-lived tokens bound to one API (`aud`) and
+    its permissions (`scope`). The gate checks every request before it
+    reaches the service. This replaces static header secrets for these
+    routes (#1280, #1387).
+- **Out of process.** Traefik OSS has no JWT middleware, and the plugin
+    alternative runs inside Traefik. The gate is a separate first-party
+    container (owner decision, 2026-12-21): a bug or crash affects only the
+    gated routes, and they fail closed.
+- **Upstream credentials stay here.** Services that accept only a static
+    bearer, such as the VictoriaMetrics MCP servers, get it from the gate
+    through `authResponseHeaders`. The static token lives in this stack's
+    environment, never in Traefik's environment or in labels.
+
+## How It Works
+
+```mermaid
+sequenceDiagram
+    participant C as Copilot app
+    participant T as Traefik
+    participant G as jwt-gate
+    participant P as Pocket ID
+    participant S as Service
+    C->>T: POST /mcp (no token)
+    T->>G: ForwardAuth /verify/route
+    G-->>C: 401, WWW-Authenticate resource_metadata
+    C->>T: GET /.well-known/oauth-protected-resource/mcp
+    T->>G: metadata router
+    G-->>C: resource, Pocket ID, scope
+    C->>P: authorization code + PKCE, resource, scope
+    P-->>C: access token (aud = resource, scope)
+    C->>T: POST /mcp, Bearer token
+    T->>G: ForwardAuth /verify/route
+    G-->>T: 200, Authorization: Bearer static token
+    T->>S: POST /mcp with the static token
+```
+
+The gate checks the signature against Pocket ID's JWKS and accepts only RFC
+9068 access tokens (`typ: at+jwt`, with `kid`, `sub`, `client_id` and `jti`).
+It checks `iss`, `aud`, `exp`, `nbf` and `iat` with a 30 s leeway, caps the
+token lifetime at 10 minutes, and requires the route's scope in the `scope`
+claim. It accepts `RS256` only and reads the token from the `Authorization`
+header only. Every route needs an upstream token, so the client's token never
+reaches the service. Until the keys load, or when they are older than an hour
+because Pocket ID is unreachable, it answers 503. See the [jwt-gate README](https://github.com/DevSecNinja/jwt-gate#how-it-works)
+for the full rules.
+
+## Routes
+
+| Route              | Resource (`aud`)                             | Scope          | Upstream token               | Consumer                    |
+| ------------------ | -------------------------------------------- | -------------- | ---------------------------- | --------------------------- |
+| `victoria-metrics` | `https://victoria-metrics.${DOMAINNAME}/mcp` | `read:metrics` | `VICTORIA_METRICS_MCP_TOKEN` | [Victoria](victoria.md) MCP |
+| `victoria-logs`    | `https://victoria-logs.${DOMAINNAME}/mcp`    | `read:logs`    | `VICTORIA_LOGS_MCP_TOKEN`    | [Victoria](victoria.md) MCP |
+
+Each route has a ForwardAuth middleware on this stack,
+`jwt-gate-<route>@docker`, and a metadata router for its host. The consuming
+service's router adds the middleware.
+
+### Adding a Route
+
+1. In Pocket ID, add an API with the resource URL and one permission, and
+    grant it to the consuming app's client (see [Pocket ID](#pocket-id)).
+2. Add the route to `config/jwt-gate.json`.
+3. Add the `jwt-gate-<route>` ForwardAuth middleware and the
+    `jwt-gate-<route>-metadata` router to `compose.yaml`.
+4. Add the service's static token to `secret.sops.env` with a `GENERATE`
+    sentinel and name it in `upstream_token_env`. Every route needs one.
+5. On the service's router, use `jwt-gate-<route>@docker` together with
+    `chain-no-auth-mobile@file`.
+
+## Metadata Routes
+
+`GET /.well-known/oauth-protected-resource/mcp` on each protected host goes
+to the gate without a JWT check, because clients read it before they have a
+token. It is LAN/VPN only (`chain-no-auth-mobile@file`), exact path and `GET`
+only, and returns only the resource URL, the Pocket ID URL and the scope,
+which the gate's 401 already advertises. Under the outer-gate rule this is a
+route without an outer gate. The owner approved it in chat on 2026-12-21
+at 22:15, verbatim: "metadata also approved, can we do it with a dhi image I
+guess?" (the second half is about the jwt-gate base image, which is
+`dhi.io/static`).
+
+```text
+Status:            APPROVED by the owner in chat, 2026-12-21 22:15 CET (quoted above)
+Routes:            jwt-gate-victoria-metrics-metadata, jwt-gate-victoria-logs-metadata
+Scope:             GET, exact path /.well-known/oauth-protected-resource/mcp, LAN/VPN source only
+Does not cover:    any other path, method or host, or a metadata route for a future jwt-gate route
+Reason:            RFC 9728 metadata must be readable before the client holds a token
+Data:              resource URL, authorization server URL, scope name; no user data or secrets
+Impact:            low; reveals only what the 401 challenge already advertises
+Exposure:          private; svlnas only, Traefik https entrypoint, LAN and WireGuard VPN
+Likelihood:        low; a static document behind the mobile IP allowlist, no upstream service
+Risk:              low
+Compensating:      mobile-ipallowlist, rate limit, static response, no upstream service behind it
+Expiry:            when the routes change, or 2027-03-21, whichever comes first
+Approved by:       DevSecNinja (owner), chat decision "metadata also approved"
+Approval date:     2026-12-21
+Review date:       2027-03-21
+```
+
+## Networks
+
+| Network             | Members           | Access                                                                                                                                    |
+| ------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `jwt-gate-frontend` | jwt-gate, Traefik | Internal, IPv4-only. Traefik calls the gate here, and carries the `id.${DOMAINNAME}` alias the gate uses for Pocket ID discovery and JWKS |
+
+The gate has no internet route. Pocket ID's certificate is the wildcard
+certificate Traefik serves, which the gate verifies with its CA bundle.
+
+## Secrets
+
+dccd decrypts `secret.sops.env` to the ignored `.env`, which the gate reads.
+
+| Variable                     | Source              | Purpose                                                                          |
+| ---------------------------- | ------------------- | -------------------------------------------------------------------------------- |
+| `DOMAINNAME`                 | User-supplied       | Issuer and resource URLs in `config/jwt-gate.json`                               |
+| `VICTORIA_METRICS_MCP_TOKEN` | Generated, 32 bytes | Static bearer for `victoria-metrics-mcp`; the same value is its `MCP_AUTH_TOKEN` |
+| `VICTORIA_LOGS_MCP_TOKEN`    | Generated, 32 bytes | Static bearer for `victoria-logs-mcp`; the same value is its `MCP_AUTH_TOKEN`    |
+
+The gate refuses to start when a named upstream token is missing, shorter
+than 32 characters or still a sentinel.
+
+## Pocket ID
+
+Pocket ID v2.19.3 with the **APIs** feature (Administration → Configuration →
+Features). One public OIDC client per consuming app, starting with
+**Copilot app**: PKCE on, loopback redirects, restricted to the owner's
+group, access token lifetime 5 minutes, refresh token lifetime 7 days. Each
+API is granted to the clients that may use it; a token is always bound to
+one API's audience, so a metrics token is refused on the logs route.
+
+## Health
+
+The image's `HEALTHCHECK` probes `/healthz` (liveness). Gatus probes
+`/readyz` through the monitoring entrypoint (router `jwt-gate-monitor`), which
+is 200 once the signing keys are loaded.
+
+## Logging
+
+One JSON line per decision on stdout: route, forwarded method, host, path
+(without query string), client IP, status and reason, and for verified tokens
+`sub`, `client_id` and `jti`. Tokens are never logged.
+
+## Image
+
+`ghcr.io/devsecninja/jwt-gate` is built by DevSecNinja/jwt-gate on a Docker
+Hardened static base, runs as `65532:65532`, and needs no writable path. The
+build gates on Trivy and publishes attested `YYYY.MM.DD` tags. Renovate
+updates the pin by digest through the first-seen ledger, so every new tag
+soaks 14 days; updates merge by hand.
+
+The first pin is release `0.1.0`, the first semver release cut by
+DevSecNinja/jwt-gate's release-please. The owner waived its soak once, in
+chat on 2026-12-21 at 22:16, verbatim: "jwt-gate waive the one time soak."
+
+```text
+Status:            APPROVED by the owner in chat, 2026-12-21 22:16 CET (quoted above)
+Covers:            ghcr.io/devsecninja/jwt-gate:0.1.0 at the digest pinned in compose.yaml only
+Does not cover:    any other tag or digest; every later release soaks 14 days through the ledger
+Condition:         pinned only after 0.1.0 is published with verified provenance and no Trivy findings
+Approved by:       DevSecNinja (owner), chat decision "jwt-gate waive the one time soak."
+Approval date:     2026-12-21
+```
+
+Until `0.1.0` is published, the pin in `compose.yaml` is a placeholder and
+this stack is not deployed. Its digest, Trivy result and provenance check
+are recorded here when it is pinned.

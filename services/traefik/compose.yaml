@@ -76,6 +76,11 @@ services:
         ipv4_address: 172.30.100.6
       homepage-frontend:
       traefik-forward-auth-frontend:
+      # Internal network: jwt-gate reaches the Pocket ID issuer through
+      # Traefik here (it has no route out), and Traefik calls the gate.
+      jwt-gate-frontend:
+        aliases:
+          - id.${DOMAINNAME}
       unifi-frontend:
       plex-frontend:
       pocket-id-frontend:
@@ -277,6 +282,9 @@ networks:
     external: true
   traefik-forward-auth-frontend:
     name: traefik-forward-auth-frontend
+    external: true
+  jwt-gate-frontend:
+    name: jwt-gate-frontend
     external: true
   unifi-frontend:
     name: unifi-frontend

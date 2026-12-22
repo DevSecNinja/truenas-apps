@@ -159,6 +159,13 @@ setup() {
         yq -r '.services[] | (.labels // []) | .[] | select(test("forwardauth.authResponseHeaders=")) | sub("^[^=]+="; "") | split(",")[] | downcase' "${REPO_ROOT}"/services/*/compose*.yaml
     } | grep -vxF -- '---')
     for header in "${required[@]}"; do
+        # jwt-gate's ForwardAuth returns Authorization to swap the client's
+        # bearer token for the service's own. It is not an identity header:
+        # the strip runs before the gate and must leave the client's token for
+        # it, and services with their own bearer auth need it too. Traefik
+        # replaces a header listed in authResponseHeaders, so the client's
+        # value never reaches a jwt-gate service.
+        [[ "${header}" == "authorization" ]] && continue
         grep -qxF "${header}" <<<"${stripped}" || fail "middlewares-strip-identity-headers does not strip ${header}"
     done
 }
