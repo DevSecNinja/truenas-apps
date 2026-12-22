@@ -2148,10 +2148,10 @@ Shared config (traefik.yml, rules/, TLS options) is reused via the same volume m
 
 ### Removed Services Within an App
 
-For every app except the one-shot `_bootstrap` app, in every mode (`-t`, `-S` or the default), `dccd.sh` deploys through `compose_up_wait_tolerant`, which runs `docker compose up` with `--remove-orphans`. When a service is deleted from an app's Compose file, the next run that deploys the app stops and removes that service's container. Each removal is logged as a warning on stderr: `<app>: removed orphan container <name> (its service is no longer in the Compose file)`.
+For every app except the one-shot `_bootstrap` app, in every mode (`-t`, `-S` or the default), `dccd.sh` deploys through `compose_up_wait_tolerant`, which runs `docker compose up` with `--remove-orphans`. When a service is deleted from an app's Compose file, the next run that deploys the app stops and removes that service's container. Each removal is logged as a warning on stderr: `<app>: removed container <name> (its service was deleted from the Compose file or scaled down)`. Compose prints the same line when a lower `deploy.replicas` removes a replica, so the message names both causes.
 
 - **Scope.** Only the app's own Compose project is affected (`ix-<app>` on TrueNAS, `<app>` elsewhere). Compose keeps containers of services that a profile disables and of one-shot services that have exited (init containers, backup sidecars), because both are still defined in the file. `tests/dccd/e2e/remove_orphans_real.bats` covers this against real Docker Compose.
-- **Graceful mode.** With `-g`, DCCD only runs `up` for an app whose dry run shows a recreate, so the container is removed the next time that app changes or on the next non-graceful run (`dccd-all` and cron are non-graceful).
+- **Graceful mode.** In the default and `-S` modes, `-g` only runs `up` for an app whose dry run shows a recreate, so the container is removed the next time that app changes or on the next non-graceful run (`dccd-all` and cron are non-graceful). TrueNAS mode (`-t`) has no dry-run gate, so it removes the container whenever it deploys the app, also with `-g`.
 - **Whole apps.** Removing an entire `services/<app>/` directory is handled by the auto-cleanup described in [Retiring an App](#retiring-an-app), which tears down the whole project.
 
 ### Local Build Cleanup

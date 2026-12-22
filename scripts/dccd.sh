@@ -1746,15 +1746,17 @@ pull_compose_images_tolerant() {
     log_data INFO "Pulling images for ${app_name}" <<<"${pull_output}"
 }
 
-# Log each orphan container that `up --remove-orphans` removed, from the
-# "Container <name> Removed" lines in its output. Callers discard stdout, so
-# this warns on stderr: a removed container must stay visible.
+# Log each container that `up --remove-orphans` removed, from the
+# "Container <name> Removed" lines in its output: an orphan of a service
+# deleted from the Compose file, or a replica a smaller `deploy.replicas`
+# no longer needs. Callers discard stdout, so this warns on stderr: a
+# removed container must stay visible.
 # Arguments: $1 = app name, $2 = Compose output
 log_removed_orphans() {
     local app_name="$1" output="$2" container
     while IFS= read -r container; do
         [ -n "${container}" ] || continue
-        log_warn "${app_name}: removed orphan container ${container} (its service is no longer in the Compose file)"
+        log_warn "${app_name}: removed container ${container} (its service was deleted from the Compose file or scaled down)"
     done < <(printf '%s\n' "${output}" | awk '
         {
             for (i = 1; i < NF; i++) {

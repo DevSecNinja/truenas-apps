@@ -98,6 +98,7 @@ service_containers() {
     local service
     for service in init web optional extra; do
         run service_containers "${service}"
+        assert_success
         assert_output
     done
 
@@ -105,14 +106,15 @@ service_containers() {
     write_compose without-extra
     run env -u COMPOSE_PROFILES bash "${DCCD}" -d "${BASE_DIR}" -f -n
     assert_success
-    assert_output --partial "removed orphan container ${PROJECT}-extra-1"
-    refute_output --partial "removed orphan container ${PROJECT}-optional-1"
-    refute_output --partial "removed orphan container ${PROJECT}-init-1"
+    assert_output --partial "removed container ${PROJECT}-extra-1"
+    refute_output --partial "removed container ${PROJECT}-optional-1"
+    refute_output --partial "removed container ${PROJECT}-init-1"
 
     run service_containers extra
     assert_output ""
     for service in init web optional; do
         run service_containers "${service}"
+        assert_success
         assert_output
     done
     run docker inspect --format '{{.State.Status}}' "${PROJECT}-init-1"
