@@ -142,7 +142,7 @@ q() { yq -r "$1" "${COMPOSE}"; }
     run yq -r '.transforms.truenas_received.metrics[0] | [.type, .namespace, .name, (.tags // {} | length)] | join(" ")' "${syslog}"
     assert_output 'counter truenas_syslog received_lines_total 0'
     run yq -r '.sinks.freshness | [.type, .address, (.inputs | join(","))] | join(" ")' "${syslog}"
-    assert_output 'prometheus_exporter 0.0.0.0:9598 truenas_received'
+    assert_output 'prometheus_exporter 0.0.0.0:9598 truenas_received,truenas_audit_rejected'
     # A counter that expires between lines would restart at 1 and hide activity.
     [ "$(yq -r '.sinks.freshness.flush_period_secs' "${syslog}")" = "0" ]
     # Never published: vmagent reaches it over victoria-backend.
@@ -153,6 +153,28 @@ q() { yq -r "$1" "${COMPOSE}"; }
     run yq -r '.services.vmagent.networks | keys | .[]' "${REPO_ROOT}/services/vmagent/compose.yaml"
     assert_line 'victoria-backend'
 }
+
+@test "vector-syslog stores audit records as allowlisted fields only, and counts rejects" {
+    local syslog="${REPO_ROOT}/services/vector/config/syslog.yaml"
+    run yq -r '.transforms.truenas_shape.source' "${syslog}"
+    # Only the two audit programs are parsed, record and nested strings alike.
+    assert_output --partial 'if ident == "TNAUDIT_MIDDLEWARE" || ident == "TNAUDIT_SMB" {'
+    assert_output --partial 'parse_json(slice!(raw, 5))'
+    assert_output --partial 'parse_json(string(a.svc_data) ?? "")'
+    assert_output --partial 'parse_json(string(a.event_data) ?? "")'
+    # Kept fields are listed one by one; the record itself is never merged.
+    refute_output --partial 'merge(., a)'
+    refute_output --partial 'merge(., ed)'
+    refute_output --partial 'merge(., sd)'
+    assert_output --partial '.audit_rejected = true'
+    run yq -r '.transforms.truenas_filter.condition' "${syslog}"
+    assert_output --partial '!(bool(.audit_rejected) ?? false)'
+    run yq -r '.transforms.truenas_audit_rejected | [.type, (.inputs | join(","))] | join(" ")' "${syslog}"
+    assert_output 'log_to_metric truenas_shape'
+    run yq -r '.transforms.truenas_audit_rejected.metrics[0] | [.type, .field, .namespace, .name, (.tags // {} | length)] | join(" ")' "${syslog}"
+    assert_output 'counter audit_rejected truenas_syslog audit_rejected_total 0'
+}
+
 @test "networks: the proxy is internal-only and Vector pushes over victoria-backend" {
     [ "$(q '.services."vector-docker-proxy".networks | join(",")')" = "vector-backend" ]
     [ "$(q '.networks."vector-backend".internal')" = "true" ]

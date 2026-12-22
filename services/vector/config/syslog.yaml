@@ -39,6 +39,8 @@ transforms:
       }
       sev = downcase(string(.severity) ?? "")
       level = string(get(levels, [sev]) ?? "info") ?? "info"
+      raw = string(.message) ?? ""
+      ident = string(.appname) ?? ""
       # Each complete JSON string array becomes the string "<redacted>". The
       # pattern consumes whole JSON strings, so escaped quotes and `]` inside
       # a value cannot end the match early.
@@ -66,10 +68,78 @@ transforms:
         "job": "truenas",
         # The syslog tag as sent (not lowercased), like journal.yaml's
         # identifier. Syslog carries no systemd unit, so there is no unit field.
-        "identifier": string(.appname) ?? "",
+        "identifier": ident,
         "level": level,
         "facility": .facility,
         "pid": .procid
+      }
+      # Audit records (issue #1646): an allowlist is the control here, not
+      # the regexes above. The record and its nested svc_data and event_data
+      # JSON strings are parsed, and only the audit_* fields below plus a
+      # summary message are kept: never the raw record, event_data,
+      # svc_data, params or credentials_data. A record that does not parse
+      # or validate is marked, dropped by truenas_filter and counted by
+      # truenas_audit_rejected.
+      if ident == "TNAUDIT_MIDDLEWARE" || ident == "TNAUDIT_SMB" {
+        a = {}
+        sd = {}
+        ed = {}
+        ok = starts_with(raw, "@cee:")
+        if ok {
+          rec, rec_err = parse_json(slice!(raw, 5))
+          a = object(get(object(rec) ?? {}, ["TNAUDIT"]) ?? null) ?? {}
+          sdv, sd_err = parse_json(string(a.svc_data) ?? "")
+          edv, ed_err = parse_json(string(a.event_data) ?? "")
+          ok = rec_err == null && sd_err == null && ed_err == null && is_object(sdv) && is_object(edv)
+          sd = object(sdv) ?? {}
+          ed = object(edv) ?? {}
+        }
+        event = string(a.event) ?? ""
+        method = if event == "METHOD_CALL" { get(ed, ["method"]) ?? null } else { null }
+        # The credential type only, from the session or, for a login
+        # attempt, from the presented credentials.
+        ctype = get(sd, ["credentials", "credentials"]) ?? null
+        if ctype == null { ctype = get(ed, ["credentials", "credentials"]) ?? null }
+        protocol = get(sd, ["protocol"]) ?? null
+        want_svc = if ident == "TNAUDIT_SMB" { "SMB" } else { "MIDDLEWARE" }
+        ok = ok &&
+          (string(a.svc) ?? "") == want_svc &&
+          match(event, r'^[A-Z_]{1,64}$') &&
+          is_boolean(a.success) &&
+          (event != "METHOD_CALL" || match(string(method) ?? "", r'^[A-Za-z0-9_.]{1,128}$')) &&
+          (ctype == null || match(string(ctype) ?? "", r'^[A-Z0-9_]{1,64}$')) &&
+          (protocol == null || match(string(protocol) ?? "", r'^[A-Z]{1,16}$')) &&
+          (a.user == null || is_string(a.user)) &&
+          (a.addr == null || is_string(a.addr)) &&
+          (a.sess == null || is_string(a.sess)) &&
+          (a.time == null || is_string(a.time))
+        if ok {
+          user = truncate(string(a.user) ?? "", 256)
+          addr = truncate(string(a.addr) ?? "", 128)
+          summary = event
+          if method != null { summary = summary + " " + (string(method) ?? "") }
+          who = if user == "" { "unknown" } else { user }
+          summary = summary + " by " + who
+          if addr != "" { summary = summary + " from " + addr }
+          outcome = if a.success == true { " (success)" } else { " (failure)" }
+          summary = summary + outcome
+          .message = summary
+          . = merge(., compact({
+            "audit_service": a.svc,
+            "audit_event": event,
+            "audit_method": method,
+            "audit_user": user,
+            "audit_address": addr,
+            "audit_success": a.success,
+            "audit_protocol": protocol,
+            "audit_credentials": ctype,
+            "audit_session": truncate(string(a.sess) ?? "", 128),
+            "audit_time": truncate(string(a.time) ?? "", 64)
+          }))
+        } else {
+          .message = ""
+          .audit_rejected = true
+        }
       }
 
   # Keeps, in this order:
@@ -103,6 +173,7 @@ transforms:
       settled_escaped = replace(msg, r'(?i)\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*(?:\\"<redacted>\\"|\\"\*+\\"|null)', "")
       settled_plain = replace(msg, r'(?i)"(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:[^"\\]|\\.)*"\s*:\s*(?:"<redacted>"|"\*+"|null)', "")
       match(ident, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
+        !(bool(.audit_rejected) ?? false) &&
         !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
         !match(settled_escaped, escaped_key) &&
         !match(settled_plain, plain_key) &&
@@ -124,13 +195,27 @@ transforms:
         namespace: truenas_syslog
         name: received_lines_total
 
+  # Audit records truenas_shape could not parse or validate (issue #1646).
+  # They are dropped, so this counter is the only trace. No tags. The series
+  # appears with the first rejected record.
+  truenas_audit_rejected:
+    type: log_to_metric
+    inputs:
+      - truenas_shape
+    metrics:
+      - type: counter
+        field: audit_rejected
+        namespace: truenas_syslog
+        name: audit_rejected_total
+
 sinks:
-  # Only the counter above. vmagent scrapes it over victoria-backend; the port
-  # is not published.
+  # Only the two counters above. vmagent scrapes them over victoria-backend;
+  # the port is not published.
   freshness:
     type: prometheus_exporter
     inputs:
       - truenas_received
+      - truenas_audit_rejected
     address: 0.0.0.0:9598
     # Never expire the counter. With the 60-second default, a counter idle for
     # longer restarts at 1 on the next line, and increase() would read zero
