@@ -684,8 +684,11 @@ EOF
 }
 
 CERT_FIXTURE="${BATS_TEST_DIRNAME}/../fixtures/certifications-synthetic-data.json"
-# Fingerprint of every typed credential row.
-CERT_TYPED="SELECT md5(string_agg(row(c.*)::text, '|' ORDER BY c.credential_key)) FROM certifications.credential AS c"
+# Fingerprint of the stored credential fields; status and days_until_expiry
+# follow the clock, so a run across midnight must not change it.
+CERT_TYPED="SELECT md5(string_agg(row(c.kind, c.credential_key, c.name, c.organization, c.achieved_on,
+    c.expires, c.expires_on, c.description, c.badge_url)::text, '|' ORDER BY c.credential_key))
+    FROM certifications.credential AS c"
 
 # The synthetic data.json with its two near-expiry dates moved relative to today.
 cert_fixture() {
