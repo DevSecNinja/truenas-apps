@@ -1211,7 +1211,15 @@ approve a v5 migration.
     the backup container recovered the job without a Bitwarden code change.
     The underlying old-container failure remains unproven; these runs do not
     establish a vault restore, vault-integrity diagnosis, or global backup
-    freshness-check result.
+    freshness-check result. The December 2026 recurrences
+    ([#1420](https://github.com/DevSecNinja/truenas-apps/issues/1420))
+    identified the cause: the sidecar mounted `./data` read-only, and SQLite
+    can open the WAL-mode `vault.db` only when `vault.db-wal` and
+    `vault.db-shm` exist or can be created. Bitwarden deletes both files once
+    its connections have been idle for a few minutes, after which `sqlite3`
+    failed with `unable to open database file`. Retries most likely succeeded
+    because Bitwarden held a connection again. The sidecar now mounts
+    `./data` read-write and logs `sqlite3` output (`SHOW_OUTPUT=TRUE`).
 - **Dawarich / Open Archiver:** [PR #849](https://github.com/DevSecNinja/truenas-apps/pull/849)
     (`c334cc4`, 2026-10-10) bumped their backup image to `5.0.4` despite the
     documented v4 restore workflow. Dawarich's supplied logs show duplicate
