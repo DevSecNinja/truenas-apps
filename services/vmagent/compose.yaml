@@ -1,0 +1,212 @@
+---
+# vmagent: scrapes this host's metrics and writes them to the local
+# VictoriaMetrics (issue #1523). Replaces Alloy's prometheus.* pipeline on
+# svlnas; svlazext keeps Alloy (metrics.alloy) for now.
+
+services:
+  # Validates the deploy-time secret, then prepares vmagent's queue directory
+  # for svc-app-vmagent (UID 3149).
+  vmagent-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: vmagent-init
+    environment:
+      DOMAINNAME: ${DOMAINNAME:-}
+    env_file:
+      - path: ../shared/env/tz.env
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to chown ./data/vmagent to 3149:3149
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        case "$${DOMAINNAME}" in
+          ""|GENERATE|CHANGE_ME)
+            echo "ERROR: vmagent requires a populated DOMAINNAME" >&2
+            exit 1
+            ;;
+        esac
+        mkdir -p /data/vmagent
+        chown 3149:3149 /data/vmagent
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/data/vmagent"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  vmagent:
+    # Docker Hardened Image (multi-arch index).
+    image: dhi.io/victoriametrics-vmagent:1.158.0-debian13@sha256:4011d7ec31dbb4da4ea05411e4a5888f5cc4465ec26a402b0ca829de3dc22fd8
+    container_name: vmagent
+    depends_on:
+      vmagent-init:
+        condition: service_completed_successfully
+    user: "3149:3149" # svc-app-vmagent
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - -promscrape.config=/etc/vmagent/scrape.yml
+      - -remoteWrite.url=http://victoria-metrics:8428/api/v1/write
+      # Disk-backed queue: survives VictoriaMetrics restarts and outages.
+      - -remoteWrite.tmpDataPath=/var/lib/vmagent
+      - -remoteWrite.maxDiskUsagePerURL=1GiB
+      # Loopback (self-scrape) and the reserved vmagent-frontend address
+      # (Traefik's monitor router) only. vmagent's HTTP server also accepts
+      # pushed samples on /api/v1/write and other ingestion paths, without
+      # authentication, so it must not listen on the app backend networks.
+      - -httpListenAddr=127.0.0.1:8429,172.30.100.146:8429
+    restart: on-failure:3
+    networks:
+      vmagent-frontend:
+        # Reserved for the -httpListenAddr bind above.
+        ipv4_address: 172.30.100.146
+      vmagent-backend:
+      # Push to victoria-metrics and scrape victoria-logs.
+      victoria-backend:
+      # postgres_exporter sidecars sit on their app's backend network, next
+      # to the database; Alloy joined the same five networks.
+      airtrail-backend:
+      dawarich-backend:
+      immich-backend:
+      outline-backend:
+      warehouse-backend:
+    mem_limit: ${VMAGENT_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config:/etc/vmagent:ro
+      - ./data/vmagent:/var/lib/vmagent
+    healthcheck:
+      # Hardened image without a shell or probe tools; Gatus probes /health.
+      disable: true
+    labels:
+      # Traefik: Gatus health check only (no UI)
+      - "traefik.enable=true"
+      - "traefik.docker.network=vmagent-frontend"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.vmagent-monitor.rule=Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.vmagent-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.vmagent-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.vmagent-monitor.service=vmagent-svc"
+      - "traefik.http.services.vmagent-svc.loadbalancer.server.port=8429"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=vmagent.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # Host metrics. Same library and collectors as Alloy's
+  # prometheus.exporter.unix, reading the host's /proc, /sys and root
+  # filesystem through read-only bind mounts.
+  node-exporter:
+    # Docker Hardened Image (multi-arch index).
+    image: dhi.io/node-exporter:1.13.1-debian13@sha256:969a68e3c2973173791f3b9e822d1a14ad2e38f6ee1d4d20a06076545b3e660a
+    container_name: node-exporter
+    user: "3149:3149" # svc-app-vmagent
+    command:
+      - --path.rootfs=/host/rootfs
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --web.listen-address=:9100
+      - --collector.disable-defaults
+      - --collector.conntrack
+      - --collector.cpu
+      - --collector.diskstats
+      - --collector.edac
+      - --collector.filefd
+      - --collector.filesystem
+      - --collector.hwmon
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.netdev
+      - --collector.netstat
+      - --collector.nvme
+      - --collector.os
+      - --collector.pressure
+      - --collector.sockstat
+      - --collector.softnet
+      - --collector.stat
+      - --collector.thermal_zone
+      - --collector.time
+      - --collector.timex
+      - --collector.uname
+      - --collector.vmstat
+      - --collector.zfs
+      - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|run/.+|host/(proc|sys))($|/)
+      - --collector.netdev.device-exclude=^(veth.*|docker.*|br-.*|lo)$
+    restart: on-failure:3
+    networks:
+      - vmagent-backend
+    mem_limit: ${NODE_EXPORTER_MEM_LIMIT:-128m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - /:/host/rootfs:ro,rslave
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+    healthcheck:
+      # Hardened image without a shell or probe tools; vmagent's `up` series
+      # for job integrations/node_exporter shows whether it answers.
+      disable: true
+
+networks:
+  vmagent-frontend:
+    name: vmagent-frontend
+    enable_ipv6: false
+    driver: bridge
+    # Pinned subnet so Traefik's metrics-ipallowlist middleware (in
+    # services/traefik/config/rules/middlewares.yml) can restrict :8082, the
+    # Prometheus metrics entrypoint, to vmagent.
+    ipam:
+      config:
+        - subnet: 172.30.100.144/29
+  vmagent-backend:
+    name: vmagent-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  victoria-backend:
+    name: victoria-backend
+    external: true # Created by the victoria stack; dccd retries vmagent after it
+  airtrail-backend:
+    name: airtrail-backend
+    external: true
+  dawarich-backend:
+    name: dawarich-backend
+    external: true
+  immich-backend:
+    name: immich-backend
+    external: true
+  outline-backend:
+    name: outline-backend
+    external: true
+  warehouse-backend:
+    name: warehouse-backend
+    external: true

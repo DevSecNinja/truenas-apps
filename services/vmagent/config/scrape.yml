@@ -1,0 +1,81 @@
+---
+# vmagent scrape configuration for svlnas (issue #1523). Ports Alloy's
+# prometheus.* blocks 1:1: same targets, 60-second interval and job, instance
+# and host labels, so existing queries keep working.
+global:
+  scrape_interval: 60s
+  scrape_timeout: 10s
+  # Every series gets the host it came from.
+  external_labels:
+    host: svlnas
+
+scrape_configs:
+  # Host metrics (was prometheus.exporter.unix "host").
+  - job_name: integrations/node_exporter
+    static_configs:
+      - targets:
+          - "node-exporter:9100"
+    relabel_configs:
+      - target_label: instance
+        replacement: svlnas
+
+  # Traefik's Prometheus entrypoint (:8082). Its metrics-ipallowlist only
+  # admits the vmagent-frontend subnet.
+  - job_name: traefik
+    static_configs:
+      - targets:
+          - "traefik:8082"
+    relabel_configs:
+      - target_label: instance
+        replacement: svlnas
+
+  # postgres_exporter sidecars, one per database, on each app's backend
+  # network. Per-table and per-index statistics are kept (owner decision
+  # 2026-12-21); their labels carry schema, table and index names, never row
+  # values.
+  - job_name: postgres_airtrail
+    static_configs:
+      - targets:
+          - "airtrail-db-exporter:9187"
+        labels:
+          instance: airtrail-db
+  - job_name: postgres_dawarich
+    static_configs:
+      - targets:
+          - "dawarich-db-exporter:9187"
+        labels:
+          instance: dawarich-db
+  - job_name: postgres_immich
+    static_configs:
+      - targets:
+          - "immich-db-exporter:9187"
+        labels:
+          instance: immich-db
+  - job_name: postgres_outline
+    static_configs:
+      - targets:
+          - "outline-db-exporter:9187"
+        labels:
+          instance: outline-db
+  - job_name: postgres_warehouse
+    static_configs:
+      - targets:
+          - "warehouse-db-exporter:9187"
+        labels:
+          instance: warehouse-db
+
+  # VictoriaLogs and the collector itself. VictoriaMetrics scrapes itself
+  # (-selfScrapeInterval in services/victoria/compose.yaml), so a job here
+  # would store every one of its series twice.
+  - job_name: victoria-logs
+    static_configs:
+      - targets:
+          - "victoria-logs:9428"
+        labels:
+          instance: victoria-logs
+  - job_name: vmagent
+    static_configs:
+      - targets:
+          - "localhost:8429"
+        labels:
+          instance: vmagent

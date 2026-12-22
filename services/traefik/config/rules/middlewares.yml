@@ -10,13 +10,15 @@ http:
         sourceRange:
           - "172.30.100.0/29"
     # Restricts the metrics entrypoint (:8082, Prometheus /metrics) to the
-    # alloy-frontend subnet so only Alloy can scrape Traefik metrics. Applied
-    # at the entrypoint level in traefik.yml. If the alloy-frontend IPAM
-    # subnet changes (services/alloy/compose.yaml), update sourceRange here.
+    # collectors' pinned subnets: vmagent-frontend on svlnas and
+    # alloy-frontend on svlazext. Applied at the entrypoint level in
+    # traefik.yml. If either IPAM subnet changes (services/vmagent/compose.yaml,
+    # services/alloy/compose.yaml), update sourceRange here.
     metrics-ipallowlist:
       ipAllowList:
         sourceRange:
           - "172.30.100.8/29"
+          - "172.30.100.144/29"
     # Restricts the internal-api entrypoint (:8446) to the union of the
     # Internal API gateway consumer subnets (api-<consumer> networks in
     # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27).

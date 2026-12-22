@@ -23,10 +23,11 @@ first change of a series; see [Roadmap](#roadmap).
     writes its metrics only here. Logs still go to Grafana Cloud until a later
     change, and svlazext keeps Grafana Cloud until it has its own stack.
 
-Alloy writes svlnas metrics to `victoria-metrics` over the internal
-`victoria-backend` network. [Vector](vector.md) writes svlnas Docker container
-logs to `victoria-logs` over the same network. VictoriaMetrics also scrapes
-itself every 60 seconds (`-selfScrapeInterval=60s`).
+[vmagent](vmagent.md) writes svlnas metrics to `victoria-metrics` over the
+internal `victoria-backend` network and scrapes `victoria-logs`' `/metrics`
+over the same network. [Vector](vector.md) writes svlnas Docker container
+logs to `victoria-logs` over the same network. VictoriaMetrics scrapes itself
+every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
 
 ## Compose Files
 
@@ -361,8 +362,9 @@ and the [Victoria dataset](../INFRASTRUCTURE.md#victoria-dataset).
     The items below are planned follow-up changes. None of them is part of
     this stack yet.
 
-1. **Done: metrics cut-over on svlnas.** Alloy writes svlnas metrics only
-    here, over the internal `victoria-backend` network.
+1. **Done: metrics cut-over on svlnas.** svlnas metrics are written only
+    here, over the internal `victoria-backend` network: by Alloy at first, by
+    [vmagent](vmagent.md) since #1612.
 2. **PR 3, svlazext stack:** a small stack of its own on svlazext.
 3. **PR 4, svlazext dual-write:** Alloy on svlazext writes to that stack.
 4. **PR 5, read-only MCP servers:** on svlnas, covering both hosts, for the

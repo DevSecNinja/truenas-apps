@@ -226,7 +226,7 @@ Derivation rules:
     `services/traefik/config/traefik.yml` and the host's Traefik ports. Routers on the internal `monitoring` (:8444) and `metrics` (:8082)
     entrypoints do not count; see
     [Gatus Internal Monitoring Entrypoint](#gatus-internal-monitoring-entrypoint)
-    and [Alloy Metrics Scrape Entrypoint](#alloy-metrics-scrape-entrypoint).
+    and [Metrics Scrape Entrypoint](#metrics-scrape-entrypoint).
 - **Outer gates.** A router is gated when it has Forward Auth (any middleware
     that is `forwardAuth`, directly or through nested chains in
     `services/traefik/config/rules/*.yml`), a `Header(` or `HeaderRegexp(` rule
@@ -399,7 +399,7 @@ blocked candidate stays in the service README until it is approved.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream — they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector).
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
@@ -590,6 +590,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
 | vector               | `vector-init`               | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vector` and `./data/vector-journal` and chowns them → UID/GID `3146:3146`; never `./config`                                 |
 | victoria             | `victoria-init`             | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/metrics` and `./data/logs` and chowns them → UID/GID `3142:3142`; never `./config`                                          |
+| vmagent              | `vmagent-init`              | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vmagent` (remote-write queue) and chowns it → UID/GID `3149:3149`; never `./config`                                         |
 | warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
 | wmbusmeters          | `wmbusmeters-init`          | `./data/logs`, `./data/state`                                                                                                                                                                                                                                                      |
 
@@ -1000,7 +1001,7 @@ dps-bad -l
 deployment summary and both checks are clean.
 
 A change to a single network can limit `apps` to the projects with a container
-on that network, always including Traefik and Alloy when they join it, and
+on that network, always including Traefik, Alloy and vmagent when they join it, and
 `nets` to that network. Taking every app down is slower but cannot miss a
 consumer.
 
@@ -1044,11 +1045,11 @@ retained accounts and the historical Spottarr init ownership target.
 
 ### Exception: dawarich-backend
 
-Dawarich and Alloy share the external `dawarich-backend` internal bridge:
-Dawarich uses it for PostGIS, Redis, backup, and exporter traffic, while Alloy
+Dawarich and vmagent share the external `dawarich-backend` internal bridge:
+Dawarich uses it for PostGIS, Redis, backup, and exporter traffic, while vmagent
 uses it only to scrape `dawarich-db-exporter`. The `_bootstrap` stack creates
-the network before Alloy and Dawarich because its directory sorts first in a
-full `dccd.sh` deployment. This ownership and ordering prevent Alloy from
+the network before vmagent and Dawarich because its directory sorts first in a
+full `dccd.sh` deployment. This ownership and ordering prevent vmagent from
 failing on a fresh deployment while keeping the network internal. Redis remains
 backend-only. The database backup container also stays backend-only and sets
 `ENABLE_NOTIFICATIONS=FALSE`; the remaining `NOTIFICATIONS_EMAIL_*` variables
@@ -1206,8 +1207,8 @@ TREK's browser router.
     `404` lines show `-`).
 - **Metrics:** successful calls are not access-logged. They are counted in
     `traefik_router_requests_total{router="dawarich-api-trek@docker"}` and
-    `traefik_entrypoint_requests_total{entrypoint="internal-api"}`, which Alloy
-    scrapes to Grafana Cloud.
+    `traefik_entrypoint_requests_total{entrypoint="internal-api"}`, which
+    vmagent scrapes into the local VictoriaMetrics.
 - **Headers:** `accessLog.fields.headers` keeps only `User-Agent` and
     `Content-Type` and drops `Authorization`. Traefik drops all unlisted headers
     by default, so API keys sent as headers are never logged.
@@ -1218,8 +1219,8 @@ TREK's browser router.
 Where to look: Traefik container logs (`docker logs traefik`; on svlnas also
 forwarded by Vector to the local VictoriaLogs, on svlazext by Alloy to Grafana
 Cloud Loki) filtered on the pair's router (`dawarich-api-trek`
-or `airtrail-api-trek`) or on sources from the `api-*` subnets, and the Grafana
-metrics for the router.
+or `airtrail-api-trek`) or on sources from the `api-*` subnets, and the router's
+metrics in the VictoriaMetrics UI.
 
 #### Adding an internal API consumer
 
@@ -1484,7 +1485,7 @@ flowchart LR
 | Network              | Type             | Members and access                                                                                         |
 | -------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
 | `airtrail-frontend`  | `internal: true` | `airtrail` and Traefik; browser, MCP, monitor and gateway routers, and the issuer alias. No internet route |
-| `airtrail-backend`   | `internal: true` | App, PostgreSQL, backup, exporter, and Alloy's `postgres_airtrail` scrape                                  |
+| `airtrail-backend`   | `internal: true` | App, PostgreSQL, backup, exporter, and vmagent's `postgres_airtrail` scrape                                |
 | `airtrail-egress`    | `internal: true` | App and egress proxy only                                                                                  |
 | `airtrail-proxy-out` | Normal bridge    | Egress proxy only; the stack's single route to the internet                                                |
 
@@ -1600,14 +1601,14 @@ The database, Redis, exporter, backup, and schema check containers remain on
 `immich-api-trek`) to the server over `immich-ingress`; the server joins no new
 network.
 
-| Network                  | Members and access                                                                                               |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `immich-backend`         | Server, ML, Redis, Postgres, exporter, backup, schema check, and Alloy; internal app, cache, ML, metrics traffic |
-| `immich-ingress`         | Server and Traefik; internal HTTPS routing, see [naming exception](#exception-immich-ingress)                    |
-| `immich-ml-egress`       | `immich-ml-proxy` only; outbound connections to allowlisted model hosts                                          |
-| `immich-ml-outbound`     | ML and `immich-ml-proxy`; internal HTTP proxy traffic                                                            |
-| `immich-server-egress`   | `immich-server-proxy` only; outbound connections to allowlisted Entra ID hosts                                   |
-| `immich-server-outbound` | Server and `immich-server-proxy`; internal HTTP proxy traffic                                                    |
+| Network                  | Members and access                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `immich-backend`         | Server, ML, Redis, Postgres, exporter, backup, schema check, and vmagent; internal app, cache, ML, metrics traffic |
+| `immich-ingress`         | Server and Traefik; internal HTTPS routing, see [naming exception](#exception-immich-ingress)                      |
+| `immich-ml-egress`       | `immich-ml-proxy` only; outbound connections to allowlisted model hosts                                            |
+| `immich-ml-outbound`     | ML and `immich-ml-proxy`; internal HTTP proxy traffic                                                              |
+| `immich-server-egress`   | `immich-server-proxy` only; outbound connections to allowlisted Entra ID hosts                                     |
+| `immich-server-outbound` | Server and `immich-server-proxy`; internal HTTP proxy traffic                                                      |
 
 | Proxy                 | Allowlist                                          | Purpose                                                     |
 | --------------------- | -------------------------------------------------- | ----------------------------------------------------------- |
@@ -2068,16 +2069,16 @@ All database traffic stays on the internal `warehouse-backend` network.
 
 ```mermaid
 flowchart LR
-    Alloy["Alloy"] -->|":9187"| Exporter["warehouse-db-exporter"]
+    vmagent["vmagent: job postgres_warehouse"] -->|":9187"| Exporter["warehouse-db-exporter"]
     Exporter -->|"dw_exporter"| DB["warehouse-db"]
     Backup["warehouse-db-backup"] -->|"pg_dump as warehouse"| DB
 ```
 
-Alloy joins `warehouse-backend` to scrape the exporter. At the network level it
+[vmagent](services/vmagent.md) joins `warehouse-backend` to scrape the exporter. At the network level it
 can also reach `warehouse-db:5432`, but it holds no warehouse credentials.
 `_bootstrap` creates `warehouse-backend` as an internal network, the same as
-`dawarich-backend`, and both the warehouse stack and Alloy declare it
-`external: true`. Alloy can therefore join it regardless of deploy order.
+`dawarich-backend`, and both the warehouse stack and vmagent declare it
+`external: true`. vmagent can therefore join it regardless of deploy order.
 Read-only workstation access through a Traefik TCP route with mTLS is
 a planned follow-up, not part of this model; see the
 [Warehouse roadmap](services/warehouse.md#roadmap).
@@ -2116,8 +2117,8 @@ are never routed, so Traefik answers `404`. The full path list is in the
 path fixtures. Both stores disable their Compose health checks (scratch and
 distroless images); Gatus probes `/health` through the
 [monitoring entrypoint](#gatus-internal-monitoring-entrypoint) instead.
-Alloy writes svlnas metrics to `victoria-metrics:8428` over the internal
-`victoria-backend` network, which this stack owns and Alloy joins as external.
+[vmagent](services/vmagent.md) writes svlnas metrics to `victoria-metrics:8428` over the internal
+`victoria-backend` network, which this stack owns and vmagent joins as external.
 [Vector](services/vector.md) writes svlnas Docker container logs and the
 svlnas journal to `victoria-logs:9428` over the same network.
 No router serves the write path.
@@ -2141,11 +2142,11 @@ flowchart LR
     Mon -->|"vector-frontend"| Journal
 ```
 
-| Network            | Members                                                                | Access                                                                                                |
-| ------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `vector-backend`   | `vector`, `vector-docker-proxy`                                        | Internal; the only path to the Docker API                                                             |
-| `vector-frontend`  | `vector`, `vector-journal`, Traefik                                    | Monitoring only: routers `vector-monitor` and `vector-journal-monitor` on the `monitoring` entrypoint |
-| `victoria-backend` | `vector`, `vector-journal`, `victoria-logs`, `victoria-metrics`, Alloy | Internal, owned by the Victoria stack; Vector's push path                                             |
+| Network            | Members                                                                    | Access                                                                                                |
+| ------------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `vector-backend`   | `vector`, `vector-docker-proxy`                                            | Internal; the only path to the Docker API                                                             |
+| `vector-frontend`  | `vector`, `vector-journal`, Traefik                                        | Monitoring only: routers `vector-monitor` and `vector-journal-monitor` on the `monitoring` entrypoint |
+| `victoria-backend` | `vector`, `vector-journal`, `victoria-logs`, `victoria-metrics`, `vmagent` | Internal, owned by the Victoria stack; Vector's push path                                             |
 
 `vector-docker-proxy` mounts the Docker socket read-only and allows only
 `CONTAINERS`, `EVENTS`, `INFO`, `PING`, `VERSION` and `ALLOW_LOGS`, with
@@ -2155,6 +2156,44 @@ read-only. `vector-init` runs with `network_mode: none`. Gatus reaches
 `vector-monitor` and `vector-journal-monitor` through Traefik's monitoring IP
 with a `Host: vector.${DOMAINNAME}` or `Host: vector-journal.${DOMAINNAME}`
 header, so no DNS record is needed.
+
+### vmagent Network and Access Model
+
+[vmagent](services/vmagent.md) and node_exporter collect the svlnas metrics
+and write them to VictoriaMetrics. Alloy no longer collects svlnas metrics.
+vmagent has no UI, no Homepage tile and no DNS record, and no container
+publishes a host port. Metrics are read in the
+[VictoriaMetrics UI](#victoria-network-and-access-model).
+
+```mermaid
+flowchart LR
+    Node["node-exporter :9100"] -->|"vmagent-backend"| Agent["vmagent :8429"]
+    Traefik["Traefik :8082 metrics"] -->|"vmagent-frontend"| Agent
+    Exporters["app db-exporters :9187"] -->|"app backend networks"| Agent
+    Agent -->|"victoria-backend"| VM["victoria-metrics :8428"]
+    Gatus["Gatus"] --> Mon["Traefik monitoring: GET /health"]
+    Mon -->|"vmagent-frontend"| Agent
+```
+
+| Network                                                                                          | Members                                                | Access                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vmagent-frontend`                                                                               | `vmagent`, Traefik                                     | IPv4-only, pinned `172.30.100.144/29`; vmagent's scrape of the [metrics entrypoint](#metrics-scrape-entrypoint) and the `vmagent-monitor` router only |
+| `vmagent-backend`                                                                                | `vmagent`, `node-exporter`                             | Internal; the only path to node_exporter                                                                                                              |
+| `victoria-backend`                                                                               | `vmagent`, `victoria-metrics`, `victoria-logs`, Vector | Internal, owned by the Victoria stack; vmagent's write path                                                                                           |
+| `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each `<app>-db-exporter`                 | Internal, external to this stack; the PostgreSQL exporter scrapes                                                                                     |
+
+node_exporter mounts the host `/`, `/proc` and `/sys` read-only and joins
+only `vmagent-backend`. vmagent joins the same five app backend networks that
+Alloy joined on svlnas, and Alloy on svlnas leaves them, so the set of
+collectors that can reach the database networks does not grow. vmagent holds
+no database credentials. Its HTTP server, which also accepts unauthenticated
+pushed samples, listens only on `127.0.0.1:8429` and its reserved
+`vmagent-frontend` address `172.30.100.146:8429`, so nothing on the app
+backend networks or `victoria-backend` can write through it (see
+[vmagent § Listener](services/vmagent.md#listener)). `vmagent-init` runs with `network_mode: none`. Gatus
+reaches `vmagent-monitor` (``Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)``,
+`chain-no-auth@file`) through Traefik's monitoring IP with a
+`Host: vmagent.${DOMAINNAME}` header, so no DNS record is needed.
 
 ### Forward Auth Login Providers
 
@@ -2422,6 +2461,7 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | `vector-monitor`               | `/health`                            | Vector API on `:8686`; no UI router and no DNS record                    |
 | `victoria-logs-monitor`        | `/health`                            |                                                                          |
 | `victoria-metrics-monitor`     | `/health`                            |                                                                          |
+| `vmagent-monitor`              | `/health`                            | vmagent on `172.30.100.146:8429`; no UI router and no DNS record         |
 
 An upstream release can rename the changedetection static asset; the check then fails until the `Path()` and `gatus.url` point at a file that exists. See [changedetection.io monitoring](services/changedetection.md#monitoring) and [Pocket ID monitoring](services/pocket-id.md#monitoring).
 
@@ -2483,9 +2523,9 @@ Other container attempting to use monitoring entrypoint:
 | `services/traefik/config/rules/middlewares.yml` | `monitoring-ipallowlist.ipAllowList.sourceRange` |
 | `services/traefik/config/traefik.yml`           | Comment documenting the subnet (for reference)   |
 
-### Alloy Metrics Scrape Entrypoint
+### Metrics Scrape Entrypoint
 
-Alloy scrapes Traefik's Prometheus metrics over a second internal entrypoint, `metrics`, listening on port 8082. The entrypoint is **not host-published** — only containers on a Docker network Traefik joins can reach it. An entrypoint-level `metrics-ipallowlist@file` middleware further restricts source IPs to the `alloy-frontend` subnet (`172.30.100.8/29`), pinned in `services/alloy/compose.yaml`. This mirrors the Gatus monitoring-entrypoint security model (unpublished port + Docker network isolation + entrypoint-level `ipAllowList`).
+The metrics collector on each host scrapes Traefik's Prometheus metrics over a second internal entrypoint, `metrics`, listening on port 8082: [vmagent](services/vmagent.md) on svlnas and Alloy on svlazext. The entrypoint is **not host-published**: only containers on a Docker network Traefik joins can reach it. An entrypoint-level `metrics-ipallowlist@file` middleware further restricts source IPs to the collectors' pinned subnets: `vmagent-frontend` (`172.30.100.144/29`, `services/vmagent/compose.yaml`) and `alloy-frontend` (`172.30.100.8/29`, `services/alloy/compose.yaml`). This mirrors the Gatus monitoring-entrypoint security model (unpublished port, Docker network isolation and an entrypoint-level `ipAllowList`).
 
 The `/metrics` router comes from the file provider, not the internal provider.
 `metrics.prometheus.manualRouting: true` stops Traefik from generating
@@ -2515,34 +2555,34 @@ in the same file-provider configuration.
     routers fail closed and recover the same way. No startup error has been
     observed for it.
 
-The `metrics.prometheus` block in `traefik.yml` enables `addRoutersLabels`, `addServicesLabels`, and `addEntryPointsLabels` so per-router, per-service, and per-entrypoint cardinality is exposed. Each Alloy instance scrapes the local Traefik instance running on the same host (works for both svlnas and svlazext, since Traefik's `compose.svlazext.yaml` already lists `alloy-frontend` in its network list). svlnas keeps the `traefik_(router|service|entrypoint)_request_duration_seconds_bucket` histograms for p95/p99 latency per router; svlazext drops the buckets, keeping `_count` and `_sum`, to stay inside Grafana Cloud Free's active-series budget (see [Grafana Alloy § Grafana Cloud Series Budget (svlazext)](services/alloy.md#grafana-cloud-series-budget-svlazext)).
+The `metrics.prometheus` block in `traefik.yml` enables `addRoutersLabels`, `addServicesLabels`, and `addEntryPointsLabels` so per-router, per-service, and per-entrypoint cardinality is exposed. Each host's collector scrapes the local Traefik instance: vmagent over `vmagent-frontend` on svlnas, and Alloy (`services/alloy/config/metrics.alloy`) over `alloy-frontend` on svlazext, which Traefik's `compose.svlazext.yaml` lists in its network list. Both use `job=traefik` and `instance` set to the host name. svlnas keeps the `traefik_(router|service|entrypoint)_request_duration_seconds_bucket` histograms for p95/p99 latency per router; svlazext drops the buckets, keeping `_count` and `_sum`, to stay inside Grafana Cloud Free's active-series budget (see [Grafana Alloy § Grafana Cloud Series Budget (svlazext)](services/alloy.md#grafana-cloud-series-budget-svlazext)).
 
-Alloy additionally scrapes per-app **`postgres_exporter` sidecars** for Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), Outline (`postgres_outline` job → `outline-db-exporter:9187`), and Warehouse (`postgres_warehouse` job → `warehouse-db-exporter:9187`) at 60s intervals. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. Alloy keeps the per-table and per-index statistics (`pg_stat_user_tables_*`, `pg_stat_user_indexes_*`, `pg_statio_user_*`) from every exporter, including the warehouse; svlazext needs no trim for them because Postgres runs on svlnas only. The exporters live in each app's own compose file. Dawarich, Immich, and Outline reuse that app's existing `*_DB_PASSWORD` secret; Warehouse's exporter connects as the dedicated `pg_monitor` role `dw_exporter` with `DW_EXPORTER_PASSWORD`. No DB credentials are added to Alloy's `secret.sops.env`. Reachability is provided by joining Alloy to the `dawarich-backend`, `immich-backend`, `outline-backend`, and `warehouse-backend` Docker networks (declared `external: true` in `services/alloy/compose.yaml`); `_bootstrap` creates the internal `dawarich-backend` and `warehouse-backend` before Alloy and their apps, and `compose.svlazext.yaml` drops all four app networks via `networks: !override`, since the apps are not deployed on svlazext. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; Alloy scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included — it uses MongoDB, not Postgres.
-
-Alloy also runs the built-in **`prometheus.exporter.github`** component (10m scrape interval, `job=integrations/github_exporter`) which polls the GitHub REST API for `DevSecNinja/truenas-apps` and `DevSecNinja/dotfiles` repo-level stats: rate-limit headroom, stars/forks/watchers, open PR/issue counts, repo size. No new compose service or network — it's an in-process exporter that calls `api.github.com` over the host's public egress. Auth is a fine-grained GitHub PAT (`Metadata` + `Issues` + `Pull requests` read-only on the listed repos), stored as `GITHUB_API_TOKEN` in `services/alloy/secret.sops.env`. **Single-host scrape**: a `discovery.relabel` `keep` rule on `HOSTNAME_OVERRIDE` filters the target list to empty on every host except `svlnas`, so only one Alloy instance polls the API (avoids duplicated metrics and doubled API quota). Pairs with the official Grafana Cloud "GitHub integration" dashboards (GitHub API Usage, GitHub Repository Stats).
+On svlnas, vmagent also scrapes the per-app **`postgres_exporter` sidecars** for AirTrail (`postgres_airtrail` job → `airtrail-db-exporter:9187`), Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), Outline (`postgres_outline` job → `outline-db-exporter:9187`), and Warehouse (`postgres_warehouse` job → `warehouse-db-exporter:9187`) at 60s intervals, with `instance=<app>-db`. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. vmagent keeps the per-table and per-index statistics (`pg_stat_user_tables_*`, `pg_stat_user_indexes_*`, `pg_statio_user_*`) from every exporter, including the warehouse (owner decision 2026-12-21). The exporters live in each app's own compose file. AirTrail, Dawarich, Immich, and Outline reuse that app's existing `*_DB_PASSWORD` secret; Warehouse's exporter connects as the dedicated `pg_monitor` role `dw_exporter` with `DW_EXPORTER_PASSWORD`. vmagent holds no DB credentials. Reachability is provided by joining vmagent to the five app backend networks (declared `external: true` in `services/vmagent/compose.yaml`), the same networks Alloy joined before; `_bootstrap` creates the internal `dawarich-backend` and `warehouse-backend` before vmagent and their apps. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; vmagent scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included: it uses MongoDB, not Postgres. The svlnas host metrics come from node_exporter with the same 23 collectors and `job=integrations/node_exporter` labels as Alloy's `prometheus.exporter.unix`, which now runs on svlazext only. Alloy's GitHub repository statistics exporter (`prometheus.exporter.github`) was removed by owner decision and has no replacement.
 
 Docker container logs are shipped per host. On svlnas, [Vector](services/vector.md) reads them, through its own read-only socket proxy, and writes them only to the local VictoriaLogs over `victoria-backend`. It sets the same labels Alloy uses (`host`, `job=docker`, `container`, `compose_project`, `compose_service`) and applies the same drops: `alloy.logs=false` containers and the warehouse Compose project. Vector also drops replays after a log stream error: lines more than 15 minutes old, plus a 20-minute dedupe ([Vector § Replays After Stream Errors](services/vector.md#replays-after-stream-errors)). Alloy's `discovery.relabel "containers"` drops every svlnas target after setting the `host` label, so Alloy's `loki.source.docker` ships container logs to Grafana Cloud from svlazext only, with its own 167-hour limit. Query svlnas container logs in the VictoriaLogs UI, for example `{host="svlnas", job="docker", compose_service="dozzle"}`.
 
 The **host systemd journal** is also shipped per host. On svlnas, `vector-journal` in the [Vector](services/vector.md) app reads it with the upstream `timberio/vector` Debian image's `journalctl` and writes it only to the local VictoriaLogs, with `job=journal`, a transport-aware `unit`, sudo `runenv`/`submitenv` redaction and the same privacy drops as Alloy's `cloud_filter`, plus a drop of `dccd` lines with secret-looking assignments ([Vector § Journal Pipeline](services/vector.md#journal-pipeline)). It runs as UID 3146 with the svlnas `systemd-journal` GID `102` via `group_add` and resumes from a cursor checkpoint in `./data/vector-journal`. Alloy cannot do this on svlnas: the DHI Alloy image cannot read zstd-compressed journal entries. Query the svlnas journal in the VictoriaLogs UI, for example `{host="svlnas", job="journal", unit="dccd"}`.
 
-On svlazext, Alloy tails the host journal via `loki.source.journal` in `services/alloy/config/journal.alloy`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. svlnas runs `config.alloy` alone; `compose.svlazext.yaml` overrides `command` to run the whole `/etc/alloy` directory, so `journal.alloy` loads there and forwards to `config.alloy`'s `cloud_filter`. The component reads `/var/log/journal` directly: `compose.svlazext.yaml` bind-mounts the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` read-only into the container, and `group_add` adds the svlazext `systemd-journal` group GID (`999`) to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The GID is hardcoded in the per-host override, the same pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Both the container and journal pipelines then pass through `loki.process "cloud_filter"`, the only component that forwards to `loki.write.grafana_cloud`. It drops warehouse container logs and journal audit records that could carry ad-hoc SQL (SQL clients and every `docker` or `podman` `exec` or `run`), which keeps personal warehouse data out of Grafana Cloud (see [Grafana Alloy § Off-Site Filter for Warehouse Data](services/alloy.md#off-site-filter-for-warehouse-data)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both hosts have persistent journaling enabled. svlazext routes its journal through Alloy to Grafana Cloud; the svlnas journal reaches only the local VictoriaLogs.
+On svlazext, Alloy tails the host journal via `loki.source.journal` in `services/alloy/config/journal.alloy`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. svlnas runs `config.alloy` alone; `compose.svlazext.yaml` overrides `command` to run the whole `/etc/alloy` directory, so `metrics.alloy` and `journal.alloy` load there, and `journal.alloy` forwards to `config.alloy`'s `cloud_filter`. The component reads `/var/log/journal` directly: `compose.svlazext.yaml` bind-mounts the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` read-only into the container, and `group_add` adds the svlazext `systemd-journal` group GID (`999`) to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The GID is hardcoded in the per-host override, the same pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Both the container and journal pipelines then pass through `loki.process "cloud_filter"`, the only component that forwards to `loki.write.grafana_cloud`. It drops warehouse container logs and journal audit records that could carry ad-hoc SQL (SQL clients and every `docker` or `podman` `exec` or `run`), which keeps personal warehouse data out of Grafana Cloud (see [Grafana Alloy § Off-Site Filter for Warehouse Data](services/alloy.md#off-site-filter-for-warehouse-data)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both hosts have persistent journaling enabled. svlazext routes its journal through Alloy to Grafana Cloud; the svlnas journal reaches only the local VictoriaLogs.
 
 **Subnets and entrypoints in use:**
 
-| Entrypoint     | Port | Source range allowed                           | Purpose                                       |
-| -------------- | ---- | ---------------------------------------------- | --------------------------------------------- |
-| `monitoring`   | 8444 | `gatus-frontend` (`172.30.100.0/29`)           | Gatus auth-free health checks                 |
-| `metrics`      | 8082 | `alloy-frontend` (`172.30.100.8/29`)           | Alloy Prometheus scrape of Traefik            |
-| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`) | [Internal API gateway](#internal-api-gateway) |
+| Entrypoint     | Port | Source range allowed                                                              | Purpose                                                            |
+| -------------- | ---- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `monitoring`   | 8444 | `gatus-frontend` (`172.30.100.0/29`)                                              | Gatus auth-free health checks                                      |
+| `metrics`      | 8082 | `vmagent-frontend` (`172.30.100.144/29`) and `alloy-frontend` (`172.30.100.8/29`) | Prometheus scrape of Traefik: vmagent on svlnas, Alloy on svlazext |
+| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`)                                    | [Internal API gateway](#internal-api-gateway)                      |
 
 **Configuration locations (keep in sync when changing the subnet):**
 
 | File                                            | What to update                                            |
 | ----------------------------------------------- | --------------------------------------------------------- |
+| `services/vmagent/compose.yaml`                 | `vmagent-frontend` network `ipam.config[0].subnet`        |
 | `services/alloy/compose.yaml`                   | `alloy-frontend` network `ipam.config[0].subnet`          |
 | `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange`             |
 | `services/traefik/config/traefik.yml`           | `metrics` entrypoint address + `metrics.prometheus`       |
-| `services/alloy/config/config.alloy`            | `prometheus.scrape "traefik"` target host:port            |
+| `services/vmagent/config/scrape.yml`            | `traefik` job target host:port                            |
+| `services/alloy/config/metrics.alloy`           | `prometheus.scrape "traefik"` target host:port            |
 | `services/_bootstrap/compose.yaml`              | `api-trek` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml`                 | Traefik `api-trek` `ipv4_address` (`172.30.100.38`)       |
 | `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange`        |

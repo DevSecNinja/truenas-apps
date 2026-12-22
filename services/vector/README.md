@@ -147,12 +147,12 @@ but no curl or wget, so the check opens a connection to the API on
 
 ### Networks
 
-| Network            | Members                                                                | Access                                                                          |
-| ------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `vector-backend`   | `vector`, `vector-docker-proxy`                                        | Internal IPv4-only bridge owned by this stack; the only path to the Docker API  |
-| `vector-frontend`  | `vector`, `vector-journal`, Traefik                                    | IPv4-only bridge owned by this stack; monitoring only, no UI router             |
-| `victoria-backend` | `victoria-metrics`, `victoria-logs`, Alloy, `vector`, `vector-journal` | Internal network owned by the [Victoria](victoria.md) stack; Vector's push path |
-| None               | `vector-init`                                                          | `network_mode: none`                                                            |
+| Network            | Members                                                                    | Access                                                                          |
+| ------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `vector-backend`   | `vector`, `vector-docker-proxy`                                            | Internal IPv4-only bridge owned by this stack; the only path to the Docker API  |
+| `vector-frontend`  | `vector`, `vector-journal`, Traefik                                        | IPv4-only bridge owned by this stack; monitoring only, no UI router             |
+| `victoria-backend` | `victoria-metrics`, `victoria-logs`, `vmagent`, `vector`, `vector-journal` | Internal network owned by the [Victoria](victoria.md) stack; Vector's push path |
+| None               | `vector-init`                                                              | `network_mode: none`                                                            |
 
 `vector` and `vector-journal` join `victoria-backend` as an external network.
 dccd retries Vector after the Victoria stack when the network does not exist
@@ -677,8 +677,9 @@ svlnas drops every Docker target and no longer reads the journal, so svlnas
 Docker container logs and the svlnas journal reach only the local
 VictoriaLogs. svlazext keeps Alloy and Grafana Cloud for its Docker logs and
 its journal. svlnas metrics already go to the local VictoriaMetrics since
-[#1559](https://github.com/DevSecNinja/truenas-apps/issues/1559); Alloy on
-svlnas keeps scraping them.
+[#1559](https://github.com/DevSecNinja/truenas-apps/issues/1559); since
+[#1612](https://github.com/DevSecNinja/truenas-apps/issues/1612)
+[vmagent](vmagent.md) scrapes them instead of Alloy.
 
 Query svlnas logs in the VictoriaLogs UI at
 `https://victoria-logs.${DOMAINNAME}/select/vmui/`, for example
@@ -766,15 +767,16 @@ The next scheduled DCCD run deploys the change. Post-deploy checks:
 
 <!-- dprint-ignore -->
 !!! note "Partly implemented"
-    Item 1 is done in this change. Items 2 to 4 are planned follow-up
-    changes and are not part of this stack yet.
+    Items 1 and 2 are done. Items 3 and 4 are planned follow-up changes and
+    are not part of this stack yet.
 
 1. **svlnas journal (done, #1609):** the journal moved from Alloy to
     `vector-journal`, with the upstream `timberio/vector` Debian image and
     `journalctl`. The SQL and exec privacy drops moved with it (owner
     decision 2026-12-21, 17:11), and Alloy's svlnas Docker tail was dropped
     in the same change. See [Journal Pipeline](#journal-pipeline).
-2. **Metrics:** move svlnas metrics from Alloy to vmagent and node_exporter.
+2. **Metrics (done, #1612):** svlnas metrics moved from Alloy to
+    [vmagent](vmagent.md) and node_exporter.
 3. **svlazext:** replace Alloy there with Vector and the same alternatives.
 4. **Retire Alloy** once nothing depends on it.
 
