@@ -110,6 +110,21 @@ label() {
     [ "$(label gatus.url)" = "http://172.30.100.6:8444/readyz" ]
 }
 
+@test "the gate trusts only Traefik's static address, which Docker never hands out" {
+    local traefik="${REPO_ROOT}/services/traefik/compose.yaml" ip
+    ip="$(yq -r '.services.traefik.networks."jwt-gate-frontend".ipv4_address' "${traefik}")"
+    [ "$(cfg '.trusted_proxies | join(",")')" = "${ip}" ]
+    [ "$(q '.networks."jwt-gate-frontend".ipam.config[0].subnet')" = "172.30.100.152/29" ]
+    [ "$(q '.networks."jwt-gate-frontend".ipam.config[0].ip_range')" = "172.30.100.152/30" ]
+    # Inside the subnet, outside the dynamic range.
+    [ "${ip}" = "172.30.100.158" ]
+}
+
+@test "every route is limited to the Copilot app client from SOPS" {
+    [ "$(cfg '[.routes[] | .allowed_clients | join(",")] | unique | join(";")')" = '${JWT_GATE_COPILOT_CLIENT_ID}' ]
+    grep -Eq '^JWT_GATE_COPILOT_CLIENT_ID=ENC\[AES256_GCM,data:[^]]+\]$' "${SECRETS}"
+}
+
 @test "DOMAINNAME is SOPS-encrypted" {
     grep -Eq '^DOMAINNAME=ENC\[AES256_GCM,data:[^]]+\]$' "${SECRETS}"
 }

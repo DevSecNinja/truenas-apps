@@ -2340,9 +2340,10 @@ at the edge as a ForwardAuth server, out of Traefik's process:
     middleware together with `chain-no-auth-mobile@file` (LAN and VPN). The
     gate accepts only RFC 9068 access tokens signed with `RS256` by Pocket ID's
     JWKS keys. It checks `iss`, `aud` (the route's resource URL), the time
-    claims and a 10-minute lifetime cap, requires `sub`, `client_id` and
-    `jti`, and requires the route's scope in the `scope` claim. A token for
-    one API is refused on every other route.
+    claims and a 10-minute lifetime cap, requires `sub` and `jti`, requires
+    `client_id` to be on the route's `allowed_clients`, and requires the
+    route's scope in the `scope` claim. A token for one API is refused on
+    every other route.
 - **Upstream credential.** Every route has one: the gate returns the
     service's static bearer in `Authorization` through `authResponseHeaders`,
     which replaces the client's JWT, so the client's token is never passed
@@ -2358,10 +2359,16 @@ at the edge as a ForwardAuth server, out of Traefik's process:
 - **Clients.** Pocket ID has one public client per consuming app (PKCE,
     loopback redirects, the owner's group, 5-minute access tokens, 7-day
     refresh tokens), and each API is granted per service.
+- **Only Traefik asks.** The gate answers `/verify` only for its
+    `trusted_proxies` (Traefik's static address on `jwt-gate-frontend`) and
+    only with Traefik's `X-Forwarded-Host` and `X-Forwarded-Proto`; anything
+    else gets 403. A caller that reached the gate directly could otherwise
+    trade a valid token for the upstream token.
 
-Traefik reaches the gate over the internal `jwt-gate-frontend` network, which
-also carries Traefik's `id.${DOMAINNAME}` alias, so the gate reaches Pocket ID
-without an internet route. Until the signing keys load, or when they are
+Traefik reaches the gate over the internal `jwt-gate-frontend` network
+(`172.30.100.152/29`, Traefik at `.158`), which also carries Traefik's
+`id.${DOMAINNAME}` alias, so the gate reaches Pocket ID without an internet
+route. Until the signing keys load, or when they are
 older than an hour because Pocket ID is unreachable, the gate answers 503;
 there is no fallback credential. The design follows #1387 and the owner's
 decision of 2026-12-21 for an out-of-process gate.

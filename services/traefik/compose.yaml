@@ -77,8 +77,10 @@ services:
       homepage-frontend:
       traefik-forward-auth-frontend:
       # Internal network: jwt-gate reaches the Pocket ID issuer through
-      # Traefik here (it has no route out), and Traefik calls the gate.
+      # Traefik here (it has no route out), and Traefik calls the gate. The
+      # static address is the only trusted_proxies entry in jwt-gate's config.
       jwt-gate-frontend:
+        ipv4_address: 172.30.100.158
         aliases:
           - id.${DOMAINNAME}
       unifi-frontend:
