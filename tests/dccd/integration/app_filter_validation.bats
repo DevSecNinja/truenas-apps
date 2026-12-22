@@ -44,6 +44,10 @@ _run_dccd() {
 # Git stub for a run that pulls one incoming commit; the pull runs the
 # executable ${MOCK_LOG}/on-pull to apply that commit's file changes.
 _stub_incoming_commit() {
+    # The pull pre-flight compares file owners with `id -u`, so report the
+    # real (non-root, for the root guard) user rather than the fixed 1000.
+    [ "${UID}" -ne 0 ] || skip "the pull pre-flight needs a non-root user"
+    create_mock id 0 "${UID}"
     # shellcheck disable=SC2016 # Expansion occurs inside the generated PATH stub.
     printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >> "${MOCK_LOG}/git.calls"' \
         'case " $* " in' \
