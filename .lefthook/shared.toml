@@ -1,0 +1,74 @@
+# Shared lefthook commands for every DevSecNinja repository. Config-sync
+# overwrites this file on every sync, so change it in DevSecNinja/.github.
+#
+# The repo's own .lefthook.toml loads it with
+#   extends = [".lefthook/shared.toml"]
+# and keeps its repo-specific hooks there. lefthook applies extends after the
+# main config, so a key set here wins over the same key in .lefthook.toml, and
+# the repo can only add keys this file leaves unset. This file therefore sets
+# no hook-level options (parallel, piped, exclude_tags) and never sets skip,
+# only or exclude on a command. A repo turns a shared command off with
+# `skip = true` or narrows it with `exclude` under the same command name. See
+# "Shared hooks" in config-sync/templates/README.md and ADR 0018 in
+# DevSecNinja/.github.
+#
+# A command with a glob runs only when a matching file is staged, so a repo
+# without YAML or shell scripts never needs yamlfmt or shfmt. A repo that has
+# them pins the tool in .mise.toml.
+
+[pre-commit.commands.actionlint]
+run = "mise exec -- actionlint {staged_files}"
+glob = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
+
+# Formatters with stage_fixed run through scripts/lefthook-stage-fixed.sh, which
+# config-sync ships: it fails on paths that `git add` would read as pathspec
+# patterns and leaves out symlinks. See "Formatter hooks and stage_fixed" in
+# config-sync/templates/README.md in DevSecNinja/.github.
+# lefthook's default "**/" needs at least one directory, so each glob also lists
+# the root pattern, and each command passes "--" before the paths so a root
+# file such as -x.sh isn't read as an option.
+[pre-commit.commands.format-yaml]
+run = "bash scripts/lefthook-stage-fixed.sh 'mise exec -- yamlfmt --' {staged_files}"
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
+stage_fixed = true
+
+[pre-commit.commands.gitleaks]
+run = "mise exec -- gitleaks git --staged --redact"
+
+[pre-commit.commands.shellcheck]
+run = "mise exec -- shellcheck -- {staged_files}"
+glob = ["*.sh", "*.bash", "**/*.sh", "**/*.bash"]
+
+[pre-commit.commands.shfmt]
+run = "bash scripts/lefthook-stage-fixed.sh 'mise exec -- shfmt --write --' {staged_files}"
+glob = ["*.sh", "*.bash", "**/*.sh", "**/*.bash"]
+stage_fixed = true
+
+[pre-commit.commands.yamllint]
+run = "mise exec -- yamllint -- {staged_files}"
+glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
+
+[pre-commit.commands.zizmor]
+run = "mise exec -- zizmor {staged_files}"
+glob = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
+
+# --allow-no-files: dprint.json excludes some Markdown (CHANGELOG.md, synced
+# instructions); without it a commit that stages only those fails with exit 14.
+[pre-commit.commands.dprint]
+run = "bash scripts/lefthook-stage-fixed.sh 'mise exec -- dprint fmt --allow-no-files --' {staged_files}"
+glob = ["*.md", "**/*.md"]
+stage_fixed = true
+
+# lefthook pastes {1} into the command without quoting, and it strips quotes
+# written around it, so a Git directory path with spaces can't be passed
+# intact; DevSecNinja/.github#790 has the probes.
+[commit-msg.commands.cocogitto]
+run = "mise exec -- cog verify \"$(cat {1})\""
+
+# Blocks a push whose branch conflicts with its PR's base, before CI runs.
+# config-sync ships the script; `bash` runs it whatever its file mode.
+# use_stdin passes Git's ref updates to the script. See "Pre-push conflict
+# check" in config-sync/templates/README.md in DevSecNinja/.github.
+[pre-push.commands.conflict-check]
+run = "bash scripts/pre-push-conflict-check.sh {1} {2}"
+use_stdin = true
