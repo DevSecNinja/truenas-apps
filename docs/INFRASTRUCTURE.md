@@ -2146,6 +2146,14 @@ When `dccd.sh -S <server>` detects a matching override file, it automatically ap
 
 Shared config (traefik.yml, rules/, TLS options) is reused via the same volume mounts — no config duplication.
 
+### Removed Services Within an App
+
+For every app except the one-shot `_bootstrap` app, in every mode (`-t`, `-S` or the default), `dccd.sh` deploys through `compose_up_wait_tolerant`, which runs `docker compose up` with `--remove-orphans`. When a service is deleted from an app's Compose file, the next run that deploys the app stops and removes that service's container. Each removal is logged as a warning on stderr: `<app>: removed container <name> (its service was deleted from the Compose file or scaled down)`. Compose prints the same line when a lower `deploy.replicas` removes a replica, so the message names both causes.
+
+- **Scope.** Only the app's own Compose project is affected (`ix-<app>` on TrueNAS, `<app>` elsewhere). Compose keeps containers of services that a profile disables and of one-shot services that have exited (init containers, backup sidecars), because both are still defined in the file. `tests/dccd/e2e/remove_orphans_real.bats` covers this against real Docker Compose.
+- **Graceful mode.** In the default and `-S` modes, `-g` only runs `up` for an app whose dry run shows a recreate, so the container is removed the next time that app changes or on the next non-graceful run (`dccd-all` and cron are non-graceful). TrueNAS mode (`-t`) has no dry-run gate, so it removes the container whenever it deploys the app, also with `-g`.
+- **Whole apps.** Removing an entire `services/<app>/` directory is handled by the auto-cleanup described in [Retiring an App](#retiring-an-app), which tears down the whole project.
+
 ### Local Build Cleanup
 
 A service with `build:` instead of a pinned `image:` is built on the host by `docker compose up --build`. Every rebuild leaves the previous image behind untagged, a service that switches to a pinned image leaves its last build behind, and the BuildKit cache grows with each build. After every run that deploys, in every mode (`-t`, `-S` or the default), `dccd.sh` runs `cleanup_local_builds`:
@@ -2261,6 +2269,6 @@ Retirement is the inverse of adding an app. Use the skill at `.github/skills/ret
 Key mechanisms:
 
 - **`dccd-down <app>`** (or `dccd.sh -R <app>`): Server-aware teardown that applies compose overrides and uses the correct project name for each deployment mode.
-- **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup. Images the app built locally are removed by the [local build cleanup](#local-build-cleanup) in the same run.
+- **Auto-cleanup**: During normal deployment, when `dccd.sh` pulls new commits that remove a service directory, it detects the orphaned Compose project and tears it down. Decrypt-only (`-D`) and recovery runs skip this cleanup. Images the app built locally are removed by the [local build cleanup](#local-build-cleanup) in the same run. For a service removed from an app that still exists, see [Removed Services Within an App](#removed-services-within-an-app).
 - **`destroy-app`**: Run `destroy-app --dry-run --purge <app>`, then the real purge, **before** the retirement PR is merged and deployed. The [App Destroy Helper](#app-destroy-helper) removes the leftover dataset, Custom App, and service account (`destroy-app --purge`), but refuses apps missing from `truenas-apps.json` and needs `services/<app>/compose.yaml`, so it cannot run after the retirement merge. In that case, clean up manually. Because the purge deletes the host user and group, the retirement PR must record the app's UID and GID in a retained-reservations table (see [Retained Arr Account Reservations](#retained-arr-account-reservations)) and never reuse them.
 - **Retired services log**: Add an entry to `docs/RETIRED-SERVICES.md` with the retirement date, reason, and the last active commit hash so the old configuration is easy to find.
