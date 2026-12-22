@@ -1195,6 +1195,60 @@ The checker recognizes v5 records only in the fail-closed form described under
 log format alone does not establish encryption or recoverability, and does not
 approve a v5 migration.
 
+### db-backup v5 Image Review
+
+Reviewed **2026-12-20**. No service runs v5 yet. The only v5 user is the CI
+restore test, `scripts/gha-backup-restore-test-v5.sh`, pinned to
+`docker.io/nfrastack/db-backup:5.2.0@sha256:947ca860df6379ea85863985c0e3c10b66ac37fb08d81b37cd47244f782c8c54`.
+
+| Item               | Result                                                                                                                                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Image              | Created 2026-12-13T07:13:47Z; Docker Hub tag pushed 2026-12-13 07:14 UTC                                                                                                                                                     |
+| Scan               | Trivy 0.77.0, `--image-src remote`, linux/amd64, HIGH/CRITICAL; saved JSON SHA256 `522c43ce5a8072d3849603f32341b34624b82f6697f0e8cf5f4c77964ccbaa66`                                                                         |
+| Alpine 3.24.4      | 7 HIGH, 0 CRITICAL, all fixable: CVE-2026-124747 and CVE-2026-38754 in `busybox`, `busybox-binsh` and `ssl_client` (1.37.0-r32, fixed in r33/r35); CVE-2026-137717 in `krb5-libs` (1.22.3-r0, fixed in 1.22.4-r0)            |
+| Go binaries        | `/app/dbb`, `age`, `mts`, `yq`: no HIGH/CRITICAL findings                                                                                                                                                                    |
+| Previous 5.1.0 pin | 16 fixable HIGH/CRITICAL Alpine entries and 26 fixable entries in its Go binaries                                                                                                                                            |
+| Maintenance        | **Partial (medium confidence).** Releases roughly weekly (5.0.9 on 2026-11-04 through 5.2.0 on 2026-12-13); nfrastack/db-backup#607 and #608 fixed in 5.1.0 within days; no evidence of base-image rebuilds between releases |
+| Support policy     | Upstream fixes only the latest release ([SECURITY.md](https://github.com/nfrastack/db-backup/blob/5.0.11/SECURITY.md))                                                                                                       |
+| Digest soak        | 14-day soak would end **2026-12-27**; waived by the owner on 2026-12-22 for this digest only (see [Soak waiver](#db-backup-520-soak-waiver))                                                                                 |
+
+**Decision:** 5.2.0 is adopted only as the CI restore-test pin. It does not
+clear production rollout. The 7 fixable HIGH Alpine findings gate the Gatus
+pilot until upstream ships a rebuilt image or the owner accepts a reviewed
+exception. No exception is approved here.
+
+#### db-backup 5.2.0 Soak Waiver
+
+The owner granted a one-time soak waiver on **2026-12-22 at 12:52**, after 9 of
+the 14 days: "[#1555] lets accept the soak for now as this update has been in
+for quite a few days." It covers exactly this digest:
+
+```text
+docker.io/nfrastack/db-backup:5.2.0@sha256:947ca860df6379ea85863985c0e3c10b66ac37fb08d81b37cd47244f782c8c54
+```
+
+The waiver covers only the soak. It does not clear the vulnerability gate or
+the Gatus pilot rollout above. It does not apply to other digests or later
+updates, which soak as normal.
+
+**Synthetic evidence (local Podman, 2026-12-20, throwaway post-quantum key):**
+
+- The PostgreSQL scenario (non-root UID 1000) and the concurrent-write
+    consistency scenario passed on 5.2.0 with `DBBACKUP_HOME` set.
+- The JSON sidecar listed exactly the 1959-character recipient.
+- Decryption with the post-quantum identity and restore (bigint edge values,
+    foreign key) succeeded.
+- A wrong-password run exited `1` with `status=failed`.
+- SQLite runs in CI only.
+
+**Host evidence:** none. 5.2.0 has not run on a TrueNAS host.
+
+`dccd.sh -B` needs no change for 5.2.0 or post-quantum recipients. Its log
+patterns match the 5.2.0 records, which add `status=starting` and
+`status=finished` lines. Its artifact check compares sidecar recipients to
+`DB_BACKUP_AGE_RECIPIENT*` by plain string comparison. A unit test covers two
+1959-character post-quantum recipients with 5.2.0 log records.
+
 ### October 2026 Backup Incidents
 
 - **Bitwarden:** user-supplied host evidence from **2026-10-10 (CEST)** shows
@@ -1314,13 +1368,33 @@ checks alone proves that an artifact decrypts or restores successfully.
     checks can't prove a backup restores; see the restore drill.
 
 <!-- dprint-ignore -->
-!!! warning "Keep v5 AGE recipients on classic X25519 keys"
-    nfrastack/db-backup 5.1.0 only accepts classic X25519 recipients (`age1...`).
-    A post-quantum recipient (`age1pq1...`) in `DB_BACKUP_AGE_RECIPIENT*` makes
-    every backup fail at the encrypt stage with
-    `age: parse recipient ...: invalid type "age1pq"`. age-keygen 1.4.0 creates
-    post-quantum keys by default, so generate new keys with `age-keygen -pq=false`.
-    The age 1.4.0 stderr warning when decrypting X25519 files is informational.
+!!! warning "Use post-quantum AGE recipients on db-backup 5.2.0 or later"
+    v5 sidecars encrypt to post-quantum recipients (`age1pq1...`). These need
+    nfrastack/db-backup 5.2.0 or later. Older releases fail every backup at the
+    encrypt stage with `age: parse recipient ...: invalid type "age1pq"`.
+    One job can't mix post-quantum and classic recipients. Every
+    `DB_BACKUP_AGE_RECIPIENT*` value, including a break-glass key, must be
+    post-quantum. Generate keys with the mise-pinned `age-keygen -pq`.
+    Restoring needs age 1.3 or later wherever the identity is used.
+
+<!-- dprint-ignore -->
+!!! warning "Set `DBBACKUP_HOME` for non-root db-backup 5.2.0 sidecars"
+    5.2.0 opens an execution journal in a state directory. It resolves that
+    directory from the config value, then `DBBACKUP_HOME`, then `/var/lib/dbb`
+    if writable, else `$HOME/.local/state/dbb`. A sidecar that runs the backup
+    as a non-root `DBBACKUP_USER` keeps `HOME=/root`, so the run fails with
+    `create state directory: mkdir /root/.local: permission denied` and
+    `msg="execution journal open failed"`, then exits `1`. Set
+    `DBBACKUP_HOME` to a path every backup identity can write. The CI restore
+    test uses `/tmp/dbb`. A read-only container needs that path on a tmpfs.
+    `journal.enabled: false` is not a workaround: it panics with a nil pointer
+    in `journal.(*Store).RecordStartup`. See the upstream
+    [state directory resolution](https://github.com/nfrastack/db-backup/blob/5.2.0/src/internal/config/config.go)
+    and the upstream reports for the
+    [non-root failure (nfrastack/db-backup#616)](https://github.com/nfrastack/db-backup/issues/616)
+    and the
+    [`journal.enabled: false` panic (nfrastack/db-backup#617)](https://github.com/nfrastack/db-backup/issues/617).
+    Remove `DBBACKUP_HOME` only after a release fixes #616.
 
 If any check fails, `dccd.sh` fails. The failed run is reported to the Gatus
 `docker-compose-cd` endpoint, which alerts on the first failed run and
