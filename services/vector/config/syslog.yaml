@@ -45,6 +45,19 @@ transforms:
       msg = string(.message) ?? ""
       msg = replace(msg, r'"runenv"\s*:\s*\[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]', "\"runenv\":\"<redacted>\"")
       msg = replace(msg, r'"submitenv"\s*:\s*\[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]', "\"submitenv\":\"<redacted>\"")
+      # Secret-named JSON keys (issue #1641). TrueNAS replaces Secret-typed
+      # method params itself, but a failed API-key login logs the presented
+      # key in credentials_data. Audit records carry event_data as a JSON
+      # string inside the JSON, so each rule has a plain form ("key") and an
+      # escaped form (\"key\"). credentials_data goes first and wholesale
+      # (one nesting level); then every string, number or boolean under a
+      # key whose name contains password, passphrase, secret, token, api_key
+      # or private_key becomes "<redacted>". truenas_filter drops any line
+      # where such a key still has another value.
+      msg = replace_with(msg, r'("credentials_data"\s*:\s*)\{(?:[^{}]|\{[^{}]*\})*\}') -> |m| { (string(m.captures[0]) ?? "") + "\"<redacted>\"" }
+      msg = replace_with(msg, r'(\\"credentials_data\\"\s*:\s*)\{(?:[^{}]|\{[^{}]*\})*\}') -> |m| { (string(m.captures[0]) ?? "") + "\\\"<redacted>\\\"" }
+      msg = replace_with(msg, r'(?i)("[A-Za-z0-9_]*(?:password|passphrase|secret|token|api_?key|private_?key)[A-Za-z0-9_]*"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*|true|false)') -> |m| { (string(m.captures[0]) ?? "") + "\"<redacted>\"" }
+      msg = replace_with(msg, r'(?i)(\\"[A-Za-z0-9_]*(?:password|passphrase|secret|token|api_?key|private_?key)[A-Za-z0-9_]*\\"\s*:\s*)(?:\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"|-?[0-9][0-9.eE+-]*|true|false)') -> |m| { (string(m.captures[0]) ?? "") + "\\\"<redacted>\\\"" }
       . = {
         "timestamp": .timestamp,
         "message": msg,
@@ -65,6 +78,8 @@ transforms:
   #   can carry command lines;
   # and then drops, as journal_filter does:
   # - any line whose runenv/submitenv is still not a string (fail closed);
+  # - any line where a secret-named JSON key or credentials_data still holds
+  #   anything but "<redacted>", null or TrueNAS's "********" (fail closed);
   # - any line with a secret-looking assignment;
   # - SQL client invocations and every docker/podman exec or run (warehouse
   #   privacy; owner decision 2026-12-21).
@@ -75,8 +90,11 @@ transforms:
     condition: |
       ident = string(.identifier) ?? ""
       msg = string(.message) ?? ""
+      secret_key = r'(?i)\\?"(?:[A-Za-z0-9_]*(?:password|passphrase|secret|token|api_?key|private_?key)[A-Za-z0-9_]*|credentials_data)\\?"\s*:\s*'
+      settled = replace(msg, r'(?i)\\?"(?:[A-Za-z0-9_]*(?:password|passphrase|secret|token|api_?key|private_?key)[A-Za-z0-9_]*|credentials_data)\\?"\s*:\s*(?:\\?"<redacted>\\?"|\\?"\*+\\?"|null)', "")
       match(ident, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
         !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
+        !match(settled, secret_key) &&
         !match(msg, r'(?i)\b[A-Z0-9_]*(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=') &&
         !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
         !match(msg, r'(?i)(docker|podman)\b.*(exec|run)\b')

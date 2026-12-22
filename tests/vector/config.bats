@@ -123,6 +123,8 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_output --partial "match(ident, r'^(MIDDLEWARE|"
     refute_output --partial 'TNAUDIT_SYSTEM'
     refute_output --partial 'sudo'
+    # Secret-named JSON keys fail closed when the redaction misses them.
+    assert_output --partial '!match(settled, secret_key)'
     run yq -r '[.sinks.victorialogs.endpoints[0], .sinks.victorialogs.query._stream_fields, .sinks.victorialogs.inputs[0]] | join(" ")' "${syslog}"
     assert_output 'http://victoria-logs:9428/insert/elasticsearch/ host,job,identifier truenas_filter'
 }
