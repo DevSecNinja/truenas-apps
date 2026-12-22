@@ -418,7 +418,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3137    | `svc-app-trek-export`     | trek-export; trek-export-init ownership target                                                                                       | No (read-only script mount)                                                 |
 | 3118    | `svc-app-tubesync`        | tubesync                                                                                                                             | No                                                                          |
 | 3108    | `svc-app-unifi`           | unifi, unifi-db-backup                                                                                                               | No                                                                          |
-| 3146    | `svc-app-vector`          | vector, vector-journal (plus supplementary GID 102, `systemd-journal` on svlnas); vector-init ownership target (not provisioned yet) | Read-only pipeline config (`./config`); no runtime writes                   |
+| 3146    | `svc-app-vector`          | vector, vector-syslog, vector-journal (and GID 102, `systemd-journal` on svlnas); vector-init ownership target (not provisioned yet) | Read-only pipeline config (`./config`); no runtime writes                   |
 | 3142    | `svc-app-victoria`        | victoria-metrics, victoria-logs; victoria-init ownership target (not provisioned yet)                                                | No                                                                          |
 | 3149    | `svc-app-vmagent`         | vmagent, node-exporter; vmagent-init ownership target (not provisioned yet)                                                          | Read-only scrape config (`./config`); no runtime writes                     |
 | 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                                    | Read-only SQL init hook (`./config`); no runtime writes                     |
@@ -1604,9 +1604,9 @@ The [rollout after merge](services/vector.md#rollout-after-merge) provisions
 them with `truenas-prep-app.sh vector`. No shared-purpose group or SMB access is
 needed.
 
-| Username         | UID  | Primary group    | Primary GID | Shared memberships | Services using the identity                                |
-| ---------------- | ---- | ---------------- | ----------- | ------------------ | ---------------------------------------------------------- |
-| `svc-app-vector` | 3146 | `svc-app-vector` | 3146        | None               | `vector`, `vector-journal`; `vector-init` ownership target |
+| Username         | UID  | Primary group    | Primary GID | Shared memberships | Services using the identity                                                 |
+| ---------------- | ---- | ---------------- | ----------- | ------------------ | --------------------------------------------------------------------------- |
+| `svc-app-vector` | 3146 | `svc-app-vector` | 3146        | None               | `vector`, `vector-journal`, `vector-syslog`; `vector-init` ownership target |
 
 `vector-journal` also gets the supplementary group `102` (`systemd-journal`
 on svlnas) through `group_add`, so it can read the host journal files, which
@@ -1616,13 +1616,16 @@ the GID with `getent group systemd-journal` if svlnas is rebuilt.
 
 | Path                    | Classification and protection                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `./config`              | Git-tracked pipeline config (`vector.yaml`, `journal.yaml`), mounted read-only; never chowned                                               |
+| `./config`              | Git-tracked pipeline config (`vector.yaml`, `journal.yaml`, `syslog.yaml`), mounted read-only; never chowned                                |
 | `./data/vector`         | Sink disk buffer only; no docker_logs checkpoints (regeneratable cache); owned by `3146:3146`, created by `vector-init`                     |
 | `./data/vector-journal` | journald cursor checkpoint plus sink disk buffer for `vector-journal` (regeneratable cache); owned by `3146:3146`, created by `vector-init` |
+| `./data/vector-syslog`  | Sink disk buffer only for `vector-syslog` (regeneratable cache); owned by `3146:3146`, created by `vector-init`                             |
 
 `vector-docker-proxy` runs as root by design and mounts only the Docker socket,
 read-only. `vector-journal` mounts `/var/log/journal` and `/etc/machine-id`
-read-only and has no Docker socket. There is no database and no `db-backup`
+read-only and has no Docker socket. `vector-syslog` mounts only `./config` and
+`./data/vector-syslog` and publishes `127.0.0.1:5514/tcp` on loopback only.
+There is no database and no `db-backup`
 sidecar; see the
 [Vector persistent state](services/vector.md#persistent-state).
 

@@ -29,13 +29,17 @@ q() { yq -r "$1" "${COMPOSE}"; }
         [ "$(q ".services.\"${service}\".mem_limit")" != "null" ]
         [ "$(q ".services.\"${service}\".pids_limit")" = "100" ]
     done
-    [ "$(q '[.services[] | select(.ports != null)] | length')" = "0" ]
+    # Only vector-syslog publishes a port, and only on loopback.
+    [ "$(q '[.services[] | select(.ports != null)] | length')" = "1" ]
+    [ "$(q '.services."vector-syslog".ports | join(",")')" = "127.0.0.1:5514:5514/tcp" ]
     [ "$(q '.services.vector.cap_drop | join(",")')" = "ALL" ]
     [ "$(q '.services."vector-init".cap_drop | join(",")')" = "ALL" ]
     [ "$(q '.services."vector-init".cap_add | join(",")')" = "CHOWN" ]
     [ "$(q '.services.vector.cap_add')" = "null" ]
     [ "$(q '.services."vector-journal".cap_drop | join(",")')" = "ALL" ]
     [ "$(q '.services."vector-journal".cap_add')" = "null" ]
+    [ "$(q '.services."vector-syslog".cap_drop | join(",")')" = "ALL" ]
+    [ "$(q '.services."vector-syslog".cap_add')" = "null" ]
 }
 
 @test "every image has a registry prefix and a digest, and Vector is the DHI image" {
@@ -46,6 +50,8 @@ q() { yq -r "$1" "${COMPOSE}"; }
     [[ "$(q '.services.vector.image')" == dhi.io/vector:*@sha256:* ]]
     # journalctl is not in the DHI image; the upstream Debian variant has it.
     [[ "$(q '.services."vector-journal".image')" == docker.io/timberio/vector:*-debian@sha256:* ]]
+    # vector-syslog reuses the adopted DHI digest: no new image to soak.
+    [ "$(q '.services."vector-syslog".image')" = "$(q '.services.vector.image')" ]
 }
 
 @test "Vector runs as the registered service account with only ./data writable" {
@@ -89,7 +95,7 @@ q() { yq -r "$1" "${COMPOSE}"; }
     [ "${#lines[@]}" -eq 4 ]
     refute_output --partial 'docker.sock'
     run q '.services."vector-init".command[2]'
-    assert_output --partial "chown ${id}:${id} /data/vector /data/vector-journal"
+    assert_output --partial "chown ${id}:${id} /data/vector /data/vector-journal /data/vector-syslog"
     [ "$(q '.services."vector-journal".command | join(" ")')" = "--config /etc/vector/journal.yaml" ]
     [ "$(q '.services."vector-journal".healthcheck.disable')" != "true" ]
     run yq -r '.sources.journal | [.type, .journal_directory, .current_boot_only] | join(",")' "${REPO_ROOT}/services/vector/config/journal.yaml"
@@ -98,6 +104,27 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_output 'http://victoria-logs:9428/insert/elasticsearch/'
     # The checkpoint must not pass events that are not yet in the disk buffer.
     [ "$(yq -r '.sinks.victorialogs.acknowledgements.enabled' "${REPO_ROOT}/services/vector/config/journal.yaml")" = "true" ]
+}
+
+@test "vector-syslog sees only its config and buffer, and keeps only TrueNAS's own programs" {
+    local id syslog
+    id="$(yq -r '.apps.vector.account_id' "${REPO_ROOT}/truenas-apps.json")"
+    syslog="${REPO_ROOT}/services/vector/config/syslog.yaml"
+    [ "$(q '.services."vector-syslog".user')" = "${id}:${id}" ]
+    run q '.services."vector-syslog".volumes[]'
+    assert_line './config:/etc/vector:ro'
+    assert_line './data/vector-syslog:/var/lib/vector'
+    [ "${#lines[@]}" -eq 2 ]
+    [ "$(q '.services."vector-syslog".networks | join(",")')" = "vector-frontend,victoria-backend" ]
+    [ "$(q '.services."vector-syslog".command | join(" ")')" = "--config /etc/vector/syslog.yaml" ]
+    run yq -r '.sources.truenas | [.type, .mode, .address] | join(",")' "${syslog}"
+    assert_output 'syslog,tcp,0.0.0.0:5514'
+    run yq -r '.transforms.truenas_filter.condition' "${syslog}"
+    assert_output --partial "match(app, r'^(MIDDLEWARE|"
+    refute_output --partial 'TNAUDIT_SYSTEM'
+    refute_output --partial 'sudo'
+    run yq -r '[.sinks.victorialogs.endpoints[0], .sinks.victorialogs.query._stream_fields, .sinks.victorialogs.inputs[0]] | join(" ")' "${syslog}"
+    assert_output 'http://victoria-logs:9428/insert/elasticsearch/ host,job,app truenas_filter'
 }
 @test "networks: the proxy is internal-only and Vector pushes over victoria-backend" {
     [ "$(q '.services."vector-docker-proxy".networks | join(",")')" = "vector-backend" ]
@@ -135,8 +162,12 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_line 'traefik.http.routers.vector-journal-monitor.rule=Host(`vector-journal.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)'
     assert_line 'traefik.http.routers.vector-journal-monitor.entrypoints=monitoring'
     assert_line 'gatus.headers.Host=vector-journal.${DOMAINNAME}'
+    run q '.services."vector-syslog".labels[]'
+    assert_line 'traefik.http.routers.vector-syslog-monitor.rule=Host(`vector-syslog.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)'
+    assert_line 'traefik.http.routers.vector-syslog-monitor.entrypoints=monitoring'
+    assert_line 'gatus.headers.Host=vector-syslog.${DOMAINNAME}'
     local service
-    for service in vector vector-journal; do
+    for service in vector vector-journal vector-syslog; do
         run q ".services.\"${service}\".labels[]"
         assert_line --partial 'gatus.alerts='
         refute_line --regexp 'entrypoints=https'

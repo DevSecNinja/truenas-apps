@@ -1,0 +1,172 @@
+---
+# Vector unit tests for services/vector/config/syslog.yaml, run by
+# tests/vector/e2e/pipeline.bats with `vector test`. Each input is a syslog
+# event built in VRL with the fields the syslog source sets.
+tests:
+  - name: a middleware line gets host, job, app and level and nothing else
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "[2026/12/22 09:00:00] (ERROR) middlewared.job.run():520 - Job failed"
+          .appname = "MIDDLEWARE"
+          .hostname = "svlnas"
+          .severity = "err"
+          .facility = "user"
+          .procid = 1234
+          .source_ip = "10.88.0.1"
+          .version = 1
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.host, "svlnas")
+              assert_eq!(.job, "truenas")
+              assert_eq!(.app, "MIDDLEWARE")
+              assert_eq!(.level, "err")
+              assert_eq!(.facility, "user")
+              assert_eq!(.pid, 1234)
+              assert!(!exists(.source_ip))
+              assert!(!exists(.hostname))
+              assert!(!exists(.version))
+
+  - name: middleware audit events and the other middleware logs are kept
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"TNAUDIT\":{\"event\":\"AUTHENTICATION\",\"success\":false,\"addr\":\"192.0.2.10\"}}"
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "App vaultwarden: redeploy failed"
+          .appname = "APP_LIFECYCLE"
+          .severity = "info"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "replication task 3 finished"
+          .appname = "ZETTAREPL"
+          .severity = "bogus"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(includes(["TNAUDIT_MIDDLEWARE", "APP_LIFECYCLE", "ZETTAREPL"], .app))
+              assert!(includes(["notice", "info"], .level))
+
+  - name: the journal part of the stream is dropped
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Accepted publickey for admin"
+          .appname = "sshd"
+          .severity = "info"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "deploy finished"
+          .appname = "dccd"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Out of memory: Killed process 4242"
+          .appname = "kernel"
+          .severity = "err"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "no program name"
+          .severity = "info"
+          .timestamp = now()
+
+  - name: sudo and Linux audit records are dropped
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"sudo\":{\"accept\":{\"runargv\":[\"psql\"]}}}"
+          .appname = "sudo"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "type=EXECVE msg=audit(1766390400.000:42): argc=2 a0=\"cat\""
+          .appname = "TNAUDIT_SYSTEM"
+          .severity = "info"
+          .timestamp = now()
+
+  - name: runenv and submitenv in a kept program are redacted
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"x\":{\"runenv\":[\"PATH=/bin\",\"TOKEN=abc\\\"]def\"],\"submitenv\":[\"API_KEY=zzz\"]}}"
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "\"runenv\":\"<redacted>\""))
+              assert!(contains(string!(.message), "\"submitenv\":\"<redacted>\""))
+              assert!(!contains(string!(.message), "TOKEN=abc"))
+              assert!(!contains(string!(.message), "API_KEY=zzz"))
+
+  - name: a truncated runenv array fails closed
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"x\":{\"runenv\":[\"PATH=/bin\",\"HOME=/root"
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: secret assignments, SQL clients and docker exec or run never reach the store
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "app.update: environment GRAFANA_PROM_PASSWORD=hunter2"
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "running psql -U dw -c 'select * from trips'"
+          .appname = "MIDDLEWARE"
+          .severity = "info"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "COMMAND=/usr/bin/docker exec 3f2a1b pg_dump dw"
+          .appname = "APP_LIFECYCLE"
+          .severity = "info"
+          .timestamp = now()

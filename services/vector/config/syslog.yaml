@@ -1,0 +1,95 @@
+---
+# vector-syslog: receives TrueNAS's remote syslog on loopback (issue #1630)
+# and ships the logs that bypass the systemd journal to the local
+# VictoriaLogs. TrueNAS 25.10's middleware writes to a syslog-ng socket, and
+# syslog-ng writes those lines to /var/log files and the audit databases only.
+# The remote stream also carries the whole journal, which vector-journal
+# already ships, so only the programs in truenas_filter pass.
+data_dir: /var/lib/vector
+
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
+sources:
+  # syslog-ng's syslog() driver: RFC 5424 with octet-counted framing. The
+  # port is published on 127.0.0.1 only (compose.yaml).
+  truenas:
+    type: syslog
+    mode: tcp
+    address: 0.0.0.0:5514
+    # syslog-ng keeps one connection per remote destination.
+    connection_limit: 4
+
+transforms:
+  # Same field set and sudo env redaction as journal_shape in journal.yaml.
+  truenas_shape:
+    type: remap
+    inputs:
+      - truenas
+    source: |
+      levels = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
+      sev = downcase(string(.severity) ?? "")
+      level = "info"
+      if includes(levels, sev) { level = sev }
+      # Each complete JSON string array becomes the string "<redacted>". The
+      # pattern consumes whole JSON strings, so escaped quotes and `]` inside
+      # a value cannot end the match early.
+      msg = string(.message) ?? ""
+      msg = replace(msg, r'"runenv"\s*:\s*\[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]', "\"runenv\":\"<redacted>\"")
+      msg = replace(msg, r'"submitenv"\s*:\s*\[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]', "\"submitenv\":\"<redacted>\"")
+      . = {
+        "timestamp": .timestamp,
+        "message": msg,
+        "host": get_env_var("HOSTNAME_OVERRIDE") ?? "unknown",
+        "job": "truenas",
+        "app": string(.appname) ?? "",
+        "level": level,
+        "facility": .facility,
+        "pid": .procid
+      }
+
+  # Keeps, in this order:
+  # - only the TrueNAS middleware log programs and the middleware and SMB
+  #   audit programs. Everything else in the stream is the journal again.
+  #   TNAUDIT_SYSTEM (Linux auditd, STIG mode) and sudo are never kept: both
+  #   can carry command lines;
+  # and then drops, as journal_filter does:
+  # - any line whose runenv/submitenv is still not a string (fail closed);
+  # - any line with a secret-looking assignment;
+  # - SQL client invocations and every docker/podman exec or run (warehouse
+  #   privacy; owner decision 2026-12-21).
+  truenas_filter:
+    type: filter
+    inputs:
+      - truenas_shape
+    condition: |
+      app = string(.app) ?? ""
+      msg = string(.message) ?? ""
+      match(app, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
+        !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
+        !match(msg, r'(?i)\b[A-Z0-9_]*(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=') &&
+        !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
+        !match(msg, r'(?i)(docker|podman)\b.*(exec|run)\b')
+
+sinks:
+  victorialogs:
+    type: elasticsearch
+    inputs:
+      - truenas_filter
+    endpoints:
+      - http://victoria-logs:9428/insert/elasticsearch/
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    query:
+      _msg_field: message
+      _time_field: timestamp
+      _stream_fields: host,job,app
+    # A full buffer blocks the TCP reads, so syslog-ng queues instead of
+    # Vector dropping lines.
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: block

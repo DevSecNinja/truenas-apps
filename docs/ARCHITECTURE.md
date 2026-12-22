@@ -588,7 +588,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | traefik-forward-auth | `traefik-forward-auth-init` | `./data`                                                                                                                                                                                                                                                                           |
 | trek                 | `trek-init`                 | `docker.io/library/busybox:1.38.0`; validates required inputs, recursively chowns `./data/app` and `./data/uploads` under `/data` → PUID/PGID `3134:3134`; applies `u=rwX,g=,o=` and mode `0700` to `/data`; never modifies `./config`                                             |
 | trek-export          | `trek-export-init`          | `docker.io/library/busybox:1.38.0`; validates `TREK_API_KEY` (not empty, `GENERATE` or `CHANGE_ME`; must start with `trek_`), creates `./data/export` and `./data/state` → UID/GID `3137:3137`, mode `0700`; never modifies `./config`                                             |
-| vector               | `vector-init`               | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vector` and `./data/vector-journal` and chowns them → UID/GID `3146:3146`; never `./config`                                 |
+| vector               | `vector-init`               | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` and chowns them → UID/GID `3146:3146`; never `./config`         |
 | victoria             | `victoria-init`             | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/metrics` and `./data/logs` and chowns them → UID/GID `3142:3142`; never `./config`                                          |
 | vmagent              | `vmagent-init`              | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vmagent` (remote-write queue) and chowns it → UID/GID `3149:3149`; never `./config`                                         |
 | warehouse            | `warehouse-init`            | `docker.io/library/busybox:1.38.0`; validates the four required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config`                                                              |
@@ -2119,42 +2119,52 @@ distroless images); Gatus probes `/health` through the
 [monitoring entrypoint](#gatus-internal-monitoring-entrypoint) instead.
 [vmagent](services/vmagent.md) writes svlnas metrics to `victoria-metrics:8428` over the internal
 `victoria-backend` network, which this stack owns and vmagent joins as external.
-[Vector](services/vector.md) writes svlnas Docker container logs and the
-svlnas journal to `victoria-logs:9428` over the same network.
+[Vector](services/vector.md) writes svlnas Docker container logs, the
+svlnas journal and the TrueNAS middleware and audit logs to
+`victoria-logs:9428` over the same network.
 No router serves the write path.
 
 ### Vector Network and Access Model
 
-[Vector](services/vector.md) ships svlnas Docker container logs (`vector`)
-and the svlnas systemd journal (`vector-journal`) to VictoriaLogs. Alloy no
-longer ships svlnas logs. Vector has no UI, no Homepage tile and no DNS
-record, and no container publishes a host port. Logs are read in the
-[VictoriaLogs UI](#victoria-network-and-access-model).
+[Vector](services/vector.md) ships svlnas Docker container logs (`vector`),
+the svlnas systemd journal (`vector-journal`) and the TrueNAS middleware and
+audit logs (`vector-syslog`) to VictoriaLogs. Alloy no longer ships svlnas
+logs. Vector has no UI, no Homepage tile and no DNS record. The only
+published port is `vector-syslog`'s `127.0.0.1:5514/tcp`, on loopback only,
+for TrueNAS's remote syslog; nothing on the LAN can reach it. Logs are read
+in the [VictoriaLogs UI](#victoria-network-and-access-model).
 
 ```mermaid
 flowchart LR
     Proxy["vector-docker-proxy (read-only socket)"] -->|"vector-backend"| Vector["vector :8686"]
     Host["host journal, read-only"] --> Journal["vector-journal :8686"]
+    TrueNAS["TrueNAS syslog-ng"] -->|"TCP 127.0.0.1:5514"| Syslog["vector-syslog :8686"]
     Vector -->|"victoria-backend"| VL["victoria-logs :9428"]
     Journal -->|"victoria-backend"| VL
+    Syslog -->|"victoria-backend"| VL
     Gatus["Gatus"] --> Mon["Traefik monitoring: GET /health"]
     Mon -->|"vector-frontend"| Vector
     Mon -->|"vector-frontend"| Journal
+    Mon -->|"vector-frontend"| Syslog
 ```
 
-| Network            | Members                                                                    | Access                                                                                                |
-| ------------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `vector-backend`   | `vector`, `vector-docker-proxy`                                            | Internal; the only path to the Docker API                                                             |
-| `vector-frontend`  | `vector`, `vector-journal`, Traefik                                        | Monitoring only: routers `vector-monitor` and `vector-journal-monitor` on the `monitoring` entrypoint |
-| `victoria-backend` | `vector`, `vector-journal`, `victoria-logs`, `victoria-metrics`, `vmagent` | Internal, owned by the Victoria stack; Vector's push path                                             |
+| Network            | Members                                                                                     | Access                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `vector-backend`   | `vector`, `vector-docker-proxy`                                                             | Internal; the only path to the Docker API                                                                                      |
+| `vector-frontend`  | `vector`, `vector-journal`, `vector-syslog`, Traefik                                        | Monitoring only: routers `vector-monitor`, `vector-journal-monitor` and `vector-syslog-monitor` on the `monitoring` entrypoint |
+| `victoria-backend` | `vector`, `vector-journal`, `vector-syslog`, `victoria-logs`, `victoria-metrics`, `vmagent` | Internal, owned by the Victoria stack; Vector's push path                                                                      |
 
 `vector-docker-proxy` mounts the Docker socket read-only and allows only
 `CONTAINERS`, `EVENTS`, `INFO`, `PING`, `VERSION` and `ALLOW_LOGS`, with
 `POST=0`. `vector-journal` does not join `vector-backend` and has no Docker
 socket access; it mounts only the host journal and `/etc/machine-id`
-read-only. `vector-init` runs with `network_mode: none`. Gatus reaches
-`vector-monitor` and `vector-journal-monitor` through Traefik's monitoring IP
-with a `Host: vector.${DOMAINNAME}` or `Host: vector-journal.${DOMAINNAME}`
+read-only. `vector-syslog` does not join `vector-backend` either and mounts
+neither the Docker socket nor the journal. `scripts/image-exposure.sh` ignores
+loopback ports, so its published port does not change the exposure tier.
+`vector-init` runs with `network_mode: none`. Gatus reaches
+`vector-monitor`, `vector-journal-monitor` and `vector-syslog-monitor`
+through Traefik's monitoring IP with a `Host: vector.${DOMAINNAME}`,
+`Host: vector-journal.${DOMAINNAME}` or `Host: vector-syslog.${DOMAINNAME}`
 header, so no DNS record is needed.
 
 ### vmagent Network and Access Model
@@ -2459,6 +2469,7 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | `unifi-monitor`                | `/status`                            | Gatus URL changed from `/`, which redirected to `/manage`                |
 | `vector-journal-monitor`       | `/health`                            | `vector-journal`'s Vector API on `:8686`; no UI router and no DNS record |
 | `vector-monitor`               | `/health`                            | Vector API on `:8686`; no UI router and no DNS record                    |
+| `vector-syslog-monitor`        | `/health`                            | `vector-syslog`'s Vector API on `:8686`; no UI router and no DNS record  |
 | `victoria-logs-monitor`        | `/health`                            |                                                                          |
 | `victoria-metrics-monitor`     | `/health`                            |                                                                          |
 | `vmagent-monitor`              | `/health`                            | vmagent on `172.30.100.146:8429`; no UI router and no DNS record         |
@@ -2562,6 +2573,8 @@ On svlnas, vmagent also scrapes the per-app **`postgres_exporter` sidecars** for
 Docker container logs are shipped per host. On svlnas, [Vector](services/vector.md) reads them, through its own read-only socket proxy, and writes them only to the local VictoriaLogs over `victoria-backend`. It sets the same labels Alloy uses (`host`, `job=docker`, `container`, `compose_project`, `compose_service`) and applies the same drops: `alloy.logs=false` containers and the warehouse Compose project. Vector also drops replays after a log stream error: lines more than 15 minutes old, plus a 20-minute dedupe ([Vector § Replays After Stream Errors](services/vector.md#replays-after-stream-errors)). Alloy's `discovery.relabel "containers"` drops every svlnas target after setting the `host` label, so Alloy's `loki.source.docker` ships container logs to Grafana Cloud from svlazext only, with its own 167-hour limit. Query svlnas container logs in the VictoriaLogs UI, for example `{host="svlnas", job="docker", compose_service="dozzle"}`.
 
 The **host systemd journal** is also shipped per host. On svlnas, `vector-journal` in the [Vector](services/vector.md) app reads it with the upstream `timberio/vector` Debian image's `journalctl` and writes it only to the local VictoriaLogs, with `job=journal`, a transport-aware `unit`, sudo `runenv`/`submitenv` redaction and the same privacy drops as Alloy's `cloud_filter`, plus a drop of `dccd` lines with secret-looking assignments ([Vector § Journal Pipeline](services/vector.md#journal-pipeline)). It runs as UID 3146 with the svlnas `systemd-journal` GID `102` via `group_add` and resumes from a cursor checkpoint in `./data/vector-journal`. Alloy cannot do this on svlnas: the DHI Alloy image cannot read zstd-compressed journal entries. Query the svlnas journal in the VictoriaLogs UI, for example `{host="svlnas", job="journal", unit="dccd"}`.
+
+The **TrueNAS middleware and audit logs**, which syslog-ng writes past the journal, reach the local VictoriaLogs through `vector-syslog` in the [Vector](services/vector.md) app: TrueNAS's remote syslog sends them over loopback, and Vector keeps only TrueNAS's own programs, applies the same redaction and privacy drops as `vector-journal` and labels them `job=truenas` ([Vector § TrueNAS Syslog Pipeline](services/vector.md#truenas-syslog-pipeline)).
 
 On svlazext, Alloy tails the host journal via `loki.source.journal` in `services/alloy/config/journal.alloy`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. svlnas runs `config.alloy` alone; `compose.svlazext.yaml` overrides `command` to run the whole `/etc/alloy` directory, so `metrics.alloy` and `journal.alloy` load there, and `journal.alloy` forwards to `config.alloy`'s `cloud_filter`. The component reads `/var/log/journal` directly: `compose.svlazext.yaml` bind-mounts the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` read-only into the container, and `group_add` adds the svlazext `systemd-journal` group GID (`999`) to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The GID is hardcoded in the per-host override, the same pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Both the container and journal pipelines then pass through `loki.process "cloud_filter"`, the only component that forwards to `loki.write.grafana_cloud`. It drops warehouse container logs and journal audit records that could carry ad-hoc SQL (SQL clients and every `docker` or `podman` `exec` or `run`), which keeps personal warehouse data out of Grafana Cloud (see [Grafana Alloy § Off-Site Filter for Warehouse Data](services/alloy.md#off-site-filter-for-warehouse-data)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both hosts have persistent journaling enabled. svlazext routes its journal through Alloy to Grafana Cloud; the svlnas journal reaches only the local VictoriaLogs.
 
