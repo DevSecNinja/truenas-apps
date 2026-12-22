@@ -33,15 +33,12 @@ transforms:
       transport = string(._TRANSPORT) ?? ""
       .host = get_env_var("HOSTNAME_OVERRIDE") ?? "unknown"
       .job = "journal"
-      .syslog_identifier = ident
+      # Two separate names: `unit` is the systemd unit only, `identifier` the
+      # syslog tag (SYSLOG_IDENTIFIER). Cron-spawned `logger -t dccd` lines
+      # get unit=session-N.scope and identifier=dccd.
+      .identifier = ident
       .transport = transport
-      # Transport-aware unit: cron-spawned `logger -t dccd` lines run in a
-      # session-N.scope, so the syslog identifier is the useful name there.
-      if transport == "syslog" && ident != "" {
-        .unit = ident
-      } else {
-        .unit = string(._SYSTEMD_UNIT) ?? ""
-      }
+      .unit = string(._SYSTEMD_UNIT) ?? ""
       levels = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
       p = to_int(.PRIORITY) ?? 6
       .level = get(levels, [p]) ?? "info"
@@ -58,11 +55,15 @@ transforms:
         "host": .host,
         "job": .job,
         "unit": .unit,
-        "syslog_identifier": .syslog_identifier,
+        "identifier": .identifier,
         "transport": .transport,
         "level": .level,
         "pid": ._PID
       }
+      # No systemd unit (kernel, some syslog senders) or no tag: leave the
+      # field out rather than store an empty string.
+      if .unit == "" { del(.unit) }
+      if .identifier == "" { del(.identifier) }
 
   # Drops, in this order:
   # - sudo audit records (they carry each command's argv);
@@ -77,7 +78,7 @@ transforms:
     inputs:
       - journal_shape
     condition: |
-      ident = string(.syslog_identifier) ?? ""
+      ident = string(.identifier) ?? ""
       msg = string(.message) ?? ""
       ts = timestamp(.timestamp) ?? now()
       ident != "sudo" &&
@@ -107,7 +108,9 @@ sinks:
     query:
       _msg_field: message
       _time_field: timestamp
-      _stream_fields: host,job,unit
+      # identifier, not unit: units such as cron's session-N.scope and
+      # systemd-run's run-*.service are unbounded, a new stream per run.
+      _stream_fields: host,job,identifier
     buffer:
       type: disk
       max_size: 268435488

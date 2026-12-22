@@ -69,6 +69,7 @@ The setup follows
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
 | [Vector](services/vector.md)                                                                  | Log collector shipping svlnas Docker container logs to the local VictoriaLogs                                         |
 | [Victoria](services/victoria.md)                                                              | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                    |
+| [vmagent](services/vmagent.md)                                                                | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics                     |
 | [Warehouse](services/warehouse.md)                                                            | Personal data warehouse on PostgreSQL 18, one schema per export source; **TripIt loader; initial deployment pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
@@ -193,6 +194,7 @@ vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
 vm-pool/apps/services/vector        # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/vmagent       # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app

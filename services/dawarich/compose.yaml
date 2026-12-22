@@ -492,7 +492,7 @@ services:
     volumes:
       - ./backups/db-backup:/backup
 
-  # Exposes PostgreSQL metrics only on the isolated backend network for Alloy.
+  # Exposes PostgreSQL metrics only on the isolated backend network for vmagent.
   dawarich-db-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     container_name: dawarich-db-exporter
@@ -525,7 +525,7 @@ services:
       - ALL
     read_only: true
     healthcheck:
-      # The scratch image has no shell or probe binary. Alloy detects exporter
+      # The scratch image has no shell or probe binary. vmagent detects exporter
       # failure through the PostgreSQL scrape target's `up` metric.
       disable: true
 
@@ -536,7 +536,7 @@ networks:
     driver: bridge
   dawarich-backend:
     name: dawarich-backend
-    external: true # Created by _bootstrap before Alloy and Dawarich deploy
+    external: true # Created by _bootstrap before vmagent and Dawarich deploy
   api-dawarich:
     name: api-dawarich
     external: true # Created by _bootstrap; Internal API gateway consumer network

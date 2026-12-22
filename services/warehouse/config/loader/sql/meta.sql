@@ -2,8 +2,8 @@
 -- run, in the definitions transaction, by the `warehouse` owner.
 --
 -- Errors must never carry record values: psql prints them and PostgreSQL
--- writes them to the server log, which Alloy ships off the host. Every load
--- error is therefore re-raised as a fixed message plus SQLSTATE.
+-- writes them to the server log, which Vector ships to the local VictoriaLogs.
+-- Every load error is therefore re-raised as a fixed message plus SQLSTATE.
 
 CREATE VIEW meta.raw_current AS
 WITH ranked AS (
