@@ -226,21 +226,40 @@ register_sources() {
             psql_owner -tA -v source="${source}" -v drop_keys="${drop_keys}")
         [ "${conflict}" = 0 ] ||
             fail "${source}: DROP_KEYS lists keys stored in ${conflict} landed records; add a migration that redacts them first"
+        deep_keys=$(conf_get "${conf}" DROP_KEYS_ANY_DEPTH)
+        case "${deep_keys}" in
+        *[!A-Za-z0-9_,]* | ,* | *, | *,,*) fail "${source}: DROP_KEYS_ANY_DEPTH must be comma-separated key names" ;;
+        *) ;;
+        esac
+        if [ -n "${deep_keys}" ]; then
+            # The same rule at any depth. Key names are plain identifiers, so
+            # each one fits safely into a JSON path.
+            conflict=$(printf '%s\n' "SELECT count(*) FROM meta.raw_record AS r
+                WHERE r.source = :'source' AND EXISTS (
+                    SELECT 1 FROM unnest(string_to_array(:'deep_keys', ',')) AS k (key)
+                    WHERE jsonb_path_exists(r.record, format('lax \$.**.%s', to_jsonb(k.key))::jsonpath)
+                );" | psql_owner -tA -v source="${source}" -v deep_keys="${deep_keys}")
+            [ "${conflict}" = 0 ] ||
+                fail "${source}: DROP_KEYS_ANY_DEPTH lists keys stored in ${conflict} landed records; add a migration that redacts them first"
+        fi
         printf '%s\n' "SELECT :'records_path'::jsonpath;" "
-INSERT INTO meta.sources (source, snapshot, records_path, key_expr, drop_keys, config_sha256)
+INSERT INTO meta.sources (source, snapshot, records_path, key_expr, drop_keys, drop_keys_any_depth, config_sha256)
 VALUES (:'source', :'snapshot', :'records_path', :'key_expr',
-    coalesce(string_to_array(nullif(:'drop_keys', ''), ','), '{}'), :'config_sha256')
+    coalesce(string_to_array(nullif(:'drop_keys', ''), ','), '{}'),
+    coalesce(string_to_array(nullif(:'deep_keys', ''), ','), '{}'), :'config_sha256')
 ON CONFLICT (source) DO UPDATE SET
     snapshot = excluded.snapshot,
     records_path = excluded.records_path,
     key_expr = excluded.key_expr,
     drop_keys = excluded.drop_keys,
+    drop_keys_any_depth = excluded.drop_keys_any_depth,
     config_sha256 = excluded.config_sha256,
     updated_at = now()
 WHERE meta.sources.config_sha256 <> excluded.config_sha256;" |
             psql_owner -o /dev/null -v source="${source}" -v snapshot="${snapshot}" \
                 -v records_path="$(conf_get "${conf}" RECORDS_PATH)" \
                 -v key_expr="$(conf_get "${conf}" KEY_EXPR)" -v drop_keys="${drop_keys}" \
+                -v deep_keys="${deep_keys}" \
                 -v config_sha256="$(sha256sum "${conf}" | cut -d ' ' -f 1)"
         sources="${sources}${sources:+ }${source}"
     done

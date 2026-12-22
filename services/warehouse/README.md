@@ -1,22 +1,23 @@
 # Warehouse
 
 Personal data warehouse: a single PostgreSQL 18 database, `warehouse`, with one
-schema per export source. TripIt travel history is the first source and
-Untappd beer check-ins the second; more sources follow later. Data is queried
-read-only, from the owner's workstation through a Postgres MCP server and
-through dashboards.
+schema per export source. TripIt travel history is the first source, Untappd
+beer check-ins the second, and certification records the third; more sources
+follow later. Data is queried read-only, from the owner's workstation through
+a Postgres MCP server and through dashboards.
 
-**Status:** foundation, loader, and Untappd layers, pending first deployment.
-The foundation layer adds the database, its backup, and its metrics. The
-loader layer adds `warehouse-load`, a one-shot that lands export files from an
-SMB inbox, with TripIt as the first source. The Untappd layer adds the
-`untappd` source and its marts. The workstation route is a follow-up change
-listed under [Roadmap](#roadmap).
+**Status:** foundation, loader, Untappd, and certifications layers, pending
+first deployment. The foundation layer adds the database, its backup, and its
+metrics. The loader layer adds `warehouse-load`, a one-shot that lands export
+files from an SMB inbox, with TripIt as the first source. The Untappd layer
+adds the `untappd` source and its marts. The certifications layer adds the
+`certifications` source and the generic `DROP_KEYS_ANY_DEPTH` option. The
+workstation route is a follow-up change listed under [Roadmap](#roadmap).
 
 ## Why
 
-- Keep personal export history (trips, check-ins) in one queryable place
-    instead of scattered export files.
+- Keep personal export history (trips, check-ins, certifications) in one
+    queryable place instead of scattered export files.
 - Query across sources with plain SQL, for example trips joined with
     check-ins by date and location.
 - Keep the data local, encrypted at rest in backups, and reachable only
@@ -151,11 +152,11 @@ The loader owns `dw_loader` and the three group roles, and sets their
 attributes on every run. `dw_loader` gets `CONNECT` and `TEMPORARY` on the
 database, `USAGE` on `meta`, `SELECT` and `INSERT` on the landing tables,
 `UPDATE` only on `raw_record.last_seen_at` and the `import_runs` count
-columns, and `EXECUTE` on `meta.load_file` and `meta.record_failure`. It has
-no `DELETE` and no DDL. Its connection limit is 2, `statement_timeout` is
-15min, and `lock_timeout` is 1min. It is a member of `dw_read_typed`, so the
-assertions that run inside each load transaction can read the typed views;
-it gains no private view and no other change.
+columns, and `EXECUTE` on `meta.load_file`, `meta.record_failure`, and
+`meta.strip_keys`. It has no `DELETE` and no DDL. Its connection limit is 2,
+`statement_timeout` is 15min, and `lock_timeout` is 1min. It is a member of
+`dw_read_typed`, so the assertions that run inside each load transaction can
+read the typed views; it gains no private view and no other change.
 
 `dw_mcp` and `dw_bi` belong to the layers that enable their logins. The
 workstation route's one-shot `warehouse-db-roles` will own the `dw_mcp`
@@ -340,17 +341,19 @@ approving statement. Agents do not fill in this field._
 
 ## Data Model
 
-Schema `meta` holds every stored record. Source schemas such as `tripit` and
-`untappd`, and schema `mart`, hold only views and helper functions; the loader
-drops and recreates them on every run.
+Schema `meta` holds every stored record. Source schemas such as `tripit`,
+`untappd`, and `certifications`, and schema `mart`, hold only views and helper
+functions; the loader drops and recreates them on every run.
 
 ```mermaid
 flowchart LR
     TripItInbox["inbox/tripit/*.json"] -->|"dw_loader"| Meta["meta: raw_file, raw_record, raw_file_record"]
     UntappdInbox["inbox/untappd/*.json"] -->|"dw_loader"| Meta
+    CertInbox["inbox/certifications/*.json"] -->|"dw_loader"| Meta
     Meta --> Current["meta.raw_current"]
     Current --> TripIt["tripit: trip, item, flight_segment, stay"]
     Current --> Untappd["untappd: checkin, beer, brewery, venue"]
+    Current --> Certs["certifications: credential, per-kind views, expiring_soon"]
     Current --> Private["tripit and untappd: *_private views"]
     TripIt --> TripDays["mart.trip_days"]
     Untappd --> UntappdMarts["mart.untappd_* views"]
@@ -570,6 +573,137 @@ role holds by default. Friend names appear in no view, only in
     every run while a landed record still holds a dropped key, and no purge
     path exists.
 
+### Certifications Schema
+
+| View                           | Grain                                             | Main columns                                                                                                          |
+| ------------------------------ | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `certifications.certification` | One row per certification                         | `certification_key`, name, organization, `issued_on`, expiry columns, description, `badge_url`                        |
+| `certifications.course`        | One row per course                                | `course_key`, name, organization, `completed_on`, expiry columns, description, `badge_url`                            |
+| `certifications.credential`    | One row per entry of all four arrays              | `kind`, `credential_key`, name, organization, `achieved_on`, expiry columns, description, `badge_url`                 |
+| `certifications.exam`          | One row per exam                                  | `exam_key`, name, `exam_code`, organization, `taken_on`, `certification_name`, description                            |
+| `certifications.expiring_soon` | One row per credential expiring within six months | `kind`, `credential_key`, name, organization, `expires_on`, `days_until_expiry`, `badge_url`                          |
+| `certifications.training`      | One row per training                              | `training_key`, name, organization, `start_date`, `end_date`, city, country, expiry columns, description, `badge_url` |
+
+The expiry columns are `expires`, `expires_on`, `status`, and
+`days_until_expiry`. Every view is granted to `dw_read_typed`, and so readable
+by `dw_mcp`, but not by `dw_bi`. The source has no `mart` view and no
+`*_private` view; see [Certifications Privacy](#certifications-privacy).
+
+- `kind` is `certification`, `exam`, `training`, or `course`, after the array
+    the entry came from.
+- `achieved_on` is the issue date of a certification, the exam date, the
+    training end date, or the course completion date. The per-kind views name
+    it `issued_on`, `taken_on`, `end_date`, and `completed_on`.
+- Exams never expire: `expires` is false, and `certifications.exam` has no
+    expiry columns.
+- `status` is `no_expiry`, `expired`, `expiring_soon` (within six months), or
+    `active`. `status` and `days_until_expiry` use the database's
+    `current_date`.
+- `certifications.expiring_soon` holds credentials whose `expires_on` is from
+    today up to six months ahead. Views are unordered; sort by
+    `days_until_expiry`. For another window, query `certifications.credential`
+    by `expires_on`.
+- `credential_key` is the MD5 of a JSON array of kind, organization, name,
+    first date (`date`, or `startDate` for trainings), and exam code. It stays
+    stable when entries are reordered. `certification_key`, `exam_key`,
+    `training_key`, and `course_key` carry the same value.
+
+The internal view `certifications.raw_entry` holds one row per entry with
+every field parsed. `grants.sql` grants no `raw_*` view to readers. Helper SQL
+functions in `certifications` parse the entries: `str`, `day`, and `flag`.
+
+### Certifications Data Contract
+
+The source reads `data.json` from the owner's private repository
+`DevSecNinja/certification-records`, whose shape is defined in
+`schema/data-schema.json` in that repository. The file is a JSON object with
+four arrays, `certifications`, `exams`, `trainings`, and `courses`, plus a
+`$schema` string. Keys:
+
+- **Certifications and courses:** `name`, `organization`, `date`
+    (`YYYY-MM-DD`), `expires` (boolean), `expirationDate` (when `expires` is
+    true), `description`, `badgeUrl`, `evidenceFilePath`
+- **Exams:** `name`, `identifier` (the provider's public exam code),
+    `organization`, `date`, `certificationName`, `description`,
+    `evidenceFilePath`
+- **Trainings:** `name`, `organization`, `startDate`, `endDate`, `city`,
+    `country`, `expires`, `expirationDate`, `description`, `badgeUrl`,
+    `evidenceFilePath`
+
+The whole document is one record. `RECORDS_PATH` selects the root object only
+when all four arrays exist, and `KEY_EXPR` is a constant:
+
+```text
+FORMAT=json
+FILE_GLOB=*.json
+SNAPSHOT=full
+RECORDS_PATH=$ ? (@.certifications.type() == "array" && @.exams.type() == "array" && @.trainings.type() == "array" && @.courses.type() == "array")
+KEY_EXPR='data.json'
+DROP_KEYS_ANY_DEPTH=evidenceFilePath
+```
+
+Every distinct version of `data.json` is therefore a version of one key in
+`meta.raw_record`, and the history stays complete. The views read each entry
+together with the array it came from. The newest file by modification time is
+current.
+
+Rules:
+
+- **Shape:** a file without all four arrays, such as the schema file, yields
+    no record. The load fails with `no records at ...` instead of replacing
+    the current snapshot.
+- **Required:** every entry has a `name` and an `organization`.
+- **Dates:** every entry has a valid `YYYY-MM-DD` date. A training needs both
+    `startDate` and `endDate`.
+- **Expiry:** certifications, trainings, and courses need a boolean
+    `expires`. When it is true, `expirationDate` must be a valid date.
+- **Uniqueness:** no two entries share a `credential_key`, that is the same
+    kind, organization, name, first date, and exam code.
+- **Extra keys:** the `$schema` string and unknown keys land in
+    `meta.raw_record`; the views ignore them.
+
+`sources/certifications/assert.sql` checks every rule except the shape. It
+runs inside each load transaction as `dw_loader` and after all files as
+`warehouse`, and its messages carry no values. A failing file never becomes
+current; see [Validation Before Commit](#validation-before-commit).
+
+### Certifications Privacy
+
+`evidenceFilePath` points to certificate scans (PDF, JPG, or PNG) that carry
+the full name, candidate IDs, and sometimes the date of birth. The source sets
+`DROP_KEYS_ANY_DEPTH=evidenceFilePath`, so the path is removed from every
+entry before hashing and never reaches `meta`. The evidence files are never
+copied or read; only `data.json` goes to the inbox.
+
+| Field                 | Typed views                          | `meta.raw_record`                   |
+| --------------------- | ------------------------------------ | ----------------------------------- |
+| `badgeUrl`            | `badge_url`                          | Unchanged                           |
+| `evidenceFilePath`    | None                                 | Dropped at any depth before landing |
+| Exam `identifier`     | `exam_code` in `certifications.exam` | Unchanged                           |
+| Training `identifier` | None                                 | Unchanged                           |
+
+Badge URLs point to public badge pages, such as Credly or Microsoft Learn.
+Only exam identifiers are exposed. A training `identifier`, of which none
+exist today, stays in `meta.raw_record`, which no reader role can use. There
+is no `*_private` view, because nothing personal remains.
+
+`DROP_KEYS` removes top-level keys only. `DROP_KEYS_ANY_DEPTH` removes the
+listed keys at every depth of a record, in nested objects and arrays, before
+hashing and landing:
+
+- Migration `0003_source_drop_keys_any_depth` adds
+    `meta.sources.drop_keys_any_depth`. It applies automatically on the next
+    loader run.
+- `meta.strip_keys` removes the keys. `meta.load_file` applies it only when a
+    source lists keys, so TripIt and Untappd record hashes are unchanged.
+- `load.sh` validates the names as for `DROP_KEYS`: letters, digits, and
+    underscores, comma-separated. A newly listed key that landed records of
+    the source already hold fails the run with
+    `<source>: DROP_KEYS_ANY_DEPTH lists keys stored in N landed records; add a migration that redacts them first`.
+- `sql/assert.sql` fails with
+    `assertion failed: keys dropped at any depth landed for <source>` if
+    stripping any stored record would change it.
+
 ### Mart Schema
 
 | View                              | Grain                                               | Use                                                                              |
@@ -620,8 +754,9 @@ and the inbox read-only.
 8. **Assertions:** runs `sql/assert.sql` and each source's `assert.sql` once
     more as `warehouse`, after all files.
 9. **Summary:** logs one line of counts per source, for example
-    `tripit: trips=N skipped=N deleted=N items=N` and
-    `untappd: checkins=N deleted=N beers=N breweries=N venues=N`.
+    `tripit: trips=N skipped=N deleted=N items=N`,
+    `untappd: checkins=N deleted=N beers=N breweries=N venues=N`, and
+    `certifications: certifications=N exams=N trainings=N courses=N expiring_soon=N expired=N`.
 
 The loader then releases its lock and prints exactly one
 `dccd.backup: complete` line, or `dccd.backup: failed` on any error. A fast
@@ -631,7 +766,8 @@ it.
 `sql/assert.sql` checks that:
 
 - every stored file has all its records;
-- no landed record holds a key its source drops;
+- no landed record holds a key its source drops, at the top level
+    (`DROP_KEYS`) or at any depth (`DROP_KEYS_ANY_DEPTH`);
 - no reader role can use `meta`;
 - `dw_mcp` and `dw_bi` read no `raw_*` or `*_private` relation;
 - `dw_bi` reads `mart` only;
@@ -654,6 +790,11 @@ has a valid date range.
     to 180.
 
 Every other Untappd field may be empty or null.
+
+`sources/certifications/assert.sql` checks that every entry has a name, an
+organization, and a valid date, that expiry fields are consistent, and that
+no two entries share a `credential_key`; see
+[Certifications Data Contract](#certifications-data-contract).
 
 ### Validation Before Commit
 
@@ -686,14 +827,22 @@ letter, use only lowercase letters, digits, and underscores, and must not be
 | `summary.sql` | Optional query that returns the count line for the log                    |
 | `views/*.sql` | Functions and views of the source schema, applied in file-name order      |
 
-| Key            | Meaning                                                                                      | TripIt             | Untappd                  |
-| -------------- | -------------------------------------------------------------------------------------------- | ------------------ | ------------------------ |
-| `DROP_KEYS`    | Optional comma-separated top-level record keys removed before hashing and landing            | `additionalData`   | None                     |
-| `FILE_GLOB`    | File pattern within `inbox/<name>/`; case-sensitive                                          | `*.json`           | `*.json`                 |
-| `FORMAT`       | Input format; only `json` is supported                                                       | `json`             | `json`                   |
-| `KEY_EXPR`     | SQL expression over `q.rec` that yields the natural key                                      | `q.rec ->> 'uuid'` | `q.rec ->> 'checkin_id'` |
-| `RECORDS_PATH` | SQL/JSON path to the records; lax mode unless it starts with `strict`                        | `$.trips[*]`       | `strict $[*]`            |
-| `SNAPSHOT`     | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full`             | `full`                   |
+| Key                   | Meaning                                                                                      | TripIt             | Untappd                  | Certifications                   |
+| --------------------- | -------------------------------------------------------------------------------------------- | ------------------ | ------------------------ | -------------------------------- |
+| `DROP_KEYS`           | Optional comma-separated top-level record keys removed before hashing and landing            | `additionalData`   | None                     | None                             |
+| `DROP_KEYS_ANY_DEPTH` | Optional comma-separated record keys removed at every depth before hashing and landing       | None               | None                     | `evidenceFilePath`               |
+| `FILE_GLOB`           | File pattern within `inbox/<name>/`; case-sensitive                                          | `*.json`           | `*.json`                 | `*.json`                         |
+| `FORMAT`              | Input format; only `json` is supported                                                       | `json`             | `json`                   | `json`                           |
+| `KEY_EXPR`            | SQL expression over `q.rec` that yields the natural key                                      | `q.rec ->> 'uuid'` | `q.rec ->> 'checkin_id'` | `'data.json'`                    |
+| `RECORDS_PATH`        | SQL/JSON path to the records; lax mode unless it starts with `strict`                        | `$.trips[*]`       | `strict $[*]`            | Root object with all four arrays |
+| `SNAPSHOT`            | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full`             | `full`                   | `full`                           |
+
+Both key lists take names of letters, digits, and underscores, separated by
+commas. `DROP_KEYS_ANY_DEPTH` also removes the keys inside nested objects and
+arrays. A newly listed key that landed records of the source already hold
+fails the run; add a migration that redacts them first. The certifications
+`RECORDS_PATH` is shown under
+[Certifications Data Contract](#certifications-data-contract).
 
 Inside a load transaction, assertions run as `dw_loader`. They can read only
 the `meta` tables granted to it, the typed views, and `mart`, so a source
@@ -702,7 +851,8 @@ the `meta` tables granted to it, the typed views, and `mart`, so a source
 ### Adding a Source
 
 1. Create `config/loader/sources/<name>/source.conf` and `views/*.sql`.
-2. List any sensitive top-level keys in `DROP_KEYS`.
+2. List any sensitive top-level keys in `DROP_KEYS`, and sensitive keys
+    nested inside objects or arrays in `DROP_KEYS_ANY_DEPTH`.
 3. Add `assert.sql` and `summary.sql` for checks and the log line.
 4. Add cross-source views under `config/loader/mart/` if needed.
 5. Create the folder `<name>` in the inbox share.
@@ -763,6 +913,9 @@ in the inbox until it is fixed or removed.
 - psql runs with `VERBOSITY=terse` and `SHOW_CONTEXT=never`.
 - Keys listed in `DROP_KEYS` never land; see
     [Profile Exclusion](#profile-exclusion).
+- Keys listed in `DROP_KEYS_ANY_DEPTH` never land at any depth. Certification
+    evidence paths are dropped this way; see
+    [Certifications Privacy](#certifications-privacy).
 - Untappd comments, photo URLs, and tagged friends land in `meta` but stay
     out of typed views and marts; see [Untappd Privacy](#untappd-privacy).
 
@@ -864,16 +1017,17 @@ recursive application off.
 ### Create the Source Folder and Verify
 
 From Windows, connect to `\\svlnas\warehouse-inbox` as the personal user and
-create the folders `tripit` and `untappd`. Then, on svlnas:
+create the folders `tripit`, `untappd`, and `certifications`. Then, on svlnas:
 
 ```sh
-sudo -u svc-app-warehouse ls -l /mnt/vm-pool/warehouse-inbox/tripit /mnt/vm-pool/warehouse-inbox/untappd
+sudo -u svc-app-warehouse ls -l /mnt/vm-pool/warehouse-inbox/tripit /mnt/vm-pool/warehouse-inbox/untappd /mnt/vm-pool/warehouse-inbox/certifications
 sudo -u svc-app-warehouse touch /mnt/vm-pool/warehouse-inbox/tripit/write-test
 sudo -u svc-app-warehouse touch /mnt/vm-pool/warehouse-inbox/untappd/write-test
+sudo -u svc-app-warehouse touch /mnt/vm-pool/warehouse-inbox/certifications/write-test
 ```
 
-The first command must list both folders. The other two must fail with
-`Permission denied`. If either succeeds, delete `write-test` and fix the ACL
+The first command must list all three folders. The other three must fail with
+`Permission denied`. If any succeeds, delete `write-test` and fix the ACL
 before deploying.
 
 ### Copy Exports
@@ -906,6 +1060,30 @@ by file name. See [Inbox Intake Rules](#inbox-intake-rules).
 
 Exports from the `untappd-exporter` skill go into the same folder; follow
 steps 2 to 4.
+
+#### Certifications Data
+
+1. From a checkout of the `certification-records` repository, copy only
+    `data.json` into `\\svlnas\warehouse-inbox\certifications\`. The previous
+    copy can be overwritten or kept: every distinct version is stored by hash,
+    and the newest file by modification time is current.
+2. Wait about 30 seconds after the copy completes, then run `dccd-all`.
+3. Check `sudo docker logs warehouse-load` for a line such as
+    `certifications: certifications=N exams=N trainings=N courses=N expiring_soon=N expired=N`.
+
+<!-- dprint-ignore -->
+!!! warning "Copy data.json only"
+    Never copy the `evidence` folder or the schema file. The evidence scans
+    carry the full name, candidate IDs, and sometimes the date of birth. The
+    schema file has none of the four arrays, so it fails the load. See
+    [Certifications Privacy](#certifications-privacy).
+
+A later feeder needs no loader change. Any job that writes `data.json` into
+`/mnt/vm-pool/warehouse-inbox/certifications/` works. It should write
+`data.json.partial` and rename it, because the loader skips `*.partial` and
+defers files modified in the last 30 seconds. Examples are a job that reads a
+Gitea mirror of the repository, or a checkout with a read-only deploy key.
+Neither is built; see [Roadmap](#roadmap).
 
 ### Inbox Files and Backup
 
@@ -974,6 +1152,14 @@ Check-ins and new beers per month:
 SELECT month, checkins, new_beers, avg_rating
 FROM mart.untappd_checkins_per_month
 ORDER BY month;
+```
+
+Credentials that expire within six months:
+
+```sql
+SELECT kind, name, organization, expires_on, days_until_expiry
+FROM certifications.expiring_soon
+ORDER BY days_until_expiry;
 ```
 
 Recent loads:
@@ -1241,6 +1427,25 @@ An optional local case loads a real Untappd export when
 `WAREHOUSE_UNTAPPD_EXPORT` points to it and `WAREHOUSE_UNTAPPD_CHECKINS`
 holds the expected check-in count. It prints counts only.
 
+The certifications layer adds `tests/warehouse/certifications.bats`, which
+checks offline the source contract, the privacy rules, and the synthetic
+fixture `tests/warehouse/fixtures/certifications-synthetic-data.json`. It also
+adds five cases to `tests/warehouse/e2e/loader.bats`:
+
+- typed views and `certifications.expiring_soon`;
+- evidence paths that never land, and `dw_mcp` reading typed views only;
+- a newer version that keeps history and strips nested evidence paths;
+- invalid files that never become current;
+- `DROP_KEYS_ANY_DEPTH` validation and the generic assertion.
+
+These cases use synthetic data only. On **2026-12-22**, the same disposable
+rootless Podman stack ran the whole suite under docker-compose v5.4.0: all 36
+synthetic cases passed, including the five certifications cases and every
+earlier TripIt and Untappd case. The local-only case
+`WAREHOUSE_CERTIFICATIONS_DATA` with `WAREHOUSE_CERTIFICATIONS_COUNT` loaded
+the owner's real `data.json` with the expected certification count, passed
+every assertion, and landed no evidence path. It prints counts only.
+
 Not exercised: a TrueNAS host deployment, the real SMB share and its NFSv4
 ACL, and DCCD `-B` confirmation, which needs #1337.
 
@@ -1415,11 +1620,48 @@ On `svlnas`, the aliases must already be sourced from
     sudo docker exec warehouse-db psql -U warehouse -d warehouse -c "SELECT count(*) FILTER (WHERE NOT is_deleted) AS checkins, (SELECT count(*) FROM untappd.beer) AS beers FROM untappd.checkin"
     ```
 
+### Certifications Rollout
+
+Migration `0003_source_drop_keys_any_depth` applies automatically on the
+first loader run after the merge.
+
+1. If the `certifications` folder does not exist yet, create it in
+    `\\svlnas\warehouse-inbox` and verify access as described under
+    [Create the Source Folder and Verify](#create-the-source-folder-and-verify).
+2. Copy `data.json` into `\\svlnas\warehouse-inbox\certifications\`; see
+    [Certifications Data](#certifications-data). Never copy the `evidence`
+    folder or the schema file.
+3. Wait about 30 seconds after the copy completes, then deploy. Run
+    `dccd-all` once more if the file is reported as deferred:
+
+    ```sh
+    dccd-all
+    ```
+
+4. Check the loader log:
+
+    ```sh
+    sudo docker logs warehouse-load
+    ```
+
+    It must show one `dccd.backup: complete` line, a
+    `certifications: file <hash> ...` line for the loaded file, and a count
+    line such as
+    `certifications: certifications=N exams=N trainings=N courses=N expiring_soon=N expired=N`.
+    The counts follow `data.json`.
+5. Query the credentials that expire within six months as the owner; see
+    [Querying](#querying):
+
+    ```sh
+    sudo docker exec warehouse-db psql -U warehouse -d warehouse -c "SELECT * FROM certifications.expiring_soon ORDER BY days_until_expiry;"
+    ```
+
 ## Roadmap
 
-The generic loader and the TripIt and Untappd sources are part of this stack;
-see [Loader](#loader). The mart views are `mart.trip_days`, the Untappd
-marts, and `mart.trip_checkins`, the first cross-source view.
+The generic loader and the TripIt, Untappd, and certifications sources are
+part of this stack; see [Loader](#loader). The mart views are
+`mart.trip_days`, the Untappd marts, and `mart.trip_checkins`, the first
+cross-source view.
 
 <!-- dprint-ignore -->
 !!! note "Not yet implemented"
@@ -1439,3 +1681,10 @@ marts, and `mart.trip_checkins`, the first cross-source view.
     yet, so warehouse data does not leave the NAS except through the owner's
     own MCP client. A later presentation layer would own the `dw_bi` login and
     settings.
+4. **Certifications feeder:** an automated job that writes `data.json` into
+    the `certifications` inbox folder, for example from a Gitea mirror of the
+    repository ([#1247](https://github.com/DevSecNinja/truenas-apps/pull/1247),
+    not merged) or a checkout with a read-only deploy key. It needs no loader
+    change; see [Certifications Data](#certifications-data).
+5. **Renewal reminder:** a Signal message based on
+    `certifications.expiring_soon`.
