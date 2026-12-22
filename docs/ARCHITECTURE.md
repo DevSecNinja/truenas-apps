@@ -2186,7 +2186,11 @@ node_exporter mounts the host `/`, `/proc` and `/sys` read-only and joins
 only `vmagent-backend`. vmagent joins the same five app backend networks that
 Alloy joined on svlnas, and Alloy on svlnas leaves them, so the set of
 collectors that can reach the database networks does not grow. vmagent holds
-no database credentials. `vmagent-init` runs with `network_mode: none`. Gatus
+no database credentials. Its HTTP server, which also accepts unauthenticated
+pushed samples, listens only on `127.0.0.1:8429` and its reserved
+`vmagent-frontend` address `172.30.100.146:8429`, so nothing on the app
+backend networks or `victoria-backend` can write through it (see
+[vmagent § Listener](services/vmagent.md#listener)). `vmagent-init` runs with `network_mode: none`. Gatus
 reaches `vmagent-monitor` (``Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)``,
 `chain-no-auth@file`) through Traefik's monitoring IP with a
 `Host: vmagent.${DOMAINNAME}` header, so no DNS record is needed.
@@ -2457,7 +2461,7 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | `vector-monitor`               | `/health`                            | Vector API on `:8686`; no UI router and no DNS record                    |
 | `victoria-logs-monitor`        | `/health`                            |                                                                          |
 | `victoria-metrics-monitor`     | `/health`                            |                                                                          |
-| `vmagent-monitor`              | `/health`                            | vmagent HTTP API on `:8429`; no UI router and no DNS record              |
+| `vmagent-monitor`              | `/health`                            | vmagent on `172.30.100.146:8429`; no UI router and no DNS record         |
 
 An upstream release can rename the changedetection static asset; the check then fails until the `Path()` and `gatus.url` point at a file that exists. See [changedetection.io monitoring](services/changedetection.md#monitoring) and [Pocket ID monitoring](services/pocket-id.md#monitoring).
 

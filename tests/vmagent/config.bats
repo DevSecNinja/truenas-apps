@@ -100,7 +100,7 @@ s() { yq -r "$1" "${SCRAPE}"; }
     [ "$(yq -r '.networks."victoria-backend".internal' "${victoria}")" = "true" ]
     run yq -r '.services."victoria-metrics".networks[]' "${victoria}"
     assert_line 'victoria-backend'
-    run q '.services.vmagent.networks[]'
+    run q '.services.vmagent.networks | keys | .[]'
     assert_line 'victoria-backend'
     [ "$(q '.networks."victoria-backend".external')" = "true" ]
 }
@@ -147,10 +147,29 @@ s() { yq -r "$1" "${SCRAPE}"; }
             fail "postgres_${app}: target"
         [ "$(s ".scrape_configs[] | select(.job_name == \"postgres_${app}\") | .static_configs[0].labels.instance")" = "${app}-db" ] ||
             fail "postgres_${app}: instance"
-        q '.services.vmagent.networks[]' | grep -qx "${app}-backend" || fail "vmagent does not join ${app}-backend"
+        q '.services.vmagent.networks | keys | .[]' | grep -qx "${app}-backend" || fail "vmagent does not join ${app}-backend"
         [ "$(q ".networks.\"${app}-backend\".external")" = "true" ] || fail "${app}-backend must be external"
         yq -r ".services.\"${app}-db-exporter\".networks[]" "${services_dir}/${app}/compose.yaml" | grep -qx "${app}-backend" ||
             fail "${app}-db-exporter is not on ${app}-backend"
+    done
+}
+
+@test "vmagent listens only on loopback and its reserved frontend address" {
+    # The HTTP server also accepts pushed samples without authentication, so
+    # nothing on the app backend networks may reach it.
+    local subnet address
+    subnet="$(q '.networks."vmagent-frontend".ipam.config[0].subnet')"
+    address="$(q '.services.vmagent.networks."vmagent-frontend".ipv4_address')"
+    [ "${address}" = "172.30.100.146" ]
+    [[ "${address}" == "${subnet%.*/*}".* ]] || fail "${address} is outside ${subnet}"
+    run q '[.services.vmagent.command[] | select(test("^-httpListenAddr"))] | join(" ")'
+    assert_output "-httpListenAddr=127.0.0.1:8429,${address}:8429"
+    run s '.scrape_configs[] | select(.job_name == "vmagent") | .static_configs[0].targets[0]'
+    assert_output 'localhost:8429'
+    local network
+    for network in $(q '.services.vmagent.networks | keys | .[]'); do
+        [ "${network}" = "vmagent-frontend" ] && continue
+        [ "$(q ".services.vmagent.networks.\"${network}\".ipv4_address // \"\"")" = "" ] || fail "${network}: unexpected address"
     done
 }
 

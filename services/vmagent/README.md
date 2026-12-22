@@ -28,6 +28,8 @@ svlazext keeps Alloy for its metrics; see [Alloy](alloy.md). Tracked in
         metric is dropped.
     - The GitHub repository statistics (Alloy's `prometheus.exporter.github`)
         are dropped and not ported.
+    - 2026-12-22, 09:40: "Exception approved to use the image now." See
+        [Soak Waiver](#soak-waiver).
 
 ## Compose Files
 
@@ -84,11 +86,11 @@ flowchart TD
 
 All image references are digest-pinned in `compose.yaml`.
 
-| Container       | Image                                             | Role                                                                                                                                                                                    |
-| --------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `node-exporter` | `dhi.io/node-exporter:1.13.1-debian13`            | Docker Hardened Image (multi-arch index); runs as `3149:3149`; reads the host `/`, `/proc` and `/sys` read-only; serves `:9100` on `vmagent-backend` only                               |
-| `vmagent`       | `dhi.io/victoriametrics-vmagent:1.158.0-debian13` | Docker Hardened Image (multi-arch index); runs as `3149:3149`; scrapes the jobs in `config/scrape.yml` and writes to `http://victoria-metrics:8428/api/v1/write`; HTTP API on `:8429`   |
-| `vmagent-init`  | `docker.io/library/busybox:1.38.0`                | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vmagent` and chowns it to `3149:3149`; never `./config` |
+| Container       | Image                                             | Role                                                                                                                                                                                                                                                        |
+| --------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node-exporter` | `dhi.io/node-exporter:1.13.1-debian13`            | Docker Hardened Image (multi-arch index); runs as `3149:3149`; reads the host `/`, `/proc` and `/sys` read-only; serves `:9100` on `vmagent-backend` only                                                                                                   |
+| `vmagent`       | `dhi.io/victoriametrics-vmagent:1.158.0-debian13` | Docker Hardened Image (multi-arch index); runs as `3149:3149`; scrapes the jobs in `config/scrape.yml` and writes to `http://victoria-metrics:8428/api/v1/write`; HTTP server on `127.0.0.1:8429` and `172.30.100.146:8429` only, see [Listener](#listener) |
+| `vmagent-init`  | `docker.io/library/busybox:1.38.0`                | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vmagent` and chowns it to `3149:3149`; never `./config`                                                                     |
 
 Every container sets `no-new-privileges`, `cap_drop: ALL`, a read-only root
 filesystem, a memory limit and `pids_limit: 100`. vmagent adds a `/tmp`
@@ -119,7 +121,7 @@ when `./config` changes; see
 
 | Network                                                                                          | Members                                              | Access                                                                                                                                                       |
 | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `vmagent-frontend`                                                                               | `vmagent`, Traefik                                   | IPv4-only bridge owned by this stack, pinned to `172.30.100.144/29`. vmagent scrapes Traefik's `:8082` metrics entrypoint; Traefik serves the monitor router |
+| `vmagent-frontend`                                                                               | `vmagent` (reserved `172.30.100.146`), Traefik       | IPv4-only bridge owned by this stack, pinned to `172.30.100.144/29`. vmagent scrapes Traefik's `:8082` metrics entrypoint; Traefik serves the monitor router |
 | `vmagent-backend`                                                                                | `vmagent`, `node-exporter`                           | Internal IPv4-only bridge owned by this stack; the only path to node_exporter                                                                                |
 | `victoria-backend`                                                                               | `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal network owned by the [Victoria](victoria.md) stack; vmagent's write path and its scrape path to VictoriaLogs                                        |
 | `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each app's `<app>-db-exporter`         | External internal networks next to each database; vmagent scrapes the exporter on `:9187`                                                                    |
@@ -145,6 +147,23 @@ network does (see
 [Changing an Existing Docker Network](../CONTRIBUTING.md#changing-an-existing-docker-network)).
 See the
 [vmagent network and access model](../ARCHITECTURE.md#vmagent-network-and-access-model).
+
+### Listener
+
+vmagent's HTTP server serves `/health` and its own `/metrics`, and it also
+accepts pushed samples on `/api/v1/write`, `/api/v1/import` and the other
+ingestion paths, without authentication. Anything that can reach it could
+write samples into VictoriaMetrics through vmagent's remote write. vmagent
+therefore listens only on `127.0.0.1:8429`, for its own `vmagent` scrape
+job, and on `172.30.100.146:8429`, an address reserved for it on
+`vmagent-frontend`, where Traefik's monitor router forwards Gatus's
+`GET /health`. It does not listen on `victoria-backend` or the five app
+backend networks, so the databases, apps and exporters there cannot reach
+it. `config.bats` pins the bind and the reserved address. A runtime check on
+2026-12-22 confirmed it: a push from `warehouse-backend` and from
+`victoria-backend` got "Connection refused", `/health` answered on
+`172.30.100.146`, the self-scrape reported `up=1`, and no pushed sample
+reached VictoriaMetrics.
 
 ### Volumes
 
@@ -280,8 +299,8 @@ Reviewed **2026-12-22** under
 
 | Image                                             | Flag            | Confidence  | HIGH/CRITICAL                                             | Decision                                              |
 | ------------------------------------------------- | --------------- | ----------- | --------------------------------------------------------- | ----------------------------------------------------- |
-| `dhi.io/victoriametrics-vmagent:1.158.0-debian13` | well maintained | medium-high | Trivy: 0 of any severity. govulncheck: no vulnerabilities | Approved; merge after the [soak](#soak) ends          |
-| `dhi.io/node-exporter:1.13.1-debian13`            | well maintained | high        | Trivy: 0 of any severity. govulncheck: no vulnerabilities | Approved; merge after the [soak](#soak) ends          |
+| `dhi.io/victoriametrics-vmagent:1.158.0-debian13` | well maintained | medium-high | Trivy: 0 of any severity. govulncheck: no vulnerabilities | Approved under the [soak waiver](#soak-waiver)        |
+| `dhi.io/node-exporter:1.13.1-debian13`            | well maintained | high        | Trivy: 0 of any severity. govulncheck: no vulnerabilities | Approved under the [soak waiver](#soak-waiver)        |
 | `docker.io/library/busybox:1.38.0`                | n/a             | n/a         | n/a                                                       | Reused; shared pin, see [BusyBox Init](#busybox-init) |
 
 No finding needs an exception, so there is no `.trivyignore.yaml` entry for
@@ -355,32 +374,38 @@ and init pattern as the other busybox init containers in this repository, for
 example [Vector](vector.md#busybox-init). No new review was done for this
 change.
 
-### Soak
+### Soak Waiver
 
-Both DHI digests were built on 2026-12-19. The repository's 14-day soak ends
-on **2027-01-02**, so the pull request stays a draft until then. No waiver is
-requested.
+Both DHI digests were built on 2026-12-19, so the repository's 14-day soak
+would end on 2027-01-02. The DHI catalog offers no older digest of either
+image.
+
+The owner granted a one-time waiver on **2026-12-22 at 09:40**: "Exception
+approved to use the image now." It covers exactly these two digests:
+
+```text
+dhi.io/victoriametrics-vmagent:1.158.0-debian13@sha256:4011d7ec31dbb4da4ea05411e4a5888f5cc4465ec26a402b0ca829de3dc22fd8
+dhi.io/node-exporter:1.13.1-debian13@sha256:969a68e3c2973173791f3b9e822d1a14ad2e38f6ee1d4d20a06076545b3e660a
+```
+
+The waiver does not relax the vulnerability gate and does not apply to later
+digests. Later Renovate updates soak for the normal 14 days.
 
 ## Tests
 
-| Test                                                                      | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/vmagent/config.bats`                                               | Offline static checks, 10 tests: hardening and no published ports, digest-pinned DHI images, the UID from `truenas-apps.json` with only the queue writable, node_exporter's read-only host mounts and `vmagent-backend` isolation, the collectors and filters equal to `metrics.alloy`, the write path to VictoriaMetrics, the pinned subnet in `metrics-ipallowlist`, the jobs and labels, the Postgres networks, and the monitor router |
-| `tests/alloy/metrics_destination.bats`, `tests/alloy/series_budget.bats`  | Updated for `metrics.alloy` loading on svlazext only                                                                                                                                                                                                                                                                                                                                                                                      |
-| `tests/airtrail/integration/compose.bats`, `tests/warehouse/compose.bats` | Updated: the exporter is scraped by vmagent instead of Alloy                                                                                                                                                                                                                                                                                                                                                                              |
-| `tests/workflows/lefthook_bats_scope.bats`                                | Updated for the new `vmagent-tests` hook and the collector config globs                                                                                                                                                                                                                                                                                                                                                                   |
-| `tests/truenas-prep-app/integration/app_registry.bats`                    | Expects the `vmagent` registry entry (`3149`, not an admin group member)                                                                                                                                                                                                                                                                                                                                                                  |
+| Test                                                                      | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/vmagent/config.bats`                                               | Offline static checks, 11 tests: hardening and no published ports, digest-pinned DHI images, the UID from `truenas-apps.json` with only the queue writable, node_exporter's read-only host mounts and `vmagent-backend` isolation, the collectors and filters equal to `metrics.alloy`, the write path to VictoriaMetrics, the pinned subnet in `metrics-ipallowlist`, the jobs and labels, the listener bound to loopback and the reserved frontend address, the Postgres networks, and the monitor router |
+| `tests/alloy/metrics_destination.bats`, `tests/alloy/series_budget.bats`  | Updated for `metrics.alloy` loading on svlazext only                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `tests/airtrail/integration/compose.bats`, `tests/warehouse/compose.bats` | Updated: the exporter is scraped by vmagent instead of Alloy                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `tests/workflows/lefthook_bats_scope.bats`                                | Updated for the new `vmagent-tests` hook and the collector config globs                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `tests/truenas-prep-app/integration/app_registry.bats`                    | Expects the `vmagent` registry entry (`3149`, not an admin group member)                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 The `vmagent-tests` pre-commit hook runs `tests/vmagent`. It also runs when
 `metrics.alloy`, the Victoria or Traefik Compose files, `middlewares.yml` or
 `truenas-apps.json` change.
 
 ## First-Run Rollout
-
-<!-- dprint-ignore -->
-!!! warning "Not before 2027-01-02"
-    The pull request stays a draft until the 14-day [soak](#soak) of both
-    DHI digests ends on 2027-01-02. Run these steps only after it has merged.
 
 `DOMAINNAME` is already set (see [Secrets](#secrets)). On `svlnas`, the
 aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`.
@@ -442,7 +467,8 @@ and the [vmagent dataset](../INFRASTRUCTURE.md#vmagent-dataset).
 ## Upgrade Notes
 
 - **Image updates:** every new tag or digest needs a fresh exact-artifact
-    review and the normal 14-day soak before it merges. Trivy does not
+    review and the normal 14-day soak before it merges. The
+    [soak waiver](#soak-waiver) covers only the two current digests. Trivy does not
     inventory the Go binaries in these images; run `govulncheck -mode=binary`
     on the extracted binaries as well.
 - **Collectors:** while svlazext runs Alloy's `metrics.alloy`, keep the

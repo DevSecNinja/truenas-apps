@@ -399,7 +399,7 @@ acl tls_ports port 443'
 	# The exporter keeps its default :9187 listener and sits only on the backend.
 	assert_compose_value '[.services."airtrail-db-exporter".command[] | select(test("listen-address"))] | length' 0
 	assert_compose_value '.services."airtrail-db-exporter".networks | join(",")' airtrail-backend
-	run yq -r '.services.vmagent.networks[] | select(. == "airtrail-backend")' "${vmagent}/compose.yaml"
+	run yq -r '.services.vmagent.networks | keys | .[] | select(. == "airtrail-backend")' "${vmagent}/compose.yaml"
 	assert_output airtrail-backend
 	run yq -r '.networks."airtrail-backend" | [.name, .external] | join(",")' "${vmagent}/compose.yaml"
 	assert_output 'airtrail-backend,true'

@@ -151,7 +151,7 @@ q() {
 
 @test "vmagent scrapes the exporter on svlnas only" {
     local vmagent="${REPO_ROOT}/services/vmagent"
-    grep -qx 'warehouse-backend' < <(yq -r '.services.vmagent.networks[]' "${vmagent}/compose.yaml")
+    grep -qx 'warehouse-backend' < <(yq -r '.services.vmagent.networks | keys | .[]' "${vmagent}/compose.yaml")
     [ "$(yq -r '.networks."warehouse-backend".external' "${vmagent}/compose.yaml")" = "true" ]
     [ "$(yq -r '.scrape_configs[] | select(.job_name == "postgres_warehouse") | .static_configs[0].targets[0]' "${vmagent}/config/scrape.yml")" = "warehouse-db-exporter:9187" ]
     # Alloy no longer joins the warehouse network on any host.

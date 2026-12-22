@@ -64,20 +64,26 @@ services:
       # Disk-backed queue: survives VictoriaMetrics restarts and outages.
       - -remoteWrite.tmpDataPath=/var/lib/vmagent
       - -remoteWrite.maxDiskUsagePerURL=1GiB
-      - -httpListenAddr=:8429
+      # Loopback (self-scrape) and the reserved vmagent-frontend address
+      # (Traefik's monitor router) only. vmagent's HTTP server also accepts
+      # pushed samples on /api/v1/write and other ingestion paths, without
+      # authentication, so it must not listen on the app backend networks.
+      - -httpListenAddr=127.0.0.1:8429,172.30.100.146:8429
     restart: on-failure:3
     networks:
-      - vmagent-frontend
-      - vmagent-backend
-      # Push to and scrape victoria-metrics and victoria-logs.
-      - victoria-backend
+      vmagent-frontend:
+        # Reserved for the -httpListenAddr bind above.
+        ipv4_address: 172.30.100.146
+      vmagent-backend:
+      # Push to victoria-metrics and scrape victoria-logs.
+      victoria-backend:
       # postgres_exporter sidecars sit on their app's backend network, next
       # to the database; Alloy joined the same five networks.
-      - airtrail-backend
-      - dawarich-backend
-      - immich-backend
-      - outline-backend
-      - warehouse-backend
+      airtrail-backend:
+      dawarich-backend:
+      immich-backend:
+      outline-backend:
+      warehouse-backend:
     mem_limit: ${VMAGENT_MEM_LIMIT:-256m}
     pids_limit: 100
     security_opt:
