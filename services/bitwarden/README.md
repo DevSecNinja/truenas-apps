@@ -57,6 +57,7 @@ The `bitwarden-db-backup` sidecar (tiredofit/db-backup with s6-overlay) runs a o
 
 - **Mode**: `MANUAL` with `MANUAL_RUN_FOREVER=FALSE` — runs one backup and exits. The nightly CD script (`dccd.sh`) restarts the container fresh each run.
 - **Notifications**: Sends email notifications on backup success/failure via SMTP.
+- **Source mount**: `./data` is mounted read-write, not `:ro`. SQLite can open the WAL-mode `vault.db` only when `vault.db-wal` and `vault.db-shm` exist or can be created, and Bitwarden deletes both files once its connections have been idle for a few minutes, so a read-only mount made backups fail intermittently ([#1420](https://github.com/DevSecNinja/truenas-apps/issues/1420)). `SHOW_OUTPUT=TRUE` logs the real `sqlite3` error; do not use `DEBUG_BACKUP_SQLITE3`, because its `set -x` tracing can write SMTP settings to the logs when a failure notification is sent.
 - **Storage**: Backups are written to `./backups/db-backup/` (gitignored). Old backups are cleaned up after 48 hours (`DEFAULT_CLEANUP_TIME=2880`).
 - **Network**: `network_mode: none` — the backup container has no network access.
 
