@@ -18,7 +18,7 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 ## Architecture
 
-- **Images**: [twinproduction/gatus](https://github.com/TwiN/gatus), [postgres](https://hub.docker.com/_/postgres), [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade), [tiredofit/db-backup](https://github.com/tiredofit/docker-db-backup), [gatus-sidecar](https://github.com/DevSecNinja/gatus-sidecar) (first-party, built from source, see [Sidecar Build](#sidecar-build)), [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy)
+- **Images**: [twinproduction/gatus](https://github.com/TwiN/gatus), [postgres](https://hub.docker.com/_/postgres), [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade), [tiredofit/db-backup](https://github.com/tiredofit/docker-db-backup), [config-sidecar](https://github.com/DevSecNinja/config-sidecar) (`ghcr.io/devsecninja/config-sidecar`, our fork of [home-operations/gatus-sidecar](https://github.com/home-operations/gatus-sidecar) with a Docker mode, see [Sidecar Image](#sidecar-image)), [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy)
 - **User/Group**: `3103:3103` (`svc-app-gatus`)
 - **Networks**: `gatus-frontend` (Traefik-facing, fixed IPAM subnet `172.30.100.0/29`), `gatus-backend` (internal — Postgres, Redis, socket proxy, sidecar)
 - **Reverse proxy**: Traefik with `chain-no-auth@file` middleware — the status page is intentionally public
@@ -27,7 +27,7 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 Gatus checks services through Traefik's dedicated monitoring entrypoint (port 8444), which uses `chain-no-auth@file` to bypass forward-auth. An IP allowlist restricts this entrypoint to the `gatus-frontend` subnet only. Each monitor router serves only the exact path the Gatus check requests, so a new check must use a dedicated health path and a matching `Path(...) && Method(GET)` rule. See [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint) for the full security model.
 
-The `gatus-sidecar` reads Docker labels (`gatus.*`) from running containers via the socket proxy and auto-generates monitoring endpoints in `data/sidecar-config/gatus-sidecar.yaml`. This means adding monitoring to a new service only requires a `-monitor` router and `gatus.*` labels, with no manual Gatus config changes. Include `gatus.alerts`, otherwise the endpoint never notifies anyone (see [Alerting](#alerting)).
+The `gatus-sidecar` reads Docker labels (`gatus.*`) from running containers via the socket proxy and auto-generates monitoring endpoints in `gatus-sidecar.yaml` on the `gatus-sidecar-output` named volume, which is mounted read-only into `gatus` at `/config/sidecar` (see [Config Management](#config-management)). This means adding monitoring to a new service only requires a `-monitor` router and `gatus.*` labels, with no manual Gatus config changes. Include `gatus.alerts`, otherwise the endpoint never notifies anyone (see [Alerting](#alerting)).
 
 ### Alerting
 
@@ -78,16 +78,40 @@ Alloy also ships these logs to Grafana Cloud. In Explore, query Loki with the fi
 
 No alert lines during an outage usually means the endpoint never reached 5 consecutive failures, or it has no alerts configured.
 
-### Sidecar Build
+### Sidecar Image
 
-Upstream publishes no release tags and no container image, so `gatus-sidecar` is built from source. `dccd.sh` runs `docker compose up -d --build` on deploy.
+`gatus-sidecar` runs `ghcr.io/devsecninja/config-sidecar`, pinned in `compose.yaml` as `<X.Y.Z>@sha256:<digest>`. The image comes from [DevSecNinja/config-sidecar](https://github.com/DevSecNinja/config-sidecar) (renamed from `gatus-sidecar`), our fork of [home-operations/gatus-sidecar](https://github.com/home-operations/gatus-sidecar) that adds a Docker mode.
 
-- **Pinned to a commit**: the `build:` context is a git URL ending in `#<full commit SHA>`, not a branch. Upstream pushes never reach the host on their own.
-- **Renovate bumps**: a regex custom manager in `renovate.json5` (git-refs datasource) reads the `# renovate: datasource=git-refs depName=... currentValue=main` comment directly above the `build:` line. A package rule enables digest-only updates for it, with automerge disabled and the `merge: manual` label. Each new upstream `main` commit arrives as a PR for owner review.
-- **Reviewing a bump PR**: review the upstream diff between the old and new commit. The sidecar runs on the host and reads Docker metadata through the socket proxy, so treat the bump as a code review, not a routine version update. The upstream Dockerfile digest-pins its base images.
-- **Rollout**: after the PR merges, `dccd.sh` rebuilds the image on the next deploy.
+- **Build**: the fork's `.github/workflows/build.yml` runs the unit tests, then a Trivy gate that fails on any fixable HIGH or CRITICAL finding. It attaches an SBOM and an SLSA build provenance attestation and pushes by digest with crane
+- **Tags**: a semver release tag `X.Y.Z` for each Release Please release (never moved), a 12-character commit SHA tag and `latest`, which only moves forward to the highest release. Compose pins the release tag with its digest
+- **Base**: Docker Hardened Image `dhi.io/static` (Alpine 3.23), with no shell and no package manager
+- **License**: AGPL-3.0 for the fork, plus the licenses of the base image and Go modules
 
-Keep the Renovate comment directly above `build:` when editing the compose file, otherwise bumps stop arriving.
+To verify the attestation of a digest, set `DIGEST` to the `sha256:` value pinned in `compose.yaml`:
+
+```sh
+gh attestation verify "oci://ghcr.io/devsecninja/config-sidecar@${DIGEST}" --owner DevSecNinja
+```
+
+Runtime:
+
+- **Non-root only**: runs as the image user `65532:65532` with `cap_drop: ALL`, `no-new-privileges` and a read-only root filesystem
+- **Output volume**: writes `/config/gatus-sidecar.yaml` to the top-level named volume `gatus-sidecar-output`, mounted at `/config`. The image ships an empty `/config` owned by `65532:65532`, and Docker copies that ownership into the empty volume on first mount, so no root init container or `chown` is needed. See [Architecture](../ARCHITECTURE.md#volume-permissions-init-container-pattern) for the pattern and its caveats. The files are mode `0644`, so `gatus` (UID 3103) reads them through its read-only mount at `/config/sidecar`
+- **Volume lifecycle**: the output is regenerated from Docker labels on every sidecar start, so the volume is a cache and is not backed up. A `docker volume prune` while the stack is down is harmless. If the image UID ever changes, remove the volume with `docker volume rm` so the next start re-initialises it; Compose prefixes the volume name with the project name, so find it with `docker volume ls`
+- **Docker access**: only `DOCKER_HOST=tcp://gatus-docker-proxy:2375` on the internal `gatus-backend` network, with no socket mount and no `docker` group. `gatus-docker-proxy` is the only container with the socket: it runs as root, mounts the socket `:ro` and sets `CONTAINERS=1`, `EVENTS=1` and `POST=0`
+- **Health check**: `["CMD", "/config-sidecar", "healthcheck"]` every 30s (timeout 5s, 3 retries, 30s start period). The sidecar is healthy while it watches Docker events and its last output write succeeded. The health file lives in the `/tmp` tmpfs, which the read-only root filesystem requires
+
+`gatus-init` is unchanged and still copies `config/config.yaml` into `data/sidecar-config/` as root; retiring it is tracked in [#1594](https://github.com/DevSecNinja/truenas-apps/issues/1594).
+
+Updates: the fork publishes an `X.Y.Z` release tag for each Release Please release, and [DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger) records when each tag was first seen. Through the ledger rule in `renovate.json5` (see [Contributing](../CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp)), Renovate proposes the newest tag that is at least 14 days old, pinned to the digest the ledger first saw, so rebuilds never restart the soak. A second, name-only rule disables automerge and adds the `merge: manual` label: the sidecar reads Docker metadata through the socket proxy and writes config that Gatus loads, so the owner reviews every new tag after its soak. A tag merges before it is 14 days old only on the owner's explicit waiver in chat for that specific digest; the waiver is recorded verbatim with its date in the PR. Agents never expedite.
+
+### Soak Waiver for the First Image
+
+The owner waived the 14-day soak once, for the first image of this switch. Recorded verbatim (2026-12-21 16:53): "One time waiver approved for this one".
+
+- **Covers**: only `ghcr.io/devsecninja/config-sidecar:1.0.0@sha256:63c34f877b1ae7020038bc4179a673d5472d620503079542394d10cca6064c04`, the first release published after the health check and `/config` ownership changes (config-sidecar 1.0.0, 2026-12-22)
+- **Still applies**: the Trivy gate and CVE review. On 2026-12-22 Trivy found no fixable HIGH or CRITICAL vulnerability in this digest, and its build provenance attestation verified
+- **Later tags**: every later tag soaks 14 days through the ledger and keeps `merge: manual`
 
 ### Services
 
@@ -98,12 +122,12 @@ Keep the Renovate comment directly above `build:` when editing the compose file,
 | `gatus-db-upgrade`   | One-shot: pgautoupgrade for automatic Postgres major version upgrades                      |
 | `gatus-db`           | PostgreSQL database for historical uptime data                                             |
 | `gatus-db-backup`    | One-shot nightly backup sidecar (restarted by `dccd.sh`)                                   |
-| `gatus-sidecar`      | Auto-generates monitoring config from Docker labels via socket proxy                       |
+| `gatus-sidecar`      | Generates endpoints from Docker labels via the socket proxy into `gatus-sidecar-output`    |
 | `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access                                     |
 
 ### Config Management
 
-The main `config/config.yaml` is git-tracked and copied into `data/sidecar-config/` by `gatus-init` (the config directory is mounted `:ro`). The sidecar writes its auto-generated config alongside it. Gatus reads both files from the same directory.
+The main `config/config.yaml` is git-tracked and copied into `data/sidecar-config/` by `gatus-init` (the config directory is mounted `:ro`). The sidecar writes its auto-generated config to the `gatus-sidecar-output` named volume, which `gatus` mounts read-only at `/config/sidecar`. Gatus loads every `.yaml` and `.yml` file under `GATUS_CONFIG_PATH=/config`, subdirectories included, so both files merge into one configuration.
 
 ### Database Backup
 
@@ -128,3 +152,5 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 ## Upgrade Notes
 
 PostgreSQL major version upgrades are handled automatically by the `gatus-db-upgrade` (pgautoupgrade) container that runs before the database starts. See [Database Upgrades](../DATABASE-UPGRADES.md) for general guidance.
+
+`gatus-sidecar` image updates follow the 14-day ledger soak and owner review described in [Sidecar Image](#sidecar-image).

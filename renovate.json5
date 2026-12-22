@@ -212,6 +212,7 @@
         "ghcr.io/coleifer/sqlite-web",
         "ghcr.io/bitwarden/lite",
         "ghcr.io/devsecninja/excalidraw",
+        "ghcr.io/devsecninja/config-sidecar",
       ],
       overrideDatasource: "custom.first-seen",
       // Custom datasources have no default versioning.
@@ -244,6 +245,16 @@
       // after the ledger rule's datasource override.
       description: "Require owner review for the self-built Excalidraw image",
       matchPackageNames: ["ghcr.io/devsecninja/excalidraw"],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // Built from our fork (services/gatus/README.md). It reads Docker
+      // metadata through the socket proxy and writes the config Gatus loads,
+      // so every new tag needs owner review after its soak. Name only, so it
+      // still matches after the ledger rule's datasource override.
+      description: "Require owner review for the self-built config-sidecar image",
+      matchPackageNames: ["ghcr.io/devsecninja/config-sidecar"],
       automerge: false,
       addLabels: ["merge: manual"],
     },
