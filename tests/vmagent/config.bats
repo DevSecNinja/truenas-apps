@@ -162,6 +162,13 @@ s() { yq -r "$1" "${SCRAPE}"; }
     address="$(q '.services.vmagent.networks."vmagent-frontend".ipv4_address')"
     [ "${address}" = "172.30.100.146" ]
     [[ "${address}" == "${subnet%.*/*}".* ]] || fail "${address} is outside ${subnet}"
+    # Docker's dynamic IPAM must not be able to hand the fixed address to a
+    # container that joins without one (Traefik), or vmagent cannot start.
+    local range
+    range="$(q '.networks."vmagent-frontend".ipam.config[0].ip_range')"
+    [ "${range}" = "172.30.100.148/30" ]
+    python3 -c 'import ipaddress, sys; a, r, n = ipaddress.ip_address(sys.argv[1]), ipaddress.ip_network(sys.argv[2]), ipaddress.ip_network(sys.argv[3]); sys.exit(0 if a in n and r.subnet_of(n) and a not in r else 1)' \
+        "${address}" "${range}" "${subnet}" || fail "${address} must be in ${subnet} and outside the dynamic range ${range}"
     run q '[.services.vmagent.command[] | select(test("^-httpListenAddr"))] | join(" ")'
     assert_output "-httpListenAddr=127.0.0.1:8429,${address}:8429"
     run s '.scrape_configs[] | select(.job_name == "vmagent") | .static_configs[0].targets[0]'
