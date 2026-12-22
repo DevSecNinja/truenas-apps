@@ -581,7 +581,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | matter-server        | `matter-server-init`        | `./data`                                                                                                                                                                                                                                                                           |
 | memos                | `memos-init`                | `./data` → PUID/PGID `3129:3129`                                                                                                                                                                                                                                                   |
 | metube               | `metube-init`               | `./data/state`                                                                                                                                                                                                                                                                     |
-| mosquitto            | `mosquitto-init`            | `./data/data`, `./data/log`                                                                                                                                                                                                                                                        |
+| mosquitto            | `mosquitto-init`            | `docker.io/library/busybox:1.38.0`; rejects empty, `GENERATE`, `CHANGE_ME` or non-alphanumeric MQTT passwords; copies `mosquitto.conf`, `acl.conf` and writes plaintext `passwd` (mode `0600`) to `./data/config`; chowns `./data` → `3122:3122`; never `./config`                 |
 | open-archiver        | `open-archiver-init`        | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
 | openclaw             | `openclaw-init`             | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install`                                                                                          |
 | outline              | `outline-init`              | `./data/data` (chown to UID 1000 — image-internal `node` user)                                                                                                                                                                                                                     |
@@ -626,6 +626,14 @@ passphrase before assigning `./data/karakeep`, `./data/meilisearch`, and the
 newly created `./backups/db-backup` child to `3130:3130`. It mounts
 `./backups` at `/backups` so it can prepare the child without changing the
 parent mount root. It never changes ownership under `./config`.
+
+`mosquitto-init` exits 1 when `MOSQUITTO_HOMEASSISTANT_PASSWORD` or
+`MOSQUITTO_ZIGBEE2MQTT_PASSWORD` is invalid, so the broker does not start. It
+runs without a network, retains only `CHOWN` and `DAC_OVERRIDE`, and mounts
+`./config` read-only as the template source. The separate `mosquitto-passwd`
+one-shot then hashes `./data/config/passwd` in place as `3122:3122`, and the
+broker starts only after it exits successfully. See the
+[Mosquitto README](services/mosquitto.md#authentication-and-acl).
 
 `open-archiver-init` validates `DOMAINNAME` and the eight generated secret
 variables before changing permissions, rejecting empty values, `GENERATE`,
@@ -1080,7 +1088,7 @@ does not cover Dawarich; see the [v4 compatibility constraint](BACKUP.md#v4-comp
 
 ### Exception: iot-backend
 
-The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication. ESPHome's Device Builder requires its own login (`ESPHOME_USERNAME`/`ESPHOME_PASSWORD`), so `iot-backend` peers cannot use it unauthenticated.
+The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication. ESPHome's Device Builder requires its own login (`ESPHOME_USERNAME`/`ESPHOME_PASSWORD`), so `iot-backend` peers cannot use it unauthenticated. Mosquitto likewise requires per-client credentials and an ACL entry on port 1883; see the [Mosquitto README](services/mosquitto.md#authentication-and-acl).
 
 ### Exception: openclaw-home-assistant
 
