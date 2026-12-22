@@ -56,7 +56,7 @@ Source references: Compose v2.39.4 [`getRestartPolicy`](https://github.com/docke
 
 - Images must always include an explicit registry prefix (e.g. `docker.io/library/busybox`, `ghcr.io/gethomepage/homepage`). Bare image names like `busybox` or `user/image` are not allowed — Docker's implicit `docker.io` default is not reliable across runtimes and Renovate cannot enforce the correct registry without it
 - Images are digest-pinned (`@sha256:...`) — Renovate manages updates via PRs
-- Services built from source (no published image) must pin the git `build:` context to a full commit SHA (`<repo>.git#<sha>`, never a branch) and carry a `# renovate: datasource=git-refs depName=<repo URL> currentValue=main` comment directly above the `build:` line. Renovate then proposes each new upstream commit as a manual-merge PR, and the upstream diff must be reviewed because the code runs on the host. See [Gatus](services/gatus.md#sidecar-build) (`gatus-sidecar`) for the example
+- Services built from source (no published image) must pin the git `build:` context to a full commit SHA (`<repo>.git#<sha>`, never a branch) and carry a `# renovate: datasource=git-refs depName=<repo URL> currentValue=main` comment directly above the `build:` line. Renovate then proposes each new upstream commit as a manual-merge PR, and the upstream diff must be reviewed because the code runs on the host. No service builds from source at present; the git-refs custom manager and its package rule in `renovate.json5` stay for this pattern
 - Keep the complete image reference on a literal `image:` source line for Renovate and repository scanners. To share an image, use an `x-app` mapping containing `image:` and merge it with `<<: *app-image`, not a scalar image alias; the extension key must not end in `image`. Prefer unquoted references without inline comments and verify extraction and updates — see “Anti-pattern: Hidden image scalars” in `.github/skills/new-docker-app/SKILL.md`.
 - Every imported image must receive an [upstream dependency maintenance review](#image-selection-upstream-dependency-maintenance); pinning, a fresh tag, and runtime hardening do not establish dependency security.
 - When the same image is published on several registries, prefer the `docker.io` copy — see [Image Selection: Registry Preference](#image-selection-registry-preference) below.
@@ -556,6 +556,26 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
     ownership.
 - **nfrastack/db-backup** manages backup output ownership internally. Verify the selected image's supported identity settings; Open Archiver uses `DBBACKUP_USER`/`DBBACKUP_GROUP` with a pre-init account check, not the ignored legacy `USER_DBBACKUP` variables.
 - **Database images** (postgres, MongoDB) that start as root can initialise their own data-directory ownership. Direct non-root deployments, such as Open Archiver's PostgreSQL and Valkey containers and Warehouse's PostgreSQL, still require pre-owned runtime paths.
+
+**Allowed alternative: image-owned named volume instead of `<app>-init`:**
+
+A non-root service may skip the root `<app>-init` for a writable path when all of the following hold:
+
+- The image ships the mount path owned by its non-root UID, and the service runs as that UID
+- The path is a new, empty top-level named volume (declared under the compose file's `volumes:` key), not a bind mount
+- The data is runtime-only and regeneratable, or is otherwise acceptable outside `./data`
+
+When Docker first mounts an empty named volume, it copies the contents and ownership of the image's mountpoint into the volume. The volume is then writable by the image UID with no root container and no `chown`.
+
+Caveats:
+
+- Copy-up happens only while the volume is empty, when the container that mounts it on the image path is created. Other containers sharing the volume must mount it at a path that does not exist in their own image and must not write to it first
+- If the image's UID changes, stop the stack first. Compose prefixes the volume name with the project name, so find it with `docker volume ls`. What happens next depends on what the volume holds:
+    - **Regeneratable data**, such as the `gatus-sidecar` output: remove the volume with `docker volume rm` so the next start re-initialises it
+    - **Persistent state**: never delete the volume. Stop every container that writes to it and migrate ownership in place with a one-off container, for example a digest-pinned busybox running `chown -R <new UID>:<new GID>` on the mounted volume. Confirm the data, then start the new image
+- The volume is not under `./data`, so the service dataset's ZFS snapshots and the backup layers do not include it unless it is handled separately. Record persistent state in a named volume in the [Persistent State Inventory](BACKUP.md#persistent-state-inventory-beyond-application-level-backups) with its actual coverage
+
+`gatus-sidecar` currently uses this pattern: it runs as `65532:65532` and writes to the `gatus-sidecar-output` volume, which `gatus` mounts read-only at `/config/sidecar`. See [Gatus](services/gatus.md#sidecar-image).
 
 **Services using this pattern:**
 
@@ -2981,7 +3001,7 @@ services/<service>/
 
 **`data/`** holds files that are produced or mutated by the running container: databases, certificates, caches, state files, and other dynamic output. This directory lives only on the host machine and is excluded from Git via `.gitignore`. It is mounted read-write so the container can persist its runtime state across restarts.
 
-**Named Docker volumes are not used in this repo.** All persistent container data uses bind mounts to `./data/` (or a subdirectory of it). This ensures that TrueNAS ZFS snapshots — taken at the dataset level — capture all container state without needing to snapshot opaque Docker-managed volumes. It also makes data locations explicit and auditable from the host filesystem.
+**Persistent container data uses bind mounts, not named Docker volumes.** All persistent container data uses bind mounts to `./data/` (or a subdirectory of it). The only exception is the [image-owned named volume](#volume-permissions-init-container-pattern) alternative to `<app>-init`, which currently holds only the regeneratable `gatus-sidecar` output. This ensures that TrueNAS ZFS snapshots — taken at the dataset level — capture all container state without needing to snapshot opaque Docker-managed volumes. It also makes data locations explicit and auditable from the host filesystem.
 
 **ZFS datasets do not need to be created manually for individual services.** The full dataset hierarchy is established once during initial setup (see `README.md § Setup`). Each `services/<app>/` directory lives on the `vm-pool/apps` dataset (or a child dataset created at setup time). TrueNAS handles snapshots and replication of these datasets automatically — no per-service backup containers are needed for file-level data (only for databases, which require consistent pg_dump / mongodump exports).
 
