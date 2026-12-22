@@ -340,3 +340,45 @@ tests:
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
+
+  - name: a closing brace inside a credentials_data value does not end the redaction
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = encode_json({"credentials": {"credentials": "API_KEY", "credentials_data": {"username": null, "api_key": "7-}SensitiveTail{x"}}, "error": "Invalid API key"})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "AUTHENTICATION", "event_data": ed, "success": false}}) + " plain {\"credentials_data\": {\"api_key\": \"8-}PlainTail\"}, \"keep\": \"KEEP-ME\"}"
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              m = string!(.message)
+              assert!(!contains(m, "SensitiveTail"))
+              assert!(!contains(m, "PlainTail"))
+              assert!(contains(m, "KEEP-ME"))
+              assert!(contains(m, "Invalid API key"))
+
+  - name: secret names with punctuation are redacted, plain and escaped
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = encode_json({"method": "app.update", "params": [{"client-secret": "cs-value", "db.password": "db-value", "X-Auth-Token": "tok-value", "name": "KEEP-ME"}]})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}}) + " plain {\"client-secret\": \"pcs-value\", \"Db.Password\": \"pdb-value\"}"
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |-
+              m = string!(.message)
+              assert!(!contains(m, "cs-value"))
+              assert!(!contains(m, "db-value"))
+              assert!(!contains(m, "tok-value"))
+              assert!(contains(m, "KEEP-ME"))

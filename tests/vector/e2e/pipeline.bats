@@ -45,5 +45,5 @@ setup() {
     refute_output --partial 'failed'
     assert_output --partial 'sudo and Linux audit records are dropped ... passed'
     assert_output --partial 'an Invalid API key AUTHENTICATION event keeps no part of the key ... passed'
-    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 17 ]] || fail "expected 17 passed cases: ${output}"
+    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 19 ]] || fail "expected 19 passed cases: ${output}"
 }

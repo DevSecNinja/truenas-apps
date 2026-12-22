@@ -50,14 +50,15 @@ transforms:
       # key in credentials_data. Audit records carry event_data as a JSON
       # string inside the JSON, so each rule has a plain form ("key") and an
       # escaped form (\"key\"). credentials_data goes first and wholesale
-      # (one nesting level); then every string, number or boolean under a
-      # key whose name contains password, passphrase, secret, token, api_key
-      # or private_key becomes "<redacted>". truenas_filter drops any line
+      # (one nesting level; string values may contain braces); then every
+      # string, number or boolean under a key whose name contains password,
+      # passphrase, secret, token, api_key or private_key, punctuation such
+      # as client-secret or db.password included, becomes "<redacted>". truenas_filter drops any line
       # where such a key still has another value.
-      msg = replace_with(msg, r'("credentials_data"\s*:\s*)\{(?:[^{}]|\{[^{}]*\})*\}') -> |m| { (string(m.captures[0]) ?? "") + "\"<redacted>\"" }
-      msg = replace_with(msg, r'(\\"credentials_data\\"\s*:\s*)\{(?:[^{}]|\{[^{}]*\})*\}') -> |m| { (string(m.captures[0]) ?? "") + "\\\"<redacted>\\\"" }
-      msg = replace_with(msg, r'(?i)("[A-Za-z0-9_]*(?:password|passphrase|secret|token|api_?key|private_?key)[A-Za-z0-9_]*"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*|true|false)') -> |m| { (string(m.captures[0]) ?? "") + "\"<redacted>\"" }
-      msg = replace_with(msg, r'(?i)(\\"[A-Za-z0-9_]*(?:password|passphrase|secret|token|api_?key|private_?key)[A-Za-z0-9_]*\\"\s*:\s*)(?:\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"|-?[0-9][0-9.eE+-]*|true|false)') -> |m| { (string(m.captures[0]) ?? "") + "\\\"<redacted>\\\"" }
+      msg = replace_with(msg, r'("credentials_data"\s*:\s*)\{(?:"(?:[^"\\]|\\.)*"|[^{}"]|\{(?:"(?:[^"\\]|\\.)*"|[^{}"])*\})*\}') -> |m| { (string(m.captures[0]) ?? "") + "\"<redacted>\"" }
+      msg = replace_with(msg, r'(\\"credentials_data\\"\s*:\s*)\{(?:\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"|[^{}"\\]|\{(?:\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"|[^{}"\\])*\})*\}') -> |m| { (string(m.captures[0]) ?? "") + "\\\"<redacted>\\\"" }
+      msg = replace_with(msg, r'(?i)("(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key)(?:[^"\\]|\\.)*"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*|true|false)') -> |m| { (string(m.captures[0]) ?? "") + "\"<redacted>\"" }
+      msg = replace_with(msg, r'(?i)(\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*)(?:\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"|-?[0-9][0-9.eE+-]*|true|false)') -> |m| { (string(m.captures[0]) ?? "") + "\\\"<redacted>\\\"" }
       . = {
         "timestamp": .timestamp,
         "message": msg,
@@ -90,8 +91,8 @@ transforms:
     condition: |
       ident = string(.identifier) ?? ""
       msg = string(.message) ?? ""
-      secret_key = r'(?i)\\?"(?:[A-Za-z0-9_]*(?:password|passphrase|secret|token|api_?key|private_?key)[A-Za-z0-9_]*|credentials_data)\\?"\s*:\s*'
-      settled = replace(msg, r'(?i)\\?"(?:[A-Za-z0-9_]*(?:password|passphrase|secret|token|api_?key|private_?key)[A-Za-z0-9_]*|credentials_data)\\?"\s*:\s*(?:\\?"<redacted>\\?"|\\?"\*+\\?"|null)', "")
+      secret_key = r'(?i)\\?"[^"]*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)[^"]*\\?"\s*:\s*'
+      settled = replace(msg, r'(?i)\\?"[^"]*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)[^"]*\\?"\s*:\s*(?:\\?"<redacted>\\?"|\\?"\*+\\?"|null)', "")
       match(ident, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
         !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
         !match(settled, secret_key) &&
