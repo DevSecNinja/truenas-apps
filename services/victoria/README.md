@@ -89,13 +89,17 @@ that entrypoint. The monitoring entrypoint admits only the Gatus subnet
 
 <!-- dprint-ignore -->
 !!! warning "The Gatus subnet can read every metric"
-    Traefik cannot match query parameters, so the router does not pin the
-    query. The Gatus subnet can run any PromQL instant query over every
-    metric: host, Traefik, PostgreSQL schema and table names, and the Vector
-    and VictoriaLogs statistics. It cannot read log content. Owner acceptance
-    pending: the Gatus subnet can run any PromQL instant query over all
-    metrics (no log content). A VictoriaLogs query router was rejected
-    because it would expose all log content, audit events included.
+    The router matches the path and the method, not the query string. The
+    Gatus subnet can run any PromQL instant query over every metric: host,
+    Traefik, PostgreSQL schema and table names, and the Vector and
+    VictoriaLogs statistics. It cannot read log content. A VictoriaLogs
+    query router was rejected because it would expose all log content,
+    audit events included.
+
+    Accepted by the owner on 2026-12-22 at 12:33, verbatim: "Freshness
+    option A." Option A is this scope: any PromQL instant query over all
+    metrics, no log content. Option B, a Traefik `QueryRegexp` allowlist of
+    exactly the Gatus queries, was not chosen.
 
 ## Architecture
 
