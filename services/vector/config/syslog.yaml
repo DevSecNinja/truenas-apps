@@ -91,11 +91,16 @@ transforms:
     condition: |
       ident = string(.identifier) ?? ""
       msg = string(.message) ?? ""
-      secret_key = r'(?i)\\?"[^"]*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)[^"]*\\?"\s*:\s*'
-      settled = replace(msg, r'(?i)\\?"[^"]*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)[^"]*\\?"\s*:\s*(?:\\?"<redacted>\\?"|\\?"\*+\\?"|null)', "")
+      # Complete, escape-aware member names in both encodings: a quote
+      # escaped inside a key must not end the name early.
+      plain_key = r'(?i)"(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:[^"\\]|\\.)*"\s*:\s*'
+      escaped_key = r'(?i)\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*'
+      settled = replace(msg, r'(?i)\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*(?:\\"<redacted>\\"|\\"\*+\\"|null)', "")
+      settled = replace(settled, r'(?i)"(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:[^"\\]|\\.)*"\s*:\s*(?:"<redacted>"|"\*+"|null)', "")
       match(ident, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
         !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
-        !match(settled, secret_key) &&
+        !match(settled, escaped_key) &&
+        !match(settled, plain_key) &&
         !match(msg, r'(?i)\b[A-Z0-9_]*(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=') &&
         !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
         !match(msg, r'(?i)(docker|podman)\b.*(exec|run)\b')

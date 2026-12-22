@@ -382,3 +382,43 @@ tests:
               assert!(!contains(m, "db-value"))
               assert!(!contains(m, "tok-value"))
               assert!(contains(m, "KEEP-ME"))
+
+  - name: an object or array under a key with an escaped quote fails closed in plain JSON
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Failed: {\"secret\\\"suffix\": {\"db\": \"s3cr3t\"}}"
+          .appname = "MIDDLEWARE"
+          .severity = "err"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Failed: {\"x\\\"token\": [\"t0k3n\"]}"
+          .appname = "MIDDLEWARE"
+          .severity = "err"
+          .timestamp = now()
+
+  - name: an object or array under a key with an escaped quote fails closed in nested event_data
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = encode_json({"method": "app.update", "params": [{"secret\"suffix": {"db": "s3cr3t"}}]})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          ed = encode_json({"method": "app.update", "params": [{"my\"api_key": ["k3y"]}]})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
