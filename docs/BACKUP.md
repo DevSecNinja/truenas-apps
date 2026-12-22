@@ -1210,12 +1210,26 @@ restore test, `scripts/gha-backup-restore-test-v5.sh`, pinned to
 | Previous 5.1.0 pin | 16 fixable HIGH/CRITICAL Alpine entries and 26 fixable entries in its Go binaries                                                                                                                                            |
 | Maintenance        | **Partial (medium confidence).** Releases roughly weekly (5.0.9 on 2026-11-04 through 5.2.0 on 2026-12-13); nfrastack/db-backup#607 and #608 fixed in 5.1.0 within days; no evidence of base-image rebuilds between releases |
 | Support policy     | Upstream fixes only the latest release ([SECURITY.md](https://github.com/nfrastack/db-backup/blob/5.0.11/SECURITY.md))                                                                                                       |
-| Digest soak        | 14-day soak for this digest ends **2026-12-27**                                                                                                                                                                              |
+| Digest soak        | 14-day soak would end **2026-12-27**; waived by the owner on 2026-12-22 for this digest only (see [Soak waiver](#db-backup-520-soak-waiver))                                                                                 |
 
 **Decision:** 5.2.0 is adopted only as the CI restore-test pin. It does not
 clear production rollout. The 7 fixable HIGH Alpine findings gate the Gatus
 pilot until upstream ships a rebuilt image or the owner accepts a reviewed
 exception. No exception is approved here.
+
+#### db-backup 5.2.0 Soak Waiver
+
+The owner granted a one-time soak waiver on **2026-12-22 at 12:52**, after 9 of
+the 14 days: "[#1555] lets accept the soak for now as this update has been in
+for quite a few days." It covers exactly this digest:
+
+```text
+docker.io/nfrastack/db-backup:5.2.0@sha256:947ca860df6379ea85863985c0e3c10b66ac37fb08d81b37cd47244f782c8c54
+```
+
+The waiver covers only the soak. It does not clear the vulnerability gate or
+the Gatus pilot rollout above. It does not apply to other digests or later
+updates, which soak as normal.
 
 **Synthetic evidence (local Podman, 2026-12-20, throwaway post-quantum key):**
 
