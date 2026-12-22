@@ -211,6 +211,7 @@
         "ghcr.io/home-assistant-libs/python-matter-server",
         "ghcr.io/coleifer/sqlite-web",
         "ghcr.io/bitwarden/lite",
+        "ghcr.io/devsecninja/excalidraw",
       ],
       overrideDatasource: "custom.first-seen",
       // Custom datasources have no default versioning.
@@ -232,6 +233,17 @@
         "ghcr.io/immich-app/immich-machine-learning",
       ],
       groupName: "immich",
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // Self-built from upstream source (services/excalidraw/README.md). Image
+      // scans can't see the npm packages bundled into its JavaScript, and the
+      // owner's exception for those covers one digest only, so every new tag
+      // needs owner review after its soak. Name only, so it still matches
+      // after the ledger rule's datasource override.
+      description: "Require owner review for the self-built Excalidraw image",
+      matchPackageNames: ["ghcr.io/devsecninja/excalidraw"],
       automerge: false,
       addLabels: ["merge: manual"],
     },

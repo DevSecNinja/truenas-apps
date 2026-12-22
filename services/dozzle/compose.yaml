@@ -220,58 +220,6 @@ services:
       timeout: 5s
       retries: 3
 
-  # Prints DCCD's per-run records (scripts/dccd.sh write_run_record) to stdout
-  # so Dozzle and its MCP can show which commit each run applied. DCCD runs
-  # as a host cron job; its journald output is not a container log. Reads one
-  # world-readable file, no network, no Docker socket.
-  dozzle-dccd-runs:
-    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
-    container_name: dozzle-dccd-runs
-    # Replay the last 20 records after a restart, then follow the file by
-    # name across DCCD's rename-based rotation.
-    command:
-      - "tail"
-      - "-n"
-      - "20"
-      - "-F"
-      - "/dccd/runs.log"
-    user: "3109:3109" # svc-app-dozzle; only reads the 0644 run log
-    deploy:
-      restart_policy:
-        condition: on-failure
-        max_attempts: 3
-        window: 120s
-    network_mode: none
-    env_file:
-      - path: ../shared/env/tz.env
-    mem_limit: 16m
-    pids_limit: 100
-    security_opt:
-      - no-new-privileges=true
-    cap_drop:
-      - ALL
-    read_only: true
-    volumes:
-      # DCCD creates <repo>/.dccd/runs.log before every deployment.
-      # create_host_path: false asks Compose not to create a root-owned
-      # directory in its place (some releases ignore it: docker/compose#13602).
-      - type: bind
-        source: ../../.dccd
-        target: /dccd
-        read_only: true
-        bind:
-          create_host_path: false
-    healthcheck:
-      test:
-        - "CMD"
-        - "test"
-        - "-r"
-        - "/dccd/runs.log"
-      interval: 60s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-
 networks:
   dozzle-frontend:
     name: dozzle-frontend
