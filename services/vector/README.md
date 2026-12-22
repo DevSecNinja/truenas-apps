@@ -86,7 +86,8 @@ Example queries in the VictoriaLogs UI:
 
 ```text
 {host="svlnas", job="docker", compose_service="dozzle"}
-{host="svlnas", job="journal", unit="dccd"}
+{host="svlnas", job="journal", identifier="dccd"}
+{host="svlnas", job="journal"} unit:="ssh.service"
 {job="truenas", identifier="MIDDLEWARE"} level:err
 {job="truenas", identifier="TNAUDIT_MIDDLEWARE"}
 {job="truenas", identifier="APP_LIFECYCLE"}
@@ -352,23 +353,23 @@ flowchart LR
 | `journal`        | `journald`      | Runs the image's `journalctl` on `/var/log/journal`; `current_boot_only: true`, `since_now: true` (see below)                                                              |
 | `journal_shape`  | `remap`         | Sets the fields in the next table; replaces each complete sudo `runenv` and `submitenv` JSON array with `"<redacted>"`; keeps only those fields, `message` and `timestamp` |
 | `journal_filter` | `filter`        | Applies the drops below                                                                                                                                                    |
-| `victorialogs`   | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,unit`; gzip; 256 MiB disk buffer that blocks when full                           |
+| `victorialogs`   | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,identifier`; gzip; 256 MiB disk buffer that blocks when full                     |
 
-| Field               | Value                                                                                                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `host`              | `HOSTNAME_OVERRIDE` (`svlnas`)                                                                                                                                           |
-| `job`               | `journal`                                                                                                                                                                |
-| `unit`              | Transport-aware: `SYSLOG_IDENTIFIER` for the `syslog` transport, otherwise `_SYSTEMD_UNIT`. Cron-run `logger -t dccd` lines get `unit=dccd` instead of `session-N.scope` |
-| `syslog_identifier` | `SYSLOG_IDENTIFIER`                                                                                                                                                      |
-| `transport`         | `_TRANSPORT`                                                                                                                                                             |
-| `level`             | From `PRIORITY` (`emerg` to `debug`; `info` when missing)                                                                                                                |
-| `pid`               | `_PID`                                                                                                                                                                   |
+| Field        | Value                                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `host`       | `HOSTNAME_OVERRIDE` (`svlnas`)                                                                                                                   |
+| `job`        | `journal`                                                                                                                                        |
+| `unit`       | `_SYSTEMD_UNIT` only; left out when the entry has none (kernel, some syslog senders). Cron-run `logger -t dccd` lines get `unit=session-N.scope` |
+| `identifier` | `SYSLOG_IDENTIFIER`, the syslog tag; left out when absent. Cron-run `logger -t dccd` lines get `identifier=dccd`                                 |
+| `transport`  | `_TRANSPORT`                                                                                                                                     |
+| `level`      | From `PRIORITY` (`emerg` to `debug`; `info` when missing)                                                                                        |
+| `pid`        | `_PID`                                                                                                                                           |
 
 `journal_filter` drops, in this order:
 
 | Drop                                                                                                       | Reason                                                                                                         |
 | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| sudo audit records (`syslog_identifier=sudo`)                                                              | They carry each command's argv                                                                                 |
+| sudo audit records (`identifier=sudo`)                                                                     | They carry each command's argv                                                                                 |
 | Any line whose `runenv` or `submitenv` is still not a string                                               | Fails closed when the redaction did not match, for example on a truncated array                                |
 | `dccd` lines with a secret-looking assignment                                                              | A name containing `PASSWORD`, `PASSPHRASE`, `SECRET`, `TOKEN` or `API_KEY`, followed by `=` (case-insensitive) |
 | SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run` | Warehouse privacy (owner decision 2026-12-21); the same regexes as Alloy's `cloud_filter`                      |
@@ -753,10 +754,10 @@ for the normal 14 days.
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/vector/config.bats`              | Offline static checks, 9 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitors of `vector`, `vector-journal` and `vector-syslog` |
 | `tests/vector/e2e/helpers.bash`         | Shared by the E2E tests: the pinned test image `VECTOR_TEST_IMAGE` and the opt-in check                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `tests/vector/e2e/pipeline.bats`        | Opt-in E2E: runs `vector test` with the unit tests below against all three pipelines and expects every case to pass: 14 for `config/vector.yaml`, 9 for `config/journal.yaml` and 12 for `config/syslog.yaml`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `tests/vector/e2e/pipeline.bats`        | Opt-in E2E: runs `vector test` with the unit tests below against all three pipelines and expects every case to pass: 14 for `config/vector.yaml`, 11 for `config/journal.yaml` and 12 for `config/syslog.yaml`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `tests/vector/e2e/replay.bats`          | Opt-in E2E: runs the real pipeline (sink swapped for stdout) against the real socket proxy image, restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut, checks that Vector re-watched the streams after the restart and the quiet container again after the idle cut, then checks that every line is shipped exactly once with no gaps. Fails on duplicated lines when `docker_dedupe` is bypassed                                                                                                                                                                                                                                                                                                                      |
 | `tests/vector/docker.vector-test.yaml`  | Vector's own unit tests, 14 cases: labels, the opt-out label, both warehouse project names, the 15-minute replay window and the retry-gap keep, the dedupe key, the Docker and Podman `none`-driver errors as separate cases, the `none`-driver wording from another container (kept) and other Vector errors (kept)                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `tests/vector/journal.vector-test.yaml` | Vector's own unit tests for the journal pipeline, 9 cases: the labels and transport-aware unit of a `dccd` line, a `stdout` service's unit and level, the sudo drop, `runenv` and `submitenv` redaction under another tag, the fail-closed truncated array, the `dccd` secret drop, SQL clients and `docker`/`podman` `exec` or `run`, PAM session noise and the 167-hour limit. With the filter forced to `true`, the 6 drop tests fail                                                                                                                                                                                                                                                                                                       |
+| `tests/vector/journal.vector-test.yaml` | Vector's own unit tests for the journal pipeline, 11 cases: `unit` and `identifier` for `dccd`, `stdout` and `CRON` lines, both left out when absent, the sudo drop, `runenv` and `submitenv` redaction under another tag, the fail-closed truncated array, the `dccd` secret drop, SQL clients and `docker`/`podman` `exec` or `run`, PAM session noise and the 167-hour limit. With the filter forced to `true`, the 6 drop tests fail                                                                                                                                                                                                                                                                                                       |
 | `tests/vector/syslog.vector-test.yaml`  | Vector's own unit tests for the TrueNAS syslog pipeline, 12 cases with one input each, because `vector test` passes a condition when any output event matches it: the labels and dropped fields; middleware audit, app lifecycle and zettarepl lines kept, with the `info` fallback; the decoder's `emergency`, `critical` and `warn` severities mapped to `emerg`, `crit` and `warning`; the journal part of the stream dropped (`sshd`, `dccd`, `kernel`, no program); `sudo` and `TNAUDIT_SYSTEM` dropped; `runenv` and `submitenv` redaction; a truncated `runenv` fails closed; a secret assignment, an SQL client and `docker exec` dropped. With `truenas_filter` forced to `true`, the 4 drop cases fail                               |
 | `tests/alloy/logging.bats`              | Also checks that Alloy drops every svlnas Docker target after setting the `host` label                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
@@ -782,7 +783,8 @@ UID 3146 with the `systemd-journal` group, a read-only root and
 
 - The Docker health check passed.
 - A `logger -t dccd` marker arrived once, with `unit=dccd` and
-    `level=notice`.
+    `level=notice`. The tag has since moved to `identifier=dccd`, and `unit`
+    now holds the systemd unit.
 - A secret assignment line and a `docker exec ... psql` line were dropped.
 - A marker logged while `vector-journal` was stopped arrived exactly once
     after it started again (see [Restarts and Gaps](#restarts-and-gaps)).
@@ -816,7 +818,7 @@ its journal. svlnas metrics already go to the local VictoriaMetrics since
 Query svlnas logs in the VictoriaLogs UI at
 `https://victoria-logs.${DOMAINNAME}/select/vmui/`, for example
 `{host="svlnas", job="docker", compose_service="dozzle"}` or
-`{host="svlnas", job="journal", unit="dccd"}`.
+`{host="svlnas", job="journal", identifier="dccd"}`.
 
 ## Rollout After Merge
 
@@ -889,7 +891,7 @@ Alloy's svlnas journal reader is already stalled.
 The next scheduled DCCD run deploys the change. Post-deploy checks:
 
 - Gatus shows `docker_vector-journal` healthy.
-- In the VictoriaLogs UI, `{host="svlnas", job="journal", unit="dccd"}`
+- In the VictoriaLogs UI, `{host="svlnas", job="journal", identifier="dccd"}`
     shows recent dccd lines.
 - `{host="svlnas", job="journal"} psql` returns nothing.
 - Grafana Cloud no longer receives `{host="svlnas"}` logs, while
