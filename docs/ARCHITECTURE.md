@@ -2105,12 +2105,13 @@ flowchart LR
     Mon --> VL
 ```
 
-| Router                     | Entrypoint   | Match and middleware                                                                                                                                                | Purpose                                         |
-| -------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `victoria-logs-monitor`    | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file`                                                                                                     | Gatus                                           |
-| `victoria-logs-rtr`        | `https`      | ``Host(`victoria-logs.${DOMAINNAME}`)`` and ``Path(`/`)`` or ``PathPrefix(`/select/`)``; `chain-auth@file`                                                          | Web UI at `/select/vmui/` and the `/select` API |
-| `victoria-metrics-monitor` | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file`                                                                                                     | Gatus                                           |
-| `victoria-metrics-rtr`     | `https`      | ``Host(`victoria-metrics.${DOMAINNAME}`)`` and `/`, `/vmui`, `/vmui/*`, exact read-only `/api/v1/` query and status paths, and five VMUI helpers; `chain-auth@file` | VMUI and the read-only query API                |
+| Router                           | Entrypoint   | Match and middleware                                                                                                                                                | Purpose                                                                                  |
+| -------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `victoria-logs-monitor`          | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file`                                                                                                     | Gatus                                                                                    |
+| `victoria-logs-rtr`              | `https`      | ``Host(`victoria-logs.${DOMAINNAME}`)`` and ``Path(`/`)`` or ``PathPrefix(`/select/`)``; `chain-auth@file`                                                          | Web UI at `/select/vmui/` and the `/select` API                                          |
+| `victoria-metrics-monitor`       | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file`                                                                                                     | Gatus                                                                                    |
+| `victoria-metrics-query-monitor` | `monitoring` | Host, exact ``Path(`/api/v1/query`)`` and `GET`; `chain-no-auth@file`                                                                                               | Gatus `TrueNAS syslog - freshness`; instant queries only, the query string is not pinned |
+| `victoria-metrics-rtr`           | `https`      | ``Host(`victoria-metrics.${DOMAINNAME}`)`` and `/`, `/vmui`, `/vmui/*`, exact read-only `/api/v1/` query and status paths, and five VMUI helpers; `chain-auth@file` | VMUI and the read-only query API                                                         |
 
 The UI routers allowlist read paths only. Write, import and insert endpoints,
 admin delete, snapshots, `/internal/*`, `/flags`, `/metrics` and `/-/reload`
@@ -2440,42 +2441,43 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 - Use `PathPrefix` only when an exact path is impossible. Add the router to `PREFIX_ROUTERS` in `tests/monitoring/routers.bats` with a comment giving the reason. ``PathPrefix(`/`)`` is never allowed.
 - Every router must set `entrypoints`. No entrypoint sets `asDefault`, so a router without `entrypoints` attaches to every entrypoint, including `monitoring` and `metrics`, and serves the full app there. This includes routers in server overrides that replace the labels with `labels: !override` (the svlazext AdGuard and Traefik Forward Auth routers). Pinning such routers to `https` does not change client behavior, because the `http` entrypoint redirects to `https` at the entrypoint level.
 
-| Router                         | Health path                          | Note                                                                     |
-| ------------------------------ | ------------------------------------ | ------------------------------------------------------------------------ |
-| `adguard-monitor`              | `/`                                  |                                                                          |
-| `alloy-monitor`                | `/-/ready`                           | svlazext override uses Host `alloy-ext`                                  |
-| `bitwarden-monitor`            | `/alive`                             | Gatus URL changed from `/`; matches the container healthcheck            |
-| `changedetection-monitor`      | `/static/favicons/favicon-32x32.png` | Bundled static asset; the main router uses `chain-auth@file`             |
-| `dawarich-monitor`             | `/api/v1/health`                     |                                                                          |
-| `dozzle-monitor`               | `/healthcheck`                       |                                                                          |
-| `drawio-monitor`               | `/`                                  |                                                                          |
-| `echo-server-monitor`          | `/`                                  |                                                                          |
-| `esphome-monitor`              | `/`                                  | Login page while ESPHome login is enabled                                |
-| `excalidraw-monitor`           | `/`                                  |                                                                          |
-| `frigate-monitor`              | `/api/version`                       |                                                                          |
-| `home-assistant-monitor`       | `/`                                  | Frontend shell; Home Assistant enforces its own login                    |
-| `homepage-monitor`             | `/api/healthcheck`                   | Gatus URL changed from `/`                                               |
-| `immich-monitor`               | `/api/server/ping`                   |                                                                          |
-| `karakeep-monitor`             | `/api/health`                        |                                                                          |
-| `memos-monitor`                | `/healthz`                           | Gatus URL changed from `/`                                               |
-| `metube-monitor`               | `/`                                  | Static SPA shell                                                         |
-| `openclaw-monitor`             | `/healthz`                           |                                                                          |
-| `outline-monitor`              | `/_health`                           |                                                                          |
-| `plex-monitor`                 | `/identity`                          |                                                                          |
-| `pocket-id-monitor`            | `/healthz`                           | Access logs disabled, like `pocket-id-rtr`                               |
-| `sqlite-web-monitor`           | `/`                                  | Database overview page                                                   |
-| `traefik-forward-auth-monitor` | `/healthz`                           |                                                                          |
-| `traefik-monitor`              | `/ping`                              | Serves `ping@internal`, never `api@internal` (see below)                 |
-| `trek-monitor`                 | `/api/health/ready`                  |                                                                          |
-| `tubesync-monitor`             | `/`                                  | `/healthcheck` returns 403 to non-localhost clients                      |
-| `unifi-guest-monitor`          | `/guest/s/default/`                  | Static endpoint in `services/gatus/config/config.yaml`                   |
-| `unifi-monitor`                | `/status`                            | Gatus URL changed from `/`, which redirected to `/manage`                |
-| `vector-journal-monitor`       | `/health`                            | `vector-journal`'s Vector API on `:8686`; no UI router and no DNS record |
-| `vector-monitor`               | `/health`                            | Vector API on `:8686`; no UI router and no DNS record                    |
-| `vector-syslog-monitor`        | `/health`                            | `vector-syslog`'s Vector API on `:8686`; no UI router and no DNS record  |
-| `victoria-logs-monitor`        | `/health`                            |                                                                          |
-| `victoria-metrics-monitor`     | `/health`                            |                                                                          |
-| `vmagent-monitor`              | `/health`                            | vmagent on `172.30.100.146:8429`; no UI router and no DNS record         |
+| Router                           | Health path                          | Note                                                                                                                  |
+| -------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `adguard-monitor`                | `/`                                  |                                                                                                                       |
+| `alloy-monitor`                  | `/-/ready`                           | svlazext override uses Host `alloy-ext`                                                                               |
+| `bitwarden-monitor`              | `/alive`                             | Gatus URL changed from `/`; matches the container healthcheck                                                         |
+| `changedetection-monitor`        | `/static/favicons/favicon-32x32.png` | Bundled static asset; the main router uses `chain-auth@file`                                                          |
+| `dawarich-monitor`               | `/api/v1/health`                     |                                                                                                                       |
+| `dozzle-monitor`                 | `/healthcheck`                       |                                                                                                                       |
+| `drawio-monitor`                 | `/`                                  |                                                                                                                       |
+| `echo-server-monitor`            | `/`                                  |                                                                                                                       |
+| `esphome-monitor`                | `/`                                  | Login page while ESPHome login is enabled                                                                             |
+| `excalidraw-monitor`             | `/`                                  |                                                                                                                       |
+| `frigate-monitor`                | `/api/version`                       |                                                                                                                       |
+| `home-assistant-monitor`         | `/`                                  | Frontend shell; Home Assistant enforces its own login                                                                 |
+| `homepage-monitor`               | `/api/healthcheck`                   | Gatus URL changed from `/`                                                                                            |
+| `immich-monitor`                 | `/api/server/ping`                   |                                                                                                                       |
+| `karakeep-monitor`               | `/api/health`                        |                                                                                                                       |
+| `memos-monitor`                  | `/healthz`                           | Gatus URL changed from `/`                                                                                            |
+| `metube-monitor`                 | `/`                                  | Static SPA shell                                                                                                      |
+| `openclaw-monitor`               | `/healthz`                           |                                                                                                                       |
+| `outline-monitor`                | `/_health`                           |                                                                                                                       |
+| `plex-monitor`                   | `/identity`                          |                                                                                                                       |
+| `pocket-id-monitor`              | `/healthz`                           | Access logs disabled, like `pocket-id-rtr`                                                                            |
+| `sqlite-web-monitor`             | `/`                                  | Database overview page                                                                                                |
+| `traefik-forward-auth-monitor`   | `/healthz`                           |                                                                                                                       |
+| `traefik-monitor`                | `/ping`                              | Serves `ping@internal`, never `api@internal` (see below)                                                              |
+| `trek-monitor`                   | `/api/health/ready`                  |                                                                                                                       |
+| `tubesync-monitor`               | `/`                                  | `/healthcheck` returns 403 to non-localhost clients                                                                   |
+| `unifi-guest-monitor`            | `/guest/s/default/`                  | Static endpoint in `services/gatus/config/config.yaml`                                                                |
+| `unifi-monitor`                  | `/status`                            | Gatus URL changed from `/`, which redirected to `/manage`                                                             |
+| `vector-journal-monitor`         | `/health`                            | `vector-journal`'s Vector API on `:8686`; no UI router and no DNS record                                              |
+| `vector-monitor`                 | `/health`                            | Vector API on `:8686`; no UI router and no DNS record                                                                 |
+| `vector-syslog-monitor`          | `/health`                            | `vector-syslog`'s Vector API on `:8686`; no UI router and no DNS record                                               |
+| `victoria-logs-monitor`          | `/health`                            |                                                                                                                       |
+| `victoria-metrics-monitor`       | `/health`                            |                                                                                                                       |
+| `victoria-metrics-query-monitor` | `/api/v1/query`                      | Static endpoint in `services/gatus/config/config.yaml`; instant queries only, any metric readable by the Gatus subnet |
+| `vmagent-monitor`                | `/health`                            | vmagent on `172.30.100.146:8429`; no UI router and no DNS record                                                      |
 
 An upstream release can rename the changedetection static asset; the check then fails until the `Path()` and `gatus.url` point at a file that exists. See [changedetection.io monitoring](services/changedetection.md#monitoring) and [Pocket ID monitoring](services/pocket-id.md#monitoring).
 
@@ -2484,6 +2486,7 @@ Some health paths still return data, reachable only from the Gatus subnet:
 - SQLite Web `/` is the database overview: table names and database metadata, no rows. Table pages, `/query/` and `POST` return 404 on `:8444`.
 - Plex `/identity` returns the machine identifier and version.
 - Frigate `/api/version` returns the version. UniFi `/status` returns the version and the server UUID.
+- VictoriaMetrics `/api/v1/query` answers any PromQL instant query over every metric, never log content. See [Victoria monitoring query router](services/victoria.md#monitoring-query-router).
 
 `tests/monitoring/routers.bats` enforces the scope offline. It runs in the `monitoring-router-tests` lefthook pre-commit command and in the Tests workflow, and fails when:
 

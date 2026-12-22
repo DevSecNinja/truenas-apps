@@ -131,6 +131,28 @@ q() { yq -r "$1" "${COMPOSE}"; }
     run yq -r '[.sinks.victorialogs.endpoints[0], .sinks.victorialogs.query._stream_fields, .sinks.victorialogs.inputs[0]] | join(" ")' "${syslog}"
     assert_output 'http://victoria-logs:9428/insert/elasticsearch/ host,job,identifier truenas_filter'
 }
+
+@test "vector-syslog's freshness exporter serves one tagless counter that vmagent scrapes" {
+    local syslog="${REPO_ROOT}/services/vector/config/syslog.yaml"
+    # Counted before the filter, from the source itself.
+    run yq -r '.transforms.truenas_received | [.type, (.inputs | join(","))] | join(" ")' "${syslog}"
+    assert_output 'log_to_metric truenas'
+    run yq -r '.transforms.truenas_received.metrics | length' "${syslog}"
+    assert_output '1'
+    run yq -r '.transforms.truenas_received.metrics[0] | [.type, .namespace, .name, (.tags // {} | length)] | join(" ")' "${syslog}"
+    assert_output 'counter truenas_syslog received_lines_total 0'
+    run yq -r '.sinks.freshness | [.type, .address, (.inputs | join(","))] | join(" ")' "${syslog}"
+    assert_output 'prometheus_exporter 0.0.0.0:9598 truenas_received'
+    # A counter that expires between lines would restart at 1 and hide activity.
+    [ "$(yq -r '.sinks.freshness.flush_period_secs' "${syslog}")" = "0" ]
+    # Never published: vmagent reaches it over victoria-backend.
+    run q '.services."vector-syslog".ports[]'
+    refute_output --partial '9598'
+    run yq -r '.scrape_configs[] | select(.job_name == "vector-syslog") | .static_configs[0].targets[0]' "${REPO_ROOT}/services/vmagent/config/scrape.yml"
+    assert_output 'vector-syslog:9598'
+    run yq -r '.services.vmagent.networks | keys | .[]' "${REPO_ROOT}/services/vmagent/compose.yaml"
+    assert_line 'victoria-backend'
+}
 @test "networks: the proxy is internal-only and Vector pushes over victoria-backend" {
     [ "$(q '.services."vector-docker-proxy".networks | join(",")')" = "vector-backend" ]
     [ "$(q '.networks."vector-backend".internal')" = "true" ]

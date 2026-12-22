@@ -126,6 +126,16 @@ services:
       - "gatus.headers.Host=victoria-metrics.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      ## TrueNAS syslog freshness (issue #1638): the static Gatus endpoint in
+      ## services/gatus/config/config.yaml runs one instant query. GET on the
+      ## exact query path only: no query_range, export, series or admin paths.
+      ## The query string is not pinned, so the Gatus subnet can read any
+      ## metric through it, but never log content.
+      - "traefik.http.routers.victoria-metrics-query-monitor.rule=Host(`victoria-metrics.${DOMAINNAME}`) && Path(`/api/v1/query`)
+        && Method(`GET`)"
+      - "traefik.http.routers.victoria-metrics-query-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.victoria-metrics-query-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.victoria-metrics-query-monitor.service=victoria-metrics-svc"
 
   victoria-logs:
     image: docker.io/victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
