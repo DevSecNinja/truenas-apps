@@ -1746,8 +1746,29 @@ pull_compose_images_tolerant() {
     log_data INFO "Pulling images for ${app_name}" <<<"${pull_output}"
 }
 
-# Run `docker compose ... up -d --build --quiet-pull --wait --wait-timeout`,
-# tolerating the case where one or more services have no healthcheck.
+# Log each orphan container that `up --remove-orphans` removed, from the
+# "Container <name> Removed" lines in its output. Callers discard stdout, so
+# this warns on stderr: a removed container must stay visible.
+# Arguments: $1 = app name, $2 = Compose output
+log_removed_orphans() {
+    local app_name="$1" output="$2" container
+    while IFS= read -r container; do
+        [ -n "${container}" ] || continue
+        log_warn "${app_name}: removed orphan container ${container} (its service is no longer in the Compose file)"
+    done < <(printf '%s\n' "${output}" | awk '
+        {
+            for (i = 1; i < NF; i++) {
+                if ($i == "Container" && $(i + 2) == "Removed") {
+                    print $(i + 1)
+                }
+            }
+        }
+    ' | sort -u)
+}
+
+# Run `docker compose ... up -d --build --quiet-pull --wait --wait-timeout
+# --remove-orphans`, tolerating the case where one or more services have no
+# healthcheck.
 #
 # Compose's `--wait` exits non-zero immediately with the message
 #   "container <name> has no healthcheck configured"
@@ -1772,8 +1793,12 @@ compose_up_wait_tolerant() {
     shift
     local out rc
     _COMPOSE_UP_OUTPUT=""
-    out=$(run_compose_command "$@" up -d --build --quiet-pull --wait --wait-timeout "${WAIT_TIMEOUT}" 2>&1)
+    # --remove-orphans removes containers of services deleted from this
+    # project's Compose files. Compose keeps containers of services a profile
+    # disables and exited one-shot services, because both are still defined.
+    out=$(run_compose_command "$@" up -d --build --quiet-pull --wait --wait-timeout "${WAIT_TIMEOUT}" --remove-orphans 2>&1)
     rc=$?
+    log_removed_orphans "${app_name}" "${out}"
     if [ "${rc}" -eq 0 ]; then
         record_container_restarts "${app_name}" "${out}"
         return 0
