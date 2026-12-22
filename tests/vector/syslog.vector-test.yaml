@@ -182,6 +182,44 @@ tests:
               assert_eq!(.name, "audit_rejected_total")
               assert_eq!(.namespace, "truenas_syslog")
 
+  - name: only rejected audit records reach the reject counter
+    no_outputs_from:
+      - truenas_audit_rejects
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "[2026/12/22 09:00:00] (INFO) middlewared.plugins.pool: Pool healthy"
+          .appname = "MIDDLEWARE"
+          .severity = "info"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "AUTHENTICATION", "event_data": "{}", "success": false}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: a failed API-key login on a password session keeps the attempted credential type
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          sd = encode_json({"protocol": "WEBSOCKET", "credentials": {"credentials": "LOGIN_PASSWORD", "credentials_data": {"username": "truenas_admin"}}})
+          ed = encode_json({"credentials": {"credentials": "API_KEY", "credentials_data": {"username": null, "api_key": "9-AnotherKeyValue"}}, "error": "Invalid API key"})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"addr": "192.0.2.10", "user": "truenas_admin", "svc": "MIDDLEWARE", "svc_data": sd, "event": "AUTHENTICATION", "event_data": ed, "success": false}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.audit_credentials, "API_KEY")
+              assert!(!contains(encode_json(.), "AnotherKeyValue"))
+
   - name: app lifecycle lines are kept
     inputs:
       - insert_at: truenas_shape

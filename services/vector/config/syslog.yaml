@@ -96,10 +96,13 @@ transforms:
         }
         event = string(a.event) ?? ""
         method = if event == "METHOD_CALL" { get(ed, ["method"]) ?? null } else { null }
-        # The credential type only, from the session or, for a login
-        # attempt, from the presented credentials.
+        # The credential type only. A login attempt records the presented
+        # credentials in event_data, which win over the session's own.
         ctype = get(sd, ["credentials", "credentials"]) ?? null
-        if ctype == null { ctype = get(ed, ["credentials", "credentials"]) ?? null }
+        if event == "AUTHENTICATION" {
+          attempted = get(ed, ["credentials", "credentials"]) ?? null
+          if attempted != null { ctype = attempted }
+        }
         protocol = get(sd, ["protocol"]) ?? null
         want_svc = if ident == "TNAUDIT_SMB" { "SMB" } else { "MIDDLEWARE" }
         ok = ok &&
@@ -196,12 +199,19 @@ transforms:
         name: received_lines_total
 
   # Audit records truenas_shape could not parse or validate (issue #1646).
-  # They are dropped, so this counter is the only trace. No tags. The series
-  # appears with the first rejected record.
+  # They are dropped, so this counter is the only trace. Only rejected
+  # records reach it: log_to_metric counts a missing field as an error.
+  truenas_audit_rejects:
+    type: filter
+    inputs:
+      - truenas_shape
+    condition: exists(.audit_rejected)
+
+  # No tags. The series appears with the first rejected record.
   truenas_audit_rejected:
     type: log_to_metric
     inputs:
-      - truenas_shape
+      - truenas_audit_rejects
     metrics:
       - type: counter
         field: audit_rejected

@@ -169,8 +169,10 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_output --partial '.audit_rejected = true'
     run yq -r '.transforms.truenas_filter.condition' "${syslog}"
     assert_output --partial '!(bool(.audit_rejected) ?? false)'
+    run yq -r '.transforms.truenas_audit_rejects | [.type, (.inputs | join(",")), .condition] | join(" ")' "${syslog}"
+    assert_output 'filter truenas_shape exists(.audit_rejected)'
     run yq -r '.transforms.truenas_audit_rejected | [.type, (.inputs | join(","))] | join(" ")' "${syslog}"
-    assert_output 'log_to_metric truenas_shape'
+    assert_output 'log_to_metric truenas_audit_rejects'
     run yq -r '.transforms.truenas_audit_rejected.metrics[0] | [.type, .field, .namespace, .name, (.tags // {} | length)] | join(" ")' "${syslog}"
     assert_output 'counter audit_rejected truenas_syslog audit_rejected_total 0'
 }
