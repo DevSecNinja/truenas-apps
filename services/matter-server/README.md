@@ -12,11 +12,19 @@ Matter is the emerging open standard for smart home device interoperability. The
 
 ## Access
 
-| Endpoint                 | Protocol  | Description                                        |
-| ------------------------ | --------- | -------------------------------------------------- |
-| `ws://localhost:5580/ws` | WebSocket | Home Assistant connects via the Matter integration |
+| Endpoint                       | Protocol  | Description                                        |
+| ------------------------------ | --------- | -------------------------------------------------- |
+| `ws://<svlnas-lan-ip>:5580/ws` | WebSocket | Home Assistant connects via the Matter integration |
 
 Matter Server has no web UI. Home Assistant connects to it via WebSocket on port 5580. Configure the URL in HA's Matter integration settings.
+
+Use the SVLNAS LAN IP, which is the address set by `MATTER_LISTEN_ADDRESS` (default `192.168.1.30`, giving `ws://192.168.1.30:5580/ws`). Do **not** accept the `ws://localhost:5580/ws` default that Home Assistant pre-fills:
+
+- Home Assistant runs on bridge networks, so `localhost` inside its container is Home Assistant itself, not the host.
+- Matter Server runs with `network_mode: host` and binds the WebSocket API only to `127.0.0.1` (for its own healthcheck) and `MATTER_LISTEN_ADDRESS`.
+- `host.docker.internal` (via `extra_hosts: host-gateway`) also does not work: it resolves to a Docker bridge gateway address, which is not a listen address.
+
+A hostname such as `svlnas.<domain>` also resolves to the same IP through AdGuard/Unbound, but it adds a DNS dependency to the Matter connection. The literal IP is the more robust choice.
 
 ## Architecture
 
@@ -30,6 +38,8 @@ Matter Server has no web UI. Home Assistant connects to it via WebSocket on port
 - `read_only: true` with tmpfs for `/tmp`
 - `user: "3124:3124"` — runs as non-root
 - `cap_add: NET_RAW` — required for mDNS multicast on the host network
+- `--listen-address` limits the WebSocket API to `127.0.0.1` and the LAN IP instead of every host interface
+- Port 5580 is reachable from the LAN by design. If tighter exposure is wanted later, a host firewall rule on SVLNAS limiting port 5580 to Home Assistant and the Gatus monitor is the recommended approach.
 
 ### Init Container
 
@@ -53,7 +63,7 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 1. Create the dataset `vm-pool/apps/services/matter-server` in TrueNAS
 2. Create TrueNAS service account `svc-app-matter` (UID/GID 3124)
 3. Deploy the stack
-4. In Home Assistant, add the Matter integration and point it to `ws://localhost:5580/ws`
+4. In Home Assistant, add the Matter integration and replace the pre-filled `ws://localhost:5580/ws` with the SVLNAS LAN IP, e.g. `ws://192.168.1.30:5580/ws` (see [Access](#access))
 5. Commission Matter devices through the Home Assistant UI
 
 ## Known Issues
