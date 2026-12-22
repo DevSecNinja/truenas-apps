@@ -68,6 +68,8 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [TREK exporter](services/trek-export/README.md)                                               | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**         |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
+| [Vector](services/vector/README.md)                                                           | Log collector shipping svlnas Docker container logs to the local VictoriaLogs                                         |
+| [Victoria](services/victoria/README.md)                                                       | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                    |
 | [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18, one schema per export source; **TripIt loader; initial deployment pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
@@ -192,6 +194,8 @@ vm-pool/apps/services/trek
 vm-pool/apps/services/trek-export
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
+vm-pool/apps/services/vector        # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app
@@ -277,34 +281,6 @@ Run it as a TrueNAS cron job:
 ```sh
 bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -k /mnt/vm-pool/apps/age.key
 ```
-
-### Checking the Applied Commit
-
-Every run that gets past the deployment lock and the maintenance marker check writes one run record on exit. It goes to the journal (tag `dccd`, shipped to Grafana Cloud by Alloy) and to `<repo>/.dccd/runs.log` (gitignored, rotated to `runs.log.1` at 1000 lines):
-
-```text
-dccd_run result=ok ts=2026-12-19T20:15:03Z host=svlnas action=deploy scope=truenas old_sha=<40-hex> new_sha=<40-hex> recreated=adguard,traefik failed=none exit=0 duration=84s
-```
-
-- `result`: `ok`, `failed` (non-zero exit or any app error, including a failed backup check) or `skipped` (nothing to deploy)
-- `action`: `deploy`, `decrypt` (`-D`) or `remove` (`-R`); `scope`: `truenas`, `server:<name>`, `app:<name>` or `all`
-- `old_sha`: commit before the pull; `new_sha`: full commit checked out at exit (the applied commit)
-- `recreated` / `failed`: containers Compose recreated or restarted, and apps that failed, or `none`
-
-Fields hold only fixed tokens (SHAs, host, app and container names, counts), never secrets, environment values or commit subjects.
-
-To confirm a merge was applied, compare the full merge commit SHA with `new_sha`:
-
-- **Dozzle (svlnas only)**: open container `dozzle-dccd-runs` and search for the SHA, or use the Dozzle MCP to search `dozzle-dccd-runs` for `new_sha=<sha>`. See [DCCD Run Records](services/dozzle/README.md#dccd-run-records).
-- **On the host**:
-
-  ```sh
-  tail -n 5 /mnt/vm-pool/apps/.dccd/runs.log   # svlnas
-  tail -n 5 /opt/apps/.dccd/runs.log           # svlazext
-  sudo journalctl -t dccd --since -2h --no-pager | grep -F 'dccd_run ' | grep -v -e '@cee' -e runenv
-  ```
-
-`result=skipped` with `new_sha=<merge sha>` still proves the host is at that commit; nothing needed recreating. `recreated=` lists what the run actually restarted.
 
 ### Multi-Server Deployment
 

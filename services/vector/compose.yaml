@@ -1,0 +1,249 @@
+---
+# Vector log collector for this host (issue #1523). Ships Docker container logs
+# to the local VictoriaLogs (victoria stack) over the internal victoria-backend
+# network. Docker is reached only through the read-only vector-docker-proxy.
+# vector-journal ships the host's systemd journal the same way. Replaces
+# Alloy's Docker log and journal pipelines on svlnas; svlazext keeps Alloy.
+
+services:
+  # Validates the deploy-time secret, then prepares Vector's data directories
+  # (sink disk buffers; the journal reader's checkpoint) for svc-app-vector
+  # (UID 3146).
+  vector-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: vector-init
+    environment:
+      DOMAINNAME: ${DOMAINNAME:-}
+    env_file:
+      - path: ../shared/env/tz.env
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to chown ./data/vector* to 3146:3146
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        case "$${DOMAINNAME}" in
+          ""|GENERATE|CHANGE_ME)
+            echo "ERROR: vector requires a populated DOMAINNAME" >&2
+            exit 1
+            ;;
+        esac
+        mkdir -p /data/vector /data/vector-journal
+        chown 3146:3146 /data/vector /data/vector-journal
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/data/vector-journal"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  vector:
+    # Docker Hardened Image (multi-arch index). Adopted under the owner's
+    # one-time soak waiver for this exact digest; see README.md.
+    image: dhi.io/vector:0.64.0-debian13@sha256:ca9125009683649bc4a7bef9f3eeef202b9432aa9f5b6b4c3bfa23d286225120
+    container_name: vector
+    # docker_logs skips the container whose ID starts with this hostname. The
+    # default hostname is the container ID, which would hide Vector's own logs
+    # (sink errors included) from the pipeline.
+    hostname: vector
+    depends_on:
+      vector-init:
+        condition: service_completed_successfully
+      vector-docker-proxy:
+        condition: service_healthy
+    user: "3146:3146" # svc-app-vector
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      - HOSTNAME_OVERRIDE=svlnas
+    command:
+      - --config
+      - /etc/vector/vector.yaml
+    restart: on-failure:3
+    networks:
+      - vector-frontend
+      - vector-backend
+      # Push path to victoria-logs; internal, no Traefik.
+      - victoria-backend
+    mem_limit: ${VECTOR_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config:/etc/vector:ro
+      - ./data/vector:/var/lib/vector
+    healthcheck:
+      # Distroless image without a shell or probe tools; Gatus probes /health.
+      disable: true
+    labels:
+      # Traefik: Gatus health check only (no UI)
+      - "traefik.enable=true"
+      - "traefik.docker.network=vector-frontend"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.vector-monitor.rule=Host(`vector.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.vector-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.vector-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.vector-monitor.service=vector-svc"
+      - "traefik.http.services.vector-svc.loadbalancer.server.port=8686"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=vector.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # Host systemd journal. Upstream Debian image, not DHI: the journald source
+  # runs journalctl, which the DHI image lacks. Adopted under the owner's
+  # exception with reviewed HIGH findings; see README.md and .trivyignore.yaml.
+  vector-journal:
+    image: docker.io/timberio/vector:0.64.0-debian@sha256:7082f74b3b403057f75fdde4233a61e91c665b3c94106cd1792b86c2a5042a63
+    container_name: vector-journal
+    hostname: vector-journal
+    depends_on:
+      vector-init:
+        condition: service_completed_successfully
+    user: "3146:3146" # svc-app-vector
+    # systemd-journal GID on svlnas: journal files are 0640
+    # root:systemd-journal. Check with `getent group systemd-journal`.
+    group_add:
+      - "102"
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      - HOSTNAME_OVERRIDE=svlnas
+    command:
+      - --config
+      - /etc/vector/journal.yaml
+    restart: on-failure:3
+    networks:
+      - vector-frontend
+      # Push path to victoria-logs; internal, no Traefik.
+      - victoria-backend
+    mem_limit: ${VECTOR_JOURNAL_MEM_LIMIT:-256m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config:/etc/vector:ro
+      # Cursor checkpoint and sink disk buffer.
+      - ./data/vector-journal:/var/lib/vector
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    healthcheck:
+      # No curl or wget in the image; bash's /dev/tcp asks Vector's API.
+      test:
+        - "CMD"
+        - "bash"
+        - "-c"
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8686 &&
+          printf 'GET /health HTTP/1.0\r\n\r\n' >&3 &&
+          grep -q '"ok":true' <&3
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    labels:
+      # Traefik: Gatus health check only (no UI)
+      - "traefik.enable=true"
+      - "traefik.docker.network=vector-frontend"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.vector-journal-monitor.rule=Host(`vector-journal.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.vector-journal-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.vector-journal-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.vector-journal-monitor.service=vector-journal-svc"
+      - "traefik.http.services.vector-journal-svc.loadbalancer.server.port=8686"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=vector-journal.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+  # Read-only Docker API for Vector's docker_logs source. Same flags as
+  # alloy-docker-proxy, minus NETWORKS (Vector does not query networks).
+  # LinuxServer socket-proxy runs as root by design (requires Docker socket access).
+  # See: https://github.com/linuxserver/docker-socket-proxy
+  # cap_drop: ALL is therefore omitted.
+  vector-docker-proxy:
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
+    container_name: vector-docker-proxy
+    restart: on-failure:3
+    networks:
+      - vector-backend
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      - CONTAINERS=1 # Required: list and inspect containers
+      - EVENTS=1 # Required: follow container start/stop events
+      - INFO=1 # Required: Docker engine info at source start-up
+      - PING=1 # Required: socket-proxy healthcheck endpoint
+      - VERSION=1 # Required: Docker API version negotiation
+      # Required: docker_logs reads /containers/{id}/logs. socket-proxy 3.4.3+
+      # denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
+      - ALLOW_LOGS=1
+      - POST=0 # Disallow any POST operations (effectively read-only)
+      # HAProxy closes a log stream after this many idle minutes (default 10),
+      # and Vector then re-reads that container from its own start time; the
+      # pipeline drops the replay. One day keeps quiet containers from being
+      # re-read every 10 minutes.
+      - TIMEOUT_CLIENT=1440
+      - TIMEOUT_SERVER=1440
+    security_opt:
+      - no-new-privileges=true
+    mem_limit: ${SOCKET_PROXY_MEM_LIMIT:-50m}
+    pids_limit: 100
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+    healthcheck:
+      test:
+        - "CMD"
+        - "wget"
+        - "--spider"
+        - "-q"
+        - "http://127.0.0.1:2375/_ping"
+      interval: 5s
+      timeout: 5s
+      retries: 3
+
+networks:
+  vector-frontend:
+    name: vector-frontend
+    enable_ipv6: false
+    driver: bridge
+  vector-backend:
+    name: vector-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  victoria-backend:
+    name: victoria-backend
+    external: true # Created by the victoria stack; dccd retries vector after it

@@ -1,0 +1,114 @@
+---
+# vector-journal: ships this host's systemd journal to the local VictoriaLogs
+# (issue #1523). Replaces Alloy's loki.source.journal on svlnas: the DHI Alloy
+# image cannot read zstd-compressed journal entries. The journald source runs
+# the image's journalctl (systemd 257), which reads them. Its cursor
+# checkpoint lives in data_dir, so a restart resumes where it stopped.
+data_dir: /var/lib/vector
+
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
+sources:
+  journal:
+    type: journald
+    journal_directory: /var/log/journal
+    # Read only the running boot; older boots stay in the host journal.
+    current_boot_only: true
+    # First start (no checkpoint): begin at now instead of reading the whole
+    # boot. Later starts resume after the checkpointed cursor. Do not add
+    # --since to extra_args: journalctl rejects it next to --after-cursor.
+    since_now: true
+
+transforms:
+  # Labels as Alloy's loki.relabel "journal" set them, plus the redaction of
+  # sudo's runenv/submitenv arrays (stage.replace equivalent).
+  journal_shape:
+    type: remap
+    inputs:
+      - journal
+    source: |
+      ident = string(.SYSLOG_IDENTIFIER) ?? ""
+      transport = string(._TRANSPORT) ?? ""
+      .host = get_env_var("HOSTNAME_OVERRIDE") ?? "unknown"
+      .job = "journal"
+      .syslog_identifier = ident
+      .transport = transport
+      # Transport-aware unit: cron-spawned `logger -t dccd` lines run in a
+      # session-N.scope, so the syslog identifier is the useful name there.
+      if transport == "syslog" && ident != "" {
+        .unit = ident
+      } else {
+        .unit = string(._SYSTEMD_UNIT) ?? ""
+      }
+      levels = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
+      p = to_int(.PRIORITY) ?? 6
+      .level = get(levels, [p]) ?? "info"
+      # Each complete JSON string array becomes the string "<redacted>". The
+      # pattern consumes whole JSON strings, so escaped quotes and `]` inside
+      # a value cannot end the match early.
+      msg = string(.message) ?? ""
+      msg = replace(msg, r'"runenv"\s*:\s*\[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]', "\"runenv\":\"<redacted>\"")
+      .message = replace(msg, r'"submitenv"\s*:\s*\[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]', "\"submitenv\":\"<redacted>\"")
+      # Keep a small field set; the other journal fields stay in the journal.
+      . = {
+        "timestamp": .timestamp,
+        "message": .message,
+        "host": .host,
+        "job": .job,
+        "unit": .unit,
+        "syslog_identifier": .syslog_identifier,
+        "transport": .transport,
+        "level": .level,
+        "pid": ._PID
+      }
+
+  # Drops, in this order:
+  # - sudo audit records (they carry each command's argv);
+  # - fail closed: any line whose runenv/submitenv is still not a string;
+  # - dccd lines that carry a secret-looking assignment;
+  # - SQL client invocations and every docker/podman exec or run (warehouse
+  #   privacy, as Alloy's cloud_filter; owner decision 2026-12-21);
+  # - PAM session open/close noise from cron and logind;
+  # - lines older than 167 hours, as Alloy did.
+  journal_filter:
+    type: filter
+    inputs:
+      - journal_shape
+    condition: |
+      ident = string(.syslog_identifier) ?? ""
+      msg = string(.message) ?? ""
+      ts = timestamp(.timestamp) ?? now()
+      ident != "sudo" &&
+        !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
+        !(ident == "dccd" && match(msg, r'(?i)\b[A-Z0-9_]*(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=')) &&
+        !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
+        !match(msg, r'(?i)(docker|podman)\b.*(exec|run)\b') &&
+        !(match(ident, r'^(CRON|systemd-logind)$') && match(msg, r'pam_unix.*session (opened|closed)')) &&
+        to_unix_timestamp(now()) - to_unix_timestamp(ts) <= 601200
+
+sinks:
+  victorialogs:
+    type: elasticsearch
+    inputs:
+      - journal_filter
+    endpoints:
+      - http://victoria-logs:9428/insert/elasticsearch/
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    # The journald source moves its checkpoint only after the sink has taken
+    # each batch into the disk buffer, so a crash or OOM cannot skip entries
+    # that were still in memory.
+    acknowledgements:
+      enabled: true
+    query:
+      _msg_field: message
+      _time_field: timestamp
+      _stream_fields: host,job,unit
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: block

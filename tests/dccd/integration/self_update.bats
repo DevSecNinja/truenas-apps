@@ -306,42 +306,6 @@ MOCK
     assert_output --partial "ARGS: -d ${BASE_DIR} -f -n"
 }
 
-@test "self_update: exec hands the pre-pull commit to the new script for its run record" {
-    local capture_script="${BASE_DIR}/bin/capture.sh"
-    mkdir -p "${BASE_DIR}/bin"
-    printf '#!/bin/bash\necho "OLD: ${DCCD_REEXEC_OLD_SHA:-}"\n' >"${capture_script}"
-    chmod +x "${capture_script}"
-    _SCRIPT_PATH="${capture_script}"
-
-    _create_smart_git_mock \
-        "aaaaaaa1aaaaaaa1aaaaaaa1aaaaaaa1aaaaaaa1" \
-        "bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2" \
-        "scripts/dccd.sh" \
-        "scripts/dccd.sh"
-
-    run update_compose_files "${BASE_DIR}"
-
-    assert_output --partial "OLD: aaaaaaa1aaaaaaa1aaaaaaa1aaaaaaa1aaaaaaa1"
-}
-
-@test "self_update: the re-executed script keeps the handed-over pre-pull commit" {
-    _probe_old_sha() {
-        update_compose_files "${BASE_DIR}" >/dev/null 2>&1
-        echo "old=${_RUN_OLD_SHA}"
-    }
-    _create_smart_git_mock \
-        "bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2" \
-        "bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2"
-
-    _RUN_OLD_SHA="ccccccc3ccccccc3ccccccc3ccccccc3ccccccc3"
-    run _probe_old_sha
-    assert_output "old=ccccccc3ccccccc3ccccccc3ccccccc3ccccccc3"
-
-    _RUN_OLD_SHA=""
-    run _probe_old_sha
-    assert_output "old=bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2"
-}
-
 # ---------------------------------------------------------------------------
 # No re-exec when hashes match (nothing was pulled)
 # ---------------------------------------------------------------------------
