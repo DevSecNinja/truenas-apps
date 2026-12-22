@@ -517,8 +517,16 @@ its port, the SMB share name and session GUID) and the rest of `event_data`
 `unix_token`). A record fails when it does not start with `@cee:`, when the
 record, `svc_data` or `event_data` is not a JSON object, or when a field does
 not validate. `truenas_filter` then drops it and `truenas_audit_rejected`
-counts it; nothing of it reaches VictoriaLogs. `audit_user` stores the name
-as given, so a failed login stores the name that was typed.
+counts it; nothing of it reaches VictoriaLogs.
+
+`audit_user` is TrueNAS's own `user` field. For middleware it is the session
+identity, not the account a login attempt targeted: `main.py` takes it from
+`audit_username_from_session`, which gives `.UNAUTHENTICATED` when there is
+no session and `.UNKNOWN` or `.TRUENAS_NODE` for other session types
+([`audit.py`](https://github.com/truenas/middleware/blob/TS-25.10.0/src/middlewared/middlewared/utils/audit.py)).
+The attempted username is in `credentials_data`, which is never stored. To
+investigate failed logins, use `audit_address`, `audit_credentials` and the
+time, not `audit_user`.
 
 LogsQL examples:
 

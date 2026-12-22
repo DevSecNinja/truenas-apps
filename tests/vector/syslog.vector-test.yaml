@@ -201,7 +201,7 @@ tests:
           .severity = "notice"
           .timestamp = now()
 
-  - name: a failed API-key login on a password session keeps the attempted credential type
+  - name: an API-key login attempt on a password session keeps the attempted credential type
     inputs:
       - insert_at: truenas_shape
         type: vrl
@@ -420,7 +420,7 @@ tests:
         source: |
           ed = encode_json({"credentials": {"credentials": "API_KEY", "credentials_data": {"username": null, "api_key": "7-SuperSecretKeyValue"}}, "error": "Invalid API key"})
           sd = encode_json({"vers": {"major": 0, "minor": 1}, "origin": "192.0.2.10:52000", "protocol": "WEBSOCKET", "credentials": null})
-          .message = "@cee:" + encode_json({"TNAUDIT": {"aid": "a1", "vers": {"major": 0, "minor": 1}, "addr": "192.0.2.10", "user": "UNAUTHENTICATED", "sess": "s1", "time": "2026-12-22 10:00:00.000000", "svc": "MIDDLEWARE", "svc_data": sd, "event": "AUTHENTICATION", "event_data": ed, "success": false}})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"aid": "a1", "vers": {"major": 0, "minor": 1}, "addr": "192.0.2.10", "user": ".UNAUTHENTICATED", "sess": "s1", "time": "2026-12-22 10:00:00.000000", "svc": "MIDDLEWARE", "svc_data": sd, "event": "AUTHENTICATION", "event_data": ed, "success": false}})
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
@@ -429,7 +429,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.message, "AUTHENTICATION by UNAUTHENTICATED from 192.0.2.10 (failure)")
+              assert_eq!(.message, "AUTHENTICATION by .UNAUTHENTICATED from 192.0.2.10 (failure)")
               assert_eq!(.audit_event, "AUTHENTICATION")
               assert_eq!(.audit_success, false)
               assert_eq!(.audit_credentials, "API_KEY")
