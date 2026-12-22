@@ -31,10 +31,13 @@ setup() {
 }
 
 teardown() {
-    docker compose -f "${BASE_DIR}/services/${PROJECT}/compose.yaml" \
-        --project-name "${PROJECT}" --profile optional down 2>/dev/null || true
-    docker ps -aq --filter "label=com.docker.compose.project=${PROJECT}" 2>/dev/null |
-        xargs -r docker rm -f 2>/dev/null || true
+    # Setup created nothing when the test is skipped; never touch Docker then.
+    if [ "${GITHUB_ACTIONS:-}" = "true" ] || [ "${DCCD_E2E:-}" = "1" ]; then
+        docker compose -f "${BASE_DIR}/services/${PROJECT}/compose.yaml" \
+            --project-name "${PROJECT}" --profile optional down 2>/dev/null || true
+        docker ps -aq --filter "label=com.docker.compose.project=${PROJECT}" 2>/dev/null |
+            xargs -r docker rm -f 2>/dev/null || true
+    fi
     common_teardown
 }
 

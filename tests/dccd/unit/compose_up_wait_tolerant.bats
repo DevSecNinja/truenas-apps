@@ -61,6 +61,8 @@ teardown() {
 }
 
 @test "compose_up_wait_tolerant: removes orphans of the app's own project and logs each one" {
+    # diagnostics_setup disables errexit; every assertion below must count.
+    set -e
     create_mock docker 0 ' Container karakeep-old-1 Stopping
  Container karakeep-old-1 Stopped
  Container karakeep-old-1 Removing
@@ -76,6 +78,7 @@ teardown() {
 }
 
 @test "compose_up_wait_tolerant: orphans removed before a failed wait are still logged" {
+    set -e
     create_mock docker 1 ' Container karakeep-old-1 Removed
 container karakeep-web-1 is unhealthy'
     run --separate-stderr compose_up_wait_tolerant karakeep -f "${BASE_DIR}/compose.yaml"
