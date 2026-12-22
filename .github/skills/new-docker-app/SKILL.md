@@ -55,7 +55,8 @@ main application:
 - [ ] Write any proposed exception with the template in
       [Exception Risk Statements](../../../docs/ARCHITECTURE.md#exception-risk-statements),
       including Impact, Exposure, Reachability, Exploitation, Likelihood and
-      Risk. Leave the approval fields empty.
+      Risk. Fill in the approval fields only from the owner's explicit chat
+      decision, quoted verbatim with its date; otherwise leave them empty.
 - [ ] Keep remediation upstream; do not maintain patched dependency locks or
       forks. Retain a blocked candidate pending upstream fixes rather than
       presenting a deploy-now handoff.

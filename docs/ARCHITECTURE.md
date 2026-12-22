@@ -391,11 +391,14 @@ Checks that enforce the statements:
     warns when a `.trivyignore.yaml` entry declares a lower exposure than the
     derived tier of the image it suppresses a finding in.
 
-Agents only propose exceptions. They leave the approval fields
-(`Approved by`, `Approval date`, `Review date`) empty; only the owner fills
-them in, and the checks do not inspect them. An entry in `.trivyignore.yaml`
-makes an exception effective in the scan, so a proposed exception for a
-blocked candidate stays in the service README until it is approved.
+Agents never approve an exception on their own. They fill in the approval
+fields (`Approved by`, `Approval date`, `Review date`) only from the owner's
+explicit chat decision, quoted verbatim with its date next to the block.
+Without that decision the fields stay empty and the exception stays
+proposed. The checks do not inspect these fields. An entry in
+`.trivyignore.yaml` makes an exception effective in the scan, so a proposed
+exception for a blocked candidate stays in the service README until it is
+approved.
 
 ## Image Selection: Docker Hardened Images
 
