@@ -3,7 +3,7 @@
 # tests/vector/e2e/pipeline.bats with `vector test`. Each input is a journald
 # event built in VRL with the journal fields the transforms read.
 tests:
-  - name: a syslog-transport dccd line gets unit=dccd and Alloy's labels
+  - name: a cron-spawned dccd line keeps its scope unit and gets identifier=dccd
     inputs:
       - insert_at: journal_shape
         type: vrl
@@ -23,8 +23,9 @@ tests:
             source: |
               assert_eq!(.host, "svlnas")
               assert_eq!(.job, "journal")
-              assert_eq!(.unit, "dccd")
-              assert_eq!(.syslog_identifier, "dccd")
+              assert_eq!(.unit, "session-12.scope")
+              assert_eq!(.identifier, "dccd")
+              assert!(!exists(.syslog_identifier))
               assert_eq!(.transport, "syslog")
               assert_eq!(.level, "info")
               assert_eq!(.pid, "4242")
@@ -47,7 +48,43 @@ tests:
           - type: vrl
             source: |
               assert_eq!(.unit, "ssh.service")
+              assert_eq!(.identifier, "sshd")
               assert_eq!(.level, "err")
+
+  - name: a syslog tag never replaces the systemd unit
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "(root) CMD (/usr/sbin/run-parts /etc/cron.hourly)"
+          .SYSLOG_IDENTIFIER = "CRON"
+          ._TRANSPORT = "syslog"
+          ._SYSTEMD_UNIT = "cron.service"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.unit, "cron.service")
+              assert_eq!(.identifier, "CRON")
+
+  - name: an entry without unit or tag leaves both fields out
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "zfs: pool scrub finished"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!exists(.unit))
+              assert!(!exists(.identifier))
+              assert_eq!(.transport, "kernel")
 
   - name: sudo audit records are dropped
     no_outputs_from:

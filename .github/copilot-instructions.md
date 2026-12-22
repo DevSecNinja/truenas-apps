@@ -153,7 +153,9 @@ Read `docs/ARCHITECTURE.md` (compose patterns) and `docs/INFRASTRUCTURE.md` (UID
   from `scripts/image-exposure.sh`, reachability, CISA KEV/EPSS with date) and
   Risk; see
   [Exception Risk Statements](../docs/ARCHITECTURE.md#exception-risk-statements).
-  Agents only propose exceptions and never fill in the approval fields.
+  Agents never approve exceptions on their own: they fill in the approval
+  fields only from the owner's explicit chat decision, quoted verbatim with
+  its date.
 - Keep remediation upstream, not in downstream patched dependency locks or
   forks. A blocked implementation remains a candidate; do not provide a
   deploy-now handoff before its adoption gate is cleared.

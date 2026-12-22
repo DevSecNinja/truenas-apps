@@ -70,6 +70,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
 | [Vector](services/vector/README.md)                                                           | Log collector shipping svlnas Docker container logs to the local VictoriaLogs                                         |
 | [Victoria](services/victoria/README.md)                                                       | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                    |
+| [vmagent](services/vmagent/README.md)                                                         | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics                     |
 | [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18, one schema per source; **TripIt and Untappd loaders; first deploy pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
@@ -196,6 +197,7 @@ vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
 vm-pool/apps/services/vector        # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/vmagent       # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app
@@ -275,6 +277,7 @@ The [dccd.sh](scripts/dccd.sh) script (based on [loganmarchione/dccd](https://gi
 3. Pulls changes if they differ
 4. Decrypts SOPS secrets with Age
 5. Redeploys each TrueNAS app via `docker compose`
+6. Removes images it built locally (`build:`) that no container uses any more, and prunes build cache unused for 7 days (see [Local Build Cleanup](docs/INFRASTRUCTURE.md#local-build-cleanup))
 
 Run it as a TrueNAS cron job:
 

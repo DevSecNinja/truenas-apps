@@ -125,6 +125,8 @@ services:
         ipv4_address: 172.30.100.30
       sqlite-web-frontend:
       bitwarden-frontend:
+      # vmagent scrapes the metrics entrypoint (:8082) from this pinned subnet.
+      vmagent-frontend:
       victoria-frontend:
       vector-frontend:
     security_opt:
@@ -352,6 +354,9 @@ networks:
     external: true
   bitwarden-frontend:
     name: bitwarden-frontend
+    external: true
+  vmagent-frontend:
+    name: vmagent-frontend
     external: true
   victoria-frontend:
     name: victoria-frontend

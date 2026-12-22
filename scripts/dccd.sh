@@ -53,6 +53,7 @@ _DEPLOY_UNCHANGED=0    # Count of apps where no changes were detected
 _DEPLOY_RESTARTED=0    # Count of containers restarted/recreated during deployment
 _DEPLOY_FAILED_APPS=() # Names of failed apps
 _DEPLOY_DEFERRED=()    # Apps waiting for an external network created later in the run
+_REMOVED_PROJECTS=()   # Compose projects torn down by cleanup_orphaned_projects in this run
 _DEPLOY_RETRY_PASS=0   # Set to 1 while deferred apps are retried
 _COMPOSE_UP_OUTPUT=""  # Compose output of the last failed compose_up_wait_tolerant
 _DHI_LOGIN_OK=0        # Set to 1 by auto_login_dhi when dhi.io login succeeded (skips file-based check)
@@ -1436,7 +1437,93 @@ cleanup_orphaned_projects() {
 
         log_state "Detected removed service '${app}' — tearing down project '${project_name}'"
         remove_compose_project "${project_name}"
+        _REMOVED_PROJECTS+=("${project_name}")
     done <<<"${before_apps}"
+}
+
+# Remove images that Docker Compose built (`build:`) for a project dccd
+# manages once no container, running or stopped, uses them, then prune build
+# cache that no build has used for a week. Compose labels every image it
+# builds with com.docker.compose.project and com.docker.compose.service, so the
+# label and the project name scope this to dccd's own builds. It never runs a
+# global `docker image prune -a` or `docker system prune`, and it removes
+# nothing when it cannot list every container: an image in use is never
+# removed. `docker image rm` runs without --force, so Docker itself refuses an
+# image a container still references.
+cleanup_local_builds() {
+    local -A projects=()
+    local app_dir app project
+    for app_dir in "${BASE_DIR}"/services/*/; do
+        app=$(basename "${app_dir}")
+        if [ "${TRUENAS}" -eq 1 ]; then
+            projects["ix-${app#_}"]=1
+        else
+            projects["${app#_}"]=1
+        fi
+    done
+    for project in "${_REMOVED_PROJECTS[@]}"; do
+        projects["${project}"]=1
+    done
+
+    local image_ids
+    if ! image_ids=$(${SUDO} docker image ls --quiet --no-trunc --filter "label=com.docker.compose.project" 2>/dev/null); then
+        log_warn "Local build cleanup skipped: unable to list images"
+        return 0
+    fi
+
+    if [ -n "${image_ids}" ]; then
+        local container_ids used_ids=""
+        if ! container_ids=$(${SUDO} docker ps --all --quiet --no-trunc 2>/dev/null); then
+            log_warn "Local build cleanup skipped: unable to list containers"
+            return 0
+        fi
+        if [ -n "${container_ids}" ]; then
+            # shellcheck disable=SC2086  # intentional word splitting on container IDs
+            if ! used_ids=$(${SUDO} docker inspect --format '{{.Image}}' ${container_ids} 2>/dev/null); then
+                log_warn "Local build cleanup skipped: unable to inspect containers"
+                return 0
+            fi
+        fi
+
+        local id short info service tags tag removed
+        while IFS= read -r id; do
+            [ -n "${id}" ] || continue
+            if [[ $'\n'"${used_ids}"$'\n' == *$'\n'"${id}"$'\n'* ]]; then
+                continue
+            fi
+            info=$(${SUDO} docker image inspect --format '{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{join .RepoTags " "}}' "${id}" 2>/dev/null) || continue
+            IFS='|' read -r project service tags <<<"${info}"
+            if [ -z "${project}" ] || [ -z "${projects[${project}]:-}" ]; then
+                continue
+            fi
+
+            short="${id#sha256:}"
+            short="${short:0:12}"
+            removed=0
+            if [ -z "${tags}" ]; then
+                ${SUDO} docker image rm "${id}" >/dev/null 2>&1 && removed=1
+            else
+                removed=1
+                # shellcheck disable=SC2086  # RepoTags never contain spaces
+                for tag in ${tags}; do
+                    ${SUDO} docker image rm "${tag}" >/dev/null 2>&1 || removed=0
+                done
+            fi
+            if [ "${removed}" -eq 1 ]; then
+                log_info "Removed unused local build ${tags:-<untagged>} (${short}) of ${project}/${service}"
+            else
+                log_warn "Could not remove unused local build ${tags:-<untagged>} (${short}) of ${project}/${service}"
+            fi
+        done < <(sort -u <<<"${image_ids}")
+    fi
+
+    local prune_out reclaimed
+    if prune_out=$(${SUDO} docker builder prune --all --force --filter until=168h 2>&1); then
+        reclaimed=$(grep -i 'total' <<<"${prune_out}" | tail -n 1 | tr -s '[:space:]' ' ') || true
+        log_info "Pruned build cache unused for 7 days${reclaimed:+ (${reclaimed% })}"
+    else
+        log_warn "Build cache prune failed: ${prune_out}"
+    fi
 }
 
 # Build and execute a docker compose command as an array to avoid eval and command injection
@@ -1993,6 +2080,9 @@ update_compose_files() {
 
             redeploy_compose_files "${other_files[@]}" "${traefik_files[@]}"
         fi
+
+        log_state "Cleaning up unused local builds"
+        cleanup_local_builds
     fi
 
     # Check if PRUNE is provided
