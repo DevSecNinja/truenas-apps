@@ -449,18 +449,18 @@ The Sidekiq health check uses the image's Ruby interpreter to inspect
 | Network             | Members and purpose                                                                                                                                                                                         |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dawarich-frontend` | Traefik reaches the web application; the app and worker also use it for outbound requests                                                                                                                   |
-| `dawarich-backend`  | External internal network for the app, worker, PostGIS, Redis, DB backup, exporter, and Alloy scrape                                                                                                        |
+| `dawarich-backend`  | External internal network for the app, worker, PostGIS, Redis, DB backup, exporter, and vmagent scrape                                                                                                      |
 | `api-dawarich`      | External internal network for the app, worker, and Traefik only; reaches TREK only through router `trek-api-dawarich` ([TREK integration (internal API consumer)](#trek-integration-internal-api-consumer)) |
 
-`_bootstrap` creates `dawarich-backend` before Alloy and Dawarich deploy. This
+`_bootstrap` creates `dawarich-backend` before vmagent and Dawarich deploy. This
 ordering lets both stacks reference the external network on a fresh deployment
 without either stack owning or recreating it.
 
-Alloy joins `dawarich-backend` as an external network and actively scrapes
-`dawarich-db-exporter:9187` through Alloy's
-`prometheus.scrape "postgres_dawarich"` target. The exporter endpoint is not
-published on the host. The Rails Prometheus exporter is disabled, so Alloy
-does not scrape the Dawarich application container.
+[vmagent](vmagent.md) joins `dawarich-backend` as an external network and
+actively scrapes `dawarich-db-exporter:9187` as job `postgres_dawarich`
+(`instance=dawarich-db`), the same job and labels Alloy used. The exporter
+endpoint is not published on the host. The Rails Prometheus exporter is
+disabled, so vmagent does not scrape the Dawarich application container.
 
 ## Storage
 
@@ -550,7 +550,7 @@ those backends are healthy.
     `OIDC_CLIENT_SECRET` as described in steps 1 and 2 of
     [Owner Setup](#owner-setup). `dawarich-init` fails without them.
 4. Run a full `dccd.sh` deployment so `_bootstrap` creates
-    `dawarich-backend` before Alloy and Dawarich.
+    `dawarich-backend` before vmagent and Dawarich.
 5. Confirm `dawarich-init` validates the decrypted values and completes before
     PostGIS or Redis starts; the application and worker then wait for the
     backends to become healthy.

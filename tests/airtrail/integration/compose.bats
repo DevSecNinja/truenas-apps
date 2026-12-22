@@ -390,28 +390,21 @@ acl tls_ports port 443'
 	assert_output 1
 }
 
-@test "compose_activation: Alloy scrapes the AirTrail exporter over airtrail-backend on svlnas only" {
-	local alloy="${AIRTRAIL_REPO_ROOT}/services/alloy"
-	run awk '$0 == "prometheus.scrape \"postgres_airtrail\" {" { found = 1 } found { print } found && $0 == "}" { exit }' \
-		"${alloy}/config/config.alloy"
+@test "compose_activation: vmagent scrapes the AirTrail exporter over airtrail-backend on svlnas only" {
+	local vmagent="${AIRTRAIL_REPO_ROOT}/services/vmagent"
+	run yq -r '.scrape_configs[] | select(.job_name == "postgres_airtrail") | [.static_configs[0].targets[0], .static_configs[0].labels.instance] | join(",")' \
+		"${vmagent}/config/scrape.yml"
 	assert_success
-	assert_line --regexp '__address__[[:space:]]*=[[:space:]]*"airtrail-db-exporter:9187"'
-	assert_line --regexp 'forward_to[[:space:]]*=[[:space:]]*\[prometheus\.relabel\.postgres_airtrail\.receiver\]'
-	run awk '$0 == "prometheus.relabel \"postgres_airtrail\" {" { found = 1 } found { print } found && $0 == "}" { exit }' \
-		"${alloy}/config/config.alloy"
-	assert_success
-	assert_line --regexp 'replacement[[:space:]]*=[[:space:]]*"postgres_airtrail"'
+	assert_output 'airtrail-db-exporter:9187,airtrail-db'
 	# The exporter keeps its default :9187 listener and sits only on the backend.
 	assert_compose_value '[.services."airtrail-db-exporter".command[] | select(test("listen-address"))] | length' 0
 	assert_compose_value '.services."airtrail-db-exporter".networks | join(",")' airtrail-backend
-	run yq -r '.services.alloy.networks[] | select(. == "airtrail-backend")' "${alloy}/compose.yaml"
+	run yq -r '.services.vmagent.networks[] | select(. == "airtrail-backend")' "${vmagent}/compose.yaml"
 	assert_output airtrail-backend
-	run yq -r '.networks."airtrail-backend" | [.name, .external] | join(",")' "${alloy}/compose.yaml"
+	run yq -r '.networks."airtrail-backend" | [.name, .external] | join(",")' "${vmagent}/compose.yaml"
 	assert_output 'airtrail-backend,true'
-	# svlazext has no AirTrail stack; a merged list would require the missing network.
-	run yq -r '.services.alloy.networks | tag' "${alloy}/compose.svlazext.yaml"
-	assert_output '!override'
-	run yq -r '[.services.alloy.networks[] | select(test("^airtrail-"))] | length' "${alloy}/compose.svlazext.yaml"
+	# svlazext has no AirTrail stack or vmagent; servers.yaml must not deploy vmagent there.
+	run yq -r '[.. | select(. == "vmagent")] | length' "${AIRTRAIL_REPO_ROOT}/servers.yaml"
 	assert_output 0
 }
 

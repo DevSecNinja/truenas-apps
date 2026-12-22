@@ -2391,7 +2391,7 @@ arguments or history.
     ```
 
     `warehouse-backend` is external and owned by `_bootstrap`, so `down`
-    leaves it in place; Alloy stays attached and the later steps reuse it.
+    leaves it in place; vmagent stays attached and the later steps reuse it.
 
 3. Move the current data directory aside rather than deleting it:
 
@@ -2459,8 +2459,8 @@ and schema grants.
 
 The run found that a single-database dump does not carry cluster-wide roles or
 database-level `CONNECT` grants; step 5 above covers roles added later. A
-TrueNAS host deployment, DCCD `-B` backup confirmation, and the Alloy scrape
-were not exercised. See the
+TrueNAS host deployment, DCCD `-B` backup confirmation, and the metrics scrape
+(then by Alloy, now by vmagent) were not exercised. See the
 [full results](services/warehouse.md#synthetic-restore-evidence).
 
 ---
@@ -2687,7 +2687,8 @@ datasets are tracked separately under [Retained Arr State](#retained-arr-state).
 | Vector              | `./data/vector`                                       | Regeneratable cache (the sink's disk buffer only; no checkpoints)                                                                                | No                                                                                                     | vm-pool 3-layer; host verification pending          | Losing it drops only events still buffered for the sink; Docker keeps the source logs. Lines logged while Vector is stopped are not collected. No database, no backup sidecar. See [Vector](services/vector.md#persistent-state).                                                       |
 | Vector              | `./data/vector-journal`                               | Regeneratable cache (`vector-journal`'s journald cursor checkpoint and the sink's disk buffer)                                                   | No                                                                                                     | vm-pool 3-layer; host verification pending          | Losing it drops events still buffered for the sink and the checkpoint, so the next start begins at now and lines logged while `vector-journal` was down are skipped. The host journal still has them. See [Vector](services/vector.md#persistent-state).                                |
 | Victoria            | `./data/logs`                                         | **Database** (VictoriaLogs storage)                                                                                                              | No: approved exception (owner, 2026-12-20)                                                             | vm-pool 3-layer; host verification pending          | svlnas logs only, written by Vector. Loss is acceptable but not ideal. The engine is crash-safe on an atomic ZFS snapshot. The Azure copy may be torn (live files); the owner accepted this. See the [Victoria backup](services/victoria.md#backup).                                    |
-| Victoria            | `./data/metrics`                                      | **Database** (VictoriaMetrics TSDB)                                                                                                              | No: approved exception (owner, 2026-12-20)                                                             | vm-pool 3-layer; host verification pending          | Sole copy of svlnas metrics since the Alloy cut-over. Owner, 2026-12-20: "Possibly inconsistent metrics backup is acceptable as an exception too". Crash-safe on an atomic ZFS snapshot; restore as above. The Azure copy may be torn (live files).                                     |
+| Victoria            | `./data/metrics`                                      | **Database** (VictoriaMetrics TSDB)                                                                                                              | No: approved exception (owner, 2026-12-20)                                                             | vm-pool 3-layer; host verification pending          | Sole copy of svlnas metrics, written by vmagent (by Alloy until #1612). Owner, 2026-12-20: "Possibly inconsistent metrics backup is acceptable as an exception too". Crash-safe on an atomic ZFS snapshot; restore as above. The Azure copy may be torn (live files).                   |
+| vmagent             | `./data/vmagent`                                      | Regeneratable cache (vmagent's remote-write queue)                                                                                               | No                                                                                                     | vm-pool 3-layer; host verification pending          | Holds only samples not yet written to VictoriaMetrics; losing it loses at most that unsent backlog. No database, no backup sidecar. See [vmagent](services/vmagent.md#persistent-state).                                                                                                |
 | wmbusmeters         | `./data/logs`, `./data/state`                         | Critical mutable file state / regeneratable cache (meter read-state to prevent duplicate readings)                                               | No                                                                                                     | vm-pool 3-layer                                     | Low value; regenerable from live meter transmissions.                                                                                                                                                                                                                                   |
 
 ### Retained Arr State

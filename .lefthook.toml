@@ -110,7 +110,7 @@ glob = ["truenas-apps.json", "services/**/compose.yaml"]
 # A change under services/<name>/ also runs every unit directory whose tests read that service, and every Compose change runs the tests that check every Compose file.
 # TERM=dumb prevents tput failures when run from non-interactive contexts (e.g. VS Code git UI).
 run = "bash scripts/lefthook-bats.sh {staged_files}"
-glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate-sops-secrets.sh", "scripts/sops-common.sh", "scripts/check-sops-encryption.sh", "services/*/compose*.yaml", "services/*/compose*.yml", "services/immich/**", "services/pocket-id/**", "services/traefik-forward-auth/**", "services/traefik/**", "services/openclaw/backup-check.sh", "scripts/openclaw-ha-token.sh", "scripts/openclaw-ha-agent-profile.sh", "services/openclaw/ha-agent/**", "scripts/lib/openclaw-ha-token.py", "services/dozzle/**", "services/dawarich/**", "services/airtrail/**", "services/adguard/config/unbound/**", "services/alloy/config/config.alloy", "tests/dccd/unit/**", "tests/dccd/fixtures/**", "tests/*/helpers/**", "tests/sops-secrets/unit/**", "tests/immich/**", "tests/pocket-id/**", "tests/traefik-forward-auth/**", "tests/traefik/**", "tests/openclaw/**", "tests/dozzle/**", "tests/dawarich/**", "tests/airtrail/**", "tests/setup_libs.sh", "scripts/lefthook-bats.sh", ".mise.toml", "mise.lock"]
+glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate-sops-secrets.sh", "scripts/sops-common.sh", "scripts/check-sops-encryption.sh", "services/*/compose*.yaml", "services/*/compose*.yml", "services/immich/**", "services/pocket-id/**", "services/traefik-forward-auth/**", "services/traefik/**", "services/openclaw/backup-check.sh", "scripts/openclaw-ha-token.sh", "scripts/openclaw-ha-agent-profile.sh", "services/openclaw/ha-agent/**", "scripts/lib/openclaw-ha-token.py", "services/dozzle/**", "services/dawarich/**", "services/airtrail/**", "services/adguard/config/unbound/**", "services/vmagent/config/**", "tests/dccd/unit/**", "tests/dccd/fixtures/**", "tests/*/helpers/**", "tests/sops-secrets/unit/**", "tests/immich/**", "tests/pocket-id/**", "tests/traefik-forward-auth/**", "tests/traefik/**", "tests/openclaw/**", "tests/dozzle/**", "tests/dawarich/**", "tests/airtrail/**", "tests/setup_libs.sh", "scripts/lefthook-bats.sh", ".mise.toml", "mise.lock"]
 
 [pre-commit.commands.workflow-pin-tests]
 # Fast offline guards: DevSecNinja/.github pins name a release tag and zizmor
@@ -121,7 +121,7 @@ glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zi
 [pre-commit.commands.alloy-logging-tests]
 # Fast offline guard: services with logging.driver none carry alloy.logs=false so Alloy skips their tail.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/alloy"
-glob = ["services/*/compose*.yaml", "services/alloy/config/config.alloy", "services/alloy/config/journal.alloy", "tests/alloy/**", "tests/setup_libs.sh"]
+glob = ["services/*/compose*.yaml", "services/alloy/config/*.alloy", "tests/alloy/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.homepage-icon-tests]
 # Fast offline guard: generic mdi-/si- Homepage icons need a generic-icon reason.
@@ -147,7 +147,7 @@ glob = ["services/**/compose*.yaml", "services/**/compose*.yml", "services/**/do
 [pre-commit.commands.warehouse-tests]
 # Fast offline guard: warehouse hardening, role bootstrap and backup invariants.
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/warehouse"
-glob = ["services/warehouse/**", "services/alloy/**", "services/_bootstrap/compose.yaml", "truenas-apps.json", "tests/warehouse/**"]
+glob = ["services/warehouse/**", "services/alloy/**", "services/vmagent/**", "services/_bootstrap/compose.yaml", "truenas-apps.json", "tests/warehouse/**"]
 
 [pre-commit.commands.victoria-tests]
 # Fast offline guard: Victoria hardening, retention and read-only UI routers.
@@ -158,6 +158,11 @@ glob = ["services/victoria/**", "services/traefik/compose.yaml", "services/adgua
 # Fast offline guard: Vector hardening, the read-only Docker proxy and its log filters.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/vector"
 glob = ["services/vector/**", "services/victoria/compose.yaml", "services/traefik/compose.yaml", "truenas-apps.json", "tests/vector/**", "tests/setup_libs.sh"]
+
+[pre-commit.commands.vmagent-tests]
+# Fast offline guard: vmagent hardening, networks and scrape parity with metrics.alloy.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/vmagent"
+glob = ["services/vmagent/**", "services/alloy/config/metrics.alloy", "services/victoria/compose.yaml", "services/traefik/compose*.yaml", "services/traefik/config/rules/middlewares.yml", "services/*/compose.yaml", "truenas-apps.json", "tests/vmagent/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""

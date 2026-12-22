@@ -28,7 +28,7 @@ workstation route are follow-up changes listed under [Roadmap](#roadmap).
 - `services/warehouse/secret.sops.env`: encrypted secrets.
 - `services/_bootstrap/compose.yaml`: owns the internal `warehouse-backend`
     network.
-- `services/alloy/compose.yaml` and `services/alloy/config/config.alloy`: the
+- `services/vmagent/compose.yaml` and `services/vmagent/config/scrape.yml`: the
     `postgres_warehouse` scrape over `warehouse-backend`.
 
 ## Access
@@ -38,9 +38,10 @@ workstation route are follow-up changes listed under [Roadmap](#roadmap).
 | Web UI        | None; the stack has no web interface                                                 |
 | Database port | Not published; `warehouse-db:5432` is reachable only on internal `warehouse-backend` |
 | Traefik       | No router; no DNS record, Homepage tile, or Gatus endpoint                           |
-| Metrics       | Alloy scrapes `warehouse-db-exporter:9187` as job `postgres_warehouse`               |
+| Metrics       | vmagent scrapes `warehouse-db-exporter:9187` as job `postgres_warehouse`             |
 
-Alloy joins `warehouse-backend` to scrape the exporter. It can therefore reach
+[vmagent](vmagent.md) joins `warehouse-backend` to scrape the exporter, with
+the same job and `instance=warehouse-db` label Alloy used. It can therefore reach
 `warehouse-db:5432` at the network level, but it holds no warehouse
 credentials. Workstation access is a later change; see [Roadmap](#roadmap).
 
@@ -51,7 +52,7 @@ flowchart TD
     Init["warehouse-init: validate secrets, prepare ./data/postgres"] -->|completed successfully| DB["warehouse-db: healthy as role warehouse"]
     DB -->|healthy| Backup["warehouse-db-backup: one-shot pg_dump"]
     DB -->|healthy| Exporter["warehouse-db-exporter: role dw_exporter"]
-    Alloy["Alloy: job postgres_warehouse"] -->|":9187"| Exporter
+    vmagent["vmagent: job postgres_warehouse"] -->|":9187"| Exporter
 ```
 
 ### Services
@@ -74,21 +75,21 @@ The `warehouse-db` health check logs in over TCP as `warehouse`, runs
 the deployment rather than passing a plain `pg_isready` probe.
 
 The exporter image is built `FROM scratch` and has no shell or probe tool. Its
-Compose health check is disabled; liveness is monitored through Alloy's
+Compose health check is disabled; liveness is monitored through vmagent's
 `up{job="postgres_warehouse"}`, the same as Outline.
 
 ### Networks
 
-| Network             | Members                               | Access                                    |
-| ------------------- | ------------------------------------- | ----------------------------------------- |
-| `warehouse-backend` | Database, backup, exporter, and Alloy | `internal: true`; created by `_bootstrap` |
-| None                | `warehouse-init`                      | `network_mode: none`                      |
+| Network             | Members                                 | Access                                    |
+| ------------------- | --------------------------------------- | ----------------------------------------- |
+| `warehouse-backend` | Database, backup, exporter, and vmagent | `internal: true`; created by `_bootstrap` |
+| None                | `warehouse-init`                        | `network_mode: none`                      |
 
 `_bootstrap` creates `warehouse-backend` as an internal network, the same as
-`dawarich-backend`, and both this stack and Alloy declare it
-`external: true`. Alloy can therefore join it regardless of deploy order.
-Alloy's `compose.svlazext.yaml` drops the network on svlazext because the
-warehouse runs on svlnas only. See the [Alloy README](alloy.md).
+`dawarich-backend`, and both this stack and vmagent declare it
+`external: true`. vmagent can therefore join it regardless of deploy order.
+vmagent runs on svlnas only, like the warehouse, and Alloy no longer joins the
+network on either host. See the [vmagent README](vmagent.md).
 
 ### Database Roles
 
@@ -381,7 +382,7 @@ and before the dump is restored, followed by their `CONNECT` grants. The
 [restore procedure](../BACKUP.md#restore-warehouse) includes this step.
 
 Not exercised: a TrueNAS host deployment, DCCD `-B` backup confirmation, and
-the Alloy scrape.
+the metrics scrape (then by Alloy, now by vmagent).
 
 ## Upgrade Notes
 
@@ -427,7 +428,7 @@ On `svlnas`, the aliases must already be sourced from
 
     The first run reports that the TrueNAS app config directory is missing
     and skips the app. This is expected.
-2. Create the `warehouse-backend` network that the warehouse and Alloy share:
+2. Create the `warehouse-backend` network that the warehouse and vmagent share:
 
     ```sh
     dccd-app _bootstrap
