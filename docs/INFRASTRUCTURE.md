@@ -421,7 +421,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3146    | `svc-app-vector`          | vector, vector-syslog, vector-journal (and GID 102, `systemd-journal` on svlnas); vector-init ownership target (not provisioned yet) | Read-only pipeline config (`./config`); no runtime writes                   |
 | 3142    | `svc-app-victoria`        | victoria-metrics, victoria-logs; victoria-init ownership target (not provisioned yet)                                                | No                                                                          |
 | 3149    | `svc-app-vmagent`         | vmagent, node-exporter; vmagent-init ownership target (not provisioned yet)                                                          | Read-only scrape config (`./config`); no runtime writes                     |
-| 3139    | `svc-app-warehouse`       | warehouse-db-backup process; warehouse-init ownership target is PostgreSQL image identity `70:70`                                    | Read-only SQL init hook (`./config`); no runtime writes                     |
+| 3139    | `svc-app-warehouse`       | warehouse-db-backup process, warehouse-load (inbox ACL reader); warehouse-init target is PostgreSQL `70:70`                          | Read-only SQL hook and loader (`./config`); no writes                       |
 | 3123    | `svc-app-wmbusmeters`     | wmbusmeters, wmbusmeters-init                                                                                                        | Yes (`./config`)                                                            |
 
 † The `outlinewiki/outline` image does not support PUID/PGID — it runs as the
@@ -525,13 +525,16 @@ Registry key `warehouse` declares the account below (`account_id: 3139`,
 during the [rollout after merge](services/warehouse.md#rollout-after-merge);
 host provisioning is pending.
 
-| App       | Username            | UID  | Primary group       | Primary GID | Shared memberships | Services using the identity          |
-| --------- | ------------------- | ---- | ------------------- | ----------- | ------------------ | ------------------------------------ |
-| Warehouse | `svc-app-warehouse` | 3139 | `svc-app-warehouse` | 3139        | None               | `warehouse-db-backup` backup process |
+| App       | Username            | UID  | Primary group       | Primary GID | Shared memberships | Services using the identity                                                  |
+| --------- | ------------------- | ---- | ------------------- | ----------- | ------------------ | ---------------------------------------------------------------------------- |
+| Warehouse | `svc-app-warehouse` | 3139 | `svc-app-warehouse` | 3139        | None               | `warehouse-db-backup` backup process, `warehouse-load`; inbox ACL Read entry |
 
 The backup supervisor starts as root. Its idempotent
 `CONTAINER_INIT_PRE_COMMAND` creates and checks image-local `warehousebackup`
 with this UID and primary GID, selected by `DBBACKUP_USER`/`DBBACKUP_GROUP`.
+`warehouse-load` runs directly as `3139:3139`. The
+[inbox dataset](#warehouse-storage) ACL names this account with Read only, so
+the loader cannot change or delete inbox files.
 PostgreSQL uses image identity `70:70`, which `warehouse-init` assigns to
 `./data/postgres`; the exporter runs as `65534:65534`. Neither needs a TrueNAS
 account.
@@ -1582,12 +1585,13 @@ claiming storage-layer coverage; a production restore has not been exercised.
 Registry key `warehouse` declares `vm-pool/apps/services/warehouse`, listed in
 the setup dataset list; `truenas-prep-app.sh warehouse` creates it during the
 [rollout after merge](services/warehouse.md#rollout-after-merge). No
-shared-purpose group or SMB access is needed.
+shared-purpose group is needed.
 
 | Path                                     | Classification and protection                                                                                         |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `./backups/db-backup`                    | GPG-encrypted, ZSTD-compressed `pg_dump` output with SHA1 sidecars; deployment-triggered, 48-hour retention           |
 | `./config/initdb/10-warehouse-roles.sql` | Git-tracked role bootstrap mounted read-only; never chowned                                                           |
+| `./config/loader`                        | Git-tracked loader script, SQL, and source definitions mounted read-only; never chowned                               |
 | `./data/postgres`                        | PostgreSQL data directory and source of truth for history; owned by `70:70`, mode `0700`, created by `warehouse-init` |
 
 `warehouse-init` creates only `./data/postgres` and sets `./data` and
@@ -1595,6 +1599,30 @@ shared-purpose group or SMB access is needed.
 backup image manages its output ownership separately. Storage-layer backup
 coverage of the child dataset still needs verification after deployment. See
 [Restore Warehouse](BACKUP.md#restore-warehouse).
+
+#### Warehouse Inbox
+
+Export files reach `warehouse-load` through the SMB share `warehouse-inbox`,
+backed by its own dataset `vm-pool/warehouse-inbox` at
+`/mnt/vm-pool/warehouse-inbox`. The apps tree is `0770 truenas_admin`, and SMB
+clients must traverse every parent directory, so a share under `vm-pool/apps`
+would loosen the permissions that protect decrypted `.env` files. Docker
+resolves the bind mount as the root daemon, so the container needs no
+traversal rights on the parents.
+
+| Setting      | Value                                                                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Dataset      | SMB preset, NFSv4 ACL, Restricted mode, Exec off, case-insensitive; encryption verified or enabled                                                           |
+| Dataset ACL  | `truenas_admin` Full Control; personal SMB user Modify; `svc-app-warehouse` Read; all inherited                                                              |
+| Share        | `warehouse-inbox`, Default Share, guest off; share ACL CHANGE for the personal user only; LAN or VPN                                                         |
+| Loader mount | `/inbox`, read-only, `create_host_path: false`; a missing dataset fails the deployment                                                                       |
+| Intake       | Regular files matching the source glob (`*.json` for TripIt), up to 32 MiB; symbolic links rejected; temporary names skipped; files newer than 30 s deferred |
+
+The dataset is not provisioned by `truenas-prep-app.sh`; the owner creates it
+before the first full deployment. Follow
+[Inbox Share](services/warehouse.md#inbox-share) for the steps, access checks,
+and [copy rules](services/warehouse.md#copy-exports). Inbox files are critical
+only until loaded; snapshot coverage of the new dataset is not verified.
 
 ### Vector Dataset
 
