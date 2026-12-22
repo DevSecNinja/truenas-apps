@@ -335,24 +335,26 @@ exist before merge.
 <!-- dprint-ignore -->
 !!! warning "What the MCP servers expose"
     - **Metrics:** everything svlnas Alloy writes to VictoriaMetrics since the metrics cut-over ([#1559](https://github.com/DevSecNinja/truenas-apps/issues/1559)): node exporter host metrics (CPU, disks, filesystems, network, ZFS), Traefik metrics, Alloy's own metrics, the Postgres exporters of AirTrail, Dawarich, Immich, Outline and the warehouse, and GitHub repository stats, plus VictoriaMetrics' self-scrape. Alloy collects no per-container metrics. Label values can carry container names, mount points, host names, Traefik router and service names and database names.
-    - **Logs:** since [#1606](https://github.com/DevSecNinja/truenas-apps/pull/1606), [Vector](vector.md#pipeline-and-filters) ships svlnas container logs here: every Compose project except the warehouse, and except containers that log with Docker's `none` driver. The host journal follows with [#1610](https://github.com/DevSecNinja/truenas-apps/pull/1610). Agents can read every stream stored: VictoriaLogs has no per-stream access control, and the MCP server reads everything the store holds.
+    - **Logs:** [Vector](vector.md#pipeline-and-filters) ships svlnas container logs here since [#1606](https://github.com/DevSecNinja/truenas-apps/pull/1606): every Compose project except the warehouse, and except containers that log with Docker's `none` driver. Since [#1610](https://github.com/DevSecNinja/truenas-apps/pull/1610) it also ships the host journal, through the [journal pipeline](vector.md#journal-pipeline). Agents can read every stream stored: VictoriaLogs has no per-stream access control, and the MCP server reads everything the store holds.
     - Tool output is sent to the model provider behind the Copilot app, so query results leave the home network. For logs this would undo the privacy reason for keeping them local.
     - To revoke access, see [Rotate or Revoke](#rotate-or-revoke).
 
-Vector already drops the warehouse project. These streams still need care
-before the MCP servers roll out; each is a requirement on the change that
-ships it here:
+Vector already drops the warehouse project, and its
+[journal filter](vector.md#journal-pipeline) covers the journal risks from
+the Grafana Cloud plan:
 
-- **Host journal sudo audit records** ([#1610](https://github.com/DevSecNinja/truenas-apps/pull/1610)).
-    `runargv` is unredacted, and `runenv`/`submitenv` are redacted only in
-    the Grafana Cloud pipeline today (see
+- **Host journal sudo audit records** are dropped. Every sudo `runenv` and
+    `submitenv` array is redacted, and a line whose array is still not a
+    string is dropped, so the filter fails closed (see
     [Sudo Audit Logging and Secret Hygiene](../INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)).
-    Exclude the sudo journal, or filter it as the Grafana Cloud pipeline
-    does.
-- **Journal lines that can quote warehouse rows.** The Grafana Cloud
-    [off-site filter](alloy.md#off-site-filter-for-warehouse-data) also drops
-    every journal line with a SQL client or a `docker`/`podman` `exec`/`run`
-    command; the journal pipeline needs the same.
+- **Journal lines that can quote warehouse rows** are dropped: SQL client
+    invocations and every `docker`/`podman` `exec` or `run`, with the same
+    regexes as the Grafana Cloud
+    [off-site filter](alloy.md#off-site-filter-for-warehouse-data).
+- **`dccd` lines with a secret-looking assignment** are dropped.
+
+These streams still need care before the MCP servers roll out:
+
 - **Traefik access logs** (already shipped). Query strings can carry API
     keys, for example from Dawarich third-party clients. Review this before
     the rollout.
