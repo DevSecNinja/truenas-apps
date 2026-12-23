@@ -60,7 +60,7 @@ label() {
     assert_equal "$(network_members "${REPO_ROOT}" jwt-gate-frontend)" "jwt-gate/jwt-gate,traefik/traefik"
 }
 
-@test "network_members resolves aliased network keys and keeps each service's stack" {
+@test "network_members resolves aliased network keys, implicit default networks and each service's stack" {
     local root="${BATS_TEST_TMPDIR}/repo"
     mkdir -p "${root}/services/gate" "${root}/services/other" "${root}/services/proxy"
     cat >"${root}/services/gate/compose.yaml" <<'YAML'
@@ -100,7 +100,28 @@ services:
     networks:
       gate-net: {}
 YAML
-    assert_equal "$(network_members "${root}" shared-net)" "gate/gate,other/gate,proxy/proxy"
+    # A stack that renames its implicit default network: services without
+    # networks join it, unless network_mode or an override says otherwise.
+    mkdir -p "${root}/services/implicit"
+    cat >"${root}/services/implicit/compose.yaml" <<'YAML'
+services:
+  joiner:
+    image: x
+  isolated:
+    network_mode: none
+  elsewhere:
+    image: x
+networks:
+  default:
+    name: shared-net
+    external: true
+YAML
+    cat >"${root}/services/implicit/compose.override-host.yaml" <<'YAML'
+services:
+  elsewhere:
+    networks: [other-net]
+YAML
+    assert_equal "$(network_members "${root}" shared-net)" "gate/gate,implicit/joiner,other/gate,proxy/proxy"
 }
 
 @test "the configuration trusts only Pocket ID with RS256" {
