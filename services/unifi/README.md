@@ -12,9 +12,9 @@ Ubiquiti's cloud-hosted controller requires an internet connection and sends you
 
 ## Access
 
-| URL                                 | Description                                                        |
-| ----------------------------------- | ------------------------------------------------------------------ |
-| `https://unifi.${DOMAINNAME}`       | Controller UI (no forward-auth — Unifi has its own authentication) |
+| URL | Description |
+| - | - |
+| `https://unifi.${DOMAINNAME}` | Controller UI (no forward-auth — Unifi has its own authentication) |
 | `https://unifi-guest.${DOMAINNAME}` | Guest WiFi captive portal (no auth — must be accessible to guests) |
 
 ## Architecture
@@ -27,21 +27,21 @@ Ubiquiti's cloud-hosted controller requires an internet connection and sends you
 
 ### Ports
 
-| Port      | Protocol | Purpose                           |
-| --------- | -------- | --------------------------------- |
-| 3478      | UDP      | STUN (device discovery)           |
-| 10001     | UDP      | Device discovery                  |
-| 8080      | TCP      | Device ↔ controller communication |
-| 6789      | TCP      | Mobile speed test                 |
-| 2221 → 22 | TCP      | SSH access                        |
+| Port | Protocol | Purpose |
+| - | - | - |
+| 3478 | UDP | STUN (device discovery) |
+| 10001 | UDP | Device discovery |
+| 8080 | TCP | Device ↔ controller communication |
+| 6789 | TCP | Mobile speed test |
+| 2221 → 22 | TCP | SSH access |
 
 ### Services
 
-| Container         | Role                                                     |
-| ----------------- | -------------------------------------------------------- |
-| `unifi-db`        | MongoDB database                                         |
+| Container | Role |
+| - | - |
+| `unifi-db` | MongoDB database |
 | `unifi-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`) |
-| `unifi`           | Unifi Network Application (s6-overlay)                   |
+| `unifi` | Unifi Network Application (s6-overlay) |
 
 ### s6-overlay Exceptions
 

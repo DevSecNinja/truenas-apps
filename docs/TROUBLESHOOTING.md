@@ -153,11 +153,11 @@ This section covers debugging file-permission errors on TrueNAS datasets. For th
 zfs get acltype <pool>/<dataset>
 ```
 
-| Value      | Meaning                                    |
-| ---------- | ------------------------------------------ |
-| `nfsv4`    | NFSv4 ACLs (TrueNAS Scale default for ZFS) |
-| `posixacl` | POSIX ACLs                                 |
-| `off`      | Simple Unix permissions only               |
+| Value | Meaning |
+| - | - |
+| `nfsv4` | NFSv4 ACLs (TrueNAS Scale default for ZFS) |
+| `posixacl` | POSIX ACLs |
+| `off` | Simple Unix permissions only |
 
 Also check how `chmod` interacts with the ACL:
 
@@ -167,11 +167,11 @@ zfs get aclmode <pool>/<dataset>
 
 ### Dataset ACL Summary
 
-| Dataset                       | ACL type   | Rationale                                                                                    |
-| ----------------------------- | ---------- | -------------------------------------------------------------------------------------------- |
-| `vm-pool/apps`                | Unix perms | Init containers use `chown`/`chmod` freely; simple model matches the init-container pattern  |
-| `archive-pool/content`        | Unix perms | Single dataset for media + future downloads; single `media` group (GID 3200); setgid + UMASK |
-| `/mnt/archive-pool/private/*` | Unix perms | Per-category group isolation (photos, documents) via init-container chown                    |
+| Dataset | ACL type | Rationale |
+| - | - | - |
+| `vm-pool/apps` | Unix perms | Init containers use `chown`/`chmod` freely; simple model matches the init-container pattern |
+| `archive-pool/content` | Unix perms | Single dataset for media + future downloads; single `media` group (GID 3200); setgid + UMASK |
+| `/mnt/archive-pool/private/*` | Unix perms | Per-category group isolation (photos, documents) via init-container chown |
 
 ### "Permission Denied" on a Media Dataset
 

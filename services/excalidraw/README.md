@@ -12,8 +12,8 @@ Self-hosting Excalidraw keeps your sketches and brainstorming sessions private: 
 
 ## Access
 
-| URL                                | Description                   |
-| ---------------------------------- | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://excalidraw.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
 ## Architecture

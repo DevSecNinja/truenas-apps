@@ -157,16 +157,16 @@ chmod 600 "$key_file"
 
 Dependency updates are managed by Renovate. Only `renovate.json5` lives in this repository — every other file below is a **remote preset** in [`DevSecNinja/.github`](https://github.com/DevSecNinja/.github), pulled in through the `extends` list. There is no `.renovate/` directory here.
 
-| File                                                          | Purpose                                                                                                             |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `renovate.json5`                                              | Root config — global settings, `extends` index, repo-local creation schedule, concurrency cap and digest exceptions |
-| `github>DevSecNinja/.github//.renovate/autoMerge.json5`       | Auto-merge policy (`pin`, `pinDigest`, `digest`, `minor`, `patch`)                                                  |
-| `github>DevSecNinja/.github//.renovate/base.json5`            | Shared baseline settings common to all `DevSecNinja` repositories                                                   |
-| `github>DevSecNinja/.github//.renovate/customManagers.json5`  | Regex managers for SOPS version, mise min_version, workflow versions                                                |
-| `github>DevSecNinja/.github//.renovate/groups.json5`          | Grouped updates (weekly "all non-major dependencies" batch, postgres, mise)                                         |
-| `github>DevSecNinja/.github//.renovate/labels.json5`          | PR labels by update type and datasource                                                                             |
-| `github>DevSecNinja/.github//.renovate/packageRules.json5`    | Release age gates, non-Docker-Hub registry gating, stale flag, linuxserver versioning                               |
-| `github>DevSecNinja/.github//.renovate/semanticCommits.json5` | Scoped commit messages with version arrows                                                                          |
+| File | Purpose |
+| - | - |
+| `renovate.json5` | Root config — global settings, `extends` index, repo-local creation schedule, concurrency cap and digest exceptions |
+| `github>DevSecNinja/.github//.renovate/autoMerge.json5` | Auto-merge policy (`pin`, `pinDigest`, `digest`, `minor`, `patch`) |
+| `github>DevSecNinja/.github//.renovate/base.json5` | Shared baseline settings common to all `DevSecNinja` repositories |
+| `github>DevSecNinja/.github//.renovate/customManagers.json5` | Regex managers for SOPS version, mise min_version, workflow versions |
+| `github>DevSecNinja/.github//.renovate/groups.json5` | Grouped updates (weekly "all non-major dependencies" batch, postgres, mise) |
+| `github>DevSecNinja/.github//.renovate/labels.json5` | PR labels by update type and datasource |
+| `github>DevSecNinja/.github//.renovate/packageRules.json5` | Release age gates, non-Docker-Hub registry gating, stale flag, linuxserver versioning |
+| `github>DevSecNinja/.github//.renovate/semanticCommits.json5` | Scoped commit messages with version arrows |
 
 ### Update timing policy
 
@@ -178,16 +178,16 @@ This is a capacity-only change: the `rebaseWhen: "never"` frozen cohort, groupin
 
 Creation timing is separate from merge eligibility. Native `minimumReleaseAge` checks remain in place where configured and trusted release timestamps are available. Independently, the required `pr-cooldown` check on `renovate/docker-gated-*` branches still waits 14 days from the HEAD committer time. The age policies are:
 
-| Update type   | Manager / datasource                                                           | Minimum age           | Merge        |
-| ------------- | ------------------------------------------------------------------------------ | --------------------- | ------------ |
-| minor / patch | `actions/*` GitHub Actions                                                     | 3 days                | Auto-merged  |
-| minor / patch | All other GitHub Actions                                                       | 14 days               | Auto-merged  |
-| minor / patch | Docker images                                                                  | 14 days               | Auto-merged  |
-| minor / patch | GitHub Releases                                                                | 14 days               | Auto-merged  |
-| minor / patch | `mise` tools                                                                   | 14 days               | Auto-merged  |
-| digest        | Docker images pinned to `:latest` / `:beta` or explicitly matched rolling tags | 0 (native; see below) | Auto-merged  |
-| digest        | GitHub Actions refs pinned to `main`                                           | 14 days               | Auto-merged  |
-| major         | Everything                                                                     | 14 days               | Manual merge |
+| Update type | Manager / datasource | Minimum age | Merge |
+| - | - | - | - |
+| minor / patch | `actions/*` GitHub Actions | 3 days | Auto-merged |
+| minor / patch | All other GitHub Actions | 14 days | Auto-merged |
+| minor / patch | Docker images | 14 days | Auto-merged |
+| minor / patch | GitHub Releases | 14 days | Auto-merged |
+| minor / patch | `mise` tools | 14 days | Auto-merged |
+| digest | Docker images pinned to `:latest` / `:beta` or explicitly matched rolling tags | 0 (native; see below) | Auto-merged |
+| digest | GitHub Actions refs pinned to `main` | 14 days | Auto-merged |
+| major | Everything | 14 days | Manual merge |
 
 The existing Docker mutable-channel and rolling-tag digest rules set `minimumReleaseAge: "0"`. Docker Hub digest updates covered by these rules are outside the Docker-gated scope and can flow sooner, subject to other required checks and queue limits; not every update waits 14 days. This native age exception does not bypass `pr-cooldown` on Docker-gated branches.
 
@@ -325,12 +325,12 @@ to produce release-scoped notes and creates the GitHub Release automatically.
 
 ### Tools
 
-| Tool         | Role                                                             |
-| ------------ | ---------------------------------------------------------------- |
-| `cog`        | Version bump, bump commit, git tag, push orchestration           |
-| `git-cliff`  | Changelog generation (`CHANGELOG.md` + GitHub Release notes)     |
+| Tool | Role |
+| - | - |
+| `cog` | Version bump, bump commit, git tag, push orchestration |
+| `git-cliff` | Changelog generation (`CHANGELOG.md` + GitHub Release notes) |
 | `cliff.toml` | Commit grouping, body template, GitHub commit link configuration |
-| `cog.toml`   | Bump hooks, tag prefix, merge-commit filtering                   |
+| `cog.toml` | Bump hooks, tag prefix, merge-commit filtering |
 
 ## Task Runner
 
@@ -352,18 +352,18 @@ task --list
 
 Common workflows:
 
-| Command                 | What it does                                                                     |
-| ----------------------- | -------------------------------------------------------------------------------- |
-| `task install`          | Install all dependencies (mise tools + BATS libraries)                           |
-| `task test`             | Run the full test suite                                                          |
-| `task lint`             | Run all linters (YAML, shell, actions, security)                                 |
-| `task format`           | Auto-format all files (YAML, shell, Markdown)                                    |
-| `task format:check`     | Check formatting without modifying files                                         |
-| `task ci:local`         | Run the full CI pipeline locally (format check + lint + compose validate + test) |
-| `task ci:quick`         | Quick checks — format and lint only, no tests                                    |
-| `task compose:validate` | Validate all compose files                                                       |
-| `task pre-commit`       | Run lefthook pre-commit hooks                                                    |
-| `task docs:serve`       | Live-preview the MkDocs site locally                                             |
+| Command | What it does |
+| - | - |
+| `task install` | Install all dependencies (mise tools + BATS libraries) |
+| `task test` | Run the full test suite |
+| `task lint` | Run all linters (YAML, shell, actions, security) |
+| `task format` | Auto-format all files (YAML, shell, Markdown) |
+| `task format:check` | Check formatting without modifying files |
+| `task ci:local` | Run the full CI pipeline locally (format check + lint + compose validate + test) |
+| `task ci:quick` | Quick checks — format and lint only, no tests |
+| `task compose:validate` | Validate all compose files |
+| `task pre-commit` | Run lefthook pre-commit hooks |
+| `task docs:serve` | Live-preview the MkDocs site locally |
 
 Run `task help` for detailed usage examples.
 
@@ -372,11 +372,11 @@ Run `task help` for detailed usage examples.
 The repository has a [BATS](https://github.com/bats-core/bats-core) suite for `scripts/dccd.sh` and
 the SOPS random-secret helper, with 214 tests:
 
-| Category    | Count | What it tests                                                        |
-| ----------- | ----- | -------------------------------------------------------------------- |
-| Unit        | 142   | DCCD functions and 21 mocked SOPS secret-helper tests                |
-| Integration | 72    | DCCD workflows and three integration tests using real Age and SOPS   |
-| E2E         | 4     | Real Docker containers for DCCD — skipped locally and run separately |
+| Category | Count | What it tests |
+| - | - | - |
+| Unit | 142 | DCCD functions and 21 mocked SOPS secret-helper tests |
+| Integration | 72 | DCCD workflows and three integration tests using real Age and SOPS |
+| E2E | 4 | Real Docker containers for DCCD — skipped locally and run separately |
 
 ### Running tests
 

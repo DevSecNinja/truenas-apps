@@ -39,6 +39,7 @@ SERVER_APPS=()   # Apps assigned to the server (populated by parse_server_apps)
 WAIT_TIMEOUT=120 # Timeout in seconds for --wait (0 = no timeout)
 CHECK_BACKUPS=0  # Check one-shot database backup containers after deployment
 BACKUP_MAX_AGE_HOURS=48
+IMAGE_RETENTION_DAYS=14 # Days an unused pulled image is kept as a rollback copy
 # Seconds allowed per services/<app>/backup-check.sh hook (env override honored)
 BACKUP_CHECK_TIMEOUT="${BACKUP_CHECK_TIMEOUT:-120}"
 BACKUP_CHECK_KILL_AFTER=10 # Grace seconds before SIGKILL once the timeout expires
@@ -1681,11 +1682,139 @@ cleanup_local_builds() {
     fi
 
     local prune_out reclaimed
+    # Podman runs `builder prune` as `image prune`, which would remove every
+    # image no container uses, not just build cache.
+    if ! docker_backend_is_docker; then
+        log_warn "Build cache prune skipped: the Docker backend is Podman or could not be identified"
+        return 0
+    fi
     if prune_out=$(${SUDO} docker builder prune --all --force --filter until=168h 2>&1); then
         reclaimed=$(grep -i 'total' <<<"${prune_out}" | tail -n 1 | tr -s '[:space:]' ' ') || true
         log_info "Pruned build cache unused for 7 days${reclaimed:+ (${reclaimed% })}"
     else
         log_warn "Build cache prune failed: ${prune_out}"
+    fi
+}
+
+# Succeed only when `docker version` works and reports no Podman engine.
+docker_backend_is_docker() {
+    local version
+    version=$(${SUDO} docker version 2>/dev/null) || return 1
+    [[ "${version}" != *[Pp]odman* ]]
+}
+
+# Remove pulled images that no container, running or stopped, has used for
+# IMAGE_RETENTION_DAYS days, so the version an update replaced stays as a
+# rollback copy. Docker records when an image was built, not when it was
+# pulled or stopped being used, so `docker image prune --filter until=` could
+# remove a version replaced minutes ago. dccd instead records when it first
+# saw each image unused, in the persistent state directory outside the git
+# checkout (DCCD_STATE_DIR, default ${XDG_STATE_HOME:-~/.local/state}/dccd),
+# and forgets an image once a container uses it again. A missing or
+# unreadable record only restarts the clock. Images Compose built are left to
+# cleanup_local_builds. It never runs a global prune or
+# `docker image rm --force`, and removes nothing when it cannot list images
+# or containers, or cannot save the record.
+cleanup_unused_images() {
+    local state_dir="${DCCD_STATE_DIR:-}"
+    if [ -z "${state_dir}" ]; then
+        if [ -z "${HOME:-}" ]; then
+            log_warn "Unused image cleanup skipped: neither DCCD_STATE_DIR nor HOME is set"
+            return 0
+        fi
+        state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/dccd"
+    fi
+    if ! mkdir -p "${state_dir}" 2>/dev/null; then
+        log_warn "Unused image cleanup skipped: unable to create ${state_dir}"
+        return 0
+    fi
+    local record="${state_dir}/unused-images"
+    local image_ids build_ids container_ids used_ids=""
+    if ! image_ids=$(${SUDO} docker image ls --quiet --no-trunc 2>/dev/null) ||
+        ! build_ids=$(${SUDO} docker image ls --quiet --no-trunc --filter "label=com.docker.compose.project" 2>/dev/null); then
+        log_warn "Unused image cleanup skipped: unable to list images"
+        return 0
+    fi
+    [ -n "${image_ids}" ] || return 0
+    if ! container_ids=$(${SUDO} docker ps --all --quiet --no-trunc 2>/dev/null); then
+        log_warn "Unused image cleanup skipped: unable to list containers"
+        return 0
+    fi
+    if [ -n "${container_ids}" ]; then
+        # shellcheck disable=SC2086  # intentional word splitting on container IDs
+        if ! used_ids=$(${SUDO} docker inspect --format '{{.Image}}' ${container_ids} 2>/dev/null); then
+            log_warn "Unused image cleanup skipped: unable to inspect containers"
+            return 0
+        fi
+        # Podman reports a container's image ID without the sha256: prefix.
+        used_ids=$(sed -E 's/^([0-9a-f]{64})$/sha256:\1/' <<<"${used_ids}")
+    fi
+
+    local -A first_unused=()
+    local id seen
+    # An unreadable record must not abort dccd under set -e; it restarts the clock.
+    if [ -f "${record}" ] && [ -r "${record}" ]; then
+        while IFS=$'\t' read -r id seen; do
+            if [[ "${id}" =~ ^sha256:[0-9a-f]{64}$ && "${seen}" =~ ^[0-9]{1,12}$ ]]; then
+                first_unused["${id}"]="${seen}"
+            fi
+        done <"${record}" || true
+    fi
+
+    local now cutoff tmp lines=""
+    now=$(date +%s)
+    cutoff=$((now - IMAGE_RETENTION_DAYS * 86400))
+    local -a expired=()
+    local kept=0 ref
+    while IFS= read -r id; do
+        [ -n "${id}" ] || continue
+        if [[ $'\n'"${used_ids}"$'\n'"${build_ids}"$'\n' == *$'\n'"${id}"$'\n'* ]]; then
+            continue
+        fi
+        seen="${first_unused[${id}]:-${now}}"
+        # Keep the record of an expired image too, so a failed removal retries.
+        lines+="${id}"$'\t'"${seen}"$'\n'
+        if [ "${seen}" -le "${cutoff}" ]; then
+            expired+=("${id}")
+        else
+            kept=$((kept + 1))
+        fi
+    done < <(sort -u <<<"${image_ids}")
+    # A full or read-only state filesystem keeps the previous record and
+    # removes nothing; under set -e an unguarded write would abort dccd.
+    if ! tmp=$(mktemp "${record}.XXXXXX" 2>/dev/null) ||
+        ! printf '%s' "${lines}" >"${tmp}" 2>/dev/null ||
+        ! mv -f "${tmp}" "${record}" 2>/dev/null; then
+        [ -z "${tmp:-}" ] || rm -f "${tmp}" 2>/dev/null || true
+        log_warn "Unused image cleanup skipped: unable to write ${record}"
+        return 0
+    fi
+
+    local refs short
+    local -a ref_list=()
+    for id in "${expired[@]}"; do
+        short="${id#sha256:}"
+        short="${short:0:12}"
+        refs=$(${SUDO} docker image inspect --format '{{join .RepoTags " "}} {{join .RepoDigests " "}}' "${id}" 2>/dev/null) || continue
+        read -r -a ref_list <<<"${refs}"
+        refs="${ref_list[*]}"
+        if [ "${#ref_list[@]}" -eq 0 ]; then
+            ${SUDO} docker image rm "${id}" >/dev/null 2>&1 || true
+        else
+            # Docker drops an image's digest references with its last tag, so
+            # a later reference may already be gone; check the image instead.
+            for ref in "${ref_list[@]}"; do
+                ${SUDO} docker image rm "${ref}" >/dev/null 2>&1 || true
+            done
+        fi
+        if ${SUDO} docker image inspect "${id}" >/dev/null 2>&1; then
+            log_warn "Could not remove unused image ${refs:-<untagged>} (${short})"
+        else
+            log_info "Removed image ${refs:-<untagged>} (${short}), unused for at least ${IMAGE_RETENTION_DAYS} days"
+        fi
+    done
+    if [ "${kept}" -gt 0 ]; then
+        log_info "Kept ${kept} unused image(s) as rollback copies until they have been unused for ${IMAGE_RETENTION_DAYS} days"
     fi
 }
 
@@ -1746,8 +1875,31 @@ pull_compose_images_tolerant() {
     log_data INFO "Pulling images for ${app_name}" <<<"${pull_output}"
 }
 
-# Run `docker compose ... up -d --build --quiet-pull --wait --wait-timeout`,
-# tolerating the case where one or more services have no healthcheck.
+# Log each container that `up --remove-orphans` removed, from the
+# "Container <name> Removed" lines in its output: an orphan of a service
+# deleted from the Compose file, or a replica a smaller `deploy.replicas`
+# no longer needs. Callers discard stdout, so this warns on stderr: a
+# removed container must stay visible.
+# Arguments: $1 = app name, $2 = Compose output
+log_removed_orphans() {
+    local app_name="$1" output="$2" container
+    while IFS= read -r container; do
+        [ -n "${container}" ] || continue
+        log_warn "${app_name}: removed container ${container} (its service was deleted from the Compose file or scaled down)"
+    done < <(printf '%s\n' "${output}" | awk '
+        {
+            for (i = 1; i < NF; i++) {
+                if ($i == "Container" && $(i + 2) == "Removed") {
+                    print $(i + 1)
+                }
+            }
+        }
+    ' | sort -u)
+}
+
+# Run `docker compose ... up -d --build --quiet-pull --wait --wait-timeout
+# --remove-orphans`, tolerating the case where one or more services have no
+# healthcheck.
 #
 # Compose's `--wait` exits non-zero immediately with the message
 #   "container <name> has no healthcheck configured"
@@ -1772,8 +1924,12 @@ compose_up_wait_tolerant() {
     shift
     local out rc
     _COMPOSE_UP_OUTPUT=""
-    out=$(run_compose_command "$@" up -d --build --quiet-pull --wait --wait-timeout "${WAIT_TIMEOUT}" 2>&1)
+    # --remove-orphans removes containers of services deleted from this
+    # project's Compose files. Compose keeps containers of services a profile
+    # disables and exited one-shot services, because both are still defined.
+    out=$(run_compose_command "$@" up -d --build --quiet-pull --wait --wait-timeout "${WAIT_TIMEOUT}" --remove-orphans 2>&1)
     rc=$?
+    log_removed_orphans "${app_name}" "${out}"
     if [ "${rc}" -eq 0 ]; then
         record_container_restarts "${app_name}" "${out}"
         return 0
@@ -2258,6 +2414,8 @@ update_compose_files() {
 
         log_state "Cleaning up unused local builds"
         cleanup_local_builds
+        log_state "Cleaning up unused images"
+        cleanup_unused_images
     fi
 
     # Check if PRUNE is provided
