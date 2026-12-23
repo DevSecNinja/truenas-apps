@@ -1,0 +1,430 @@
+{
+  "exportDate": "2026-01-01",
+  "summary": {},
+  "trips": [
+    {
+      "uuid": "aaaaaaaa-0000-4000-8000-000000000001",
+      "name": "Synthetic Leisure Trip",
+      "startDate": "2025-03-02",
+      "endDate": "2025-03-09",
+      "primaryLocation": "Singapore",
+      "trip": {
+        "description": "Synthetic fixture trip",
+        "TripPurposes": {
+          "purpose_type_code": "L"
+        }
+      },
+      "flights": [
+        {
+          "uuid": "f1000000-0000-4000-8000-000000000000",
+          "is_client_traveler": "true",
+          "supplier_conf_num": "SYN123",
+          "booking_site_name": "Example Travel",
+          "total_cost": "800.00 EUR",
+          "Segment": [
+            {
+              "uuid": "f1000000-0000-4000-8000-000000000001",
+              "StartDateTime": {
+                "date": "2025-03-01",
+                "time": "08:00:00",
+                "utc_offset": "+01:00"
+              },
+              "EndDateTime": {
+                "date": "2025-03-01",
+                "time": "09:10:00",
+                "utc_offset": "+01:00"
+              },
+              "start_airport_code": "AMS",
+              "start_airport_latitude": "52.31",
+              "start_airport_longitude": "4.76",
+              "end_airport_code": "FRA",
+              "end_airport_latitude": "50.03",
+              "end_airport_longitude": "8.57",
+              "marketing_airline": "Example Air",
+              "marketing_airline_code": "XA",
+              "marketing_flight_number": "100",
+              "service_class": "Economy",
+              "seats": "12A",
+              "start_terminal": "2",
+              "start_gate": "D7",
+              "Status": {
+                "flight_status": "300",
+                "last_modified": "1700000000"
+              }
+            },
+            {
+              "uuid": "f1000000-0000-4000-8000-000000000002",
+              "StartDateTime": {
+                "date": "2025-03-01",
+                "time": "11:00:00",
+                "utc_offset": "+01:00"
+              },
+              "EndDateTime": {
+                "date": "2025-03-02",
+                "time": "06:00:00",
+                "utc_offset": "+08:00"
+              },
+              "start_airport_code": "FRA",
+              "start_airport_latitude": "50.03",
+              "start_airport_longitude": "8.57",
+              "end_airport_code": "SIN",
+              "end_airport_latitude": "1.36",
+              "end_airport_longitude": "103.99",
+              "marketing_airline": "Example Air",
+              "marketing_airline_code": "XA",
+              "marketing_flight_number": "200",
+              "baggage_claim": "12"
+            },
+            {
+              "uuid": "f1000000-0000-4000-8000-000000000003",
+              "StartDateTime": {
+                "date": "2025-03-09",
+                "time": "23:00:00",
+                "utc_offset": "+08:00"
+              },
+              "EndDateTime": {
+                "date": "2025-03-10",
+                "time": "06:30:00",
+                "utc_offset": "+01:00"
+              },
+              "start_airport_code": "SIN",
+              "start_airport_latitude": "1.36",
+              "start_airport_longitude": "103.99",
+              "end_airport_code": "AMS",
+              "end_airport_latitude": "52.31",
+              "end_airport_longitude": "4.76",
+              "marketing_airline": "Example Air",
+              "marketing_airline_code": "XA",
+              "marketing_flight_number": "300"
+            }
+          ],
+          "Traveler": {
+            "first_name": "Alex",
+            "last_name": "Example",
+            "ticket_num": "0000000000001",
+            "frequent_traveler_supplier": "Example Miles",
+            "frequent_traveler_num": "EM123456"
+          }
+        },
+        {
+          "uuid": "f2000000-0000-4000-8000-000000000000",
+          "is_client_traveler": "false",
+          "Segment": {
+            "uuid": "f2000000-0000-4000-8000-000000000001",
+            "StartDateTime": {
+              "date": "2025-03-03",
+              "time": "10:00:00",
+              "utc_offset": "+08:00"
+            },
+            "EndDateTime": {
+              "date": "2025-03-03",
+              "time": "12:00:00",
+              "utc_offset": "+07:00"
+            },
+            "start_airport_code": "SIN",
+            "end_airport_code": "BKK"
+          }
+        }
+      ],
+      "lodging": {
+        "uuid": "10000000-0000-4000-8000-000000000001",
+        "is_client_traveler": "true",
+        "supplier_name": "Synthetic Harbour Hotel",
+        "supplier_conf_num": "HTL-42",
+        "StartDateTime": {
+          "date": "2025-03-02",
+          "time": "15:00:00"
+        },
+        "EndDateTime": {
+          "date": "2025-03-09",
+          "time": "11:00:00"
+        },
+        "Address": {
+          "address": "1 Example Street, Singapore",
+          "latitude": "1.28",
+          "longitude": "103.85"
+        },
+        "room_type": "Double room",
+        "number_guests": "2",
+        "total_cost": "1.050,00 EUR",
+        "restrictions": "Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms. Synthetic cancellation terms.",
+        "booking_date": "2025-01-15",
+        "Guest": {
+          "first_name": "Alex",
+          "last_name": "Example",
+          "frequent_traveler_supplier": "Synthetic Rewards",
+          "frequent_traveler_num": "SR000111"
+        }
+      },
+      "rail": {
+        "uuid": "r1000000-0000-4000-8000-000000000000",
+        "is_client_traveler": "true",
+        "total_cost": "45.00 EUR",
+        "Segment": [
+          {
+            "uuid": "r1000000-0000-4000-8000-000000000001",
+            "StartDateTime": {
+              "date": "2025-03-05",
+              "time": "09:00:00",
+              "utc_offset": "+08:00"
+            },
+            "EndDateTime": {
+              "date": "2025-03-05",
+              "time": "10:00:00",
+              "utc_offset": "+08:00"
+            },
+            "start_station_name": "Alpha Station",
+            "end_station_name": "Beta Station",
+            "StartStationAddress": {
+              "latitude": "1.30",
+              "longitude": "103.80"
+            },
+            "EndStationAddress": {
+              "latitude": "1.40",
+              "longitude": "103.70"
+            },
+            "train_type": "EX",
+            "train_number": "1",
+            "seats": "4B"
+          },
+          {
+            "uuid": "r1000000-0000-4000-8000-000000000002",
+            "StartDateTime": {
+              "date": "2025-03-05",
+              "time": "10:30:00",
+              "utc_offset": "+08:00"
+            },
+            "EndDateTime": {
+              "date": "2025-03-05",
+              "time": "12:00:00",
+              "utc_offset": "+08:00"
+            },
+            "start_station_name": "Beta Station",
+            "end_station_name": "Gamma Station",
+            "StartStationAddress": {
+              "latitude": "1.40",
+              "longitude": "103.70"
+            },
+            "EndStationAddress": {
+              "latitude": "1.50",
+              "longitude": "103.60"
+            },
+            "train_type": "EX",
+            "train_number": "2"
+          }
+        ]
+      },
+      "activities": {
+        "uuid": "a1000000-0000-4000-8000-000000000001",
+        "is_client_traveler": "true",
+        "display_name": "Synthetic Concert",
+        "detail_type_code": "C",
+        "location_name": "Example Hall",
+        "StartDateTime": {
+          "date": "2025-03-06",
+          "time": "20:00:00"
+        },
+        "EndDateTime": {
+          "date": "2025-03-06",
+          "time": "22:00:00"
+        },
+        "total_cost": "60.00 EUR"
+      },
+      "restaurants": {
+        "uuid": "d1000000-0000-4000-8000-000000000001",
+        "supplier_name": "Synthetic Bistro",
+        "DateTime": {
+          "date": "2025-03-07",
+          "time": "19:30:00"
+        },
+        "number_patrons": "2"
+      },
+      "notes": {
+        "uuid": "n1000000-0000-4000-8000-000000000001",
+        "display_name": "Synthetic reminder",
+        "DateTime": {
+          "date": "2025-03-04"
+        },
+        "text": "Bring the synthetic adapter."
+      }
+    },
+    {
+      "uuid": "bbbbbbbb-0000-4000-8000-000000000002",
+      "name": "Synthetic Business Trip",
+      "startDate": "2025-05-10",
+      "endDate": "2025-05-12",
+      "primaryLocation": "London",
+      "trip": {
+        "TripPurposes": {
+          "purpose_type_code": "B"
+        }
+      },
+      "flights": [
+        {
+          "uuid": "f3000000-0000-4000-8000-000000000000",
+          "record_locator": "LOC999",
+          "total_cost": "US$300.00",
+          "Segment": {
+            "uuid": "f3000000-0000-4000-8000-000000000001",
+            "StartDateTime": {
+              "date": "2025-05-10",
+              "time": "07:00:00",
+              "utc_offset": "+02:00"
+            },
+            "EndDateTime": {
+              "date": "2025-05-10",
+              "time": "07:20:00",
+              "utc_offset": "+01:00"
+            },
+            "start_airport_code": "AMS",
+            "end_airport_code": "LHR",
+            "marketing_airline_code": "XA",
+            "marketing_flight_number": "400"
+          }
+        },
+        {
+          "uuid": "f5000000-0000-4000-8000-000000000000",
+          "Segment": {
+            "uuid": "f5000000-0000-4000-8000-000000000001",
+            "StartDateTime": {
+              "date": "2025-05-12",
+              "time": "18:00:00",
+              "utc_offset": "+01:00"
+            },
+            "EndDateTime": {
+              "date": "2025-05-12",
+              "time": "19:00:00",
+              "utc_offset": "+01:00"
+            },
+            "start_airport_code": "LHR",
+            "start_airport_latitude": "51.47",
+            "start_airport_longitude": "-0.45",
+            "end_airport_code": "QQZ",
+            "end_airport_name": "Synthetic Field",
+            "end_airport_latitude": "52.00",
+            "end_airport_longitude": "1.00",
+            "marketing_airline_code": "XA",
+            "marketing_flight_number": "500"
+          }
+        },
+        {
+          "uuid": "f6000000-0000-4000-8000-000000000000",
+          "booking_site_conf_num": "SHARED1",
+          "total_cost": "€250.00",
+          "Segment": {
+            "uuid": "f6000000-0000-4000-8000-000000000001",
+            "StartDateTime": {
+              "date": "2025-05-10",
+              "time": "12:00:00",
+              "utc_offset": "+01:00"
+            },
+            "EndDateTime": {
+              "date": "2025-05-10",
+              "time": "13:00:00",
+              "utc_offset": "+01:00"
+            },
+            "start_airport_code": "LHR",
+            "end_airport_code": "AMS",
+            "marketing_airline_code": "XA",
+            "marketing_flight_number": "600"
+          }
+        },
+        {
+          "uuid": "f7000000-0000-4000-8000-000000000000",
+          "booking_site_conf_num": "SHARED1",
+          "total_cost": "€250.00",
+          "Segment": {
+            "uuid": "f7000000-0000-4000-8000-000000000001",
+            "StartDateTime": {
+              "date": "2025-05-11",
+              "time": "12:00:00",
+              "utc_offset": "+01:00"
+            },
+            "EndDateTime": {
+              "date": "2025-05-11",
+              "time": "13:00:00",
+              "utc_offset": "+01:00"
+            },
+            "start_airport_code": "AMS",
+            "end_airport_code": "LHR",
+            "marketing_airline_code": "XA",
+            "marketing_flight_number": "700"
+          }
+        }
+      ],
+      "lodging": [
+        {
+          "uuid": "10000000-0000-4000-8000-000000000004",
+          "supplier_name": "Synthetic Day Room",
+          "StartDateTime": {
+            "date": "2025-05-12",
+            "time": "09:00:00"
+          },
+          "EndDateTime": {
+            "date": "2025-05-12",
+            "time": "17:00:00"
+          },
+          "notes": "Check-in time: 14:00\r\nCheck-out time: 11:00",
+          "booking_date": "2025-04-01"
+        },
+        {
+          "uuid": "10000000-0000-4000-8000-000000000002",
+          "supplier_name": "Synthetic City Inn",
+          "StartDateTime": {
+            "date": "2025-05-10"
+          },
+          "EndDateTime": {
+            "date": "2025-05-11"
+          },
+          "total_cost": "150.00 EUR"
+        },
+        {
+          "uuid": "10000000-0000-4000-8000-000000000003",
+          "supplier_name": "Synthetic Airport Inn",
+          "StartDateTime": {
+            "date": "2025-05-11"
+          },
+          "EndDateTime": {
+            "date": "2025-05-12"
+          },
+          "total_cost": "120.00 EUR"
+        }
+      ],
+      "transport": {
+        "uuid": "t1000000-0000-4000-8000-000000000000",
+        "Segment": {
+          "uuid": "t1000000-0000-4000-8000-000000000001",
+          "detail_type_code": "G",
+          "carrier_name": "Example Taxi",
+          "start_location_name": "LHR",
+          "end_location_name": "Synthetic City Inn",
+          "StartDateTime": {
+            "date": "2025-05-10",
+            "time": "08:00:00"
+          },
+          "EndDateTime": {
+            "date": "2025-05-10",
+            "time": "09:00:00"
+          }
+        }
+      }
+    },
+    {
+      "uuid": "cccccccc-0000-4000-8000-000000000003",
+      "name": "Someone Else's Trip",
+      "startDate": "2025-07-01",
+      "endDate": "2025-07-03",
+      "primaryLocation": "Paris",
+      "trip": {},
+      "flights": {
+        "uuid": "f4000000-0000-4000-8000-000000000000",
+        "is_client_traveler": "false",
+        "Segment": {
+          "uuid": "f4000000-0000-4000-8000-000000000001",
+          "start_airport_code": "AMS",
+          "end_airport_code": "CDG"
+        }
+      }
+    }
+  ]
+}

@@ -74,13 +74,13 @@ logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
 
 ## Access
 
-| Surface  | Configuration                                                                                                                                                                                                                                                                                                                                                                   |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| UI       | None. Read the logs in the VictoriaLogs UI at `https://victoria-logs.${DOMAINNAME}/select/vmui/` (Forward Auth)                                                                                                                                                                                                                                                                 |
-| Ports    | `127.0.0.1:5514/tcp` on `vector-syslog`, loopback only, for TrueNAS syslog. Nothing on the LAN can reach it                                                                                                                                                                                                                                                                     |
-| DNS      | No record. Gatus reaches the monitor routers through Traefik's monitoring IP with a `Host: vector.${DOMAINNAME}`, `Host: vector-journal.${DOMAINNAME}` or `Host: vector-syslog.${DOMAINNAME}` header                                                                                                                                                                            |
-| Homepage | No tile                                                                                                                                                                                                                                                                                                                                                                         |
-| Gatus    | `GET /health` (Vector API on `:8686`) through routers `vector-monitor`, `vector-journal-monitor` and `vector-syslog-monitor` on the `monitoring` entrypoint; alerts by email and the custom provider. The static endpoint `TrueNAS syslog - freshness` checks that TrueNAS still sends syslog, through VictoriaMetrics; see [TrueNAS Syslog Pipeline](#truenas-syslog-pipeline) |
+| Surface | Configuration |
+| - | - |
+| UI | None. Read the logs in the VictoriaLogs UI at `https://victoria-logs.${DOMAINNAME}/select/vmui/` (Forward Auth) |
+| Ports | `127.0.0.1:5514/tcp` on `vector-syslog`, loopback only, for TrueNAS syslog. Nothing on the LAN can reach it |
+| DNS | No record. Gatus reaches the monitor routers through Traefik's monitoring IP with a `Host: vector.${DOMAINNAME}`, `Host: vector-journal.${DOMAINNAME}` or `Host: vector-syslog.${DOMAINNAME}` header |
+| Homepage | No tile |
+| Gatus | `GET /health` (Vector API on `:8686`) through routers `vector-monitor`, `vector-journal-monitor` and `vector-syslog-monitor` on the `monitoring` entrypoint; alerts by email and the custom provider. The static endpoint `TrueNAS syslog - freshness` checks that TrueNAS still sends syslog, through VictoriaMetrics; see [TrueNAS Syslog Pipeline](#truenas-syslog-pipeline) |
 
 Example queries in the VictoriaLogs UI:
 
@@ -116,13 +116,13 @@ flowchart TD
 
 All image references are digest-pinned in `compose.yaml`.
 
-| Container             | Image                                                 | Role                                                                                                                                                                                                                      |
-| --------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vector`              | `dhi.io/vector:0.64.0-debian13`                       | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428`                                               |
-| `vector-docker-proxy` | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | Read-only Docker API on the internal `vector-backend` network; same digest as `alloy-docker-proxy`                                                                                                                        |
-| `vector-init`         | `docker.io/library/busybox:1.38.0`                    | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` as `3146:3146`                |
-| `vector-journal`      | `docker.io/timberio/vector:0.64.0-debian`             | Upstream Debian image (multi-arch index) with `journalctl`; runs as `3146:3146` with the supplementary group `102` (`systemd-journal` on svlnas); reads the host journal read-only and pushes it to `victoria-logs:9428`  |
-| `vector-syslog`       | `dhi.io/vector:0.64.0-debian13`                       | Same image and digest as `vector`; runs as `3146:3146`; receives TrueNAS remote syslog on `127.0.0.1:5514/tcp` and pushes the kept lines to `victoria-logs:9428`; serves the freshness counter on `:9598` (not published) |
+| Container | Image | Role |
+| - | - | - |
+| `vector` | `dhi.io/vector:0.64.0-debian13` | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428` |
+| `vector-docker-proxy` | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | Read-only Docker API on the internal `vector-backend` network; same digest as `alloy-docker-proxy` |
+| `vector-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` as `3146:3146` |
+| `vector-journal` | `docker.io/timberio/vector:0.64.0-debian` | Upstream Debian image (multi-arch index) with `journalctl`; runs as `3146:3146` with the supplementary group `102` (`systemd-journal` on svlnas); reads the host journal read-only and pushes it to `victoria-logs:9428` |
+| `vector-syslog` | `dhi.io/vector:0.64.0-debian13` | Same image and digest as `vector`; runs as `3146:3146`; receives TrueNAS remote syslog on `127.0.0.1:5514/tcp` and pushes the kept lines to `victoria-logs:9428`; serves the freshness counter on `:9598` (not published) |
 
 `vector`, `vector-journal`, `vector-syslog` and `vector-init` set
 `no-new-privileges`, `cap_drop: ALL`, a read-only root filesystem, a memory
@@ -138,15 +138,15 @@ in this repository. It still sets `no-new-privileges`, a read-only root
 filesystem with a `/run` tmpfs, a memory limit and `pids_limit: 100`. It mounts
 `/var/run/docker.sock` read-only and allows only these API sections:
 
-| Variable     | Value | Reason                                                                    |
-| ------------ | ----- | ------------------------------------------------------------------------- |
-| `ALLOW_LOGS` | `1`   | `docker_logs` reads `/containers/{id}/logs`; socket-proxy 3.4.3+ needs it |
-| `CONTAINERS` | `1`   | List and inspect containers                                               |
-| `EVENTS`     | `1`   | Follow container start and stop events                                    |
-| `INFO`       | `1`   | Docker engine info at source start-up                                     |
-| `PING`       | `1`   | The proxy's own health check                                              |
-| `POST`       | `0`   | No write operations                                                       |
-| `VERSION`    | `1`   | Docker API version negotiation                                            |
+| Variable | Value | Reason |
+| - | - | - |
+| `ALLOW_LOGS` | `1` | `docker_logs` reads `/containers/{id}/logs`; socket-proxy 3.4.3+ needs it |
+| `CONTAINERS` | `1` | List and inspect containers |
+| `EVENTS` | `1` | Follow container start and stop events |
+| `INFO` | `1` | Docker engine info at source start-up |
+| `PING` | `1` | The proxy's own health check |
+| `POST` | `0` | No write operations |
+| `VERSION` | `1` | Docker API version negotiation |
 
 The Docker health check on `vector` and `vector-syslog` is disabled: the DHI
 image has no shell. dccd treats a running container without a health check as
@@ -158,22 +158,22 @@ but no curl or wget, so the check opens a connection to the API on
 `127.0.0.1:8686` with bash's `/dev/tcp`, sends `GET /health` and expects
 `"ok":true`. Gatus also probes its `/health`.
 
-| Container             | Memory limit                        |
-| --------------------- | ----------------------------------- |
-| `vector`              | `${VECTOR_MEM_LIMIT:-256m}`         |
-| `vector-docker-proxy` | `${SOCKET_PROXY_MEM_LIMIT:-50m}`    |
-| `vector-init`         | `64m`                               |
-| `vector-journal`      | `${VECTOR_JOURNAL_MEM_LIMIT:-256m}` |
-| `vector-syslog`       | `${VECTOR_SYSLOG_MEM_LIMIT:-128m}`  |
+| Container | Memory limit |
+| - | - |
+| `vector` | `${VECTOR_MEM_LIMIT:-256m}` |
+| `vector-docker-proxy` | `${SOCKET_PROXY_MEM_LIMIT:-50m}` |
+| `vector-init` | `64m` |
+| `vector-journal` | `${VECTOR_JOURNAL_MEM_LIMIT:-256m}` |
+| `vector-syslog` | `${VECTOR_SYSLOG_MEM_LIMIT:-128m}` |
 
 ### Networks
 
-| Network            | Members                                                                                     | Access                                                                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `vector-backend`   | `vector`, `vector-docker-proxy`                                                             | Internal IPv4-only bridge owned by this stack; the only path to the Docker API                                                    |
-| `vector-frontend`  | `vector`, `vector-journal`, `vector-syslog`, Traefik                                        | IPv4-only bridge owned by this stack; monitoring only, no UI router                                                               |
+| Network | Members | Access |
+| - | - | - |
+| `vector-backend` | `vector`, `vector-docker-proxy` | Internal IPv4-only bridge owned by this stack; the only path to the Docker API |
+| `vector-frontend` | `vector`, `vector-journal`, `vector-syslog`, Traefik | IPv4-only bridge owned by this stack; monitoring only, no UI router |
 | `victoria-backend` | `victoria-metrics`, `victoria-logs`, `vmagent`, `vector`, `vector-journal`, `vector-syslog` | Internal network owned by the [Victoria](victoria.md) stack; Vector's push path and vmagent's scrape path to `vector-syslog:9598` |
-| None               | `vector-init`                                                                               | `network_mode: none`                                                                                                              |
+| None | `vector-init` | `network_mode: none` |
 
 `vector`, `vector-journal` and `vector-syslog` join `victoria-backend` as an
 external network. dccd retries Vector after the Victoria stack when the
@@ -188,15 +188,15 @@ it, and it serves one tagless counter. See the
 
 ### Volumes
 
-| Host path               | Container path                                                  | Mode       | Owner                                     |
-| ----------------------- | --------------------------------------------------------------- | ---------- | ----------------------------------------- |
-| `./config`              | `/etc/vector` in `vector`, `vector-journal` and `vector-syslog` | Read-only  | Git                                       |
-| `./data`                | `/data` in `vector-init`                                        | Read-write | Root                                      |
-| `./data/vector`         | `/var/lib/vector` in `vector`                                   | Read-write | `3146:3146`                               |
-| `./data/vector-journal` | `/var/lib/vector` in `vector-journal`                           | Read-write | `3146:3146`                               |
-| `./data/vector-syslog`  | `/var/lib/vector` in `vector-syslog`                            | Read-write | `3146:3146`                               |
-| `/etc/machine-id`       | `/etc/machine-id` in `vector-journal`                           | Read-only  | Host                                      |
-| `/var/log/journal`      | `/var/log/journal` in `vector-journal`                          | Read-only  | Host; files `0640` `root:systemd-journal` |
+| Host path | Container path | Mode | Owner |
+| - | - | - | - |
+| `./config` | `/etc/vector` in `vector`, `vector-journal` and `vector-syslog` | Read-only | Git |
+| `./data` | `/data` in `vector-init` | Read-write | Root |
+| `./data/vector` | `/var/lib/vector` in `vector` | Read-write | `3146:3146` |
+| `./data/vector-journal` | `/var/lib/vector` in `vector-journal` | Read-write | `3146:3146` |
+| `./data/vector-syslog` | `/var/lib/vector` in `vector-syslog` | Read-write | `3146:3146` |
+| `/etc/machine-id` | `/etc/machine-id` in `vector-journal` | Read-only | Host |
+| `/var/log/journal` | `/var/log/journal` in `vector-journal` | Read-only | Host; files `0640` `root:systemd-journal` |
 
 `./data/vector-journal` holds the journal reader's cursor checkpoint and the
 sink's disk buffer. `./data/vector-syslog` holds only the sink's disk buffer.
@@ -222,23 +222,23 @@ flowchart LR
     Sink --> VL["victoria-logs :9428"]
 ```
 
-| Component       | Type            | What it does                                                                                                                                                                                                       |
-| --------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `docker`        | `docker_logs`   | Reads container logs from `http://vector-docker-proxy:2375`; `retry_backoff_secs: 60` (see below)                                                                                                                  |
-| `docker_shape`  | `remap`         | Sets `host` from `HOSTNAME_OVERRIDE` (`svlnas`), `job=docker`, `container`, `compose_project` and `compose_service`; adds the internal `dedupe_key`; removes the raw label map, `container_name` and `source_type` |
-| `docker_filter` | `filter`        | Applies the drops in the next table                                                                                                                                                                                |
-| `docker_dedupe` | `dedupe`        | Drops a line whose `dedupe_key` was seen in the last 20 minutes; cache of 200,000 keys (see [Replays After Stream Errors](#replays-after-stream-errors))                                                           |
-| `docker_out`    | `remap`         | Removes the internal `opt_out` and `dedupe_key` fields, so neither is shipped                                                                                                                                      |
-| `victorialogs`  | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,container,compose_project,compose_service`; gzip; 256 MiB disk buffer that blocks when full                              |
+| Component | Type | What it does |
+| - | - | - |
+| `docker` | `docker_logs` | Reads container logs from `http://vector-docker-proxy:2375`; `retry_backoff_secs: 60` (see below) |
+| `docker_shape` | `remap` | Sets `host` from `HOSTNAME_OVERRIDE` (`svlnas`), `job=docker`, `container`, `compose_project` and `compose_service`; adds the internal `dedupe_key`; removes the raw label map, `container_name` and `source_type` |
+| `docker_filter` | `filter` | Applies the drops in the next table |
+| `docker_dedupe` | `dedupe` | Drops a line whose `dedupe_key` was seen in the last 20 minutes; cache of 200,000 keys (see [Replays After Stream Errors](#replays-after-stream-errors)) |
+| `docker_out` | `remap` | Removes the internal `opt_out` and `dedupe_key` fields, so neither is shipped |
+| `victorialogs` | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,container,compose_project,compose_service`; gzip; 256 MiB disk buffer that blocks when full |
 
 Other `docker_logs` fields, such as `container_id`, `image` and `stream`, stay
 on each record as regular fields.
 
-| Drop                                             | Reason                                                                                                                                                                                                              |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Containers labelled `alloy.logs=false`           | They log with Docker's `none` driver; `tests/alloy/logging.bats` requires the label on every such service                                                                                                           |
-| Compose project `ix-warehouse` or `warehouse`    | PostgreSQL can quote row values, and agents read VictoriaLogs (owner decision 2026-12-21). `ix-warehouse-docs` and similar names are kept                                                                           |
-| Lines more than 15 minutes old                   | A replay after a log stream error; see [Replays After Stream Errors](#replays-after-stream-errors)                                                                                                                  |
+| Drop | Reason |
+| - | - |
+| Containers labelled `alloy.logs=false` | They log with Docker's `none` driver; `tests/alloy/logging.bats` requires the label on every such service |
+| Compose project `ix-warehouse` or `warehouse` | PostgreSQL can quote row values, and agents read VictoriaLogs (owner decision 2026-12-21). `ix-warehouse-docs` and similar names are kept |
+| Lines more than 15 minutes old | A replay after a log stream error; see [Replays After Stream Errors](#replays-after-stream-errors) |
 | Vector's own error for a `none`-driver container | Docker's "does not support reading" (once per container start) and Podman's "'none' log driver" (once a minute per such container; see below). Only lines from the `vector` container; other Vector errors are kept |
 
 The sink's own health check is disabled. The disk buffer keeps events that
@@ -351,33 +351,33 @@ flowchart LR
     Sink --> VL["victoria-logs :9428"]
 ```
 
-| Component        | Type            | What it does                                                                                                                                                               |
-| ---------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `journal`        | `journald`      | Runs the image's `journalctl` on `/var/log/journal`; `current_boot_only: true`, `since_now: true` (see below)                                                              |
-| `journal_shape`  | `remap`         | Sets the fields in the next table; replaces each complete sudo `runenv` and `submitenv` JSON array with `"<redacted>"`; keeps only those fields, `message` and `timestamp` |
-| `journal_filter` | `filter`        | Applies the drops below                                                                                                                                                    |
-| `victorialogs`   | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,identifier`; gzip; 256 MiB disk buffer that blocks when full                     |
+| Component | Type | What it does |
+| - | - | - |
+| `journal` | `journald` | Runs the image's `journalctl` on `/var/log/journal`; `current_boot_only: true`, `since_now: true` (see below) |
+| `journal_shape` | `remap` | Sets the fields in the next table; replaces each complete sudo `runenv` and `submitenv` JSON array with `"<redacted>"`; keeps only those fields, `message` and `timestamp` |
+| `journal_filter` | `filter` | Applies the drops below |
+| `victorialogs` | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,identifier`; gzip; 256 MiB disk buffer that blocks when full |
 
-| Field        | Value                                                                                                                                            |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `host`       | `HOSTNAME_OVERRIDE` (`svlnas`)                                                                                                                   |
-| `job`        | `journal`                                                                                                                                        |
-| `unit`       | `_SYSTEMD_UNIT` only; left out when the entry has none (kernel, some syslog senders). Cron-run `logger -t dccd` lines get `unit=session-N.scope` |
-| `identifier` | `SYSLOG_IDENTIFIER`, the syslog tag; left out when absent. Cron-run `logger -t dccd` lines get `identifier=dccd`                                 |
-| `transport`  | `_TRANSPORT`                                                                                                                                     |
-| `level`      | From `PRIORITY` (`emerg` to `debug`; `info` when missing)                                                                                        |
-| `pid`        | `_PID`                                                                                                                                           |
+| Field | Value |
+| - | - |
+| `host` | `HOSTNAME_OVERRIDE` (`svlnas`) |
+| `job` | `journal` |
+| `unit` | `_SYSTEMD_UNIT` only; left out when the entry has none (kernel, some syslog senders). Cron-run `logger -t dccd` lines get `unit=session-N.scope` |
+| `identifier` | `SYSLOG_IDENTIFIER`, the syslog tag; left out when absent. Cron-run `logger -t dccd` lines get `identifier=dccd` |
+| `transport` | `_TRANSPORT` |
+| `level` | From `PRIORITY` (`emerg` to `debug`; `info` when missing) |
+| `pid` | `_PID` |
 
 `journal_filter` drops, in this order:
 
-| Drop                                                                                                       | Reason                                                                                                         |
-| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| sudo audit records (`identifier=sudo`)                                                                     | They carry each command's argv                                                                                 |
-| Any line whose `runenv` or `submitenv` is still not a string                                               | Fails closed when the redaction did not match, for example on a truncated array                                |
-| `dccd` lines with a secret-looking assignment                                                              | A name containing `PASSWORD`, `PASSPHRASE`, `SECRET`, `TOKEN` or `API_KEY`, followed by `=` (case-insensitive) |
-| SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run` | Warehouse privacy (owner decision 2026-12-21); the same regexes as Alloy's `cloud_filter`                      |
-| PAM session open and close from `CRON` and `systemd-logind`                                                | High-volume noise without operational value                                                                    |
-| Lines older than 167 hours                                                                                 | As Alloy did                                                                                                   |
+| Drop | Reason |
+| - | - |
+| sudo audit records (`identifier=sudo`) | They carry each command's argv |
+| Any line whose `runenv` or `submitenv` is still not a string | Fails closed when the redaction did not match, for example on a truncated array |
+| `dccd` lines with a secret-looking assignment | A name containing `PASSWORD`, `PASSPHRASE`, `SECRET`, `TOKEN` or `API_KEY`, followed by `=` (case-insensitive) |
+| SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run` | Warehouse privacy (owner decision 2026-12-21); the same regexes as Alloy's `cloud_filter` |
+| PAM session open and close from `CRON` and `systemd-logind` | High-volume noise without operational value |
+| Lines older than 167 hours | As Alloy did |
 
 **Start position.** `since_now: true` makes the first start, without a
 checkpoint, begin at now instead of reading the whole boot. Later starts
@@ -433,52 +433,119 @@ flowchart LR
     Sink --> VL["victoria-logs :9428"]
     Src --> Count["truenas_received (log_to_metric)"]
     Count --> Exp["freshness (prometheus_exporter :9598)"]
+    Shape --> RejF["truenas_audit_rejects (filter)"]
+    RejF --> Rej["truenas_audit_rejected (log_to_metric)"]
+    Rej --> Exp
     VMA["vmagent"] -->|"scrape"| Exp
 ```
 
-| Component          | Type                  | What it does                                                                                                                                                                                                                                                   |
-| ------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `truenas`          | `syslog`              | `mode: tcp` on `0.0.0.0:5514`, `connection_limit: 4`. Reads syslog-ng's `syslog()` driver output: RFC 5424 with octet-counted framing over TCP (`ip-protocol(6)`). Compose publishes the port on `127.0.0.1` only                                              |
-| `truenas_shape`    | `remap`               | Sets the fields in the next table; replaces each complete `runenv` and `submitenv` JSON array with `"<redacted>"`, like `journal_shape`; redacts secret-named JSON keys and `credentials_data` (see below); keeps only those fields, `message` and `timestamp` |
-| `truenas_filter`   | `filter`              | Keeps only TrueNAS's own programs, then applies the drops below                                                                                                                                                                                                |
-| `truenas_received` | `log_to_metric`       | Counts every line from `truenas`, before `truenas_filter`, in one counter `truenas_syslog_received_lines_total` with no tags                                                                                                                                   |
-| `freshness`        | `prometheus_exporter` | Serves only that counter on `0.0.0.0:9598`, with `flush_period_secs: 0` so the counter never expires and restarts between lines. Not published; vmagent scrapes it over `victoria-backend`                                                                     |
-| `victorialogs`     | `elasticsearch`       | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,identifier`; gzip; 256 MiB disk buffer with `when_full: block`, so a full buffer blocks the TCP reads and syslog-ng queues                                           |
+| Component | Type | What it does |
+| - | - | - |
+| `truenas` | `syslog` | `mode: tcp` on `0.0.0.0:5514`, `connection_limit: 4`. Reads syslog-ng's `syslog()` driver output: RFC 5424 with octet-counted framing over TCP (`ip-protocol(6)`). Compose publishes the port on `127.0.0.1` only |
+| `truenas_shape` | `remap` | Sets the fields in the next table; replaces each complete `runenv` and `submitenv` JSON array with `"<redacted>"`, like `journal_shape`; redacts secret-named JSON keys and `credentials_data` (see below); keeps only those fields, `message` and `timestamp`. Turns audit records into allowlisted `audit_*` fields and a summary message, or marks them rejected (see [Audit records](#audit-records)) |
+| `truenas_filter` | `filter` | Keeps only TrueNAS's own programs, then applies the drops below |
+| `truenas_received` | `log_to_metric` | Counts every line from `truenas`, before `truenas_filter`, in one counter `truenas_syslog_received_lines_total` with no tags |
+| `truenas_audit_rejects` | `filter` | Passes only the audit records `truenas_shape` rejected. `log_to_metric` treats a missing field as an error, so normal lines must not reach the counter |
+| `truenas_audit_rejected` | `log_to_metric` | Counts the audit records `truenas_shape` rejected, in one counter `truenas_syslog_audit_rejected_total` with no tags. The series appears with the first rejected record |
+| `freshness` | `prometheus_exporter` | Serves only those two counters on `0.0.0.0:9598`, with `flush_period_secs: 0` so the counters never expire and restart between lines. Not published; vmagent scrapes it over `victoria-backend` |
+| `victorialogs` | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,identifier`; gzip; 256 MiB disk buffer with `when_full: block`, so a full buffer blocks the TCP reads and syslog-ng queues |
 
-| Field        | Value                                                                                                                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host`       | `HOSTNAME_OVERRIDE` (`svlnas`)                                                                                                                                                                                |
-| `job`        | `truenas`                                                                                                                                                                                                     |
-| `identifier` | The syslog tag (`appname`) as sent, not lowercased, for example `MIDDLEWARE` or `TNAUDIT_MIDDLEWARE`. Syslog carries no systemd unit, so there is no `unit` field                                             |
-| `level`      | Journal-style severity keyword (`emerg` to `debug`). The syslog decoder's `emergency`, `critical`, `error` and `warn` become `emerg`, `crit`, `err` and `warning`; anything missing or unknown becomes `info` |
-| `facility`   | The syslog facility                                                                                                                                                                                           |
-| `pid`        | The syslog `procid`                                                                                                                                                                                           |
+| Field | Value |
+| - | - |
+| `host` | `HOSTNAME_OVERRIDE` (`svlnas`) |
+| `job` | `truenas` |
+| `identifier` | The syslog tag (`appname`) as sent, not lowercased, for example `MIDDLEWARE` or `TNAUDIT_MIDDLEWARE`. Syslog carries no systemd unit, so there is no `unit` field |
+| `level` | Journal-style severity keyword (`emerg` to `debug`). The syslog decoder's `emergency`, `critical`, `error` and `warn` become `emerg`, `crit`, `err` and `warning`; anything missing or unknown becomes `info` |
+| `facility` | The syslog facility |
+| `pid` | The syslog `procid` |
 
 The other fields of the syslog source, such as `hostname`, `source_ip`,
 `msgid` and `version`, are dropped.
 
 `truenas_filter` applies these rules in this order:
 
-| Rule                                                                                                                                                                                        | Reason                                                                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keep only `identifier` in `APP_LIFECYCLE`, `APP_MIGRATION`, `DOCKER_IMAGE`, `FAILOVER`, `MIDDLEWARE`, `NETDATA_API`, `TNAUDIT_MIDDLEWARE`, `TNAUDIT_SMB`, `TRUENAS_CONNECT` and `ZETTAREPL` | Every other program in the stream is the journal again, which `vector-journal` already ships                                                                                                                                                                                                                         |
-| `sudo` and `TNAUDIT_SYSTEM` (Linux auditd, STIG mode) are never kept                                                                                                                        | Both can carry command lines                                                                                                                                                                                                                                                                                         |
-| Drop any line whose `runenv` or `submitenv` is still not a string                                                                                                                           | Fails closed when the redaction did not match, for example on a truncated array                                                                                                                                                                                                                                      |
-| Drop any line where a secret-named JSON key or `credentials_data` still holds anything but `"<redacted>"`, `null` or `"********"`                                                           | Fails closed when the redaction did not match, for example an object or array under a key named `secrets`. Member names are matched whole and escape-aware, so an escaped quote inside a name cannot end it early, and each encoding is checked on its own copy so a safe pair in one cannot hide a key in the other |
-| Drop any line with a `\u` escape of a printable ASCII character (`\u0020` to `\u007e`)                                                                                                      | TrueNAS's `json.dumps` never writes one, and it could spell a secret name such as `pass\u0077ord`. Fails closed in both encodings; non-ASCII escapes such as `\u00e9` are kept                                                                                                                                       |
-| Drop any line with a secret-looking assignment                                                                                                                                              | A name containing `PASSWORD`, `PASSPHRASE`, `SECRET`, `TOKEN` or `API_KEY`, followed by `=` (case-insensitive). Applies to every program, not only `dccd` as in `journal_filter`                                                                                                                                     |
-| Drop SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run`                                                                             | Warehouse privacy (owner decision 2026-12-21); the same regexes as `journal_filter`                                                                                                                                                                                                                                  |
+| Rule | Reason |
+| - | - |
+| Keep only `identifier` in `APP_LIFECYCLE`, `APP_MIGRATION`, `DOCKER_IMAGE`, `FAILOVER`, `MIDDLEWARE`, `NETDATA_API`, `TNAUDIT_MIDDLEWARE`, `TNAUDIT_SMB`, `TRUENAS_CONNECT` and `ZETTAREPL` | Every other program in the stream is the journal again, which `vector-journal` already ships |
+| `sudo` and `TNAUDIT_SYSTEM` (Linux auditd, STIG mode) are never kept | Both can carry command lines |
+| Drop any audit record that `truenas_shape` rejected | Fails closed: a `TNAUDIT_MIDDLEWARE` or `TNAUDIT_SMB` line that does not parse or validate is never stored, not even its raw text. `truenas_audit_rejected` counts it |
+| Drop any line whose `runenv` or `submitenv` is still not a string | Fails closed when the redaction did not match, for example on a truncated array |
+| Drop any line where a secret-named JSON key or `credentials_data` still holds anything but `"<redacted>"`, `null` or `"********"` | Fails closed when the redaction did not match, for example an object or array under a key named `secrets`. Member names are matched whole and escape-aware, so an escaped quote inside a name cannot end it early, and each encoding is checked on its own copy so a safe pair in one cannot hide a key in the other |
+| Drop any line with a `\u` escape of a printable ASCII character (`\u0020` to `\u007e`) | TrueNAS's `json.dumps` never writes one, and it could spell a secret name such as `pass\u0077ord`. Fails closed in both encodings; non-ASCII escapes such as `\u00e9` are kept |
+| Drop any line with a secret-looking assignment | A name containing `PASSWORD`, `PASSPHRASE`, `SECRET`, `TOKEN` or `API_KEY`, followed by `=` (case-insensitive). Applies to every program, not only `dccd` as in `journal_filter` |
+| Drop SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run` | Warehouse privacy (owner decision 2026-12-21); the same regexes as `journal_filter` |
 
 There is no age limit.
 
-<!-- dprint-ignore -->
-!!! warning "Audit events carry method parameters"
-    `TNAUDIT_MIDDLEWARE` events carry the parameters of each middleware
-    call. TrueNAS masks fields typed as secrets, but free-form values can
-    appear, for example a Custom App YAML with inline environment variables.
-    Agents read VictoriaLogs. This repository's Custom Apps only `include`
-    the tracked compose file. The pipeline works with and without **Include
-    Audit Logs**; the owner decides in the TrueNAS UI.
+#### Audit Records
+
+For `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB`, an allowlist is the control, not
+the regexes in the filter ([#1646](https://github.com/DevSecNinja/truenas-apps/issues/1646)).
+Both programs write `@cee:{"TNAUDIT": {...}}`, with `svc_data` and
+`event_data` as JSON strings inside the JSON: middlewared's
+[`main.py`](https://github.com/truenas/middleware/blob/TS-25.10.0/src/middlewared/middlewared/main.py)
+and Samba's
+[`vfs_truenas_audit_utils.c`](https://github.com/truenas/samba/blob/TS-25.10.0/source3/modules/vfs_truenas_audit_utils.c)
+and
+[`auth_log.c`](https://github.com/truenas/samba/blob/TS-25.10.0/auth/auth_log.c),
+checked 2026-12-22. `truenas_shape` parses the record and both nested
+strings with `parse_json` and keeps only these fields. Empty or missing
+values are left out.
+
+| Field | From | Validation |
+| - | - | - |
+| `audit_service` | `svc` | `MIDDLEWARE` for `TNAUDIT_MIDDLEWARE`, `SMB` for `TNAUDIT_SMB` |
+| `audit_event` | `event`, for example `METHOD_CALL`, `AUTHENTICATION` or `CONNECT` | Upper-case letters and `_` |
+| `audit_method` | `event_data.method`, for `METHOD_CALL` only | Letters, digits, `_` and `.`; required for `METHOD_CALL` |
+| `audit_user` | `user` | A string, cut at 256 characters |
+| `audit_address` | `addr` | A string, cut at 128 characters |
+| `audit_success` | `success` | A boolean |
+| `audit_protocol` | `svc_data.protocol` (middleware: `WEBSOCKET` or `REST`) | Upper-case letters |
+| `audit_credentials` | The credential type only: `svc_data.credentials.credentials`; for an `AUTHENTICATION` event, the attempted `event_data.credentials.credentials` wins, so a failed API-key login on a password session stays `API_KEY` | Upper-case letters, digits and `_`, for example `API_KEY` |
+| `audit_session` | `sess` | A string, cut at 128 characters |
+| `audit_time` | `time`, TrueNAS's own timestamp | A string, cut at 64 characters |
+
+`_msg` becomes a summary of those fields, for example
+`METHOD_CALL auth.generate_token by truenas_admin from 192.0.2.4 (success)`.
+The stream fields stay `host,job,identifier`; the `audit_*` fields are
+regular fields.
+
+Never stored: the raw record, `aid`, the rest of `svc_data` (the origin with
+its port, the SMB share name and session GUID) and the rest of `event_data`
+(method `params`, `description`, which TrueNAS builds from the params,
+`credentials_data`, login error texts, and SMB file names, hosts and
+`unix_token`). A record fails when it does not start with `@cee:`, when the
+record, `svc_data` or `event_data` is not a JSON object, or when a field does
+not validate. `truenas_filter` then drops it and `truenas_audit_rejected`
+counts it; nothing of it reaches VictoriaLogs.
+
+`audit_user` is TrueNAS's own `user` field. For middleware it is the session
+identity, not the account a login attempt targeted: `main.py` takes it from
+`audit_username_from_session`, which gives `.UNAUTHENTICATED` when there is
+no session and `.UNKNOWN` or `.TRUENAS_NODE` for other session types
+([`audit.py`](https://github.com/truenas/middleware/blob/TS-25.10.0/src/middlewared/middlewared/utils/audit.py)).
+The attempted username is in `credentials_data`, which is never stored. To
+investigate failed logins, use `audit_address`, `audit_credentials` and the
+time, not `audit_user`.
+
+LogsQL examples:
+
+```text
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_event:="AUTHENTICATION" audit_success:=false
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_method:="auth.generate_token"
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_credentials:="API_KEY" | stats by (audit_user, audit_address) count()
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_user:="truenas_admin" | stats by (audit_method) count()
+{job="truenas", identifier="TNAUDIT_SMB"} audit_event:="CONNECT" | stats by (audit_user) count()
+```
+
+In VMUI, `truenas_syslog_audit_rejected_total` has no series until the first
+rejected record. An increase means TrueNAS sent a record the allowlist does
+not accept, for example after a release changed the format; check
+[Upgrade Notes](#upgrade-notes).
+
+**Include Audit Logs.** The owner decides in the TrueNAS UI. With the
+allowlist in place, the method parameters of each middleware call are no
+longer stored.
 
 **Secret-named JSON keys.** When TrueNAS rejects an API-key login, it logs
 an `AUTHENTICATION` audit event whose `credentials_data` holds the full key
@@ -492,6 +559,9 @@ booleans), with
 `"<redacted>"`. Audit records carry `event_data` and `svc_data` as JSON
 strings inside the JSON, so each rule has a plain and an escaped form.
 Tracked in [#1641](https://github.com/DevSecNinja/truenas-apps/issues/1641).
+Audit records no longer depend on this redaction: the
+[allowlist](#audit-records) never stores `event_data` or `svc_data`. The
+redaction stays as defense in depth for the other programs.
 
 **nginx.** TrueNAS 25.10.0 does not forward its nginx log files through
 syslog-ng. `TNAUDIT_MIDDLEWARE` `AUTHENTICATION` events cover web UI logins.
@@ -556,8 +626,8 @@ queue are lost. The source files in `/var/log` and the audit database
 
 dccd decrypts `secret.sops.env` to the ignored `.env`. It holds one value.
 
-| Variable     | Source                       | Purpose                                                                                                                                                                                            |
-| ------------ | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Variable | Source | Purpose |
+| - | - | - |
 | `DOMAINNAME` | User-supplied (shared value) | Host name in the `vector-monitor`, `vector-journal-monitor` and `vector-syslog-monitor` router rules and the Gatus `Host` headers. `vector-init` fails when it is empty, `GENERATE` or `CHANGE_ME` |
 
 The owner set the value on 2026-12-21; it is committed encrypted. To change it
@@ -573,11 +643,11 @@ Never commit the value in plaintext.
 
 ## Persistent State
 
-| Host path               | Container path                        | Classification          | Coverage                                   |
-| ----------------------- | ------------------------------------- | ----------------------- | ------------------------------------------ |
-| `./data/vector`         | `/var/lib/vector` in `vector`         | **Regeneratable cache** | vm-pool 3-layer; host verification pending |
+| Host path | Container path | Classification | Coverage |
+| - | - | - | - |
+| `./data/vector` | `/var/lib/vector` in `vector` | **Regeneratable cache** | vm-pool 3-layer; host verification pending |
 | `./data/vector-journal` | `/var/lib/vector` in `vector-journal` | **Regeneratable cache** | vm-pool 3-layer; host verification pending |
-| `./data/vector-syslog`  | `/var/lib/vector` in `vector-syslog`  | **Regeneratable cache** | vm-pool 3-layer; host verification pending |
+| `./data/vector-syslog` | `/var/lib/vector` in `vector-syslog` | **Regeneratable cache** | vm-pool 3-layer; host verification pending |
 
 `./data/vector` holds only the sink's disk buffer. `docker_logs` keeps no
 checkpoints there (see [Restarts and Gaps](#restarts-and-gaps)). Losing the
@@ -597,12 +667,12 @@ are also listed in the
 Reviewed **2026-12-21** under
 [Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance).
 
-| Image                                                 | Flag            | Confidence | HIGH/CRITICAL                                                       | Decision                                                                                           |
-| ----------------------------------------------------- | --------------- | ---------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `dhi.io/vector:0.64.0-debian13`                       | well maintained | medium     | Trivy: none. Docker Scout: 24 HIGH, none fixable (no fixed version) | Approved under the [soak waiver](#soak-waiver); used by `vector` and `vector-syslog` (same digest) |
-| `docker.io/timberio/vector:0.64.0-debian`             | well maintained | medium     | Trivy: 5 fixable HIGH in 3 CVEs (Debian base), no CRITICAL          | Approved under the [accepted exception](#accepted-exception) and the [soak waiver](#soak-waiver)   |
-| `docker.io/library/busybox:1.38.0`                    | n/a             | n/a        | n/a                                                                 | Reused; shared pin, see [BusyBox Init](#busybox-init)                                              |
-| `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | n/a             | n/a        | n/a                                                                 | Reused; see [Socket Proxy](#socket-proxy)                                                          |
+| Image | Flag | Confidence | HIGH/CRITICAL | Decision |
+| - | - | - | - | - |
+| `dhi.io/vector:0.64.0-debian13` | well maintained | medium | Trivy: none. Docker Scout: 24 HIGH, none fixable (no fixed version) | Approved under the [soak waiver](#soak-waiver); used by `vector` and `vector-syslog` (same digest) |
+| `docker.io/timberio/vector:0.64.0-debian` | well maintained | medium | Trivy: 5 fixable HIGH in 3 CVEs (Debian base), no CRITICAL | Approved under the [accepted exception](#accepted-exception) and the [soak waiver](#soak-waiver) |
+| `docker.io/library/busybox:1.38.0` | n/a | n/a | n/a | Reused; shared pin, see [BusyBox Init](#busybox-init) |
+| `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | n/a | n/a | n/a | Reused; see [Socket Proxy](#socket-proxy) |
 
 ### Vector
 
@@ -737,11 +807,11 @@ Approval date:     2026-12-21
 Review date:
 ```
 
-| CVE             | Packages                                                       | Impact                                                                 | Likelihood here                                                                                                                |
-| --------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| CVE-2026-124851 | `libzstd1` 1.5.7+dfsg-1; fixed in 1.5.7+dfsg-1+deb13u1         | Crafted zstd data discloses up to 64 KiB of a buffer                   | Very low. The only zstd input is the host journal, written by journald as root; the output goes only to the local VictoriaLogs |
-| CVE-2026-136270 | `libc6`, `libc-bin` 2.41-12+deb13u5; fixed in 2.41-12+deb13u6  | glibc passes `OUTPUT_CHARSET` to setuid programs: privilege escalation | Not reachable. No setuid program runs, and `no-new-privileges` makes setuid bits inert                                         |
-| CVE-2026-150246 | `login.defs`, `passwd` 1:4.17.4-2; fixed in 1:4.17.5-0+deb13u1 | `usermod` prefix symlink race: root                                    | Not reachable. No account management runs; UID 3146, read-only root                                                            |
+| CVE | Packages | Impact | Likelihood here |
+| - | - | - | - |
+| CVE-2026-124851 | `libzstd1` 1.5.7+dfsg-1; fixed in 1.5.7+dfsg-1+deb13u1 | Crafted zstd data discloses up to 64 KiB of a buffer | Very low. The only zstd input is the host journal, written by journald as root; the output goes only to the local VictoriaLogs |
+| CVE-2026-136270 | `libc6`, `libc-bin` 2.41-12+deb13u5; fixed in 2.41-12+deb13u6 | glibc passes `OUTPUT_CHARSET` to setuid programs: privilege escalation | Not reachable. No setuid program runs, and `no-new-privileges` makes setuid bits inert |
+| CVE-2026-150246 | `login.defs`, `passwd` 1:4.17.4-2; fixed in 1:4.17.5-0+deb13u1 | `usermod` prefix symlink race: root | Not reachable. No account management runs; UID 3146, read-only root |
 
 The entries expire on 2027-03-21. Trivy then reports the findings again;
 re-scan, then renew or drop each entry. Remediation stays upstream, per the
@@ -787,16 +857,16 @@ for the normal 14 days.
 
 ## Tests
 
-| Test                                    | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/vector/config.bats`              | Offline static checks, 10 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitors of `vector`, `vector-journal` and `vector-syslog`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `tests/vector/e2e/helpers.bash`         | Shared by the E2E tests: the pinned test image `VECTOR_TEST_IMAGE` and the opt-in check                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `tests/vector/e2e/pipeline.bats`        | Opt-in E2E: runs `vector test` with the unit tests below against all three pipelines and expects every case to pass: 14 for `config/vector.yaml`, 11 for `config/journal.yaml` and 24 for `config/syslog.yaml`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `tests/vector/e2e/replay.bats`          | Opt-in E2E: runs the real pipeline (sink swapped for stdout) against the real socket proxy image, restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut, checks that Vector re-watched the streams after the restart and the quiet container again after the idle cut, then checks that every line is shipped exactly once with no gaps. Fails on duplicated lines when `docker_dedupe` is bypassed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `tests/vector/docker.vector-test.yaml`  | Vector's own unit tests, 14 cases: labels, the opt-out label, both warehouse project names, the 15-minute replay window and the retry-gap keep, the dedupe key, the Docker and Podman `none`-driver errors as separate cases, the `none`-driver wording from another container (kept) and other Vector errors (kept)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `tests/vector/journal.vector-test.yaml` | Vector's own unit tests for the journal pipeline, 11 cases: `unit` and `identifier` for `dccd`, `stdout` and `CRON` lines, both left out when absent, the sudo drop, `runenv` and `submitenv` redaction under another tag, the fail-closed truncated array, the `dccd` secret drop, SQL clients and `docker`/`podman` `exec` or `run`, PAM session noise and the 167-hour limit. With the filter forced to `true`, the 6 drop tests fail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `tests/vector/syslog.vector-test.yaml`  | Vector's own unit tests for the TrueNAS syslog pipeline, 24 cases, because `vector test` passes a condition when any output event matches it: the labels and dropped fields; middleware audit, app lifecycle and zettarepl lines kept, with the `info` fallback; the decoder's `emergency`, `critical` and `warn` severities mapped to `emerg`, `crit` and `warning`; the journal part of the stream dropped (`sshd`, `dccd`, `kernel`, no program); `sudo` and `TNAUDIT_SYSTEM` dropped; `runenv` and `submitenv` redaction; a truncated `runenv` fails closed; a secret assignment, an SQL client and `docker exec` dropped; secret-named JSON keys redacted in an "Invalid API key" `AUTHENTICATION` event, a session's nested `credentials_data`, nested `event_data` params (escaped quotes in values), a plain JSON line, a `}` inside a `credentials_data` value and key names with punctuation (`client-secret`, `db.password`, `X-Auth-Token`); an object under a secret-named key fails closed, as do an object and an array under a key with an escaped quote in its name, in plain JSON and in nested `event_data`; an escaped safe pair inside a plain member name and a `\u0077`-style escape (plain, inside `event_data` and in the outer string) fail closed, while a non-ASCII escape such as `\u00e9` is kept. With `truenas_filter` forced to `true`, the 9 drop cases fail; without the redaction, the 6 redaction cases fail |
-| `tests/alloy/logging.bats`              | Also checks that Alloy drops every svlnas Docker target after setting the `host` label                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Test | What it checks |
+| - | - |
+| `tests/vector/config.bats` | Offline static checks, 11 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), the audit allowlist (only `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` parsed with `parse_json`, nothing merged wholesale, rejected records dropped, passed through the `truenas_audit_rejects` filter and counted by a tagless `truenas_audit_rejected` counter that the exporter also serves), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitors of `vector`, `vector-journal` and `vector-syslog` |
+| `tests/vector/e2e/helpers.bash` | Shared by the E2E tests: the pinned test image `VECTOR_TEST_IMAGE` and the opt-in check |
+| `tests/vector/e2e/pipeline.bats` | Opt-in E2E: runs `vector test` with the unit tests below against all three pipelines and expects every case to pass: 14 for `config/vector.yaml`, 11 for `config/journal.yaml` and 29 for `config/syslog.yaml` |
+| `tests/vector/e2e/replay.bats` | Opt-in E2E: runs the real pipeline (sink swapped for stdout) against the real socket proxy image, restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut, checks that Vector re-watched the streams after the restart and the quiet container again after the idle cut, then checks that every line is shipped exactly once with no gaps. Fails on duplicated lines when `docker_dedupe` is bypassed |
+| `tests/vector/docker.vector-test.yaml` | Vector's own unit tests, 14 cases: labels, the opt-out label, both warehouse project names, the 15-minute replay window and the retry-gap keep, the dedupe key, the Docker and Podman `none`-driver errors as separate cases, the `none`-driver wording from another container (kept) and other Vector errors (kept) |
+| `tests/vector/journal.vector-test.yaml` | Vector's own unit tests for the journal pipeline, 11 cases: `unit` and `identifier` for `dccd`, `stdout` and `CRON` lines, both left out when absent, the sudo drop, `runenv` and `submitenv` redaction under another tag, the fail-closed truncated array, the `dccd` secret drop, SQL clients and `docker`/`podman` `exec` or `run`, PAM session noise and the 167-hour limit. With the filter forced to `true`, the 6 drop tests fail |
+| `tests/vector/syslog.vector-test.yaml` | Vector's own unit tests for the TrueNAS syslog pipeline, 29 cases, because `vector test` passes a condition when any output event matches it: the labels and dropped fields; a middleware and an SMB audit record reduced to the allowlisted `audit_*` fields and a summary message (no params, description, `aid`, origin port, share name, session GUID, host or `unix_token`); an "Invalid API key" `AUTHENTICATION` record keeps only the credential type, never the key, `credentials_data` or the error text; audit records that do not parse or validate (truncated JSON, no `@cee:`, a broken or non-object `event_data` or `svc_data`, a `svc` that does not match the program, a method or credential type with other characters, a non-boolean `success`, an object as `user`) dropped, and a rejected record counted while a normal line and an accepted record never reach the reject filter; a failed API-key login on a password session keeps the attempted `API_KEY` type; app lifecycle and zettarepl lines kept, with the `info` fallback; the decoder's `emergency`, `critical` and `warn` severities mapped to `emerg`, `crit` and `warning`; the journal part of the stream dropped (`sshd`, `dccd`, `kernel`, no program); `sudo` and `TNAUDIT_SYSTEM` dropped; `runenv` and `submitenv` redaction; a truncated `runenv` fails closed; a secret assignment, an SQL client and `docker exec` dropped; secret-named JSON keys redacted in a session's nested `credentials_data`, nested `event_data` params (escaped quotes in values), a plain JSON line, a `}` inside a `credentials_data` value and key names with punctuation (`client-secret`, `db.password`, `X-Auth-Token`); an object under a secret-named key fails closed, as do an object and an array under a key with an escaped quote in its name, in plain JSON and in nested `event_data`; an escaped safe pair inside a plain member name and a `\u0077`-style escape (plain, inside `event_data` and in the outer string) fail closed, while a non-ASCII escape such as `\u00e9` is kept. The redaction cases run as `MIDDLEWARE` lines, where the regexes remain the control. With `truenas_filter` forced to `true`, the 10 drop cases fail; without the secret-name redaction, the 5 redaction cases fail; with every audit record accepted, the 2 rejection cases fail |
+| `tests/alloy/logging.bats` | Also checks that Alloy drops every svlnas Docker target after setting the `host` label |
 
 The `vector-tests` pre-commit hook runs `config.bats`. `pipeline.bats` and
 `replay.bats` run on GitHub Actions in the existing E2E job, whose test
@@ -963,13 +1033,13 @@ and `vector-syslog` already share `victoria-backend`.
 3. In the TrueNAS UI, open **System → Advanced Settings → Syslog →
     Configure** and set:
 
-    | Setting              | Value                                                                                                                                                                                  |
-    | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-    | Syslog Level         | `Info`                                                                                                                                                                                 |
-    | Syslog Server        | `127.0.0.1:5514`                                                                                                                                                                       |
-    | Syslog Transport     | `TCP`                                                                                                                                                                                  |
-    | Include Audit Logs   | The owner's choice. Turning it on adds `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` (see the audit warning in [TrueNAS Syslog Pipeline](#truenas-syslog-pipeline)). `sudo` is always dropped |
-    | Use FQDN for Logging | Off                                                                                                                                                                                    |
+    | Setting | Value |
+    | - | - |
+    | Syslog Level | `Info` |
+    | Syslog Server | `127.0.0.1:5514` |
+    | Syslog Transport | `TCP` |
+    | Include Audit Logs | The owner's choice. Turning it on adds `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` (see the audit warning in [TrueNAS Syslog Pipeline](#truenas-syslog-pipeline)). `sudo` is always dropped |
+    | Use FQDN for Logging | Off |
 
     Saving the form logs middleware lines and, when audit logs are included,
     a `TNAUDIT_MIDDLEWARE` `system.advanced.update` event.
@@ -990,6 +1060,25 @@ and `vector-syslog` already share `victoria-backend`.
     ```
 
 **Rollback:** clear the **Syslog Server** field in TrueNAS.
+
+### Audit Allowlist Change
+
+The audit allowlist (#1646) changes only `config/syslog.yaml`: no network,
+port, account, secret or DNS record, so no DCCD pause is needed.
+
+1. The next scheduled DCCD run deploys it.
+2. With **Include Audit Logs** still off, check that Gatus shows
+    `TrueNAS syslog - freshness` healthy.
+3. The owner decides whether to tick **Include Audit Logs** in **System →
+    Advanced Settings → Syslog → Configure**. Saving the form logs a
+    `system.advanced.update` call. When it is ticked:
+    - `{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_method:="system.advanced.update"`
+        returns the save, with a summary `_msg`.
+    - `{job="truenas"} _time:15m "@cee:"` returns nothing. Raw records
+        stored before this change stay until the 30-day retention removes
+        them.
+    - In VMUI, `truenas_syslog_audit_rejected_total` has no series, or does
+        not rise.
 
 ## Roadmap
 

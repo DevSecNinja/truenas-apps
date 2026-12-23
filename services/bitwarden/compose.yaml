@@ -186,6 +186,11 @@ services:
       # Run once and exit — restarted nightly by dccd.sh
       - MODE=MANUAL
       - MANUAL_RUN_FOREVER=FALSE
+      # Log the stdout/stderr of the sqlite3 step so a failed dump shows its
+      # real error instead of only "reported errors". Do not use
+      # DEBUG_BACKUP_SQLITE3: its set -x stays on while a failure sends the
+      # SMTP notification, which can trace mail settings into the logs.
+      - SHOW_OUTPUT=TRUE
       # Notification settings
       - ENABLE_NOTIFICATIONS=TRUE
       - NOTIFICATION_TYPE=EMAIL
@@ -207,7 +212,7 @@ services:
       # Encryption
       - DEFAULT_ENCRYPT=TRUE
       - DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE}
-      # Database — sqlite3 .dump for consistent backup of the Bitwarden vault DB
+      # Database: SQLite Online Backup API snapshot of the Bitwarden vault DB
       - DB01_TYPE=sqlite3
       - DB01_HOST=/bw-data/vault.db
     restart: "no"
@@ -217,7 +222,14 @@ services:
     security_opt:
       - no-new-privileges=true
     volumes:
-      - ./data:/bw-data:ro
+      # Read-write on purpose (#1420). vault.db is in WAL mode, and SQLite can
+      # open it only when vault.db-wal and vault.db-shm exist or can be
+      # created. Bitwarden's connection pool closes idle connections after a
+      # few minutes and the last close deletes both files, so with a read-only
+      # mount the backup failed with "unable to open database file" whenever
+      # the vault was idle. sqlite3 runs as root here; SQLite chowns the files
+      # it creates to the database owner and removes them again on close.
+      - ./data:/bw-data
       - ./backups/db-backup:/backup
 
 networks:

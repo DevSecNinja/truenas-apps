@@ -76,16 +76,16 @@ This is one-time preparation, not a step to reapply when adding users.
 In **Datasets → vm-pool → Add Dataset**, create the new, empty `homes`
 dataset, mounted at `/mnt/vm-pool/homes`:
 
-| Setting                  | Required choice                                                          |
-| ------------------------ | ------------------------------------------------------------------------ |
-| Dataset / mount path     | `vm-pool/homes` / `/mnt/vm-pool/homes`                                   |
-| Preset                   | **Multiprotocol**                                                        |
-| Automatic shares         | **Uncheck both SMB and NFS share creation**                              |
-| ACL Type / ACL Mode      | **NFSv4 / Passthrough**                                                  |
-| Case Sensitivity / Atime | **Sensitive / Off**                                                      |
-| Exec                     | **On**, for a useful shell home                                          |
-| Quota                    | Shared dataset limit sized to free space, growth, and snapshot retention |
-| Encryption               | Enable at creation, or verify the actual inherited encryption root       |
+| Setting | Required choice |
+| - | - |
+| Dataset / mount path | `vm-pool/homes` / `/mnt/vm-pool/homes` |
+| Preset | **Multiprotocol** |
+| Automatic shares | **Uncheck both SMB and NFS share creation** |
+| ACL Type / ACL Mode | **NFSv4 / Passthrough** |
+| Case Sensitivity / Atime | **Sensitive / Off** |
+| Exec | **On**, for a useful shell home |
+| Quota | Shared dataset limit sized to free space, growth, and snapshot retention |
+| Encryption | Enable at creation, or verify the actual inherited encryption root |
 
 Verify these effective settings rather than relying on inheritance.
 **Multiprotocol** keeps Windows-compatible NFSv4 ACL support for `Files` and
@@ -141,16 +141,16 @@ its recorded UID and private primary group. Repeat for each approved user;
 the target username directory must not already exist for this new-home flow.
 **First save the account and home with SSH access off:**
 
-| User setting                     | Value                                                            |
-| -------------------------------- | ---------------------------------------------------------------- |
-| Home Directory                   | **Parent** `/mnt/vm-pool/homes`                                  |
-| Create Home Directory            | **Checked**                                                      |
-| Home permissions                 | Explicit **0700**: User read/write/execute; Group and Other none |
-| SMB Access                       | Enabled; set/retain a unique personal password                   |
-| SSH Access                       | **Off** for this first save                                      |
-| Public SSH Key                   | Not shown while SSH Access is off; do not add a key yet          |
-| Allow SSH login with password    | **Off** for this user                                            |
-| Administrative privileges / sudo | None                                                             |
+| User setting | Value |
+| - | - |
+| Home Directory | **Parent** `/mnt/vm-pool/homes` |
+| Create Home Directory | **Checked** |
+| Home permissions | Explicit **0700**: User read/write/execute; Group and Other none |
+| SMB Access | Enabled; set/retain a unique personal password |
+| SSH Access | **Off** for this first save |
+| Public SSH Key | Not shown while SSH Access is off; do not add a key yet |
+| Allow SSH login with password | **Off** for this user |
+| Administrative privileges / sudo | None |
 
 Save, then, as administrator, verify the **automatically stored full home path** is
 `/mnt/vm-pool/homes/<username>`, with the username appended exactly once.
@@ -204,10 +204,10 @@ password globally to make SSH key-only: its SMB password must remain enabled.
 From a local SSH client, replace the username placeholder and verify the host
 key fingerprint against a trusted source:
 
-| Variable   | Example                          | What to set                                   |
-| ---------- | -------------------------------- | --------------------------------------------- |
-| `NAS_HOST` | `svlnas`                         | Reachable NAS hostname on the trusted network |
-| `NAS_USER` | `replace-with-personal-username` | Actual personal account name                  |
+| Variable | Example | What to set |
+| - | - | - |
+| `NAS_HOST` | `svlnas` | Reachable NAS hostname on the trusted network |
+| `NAS_USER` | `replace-with-personal-username` | Actual personal account name |
 
 ```sh
 NAS_HOST='svlnas'
@@ -245,13 +245,13 @@ must remain private to the owner. Shell `umask`/mode bits do not substitute
 for this ACL check. Under **Shares → Windows (SMB)**, configure one ordinary
 share per user, keeping access disabled until both ACL layers are reviewed:
 
-| Setting                  | Value                                                                    |
-| ------------------------ | ------------------------------------------------------------------------ |
-| Name                     | `<username>-files`                                                       |
-| Path                     | Exact existing directory `/mnt/vm-pool/homes/<username>/Files`           |
-| Purpose                  | **Multi-protocol Share**, because SSH also accesses these files locally  |
-| Guest access / read-only | Guest off; read-only off for personal read/write use                     |
-| Share ACL                | Remove Everyone/general access; allow only this personal user **CHANGE** |
+| Setting | Value |
+| - | - |
+| Name | `<username>-files` |
+| Path | Exact existing directory `/mnt/vm-pool/homes/<username>/Files` |
+| Purpose | **Multi-protocol Share**, because SSH also accesses these files locally |
+| Guest access / read-only | Guest off; read-only off for personal read/write use |
+| Share ACL | Remove Everyone/general access; allow only this personal user **CHANGE** |
 
 The dataset **Multiprotocol** preset and SMB **Multi-protocol Share** purpose
 are separate settings. This setup requires neither NFS nor Active Directory.
