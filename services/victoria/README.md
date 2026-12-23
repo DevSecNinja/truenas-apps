@@ -162,6 +162,68 @@ after this stack when the network does not exist yet.
 | VictoriaLogs | `-retention.maxDiskSpaceUsageBytes=${VL_MAX_DISK:-20GiB}` | 20 GiB | The oldest per-day partitions are dropped first once the cap is reached |
 | VictoriaMetrics | `-retentionPeriod=${VM_RETENTION:-13}` | 13 months | A bare number is months |
 
+### Free Disk Space
+
+Both stores keep their data on `vm-pool`, the single 2 TB SSD (about 1.8 TiB
+usable) that every app on svlnas shares. Each store turns read-only when the
+free space at its data path drops below the threshold:
+
+| Store | Flag | Default |
+| - | - | - |
+| VictoriaMetrics | `-storage.minFreeDiskSpaceBytes=${VM_MIN_FREE_DISK:-50GiB}` | 50 GiB |
+| VictoriaLogs | `-storage.minFreeDiskSpaceBytes=${VL_MIN_FREE_DISK:-50GiB}` | 50 GiB |
+
+**Why 50 GiB.** The upstream defaults (100 MB for VictoriaMetrics, 10 MB for
+VictoriaLogs) only keep the stores from crashing on a full disk; by then the
+databases on the same pool have already failed. 50 GiB is about 2.7% of the
+usable pool, on top of the slop space ZFS already keeps out of the free space
+it reports. The stores freeze at roughly 97% use, which leaves the other apps
+room to keep writing and the owner time to free space. A higher value would
+stop monitoring earlier, including the node_exporter filesystem metrics
+that show the pool filling up.
+
+**What read-only means.** Measured on 2026-12-22 with the pinned images
+and a threshold above the available space:
+
+- `/health` still returns `200`, so the Gatus health checks stay green.
+- VictoriaMetrics answers writes with `503` and sets
+    `vm_storage_is_read_only 1`; VictoriaLogs answers with `429` and sets
+    `vl_storage_is_read_only 1`. Queries keep working.
+- vmagent queues refused samples on disk up to 1 GiB
+    (`-remoteWrite.maxDiskUsagePerURL`), then drops the oldest ones. A long
+    read-only period therefore leaves permanent gaps in the metrics.
+- The Vector sinks buffer at most 256 MiB each and then block instead of
+    dropping: the sources stop reading, `vector-syslog` stops reading the TCP
+    stream so syslog-ng queues, and `vector-journal` keeps its journal
+    checkpoint. See [Vector § Restarts and Gaps](vector.md#restarts-and-gaps).
+- Neither writer can fill the remaining space.
+
+**Alerting.** No check alerts on read-only directly:
+
+- A read-only VictoriaMetrics stores no new samples, so the Gatus check
+    `TrueNAS syslog - freshness` (see
+    [Vector](vector.md#truenas-syslog-pipeline)) fails once its 30-minute
+    window has no increase. With Gatus's default threshold of 5 failed
+    5-minute checks, the alert follows about an hour after the switch.
+- A read-only VictoriaLogs raises no timely alert. `vector-syslog` counts
+    lines before they reach VictoriaLogs, so the freshness counter keeps
+    rising until the 256 MiB buffer fills.
+
+To check both stores by hand, read their own `/metrics` on svlnas. VMUI can
+show a stale value: with the same threshold on the same pool, VictoriaMetrics
+may stop storing samples at the same moment, including its own self-scrape
+and vmagent's scrape of VictoriaLogs. `vector-journal` sits on
+`victoria-backend` and has bash; `1` means read-only:
+
+```sh
+sudo docker exec vector-journal bash -c 'for t in victoria-logs:9428 victoria-metrics:8428; do exec 3<>/dev/tcp/${t%:*}/${t#*:} && printf "GET /metrics HTTP/1.0\r\n\r\n" >&3 && grep -E "^v[ml]_storage_is_read_only" <&3; done'
+```
+
+The stores leave read-only mode on their own once enough space is free: in
+the same test, both switched to read-only within 5 seconds of a 300 MB
+volume dropping below a 200 MB threshold, and back within 5 seconds of the
+space being freed.
+
 ## Secrets
 
 dccd decrypts `secret.sops.env` to the ignored `.env`. It holds one value.
