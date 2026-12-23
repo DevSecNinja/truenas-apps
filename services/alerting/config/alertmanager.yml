@@ -1,0 +1,59 @@
+---
+# Alertmanager configuration template (issue #1652). alerting-init replaces
+# every placeholder below with the value from the decrypted secret.sops.env and
+# writes the result to ./data/config/alertmanager.yml. Keep each placeholder
+# inside a single-quoted scalar: the renderer doubles single quotes in values.
+
+global:
+  smtp_smarthost: '${NOTIFICATIONS_EMAIL_HOST}:${NOTIFICATIONS_EMAIL_PORT}'
+  smtp_from: '${NOTIFICATIONS_EMAIL_FROM}'
+  smtp_auth_username: '${NOTIFICATIONS_EMAIL_USERNAME}'
+  smtp_auth_password: '${NOTIFICATIONS_EMAIL_PASSWORD}'
+  # STARTTLS is mandatory; port 465 uses implicit TLS instead.
+  smtp_require_tls: true
+  resolve_timeout: 5m
+
+route:
+  receiver: email
+  group_by:
+    - alertname
+    - host
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 24h
+  routes:
+    # Always-firing heartbeat from vmalert. Silent until Gatus receives it.
+    - receiver: blackhole
+      matchers:
+        - alertname="Watchdog"
+    - receiver: email-and-home-assistant
+      matchers:
+        - severity="critical"
+      repeat_interval: 4h
+
+inhibit_rules:
+  # A critical alert mutes the warning with the same name on the same host.
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal:
+      - alertname
+      - host
+
+receivers:
+  - name: blackhole
+  - name: email
+    email_configs:
+      - to: '${NOTIFICATIONS_EMAIL_TO}'
+        send_resolved: true
+  - name: email-and-home-assistant
+    email_configs:
+      - to: '${NOTIFICATIONS_EMAIL_TO}'
+        send_resolved: true
+    webhook_configs:
+      # Its own webhook ID: the Home Assistant automation reads the
+      # Alertmanager payload, not the Gatus one.
+      - url: 'https://home.${DOMAINNAME}/api/webhook/${HA_ALERTMANAGER_WEBHOOK_ID}'
+        send_resolved: true
+        max_alerts: 10

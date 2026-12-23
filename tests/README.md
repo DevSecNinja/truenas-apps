@@ -190,6 +190,20 @@ or `tests/setup_libs.sh` change:
 mise exec -- bats tests/host-init/
 ```
 
+### Alerting tests (`tests/alerting/`)
+
+`compose.bats` contains 13 offline tests for `services/alerting`. They cover container hardening,
+image pins, the `svc-app-alerting` identity, Alertmanager's networks and Traefik routers, and the
+routing in `config/alertmanager.yml`. The tests also run the `alerting-init` validation loop with
+`sh` and its config renderer with the system `awk`. Both run under `env -i` with synthetic values,
+so no secret is read. The `alerting-tests` lefthook pre-commit command runs the suite when
+`services/alerting/`, the Traefik Compose file, the DNS records, `truenas-apps.json`,
+`tests/alerting/` or `tests/setup_libs.sh` change:
+
+```sh
+mise exec -- bats tests/alerting
+```
+
 ### E2E tests (`tests/dccd/e2e/`)
 
 End-to-end tests use **real Docker containers** — no mocks. They create temporary compose stacks,

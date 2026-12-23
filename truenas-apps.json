@@ -10,6 +10,11 @@
       "account_id": 3140,
       "admin_group_member": false
     },
+    "alerting": {
+      "account_name": "svc-app-alerting",
+      "account_id": 3150,
+      "admin_group_member": false
+    },
     "alloy": {
       "account_name": "svc-app-alloy",
       "account_id": 3125,
