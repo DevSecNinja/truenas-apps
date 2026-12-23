@@ -13,21 +13,23 @@ first change of a series; see [Roadmap](#roadmap).
     own store and keeps only its own telemetry. This stack holds svlnas data
     only. svlazext gets its own small stack in a later change. Nothing crosses
     between environments.
-- **Privacy.** Once Alloy writes here, svlnas logs stay on the host. That
-    includes the warehouse logs that Alloy's
-    [off-site filter](alloy.md#off-site-filter-for-warehouse-data) keeps out of
-    Grafana Cloud.
+- **Privacy.** svlnas logs stay on the host. Vector still drops the
+    warehouse project's logs before they reach VictoriaLogs, because agents
+    read VictoriaLogs (see
+    [Vector § Pipeline and Filters](vector.md#pipeline-and-filters)).
 - **Agent access.** The main consumer later is the owner's desktop agent,
     through read-only MCP servers added in a later change.
-- **Metrics are local on svlnas.** Since the metrics cut-over, svlnas Alloy
-    writes its metrics only here. Logs still go to Grafana Cloud until a later
-    change, and svlazext keeps Grafana Cloud until it has its own stack.
+- **Metrics and logs are local on svlnas.** Since the cut-overs, svlnas sends
+    no metrics or logs to Grafana Cloud. svlazext keeps Grafana Cloud until it
+    has its own stack.
 
 [vmagent](vmagent.md) writes svlnas metrics to `victoria-metrics` over the
 internal `victoria-backend` network and scrapes `victoria-logs`' `/metrics`
-over the same network. [Vector](vector.md) writes svlnas Docker container
-logs to `victoria-logs` over the same network. VictoriaMetrics scrapes itself
-every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
+over the same network. [Vector](vector.md) writes the svlnas Docker container
+logs (`vector`), the host journal (`vector-journal`) and the TrueNAS
+middleware and audit syslog (`vector-syslog`) to `victoria-logs` over the same
+network. VictoriaMetrics scrapes itself every 60 seconds
+(`-selfScrapeInterval=60s`), so vmagent does not.
 
 ## Compose Files
 
@@ -140,11 +142,11 @@ without a health check as healthy. Gatus probes `/health` on both instead.
 | Network | Members | Access |
 | - | - | - |
 | `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik | IPv4-only bridge owned by this stack; Traefik joins it as external |
-| `victoria-backend` | `victoria-metrics`, `victoria-logs`, Alloy, Vector | Internal IPv4-only bridge owned by this stack; Alloy's and Vector's write path |
+| `victoria-backend` | `victoria-metrics`, `victoria-logs`, vmagent, `vector`, `vector-journal`, `vector-syslog` | Internal IPv4-only bridge owned by this stack; vmagent's and Vector's write path |
 | None | `victoria-init` | `network_mode: none` |
 
-Alloy joins `victoria-backend` as an external network. dccd retries Alloy
-after this stack when the network does not exist yet.
+vmagent and Vector join `victoria-backend` as an external network. Alloy
+left it when vmagent took over the svlnas metrics.
 
 ### Volumes
 
@@ -372,9 +374,9 @@ On `svlnas`, the aliases must already be sourced from
         `https://victoria-metrics.${DOMAINNAME}/vmui/` and
         `https://victoria-logs.${DOMAINNAME}/select/vmui/`.
     - In VMUI, query `vm_app_version`. The self-scrape series is present.
-    - The VictoriaLogs UI loads. It stays empty until Alloy writes logs here.
-    - After the Alloy redeploy, `up{host="svlnas"}` returns Alloy's scrape
-        targets.
+    - The VictoriaLogs UI shows svlnas logs once the Vector containers write
+        here, for example `{host="svlnas", job="docker"} _time:15m`.
+    - `up{host="svlnas"}` returns vmagent's scrape targets.
     - Gatus shows both monitors healthy.
 
 See the
