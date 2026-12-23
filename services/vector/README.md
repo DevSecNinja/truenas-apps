@@ -14,11 +14,11 @@ logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
 
 ## Why
 
-- **Alloy cannot read the svlnas journal.** The collector spike on 2026-12-21
+- **Alloy cannot read the svlnas journal.** The collector comparison on 2026-12-21
     found that the DHI Alloy image cannot read zstd-compressed journal entries
     (it has no libzstd), so Alloy's svlnas `loki.source.journal` was stalled
     and no svlnas journal data reached any store. Alloy's in-process journal
-    reader also crashed with SIGBUS. The spike recommended Vector for logs.
+    reader also crashed with SIGBUS. That comparison recommended Vector for logs.
 - **The DHI Vector image has no `journalctl`.** Vector's `journald` source
     runs `journalctl`, so `vector-journal` uses the upstream `timberio/vector`
     Debian image. Its systemd 257 `journalctl` reads zstd-compressed entries.
@@ -714,7 +714,7 @@ Reviewed **2026-12-21** under
         2026-12-18: legacy zstd 0.13.4.
     - [#27621](https://github.com/vectordotdev/vector/pull/27621),
         2026-12-21: OpenID Connect for Pulsar.
-- **Trivy:** Trivy 0.77.0 on 2026-12-21, during the collector spike, scanned
+- **Trivy:** Trivy 0.77.0 on 2026-12-21, during the collector comparison, scanned
     the amd64 build: 0 HIGH/CRITICAL.
 - **Docker Scout:** the DHI catalog lists 0 critical, 24 high, 13 medium and
     5 low findings. All 24 HIGH findings are in the `vector` package itself.
