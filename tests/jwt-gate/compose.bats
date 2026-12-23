@@ -152,8 +152,20 @@ networks:
   shared-net:
     external: true
 YAML
+    # Services that share a member's network namespace: a sidecar of the
+    # proxy (same stack) and a container in another stack, chained through a
+    # second sidecar. A service sharing a non-member's namespace is not one.
+    yq -i '.services.proxy.container_name = "proxy" | .services.sidecar.network_mode = "service:proxy" | .services.chained.network_mode = "service:sidecar" | .services.bystander.network_mode = "service:unrelated" | .services.unrelated.networks = ["other-net"]' "${root}/services/proxy/compose.yaml"
+    mkdir -p "${root}/services/borrower"
+    cat >"${root}/services/borrower/compose.yaml" <<'YAML'
+services:
+  borrower:
+    network_mode: container:proxy
+  stranger:
+    network_mode: container:nobody
+YAML
     assert_equal "$(network_members "${root}" shared-net)" \
-        "gate/gate,hosted/edge,implicit/elsewhere,implicit/joiner,other/gate,proxy/proxy,tagged/listed,tagged/mapped"
+        "borrower/borrower,gate/gate,hosted/edge,implicit/elsewhere,implicit/joiner,other/gate,proxy/chained,proxy/proxy,proxy/sidecar,tagged/listed,tagged/mapped"
 }
 
 @test "the configuration trusts only Pocket ID with RS256" {
