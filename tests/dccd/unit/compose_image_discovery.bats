@@ -270,14 +270,19 @@ trivy image ${gate} --show-suppressed --pkg-types library --detection-priority c
 @test "gha_trivy_image_scan: an empty dhi.io binary pass fails the image instead of being dropped" {
   discovery_mock_monitors
   export DOCKERHUB_USERNAME=fixture-user DOCKERHUB_TOKEN=fixture-token DISCOVERY_DHI_USER=fixture-user
-  : >"${DISCOVERY_TMPDIR}/empty.sarif"
-  export DISCOVERY_DHI_SARIF="${DISCOVERY_FIXTURES}/scan-dhi.sarif" DISCOVERY_DHI_LIB_SARIF="${DISCOVERY_TMPDIR}/empty.sarif"
+  export DISCOVERY_DHI_SARIF="${DISCOVERY_FIXTURES}/scan-dhi.sarif"
   mkdir -p services/dhi-fixture
   printf 'services:\n  app:\n    image: dhi.io/redis:8-debian13\n' >services/dhi-fixture/compose.yaml
-  run bash "${REPO_ROOT}/scripts/gha-trivy-image-scan.sh"
-  assert_failure
-  assert_output --partial "::error::trivy scan failed for dhi.io/redis:8-debian13"
-  assert_file_not_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+  : >"${DISCOVERY_TMPDIR}/empty.sarif"
+  printf '{"version":"2.1.0","runs":[]}\n' >"${DISCOVERY_TMPDIR}/no-runs.sarif"
+  local pass
+  for pass in empty no-runs; do
+    export DISCOVERY_DHI_LIB_SARIF="${DISCOVERY_TMPDIR}/${pass}.sarif"
+    run bash "${REPO_ROOT}/scripts/gha-trivy-image-scan.sh"
+    assert_failure
+    assert_output --partial "::error::trivy scan failed for dhi.io/redis:8-debian13"
+    assert_file_not_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+  done
 }
 
 @test "gha_trivy_image_scan: a failed DHI VEX download fails the dhi.io scans without writing SARIF" {

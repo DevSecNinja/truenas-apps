@@ -112,9 +112,15 @@ combine_sarif() {
     }' "$@" >"${output}"
 }
 
-# Succeeds when FILE holds exactly one JSON object.
-single_json_document() {
-    jq -e -s 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
+# Succeeds when FILE holds exactly one Trivy report in FORMAT: a SARIF log with
+# at least one run, or a JSON report. valid_pass FORMAT FILE
+valid_pass() {
+    jq -e -s --arg format "$1" '
+        length == 1 and (.[0] | type == "object") and
+        if $format == "sarif"
+        then (.[0].runs | type == "array" and length > 0 and all(.[]; type == "object"))
+        else (.[0] | has("SchemaVersion"))
+        end' "$2" >/dev/null 2>&1
 }
 
 # Scans one image: scan_image IMAGE FORMAT OUTPUT TRIVY_ARG...
@@ -140,7 +146,7 @@ scan_image() {
     elif ! trivy_with_dhi_vex image "$@" --pkg-types library --detection-priority comprehensive \
         --format "${format}" --output "${output}.lib" "${image}"; then
         status=1
-    elif ! single_json_document "${output}.os" || ! single_json_document "${output}.lib"; then
+    elif ! valid_pass "${format}" "${output}.os" || ! valid_pass "${format}" "${output}.lib"; then
         # jq -s would silently drop an empty pass and close its alerts.
         status=1
     elif [[ "${format}" == sarif ]]; then
