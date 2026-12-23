@@ -64,6 +64,9 @@ services:
       - -storageDataPath=/storage
       # A bare number is months.
       - -retentionPeriod=${VM_RETENTION:-13}
+      # Read-only below this much free space on the shared vm-pool, so the
+      # store stops growing before the other apps run out of room.
+      - -storage.minFreeDiskSpaceBytes=${VM_MIN_FREE_DISK:-50GiB}
       - -httpListenAddr=:8428
       - -selfScrapeInterval=60s
     restart: on-failure:3
@@ -151,6 +154,9 @@ services:
       - -retentionPeriod=${VL_RETENTION:-30d}
       # The oldest per-day partitions are dropped first once the cap is reached.
       - -retention.maxDiskSpaceUsageBytes=${VL_MAX_DISK:-20GiB}
+      # Read-only below this much free space on the shared vm-pool; the same
+      # value as VictoriaMetrics.
+      - -storage.minFreeDiskSpaceBytes=${VL_MIN_FREE_DISK:-50GiB}
       - -httpListenAddr=:9428
     restart: on-failure:3
     networks:
