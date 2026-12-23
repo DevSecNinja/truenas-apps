@@ -213,12 +213,16 @@ This extra run does not change the one-shot backup cadence.
 
 ### Recovery Token Log Privacy
 
-Pocket ID v2.19.3 logs raw HTTP paths, queries and referrers that can contain
-recovery tokens. `LOG_QUERY_ARGS=false` suppresses **SQL arguments only**;
-`LOG_LEVEL=error` still logs raw requests on `5xx`. There is no HTTP
-disable/sanitize environment setting in this version; see
+These controls exist because Pocket ID v2.19.3 logs raw HTTP paths, queries
+and referrers that can contain recovery tokens, which `LOG_QUERY_ARGS=false`
+(SQL arguments only) does not suppress; see
 [router logging](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/router_bootstrap.go#L401-L460)
 and [observability setup](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/observability_boostrap.go#L82-L160).
+v3.0.0 and later drop `query` and `referer` from request logs and rewrite
+`/lc/<code>` and `/st/<token>` paths to `:token`
+([`enrichRequestLog`](https://github.com/pocket-id/pocket-id/blob/v3.3.0/backend/internal/bootstrap/router_bootstrap.go)).
+This deployment keeps the same controls until that redaction is verified
+against this deployment in a separate follow-up change.
 
 | Boundary          | Required configured control                                                                                                                                                               |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -246,13 +250,14 @@ use `network_mode: none` with no host-control socket.
 ### Services
 
 Exact image indexes and reviewed AMD64 identities are recorded once in the
-[adoption review](#image-and-recovery-evidence-2026-11-21).
+[adoption review](#image-and-recovery-evidence-2026-11-21); the v3.3.0 app
+is recorded in the [v3 image adoption](#image-adoption-2026-12-20).
 
-| Service               | Image                                            | Role and identity                                                                                                      |
-| --------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `pocket-id`           | `ghcr.io/pocket-id/pocket-id:v2.19.3-distroless` | Shell-free Debian 13 app; explicit nonroot Compose user, read-only root, capabilities dropped, `/tmp` tmpfs            |
-| `pocket-id-db-backup` | `docker.io/nfrastack/db-backup:4.9.2`            | One-shot Online Backup API job; root s6 supervisor creates image-local `pocketbackup` matching the app UID/primary GID |
-| `pocket-id-init`      | `docker.io/library/busybox:1.38.0`               | Validates inputs, sets only `./data` root to PUID/PGID `3133:3133`, mode `0700`; never `./config`                      |
+| Service               | Image                                 | Role and identity                                                                                                      |
+| --------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `pocket-id`           | `ghcr.io/pocket-id/pocket-id:v3.3.0`  | Shell-free Debian 13 (13.8) app; explicit nonroot Compose user, read-only root, capabilities dropped, `/tmp` tmpfs     |
+| `pocket-id-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot Online Backup API job; root s6 supervisor creates image-local `pocketbackup` matching the app UID/primary GID |
+| `pocket-id-init`      | `docker.io/library/busybox:1.38.0`    | Validates inputs, sets only `./data` root to PUID/PGID `3133:3133`, mode `0700`; never `./config`                      |
 
 The [declared identity](https://homelab.devsecninja.com/INFRASTRUCTURE/#pocket-id-identity)
 is allocated and unavailable for reuse; provision it using the first-run helper.
@@ -265,7 +270,10 @@ Review any descendant ownership repair separately; synthetic tests do not prove 
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `./backups/db-backup`       | Critical mutable file state — encrypted recovery copies; preserve verified snapshots and decryption material                          |
 | `./config/verify-backup.sh` | Tracked verifier mounted read-only, never an ownership-repair target                                                                  |
-| `./data` → `/app/data`      | Database — SQLite at `/app/data/pocket-id.db`; irreplaceable identity state, `FILE_BACKEND=database` uploads and signing/session keys |
+| `./data` → `/app/data`      | Database folder: `DB_CONNECTION_STRING=/app/data`; v3 refuses a file path here                                                        |
+| `./data/cache/`             | Regeneratable cache (`CACHE_PATH`); no backup needed                                                                                  |
+| `./data/francis.db`         | Francis runtime: admin settings, sessions, login codes; storage-layer coverage only, not in job `01`                                  |
+| `./data/pocket-id.db`       | Irreplaceable identity state: users, passkeys, clients, signing/session keys and `FILE_BACKEND=database` uploads; covered by job `01` |
 | `DB_ENC_PASSPHRASE`         | Independently generated backup passphrase; recover the matching original                                                              |
 | `DOMAINNAME`                | Origin/routing substitution from the per-app encrypted dotenv, not shared Docker Hub credentials                                      |
 | `ENCRYPTION_KEY`            | Original app encryption key; a newly generated key cannot restore the existing encrypted state                                        |
@@ -303,14 +311,25 @@ wraps the original `backup01-now now` engine, bounded by **180 seconds plus
     timestamped pair is accepted only when both files change and verify.
 - Wrong ownership or permissions: output root `0700`, files `0600`, app
     UID/primary GID; invalid SHA1, GPG decryption or ZSTD decompression.
-- Failed SQLite integrity/FK checks, mismatched clean migration version or
-    missing or empty encrypted signing/session key rows.
+- Failed SQLite integrity/FK checks, a mismatched or unapplied goose
+    migration version (`goose_db_version`), or missing or empty encrypted
+    signing/session key rows.
 
 The upstream child uses fixed umask `022` so root-created SQLite scratch
 remains readable by `pocketbackup`; private verification scratch retains
 umask `077`. The guard checks encrypted key-row bytes, not their decryption,
 exact equality, public JWKS or real passkey login. A checksum is not proof of
 authenticity or full recovery.
+
+v3 tracks migrations in goose `goose_db_version`, not v2's
+`schema_migrations`; the guard passes only on v3 data and fails closed on v2
+data. Job `01` covers `pocket-id.db` only. `francis.db` (admin settings,
+sessions, login codes) has storage-layer coverage only; this known gap is
+tracked in
+[#1570](https://github.com/DevSecNinja/truenas-apps/issues/1570). A synthetic restore from the job `01` artifact
+alone started healthy with the same JWKS and intact identity rows. Admin
+settings reverted to defaults, and sessions and login codes were lost; see
+the [v3 rehearsal](#synthetic-rehearsal-2026-12-20).
 
 Keep the healthy writer and readable WAL/SHM available. Missing SHM reproduced
 a conditional read-only open failure; it does not explain every platform
@@ -340,9 +359,130 @@ the gateway's `id.${DOMAINNAME}` DNS record. Keep that record: Traefik Forward
 Auth and LAN clients that resolve through the gateway still need it (see
 [Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client)).
 
+## v3 Upgrade Review 2026-12-20
+
+This change moves the app to v3.3.0. Init and backup images are unchanged;
+their records stay in the
+[2026-11-22 adoption review](#current-adoption-review-2026-11-22).
+
+### Image Adoption 2026-12-20
+
+| Item             | Value                                                                           |
+| ---------------- | ------------------------------------------------------------------------------- |
+| Tag              | `v3.3.0`, released 2026-12-20; distroless without a tag suffix                  |
+| Index digest     | `61e663242502fd0db1207219b3837ac08e6cfa3b82c5391b22852a5fd758aa75`              |
+| AMD64 manifest   | `43bd9539bc3f196841c584b7c8941505fae80fc9f37c455354cb95068b5c1406`              |
+| AMD64 config     | `de4a3a405597037d21145ac6f1a415d1896b639d816fa056873c847327abc468`              |
+| Image created    | 2026-12-20T15:47:19Z; revision label `38991ec3ff4b1d13809b09cfa4a5f05f5c52372e` |
+| Base             | Debian 13.8, 6 OS packages; 40 npm entries; 193 Go modules                      |
+| Scanner          | Trivy 0.77.0 at 2026-12-20T20:35Z, `--scanners vuln`, linux/amd64               |
+| Findings         | 6 HIGH, all fixable, all Go stdlib 1.27.4 in `app/pocket-id`; no CRITICAL       |
+| Maintenance      | Partial / medium                                                                |
+| 14-day soak ends | 2027-01-03 (do not merge before)                                                |
+
+**Findings:** Go stdlib 1.27.4 CVE-2026-97044, CVE-2026-97047,
+CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053, all fixed
+in Go 1.27.5. v3.3.0 already ships `golang.org/x/net` 0.64.0, and its OS and
+npm packages have no findings. The deployed v2.19.3 has the same 6 stdlib
+findings plus 2 in x/net 0.62.0 (Trivy 0.77.0, same day), so the upgrade
+removes known exposure and adds none.
+
+**Upstream:** active (four v3 releases in 10 days, dependency bot PRs
+merging), but every release so far builds with `golang:1.27.4-alpine`. The Go
+toolchain fix has not reached a released image.
+
+```text
+Status:            ACCEPTED BY OWNER 2026-12-20 (chat instruction: "Pocket ID 3.3.0 is also fine")
+Image:             ghcr.io/pocket-id/pocket-id:v3.3.0@sha256:61e663242502fd0db1207219b3837ac08e6cfa3b82c5391b22852a5fd758aa75
+                   (linux/amd64 sha256:43bd9539bc3f196841c584b7c8941505fae80fc9f37c455354cb95068b5c1406)
+Covers:            6 HIGH Go stdlib 1.27.4 findings in app/pocket-id: CVE-2026-97044, CVE-2026-97047,
+                   CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
+Does not cover:    any other finding, image, path or stdlib version
+Scope:             6 .trivyignore.yaml entries, each pinned to path app/pocket-id and purl
+                   pkg:golang/stdlib@v1.27.4; a rebuild with a newer stdlib no longer matches
+Impact:            CPU or memory denial of service in hostname, header, multipart and JSON parsing:
+                   the container slows or restarts at mem_limit, so sign-in to every client stops
+                   until it is healthy. CVE-2026-97053 would expose outbound request content to an
+                   https proxy.
+Exposure:          private: svlnas only (LAN or WireGuard), pocket-id-rtr on https behind the
+                   loose Traefik rate limit, no published ports
+Reachability:      CVE-2026-97048 and CVE-2026-97050 are reachable without authentication through
+                   form and JSON request bodies; CVE-2026-97044 through admin or client supplied
+                   URLs; CVE-2026-97049 mostly after authentication (uploads); CVE-2026-97047 needs
+                   a malicious HTTP peer; CVE-2026-97053 is not reachable (no proxy configured)
+Exploitation:      not in CISA KEV; EPSS 0.0073 to 0.0125 (2026-12-20)
+Likelihood:        low: private exposure, DoS only, no KEV listing and low EPSS
+Risk:              low: availability impact on a private IdP with the same findings already deployed
+Compensating:      nonroot 3133, read-only root, cap_drop ALL, no-new-privileges, mem_limit 256m,
+                   restart on-failure:3, Gatus alerts on /healthz, Traefik rate limit
+Expiry:            2027-02-03, or earlier once an upstream release built with Go >= 1.27.5 has
+                   passed the 14-day soak and is deployed; then drop the entries
+Approved by:       owner (chat decision 2026-12-20, recorded by agent)
+```
+
+### One-Way Upgrade Behavior
+
+- **One way:** v2 data is upgraded on first start and there is no in-place
+    rollback; see [Upgrade and Rollback](#upgrade-and-rollback).
+- **Egress:** the first start downloads the upgrade tool from `github.com`
+    over HTTPS and checks it against a SHA-256 built into the binary. Until
+    the upgrade finishes, every page answers `503` "Pocket ID is starting".
+- **Email case:** v3 compares emails case-insensitively; accounts whose
+    emails collide lose their email. App logs stay off, so the upstream log
+    warning cannot be read; run the case-collision check before upgrading.
+- **API paths:** admin endpoints moved under `/api/admin/` and client
+    endpoints dropped `oidc` from their path. OIDC sign-in endpoints
+    (`/authorize`, `/api/oidc/token`, discovery, JWKS) are unchanged. Nothing
+    in this repo calls the admin API.
+- **Custom claims:** claims named `picture`, `at_hash`, `c_hash`, `rat`,
+    `sid`, `scope` or `scp` are deleted. When several of a person's groups set
+    the same key to different values, apps get all values as a list instead
+    of one at random. A user-level claim still overrides groups.
+
+### Synthetic Rehearsal 2026-12-20
+
+Podman 5.8 with the real compose files (prefixed names), synthetic secrets
+and `example.test`. The run was repeated on v3.2.0 and v3.3.0 with the same
+results:
+
+1. v2.19.3 (main's compose) started healthy and was seeded with a first
+    admin, a second user, one OIDC client and one group. Main's backup job
+    passed.
+2. The email case-collision check returned 0. The app was stopped and
+    `./data` copied with `cp -a`, keeping ownership.
+3. v3.3.0 started `healthy` with a read-only root, the nonroot `user`, the
+    `/tmp` tmpfs and `CACHE_PATH` in `./data`. Logs showed the upgrade tool
+    download from `github.com`, "Upgraded to Pocket ID v3" and "The database
+    is up to date". JWKS `kid`, users, clients and groups were unchanged; all
+    four goose versions were applied.
+4. The backup job with the new verifier exited `0` ("Pocket ID backup
+    verified").
+5. A restore from the job `01` artifact alone (SHA1, GPG, ZSTD and integrity
+    checks passed) into a fresh `./data` started healthy at once, with the
+    same JWKS and intact users, clients and groups. A new `francis.db` was
+    created: admin settings reverted to defaults, and sessions and login
+    codes were lost.
+6. Rollback: with v3 stopped and `./data` replaced by the pre-upgrade copy,
+    v2.19.3 started healthy with the same JWKS and counts, and main's backup
+    job passed.
+
+**Not proven:** TrueNAS storage and ACL behavior, real passkeys, real OIDC
+clients, `github.com` egress from svlnas for the upgrade tool, and
+production data.
+
+### Upgrade and Rollback
+
+Before deploying, the owner stops the app and takes a copy of `./data` plus
+a ZFS snapshot of its dataset. Rollback means stopping the app, restoring
+that copy and reverting the upgrade PR. v2 needs main's previous verifier,
+because the v3 verifier fails closed on v2 data. The step-by-step host
+commands are in the upgrade PR description.
+
 ## Current Adoption Review 2026-11-22
 
-This is the authoritative adoption record for the deployed artifacts. Dated
+This is the authoritative adoption record for the deployed artifacts. The
+v3.3.0 app upgrade is recorded in the
+[v3 Upgrade Review 2026-12-20](#v3-upgrade-review-2026-12-20). Dated
 evidence below is not a live CI/head assertion.
 Follow the [image-adoption policy](https://homelab.devsecninja.com/ARCHITECTURE/#image-selection-upstream-dependency-maintenance);
 no downstream dependency-lock patch or fork is an approved workaround.
@@ -574,11 +714,13 @@ are not part of this deployment runbook.
 Every Docker image update in `services/pocket-id/compose.yaml` requires manual,
 exact-artifact review: Renovate disables automerge and grouping for this file
 without suppressing update visibility; the nfrastack v4 version constraint
-remains. No v3/dev/latest or registry substitution is approved; cross-registry
-equality for the distroless artifact is unproven.
+remains. Only the reviewed v3.3.0 digest is approved (see the
+[v3 Upgrade Review](#v3-upgrade-review-2026-12-20)); no dev, latest or registry
+substitution is approved, and cross-registry equality is unproven.
 
 Preserve a compatible image/schema reference, verified pre-upgrade backup,
 original key and identity mappings. Prove restore/rollback before upgrading;
 do not assume schema downgrades or passkey survival across origin/RP-ID
 changes. Keep the origin stable and test real clients after changes.
-No production upgrade path has been exercised.
+The v2 to v3 upgrade and rollback were rehearsed only on synthetic data; see
+[Synthetic Rehearsal 2026-12-20](#synthetic-rehearsal-2026-12-20).

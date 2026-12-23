@@ -156,7 +156,8 @@ pocket_compose_config() {
     ((.services["pocket-id-init"].volumes | map({type, source, target})) == [{
       "type": "bind", "source": ($root + "/data"), "target": "/data"
     }]) and
-    (.services["pocket-id"].environment.DB_CONNECTION_STRING == "/app/data/pocket-id.db") and
+    (.services["pocket-id"].environment.DB_CONNECTION_STRING == "/app/data") and
+    (.services["pocket-id"].environment.CACHE_PATH == "/app/data/cache") and
     (.services["pocket-id"].environment.FILE_BACKEND == "database")
   ' <<<"${document}"
   assert_success

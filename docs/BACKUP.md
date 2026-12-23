@@ -1089,7 +1089,8 @@ no recovery objective is set.
 | Recovery input | Requirement                                                                                                        |
 | -------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Snapshot       | Guard-verified binary SQLite `.sqlite3.zst.gpg` artifact and matching SHA1 sidecar; not SQL text                   |
-| State          | `DB_CONNECTION_STRING=/app/data/pocket-id.db`, `FILE_BACKEND=database`: identity state and database-backed uploads |
+| State          | `DB_CONNECTION_STRING=/app/data` folder: `pocket-id.db` holding identity state and `FILE_BACKEND=database` uploads |
+| Runtime state  | `francis.db` (admin settings, sessions, login codes) is not in the job `01` artifact; storage-layer coverage only  |
 | Secrets        | Independently recoverable original `ENCRYPTION_KEY` and matching `DB_ENC_PASSPHRASE`                               |
 | Compatibility  | Recorded image/schema revision; no unreviewed v5/latest substitution                                               |
 
@@ -1119,11 +1120,15 @@ including a new post-enrollment backup and recovery check.
 1. Recover the compatible image/schema revision, a successful backup artifact
     and checksum, original `ENCRYPTION_KEY`, and matching `DB_ENC_PASSPHRASE`
     through independent operator recovery. A fresh app key cannot substitute
-    for the original. Preserve client identities and mappings.
+    for the original. Preserve client identities and mappings. A v2 artifact
+    (`schema_migrations`) restores only with v2 and its verifier; after that
+    restore, v3 upgrades it on first start (see the
+    [v3 upgrade review](services/pocket-id.md#v3-upgrade-review-2026-12-20)).
 2. Suspend deployment/backup automation and stop the Pocket ID application
     before replacing SQLite state. Ensure no app, backup process or other
-    writer has the database open. Preserve the existing database and WAL/SHM
-    together as a protective checkpoint, separate from the replacement.
+    writer has the database open. Preserve the existing `pocket-id.db`,
+    `francis.db` and their WAL/SHM together as a protective checkpoint,
+    separate from the replacement.
 3. Verify the selected artifact's checksum according to the backup tool's
     actual format, then decrypt/decompress **outside the tracked checkout** in
     restricted scratch: directory `0700`, plaintext files `0600`. Never log
@@ -1135,10 +1140,16 @@ including a new post-enrollment backup and recovery check.
     users, passkey records, OIDC clients, uploads and signing-key continuity.
     An intact checksum alone is insufficient. Keep plaintext in restricted
     recovery storage only, never Git or tracked configuration.
-5. With the app still stopped, install the verified database at the host path
-    mapped to `/app/data/pocket-id.db`. Never combine it with stale WAL/SHM:
+5. With the app still stopped, install the verified database as
+    `pocket-id.db` in the host folder mapped to `/app/data`. Never combine it
+    with stale WAL/SHM:
     after preserving the rollback set, remove old sidecars from the live
-    replacement path while all writers remain stopped. Set data directories
+    replacement path while all writers remain stopped. For a job `01`-only
+    restore, also move the existing `francis.db` and its WAL/SHM out of the
+    folder, so v3 starts a fresh runtime instead of pairing older identities
+    with newer settings, sessions and login codes. Keep a `francis.db` only
+    when it comes from the same stopped point as the restored
+    `pocket-id.db`. Set data directories
     to `0700`, database files to `0600`, and ownership to the
     [Pocket ID identity](INFRASTRUCTURE.md#pocket-id-identity).
     Verify the app can create new journal/WAL files. Do not recursively chown
@@ -1147,9 +1158,15 @@ including a new post-enrollment backup and recovery check.
     `ENCRYPTION_KEY`** using a controlled, origin-correct test plan. Passkeys
     are origin/RP-ID bound: an arbitrary scratch hostname does not prove
     recovery. Do not expose a second live issuer or change production DNS.
-    If startup reports “already one instance Pocket ID running” from the
-    copied Francis lease, use bounded readiness checks while it naturally
-    expires: up to **90 seconds** after the snapshot host's last heartbeat.
+    In v3 the Francis lease lives in `francis.db`, not `pocket-id.db` as in
+    v2. A job `01`-only restore starts a fresh `francis.db`; the synthetic
+    restore started healthy at once. Admin settings revert to defaults and
+    must be reapplied; sessions and login codes are lost. If a consistent
+    `francis.db` from the same stopped point, such as a ZFS snapshot, is
+    restored with it and startup reports “already one instance Pocket ID
+    running” from the copied Francis lease, use bounded readiness checks
+    while it naturally expires: up to **90 seconds** after the snapshot
+    host's last heartbeat.
     The diagnostic's **95-second** wait is not a generic deployment sleep.
     If refusal persists beyond that bound, stop and investigate. Do not edit
     the snapshot, delete Francis tables, regenerate keys or weaken the guard.

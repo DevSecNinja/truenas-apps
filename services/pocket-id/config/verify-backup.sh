@@ -37,8 +37,10 @@ chown "${DBBACKUP_USER}:${DBBACKUP_GROUP}" "${work}"
 [[ -f "${DB01_HOST}" && ! -L "${DB01_HOST}" ]] || fail "database is missing or is a symlink"
 # A read-only WAL reader needs the live writer's readable WAL/SHM files.
 # Check the actual SQLite connection, not just file existence; never use immutable.
+# v3 tracks migrations with goose; the newest row must be an applied migration.
+migration_query='SELECT version_id FROM goose_db_version WHERE is_applied=1 AND id=(SELECT max(id) FROM goose_db_version);'
 source_version=$("${as_backup[@]}" sqlite3 -batch -bail -readonly -cmd '.timeout 5000' \
-    "${DB01_HOST}" 'SELECT version FROM schema_migrations WHERE dirty=0;') ||
+    "${DB01_HOST}" "${migration_query}") ||
     fail "source is not initialized/readable; keep the healthy writer and its WAL/SHM available"
 [[ "${source_version}" =~ ^[0-9]+$ ]] || fail "source migration state is not ready"
 
@@ -122,7 +124,7 @@ foreign_keys=$("${as_backup[@]}" sqlite3 -batch -bail "${work}/snapshot.db" 'PRA
 [[ -z "${foreign_keys}" ]] ||
     fail "restored SQLite foreign-key check failed"
 restored_version=$("${as_backup[@]}" sqlite3 -batch -bail "${work}/snapshot.db" \
-    'SELECT version FROM schema_migrations WHERE dirty=0;') || fail "restored migration query failed"
+    "${migration_query}") || fail "restored migration query failed"
 [[ "${restored_version}" == "${source_version}" ]] ||
     fail "restored migration version differs"
 key_count=$("${as_backup[@]}" sqlite3 -batch -bail "${work}/snapshot.db" \
