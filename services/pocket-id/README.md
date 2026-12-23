@@ -206,6 +206,11 @@ This extra run does not change the one-shot backup cadence.
 - Verify the selected image's native `one-time-access-token` invocation,
     targeting, expiry and single-use behavior before relying on it. Do not
     assume a shell exists in the distroless image.
+- Run it only as
+    `docker exec pocket-id /app/pocket-id one-time-access-token <user>`. It
+    prints a `/lc/` sign-in URL to stdout; `exec` output goes only to the
+    operator's terminal. Never use `docker compose run`: that creates a
+    container whose stdout the configured logging driver records.
 - Use independent host access for recovery. Token/URL output belongs only in
     the authorized operator's terminal, never CI, tickets, chat or transcripts.
     Verify the account, enroll a replacement passkey, invalidate unused
@@ -221,19 +226,22 @@ and [observability setup](https://github.com/pocket-id/pocket-id/blob/v2.19.3/ba
 v3.0.0 and later drop `query` and `referer` from request logs and rewrite
 `/lc/<code>` and `/st/<token>` paths to `:token`
 ([`enrichRequestLog`](https://github.com/pocket-id/pocket-id/blob/v3.3.0/backend/internal/bootstrap/router_bootstrap.go)).
-This deployment keeps the same controls until that redaction is verified
-against this deployment in a separate follow-up change.
+The [v3.3.0 redaction test](#log-redaction-test-2026-12-23) confirmed this at
+`LOG_LEVEL=info`, so app console logs are kept on the host, but not shipped.
 
-| Boundary          | Required configured control                                                                                                                                                               |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App console       | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export. The service also carries `alloy.logs=false`, so Alloy does not retry a tail it cannot read |
-| App telemetry     | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                                                                                                    |
-| Pocket ID routers | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections; `pocket-id-monitor` sets the same                                            |
+| Boundary          | Required configured control                                                                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App console       | `LOG_LEVEL=info`, `LOG_JSON=true`. Docker `logging.driver: local` with `max-size: 5m`, `max-file: "3"`: at most 15 MiB of host-local history for `docker logs` and Dozzle                      |
+| Central shipping  | `alloy.logs=false`: Alloy drops the container before it starts a tail, and Vector on svlnas drops every line before its buffer and VictoriaLogs. Nothing reaches Grafana Cloud or VictoriaLogs |
+| App telemetry     | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none`                                                                                                                                         |
+| Pocket ID routers | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections; `pocket-id-monitor` sets the same                                                 |
+| Recovery CLI      | `docker exec` only, never `docker compose run` (see [Enrollment and Independent Recovery Policy](#enrollment-and-independent-recovery-policy))                                                 |
 
-App console and Pocket ID proxy access diagnostics are lost; health checks,
-container state and separate backup receipt logs remain. Do not re-enable
-these logging/export paths for real recovery flows or log real tokens.
-[Synthetic privacy evidence](#privacy-test-subset-2026-11-22) is scoped below.
+Proxy access diagnostics for Pocket ID stay lost. Do not raise `LOG_LEVEL`
+to `debug`, remove `alloy.logs=false` or re-enable the router access logs
+without a new redaction review, and never log real tokens.
+[Synthetic privacy evidence](#privacy-test-subset-2026-11-22) for v2.19.3 is
+scoped below.
 
 ## Architecture
 
@@ -428,8 +436,8 @@ Approved by:       owner (chat decision 2026-12-20, recorded by agent)
     over HTTPS and checks it against a SHA-256 built into the binary. Until
     the upgrade finishes, every page answers `503` "Pocket ID is starting".
 - **Email case:** v3 compares emails case-insensitively; accounts whose
-    emails collide lose their email. App logs stay off, so the upstream log
-    warning cannot be read; run the case-collision check before upgrading.
+    emails collide lose their email. Run the case-collision check before
+    upgrading rather than relying on the upstream log warning.
 - **API paths:** admin endpoints moved under `/api/admin/` and client
     endpoints dropped `oidc` from their path. OIDC sign-in endpoints
     (`/authorize`, `/api/oidc/token`, discovery, JWKS) are unchanged. Nothing
@@ -609,6 +617,37 @@ automatically stop the IdP or its backups**.
 **No automatic renewal:** no TREK/other stacks, app/init, other images/digests,
 platforms, engines, paths, networks, privileges or future findings are covered.
 New relevant findings or changed assumptions require immediate review.
+
+### Log Redaction Test 2026-12-23
+
+Podman 5.8 ran the exact v3.3.0 digest with this compose environment
+(`LOG_JSON=true`, `LOG_QUERY_ARGS=false`, OTEL off, user `3133`, read-only
+root, `cap_drop: ALL`). Only synthetic markers and `example.test` were used.
+Each request carried a marker in its path, query string and/or `Referer`:
+`/lc/` and `/st/` sign-in links, `/verify-email?token=`,
+`/authorize?id_token_hint=`, an authenticated API call with `?token=`, a
+`POST /api/one-time-access-token` with the marker in the JSON body, a v2-style
+`/api/one-time-access-token/<code>` path and, after filling the data volume,
+two forced `500`s ("database or disk is full").
+
+| `LOG_LEVEL` | Request lines | `5xx` lines | Markers in the log                     |
+| ----------- | ------------- | ----------- | -------------------------------------- |
+| `info`      | 10            | 2           | only the unknown v2-style path (`404`) |
+| `warn`      | 2             | 2           | none                                   |
+
+- `query` and `referer` were absent from every request line, including both
+    `500`s.
+- `/lc/<code>` and `/st/<token>` were logged as `/lc/:token` and `/st/:token`.
+- The `500` `error` strings name the failing operation and SQLite error only;
+    request bodies are not logged.
+- **Residual at `info`:** a path the router does not know is logged raw
+    (truncated to 512 bytes), such as a stale v2-style
+    `/api/one-time-access-token/<code>`. v3 never puts a code in such a path.
+    At `warn`, a rate-limited (`429`) unknown path would still be logged raw.
+- `info` was chosen over `warn` because `warn` also drops startup, cron and
+    request lines, which are the point of keeping logs.
+
+This does not prove real passkeys, TrueNAS storage or real recovery flows.
 
 ### Privacy Test Subset 2026-11-22
 

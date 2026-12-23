@@ -236,7 +236,7 @@ on each record as regular fields.
 
 | Drop                                             | Reason                                                                                                                                                                                                              |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Containers labelled `alloy.logs=false`           | They log with Docker's `none` driver; `tests/alloy/logging.bats` requires the label on every such service                                                                                                           |
+| Containers labelled `alloy.logs=false`           | TREK logs with Docker's `none` driver, and `tests/alloy/logging.bats` requires the label on every such service. Pocket ID logs with the `local` driver and keeps those lines on the host                            |
 | Compose project `ix-warehouse` or `warehouse`    | PostgreSQL can quote row values, and agents read VictoriaLogs (owner decision 2026-12-21). `ix-warehouse-docs` and similar names are kept                                                                           |
 | Lines more than 15 minutes old                   | A replay after a log stream error; see [Replays After Stream Errors](#replays-after-stream-errors)                                                                                                                  |
 | Vector's own error for a `none`-driver container | Docker's "does not support reading" (once per container start) and Podman's "'none' log driver" (once a minute per such container; see below). Only lines from the `vector` container; other Vector errors are kept |
@@ -254,7 +254,7 @@ test on 2026-12-21 confirmed that Vector's own lines now reach VictoriaLogs.
 
 ### Retry Backoff
 
-Pocket ID and TREK use Docker's `none` logging driver, which has no log reader.
+TREK uses Docker's `none` logging driver, which has no log reader.
 `docker_logs` cannot skip them by label before it tries to tail them.
 
 - **Docker** answers with HTTP 501 "configured logging driver does not
