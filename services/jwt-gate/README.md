@@ -207,6 +207,47 @@ Checks of the pinned digest on 2026-12-22:
     `ghcr.io/devsecninja/jwt-gate` with the semver tag pattern
     `^\d{1,3}\.\d+\.\d+$`, so later releases soak from their first-seen time.
 
+## Upstream Dependency Maintenance
+
+Reviewed **2026-12-23** under
+[Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance)
+for `ghcr.io/devsecninja/jwt-gate:0.1.0@sha256:1a159bfd6ff4026ec8a51a2167c157e4cda76f554505240f2fb691325bdb3c73`.
+jwt-gate is first-party: DevSecNinja/jwt-gate, created 2026-12-21.
+
+| Image                                | Flag    | Confidence | HIGH/CRITICAL in the exact artifact | Decision                                                                       |
+| ------------------------------------ | ------- | ---------- | ----------------------------------- | ------------------------------------------------------------------------------ |
+| `ghcr.io/devsecninja/jwt-gate:0.1.0` | partial | low        | None (0 findings of any severity)   | Approved artifact under the owner's one-time soak waiver (see [Image](#image)) |
+
+Evidence, checked 2026-12-23:
+
+- **Update process, configured but not yet proven.** The repository's
+    [`renovate.json5`](https://github.com/DevSecNinja/jwt-gate/blob/main/renovate.json5)
+    extends the shared DevSecNinja presets, takes the digest-pinned build
+    inputs (`golang:1.27-alpine` builder, `dhi.io/static` runtime) in one
+    weekly PR without a soak, and follows Go patch releases. Dependabot
+    security updates and vulnerability alerts are enabled. No Renovate PR
+    or Dependency Dashboard exists yet, so no update has been delivered
+    through this process: that is why the flag is **partial** and the
+    confidence **low**.
+- **Release and rebuild gate.** Every release is built by
+    `build.yml`, gated on Trivy (any fixable HIGH or CRITICAL finding fails
+    the build), attested with SLSA provenance and an SBOM, and published as
+    an immutable semver tag (`0.1.0` published 2026-12-22).
+- **Security policy.** Neither the repository nor the DevSecNinja
+    organization publishes a `SECURITY.md`. As a first-party project, the
+    owner is the security contact.
+- **Package inventory of the exact artifact** (Trivy 0.77.0,
+    `--list-all-pkgs`, `linux/amd64`): Alpine 3.23 `alpine-baselayout-data`
+    3.7.2-r0, `ca-certificates-bundle` 20261020-r0 and `tzdata` 2026f-r0 from
+    the Docker Hardened `dhi.io/static:20261020-alpine3.23` base, and the Go
+    binary with `stdlib` 1.27.5, `github.com/golang-jwt/jwt/v5` v5.4.0,
+    `github.com/MicahParks/keyfunc/v3` v3.9.2,
+    `github.com/MicahParks/jwkset` v0.13.0 and `golang.org/x/time` v0.16.0.
+    No package has a known vulnerability.
+
+Re-review when the first Renovate update has been released and pinned. Until
+then the flag stays **partial**.
+
 ## Rollout After Merge
 
 jwt-gate is a brand-new Custom App, but it is not in the
