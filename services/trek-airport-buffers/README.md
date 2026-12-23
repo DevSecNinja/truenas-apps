@@ -40,6 +40,7 @@ flowchart TD
     Write -->|"cycle=ok, heartbeat"| Wait["Sleep 3600 s"]
     Auth -->|"cycle=failed"| Retry["Sleep 300 s"]
     Plan -->|"cycle=failed"| Retry
+    Write -->|"cycle=failed"| Retry
 ```
 
 The container is long-running (`restart: unless-stopped`). It runs one cycle at
@@ -56,11 +57,15 @@ Each cycle:
 2. Opens an MCP session (`initialize`, `Mcp-Session-Id`).
 3. Reads `list_trips`, then `get_trip_summary` for each non-archived trip that
     ended no more than a day ago (or has no end date), and `get_airport` for
-    each airport code it has not seen.
+    each airport code it has not seen. Only TREK's tool-level "airport not
+    found" makes a flight skip as `unknown_airport`; an HTTP or transport
+    failure during a lookup fails the cycle, so health reflects the outage.
 4. Plans every create, update and delete, then applies the
     [circuit breaker](#idempotency-and-drift).
-5. In a live run, re-reads each trip and writes only to targets that still
-    carry the marker and type.
+5. In a live run, before each write, re-reads the trip and makes a fresh plan
+    at the current time. The write happens only if that plan still contains
+    the exact same action (operation, target and payload); otherwise the job
+    logs `action=drop ... reason=changed_since_plan` and skips it.
 6. Logs `cycle=ok`, writes the heartbeat file and closes the session with
     `DELETE /mcp`.
 
@@ -75,9 +80,18 @@ The healthcheck passes while the heartbeat in `/tmp` is younger than 2 h 15 min
 | `MAX_WRITES` | `20` (script default) | Circuit breaker: most writes per cycle |
 | `MAX_DELETES` | `5` (script default) | Circuit breaker: most deletes per cycle |
 | `CYCLE_DEADLINE_SECONDS` | `600` (script default) | Deadline for one whole cycle |
-| `MAX_RETRIES` | `4` (script default) | Retries for `429`, `502`, `503`, `504`, Traefik's plain-text `404` and connection errors |
+| `MAX_RETRIES` | `4` (script default) | Retries for reads: `429`, `502`, `503`, `504`, Traefik's plain-text `404` and connection errors. Writes: see below |
 
 `400`, `401` and `403` fail the cycle at once, without retries.
+
+A write tool call (`create_transport`, `update_transport`,
+`delete_transport`) is retried only when it certainly never reached TREK's
+handler: Traefik's plain-text `404`, a `429` from TREK's rate limiter, or a
+refused connection. A timeout, `502`, `503`, `504` or connection reset on a
+write stops the cycle with
+`cycle=failed reason="POST /mcp: <reason> on a write; not retried, the next cycle reconciles"`.
+If the write was committed after all, the next cycle finds it by its marker, so
+no duplicate booking is created.
 
 ## Rules
 
@@ -93,7 +107,9 @@ The healthcheck passes while the heartbeat in `/tmp` is younger than 2 h 15 min
     non-archived trip.
 - **Connection:** a separate flight booking that departs from the airport where
     another flight of the same trip landed at most 6 h earlier
-    (`CONNECTION_WINDOW`, inclusive).
+    (`CONNECTION_WINDOW`, inclusive). The window is real elapsed time (UTC),
+    also across a DST change: 00:30 CEST to 06:30 CET on 31 October 2027 is
+    7 h, so that is not a connection.
 - **Schengen:** a static list of 29 ISO 3166-1 alpha-2 codes (December 2026).
     Cyprus is not a member yet: add `CY` to `SCHENGEN` when it joins.
 - **Countries:** from TREK's `get_airport` (OurAirports data). Overseas
@@ -124,17 +140,26 @@ markers in TREK are its whole state.
     managed by the job; edit the title instead.
 - **Deletes:** only marker buffers whose flight is cancelled, removed, became a
     connection or no longer needs that block (for example the departure moved
-    away from AMS). Duplicate markers keep the lowest id; the others are
-    deleted.
+    away from AMS).
+- **Duplicates:** duplicate markers keep the lowest id; the others are
+    deleted. This runs only after the flight guards: duplicates of a flight
+    that is past or cannot be evaluated are left alone, and a duplicate the
+    owner set to `cancelled` is never deleted.
 - **Never touched:** bookings without the marker, a marker on another type, a
     buffer the owner set to `cancelled` (the per-buffer opt-out), a buffer that
     has already started, past flights, archived trips, and flights with an
-    unknown airport or no departure time (logged as `action=skip`).
-- **Re-check:** before each update or delete in a live run, the job re-reads the
-    trip and writes only if the target still carries the marker and type.
+    unknown airport, an incomplete route or no departure time (logged as
+    `action=skip`).
+- **Re-check:** before each write in a live run, the job re-reads the trip,
+    makes a fresh plan at the current time and writes only if that plan still
+    contains the exact same action (operation, target and payload). Otherwise
+    it logs `action=drop` and skips the write. This covers an owner cancelling
+    the buffer, the flight being cancelled after planning and the trip being
+    archived.
 - **Circuit breaker:** more than `MAX_WRITES` (20) planned writes or more than
     `MAX_DELETES` (5) planned deletes in one cycle abort the cycle before the
-    first write.
+    first write. Only actions from the original plan are ever written, so the
+    limits hold after the re-check.
 
 ## Network and Router
 
@@ -233,14 +258,18 @@ action=would-create dry_run=true trip=54 flight=207 kind=airport
 action=create dry_run=false trip=54 flight=207 kind=airport buffer=1001
 action=update dry_run=false trip=54 flight=207 kind=airport buffer=1001 changed=notes,reservation_end_time,reservation_time
 action=delete dry_run=false trip=54 flight=207 kind=airport buffer=1001 reason=flight_cancelled
+action=drop trip=54 flight=208 kind=travel-ams reason=changed_since_plan
 action=skip trip=54 flight=207 reason=unknown_airport
 cycle=ok dry_run=false trips=2 writes=1 deletes=0
 cycle=failed reason="..."
 ```
 
 Delete reasons: `flight_cancelled`, `flight_gone`, `connection`, `not_needed`,
-`duplicate`. Skip reasons: `unknown_airport`, `no_airports`,
-`no_departure_time`. Read the log in Dozzle (`trek-airport-buffers`).
+`duplicate`. Skip reasons: `unknown_airport`, `incomplete_route`,
+`no_airports`, `no_departure_time`. In the cycle summary, `writes=` and
+`deletes=` count the writes and deletes made (or, in a dry run, planned);
+dropped actions are not counted. Read the log in Dozzle
+(`trek-airport-buffers`).
 
 ## Troubleshooting
 
@@ -251,7 +280,10 @@ Delete reasons: `flight_cancelled`, `flight_gone`, `connection`, `not_needed`,
 | `machine client lacks scopes: ...` | A required scope is unticked | Recreate the client with the three scopes |
 | `event=retry ... reason=gateway_404` lines, then `cycle=failed` | Router not loaded yet (TREK redeploying), or the gateway network and router are not deployed | Wait for the next retry; check that `_bootstrap`, Traefik and TREK are deployed |
 | `circuit breaker: ...` | Many changes at once, for example an imported trip or many cancelled flights | Check TREK first, then raise `MAX_WRITES` or `MAX_DELETES` in `compose.yaml` for one deployment |
+| `cycle=failed reason="POST /mcp: ... on a write; not retried, the next cycle reconciles"` | TREK or the gateway timed out or failed mid-write | Nothing: the next cycle, 5 minutes later, reconciles by marker. Check TREK if it repeats |
+| `action=drop ... reason=changed_since_plan` | The trip changed between planning and the write | None needed |
 | `action=skip ... reason=unknown_airport` | TREK's airport data lacks the IATA code | Fix the flight's airport in TREK |
+| `action=skip ... reason=incomplete_route` | An endpoint of the flight's route has no airport code | Add the missing airport to the flight in TREK |
 | Container unhealthy | Last successful cycle older than 2 h 15 min | Read the `cycle=failed` lines |
 
 ## Rollout
@@ -317,7 +349,7 @@ command (300-second timeout).
 
 | File | Covers |
 | - | - |
-| `job.bats` | The rules, drift handling, circuit breaker, scope and credential checks and log privacy, against an in-memory fake of TREK's token and MCP endpoints (`helpers/`) with synthetic data |
+| `job.bats` | The rules, drift handling, pre-write re-plan, circuit breaker, ambiguous write failures, rate-limit retries, incomplete routes, the DST connection window, lookup outages, scope and credential checks and log privacy, against an in-memory fake of TREK's token and MCP endpoints (`helpers/`) with synthetic data |
 | `compose.bats` | Hardening, dry-run default, healthcheck heartbeat age and the registry entry for UID 3147 |
 | `gateway.bats` | The consumer network, Traefik's address and alias, and the router's paths, methods and `ClientIP` pin |
 

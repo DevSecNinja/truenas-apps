@@ -259,11 +259,20 @@ s["trips"]["70"] = trip(70, ["2027-05-01"], 700, [flight(340, 700, [("AMS", "202
     assert_line 'cycle=ok dry_run=false trips=2 writes=0 deletes=0'
 }
 
-@test "trek_airport_buffers: duplicate markers keep the lowest id" {
-    mutate 's["trips"]["54"]["reservations"].append(buffer(450, 326, "2026-12-24T05:40", "2026-12-24T07:40", "[auto-buffer:airport:res-207]", "At the airport (Schiphol)"))'
+@test "trek_airport_buffers: duplicate markers keep the lowest id and never touch cancelled or unreadable ones" {
+    mutate '
+s["trips"]["54"]["reservations"] += [
+    buffer(450, 326, "2026-12-24T05:40", "2026-12-24T07:40", "[auto-buffer:airport:res-207]", "At the airport (Schiphol)"),
+    buffer(451, 326, "2026-12-24T05:40", "2026-12-24T07:40", "[auto-buffer:airport:res-207]", "At the airport (Schiphol)", status="cancelled"),
+]
+del s["airports"]["HAN"]
+s["trips"]["53"]["reservations"].append(buffer(452, 325, "2027-02-18T03:30", "2027-02-18T06:30", "[auto-buffer:airport:res-206]", "At the airport (Hanoi)"))
+'
     live_run
     assert_success
     assert_line 'action=delete dry_run=false trip=54 flight=207 kind=airport buffer=450 reason=duplicate'
+    refute_output --partial 'buffer=451'
+    refute_output --partial 'buffer=452'
     assert_line 'cycle=ok dry_run=false trips=2 writes=1 deletes=1'
 }
 
@@ -336,22 +345,130 @@ res(s, 54, 207)["status"] = "cancelled"
     done
 }
 
-@test "trek_airport_buffers: a write is refused when the target lost its marker since planning" {
+@test "trek_airport_buffers: every write must survive a fresh plan made right before it" {
+    # Planning reads trips 53 and 54 (summary calls 1 and 2); each write re-reads first.
+    mutate '
+f = res(s, 54, 207)
+f["endpoints"][0]["local_time"] = "08:40"
+f["reservation_time"] = "2026-12-24T08:40"
+s["hook"] = {"at": 3, "code": "res(54, 218)[\"status\"] = \"cancelled\""}
+'
+    live_run
+    assert_success
+    assert_line 'action=drop trip=54 flight=207 kind=airport reason=changed_since_plan'
+    assert_line 'action=update dry_run=false trip=54 flight=207 kind=travel-ams buffer=222 changed=notes,reservation_end_time,reservation_time'
+    assert_line 'cycle=ok dry_run=false trips=2 writes=1 deletes=0'
+    run check 'assert res(s, 54, 218)["reservation_time"] == "2026-12-24T05:40"'
+    assert_success
+
+    python3 "${HELPERS}/fixtures.py" "${FAKE_STATE}"
+    mutate '
+res(s, 54, 207)["status"] = "cancelled"
+s["hook"] = {"at": 3, "code": "res(54, 218)[\"status\"] = \"cancelled\""}
+'
+    live_run
+    assert_success
+    assert_line 'action=drop trip=54 flight=207 kind=airport reason=changed_since_plan'
+    assert_line 'cycle=ok dry_run=false trips=2 writes=1 deletes=1'
+
+    python3 "${HELPERS}/fixtures.py" "${FAKE_STATE}"
+    mutate '
+s["trips"]["54"]["reservations"] = [r for r in s["trips"]["54"]["reservations"] if r["type"] == "flight"]
+s["hook"] = {"at": 3, "code": "res(54, 207)[\"status\"] = \"cancelled\""}
+'
+    live_run
+    assert_success
+    assert_line 'action=drop trip=54 flight=207 kind=airport reason=changed_since_plan'
+    assert_line 'action=drop trip=54 flight=207 kind=travel-ams reason=changed_since_plan'
+    assert_line --regexp '^action=create dry_run=false trip=54 flight=208 kind=airport buffer=[0-9]+$'
+    run check 'assert [e["tool"] for e in writes(s)] == ["create_transport"], writes(s)'
+    assert_success
+}
+
+@test "trek_airport_buffers: an ambiguous write failure is not retried and the next cycle reconciles" {
+    mutate '
+strip_buffers(s)
+s["write_failure"] = {"tool": "create_transport", "status": 504}
+'
+    live_run
+    assert_failure
+    assert_line --partial 'cycle=failed reason="POST /mcp: http_504 on a write; not retried'
+    run check 'assert len(writes(s)) == 1, writes(s)'
+    assert_success
+    [ ! -e "${HEARTBEAT_FILE}" ]
+
+    live_run
+    assert_success
+    assert_line 'cycle=ok dry_run=false trips=2 writes=5 deletes=0'
+    run check '
+mine = [r for t in s["trips"].values() for r in t["reservations"] if r["type"] == "transport_other"]
+assert len(mine) == 6 == len({r["notes"] for r in mine}), mine
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: a write rejected by the rate limiter is retried" {
+    mutate '
+strip_buffers(s)
+s["write_429_once"] = True
+'
+    live_run
+    assert_success
+    assert_line --partial 'event=retry request=POST:/mcp'
+    assert_line 'cycle=ok dry_run=false trips=2 writes=6 deletes=0'
+    run check '
+assert len(writes(s)) == 7, writes(s)
+assert sum(r["type"] == "transport_other" for t in s["trips"].values() for r in t["reservations"]) == 6
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: a route with an airport missing its code is skipped, not guessed" {
+    mutate '
+f = flight(360, 302, [("AMS", "2027-01-26", "10:00"), ("FRA", "2027-01-26", "11:30"), ("CPH", "2027-01-26", "14:00")])
+f["endpoints"][1]["code"] = None
+s["trips"]["53"]["reservations"].append(f)
+'
+    live_run
+    assert_success
+    assert_line 'action=skip trip=53 flight=360 reason=incomplete_route'
+    refute_output --partial 'flight=360 kind='
+}
+
+@test "trek_airport_buffers: the connection window is elapsed time across the end of DST" {
+    # 00:30 CEST to 06:30 CET on 2027-10-31 is 7 h, not the 6 h on the clock.
+    mutate '
+s["trips"]["61"] = trip(61, ["2027-10-30", "2027-10-31"], 600, [
+    flight(370, 600, [("CPH", "2027-10-30", "23:00"), ("AMS", "2027-10-31", "00:30")]),
+    flight(371, 601, [("AMS", "2027-10-31", "06:30"), ("HAN", "2027-11-01", "00:30")]),
+])'
+    live_run
+    assert_success
+    assert_line --regexp '^action=create dry_run=false trip=61 flight=371 kind=airport buffer=[0-9]+$'
+}
+
+@test "trek_airport_buffers: an outage during airport lookups fails the cycle instead of skipping flights" {
+    mutate '
+s["airports"] = {}
+s["airport_http_status"] = 503
+'
+    live_run
+    assert_failure
+    assert_line --partial 'cycle=failed reason="POST /mcp: http_503 after'
+    refute_output --partial 'cycle=ok'
+    [ ! -e "${HEARTBEAT_FILE}" ]
+}
+
+@test "trek_airport_buffers: JSON and SSE replies are both parsed" {
     run python3 - "${JOB}" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("job", sys.argv[1])
 job = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(job)
-action = {"op": "delete", "buffer": 218, "flight": 207, "kind": "airport"}
-ours = {"reservations": [{"id": 218, "type": "transport_other", "notes": "x\n[auto-buffer:airport:res-207]"}]}
-edited = {"reservations": [{"id": 218, "type": "transport_other", "notes": "owner took it over"}]}
-retyped = {"reservations": [{"id": 218, "type": "restaurant", "notes": "[auto-buffer:airport:res-207]"}]}
-assert job.still_ours(ours, action)
-assert not job.still_ours(edited, action)
-assert not job.still_ours(retyped, action)
-assert not job.still_ours({"reservations": []}, action)
 reply = job.parse_rpc_reply(b'{"jsonrpc":"2.0","id":3,"result":{"ok":1}}', "application/json", 3)
 assert reply["result"] == {"ok": 1}
+sse = b': ping\n\nevent: message\ndata: {"jsonrpc":"2.0","method":"x"}\n\ndata: {"jsonrpc":"2.0","id":4,"result":{}}\n\n'
+assert job.parse_rpc_reply(sse, "text/event-stream", 4)["result"] == {}
 PY
     assert_success
 }

@@ -59,6 +59,10 @@ class CycleError(Exception):
     """A failure that ends the current cycle before any further write."""
 
 
+class ToolError(CycleError):
+    """TREK answered a tool call with a tool-level error (isError)."""
+
+
 def env(name, default):
     value = os.environ.get(name, "").strip()
     return value if value else default
@@ -94,7 +98,15 @@ class Client:
         self.protocol = None
         self.next_id = 0
 
-    def _request(self, method, path, body=None, headers=None):
+    def _request(self, method, path, body=None, headers=None, idempotent=True):
+        """Send one request with retries.
+
+        A non-idempotent request (a write tool call) is retried only when it
+        certainly never reached TREK's handler: Traefik's plain-text 404, a
+        429 from TREK's rate limiter, or a refused connection. Any other
+        failure is ambiguous: the cycle stops and the next one reconciles by
+        marker instead of risking a second booking.
+        """
         attempt = 0
         while True:
             left = self.deadline - time.monotonic()
@@ -109,6 +121,7 @@ class Client:
                 request.add_header(key, value)
             request.add_header("User-Agent", "trek-airport-buffers/1")
             retry_after = None
+            unsent = False
             try:
                 with urllib.request.urlopen(request, timeout=min(self.timeout, left)) as response:
                     return response.headers, response.read()
@@ -116,16 +129,20 @@ class Client:
                 content_type = err.headers.get("Content-Type", "") if err.headers else ""
                 if err.code == 404 and "application/json" not in content_type:
                     # Traefik's plain-text 404 while TREK or its router redeploys.
-                    reason = "gateway_404"
+                    reason, unsent = "gateway_404", True
                 elif err.code in (400, 401, 403):
                     raise CycleError(f"{method} {path}: HTTP {err.code} (check the machine client and its scopes)") from err
                 elif err.code not in RETRY_STATUSES:
                     raise CycleError(f"{method} {path}: HTTP {err.code}") from err
                 else:
-                    reason = f"http_{err.code}"
+                    reason, unsent = f"http_{err.code}", err.code == 429
                 retry_after = err.headers.get("Retry-After") if err.headers else None
             except (urllib.error.URLError, OSError) as err:
-                reason = type(err).__name__
+                cause = getattr(err, "reason", err)
+                reason = type(cause).__name__
+                unsent = isinstance(cause, ConnectionRefusedError)
+            if not idempotent and not unsent:
+                raise CycleError(f"{method} {path}: {reason} on a write; not retried, the next cycle reconciles")
             attempt += 1
             delay = min(2**attempt, 30)
             if retry_after and retry_after.isdigit():
@@ -158,7 +175,7 @@ class Client:
         if extra:
             log(event="warning", reason="machine_client_has_extra_scopes", extra=",".join(sorted(extra)))
 
-    def _rpc(self, method, params=None, notify=False):
+    def _rpc(self, method, params=None, notify=False, idempotent=True):
         message = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             message["params"] = params
@@ -174,7 +191,7 @@ class Client:
             headers["Mcp-Session-Id"] = self.session
         if self.protocol:
             headers["MCP-Protocol-Version"] = self.protocol
-        response_headers, raw = self._request("POST", "/mcp", json.dumps(message).encode(), headers)
+        response_headers, raw = self._request("POST", "/mcp", json.dumps(message).encode(), headers, idempotent)
         if notify:
             return None
         if not self.session:
@@ -210,9 +227,9 @@ class Client:
     def call(self, tool, arguments):
         if tool not in READ_TOOLS and tool not in WRITE_TOOLS:
             raise CycleError(f"tool {tool} is not allowlisted")
-        result = self._rpc("tools/call", {"name": tool, "arguments": arguments})
+        result = self._rpc("tools/call", {"name": tool, "arguments": arguments}, idempotent=tool not in WRITE_TOOLS)
         if result.get("isError"):
-            raise CycleError(f"tool {tool} returned an error")
+            raise ToolError(f"tool {tool} returned an error")
         texts = [part.get("text", "") for part in result.get("content") or [] if part.get("type") == "text"]
         try:
             payload = json.loads(texts[0])
@@ -301,13 +318,12 @@ def city_label(code, airport):
 
 def describe_flight(reservation, airports):
     """Return (info, None) for a usable flight booking or (None, reason)."""
-    endpoints = sorted(
-        (e for e in reservation.get("endpoints") or [] if e.get("code")),
-        key=lambda e: e.get("sequence", 0),
-    )
+    endpoints = sorted(reservation.get("endpoints") or [], key=lambda e: e.get("sequence", 0))
     if len(endpoints) < 2:
         return None, "no_airports"
-    codes = [str(e["code"]).upper() for e in endpoints]
+    if any(not str(e.get("code") or "").strip() for e in endpoints):
+        return None, "incomplete_route"  # A stop without a code could be outside Schengen.
+    codes = [str(e["code"]).strip().upper() for e in endpoints]
     if any(airports.get(code) is None for code in codes):
         return None, "unknown_airport"
     departure = endpoint_moment(endpoints[0], reservation.get("reservation_time"), airports[codes[0]])
@@ -333,7 +349,10 @@ def is_connection(flight, flights):
             continue
         if other["codes"][-1] != flight["codes"][0]:
             continue
-        if datetime.timedelta(0) <= flight["departure"] - other["arrival"] <= CONNECTION_WINDOW:
+        # Aware datetimes that share a ZoneInfo subtract as wall-clock time;
+        # compare in UTC so the window is real elapsed time across DST.
+        gap = flight["departure"].astimezone(UTC) - other["arrival"].astimezone(UTC)
+        if datetime.timedelta(0) <= gap <= CONNECTION_WINDOW:
             return True
     return False
 
@@ -435,16 +454,18 @@ def plan_trip(summary, airports, now):
 
     actions = []
     for (flight_id, kind), found in sorted(buffers.items()):
-        keep, *duplicates = sorted(found, key=lambda b: b["id"])
-        tz = zone_by_flight.get(flight_id)
-        for duplicate in duplicates:
-            if in_future(duplicate, tz, now):
-                actions.append(delete(duplicate, flight_id, kind, "duplicate"))
-        if keep.get("status") == "cancelled" or flight_id in unreadable:
-            continue  # Cancelled by the owner, or the flight cannot be evaluated: hands off.
+        if flight_id in unreadable:
+            continue  # The flight cannot be evaluated: hands off, duplicates included.
         flight = flights.get(flight_id)
         if flight is not None and flight["departure"] <= now:
             continue
+        tz = zone_by_flight.get(flight_id)
+        keep, *duplicates = sorted(found, key=lambda b: b["id"])
+        for duplicate in duplicates:
+            if duplicate.get("status") != "cancelled" and in_future(duplicate, tz, now):
+                actions.append(delete(duplicate, flight_id, kind, "duplicate"))
+        if keep.get("status") == "cancelled":
+            continue  # Cancelled by the owner: the per-buffer opt-out.
         wanted = wanted_by_flight.get(flight_id, {}).get(kind)
         if wanted is None:
             if flight is not None:
@@ -478,20 +499,22 @@ def plan_trip(summary, airports, now):
 # ---------------------------------------------------------------------------
 
 
-def still_ours(summary, action):
-    """Re-check right before a write that the target is still this job's buffer."""
-    if action["op"] == "create":
-        return True
-    for r in summary.get("reservations") or []:
-        if r.get("id") == action["buffer"]:
-            match = MARKER_RE.search(r.get("notes") or "")
-            return (
-                r.get("type") == BUFFER_TYPE
-                and match is not None
-                and int(match.group(2)) == action["flight"]
-                and match.group(1) == action["kind"]
-            )
-    return False
+def action_key(action):
+    """Identity of a planned write: operation, target and exact payload."""
+    payload = action.get("changes") or {k: v for k, v in (action.get("fields") or {}).items() if k != "start"}
+    return (
+        action["op"], action["flight"], action["kind"], action.get("buffer"), action.get("reason"),
+        json.dumps(payload, sort_keys=True),
+    )
+
+
+def still_planned(client, trip_id, action, airports, now):
+    """Re-read the trip and confirm that a fresh plan still holds this exact action."""
+    fresh = client.call("get_trip_summary", {"tripId": trip_id})
+    if (fresh.get("trip") or {}).get("is_archived"):
+        return False
+    current, _ = plan_trip(fresh, airports, now)
+    return action_key(action) in {action_key(a) for a in current}
 
 
 def apply(client, action, dry_run):
@@ -541,8 +564,8 @@ def load_airports(client, summary, cache):
             if re.fullmatch(r"[A-Z0-9]{3}", code) and code not in cache:
                 try:
                     airport = client.call("get_airport", {"iata": code}).get("airport")
-                except CycleError:
-                    continue  # Unknown for this cycle only; its flights are skipped.
+                except ToolError:
+                    continue  # TREK does not know the code: its flights are skipped this cycle.
                 if isinstance(airport, dict):
                     cache[code] = airport
 
@@ -578,13 +601,18 @@ def run_cycle(settings, airport_cache):
                 f"circuit breaker: {len(planned)} writes ({deletes} deletes) exceed "
                 f"{settings['max_writes']} ({settings['max_deletes']}); nothing written"
             )
+        written = removed = 0
         for trip_id, actions in plans:
-            if not settings["dry_run"]:
-                fresh = client.call("get_trip_summary", {"tripId": trip_id})
-                actions = [a for a in actions if still_ours(fresh, a)]
             for action in actions:
+                # Only actions planned above are ever written, so the limits hold;
+                # each one must survive a fresh plan made right before its write.
+                if not settings["dry_run"] and not still_planned(client, trip_id, action, airport_cache, settings["now"]()):
+                    log(action="drop", trip=trip_id, flight=action["flight"], kind=action["kind"], reason="changed_since_plan")
+                    continue
                 apply(client, action, settings["dry_run"])
-        log(cycle="ok", dry_run=str(settings["dry_run"]).lower(), trips=len(active), writes=len(planned), deletes=deletes)
+                written += 1
+                removed += action["op"] == "delete"
+        log(cycle="ok", dry_run=str(settings["dry_run"]).lower(), trips=len(active), writes=written, deletes=removed)
     finally:
         client.close()
 

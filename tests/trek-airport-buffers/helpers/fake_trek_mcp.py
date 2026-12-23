@@ -9,6 +9,12 @@ are Server-Sent Events like TREK's MCP SDK transport. State lives in a JSON
 file so tests can seed and inspect it between runs; every request is appended
 to state["log"] with its method, path, tool and arguments.
 
+Test controls in the state file: "hook" ({"at": n, "code": python}) mutates
+the state on the n-th get_trip_summary call; "write_failure" ({"tool",
+"status"}) commits one write and then loses its response; "write_429_once"
+rejects the next write with 429 before handling it; "airport_http_status"
+fails every get_airport call at the HTTP level.
+
 Usage: fake_trek_mcp.py STATE_FILE PORT_FILE
 """
 
@@ -23,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 STATE_FILE, PORT_FILE = sys.argv[1], sys.argv[2]
 LOCK = threading.Lock()
 SESSIONS = set()
+WRITE_TOOL_NAMES = {"create_transport", "update_transport", "delete_transport"}
 
 
 def load():
@@ -154,7 +161,31 @@ class Handler(BaseHTTPRequestHandler):
                 args = message["params"].get("arguments") or {}
                 entry["tool"] = name
                 entry["arguments"] = args
+                state["log"].append(entry)
+                if name == "get_airport" and state.get("airport_http_status"):
+                    save(state)
+                    return self.reply(state["airport_http_status"], b'{"error":"unavailable"}')
+                if name == "get_trip_summary":
+                    state["summary_calls"] = state.get("summary_calls", 0) + 1
+                    hook = state.get("hook")
+                    if hook and hook["at"] == state["summary_calls"]:
+                        exec(hook["code"], {"s": state, "res": lambda t, r: next(
+                            x for x in state["trips"][str(t)]["reservations"] if x["id"] == r)})
+                if name in WRITE_TOOL_NAMES and state.get("write_429_once"):
+                    state["write_429_once"] = False
+                    save(state)
+                    return self.reply(429, b'{"error":"Too many requests"}')
                 result = call_tool(state, name, args)
+                failure = state.get("write_failure")
+                if failure and failure["tool"] == name:
+                    # The write is committed, then the response is lost.
+                    state["write_failure"] = None
+                    save(state)
+                    return self.reply(failure["status"], b"Gateway Timeout", "text/plain")
+                save(state)
+                event = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result})
+                body = f": keepalive\n\nevent: message\ndata: {event}\n\n".encode()
+                return self.reply(200, body, "text/event-stream", headers)
             else:
                 result = {}
             state["log"].append(entry)
