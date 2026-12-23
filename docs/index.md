@@ -232,6 +232,7 @@ existing ownership and the [reserved accounts/groups](INFRASTRUCTURE.md#retained
 | [Disaster Recovery](DISASTER-RECOVERY.md) | Full rebuild procedures for a fresh TrueNAS |
 | [Home Folders](HOME-FOLDERS.md) | Native private SMB folders and persistent SSH homes |
 | [Troubleshooting](TROUBLESHOOTING.md) | Docker, DNS, and permissions diagnostics |
+| [Queries](QUERIES.md) | VictoriaLogs and VictoriaMetrics queries by pipeline |
 | [Retired Services](RETIRED-SERVICES.md) | Log of retired services and last active state |
 
 ## Development
