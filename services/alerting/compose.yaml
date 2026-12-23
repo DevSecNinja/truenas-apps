@@ -1,0 +1,182 @@
+---
+# Alert routing for this host (issue #1652). Prometheus Alertmanager groups,
+# silences and routes alerts to email and a Home Assistant webhook. Its UI sits
+# behind Forward Auth. Alertmanager is the only container in the stack with an
+# internet route (alerting-egress), and it never joins victoria-backend.
+
+services:
+  # Validates the deploy-time secrets, renders the git-tracked Alertmanager
+  # template into ./data/config and prepares the state directory for
+  # svc-app-alerting (UID 3150). Runs once, then exits.
+  alerting-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: alerting-init
+    env_file:
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to hand ./data/alertmanager and the rendered config to 3150
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        for name in DOMAINNAME NOTIFICATIONS_EMAIL_FROM NOTIFICATIONS_EMAIL_TO \
+          NOTIFICATIONS_EMAIL_HOST NOTIFICATIONS_EMAIL_PORT \
+          NOTIFICATIONS_EMAIL_USERNAME NOTIFICATIONS_EMAIL_PASSWORD \
+          HA_ALERTMANAGER_WEBHOOK_ID; do
+          eval "value=\"\$${$${name}:-}\""
+          case "$${value}" in
+            ""|GENERATE|CHANGE_ME)
+              echo "ERROR: alerting requires a populated $${name}" >&2
+              exit 1
+              ;;
+          esac
+        done
+        [ -d /data/alertmanager ] || mkdir -m 0700 /data/alertmanager
+        chown 3150:3150 /data/alertmanager
+        mkdir -p /data/config
+        chown 0:3150 /data/config
+        chmod 0750 /data/config
+        # Replaces each placeholder with the value from the environment. Every
+        # placeholder sits inside a single-quoted YAML scalar, so a single
+        # quote in a value is doubled. An unknown placeholder fails the render.
+        awk '
+          {
+            out = ""
+            line = $$0
+            while (match(line, /\$$\{[A-Z_][A-Z0-9_]*\}/)) {
+              name = substr(line, RSTART + 2, RLENGTH - 3)
+              if (!(name in ENVIRON)) {
+                printf "ERROR: unknown placeholder %s\n", name > "/dev/stderr"
+                exit 1
+              }
+              value = ENVIRON[name]
+              gsub(/\047/, "\047\047", value)
+              out = out substr(line, 1, RSTART - 1) value
+              line = substr(line, RSTART + RLENGTH)
+            }
+            print out line
+          }
+        ' /template/alertmanager.yml > /data/config/alertmanager.yml.new
+        chown 0:3150 /data/config/alertmanager.yml.new
+        chmod 0440 /data/config/alertmanager.yml.new
+        mv -f /data/config/alertmanager.yml.new /data/config/alertmanager.yml
+    volumes:
+      - ./config:/template:ro
+      - ./data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-s"
+        - "/data/config/alertmanager.yml"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  alertmanager:
+    # Docker Hardened Image (multi-arch index).
+    image: dhi.io/alertmanager:0.35.1-debian13@sha256:ceb24e5fb13139674ee60d649c34aa57d43351bbba7e3abbb8cba9e1a7406a0a
+    container_name: alertmanager
+    depends_on:
+      alerting-init:
+        condition: service_completed_successfully
+    user: "3150:3150" # svc-app-alerting
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=:9093
+      - --web.external-url=https://alertmanager.${DOMAINNAME}
+      # Single instance: an empty address turns off the gossip port 9094.
+      - --cluster.listen-address=
+    restart: on-failure:3
+    networks:
+      - alerting-frontend
+      # vmalert's notifier path; internal, no Traefik.
+      - alerting-backend
+      # SMTP relay and the Home Assistant webhook.
+      - alerting-egress
+    mem_limit: ${ALERTMANAGER_MEM_LIMIT:-128m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/config:/etc/alertmanager:ro
+      - ./data/alertmanager:/alertmanager
+    healthcheck:
+      # The hardened image has no shell. amtool asks the running API for the
+      # silence list, which fails when Alertmanager does not answer.
+      test:
+        - "CMD"
+        - "amtool"
+        - "--alertmanager.url=http://127.0.0.1:9093"
+        - "silence"
+        - "query"
+        - "--quiet"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    labels:
+      # Homepage
+      - homepage.group=Infrastructure
+      - homepage.name=Alertmanager
+      - homepage.icon=alertmanager.svg
+      - homepage.href=https://alertmanager.${DOMAINNAME}
+      - homepage.description=Alert routing and silences
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=alerting-frontend"
+      ## HTTP Routers
+      - "traefik.http.routers.alertmanager-rtr.rule=Host(`alertmanager.${DOMAINNAME}`)"
+      - "traefik.http.routers.alertmanager-rtr.entrypoints=https"
+      ## Middlewares
+      - "traefik.http.routers.alertmanager-rtr.middlewares=chain-auth@file"
+      ## HTTP Services
+      - "traefik.http.routers.alertmanager-rtr.service=alertmanager-svc"
+      - "traefik.http.services.alertmanager-svc.loadbalancer.server.port=9093"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.alertmanager-monitor.rule=Host(`alertmanager.${DOMAINNAME}`) && Path(`/-/healthy`) && Method(`GET`)"
+      - "traefik.http.routers.alertmanager-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.alertmanager-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.alertmanager-monitor.service=alertmanager-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/-/healthy"
+      - "gatus.headers.Host=alertmanager.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+
+networks:
+  alerting-frontend:
+    name: alerting-frontend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  alerting-backend:
+    name: alerting-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+  alerting-egress:
+    name: alerting-egress
+    enable_ipv6: false
+    driver: bridge

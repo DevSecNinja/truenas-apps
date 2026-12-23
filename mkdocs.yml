@@ -73,6 +73,7 @@ nav:
   - Services:
       - AdGuard Home: services/adguard.md
       - AirTrail: services/airtrail.md
+      - Alerting: services/alerting.md
       - Alloy: services/alloy.md
       - Bitwarden Lite: services/bitwarden.md
       - changedetection.io: services/changedetection.md

@@ -402,7 +402,7 @@ approved.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alerting/compose.yaml` (alertmanager), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
@@ -568,6 +568,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard | `adguard-init` | `./data/work`, `./data/conf` |
 | adguard | `adguard-unbound-init` | `./data/unbound` (generated template output) |
 | airtrail | `airtrail-init` | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config` |
+| alerting | `alerting-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` value for the eight required secrets, renders `./config/alertmanager.yml` into `./data/config/alertmanager.yml` (`root:3150`, `0440`; directory `0750`) and creates `./data/alertmanager` → UID/GID `3150:3150`, mode `0700`; never `./config` |
 | alloy | `alloy-init` | `./data` (WAL + queue) |
 | changedetection | `changedetection-init` | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=` |
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
@@ -759,6 +760,7 @@ This keeps secrets out of Git (the template only contains placeholder names) whi
 | Service | Init container | Template → Output |
 | - | - | - |
 | adguard (unbound) | `adguard-unbound-init` | `config/unbound/*.conf` → `data/unbound/*.conf` |
+| alerting | `alerting-init` | `config/alertmanager.yml` → `data/config/alertmanager.yml`; an inline `awk` renderer, not `envsubst.sh`, that doubles single quotes in values; see [Alerting](services/alerting.md#config-rendering) |
 | traefik-forward-auth | `traefik-forward-auth-init` | `config/config.yaml` (or `config/config.svlazext.yaml` via `TFA_CONFIG_TEMPLATE`) → `data/config.yaml` |
 
 ### AdGuard Unbound Startup Wrapper
@@ -2223,6 +2225,40 @@ reaches `vmagent-monitor` (``Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) &&
 `chain-no-auth@file`) through Traefik's monitoring IP with a
 `Host: vmagent.${DOMAINNAME}` header, so no DNS record is needed.
 
+### Alerting Network and Access Model
+
+[Alerting](services/alerting.md) runs Prometheus Alertmanager on svlnas.
+Unbound resolves `alertmanager.${DOMAINNAME}` to `${IP_SVLNAS}`, and Traefik
+joins the stack's internal `alerting-frontend` bridge. The UI router
+`alertmanager-rtr` uses `chain-auth@file`: Alertmanager has no native OIDC,
+only basic auth and TLS, and Forward Auth is the outer gate, so no exception
+is needed. No container publishes a host port. `alerting-init` runs with
+`network_mode: none`.
+
+```mermaid
+flowchart LR
+    User["Browser"] --> FA["Traefik https: chain-auth"]
+    Gatus["Gatus"] --> Mon["Traefik monitoring: GET /-/healthy"]
+    FA -->|"alerting-frontend"| AM["alertmanager :9093"]
+    Mon -->|"alerting-frontend"| AM
+    AM -->|"alerting-egress"| Out["SMTP relay and Home Assistant webhook"]
+```
+
+| Network | Members | Access |
+| - | - | - |
+| `alerting-frontend` | `alertmanager`, Traefik | Internal; routers `alertmanager-rtr` (`https`) and `alertmanager-monitor` (`monitoring`) |
+| `alerting-backend` | `alertmanager` | Internal; reserved for vmalert's notifier path ([#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655)). No Traefik |
+| `alerting-egress` | `alertmanager` | Bridge with an internet route; SMTP and the Home Assistant webhook |
+
+All three networks are IPv4-only and pin no subnet: nothing depends on their
+addresses. Alertmanager is the only container in the alerting stack with
+egress. It never joins `victoria-backend`, because anything on that network
+can call VictoriaMetrics' unauthenticated write and delete API. Gatus reaches
+`alertmanager-monitor`
+(``Host(`alertmanager.${DOMAINNAME}`) && Path(`/-/healthy`) && Method(`GET`)``,
+`chain-no-auth@file`) through Traefik's monitoring IP with a
+`Host: alertmanager.${DOMAINNAME}` header.
+
 ### Forward Auth Login Providers
 
 Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
@@ -2458,6 +2494,7 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | Router | Health path | Note |
 | - | - | - |
 | `adguard-monitor` | `/` | |
+| `alertmanager-monitor` | `/-/healthy` | The UI router `alertmanager-rtr` uses `chain-auth@file` |
 | `alloy-monitor` | `/-/ready` | svlazext override uses Host `alloy-ext` |
 | `bitwarden-monitor` | `/alive` | Gatus URL changed from `/`; matches the container healthcheck |
 | `changedetection-monitor` | `/static/favicons/favicon-32x32.png` | Bundled static asset; the main router uses `chain-auth@file` |
