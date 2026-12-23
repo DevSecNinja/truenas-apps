@@ -12,8 +12,8 @@ If you follow specific YouTube channels and want their content available in your
 
 ## Access
 
-| URL                              | Description                   |
-| -------------------------------- | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://tubesync.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
 ## Architecture

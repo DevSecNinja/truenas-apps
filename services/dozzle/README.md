@@ -12,9 +12,9 @@ When debugging container issues, tailing logs via `docker logs` on the CLI is sl
 
 ## Access
 
-| URL                                  | Description                                                             |
-| ------------------------------------ | ----------------------------------------------------------------------- |
-| `https://logs.${DOMAINNAME}`         | Web UI (Traefik Forward Auth, then Pocket ID OIDC)                      |
+| URL | Description |
+| - | - |
+| `https://logs.${DOMAINNAME}` | Web UI (Traefik Forward Auth, then Pocket ID OIDC) |
 | `https://logs.${DOMAINNAME}/api/mcp` | MCP endpoint for agents (header secret plus bearer token, LAN/VPN only) |
 
 ## Architecture
@@ -26,11 +26,11 @@ When debugging container issues, tailing logs via `docker logs` on the CLI is sl
 
 ### Services
 
-| Container             | Role                                                                                                                                               |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dozzle-init`         | One-shot init: with `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets (see [Secrets](#secrets)), then chowns `./data` to `3109:3109` |
-| `dozzle`              | Log viewer web UI with Pocket ID OIDC login and read-only MCP server; connects to Docker via socket proxy                                          |
-| `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `ALLOW_LOGS=1`, `POST=0`)              |
+| Container | Role |
+| - | - |
+| `dozzle-init` | One-shot init: with `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets (see [Secrets](#secrets)), then chowns `./data` to `3109:3109` |
+| `dozzle` | Log viewer web UI with Pocket ID OIDC login and read-only MCP server; connects to Docker via socket proxy |
+| `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `ALLOW_LOGS=1`, `POST=0`) |
 
 ### Docker Socket Proxy
 
@@ -66,17 +66,17 @@ With `DOZZLE_AUTH_PROVIDER=oidc`, `dozzle-init` fails if `DOMAINNAME`, either OI
 
 Dozzle signs users in with its native OIDC provider against Pocket ID. Traefik Forward Auth stays in front of the whole host.
 
-| Setting             | Value                                                                         |
-| ------------------- | ----------------------------------------------------------------------------- |
-| Provider            | `oidc` (`DOZZLE_AUTH_PROVIDER`, set to the same value on `dozzle-init`)       |
-| Issuer              | `https://id.${DOMAINNAME}` (`DOZZLE_AUTH_OIDC_ISSUER`, discovered at login)   |
-| Provider name       | `Pocket ID` (`DOZZLE_AUTH_OIDC_NAME`)                                         |
-| Client type         | Confidential, PKCE S256                                                       |
-| Callback URL        | `https://logs.${DOMAINNAME}/api/auth/callback`                                |
-| Logout callback URL | `https://logs.${DOMAINNAME}/login`                                            |
-| Scopes              | `openid profile email` (always requested by Dozzle)                           |
-| Session TTL         | `8h` (`DOZZLE_AUTH_TTL`)                                                      |
-| Credentials         | `DOZZLE_AUTH_OIDC_CLIENT_ID` and `DOZZLE_AUTH_OIDC_CLIENT_SECRET` from `.env` |
+| Setting | Value |
+| - | - |
+| Provider | `oidc` (`DOZZLE_AUTH_PROVIDER`, set to the same value on `dozzle-init`) |
+| Issuer | `https://id.${DOMAINNAME}` (`DOZZLE_AUTH_OIDC_ISSUER`, discovered at login) |
+| Provider name | `Pocket ID` (`DOZZLE_AUTH_OIDC_NAME`) |
+| Client type | Confidential, PKCE S256 |
+| Callback URL | `https://logs.${DOMAINNAME}/api/auth/callback` |
+| Logout callback URL | `https://logs.${DOMAINNAME}/login` |
+| Scopes | `openid profile email` (always requested by Dozzle) |
+| Session TTL | `8h` (`DOZZLE_AUTH_TTL`) |
+| Credentials | `DOZZLE_AUTH_OIDC_CLIENT_ID` and `DOZZLE_AUTH_OIDC_CLIENT_SECRET` from `.env` |
 
 ### Layers
 
@@ -102,10 +102,10 @@ Under `oidc`, Pocket ID owns users, roles and filters, and Dozzle does not read 
 
 Dozzle reads claims from the ID token or userinfo, not from the access token. Pocket ID custom claims ship with the `profile` scope, which Dozzle always requests.
 
-| Claim            | Owner value | Effect                                                                             |
-| ---------------- | ----------- | ---------------------------------------------------------------------------------- |
-| `dozzle_roles`   | `download`  | The owner can download logs; `notifications`, `cloud` and `update` are not granted |
-| `dozzle_filters` | Unset       | Every container is visible, as before the switch                                   |
+| Claim | Owner value | Effect |
+| - | - | - |
+| `dozzle_roles` | `download` | The owner can download logs; `notifications`, `cloud` and `update` are not granted |
+| `dozzle_filters` | Unset | Every container is visible, as before the switch |
 
 - **Roles:** Dozzle reads `dozzle_roles`, then `resource_access.<client-id>.roles`, then `roles`, and deliberately never `groups`. A login without the claim, or with an empty one, is refused and logged as `OIDC login rejected: no roles claim found ...`. Valid names are `shell`, `actions`, `update`, `download`, `notifications`, `cloud`, `all` and `none`; a `^` prefix subtracts a role. Dozzle accepts a plain string or an array.
 - **Shell and actions:** off globally. `DOZZLE_ENABLE_SHELL` and `DOZZLE_ENABLE_ACTIONS` are unset and the socket proxy has `POST=0`, so even a `shell` role grants nothing.
@@ -126,10 +126,10 @@ Dozzle reads claims from the ID token or userinfo, not from the access token. Po
 
 Under `oidc`, Dozzle's login page skips its button and redirects straight to Pocket ID. Expected behaviour, not yet verified live:
 
-| Forward Auth sign-in | Dozzle sign-in                                                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Pocket ID            | Redirects only, no second prompt: Pocket ID already has a session, **Skip Consent Screen** is on and **Requires Re-Authentication** is off |
-| Entra ID             | Pocket ID asks for a passkey once; later Dozzle logins are silent while the Pocket ID session lasts                                        |
+| Forward Auth sign-in | Dozzle sign-in |
+| - | - |
+| Pocket ID | Redirects only, no second prompt: Pocket ID already has a session, **Skip Consent Screen** is on and **Requires Re-Authentication** is off |
+| Entra ID | Pocket ID asks for a passkey once; later Dozzle logins are silent while the Pocket ID session lasts |
 
 After the 8-hour TTL the redirect repeats, silently while the Pocket ID session is alive. Pocket ID's global **Session Duration** in **Application Configuration** sets that lifetime.
 
@@ -225,13 +225,13 @@ Dozzle's built-in [MCP server](https://github.com/amir20/dozzle/blob/main/docs/g
 !!! danger "Owner's desktop client only"
     The tokens are for the owner's GitHub Copilot app on the desktop. Never configure them for OpenClaw, Hermes, Paperclip or any other automated or shared agent: every caller sees all container logs and labels.
 
-| Tool                    | Purpose                                                    |
-| ----------------------- | ---------------------------------------------------------- |
-| `get_container_logs`    | Read the logs of a container                               |
-| `get_container_stats`   | Read CPU and memory history                                |
-| `list_containers`       | List names, images and state; labels with `include_labels` |
-| `list_hosts`            | List the Docker hosts Dozzle is connected to               |
-| `search_container_logs` | Search container logs                                      |
+| Tool | Purpose |
+| - | - |
+| `get_container_logs` | Read the logs of a container |
+| `get_container_stats` | Read CPU and memory history |
+| `list_containers` | List names, images and state; labels with `include_labels` |
+| `list_hosts` | List the Docker hosts Dozzle is connected to |
+| `search_container_logs` | Search container logs |
 
 ### How the Gate Works
 
@@ -262,10 +262,10 @@ flowchart LR
 
 ### Two Tokens
 
-| Secret                   | Header                  | Checked by                 | Role                                                                                                     |
-| ------------------------ | ----------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `DOZZLE_MCP_PROXY_TOKEN` | `X-Dozzle-Mcp-Token`    | Traefik (`dozzle-mcp-rtr`) | Outer gate of the header-secret type from [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280) |
-| `DOZZLE_MCP_TOKEN`       | `Authorization: Bearer` | Dozzle                     | Inner gate, honoured because an auth provider is set                                                     |
+| Secret | Header | Checked by | Role |
+| - | - | - | - |
+| `DOZZLE_MCP_PROXY_TOKEN` | `X-Dozzle-Mcp-Token` | Traefik (`dozzle-mcp-rtr`) | Outer gate of the header-secret type from [#1280](https://github.com/DevSecNinja/truenas-apps/pull/1280) |
+| `DOZZLE_MCP_TOKEN` | `Authorization: Bearer` | Dozzle | Inner gate, honoured because an auth provider is set |
 
 - The outer secret is named `DOZZLE_MCP_PROXY_TOKEN` so Dozzle does not read it as its own token. Its header is a custom one rather than `Authorization`, because the repository's outer-gate rule recognises a header secret only as an exact ``Header(`Name`, `${VAR}`)`` matcher with a SOPS-encrypted `VAR`.
 - Dozzle honours `DOZZLE_MCP_TOKEN` only with `--auth-provider simple` or `oidc` (upstream [amir20/dozzle#5605](https://github.com/amir20/dozzle/pull/5605)). It must be at least 32 characters without whitespace, or Dozzle fails at startup; `dozzle-init` additionally requires letters and digits only.

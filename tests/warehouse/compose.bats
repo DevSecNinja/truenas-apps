@@ -105,7 +105,7 @@ q() {
 @test "the database backup sidecar matches the DCCD freshness contract" {
     local env='.services."warehouse-db-backup".environment'
     [ "$(q '.services."warehouse-db-backup".container_name')" = "warehouse-db-backup" ]
-    [ "$(q '.services."warehouse-db-backup".labels[]')" = "dccd.backup-jobs=01" ]
+    [ "$(q '.services."warehouse-db-backup".labels | join(",")')" = "dccd.backup-jobs=01" ]
     [ "$(q "${env}.MODE")" = "MANUAL" ]
     [ "$(q "${env}.MANUAL_RUN_FOREVER")" = "FALSE" ]
     [ "$(q "${env}.DEFAULT_ENCRYPT")" = "TRUE" ]
@@ -136,7 +136,8 @@ q() {
             echo "not validated by warehouse-init: ${variable}"
             return 1
         }
-    done < <(grep -oE '\$\{[A-Z_]+' "${COMPOSE}" | cut -c3- | sort -u)
+    # $${...} is a literal for the container shell, not Compose interpolation.
+    done < <(grep -oE '(^|[^$])\$\{[A-Z0-9_]+' "${COMPOSE}" | sed 's/.*\${//' | sort -u)
 }
 
 @test "init only takes ownership of the runtime data path" {
@@ -157,6 +158,131 @@ q() {
     # Alloy no longer joins the warehouse network on any host.
     if grep -qx 'warehouse-backend' < <(yq -r '.services.alloy.networks[]' "${REPO_ROOT}/services/alloy/compose.yaml"); then
         echo "Alloy must not join warehouse-backend"
+        return 1
+    fi
+}
+
+@test "the loader is a hardened one-shot on the backend network" {
+    local svc='.services."warehouse-load"'
+    [ "$(q "${svc}.image")" = "$(q '.services."warehouse-db".image')" ]
+    [ "$(q "${svc}.user")" = "3139:3139" ]
+    [ "$(q "${svc}.read_only")" = "true" ]
+    [ "$(q "${svc}.restart")" = "no" ]
+    [ "$(q "${svc}.networks | join(\",\")")" = "warehouse-backend" ]
+    [ "$(q "${svc}.depends_on.\"warehouse-db\".condition")" = "service_healthy" ]
+    q "${svc}.labels[]" | grep -qx 'dccd.backup=oneshot'
+    q "${svc}.labels[]" | grep -qxF "config.sha256=\${CONFIG_HASH:-}"
+    # The owner and loader passwords only; never the superuser or backup key.
+    [ "$(q "${svc}.environment | keys | map(select(test(\"PASSWORD|PASSPHRASE\"))) | sort | join(\",\")")" = \
+        "DW_LOADER_PASSWORD,WAREHOUSE_DB_PASSWORD" ]
+}
+
+@test "the loader mounts its config and the SMB inbox read-only and never creates the inbox" {
+    local svc='.services."warehouse-load"'
+    q "${svc}.volumes[]" | grep -qx './config/loader:/loader:ro'
+    [ "$(q "${svc}.volumes[] | select(type == \"!!map\") | .source")" = "/mnt/vm-pool/warehouse-inbox" ]
+    [ "$(q "${svc}.volumes[] | select(type == \"!!map\") | .target")" = "/inbox" ]
+    [ "$(q "${svc}.volumes[] | select(type == \"!!map\") | .read_only")" = "true" ]
+    [ "$(q "${svc}.volumes[] | select(type == \"!!map\") | .bind.create_host_path")" = "false" ]
+}
+
+@test "migrations are numbered and leave transaction control to the loader" {
+    local migration
+    for migration in "${REPO_ROOT}"/services/warehouse/config/loader/sql/migrations/*.sql; do
+        [[ "$(basename "${migration}")" =~ ^[0-9]{4}_[a-z0-9_]+\.sql$ ]]
+        if grep -Eiq '^[[:space:]]*(BEGIN|COMMIT|ROLLBACK)[[:space:]]*;' "${migration}"; then
+            echo "transaction control in ${migration}"
+            return 1
+        fi
+    done
+}
+
+@test "load errors never echo record values" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader"
+    # File content and name reach the server only as \copy payloads, never as
+    # SQL text, and the read stops one byte past the size limit.
+    grep -qF "\\copy load_doc FROM PROGRAM 'head -c \"\$LOAD_READ_BYTES\" -- \"\$LOAD_FILE\" 2>/dev/null | base64 -w 0'" "${loader}/sql/load.sql"
+    grep -qF "\\copy load_meta FROM PROGRAM 'printf %s \"\$LOAD_FILE_NAME\" | base64 -w 0'" "${loader}/sql/load.sql"
+    if grep -q ":'file_name'" "${loader}/sql/load.sql"; then
+        echo "load.sql must not interpolate the file name"
+        return 1
+    fi
+    grep -qF '{ head -c "$((MAX_FILE_BYTES + 1))" | sha256sum; } 2>/dev/null <"${file}"' "${loader}/load.sh"
+    # The loader password reaches the server as \copy data, never in SQL text.
+    grep -qF "\\copy loader_secret FROM PROGRAM 'printenv DW_LOADER_PASSWORD'" "${loader}/sql/roles.sql"
+    if grep -Eq "getenv|:'loader_password'" "${loader}/sql/roles.sql"; then
+        echo "roles.sql must not interpolate the loader password"
+        return 1
+    fi
+    if grep -v '^[[:space:]]*--' "${loader}/sql/meta.sql" | grep -q 'SQLERRM'; then
+        echo "meta.sql must not re-raise SQLERRM"
+        return 1
+    fi
+    grep -q "RAISE EXCEPTION 'failed while % (SQLSTATE %)', v_stage, SQLSTATE" "${loader}/sql/meta.sql"
+    grep -q 'VERBOSITY=terse' "${loader}/load.sh"
+    grep -q 'SHOW_CONTEXT=never' "${loader}/load.sh"
+}
+
+@test "private views stay with a role that no login inherits" {
+    local roles="${REPO_ROOT}/services/warehouse/config/loader/sql/roles.sql"
+    if grep -Eq 'GRANT dw_read_private TO' "${roles}"; then
+        echo "dw_read_private must not be granted by default"
+        return 1
+    fi
+    grep -qx 'GRANT dw_read_typed TO dw_mcp;' "${roles}"
+    grep -qx 'GRANT dw_read_mart TO dw_bi;' "${roles}"
+    # Other layers own the reader logins; the loader never alters or drops them.
+    if grep -Eiq '(ALTER|DROP) ROLE[^;]*(dw_mcp|dw_bi)' "${roles}"; then
+        echo "roles.sql must not alter or drop dw_mcp or dw_bi"
+        return 1
+    fi
+    # Passwords come only from the environment.
+    if grep -Eiq "PASSWORD +'" "${roles}"; then
+        echo "literal password in roles.sql"
+        return 1
+    fi
+}
+@test "the TripIt account profile is dropped before landing" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader"
+    grep -qx 'DROP_KEYS=additionalData' "${loader}/sources/tripit/source.conf"
+    grep -qF 'q.rec - $3 AS record' "${loader}/sql/meta.sql"
+    grep -qF "encode(sha256(convert_to((q.rec - \$3)::text, 'UTF8')), 'hex')" "${loader}/sql/meta.sql"
+    grep -qF 'WHERE r.record ?| s.drop_keys;' "${loader}/sql/assert.sql"
+}
+@test "the backup waits for the loader in Compose and when started on its own" {
+    [ "$(q '.services."warehouse-db-backup".depends_on."warehouse-load".condition')" = "service_completed_successfully" ]
+    # `up --wait` must see the one-shot healthy before it exits.
+    [ "$(q '.services."warehouse-db-backup".healthcheck.start_interval')" = "1s" ]
+    local key
+    key="$(sed -n 's/^LOCK_KEY=//p' "${REPO_ROOT}/services/warehouse/config/loader/load.sh")"
+    [[ "${key}" =~ ^[0-9]+$ ]]
+    q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND' |
+        grep -qF "SELECT pg_try_advisory_lock(${key}) AND pg_advisory_unlock(${key})"
+}
+@test "the backup gate script keeps each command on one line after YAML folding" {
+    # A folded scalar keeps the line break next to a more-indented line, so a
+    # wrapped command would run its options or redirect as a separate command.
+    local script
+    script="$(q '.services."warehouse-db-backup".environment.CONTAINER_INIT_PRE_COMMAND')"
+    if grep -nE '^[[:space:]]*(-|>|2>)' <<<"${script}"; then
+        return 1
+    fi
+    grep -qE 'psql -X -h "\$\$\{DB01_HOST\}" -U "\$\$\{DB01_USER\}" -d "\$\$\{DB01_NAME\}" -tAc' <<<"${script}"
+}
+@test "source schema names are quoted in generated DDL" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader/load.sh"
+    grep -qF "printf 'DROP SCHEMA IF EXISTS \"%s\" CASCADE;\n'" "${loader}"
+    grep -qF "printf 'CREATE SCHEMA \"%s\";\n'" "${loader}"
+}
+@test "the view rebuild applies its grants in the same transaction, after the roles" {
+    local loader="${REPO_ROOT}/services/warehouse/config/loader/load.sh" roles_line rebuild_line
+    grep -qF "printf '\\\\i %s\\nCOMMIT;\\n' \"\${LOADER_DIR}/sql/grants.sql\"" "${loader}"
+    roles_line="$(sed -n '/^main()/,/^}/{/sql\/roles\.sql/=}' "${loader}")"
+    rebuild_line="$(sed -n '/^main()/,/^}/{/^ *rebuild_views$/=}' "${loader}")"
+    [ -n "${roles_line}" ] && [ -n "${rebuild_line}" ]
+    [ "${roles_line}" -lt "${rebuild_line}" ]
+    if grep -vE '^[[:space:]]*--' "${REPO_ROOT}/services/warehouse/config/loader/sql/roles.sql" |
+        grep -E 'raw_current|SCHEMA mart|ON FUNCTION|ALL FUNCTIONS'; then
         return 1
     fi
 }

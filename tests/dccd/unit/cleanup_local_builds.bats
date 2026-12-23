@@ -28,6 +28,10 @@ case "$1 $2" in
         ;;
     "image rm") ;;
     "builder prune") printf 'ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t1.5GB\n' ;;
+    "version "*)
+        [ -f "${MOCK_LOG}/version_fails" ] && exit 1
+        cat "${MOCK_LOG}/version" 2>/dev/null
+        ;;
 esac
 exit 0
 MOCK
@@ -105,10 +109,33 @@ teardown() {
 }
 
 @test "cleanup_local_builds: prunes week-old build cache and never prunes globally" {
+    printf 'Server: Docker Engine - Community\n Engine:\n  Version: 29.1.0\n' >"${MOCK_LOG}/version"
     run cleanup_local_builds
     assert_success
     assert_mock_called_with "docker" "builder prune --all --force --filter until=168h"
     assert_output --partial "Pruned build cache unused for 7 days (Total: 1.5GB)"
     run grep -E "image prune|system prune|rm --force|rm -f" "${MOCK_LOG}/docker.calls"
+    assert_failure
+}
+
+# Podman runs `builder prune` as `image prune`, which removes every unused image.
+@test "cleanup_local_builds: never runs builder prune against Podman or an unidentified backend" {
+    set -e
+    local server
+    for server in 'Client:       Podman Engine' $'Server: Docker Engine\n Podman Engine:\n  Version: 5.8.6'; do
+        printf '%s\n' "${server}" >"${MOCK_LOG}/version"
+        rm -f "${MOCK_LOG}/docker.calls"
+        run cleanup_local_builds
+        assert_success
+        assert_output --partial "Build cache prune skipped: the Docker backend is Podman or could not be identified"
+        run grep -F "builder prune" "${MOCK_LOG}/docker.calls"
+        assert_failure
+    done
+    touch "${MOCK_LOG}/version_fails"
+    rm -f "${MOCK_LOG}/docker.calls"
+    run cleanup_local_builds
+    assert_success
+    assert_output --partial "Build cache prune skipped"
+    run grep -F "builder prune" "${MOCK_LOG}/docker.calls"
     assert_failure
 }

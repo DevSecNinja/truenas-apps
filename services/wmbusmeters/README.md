@@ -36,10 +36,10 @@ Mosquitto requires a username and password, and wmbusmeters has no MQTT user yet
 
 ### Services
 
-| Container          | Role                                                       |
-| ------------------ | ---------------------------------------------------------- |
-| `wmbusmeters-init` | One-shot init: chowns `./data` to `3123:3123`              |
-| `wmbusmeters`      | Reads wM-Bus telegrams and publishes readings to Mosquitto |
+| Container | Role |
+| - | - |
+| `wmbusmeters-init` | One-shot init: chowns `./data` to `3123:3123` |
+| `wmbusmeters` | Reads wM-Bus telegrams and publishes readings to Mosquitto |
 
 ### Configuration
 

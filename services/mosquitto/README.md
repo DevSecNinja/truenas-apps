@@ -12,10 +12,10 @@ MQTT is the standard messaging protocol for IoT devices. Mosquitto provides a re
 
 ## Access
 
-| Port | Protocol | Bound to                         | Description                                                                                       |
-| ---- | -------- | -------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 1883 | MQTT     | All container interfaces         | Published to the LAN and reachable on `iot-backend`. Username and password required               |
-| 1884 | MQTT     | `127.0.0.1` inside the container | Not published. Anonymous clients may only read `$SYS/broker/uptime`; used by the healthcheck only |
+| Port | Protocol | Bound to | Description |
+| - | - | - | - |
+| 1883 | MQTT | All container interfaces | Published to the LAN and reachable on `iot-backend`. Username and password required |
+| 1884 | MQTT | `127.0.0.1` inside the container | Not published. Anonymous clients may only read `$SYS/broker/uptime`; used by the healthcheck only |
 
 Mosquitto has no web UI. Containers on `iot-backend` connect to `mosquitto:1883`; LAN clients connect to port 1883 on the TrueNAS host. Every client on port 1883 must log in with its own user; see [Authentication and ACL](#authentication-and-acl).
 
@@ -28,11 +28,11 @@ Mosquitto has no web UI. Containers on `iot-backend` connect to `mosquitto:1883`
 
 ### Services
 
-| Container          | Image                              | Runs as                                | Role                                                                                                                   |
-| ------------------ | ---------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `mosquitto-init`   | `docker.io/library/busybox:1.38.0` | root with only `CHOWN`, `DAC_OVERRIDE` | One-shot: validates the passwords, copies config and ACL to `./data/config`, writes the password file, chowns `./data` |
-| `mosquitto-passwd` | `dhi.io/eclipse-mosquitto`         | `3122:3122`                            | One-shot: hashes `./data/config/passwd` in place                                                                       |
-| `mosquitto`        | `dhi.io/eclipse-mosquitto`         | `3122:3122`                            | MQTT broker                                                                                                            |
+| Container | Image | Runs as | Role |
+| - | - | - | - |
+| `mosquitto-init` | `docker.io/library/busybox:1.38.0` | root with only `CHOWN`, `DAC_OVERRIDE` | One-shot: validates the passwords, copies config and ACL to `./data/config`, writes the password file, chowns `./data` |
+| `mosquitto-passwd` | `dhi.io/eclipse-mosquitto` | `3122:3122` | One-shot: hashes `./data/config/passwd` in place |
+| `mosquitto` | `dhi.io/eclipse-mosquitto` | `3122:3122` | MQTT broker |
 
 ### Init Containers
 
@@ -58,11 +58,11 @@ The broker mounts `./data/config` at `/mosquitto/config` read-only and reads `mo
 
 `config/acl.conf` grants each user its topics. Everything not listed is denied.
 
-| User                                | Read and write  | Read only              | Write only             |
-| ----------------------------------- | --------------- | ---------------------- | ---------------------- |
-| anonymous (loopback port 1884 only) | None            | `$SYS/broker/uptime`   | None                   |
-| `homeassistant`                     | `zigbee2mqtt/#` | `homeassistant/#`      | `homeassistant/status` |
-| `zigbee2mqtt`                       | `zigbee2mqtt/#` | `homeassistant/status` | `homeassistant/#`      |
+| User | Read and write | Read only | Write only |
+| - | - | - | - |
+| anonymous (loopback port 1884 only) | None | `$SYS/broker/uptime` | None |
+| `homeassistant` | `zigbee2mqtt/#` | `homeassistant/#` | `homeassistant/status` |
+| `zigbee2mqtt` | `zigbee2mqtt/#` | `homeassistant/status` | `homeassistant/#` |
 
 Zigbee2MQTT owns its base topic and publishes Home Assistant discovery under `homeassistant/#`. Home Assistant drives Zigbee2MQTT, reads discovery and publishes its online status. The `zigbee2mqtt` user is prepared for Zigbee2MQTT, which is planned in [#199](https://github.com/DevSecNinja/truenas-apps/issues/199) and not deployed yet.
 
@@ -81,11 +81,11 @@ wmbusmeters publishes with `mosquitto_pub` without credentials, and Frigate has 
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                           | Purpose                                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------------------ |
-| `DOMAINNAME`                       | Base domain (kept for consistency; Mosquitto does not use it)                              |
+| Variable | Purpose |
+| - | - |
+| `DOMAINNAME` | Base domain (kept for consistency; Mosquitto does not use it) |
 | `MOSQUITTO_HOMEASSISTANT_PASSWORD` | Password of the `homeassistant` MQTT user. Letters and digits only, 32 random bytes in hex |
-| `MOSQUITTO_ZIGBEE2MQTT_PASSWORD`   | Password of the `zigbee2mqtt` MQTT user. Letters and digits only, 32 random bytes in hex   |
+| `MOSQUITTO_ZIGBEE2MQTT_PASSWORD` | Password of the `zigbee2mqtt` MQTT user. Letters and digits only, 32 random bytes in hex |
 
 `mosquitto-init` rebuilds the password file from these values on every deploy, so `./data/config/passwd` needs no backup. To rotate a password, change the SOPS value, deploy with `dccd-app mosquitto` and update the client. The client is refused until it uses the new value.
 

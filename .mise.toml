@@ -10,7 +10,7 @@ bats = "1.14.0"
 # to expose mkdocs; the other pipx: tools install with uvx on Windows.
 "pipx:mkdocs-material" = { version = "9.8.2", uvx = "false", pipx_args = "--include-deps", os = ["linux", "macos"] }
 "pipx:yamllint" = "1.38.0"
-"pipx" = { version = "1.19.3", os = ["linux", "macos"] }
+"pipx" = { version = "1.19.4", os = ["linux", "macos"] }
 actionlint = "1.7.12"
 cocogitto = "7.0.0"
 # crane (scripts/gha-image-age-check.sh); mise has no short name Renovate tracks.
@@ -18,7 +18,7 @@ cocogitto = "7.0.0"
 git-cliff = "2.14.2"
 docker-compose = "v5.8.1"
 dotenv-linter = "4.0.0"
-dprint = "0.66.2"
+dprint = "0.66.3"
 gitleaks = "8.30.1"
 lefthook = "2.3.2"
 node = "26.15.0"
