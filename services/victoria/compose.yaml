@@ -1,0 +1,215 @@
+---
+# Self-hosted telemetry store for this host (issue #1523): VictoriaMetrics for
+# metrics and VictoriaLogs for logs. Each host keeps only its own data; nothing
+# crosses between svlnas and svlazext. vmagent writes metrics and Vector writes
+# logs here over the internal victoria-backend network. The read-only web UIs sit behind
+# Forward Auth, and their routers expose read paths only: write, import,
+# delete, snapshot and other admin endpoints are never routed.
+
+services:
+  # Validates the deploy-time secret, then prepares the two storage directories
+  # for svc-app-victoria (UID 3142). Runs once, then exits.
+  victoria-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: victoria-init
+    environment:
+      DOMAINNAME: ${DOMAINNAME:-}
+    env_file:
+      - path: ../shared/env/tz.env
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Required to chown ./data/metrics and ./data/logs to 3142:3142
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        case "$${DOMAINNAME}" in
+          ""|GENERATE|CHANGE_ME)
+            echo "ERROR: victoria requires a populated DOMAINNAME" >&2
+            exit 1
+            ;;
+        esac
+        mkdir -p /data/metrics /data/logs
+        chown 3142:3142 /data/metrics /data/logs
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/data/logs"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  victoria-metrics:
+    image: docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch@sha256:82794458c1cee439af233cf9d71f04b30a12c3cb8438df195dd87009fb742402
+    container_name: victoria-metrics
+    depends_on:
+      victoria-init:
+        condition: service_completed_successfully
+    user: "3142:3142" # svc-app-victoria
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - -storageDataPath=/storage
+      # A bare number is months.
+      - -retentionPeriod=${VM_RETENTION:-13}
+      - -httpListenAddr=:8428
+      - -selfScrapeInterval=60s
+    restart: on-failure:3
+    networks:
+      - victoria-frontend
+      # vmagent's remote-write path; internal, no Traefik.
+      - victoria-backend
+    mem_limit: ${VM_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/metrics:/storage
+    healthcheck:
+      # The -scratch image holds only the binary: no shell or probe tools.
+      # Gatus probes /health through the monitoring entrypoint instead, and
+      # dccd treats "no healthcheck" as healthy once the container runs.
+      disable: true
+    labels:
+      # Homepage
+      - homepage.group=Infrastructure
+      - homepage.name=VictoriaMetrics
+      - homepage.icon=sh-victoriametrics-light
+      - homepage.href=https://victoria-metrics.${DOMAINNAME}/vmui/
+      - homepage.description=Metrics store (VMUI)
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=victoria-frontend"
+      ## HTTP Routers: VMUI and the read-only query API it calls. VMUI opened
+      ## at /vmui/ uses <origin>/prometheus as its server URL, so every API
+      ## path is also allowed under the /prometheus prefix.
+      - >-
+        traefik.http.routers.victoria-metrics-rtr.rule=Host(`victoria-metrics.${DOMAINNAME}`) &&
+        (Path(`/`) ||
+        PathRegexp(`^(/prometheus)?/vmui(/.*)?$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/(query|query_range|query_exemplars|series)$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/(labels|metadata|export|export/csv)$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/label/[^/]+/values$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/status/(tsdb|top_queries|active_queries|buildinfo|metric_names_stats)$`) ||
+        PathRegexp(`^(/prometheus)?/(prettify-query|expand-with-exprs|metric-relabel-debug)$`) ||
+        PathRegexp(`^/(downsampling-filters-debug|retention-filters-debug)$`))
+      - "traefik.http.routers.victoria-metrics-rtr.entrypoints=https"
+      ## Middlewares
+      - "traefik.http.routers.victoria-metrics-rtr.middlewares=chain-auth@file"
+      ## HTTP Services
+      - "traefik.http.routers.victoria-metrics-rtr.service=victoria-metrics-svc"
+      - "traefik.http.services.victoria-metrics-svc.loadbalancer.server.port=8428"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.victoria-metrics-monitor.rule=Host(`victoria-metrics.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.victoria-metrics-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.victoria-metrics-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.victoria-metrics-monitor.service=victoria-metrics-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=victoria-metrics.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      ## TrueNAS syslog freshness (issue #1638): the static Gatus endpoint in
+      ## services/gatus/config/config.yaml runs one instant query. GET on the
+      ## exact query path only: no query_range, export, series or admin paths.
+      ## The query string is not pinned, so the Gatus subnet can read any
+      ## metric through it, but never log content.
+      - "traefik.http.routers.victoria-metrics-query-monitor.rule=Host(`victoria-metrics.${DOMAINNAME}`) && Path(`/api/v1/query`)
+        && Method(`GET`)"
+      - "traefik.http.routers.victoria-metrics-query-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.victoria-metrics-query-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.victoria-metrics-query-monitor.service=victoria-metrics-svc"
+
+  victoria-logs:
+    image: docker.io/victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
+    container_name: victoria-logs
+    depends_on:
+      victoria-init:
+        condition: service_completed_successfully
+    user: "3142:3142" # svc-app-victoria
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - -storageDataPath=/vlogs
+      - -retentionPeriod=${VL_RETENTION:-30d}
+      # The oldest per-day partitions are dropped first once the cap is reached.
+      - -retention.maxDiskSpaceUsageBytes=${VL_MAX_DISK:-20GiB}
+      - -httpListenAddr=:9428
+    restart: on-failure:3
+    networks:
+      - victoria-frontend
+      # Vector's push path (Elasticsearch bulk API); internal, no Traefik.
+      - victoria-backend
+    mem_limit: ${VL_MEM_LIMIT:-512m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data/logs:/vlogs
+    healthcheck:
+      # Distroless image without a shell or probe tools; Gatus probes /health.
+      disable: true
+    labels:
+      # Homepage
+      - homepage.group=Infrastructure
+      - homepage.name=VictoriaLogs
+      - homepage.icon=sh-victorialogs
+      - homepage.href=https://victoria-logs.${DOMAINNAME}/select/vmui/
+      - homepage.description=Log store (web UI)
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=victoria-frontend"
+      ## HTTP Routers: the web UI and the read-only /select API it calls
+      - >-
+        traefik.http.routers.victoria-logs-rtr.rule=Host(`victoria-logs.${DOMAINNAME}`) &&
+        (Path(`/`) ||
+        PathPrefix(`/select/`))
+      - "traefik.http.routers.victoria-logs-rtr.entrypoints=https"
+      ## Middlewares
+      - "traefik.http.routers.victoria-logs-rtr.middlewares=chain-auth@file"
+      ## HTTP Services
+      - "traefik.http.routers.victoria-logs-rtr.service=victoria-logs-svc"
+      - "traefik.http.services.victoria-logs-svc.loadbalancer.server.port=9428"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.victoria-logs-monitor.rule=Host(`victoria-logs.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.victoria-logs-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.victoria-logs-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.victoria-logs-monitor.service=victoria-logs-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=victoria-logs.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+
+networks:
+  victoria-frontend:
+    name: victoria-frontend
+    enable_ipv6: false
+    driver: bridge
+  victoria-backend:
+    name: victoria-backend
+    enable_ipv6: false
+    driver: bridge
+    internal: true

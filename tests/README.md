@@ -416,7 +416,8 @@ shared scripts and unknown paths select the full unit suite. A change to any fil
 `services/<name>/` also runs every unit directory whose tests or helpers mention `services/<name>`.
 For example, the Immich, Pocket ID and AirTrail tests read Traefik's Compose file, and
 `tests/traefik/config.bats` reads the Traefik Forward Auth config. The shared DNS records
-(`services/adguard/config/unbound/`) and the Alloy config (`services/alloy/config/config.alloy`)
+(`services/adguard/config/unbound/`) and the collector configs (`services/alloy/config/*.alloy`,
+`services/vmagent/config/`)
 run only the tests that read them, such as the Pocket ID and AirTrail tests. Every Compose
 change also runs the tests that check every Compose file. Today these are
 `tests/dccd/unit/compose_image_discovery.bats`, the Traefik `config.bats`, `egress_proxy.bats` and

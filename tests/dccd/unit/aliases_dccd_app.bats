@@ -47,15 +47,17 @@ run_alias() {
 
 expected_calls() {
     local app
+    printf 'call </synthetic/apps with spaces/scripts/dccd.sh> <-d> </synthetic/apps with spaces> <-k> </synthetic/apps with spaces/age.key> <-x> <shared>'
+    case "${MODE}" in
+    -t) printf ' <-t>' ;;
+    -S) printf ' <-S> <unit server>' ;;
+    *) return 1 ;;
+    esac
+    printf ' <-f>'
     for app in "$@"; do
-        printf 'call </synthetic/apps with spaces/scripts/dccd.sh> <-d> </synthetic/apps with spaces> <-k> </synthetic/apps with spaces/age.key> <-x> <shared>'
-        case "${MODE}" in
-        -t) printf ' <-t>' ;;
-        -S) printf ' <-S> <unit server>' ;;
-        *) return 1 ;;
-        esac
-        printf ' <-f> <-a> <%s>\n' "${app}"
+        printf ' <-a> <%s>' "${app}"
     done
+    printf '\n'
 }
 
 @test "dccd_app: preserves single-app arguments" {
@@ -64,7 +66,7 @@ expected_calls() {
     assert_output "$(expected_calls traefik)"
 }
 
-@test "dccd_app: deploys positional apps separately in argument order" {
+@test "dccd_app: deploys positional apps in one dccd run in argument order" {
     run_alias dozzle drawio traefik
     assert_success
     assert_output "$(expected_calls dozzle drawio traefik)"
@@ -103,11 +105,11 @@ expected_calls() {
     assert_output "$(expected_calls dozzle drawio)"
 }
 
-@test "dccd_app: reports and preserves the first failure without deploying later apps" {
-    FAIL_APP=broken
+@test "dccd_app: reports and preserves the dccd failure status" {
+    FAIL_APP=healthy
     run_alias broken healthy
     assert_failure 23
-    assert_output "$(expected_calls broken)"$'\n'"ERROR: dccd-app failed for 'broken' (exit 23)."
+    assert_output "$(expected_calls broken healthy)"$'\n'"ERROR: dccd-app failed (exit 23)."
 }
 
 @test "dccd_app: does not expand app names as filesystem globs" {
@@ -117,7 +119,7 @@ expected_calls() {
     assert_output "$(expected_calls 'scripts/dccd*' drawio)"
 }
 
-@test "dccd_app: default Zsh deploys single, positional and mixed apps separately" {
+@test "dccd_app: default Zsh deploys single, positional and mixed apps in one run" {
     command -v zsh >/dev/null || skip "zsh is unavailable"
     SHELL_UNDER_TEST=zsh
     run_alias traefik
@@ -138,10 +140,10 @@ expected_calls() {
     run_alias ",,"
     assert_failure 1
     refute_output --partial "call"
-    FAIL_APP=broken
+    FAIL_APP=healthy
     run_alias broken healthy
     assert_failure 23
-    assert_output "$(expected_calls broken)"$'\n'"ERROR: dccd-app failed for 'broken' (exit 23)."
+    assert_output "$(expected_calls broken healthy)"$'\n'"ERROR: dccd-app failed (exit 23)."
 }
 
 _assert_whitespace_apps() {

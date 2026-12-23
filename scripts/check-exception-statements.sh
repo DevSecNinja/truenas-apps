@@ -7,7 +7,8 @@
 # Exploitation, Likelihood and Risk. Exposure must start with a tier from
 # scripts/image-exposure.sh; Likelihood and Risk with low, medium or high.
 # Approved blocks recorded before the template keep their format until renewal.
-# Approval fields are not checked: only the owner fills them in.
+# Approval fields are not checked. Agents fill them in only from the owner's
+# explicit chat decision, quoted verbatim with its date.
 #
 # Usage: check-exception-statements.sh [README...]  (default: services/*/README.md)
 

@@ -67,7 +67,10 @@ The setup follows
 | [TREK exporter](services/trek-export.md)                                                      | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending**         |
 | [TubeSync](https://github.com/meeb/tubesync)                                                  | YouTube channel and playlist synchronisation                                                                          |
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
-| [Warehouse](services/warehouse.md)                                                            | Personal data warehouse on PostgreSQL 18, one schema per export source; **foundation only, first deployment pending** |
+| [Vector](services/vector.md)                                                                  | Log collector shipping svlnas Docker container logs to the local VictoriaLogs                                         |
+| [Victoria](services/victoria.md)                                                              | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                    |
+| [vmagent](services/vmagent.md)                                                                | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics                     |
+| [Warehouse](services/warehouse.md)                                                            | Personal data warehouse on PostgreSQL 18, one schema per source; **TripIt and Untappd loaders; first deploy pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
 Open Archiver is listed as a candidate, not a running service. Do not provision
@@ -189,6 +192,9 @@ vm-pool/apps/services/trek
 vm-pool/apps/services/trek-export
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
+vm-pool/apps/services/vector        # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/vmagent       # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app
