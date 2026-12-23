@@ -1418,7 +1418,10 @@ container logs a line with the word `error` or `failed` to VictoriaLogs, and
 names the container. The sidecars cannot send email themselves
 ([#1410](https://github.com/DevSecNinja/truenas-apps/issues/1410)); this alert
 goes out through Alertmanager instead. The Gatus endpoint still says whether
-dccd ran.
+dccd ran. Its `DbBackupCheckFailed` rule (critical) also fires when the last
+full `dccd.sh -B` check failed, from the result dccd exports for
+node_exporter; see
+[Node Metrics from dccd](INFRASTRUCTURE.md#node-metrics-from-dccd).
 
 #### Per-app backup check hooks
 
@@ -2832,6 +2835,7 @@ datasets are tracked separately under [Retained Arr State](#retained-arr-state).
 | Victoria | `./data/logs` | **Database** (VictoriaLogs storage) | No: approved exception (owner, 2026-12-20) | vm-pool 3-layer; host verification pending | svlnas logs only, written by Vector. Loss is acceptable but not ideal. The engine is crash-safe on an atomic ZFS snapshot. The Azure copy may be torn (live files); the owner accepted this. See the [Victoria backup](services/victoria.md#backup). |
 | Victoria | `./data/metrics` | **Database** (VictoriaMetrics TSDB) | No: approved exception (owner, 2026-12-20) | vm-pool 3-layer; host verification pending | Sole copy of svlnas metrics, written by vmagent (by Alloy until #1612). Owner, 2026-12-20: "Possibly inconsistent metrics backup is acceptable as an exception too". Crash-safe on an atomic ZFS snapshot; restore as above. The Azure copy may be torn (live files). |
 | vmagent | `./data/vmagent` | Regeneratable cache (vmagent's remote-write queue) | No | vm-pool 3-layer; host verification pending | Holds only samples not yet written to VictoriaMetrics; losing it loses at most that unsent backlog. No database, no backup sidecar. See [vmagent](services/vmagent.md#persistent-state). |
+| vmagent | `./data/textfile` | Regeneratable (`dccd.prom` for node_exporter's textfile collector) | No | vm-pool 3-layer; host verification pending | Rewritten by every TrueNAS-mode dccd run; nothing to restore. See [Node Metrics from dccd](INFRASTRUCTURE.md#node-metrics-from-dccd). |
 | wmbusmeters | `./data/logs`, `./data/state` | Critical mutable file state / regeneratable cache (meter read-state to prevent duplicate readings) | No | vm-pool 3-layer | Low value; regenerable from live meter transmissions. |
 
 ### Retained Arr State

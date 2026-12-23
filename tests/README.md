@@ -118,6 +118,7 @@ Each file tests a single function:
 | `cleanup_orphaned_projects.bats` | `cleanup_orphaned_projects()` |
 | `flush_output_buffer.bats` | `flush_output_buffer()` |
 | `report_cd_status_to_gatus.bats` | `report_cd_status_to_gatus()` |
+| `export_node_metrics.bats` | `export_node_metrics()` |
 
 ### Integration tests (`tests/dccd/integration/`)
 
