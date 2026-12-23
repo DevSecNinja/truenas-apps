@@ -10,13 +10,13 @@ The remaining owner and operational checks are listed under
 
 ## Status History
 
-| Date       | Record                                                                                                                                                                                                                                                               |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Date | Record |
+| - | - |
 | 2026-11-22 | Pocket ID PR #949 merged at `eafb883`; the operator reported Pocket ID in production with first-admin passkey setup and a post-setup backup (not independently verified). @DevSecNinja accepted the [TREK backup risk](#temporary-backup-risk-exception-2026-11-22). |
-| 2026-12-05 | The operator reported Pocket ID live alongside Entra through traefik-forward-auth. The user decided to keep `5.1.4` in this PR and upgrade later; superseded on 2026-12-12.                                                                                          |
-| 2026-12-12 | @DevSecNinja: "Image is cleared." (image gate, recorded before the version change). The owner created the dedicated TREK Pocket ID client and stored its credentials through SOPS (`d929d554`).                                                                      |
-| 2026-12-12 | The user chose `5.3.0` over `5.2.2` after a scan ([adopted release](#adopted-release-530-2026-12-12)), asked to activate TREK in this PR and make it mergeable, and stated "No need to test sign in." Live sign-in checks are optional post-deploy checks.           |
-| 2026-12-18 | The Docker host showed `trek`, `airtrail` and `pocket-id` running and healthy on svlnas.                                                                                                                                                                             |
+| 2026-12-05 | The operator reported Pocket ID live alongside Entra through traefik-forward-auth. The user decided to keep `5.1.4` in this PR and upgrade later; superseded on 2026-12-12. |
+| 2026-12-12 | @DevSecNinja: "Image is cleared." (image gate, recorded before the version change). The owner created the dedicated TREK Pocket ID client and stored its credentials through SOPS (`d929d554`). |
+| 2026-12-12 | The user chose `5.3.0` over `5.2.2` after a scan ([adopted release](#adopted-release-530-2026-12-12)), asked to activate TREK in this PR and make it mergeable, and stated "No need to test sign in." Live sign-in checks are optional post-deploy checks. |
+| 2026-12-18 | The Docker host showed `trek`, `airtrail` and `pocket-id` running and healthy on svlnas. |
 
 ## Why
 
@@ -39,25 +39,25 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 TREK settings as configured in Compose:
 
-| Setting                      | Value                                                                                                                           |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Application                  | `https://trek.${DOMAINNAME}`                                                                                                    |
-| Issuer / discovery           | `https://id.${DOMAINNAME}` / `https://id.${DOMAINNAME}/.well-known/openid-configuration`                                        |
-| Exact callback               | `https://trek.${DOMAINNAME}/api/auth/oidc/callback`                                                                             |
-| Client                       | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects                             |
-| TREK scopes / username claim | `openid email profile` / `preferred_username`                                                                                   |
-| Authentication               | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping                                                         |
-| Proxy                        | HTTPS, `chain-no-auth-trek@file` (encoded-characters exemption, rate limit and shared headers, TREK's own CSP); no Forward Auth |
+| Setting | Value |
+| - | - |
+| Application | `https://trek.${DOMAINNAME}` |
+| Issuer / discovery | `https://id.${DOMAINNAME}` / `https://id.${DOMAINNAME}/.well-known/openid-configuration` |
+| Exact callback | `https://trek.${DOMAINNAME}/api/auth/oidc/callback` |
+| Client | Dedicated confidential client named **TREK**; public client disabled; no HTTP or wildcard redirects |
+| TREK scopes / username claim | `openid email profile` / `preferred_username` |
+| Authentication | `OIDC_ONLY=true`; native TREK sessions; no inferred admin-group mapping |
+| Proxy | HTTPS, `chain-no-auth-trek@file` (encoded-characters exemption, rate limit and shared headers, TREK's own CSP); no Forward Auth |
 
 The [svlnas TFA template at `a22c8a3f`](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/services/traefik-forward-auth/config/config.yaml)
 offers Entra and Pocket in default portal `main`;
 [svlazext remains Entra-only](https://github.com/DevSecNinja/truenas-apps/blob/a22c8a3fac0d611c4dd3a5a8f948d2b5a69014c2/services/traefik-forward-auth/config/config.svlazext.yaml).
 These are separate confidential clients:
 
-| Consumer             | Credentials                                       | Exact callback                                      |
-| -------------------- | ------------------------------------------------- | --------------------------------------------------- |
-| TREK native OIDC     | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET`           | `https://trek.${DOMAINNAME}/api/auth/oidc/callback` |
-| Traefik Forward Auth | `POCKET_ID_CLIENT_ID` / `POCKET_ID_CLIENT_SECRET` | `https://auth.${DOMAINNAME}/oauth2/callback`        |
+| Consumer | Credentials | Exact callback |
+| - | - | - |
+| TREK native OIDC | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | `https://trek.${DOMAINNAME}/api/auth/oidc/callback` |
+| Traefik Forward Auth | `POCKET_ID_CLIENT_ID` / `POCKET_ID_CLIENT_SECRET` | `https://auth.${DOMAINNAME}/oauth2/callback` |
 
 Do not reuse the TFA client or add `chain-auth`: Forward Auth does not establish
 a native TREK identity and may cause two logins. Keep `OIDC_ONLY=true` and
@@ -98,11 +98,11 @@ flowchart TD
 
 ### Services
 
-| Service          | Image                                 | Isolation                                                                                                                                                    |
-| ---------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `trek`           | `docker.io/mauriceboe/trek:5.3.0`     | Direct non-root Node with dumb-init; bypasses root-only chown/gosu startup; read-only root, no capabilities, private `/tmp`                                  |
+| Service | Image | Isolation |
+| - | - | - |
+| `trek` | `docker.io/mauriceboe/trek:5.3.0` | Direct non-root Node with dumb-init; bypasses root-only chown/gosu startup; read-only root, no capabilities, private `/tmp` |
 | `trek-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | No network; read-only source; writable-root s6 risk conditionally [accepted until 2026-12-22](#temporary-backup-risk-exception-2026-11-22); owner review due |
-| `trek-init`      | `docker.io/library/busybox:1.38.0`    | Root one-shot; no network; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`                                                                                            |
+| `trek-init` | `docker.io/library/busybox:1.38.0` | Root one-shot; no network; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE` |
 
 All three have no Compose profile, so `dccd.sh` deploys them normally once
 the `trek` Custom App exists.
@@ -191,13 +191,13 @@ flowchart LR
     RTR -->|"Host rewrite + X-Forwarded-Proto"| DW["dawarich: API key required"]
 ```
 
-| Layer                      | Control                                                                                                                                                                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `api-trek` network         | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it                                                                                                           |
-| Traefik entrypoint         | `internal-api` on `:8446`, not published; entrypoint-level `internal-api-ipallowlist@file` allows only consumer subnets. Traefik (static `172.30.100.38`) has aliases `dawarich.internal-api`, `airtrail.internal-api` and `immich.internal-api` |
-| Router `dawarich-api-trek` | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, six exact paths (below), on the `internal-api` entrypoint only                                                                                                  |
-| Middlewares                | `chain-internal-api-dawarich@file` (identity-header strip, rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-internal-api-host`, which rewrites `Host` and `X-Forwarded-Host`                          |
-| Dawarich                   | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged                                                                                                                                                          |
+| Layer | Control |
+| - | - |
+| `api-trek` network | Internal bridge owned by `_bootstrap`, fixed subnet `172.30.100.32/29`; joined only by `trek` and `traefik`. Dawarich does not join it |
+| Traefik entrypoint | `internal-api` on `:8446`, not published; entrypoint-level `internal-api-ipallowlist@file` allows only consumer subnets. Traefik (static `172.30.100.38`) has aliases `dawarich.internal-api`, `airtrail.internal-api` and `immich.internal-api` |
+| Router `dawarich-api-trek` | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, six exact paths (below), on the `internal-api` entrypoint only |
+| Middlewares | `chain-internal-api-dawarich@file` (identity-header strip, rate limit and Dawarich secure headers, which set `X-Forwarded-Proto: https`) and `dawarich-internal-api-host`, which rewrites `Host` and `X-Forwarded-Host` |
+| Dawarich | Every request still needs the user's Dawarich API key; `APPLICATION_HOSTS` is unchanged |
 
 Allowed paths: `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`,
 `/api/v1/points`, `/api/v1/countries/visited_cities`, and `/api/v1/locations`.
@@ -248,12 +248,12 @@ flowchart LR
     RTR -->|"airtrail-frontend"| AT["airtrail: API key required"]
 ```
 
-| Layer                      | Control                                                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Traefik alias              | `airtrail.internal-api` on `api-trek`; AirTrail does not join `api-trek`                                                             |
+| Layer | Control |
+| - | - |
+| Traefik alias | `airtrail.internal-api` on `api-trek`; AirTrail does not join `api-trek` |
 | Router `airtrail-api-trek` | ``Host(`airtrail.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` only, three paths (below), `internal-api` entrypoint only |
-| Middlewares                | `chain-internal-api-airtrail@file` (encoded-characters, identity-header strip and rate limit); no Host rewrite                       |
-| AirTrail                   | Every request needs the user's AirTrail API key; the TREK key has scope `flight.read.own` only                                       |
+| Middlewares | `chain-internal-api-airtrail@file` (encoded-characters, identity-header strip and rate limit); no Host rewrite |
+| AirTrail | Every request needs the user's AirTrail API key; the TREK key has scope `flight.read.own` only |
 
 Allowed paths: `/api/v1` (discovery), `/api/v1/flights` (list), and
 `/api/v1/flights/{id}` with a numeric ID. TREK's write-back toggle
@@ -285,13 +285,13 @@ flowchart LR
     RTR -->|"immich-ingress"| IM["immich-server: API key required"]
 ```
 
-| Layer                    | Control                                                                                                                                                              |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api-trek` network       | Shared with the Dawarich pair; joined only by `trek` and `traefik`. Immich does not join it                                                                          |
-| Traefik entrypoint       | Same `internal-api` entrypoint and allowlist as the Dawarich pair; Traefik also has alias `immich.internal-api` on `api-trek`                                        |
+| Layer | Control |
+| - | - |
+| `api-trek` network | Shared with the Dawarich pair; joined only by `trek` and `traefik`. Immich does not join it |
+| Traefik entrypoint | Same `internal-api` entrypoint and allowlist as the Dawarich pair; Traefik also has alias `immich.internal-api` on `api-trek` |
 | Router `immich-api-trek` | ``Host(`immich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)``, `GET` on eight paths and `POST` on one search path (below), on the `internal-api` entrypoint only |
-| Middlewares              | `chain-internal-api-immich@file` (encoded-character rejection, identity-header strip, loose rate limit and Immich secure headers); no Host rewrite                   |
-| Immich                   | Every request still needs the user's Immich API key, limited to the scopes below                                                                                     |
+| Middlewares | `chain-internal-api-immich@file` (encoded-character rejection, identity-header strip, loose rate limit and Immich secure headers); no Host rewrite |
+| Immich | Every request still needs the user's Immich API key, limited to the scopes below |
 
 Immich does not check `Host`, its redirects are relative, and
 `IMMICH_TRUSTED_PROXIES` already trusts Traefik, so no Host rewrite is needed.
@@ -315,18 +315,18 @@ still saves locally and Traefik answers `404`, which is logged. Leave the
 switch off. Enabling it needs both a router change (`POST` on exact
 `/api/assets`) and the `asset.upload` scope, which is a separate review.
 
-| TREK feature                                  | Request                               | Immich permission            |
-| --------------------------------------------- | ------------------------------------- | ---------------------------- |
-| Connection test and status                    | `GET /api/users/me`                   | `user.read`                  |
-| Browse timeline                               | `GET /api/timeline/buckets`           | `asset.read`                 |
-| Date search and album contents                | `POST /api/search/metadata`           | `asset.read`                 |
-| Asset info and public-video location check    | `GET /api/assets/{id}`                | `asset.read`                 |
-| Thumbnails, previews and full-size images     | `GET /api/assets/{id}/thumbnail`      | `asset.view`                 |
-| Full-size image redirect                      | `GET /api/assets/{id}/original`       | `asset.download`             |
-| Video playback with `Range`                   | `GET /api/assets/{id}/video/playback` | `asset.view`                 |
-| Album list                                    | `GET /api/albums`                     | `album.read`                 |
-| Album detail                                  | `GET /api/albums/{id}`                | `album.read`                 |
-| Mirror journey photos on upload (not allowed) | `POST /api/assets`                    | `asset.upload` (not granted) |
+| TREK feature | Request | Immich permission |
+| - | - | - |
+| Connection test and status | `GET /api/users/me` | `user.read` |
+| Browse timeline | `GET /api/timeline/buckets` | `asset.read` |
+| Date search and album contents | `POST /api/search/metadata` | `asset.read` |
+| Asset info and public-video location check | `GET /api/assets/{id}` | `asset.read` |
+| Thumbnails, previews and full-size images | `GET /api/assets/{id}/thumbnail` | `asset.view` |
+| Full-size image redirect | `GET /api/assets/{id}/original` | `asset.download` |
+| Video playback with `Range` | `GET /api/assets/{id}/video/playback` | `asset.view` |
+| Album list | `GET /api/albums` | `album.read` |
+| Album detail | `GET /api/albums/{id}` | `album.read` |
+| Mirror journey photos on upload (not allowed) | `POST /api/assets` | `asset.upload` (not granted) |
 
 The API key needs only `user.read`, `asset.read`, `asset.view`,
 `asset.download` and `album.read`. TREK's wiki also lists `timeline.read`, but
@@ -389,12 +389,12 @@ TREK API key. Owner steps, key scopes and troubleshooting are in
 
 ### State
 
-| Host path             | Container path                         | Recovery role                                       |
-| --------------------- | -------------------------------------- | --------------------------------------------------- |
-| `./backups/db-backup` | `/backup`                              | Encrypted SQLite artifacts and SHA1 sidecars        |
-| `./config`            | `/trek-config:ro`                      | Git-tracked backup wrapper                          |
-| `./data/app`          | `/app/data`; `/trek-data:ro` in backup | `travel.db`, WAL/SHM, persisted encryption/JWT keys |
-| `./data/uploads`      | `/app/uploads`                         | Travel documents, absent from the database dump     |
+| Host path | Container path | Recovery role |
+| - | - | - |
+| `./backups/db-backup` | `/backup` | Encrypted SQLite artifacts and SHA1 sidecars |
+| `./config` | `/trek-config:ro` | Git-tracked backup wrapper |
+| `./data/app` | `/app/data`; `/trek-data:ro` in backup | `travel.db`, WAL/SHM, persisted encryption/JWT keys |
+| `./data/uploads` | `/app/uploads` | Travel documents, absent from the database dump |
 
 Registry key `trek` declares the `svc-app-trek` account and the
 `vm-pool/apps/services/trek` dataset; `truenas-prep-app.sh` provisions them
@@ -405,13 +405,13 @@ original keys, and uploads as one coordinated set.
 
 Status is from the owner's handoff; no secrets were read or decrypted for this documentation.
 
-| Variable             | Purpose / handoff status                                                                                   |
-| -------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `DB_ENC_PASSPHRASE`  | Existing independent 36-byte random hex value; preserve the GPG backup passphrase                          |
-| `DOMAINNAME`         | Existing deployment domain; preserve                                                                       |
-| `ENCRYPTION_KEY`     | Existing independent 32-byte value encoded as 64 hex characters; preserve                                  |
-| `OIDC_CLIENT_ID`     | Dedicated confidential Pocket ID client **TREK**, created by the owner on 2026-12-12; stored in `d929d554` |
-| `OIDC_CLIENT_SECRET` | Secret for that client, created by the owner on 2026-12-12; stored through SOPS in `d929d554`              |
+| Variable | Purpose / handoff status |
+| - | - |
+| `DB_ENC_PASSPHRASE` | Existing independent 36-byte random hex value; preserve the GPG backup passphrase |
+| `DOMAINNAME` | Existing deployment domain; preserve |
+| `ENCRYPTION_KEY` | Existing independent 32-byte value encoded as 64 hex characters; preserve |
+| `OIDC_CLIENT_ID` | Dedicated confidential Pocket ID client **TREK**, created by the owner on 2026-12-12; stored in `d929d554` |
+| `OIDC_CLIENT_SECRET` | Secret for that client, created by the owner on 2026-12-12; stored through SOPS in `d929d554` |
 
 Init rejects missing, empty, `GENERATE`, or `CHANGE_ME` values and malformed `ENCRYPTION_KEY`.
 It does not load `.env`; it receives only the interpolated `DOMAINNAME`, `ENCRYPTION_KEY`,
@@ -529,14 +529,14 @@ This is an operational choice, not a merge blocker.
 
 These items are tracked after merge; none blocks merging PR #954.
 
-| Item                               | Owner / timing                           | Notes                                                                                                 |
-| ---------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Backup exception review            | @DevSecNinja, by 2026-12-22              | Immediate review also due for the `5.3.0` image change; see step 7                                    |
+| Item | Owner / timing | Notes |
+| - | - | - |
+| Backup exception review | @DevSecNinja, by 2026-12-22 | Immediate review also due for the `5.3.0` image change; see step 7 |
 | Empty-database registration denial | Done synthetically; host check in step 4 | App returned `403` in the December 12 synthetic run; step 4 also checks the Traefik route on the host |
-| Target-host coordinated recovery   | Operator, step 6                         | Database, original keys, and uploads from one post-setup recovery point                               |
-| Real-container retention drill     | Done synthetically; optional on host     | Real `4.9.2` job removed only the 49-hour pair in the December 12 synthetic run                       |
-| Post-setup backup                  | Operator, step 6                         | New job `01` receipt and encrypted pair created after setup                                           |
-| Live sign-in, denial, and logout   | Optional                                 | Not required (user decision 2026-12-12)                                                               |
+| Target-host coordinated recovery | Operator, step 6 | Database, original keys, and uploads from one post-setup recovery point |
+| Real-container retention drill | Done synthetically; optional on host | Real `4.9.2` job removed only the 49-hour pair in the December 12 synthetic run |
+| Post-setup backup | Operator, step 6 | New job `01` receipt and encrypted pair created after setup |
+| Live sign-in, denial, and logout | Optional | Not required (user decision 2026-12-12) |
 
 Pocket ID's separate backup exception (**2026-12-21**) covers Pocket ID only.
 Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
@@ -703,17 +703,17 @@ this PR's tree with synthetic secrets, an override renaming every container and 
 test prefix, internal-only networks, and no published ports. Traefik and Pocket ID OIDC were
 not exercised; API calls went to the app container directly.
 
-| Check                | Result                                                                                                                                                                                                                                                   |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Image identity       | `5.1.4` index `991ff5aa…` → amd64 manifest `d0ece755…` → config `0b71074b…`; `5.3.0` index `f65ad939…` → amd64 manifest `f2069276…` → config `5a5a9738…`; each config matched the running container's image ID                                           |
-| Populated upgrade    | Seeded `5.1.4` (users, one private trip, one upload) → `5.3.0` healthy in about 21 seconds without manual repair; 554 → 621 schema objects, additions only; users/trips/files 3/1/1 before and after                                                     |
-| Access after upgrade | Owner trip `200`, nonmember `404`, anonymous `401`; pre-upgrade session `/api/auth/me` `200`; upload served to the owner with an identical hash, nonmember `404`, anonymous `401`; `.encryption_key` and `.jwt_secret` contents unchanged                |
-| Registration denial  | Empty `5.3.0` database with `OIDC_ONLY=true`: `POST /api/auth/register`, `/api/auth/register/` and `/API/Auth/Register` each returned `403` ("Password registration is disabled"), no session cookie, zero users afterwards (app-level, without Traefik) |
-| Backup               | Real `4.9.2` job `01` with this PR's wrapper exited `0` while TREK ran: one new GPG/ZSTD dump plus SHA1, `3134:3134`, mode `0600`; one start, one `Backup 01` zero-exit receipt, one wrapper success message; passphrase absent from logs                |
-| Restore              | Checksum, decrypt (wrong passphrase rejected), decompress, `integrity_check` ok, zero foreign-key violations, 621 schema objects; fresh `5.3.0` instance on the restored database plus original keys and uploads passed the same access checks           |
-| Retention drill      | Planted 49-hour and 47-hour pairs plus two aged non-matching decoys, reran the job (exit `0`): only the 49-hour pair was removed                                                                                                                         |
-| Hardening            | UID/GID `3134`, `CapEff`/`CapPrm`/`CapBnd` `0`, `NoNewPrivs` `1`, root write denied, `/tmp` writable tmpfs, memory 1 GiB, PID limit `100`, logging driver `none`, no port bindings                                                                       |
-| Cleanup              | Seven test containers and three test networks removed; name and label queries empty                                                                                                                                                                      |
+| Check | Result |
+| - | - |
+| Image identity | `5.1.4` index `991ff5aa…` → amd64 manifest `d0ece755…` → config `0b71074b…`; `5.3.0` index `f65ad939…` → amd64 manifest `f2069276…` → config `5a5a9738…`; each config matched the running container's image ID |
+| Populated upgrade | Seeded `5.1.4` (users, one private trip, one upload) → `5.3.0` healthy in about 21 seconds without manual repair; 554 → 621 schema objects, additions only; users/trips/files 3/1/1 before and after |
+| Access after upgrade | Owner trip `200`, nonmember `404`, anonymous `401`; pre-upgrade session `/api/auth/me` `200`; upload served to the owner with an identical hash, nonmember `404`, anonymous `401`; `.encryption_key` and `.jwt_secret` contents unchanged |
+| Registration denial | Empty `5.3.0` database with `OIDC_ONLY=true`: `POST /api/auth/register`, `/api/auth/register/` and `/API/Auth/Register` each returned `403` ("Password registration is disabled"), no session cookie, zero users afterwards (app-level, without Traefik) |
+| Backup | Real `4.9.2` job `01` with this PR's wrapper exited `0` while TREK ran: one new GPG/ZSTD dump plus SHA1, `3134:3134`, mode `0600`; one start, one `Backup 01` zero-exit receipt, one wrapper success message; passphrase absent from logs |
+| Restore | Checksum, decrypt (wrong passphrase rejected), decompress, `integrity_check` ok, zero foreign-key violations, 621 schema objects; fresh `5.3.0` instance on the restored database plus original keys and uploads passed the same access checks |
+| Retention drill | Planted 49-hour and 47-hour pairs plus two aged non-matching decoys, reran the job (exit `0`): only the 49-hour pair was removed |
+| Hardening | UID/GID `3134`, `CapEff`/`CapPrm`/`CapBnd` `0`, `NoNewPrivs` `1`, root write denied, `/tmp` writable tmpfs, memory 1 GiB, PID limit `100`, logging driver `none`, no port bindings |
+| Cleanup | Seven test containers and three test networks removed; name and label queries empty |
 
 Deviations: health was polled with `podman healthcheck run` because the machine has no
 systemd; `5.1.4` auto-creates an `admin` user on first boot, so the seeded owner was a
@@ -735,16 +735,16 @@ and retention drill below or extend the backup exception.
 Compose 5.5.1 on Linux AMD64 pulled the exact official artifact with verified config digest.
 Synthetic secrets, owned Linux named volumes with child bind paths, no ports, no-egress networks.
 
-| Check                   | Recorded result                                                                                                                                                                                                                                                              |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Real upgrade            | Populated `5.1.0` → `5.1.4`, healthy without manual DB repair; 550 → 554 SQL objects, only two tables/two autoindexes added; geography data also changed                                                                                                                     |
-| Migration choices       | Deleted legacy chat text cleared, live text retained; existing journeys/collections off preserved                                                                                                                                                                            |
-| Live backup             | Original `4.9.2` `/init` plus unchanged wrapper exited `0`; writer completed 417 transactions, coherent snapshot revision `211`; source database/WAL/SHM readable at `RW=false`, write denied                                                                                |
-| Output and receipts     | Each cycle: one GPG/ZSTD + SHA1 pair, ownership `3134:3134`, mode `0600`; one start, one `Backup 01` zero-exit receipt, one wrapper-success message                                                                                                                          |
-| Full recovery           | Checksum/decrypt/decompress/integrity/foreign-key checks passed; all 554 schema objects matched; original `.encryption_key`/`.jwt_secret`, AES-GCM value, and uploads preserved                                                                                              |
-| Access and repeat       | Upload `200`, pre-upgrade session `/api/auth/me` `200`, owner `200`, nonmember `404`, anonymous `401`; all recovery/migration assertions passed again after restored-app force-recreation, without clock/expiry workarounds                                                  |
+| Check | Recorded result |
+| - | - |
+| Real upgrade | Populated `5.1.0` → `5.1.4`, healthy without manual DB repair; 550 → 554 SQL objects, only two tables/two autoindexes added; geography data also changed |
+| Migration choices | Deleted legacy chat text cleared, live text retained; existing journeys/collections off preserved |
+| Live backup | Original `4.9.2` `/init` plus unchanged wrapper exited `0`; writer completed 417 transactions, coherent snapshot revision `211`; source database/WAL/SHM readable at `RW=false`, write denied |
+| Output and receipts | Each cycle: one GPG/ZSTD + SHA1 pair, ownership `3134:3134`, mode `0600`; one start, one `Backup 01` zero-exit receipt, one wrapper-success message |
+| Full recovery | Checksum/decrypt/decompress/integrity/foreign-key checks passed; all 554 schema objects matched; original `.encryption_key`/`.jwt_secret`, AES-GCM value, and uploads preserved |
+| Access and repeat | Upload `200`, pre-upgrade session `/api/auth/me` `200`, owner `200`, nonmember `404`, anonymous `401`; all recovery/migration assertions passed again after restored-app force-recreation, without clock/expiry workarounds |
 | Retention and hardening | Previous v4-cleanup configuration only, rerun needed on the host/container for wrapper-owned retention: second cycle kept 47-hour pair, removed 49-hour pair; `CapEff=0`, `NoNewPrivs=1`, read-only root, writable `/tmp`, 1 GiB memory, PID `100`, data `0700`, keys `0600` |
-| Checks and cleanup      | 19 Compose/init/activation tests with BATS 1.14.0, 10 selected pre-commit checks, separate strict MkDocs build with 32 materialized link targets passed; four containers/four volumes/two networks removed, label queries empty                                              |
+| Checks and cleanup | 19 Compose/init/activation tests with BATS 1.14.0, 10 selected pre-commit checks, separate strict MkDocs build with 32 materialized link targets passed; four containers/four volumes/two networks removed, label queries empty |
 
 Direct-app checks did not exercise Pocket OIDC or Traefik. Keys/uploads stayed unchanged during writes;
 changing-upload coordination, ARM64, hardware/mobile, and production TrueNAS recovery remain unproven.
@@ -782,10 +782,10 @@ was released **2026-12-10**; under upstream's latest-only policy it replaced
 Trivy, run 2026-12-12 through mise with `--scanners vuln --severity HIGH,CRITICAL
 --ignore-unfixed --platform linux/amd64`:
 
-| Image   | Digest                                                                    | Base        | Fixable HIGH/CRITICAL |
-| ------- | ------------------------------------------------------------------------- | ----------- | --------------------- |
-| `5.2.2` | `sha256:593377c1aa873fca6d5b513b00abde369fbcfae22ec57754bf1a287e2682d1ee` | Debian 13.8 | 14 entries            |
-| `5.3.0` | `sha256:f65ad939cf6edc8528b5648bd065e554b252fc23a0664494fb891ecddceccf7d` | Debian 13.8 | None                  |
+| Image | Digest | Base | Fixable HIGH/CRITICAL |
+| - | - | - | - |
+| `5.2.2` | `sha256:593377c1aa873fca6d5b513b00abde369fbcfae22ec57754bf1a287e2682d1ee` | Debian 13.8 | 14 entries |
+| `5.3.0` | `sha256:f65ad939cf6edc8528b5648bd065e554b252fc23a0664494fb891ecddceccf7d` | Debian 13.8 | None |
 
 The `5.2.2` entries were CRITICAL CVE-2026-137199 and HIGH CVE-2026-137197/137198
 in npm cross-spawn `7.0.6`; HIGH CVE-2026-144292 in dompurify `3.4.17`; HIGH
@@ -812,11 +812,11 @@ filter, against the pinned index digest. Trivy resolved image ID
 `sha256:5a5a9738590d06966d54d65836b93a33f50066000341ebbf4c637ab9c6cfa156`
 (Debian 13.8).
 
-| Inventory        | Packages | Findings | HIGH/CRITICAL                                    | Fixable HIGH/CRITICAL |
-| ---------------- | -------- | -------- | ------------------------------------------------ | --------------------- |
-| Debian OS        | 264      | 562      | 89 entries, 35 unique CVEs (1 CRITICAL, 88 HIGH) | 0                     |
-| npm (`node-pkg`) | 498      | 1        | 0                                                | 0                     |
-| Go binaries      | 4        | 2        | 0                                                | 0                     |
+| Inventory | Packages | Findings | HIGH/CRITICAL | Fixable HIGH/CRITICAL |
+| - | - | - | - | - |
+| Debian OS | 264 | 562 | 89 entries, 35 unique CVEs (1 CRITICAL, 88 HIGH) | 0 |
+| npm (`node-pkg`) | 498 | 1 | 0 | 0 |
+| Go binaries | 4 | 2 | 0 | 0 |
 
 Every HIGH/CRITICAL entry is a Debian package with no fixed version (`affected`,
 or `fix_deferred` for Perl CVE-2026-9538). They span util-linux, GnuPG, Qt 6,
@@ -847,9 +847,9 @@ them only for `latest`/`beta` and a few rolling tags (`renovate.json5`; evaluati
 "Image is cleared." statement (2026-12-12) predates the
 version change; this review is the `5.3.0` evidence.
 
-| Image        | Maintenance / confidence | Notes                                                                                                         |
-| ------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| TREK `5.3.0` | Partial / medium         | Upstream latest-only support policy, frequent releases (5.2.2 on 2026-11-28, 5.3.0 on 2026-12-10), Dependabot |
+| Image | Maintenance / confidence | Notes |
+| - | - | - |
+| TREK `5.3.0` | Partial / medium | Upstream latest-only support policy, frequent releases (5.2.2 on 2026-11-28, 5.3.0 on 2026-12-10), Dependabot |
 
 ### Release Review 2026-12-05
 
@@ -865,14 +865,14 @@ The first three advisories below were published **2026-11-28**; supplied
 GitHub API evidence confirmed the other three on **2026-12-06**. All six
 include `5.1.4` in their affected ranges.
 
-| Advisory                                                                                        | Severity | Affected versions  | Fixed   | Status in `5.3.0` | Issue                                                                                                                                   |
-| ----------------------------------------------------------------------------------------------- | -------- | ------------------ | ------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| [GHSA-ggc6-wm39-6mcm](https://github.com/liketrek/TREK/security/advisories/GHSA-ggc6-wm39-6mcm) | MEDIUM   | `<=5.2.1`          | `5.2.2` | Fixed             | Removed trip member still receives already-joined WebSocket broadcasts                                                                  |
-| [GHSA-v9pf-4vxh-732f](https://github.com/liketrek/TREK/security/advisories/GHSA-v9pf-4vxh-732f) | LOW      | `<=5.2.1`          | `5.2.2` | Fixed             | Removed Journey contributor remains in studio presence                                                                                  |
-| [GHSA-m2m5-wpwm-ff74](https://github.com/liketrek/TREK/security/advisories/GHSA-m2m5-wpwm-ff74) | HIGH     | `>=3.0.0, <=5.2.1` | `5.2.2` | Fixed             | Password-reset links survive email change                                                                                               |
-| [GHSA-jjrp-qrgw-hh6x](https://github.com/liketrek/TREK/security/advisories/GHSA-jjrp-qrgw-hh6x) | HIGH     | `>=4.1.0, <=5.1.4` | `5.2.0` | Fixed             | A valid read-only public API key can be escalated to its owner's full session                                                           |
-| [GHSA-mvrg-q9p8-whp4](https://github.com/liketrek/TREK/security/advisories/GHSA-mvrg-q9p8-whp4) | HIGH     | `>=5.0.0, <=5.1.4` | `5.2.0` | Fixed             | A `4.3.3/4.3.4` admin-created account with a self-modified email, migrated to an affected release, can be mislinked to a later SSO user |
-| [GHSA-v8rq-hxr6-fj4x](https://github.com/liketrek/TREK/security/advisories/GHSA-v8rq-hxr6-fj4x) | MEDIUM   | `>=5.1.1, <=5.2.1` | `5.2.2` | Fixed             | Native sign-in codes issued by a browser session remain valid after that session ends                                                   |
+| Advisory | Severity | Affected versions | Fixed | Status in `5.3.0` | Issue |
+| - | - | - | - | - | - |
+| [GHSA-ggc6-wm39-6mcm](https://github.com/liketrek/TREK/security/advisories/GHSA-ggc6-wm39-6mcm) | MEDIUM | `<=5.2.1` | `5.2.2` | Fixed | Removed trip member still receives already-joined WebSocket broadcasts |
+| [GHSA-v9pf-4vxh-732f](https://github.com/liketrek/TREK/security/advisories/GHSA-v9pf-4vxh-732f) | LOW | `<=5.2.1` | `5.2.2` | Fixed | Removed Journey contributor remains in studio presence |
+| [GHSA-m2m5-wpwm-ff74](https://github.com/liketrek/TREK/security/advisories/GHSA-m2m5-wpwm-ff74) | HIGH | `>=3.0.0, <=5.2.1` | `5.2.2` | Fixed | Password-reset links survive email change |
+| [GHSA-jjrp-qrgw-hh6x](https://github.com/liketrek/TREK/security/advisories/GHSA-jjrp-qrgw-hh6x) | HIGH | `>=4.1.0, <=5.1.4` | `5.2.0` | Fixed | A valid read-only public API key can be escalated to its owner's full session |
+| [GHSA-mvrg-q9p8-whp4](https://github.com/liketrek/TREK/security/advisories/GHSA-mvrg-q9p8-whp4) | HIGH | `>=5.0.0, <=5.1.4` | `5.2.0` | Fixed | A `4.3.3/4.3.4` admin-created account with a self-modified email, migrated to an affected release, can be mislinked to a later SSO user |
+| [GHSA-v8rq-hxr6-fj4x](https://github.com/liketrek/TREK/security/advisories/GHSA-v8rq-hxr6-fj4x) | MEDIUM | `>=5.1.1, <=5.2.1` | `5.2.2` | Fixed | Native sign-in codes issued by a browser session remain valid after that session ends |
 
 `GHSA-jjrp-qrgw-hh6x` requires a valid public API key; even a read-only key
 can be escalated. Without any API key, this specific escalation does not apply.
@@ -905,11 +905,11 @@ notes above describe `5.1.4` and are kept as history.
 **146 raw OS HIGH/CRITICAL entries / 51 unique CVEs, zero fixed-distro HIGH/CRITICAL entries,
 zero npm/Go HIGH/CRITICAL**. Not global zero-CVE clearance or proof every raw finding is exploitable.
 
-| Image                       | Maintenance / confidence | Remaining gate                                                                                                                                                                                      |
-| --------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BusyBox `1.38.0`            | Unknown / medium         | Cleared by the owner on 2026-12-12 ("Image is cleared."). The same `fd8d9…` digest is pinned in 23 compose files in this repository. A broader exact-build maintenance/delivery review was not done |
-| nfrastack/db-backup `4.9.2` | Unmaintained tag / high  | Unsupported; exact backup-job risk conditionally [accepted until 2026-12-22](#temporary-backup-risk-exception-2026-11-22), no automatic renewal; owner review due                                   |
-| TREK `5.1.4`                | Partial / medium         | Superseded by the adopted `5.3.0`; kept as history                                                                                                                                                  |
+| Image | Maintenance / confidence | Remaining gate |
+| - | - | - |
+| BusyBox `1.38.0` | Unknown / medium | Cleared by the owner on 2026-12-12 ("Image is cleared."). The same `fd8d9…` digest is pinned in 23 compose files in this repository. A broader exact-build maintenance/delivery review was not done |
+| nfrastack/db-backup `4.9.2` | Unmaintained tag / high | Unsupported; exact backup-job risk conditionally [accepted until 2026-12-22](#temporary-backup-risk-exception-2026-11-22), no automatic renewal; owner review due |
+| TREK `5.1.4` | Partial / medium | Superseded by the adopted `5.3.0`; kept as history |
 
 The November 21 `dpkg` inventory confirmed apt/libapt `3.0.4` and zlib `1:1.3.dfsg+really1.3.1-1+deb13u1`:
 prior `CVE-2026-109518`, `CVE-2026-76844`, and `CVE-2026-85091` were **fixed in that artifact**.
@@ -921,12 +921,12 @@ Debian's `really2.9.14`. Unknown reachability is not safety. The
 [versioned policy](https://github.com/liketrek/TREK/blob/v5.1.4/SECURITY.md) provides latest-only
 support, Dependabot, and a 48-hour response target, not complete parser/base coverage.
 
-| Exact SHA256 artifact             | Digest                                                             |
-| --------------------------------- | ------------------------------------------------------------------ |
-| Backup index                      | `cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412` |
-| Backup scanned AMD64              | `af1a483f04a19427be307c356645adc887352f1e3432bb21bd8b60ccf12c4012` |
-| BusyBox TREK index                | `fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d` |
-| TREK `5.1.4` index                | `991ff5aa53244b25d5a8ea40361dc286cfc8211638044eabe12b9926729db5cc` |
+| Exact SHA256 artifact | Digest |
+| - | - |
+| Backup index | `cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412` |
+| Backup scanned AMD64 | `af1a483f04a19427be307c356645adc887352f1e3432bb21bd8b60ccf12c4012` |
+| BusyBox TREK index | `fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d` |
+| TREK `5.1.4` index | `991ff5aa53244b25d5a8ea40361dc286cfc8211638044eabe12b9926729db5cc` |
 | TREK `5.1.4` scanned/tested AMD64 | `d0ece755ef4cc365fe656d42ffbb274d9880df4616fce7ed0d2d4ac7a20bc349` |
 
 These `5.1.4` digests are superseded; the adopted `5.3.0` digest is listed under

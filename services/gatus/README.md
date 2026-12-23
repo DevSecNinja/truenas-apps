@@ -12,8 +12,8 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 ## Access
 
-| URL                            | Description                           |
-| ------------------------------ | ------------------------------------- |
+| URL | Description |
+| - | - |
 | `https://status.${DOMAINNAME}` | Status page (no auth — public-facing) |
 
 ## Architecture
@@ -33,21 +33,21 @@ The `gatus-sidecar` reads Docker labels (`gatus.*`) from running containers via 
 
 `config/config.yaml` defines two alert providers: `email` (SMTP, `NOTIFICATIONS_EMAIL_*`) and `custom` (a Home Assistant webhook). Both share the same `default-alert` behaviour:
 
-| Setting                     | Value   | Effect                                                                           |
-| --------------------------- | ------- | -------------------------------------------------------------------------------- |
-| `failure-threshold`         | `5`     | An alert fires after 5 consecutive failed checks                                 |
-| `success-threshold`         | `5`     | The alert resolves after 5 consecutive successful checks                         |
-| `send-on-resolved`          | `true`  | A message is also sent on resolution                                             |
+| Setting | Value | Effect |
+| - | - | - |
+| `failure-threshold` | `5` | An alert fires after 5 consecutive failed checks |
+| `success-threshold` | `5` | The alert resolves after 5 consecutive successful checks |
+| `send-on-resolved` | `true` | A message is also sent on resolution |
 | `minimum-reminder-interval` | Not set | No reminders: a long incident sends one alert at the start and one on resolution |
 
 At the 1-minute interval used by the static endpoints, an outage must last about five minutes before it alerts. Shorter outages show on the status page but send nothing.
 
-| Endpoint source                                                              | Alerts                                                                                               |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `config.yaml` endpoints that merge `endpoint-defaults` or `tcp-udp-defaults` | Email and custom                                                                                     |
-| `config.yaml` endpoints without either anchor (the DNS and ICMP checks)      | None                                                                                                 |
-| `docker-compose-cd` external endpoint                                        | Email only                                                                                           |
-| Sidecar-discovered containers                                                | Only with a `gatus.alerts` label, for example `gatus.alerts=[{"type": "email"}, {"type": "custom"}]` |
+| Endpoint source | Alerts |
+| - | - |
+| `config.yaml` endpoints that merge `endpoint-defaults` or `tcp-udp-defaults` | Email and custom |
+| `config.yaml` endpoints without either anchor (the DNS and ICMP checks) | None |
+| `docker-compose-cd` external endpoint | Email only |
+| Sidecar-discovered containers | Only with a `gatus.alerts` label, for example `gatus.alerts=[{"type": "email"}, {"type": "custom"}]` |
 
 A sidecar endpoint without `gatus.alerts` still appears on the status page but never notifies anyone. For routed services, the coverage check in `tests/monitoring/routers.bats` fails CI when the label is missing; see [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint) for the exact rule and the allowlist.
 
@@ -91,15 +91,15 @@ Keep the Renovate comment directly above `build:` when editing the compose file,
 
 ### Services
 
-| Container            | Role                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| `gatus-init`         | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
-| `gatus`              | Uptime monitor and status page                                                             |
-| `gatus-db-upgrade`   | One-shot: pgautoupgrade for automatic Postgres major version upgrades                      |
-| `gatus-db`           | PostgreSQL database for historical uptime data                                             |
-| `gatus-db-backup`    | One-shot nightly backup sidecar (restarted by `dccd.sh`)                                   |
-| `gatus-sidecar`      | Auto-generates monitoring config from Docker labels via socket proxy                       |
-| `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access                                     |
+| Container | Role |
+| - | - |
+| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
+| `gatus` | Uptime monitor and status page |
+| `gatus-db-upgrade` | One-shot: pgautoupgrade for automatic Postgres major version upgrades |
+| `gatus-db` | PostgreSQL database for historical uptime data |
+| `gatus-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`) |
+| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy |
+| `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access |
 
 ### Config Management
 

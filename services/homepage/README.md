@@ -12,8 +12,8 @@ With 20+ services running, you need a single entry point that shows what's avail
 
 ## Access
 
-| URL                          | Description                                                      |
-| ---------------------------- | ---------------------------------------------------------------- |
+| URL | Description |
+| - | - |
 | `https://apps.${DOMAINNAME}` | Dashboard (no forward-auth — Homepage uses `chain-no-auth@file`) |
 
 ## Architecture
@@ -25,10 +25,10 @@ With 20+ services running, you need a single entry point that shows what's avail
 
 ### Services
 
-| Container               | Role                                                                                             |
-| ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `homepage`              | Dashboard web UI — reads config from `./config` (`:ro`) and discovers services via Docker labels |
-| `homepage-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `POST=0`)                |
+| Container | Role |
+| - | - |
+| `homepage` | Dashboard web UI — reads config from `./config` (`:ro`) and discovers services via Docker labels |
+| `homepage-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `POST=0`) |
 
 ### Config Management
 
