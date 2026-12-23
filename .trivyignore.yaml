@@ -880,7 +880,7 @@ vulnerabilities:
   # path and the x/net version, not the image digest, so any other Traefik
   # build with x/net 0.63.0 at this path is covered too: re-review this entry
   # on every Traefik image update. Other findings and other x/net versions are
-  # reported again. Approval record in services/traefik/README.md.
+  # reported again. Approval record and risk statement in PR #1710.
   - id: CVE-2026-97044
     paths:
       - usr/bin/traefik
