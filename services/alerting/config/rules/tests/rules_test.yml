@@ -1,0 +1,167 @@
+---
+# vmalert-tool unit tests for the metrics rules (issue #1654). Run:
+#   podman run --rm --tmpfs /tmp -w /rules/tests -v ./services/alerting/config/rules:/rules:ro \
+#     docker.io/victoriametrics/vmalert-tool:<version> unittest --files=/rules/tests/*.yml
+rule_files:
+  - ../metrics/*.yml
+evaluation_interval: 1m
+
+tests:
+  - name: uncorrectable ECC errors fire at once
+    interval: 1m
+    input_series:
+      - series: 'node_edac_uncorrectable_errors_total{controller="0"}'
+        values: "0 0 0 2 2 2"
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: host
+        alertname: EdacUncorrectableErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              controller: "0"
+            exp_annotations:
+              summary: Memory controller 0 reported uncorrectable ECC errors
+              description: "2 uncorrectable errors in 10 minutes. Bursts right after a cold boot match the known ie31200_edac
+                issue in #1643."
+  - name: no ECC errors, no alert
+    interval: 1m
+    input_series:
+      - series: 'node_edac_correctable_errors_total{controller="0"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: host
+        alertname: EdacCorrectableErrors
+        exp_alerts: []
+  - name: a writable filesystem below 5% raises both severities after 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{instance="svlnas",device="pool/a",mountpoint="/mnt/a",fstype="zfs"}'
+        values: "4x40"
+      - series: 'node_filesystem_size_bytes{instance="svlnas",device="pool/a",mountpoint="/mnt/a",fstype="zfs"}'
+        values: "100x40"
+      - series: 'node_filesystem_readonly{instance="svlnas",device="pool/a",mountpoint="/mnt/a",fstype="zfs"}'
+        values: "0x40"
+      - series: 'node_filesystem_avail_bytes{instance="svlnas",device="ro",mountpoint="/ro",fstype="ext4"}'
+        values: "1x40"
+      - series: 'node_filesystem_size_bytes{instance="svlnas",device="ro",mountpoint="/ro",fstype="ext4"}'
+        values: "100x40"
+      - series: 'node_filesystem_readonly{instance="svlnas",device="ro",mountpoint="/ro",fstype="ext4"}'
+        values: "1x40"
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: host
+        alertname: FilesystemAlmostFull
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: host
+        alertname: FilesystemAlmostFull
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: svlnas
+              device: pool/a
+              mountpoint: /mnt/a
+              fstype: zfs
+            exp_annotations:
+              summary: /mnt/a has less than 10% free space
+              description: 4% free on /mnt/a (zfs).
+          - exp_labels:
+              severity: critical
+              instance: svlnas
+              device: pool/a
+              mountpoint: /mnt/a
+              fstype: zfs
+            exp_annotations:
+              summary: /mnt/a has less than 5% free space
+              description: 4% free on /mnt/a (zfs).
+  - name: syslog silence fires after 30 minutes without lines plus 10 minutes
+    interval: 1m
+    input_series:
+      - series: 'truenas_syslog_received_lines_total{job="vector-syslog"}'
+        values: "1+1x10 11x60"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: truenas
+        alertname: TrueNASSyslogSilent
+        exp_alerts: []
+      - eval_time: 55m
+        groupname: truenas
+        alertname: TrueNASSyslogSilent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: No TrueNAS syslog line reached vector-syslog for 30 minutes
+              description: Check the TrueNAS syslog server settings, syslog-ng and the vector-syslog container.
+  - name: a missing syslog counter also fires
+    interval: 1m
+    input_series:
+      - series: 'up{job="vmagent"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: truenas
+        alertname: TrueNASSyslogSilent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: No TrueNAS syslog line reached vector-syslog for 30 minutes
+              description: Check the TrueNAS syslog server settings, syslog-ng and the vector-syslog container.
+  - name: a scrape target down for 10 minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="traefik",instance="svlnas"}'
+        values: "1 1 0x15"
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: pipeline
+        alertname: ScrapeTargetDown
+        exp_alerts: []
+      - eval_time: 14m
+        groupname: pipeline
+        alertname: ScrapeTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: traefik
+              instance: svlnas
+            exp_annotations:
+              summary: vmagent cannot scrape traefik (svlnas)
+              description: The target has not answered for 10 minutes; its metrics and the alerts on them are stale.
+  - name: rule evaluation errors
+    interval: 1m
+    input_series:
+      - series: 'vmalert_execution_errors_total{instance="vmalert-logs",job="vmalert"}'
+        values: "0 0 3 3 3"
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: pipeline
+        alertname: VmalertRuleErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: vmalert-logs
+              job: vmalert
+            exp_annotations:
+              summary: vmalert-logs failed to evaluate rules
+              description: 3 evaluation errors in 15 minutes. Rules that fail to run cannot fire.
+  - name: VictoriaLogs near its disk cap
+    interval: 5m
+    input_series:
+      - series: 'vl_data_size_bytes{type="storage"}'
+        values: "20000000000x20"
+      - series: 'vl_data_size_bytes{type="indexdb"}'
+        values: "100000000x20"
+    alert_rule_test:
+      - eval_time: 70m
+        groupname: storage
+        alertname: VictoriaLogsNearDiskCap
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: VictoriaLogs uses 18.72GiB of its 20 GiB cap
+              description: Older logs are dropped once the cap is reached. Raise VL_MAX_DISK or reduce log volume.

@@ -1,0 +1,16 @@
+---
+# Database backup sidecars (issue #1654). Each *-db-backup container logs to
+# VictoriaLogs through Vector; any error line in the last interval fires.
+groups:
+  - name: backups
+    type: vlogs
+    interval: 5m
+    rules:
+      - alert: DbBackupErrors
+        expr: '{job="docker"} container:~"-db-backup$" (i(error) OR i(failed)) | stats by (container) count() as errors |
+          filter errors:>0'
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.container }} logged backup errors"
+          description: "{{ $value }} error lines in 5 minutes. Check the container log and docs/BACKUP.md."

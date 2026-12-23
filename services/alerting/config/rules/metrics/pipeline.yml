@@ -1,0 +1,45 @@
+---
+# The monitoring pipeline itself (issue #1654): scrapes, remote write, rule
+# evaluation and notification delivery.
+groups:
+  - name: pipeline
+    interval: 1m
+    rules:
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "vmagent cannot scrape {{ $labels.job }} ({{ $labels.instance }})"
+          description: "The target has not answered for 10 minutes; its metrics and the alerts on them are stale."
+      - alert: VmagentRemoteWriteBacklog
+        expr: sum(vmagent_remotewrite_pending_data_bytes) > 100e6
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "vmagent has {{ $value | humanize1024 }}B queued for VictoriaMetrics"
+          description: "The disk queue keeps growing, so VictoriaMetrics is not accepting writes."
+      - alert: VmalertRuleErrors
+        expr: increase(vmalert_execution_errors_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} failed to evaluate rules"
+          description: "{{ $value }} evaluation errors in 15 minutes. Rules that fail to run cannot fire."
+      - alert: VmalertNotifyErrors
+        expr: increase(vmalert_alerts_send_errors_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} cannot reach Alertmanager"
+          description: "{{ $value }} failed sends in 15 minutes."
+      - alert: AlertmanagerNotificationsFailing
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Alertmanager fails to deliver {{ $labels.integration }} notifications"
+          description: "{{ $value }} failures in 15 minutes. This alert may not arrive by the same channel; the Gatus Alerts
+            firing check shows it."

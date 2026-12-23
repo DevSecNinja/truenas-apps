@@ -1,0 +1,55 @@
+---
+# Host health from node_exporter (issue #1654).
+groups:
+  - name: host
+    interval: 1m
+    rules:
+      # A real uncorrectable error kills processes or panics the kernel. The
+      # ie31200_edac driver also reports spurious bursts after a cold boot on
+      # this board (issue #1643); either way the fix needs a look.
+      - alert: EdacUncorrectableErrors
+        expr: increase(node_edac_uncorrectable_errors_total[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Memory controller {{ $labels.controller }} reported uncorrectable ECC errors"
+          description: "{{ $value }} uncorrectable errors in 10 minutes. Bursts right after a cold boot match the known ie31200_edac
+            issue in #1643."
+      - alert: EdacCorrectableErrors
+        expr: increase(node_edac_correctable_errors_total[24h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memory controller {{ $labels.controller }} corrected ECC errors"
+          description: "{{ $value }} corrected errors in 24 hours. A rising count points at a failing DIMM."
+      - alert: FilesystemAlmostFull
+        expr: |
+          (node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.10)
+            and on (instance, device, mountpoint) node_filesystem_readonly == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mountpoint }} has less than 10% free space"
+          description: "{{ $value | humanizePercentage }} free on {{ $labels.mountpoint }} ({{ $labels.fstype }})."
+      - alert: FilesystemAlmostFull
+        expr: |
+          (node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.05)
+            and on (instance, device, mountpoint) node_filesystem_readonly == 0
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.mountpoint }} has less than 5% free space"
+          description: "{{ $value | humanizePercentage }} free on {{ $labels.mountpoint }} ({{ $labels.fstype }})."
+      - alert: FilesystemFillsIn24h
+        expr: |
+          (predict_linear(node_filesystem_avail_bytes[6h], 86400) < 0)
+            and on (instance, device, mountpoint) (node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.25)
+            and on (instance, device, mountpoint) node_filesystem_readonly == 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mountpoint }} fills up within 24 hours at the current rate"
+          description: "Linear prediction over the last 6 hours; less than 25% is free now."

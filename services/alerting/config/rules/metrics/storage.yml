@@ -1,0 +1,25 @@
+---
+# VictoriaMetrics and VictoriaLogs storage (issue #1654).
+groups:
+  - name: storage
+    interval: 5m
+    rules:
+      # 20 GiB matches -retention.maxDiskSpaceUsageBytes (VL_MAX_DISK) in
+      # services/victoria/compose.yaml. At the cap VictoriaLogs drops the
+      # oldest days, so retention silently shrinks below 30 days.
+      - alert: VictoriaLogsNearDiskCap
+        expr: sum(vl_data_size_bytes) > 0.9 * 20 * 1024 * 1024 * 1024
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "VictoriaLogs uses {{ $value | humanize1024 }}B of its 20 GiB cap"
+          description: "Older logs are dropped once the cap is reached. Raise VL_MAX_DISK or reduce log volume."
+      - alert: VictoriaMetricsDiskFillsIn7d
+        expr: predict_linear(vm_free_disk_space_bytes[1d], 7 * 86400) < 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The VictoriaMetrics dataset fills up within 7 days at the current rate"
+          description: "{{ $value | humanize1024 }}B free predicted in 7 days."
