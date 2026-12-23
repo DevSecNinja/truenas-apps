@@ -8,7 +8,7 @@
           "rules": [{"id": "fixture-dhi-binary"}]
         }
       },
-      "results": [{"ruleId": "fixture-dhi-binary", "message": {"text": "offline dhi binary fixture finding"}}]
+      "results": [{"ruleId": "fixture-dhi-binary", "ruleIndex": 0, "message": {"text": "offline dhi binary fixture finding"}}]
     }
   ]
 }

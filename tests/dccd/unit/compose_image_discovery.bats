@@ -236,6 +236,9 @@ trivy image ${gate} --show-suppressed --pkg-types library --detection-priority c
   run jq -c '[(.runs | length), [.runs[0].results[].ruleId], [.runs[0].tool.driver.rules[].id]]' \
     "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
   assert_output '[1,["fixture-dhi","fixture-dhi-binary"],["fixture-dhi","fixture-dhi-binary"]]'
+  # Each pass numbers its rules from 0; a kept ruleIndex would point at the wrong rule.
+  run jq -c '[.runs[0].results[] | has("ruleIndex")]' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+  assert_output '[false,false]'
   run jq -r '.runs[0].results[1].message.text' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
   assert_output "offline dhi binary fixture finding"$'\n'"Image: ${DISCOVERY_DHI_IMAGE}"
   run grep -F "| ${DISCOVERY_DHI_IMAGE} |" "${GITHUB_STEP_SUMMARY}"
@@ -261,6 +264,19 @@ trivy image ${gate} --show-suppressed --pkg-types library --detection-priority c
   assert_output --partial "::error::trivy scan failed for dhi.io/redis:8-debian13"
   assert_output --partial "1 image scan(s) failed"
   assert_file_not_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images.sarif"
+  assert_file_not_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+}
+
+@test "gha_trivy_image_scan: an empty dhi.io binary pass fails the image instead of being dropped" {
+  discovery_mock_monitors
+  export DOCKERHUB_USERNAME=fixture-user DOCKERHUB_TOKEN=fixture-token DISCOVERY_DHI_USER=fixture-user
+  : >"${DISCOVERY_TMPDIR}/empty.sarif"
+  export DISCOVERY_DHI_SARIF="${DISCOVERY_FIXTURES}/scan-dhi.sarif" DISCOVERY_DHI_LIB_SARIF="${DISCOVERY_TMPDIR}/empty.sarif"
+  mkdir -p services/dhi-fixture
+  printf 'services:\n  app:\n    image: dhi.io/redis:8-debian13\n' >services/dhi-fixture/compose.yaml
+  run bash "${REPO_ROOT}/scripts/gha-trivy-image-scan.sh"
+  assert_failure
+  assert_output --partial "::error::trivy scan failed for dhi.io/redis:8-debian13"
   assert_file_not_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
 }
 

@@ -91,6 +91,8 @@ trivy_with_dhi_vex() {
 }
 
 # Writes the results of several SARIF files as one run: combine_sarif OUTPUT FILE...
+# Each input numbers its rules from 0, so a result's ruleIndex is only valid in
+# its own file. It is dropped; ruleId identifies the rule in the merged run.
 combine_sarif() {
     local output="$1"
     shift
@@ -104,10 +106,15 @@ combine_sarif() {
                     "rules": ([.[].runs[].tool.driver.rules[]?] | unique_by(.id))
                 })
             },
-            "results": [.[].runs[].results[]],
+            "results": [.[].runs[].results[] | del(.ruleIndex)],
             "artifacts": ([.[].runs[].artifacts[]?] | unique_by(.location.uri))
         }]
     }' "$@" >"${output}"
+}
+
+# Succeeds when FILE holds exactly one JSON object.
+single_json_document() {
+    jq -e -s 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1
 }
 
 # Scans one image: scan_image IMAGE FORMAT OUTPUT TRIVY_ARG...
@@ -132,6 +139,9 @@ scan_image() {
         status=1
     elif ! trivy_with_dhi_vex image "$@" --pkg-types library --detection-priority comprehensive \
         --format "${format}" --output "${output}.lib" "${image}"; then
+        status=1
+    elif ! single_json_document "${output}.os" || ! single_json_document "${output}.lib"; then
+        # jq -s would silently drop an empty pass and close its alerts.
         status=1
     elif [[ "${format}" == sarif ]]; then
         combine_sarif "${output}" "${output}.os" "${output}.lib" 2>/dev/null || status=1
