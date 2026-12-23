@@ -402,7 +402,7 @@ approved.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alerting/compose.yaml` (alertmanager), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alerting/compose.yaml` (alertmanager, vmalert-metrics, vmalert-logs), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
@@ -2210,6 +2210,7 @@ flowchart LR
 | `vmagent-frontend` | `vmagent`, Traefik | IPv4-only, pinned `172.30.100.144/29`; vmagent's scrape of the [metrics entrypoint](#metrics-scrape-entrypoint) and the `vmagent-monitor` router only |
 | `vmagent-backend` | `vmagent`, `node-exporter` | Internal; the only path to node_exporter |
 | `victoria-backend` | `vmagent`, `victoria-metrics`, `victoria-logs`, Vector | Internal, owned by the Victoria stack; vmagent's write path |
+| `alerting-backend` | `vmagent`, `alertmanager`, `vmalert-metrics`, `vmalert-logs` | Internal, owned by the [Alerting](#alerting-network-and-access-model) stack; vmagent's `vmalert` and `alertmanager` scrapes |
 | `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each `<app>-db-exporter` | Internal, external to this stack; the PostgreSQL exporter scrapes |
 
 node_exporter mounts the host `/`, `/proc` and `/sys` read-only and joins
@@ -2227,7 +2228,8 @@ reaches `vmagent-monitor` (``Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) &&
 
 ### Alerting Network and Access Model
 
-[Alerting](services/alerting.md) runs Prometheus Alertmanager on svlnas.
+[Alerting](services/alerting.md) runs Prometheus Alertmanager and two vmalert
+instances on svlnas.
 Unbound resolves `alertmanager.${DOMAINNAME}` to `${IP_SVLNAS}`, and Traefik
 joins the stack's internal `alerting-frontend` bridge. The UI router
 `alertmanager-rtr` uses `chain-auth@file`: Alertmanager has no native OIDC,
@@ -2241,23 +2243,30 @@ flowchart LR
     Gatus["Gatus"] --> Mon["Traefik monitoring: GET /-/healthy"]
     FA -->|"alerting-frontend"| AM["alertmanager :9093"]
     Mon -->|"alerting-frontend"| AM
+    VS["victoria-metrics, victoria-logs"] -->|"victoria-backend"| VMA["vmalert-metrics, vmalert-logs :8880"]
+    VMA -->|"alerting-backend"| AM
     AM -->|"alerting-egress"| Out["SMTP relay and Home Assistant webhook"]
 ```
 
 | Network | Members | Access |
 | - | - | - |
-| `alerting-frontend` | `alertmanager`, Traefik | Internal; routers `alertmanager-rtr` (`https`) and `alertmanager-monitor` (`monitoring`) |
-| `alerting-backend` | `alertmanager` | Internal; reserved for vmalert's notifier path ([#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655)). No Traefik |
+| `alerting-frontend` | `alertmanager`, `vmalert-metrics`, `vmalert-logs`, Traefik | Internal; routers `alertmanager-rtr` (`https`), `alertmanager-monitor`, `vmalert-metrics-monitor` and `vmalert-logs-monitor` (`monitoring`) |
+| `alerting-backend` | `alertmanager`, `vmalert-metrics`, `vmalert-logs`, vmagent | Internal; the vmalert notifier path and vmagent's scrape. No Traefik |
 | `alerting-egress` | `alertmanager` | Bridge with an internet route; SMTP and the Home Assistant webhook |
+| `victoria-backend` | `vmalert-metrics`, `vmalert-logs`, `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal, owned by the Victoria stack; vmalert's queries, remote write and remote read |
 
-All three networks are IPv4-only and pin no subnet: nothing depends on their
+All three networks the stack owns are IPv4-only and pin no subnet: nothing depends on their
 addresses. Alertmanager is the only container in the alerting stack with
-egress. It never joins `victoria-backend`, because anything on that network
+egress; the vmalerts never join `alerting-egress`. Alertmanager never joins `victoria-backend`, because anything on that network
 can call VictoriaMetrics' unauthenticated write and delete API. Gatus reaches
 `alertmanager-monitor`
 (``Host(`alertmanager.${DOMAINNAME}`) && Path(`/-/healthy`) && Method(`GET`)``,
 `chain-no-auth@file`) through Traefik's monitoring IP with a
-`Host: alertmanager.${DOMAINNAME}` header.
+`Host: alertmanager.${DOMAINNAME}` header. It reaches `vmalert-metrics-monitor`
+and `vmalert-logs-monitor` (exact ``Path(`/health`)`` and `GET`) the same way,
+with a `Host: vmalert-metrics.${DOMAINNAME}` or
+`Host: vmalert-logs.${DOMAINNAME}` header, so they need no DNS record. vmalert
+has no UI router.
 
 ### Forward Auth Login Providers
 
@@ -2529,6 +2538,8 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | `victoria-metrics-monitor` | `/health` | |
 | `victoria-metrics-query-monitor` | `/api/v1/query` | Static endpoint in `services/gatus/config/config.yaml`; instant queries only, any metric readable by the Gatus subnet |
 | `vmagent-monitor` | `/health` | vmagent on `172.30.100.146:8429`; no UI router and no DNS record |
+| `vmalert-logs-monitor` | `/health` | `vmalert-logs` on `:8880`; no UI router and no DNS record |
+| `vmalert-metrics-monitor` | `/health` | `vmalert-metrics` on `:8880`; no UI router and no DNS record |
 
 An upstream release can rename the changedetection static asset; the check then fails until the `Path()` and `gatus.url` point at a file that exists. See [changedetection.io monitoring](services/changedetection.md#monitoring) and [Pocket ID monitoring](services/pocket-id.md#monitoring).
 

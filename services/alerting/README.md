@@ -2,29 +2,30 @@
 
 [Prometheus Alertmanager](https://github.com/prometheus/alertmanager) groups,
 silences, inhibits and routes alerts for svlnas. It sends them by email and
-to a Home Assistant webhook. Tracked in
-[#1652](https://github.com/DevSecNinja/truenas-apps/issues/1652); this change
-closes [#1659](https://github.com/DevSecNinja/truenas-apps/issues/1659).
+to a Home Assistant webhook. Two
+[vmalert](https://docs.victoriametrics.com/victoriametrics/vmalert/)
+instances evaluate the alert rules against VictoriaMetrics and VictoriaLogs.
+Tracked in [#1652](https://github.com/DevSecNinja/truenas-apps/issues/1652);
+Alertmanager came with
+[#1659](https://github.com/DevSecNinja/truenas-apps/issues/1659) and vmalert
+with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
 
 ## Why
 
 - **Gatus keeps its role.** [Gatus](gatus.md) stays the "is it up, is it
     flowing" layer and the status page.
-- **Rules move to vmalert.** Alert rules over the metrics in
+- **Rules move to vmalert.** Alert rules over the metrics and logs in
     [Victoria](victoria.md) move to vmalert, which sends the alerts to
     Alertmanager. Alertmanager owns grouping, silences, inhibition and
     routing.
-- **Nothing fires yet.** This change adds Alertmanager only. There are no
-    rules, so no alert reaches it until vmalert lands in
-    [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
+- **Only the heartbeat fires for now.** The only rule is `Watchdog`, which
+    always fires and goes to the `blackhole` receiver; see [Rules](#rules).
 
 <!-- dprint-ignore -->
 !!! note "Follow-up changes"
     These follow in later pull requests, tracked in
     [#1652](https://github.com/DevSecNinja/truenas-apps/issues/1652):
 
-    - vmalert, which evaluates the rules and sends to Alertmanager
-      ([#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655))
     - the vmalert UI proxy
       ([#1653](https://github.com/DevSecNinja/truenas-apps/issues/1653))
     - the Gatus bridge
@@ -34,10 +35,17 @@ closes [#1659](https://github.com/DevSecNinja/truenas-apps/issues/1659).
 
 ## Compose Files
 
-- `services/alerting/compose.yaml`: init and Alertmanager.
+- `services/alerting/compose.yaml`: init, Alertmanager, `vmalert-metrics`
+    and `vmalert-logs`.
 - `services/alerting/config/alertmanager.yml`: the routing template, mounted
     read-only into `alerting-init`, which renders it; see
     [Config Rendering](#config-rendering).
+- `services/alerting/config/rules/metrics/*.yml` and
+    `services/alerting/config/rules/logs/*.yml`: the vmalert rules, mounted
+    read-only; see [Rules](#rules).
+- `services/vmagent/compose.yaml` and `services/vmagent/config/scrape.yml`:
+    vmagent joins `alerting-backend` and scrapes the jobs `vmalert` and
+    `alertmanager`; see [vmagent](vmagent.md#scrape-jobs).
 - `services/alerting/secret.sops.env`: encrypted; see [Secrets](#secrets).
 - `services/traefik/compose.yaml`: Traefik joins `alerting-frontend`.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: A record for
@@ -46,6 +54,9 @@ closes [#1659](https://github.com/DevSecNinja/truenas-apps/issues/1659).
     UID/GID 3150, `admin_group_member: false`).
 - `tests/truenas-prep-app/integration/app_registry.bats`: expects the
     `alerting` registry entry.
+- `tests/alerting/compose.bats`: offline checks, including the two vmalert
+    instances, their monitor routers, the `Watchdog` route and the vmagent
+    scrape. `tests/vmagent/config.bats` expects the two new jobs.
 
 ## Access
 
@@ -57,8 +68,12 @@ closes [#1659](https://github.com/DevSecNinja/truenas-apps/issues/1659).
 | Homepage | `Alertmanager` tile (`alertmanager.svg`) in the Infrastructure group |
 | Gatus | ``Host(`alertmanager.${DOMAINNAME}`) && Path(`/-/healthy`) && Method(`GET`)`` through router `alertmanager-monitor` on the `monitoring` entrypoint |
 
-Gatus alerts on the monitor by email and through the custom provider; see
-[Gatus alerting](gatus.md#alerting).
+Gatus also probes `GET /health` on each vmalert through the routers
+`vmalert-metrics-monitor` and `vmalert-logs-monitor`, with a
+`Host: vmalert-metrics.${DOMAINNAME}` or `Host: vmalert-logs.${DOMAINNAME}`
+header, so they need no DNS record. vmalert has no UI router; #1653 shows it
+through VMUI and the VictoriaLogs UI. Gatus alerts on all three monitors by
+email and through the custom provider; see [Gatus alerting](gatus.md#alerting).
 
 Alertmanager has no native OIDC. It supports only basic auth and TLS on its
 web server. Forward Auth is the outer gate for the UI and the API, which
@@ -74,9 +89,11 @@ flowchart LR
     User["Browser"] --> FA["Traefik https: chain-auth"]
     FA -->|"alerting-frontend"| AM
     Gatus["Gatus"] -->|"Traefik monitoring: GET /-/healthy"| AM
-    VMAlert["vmalert (planned)"] -.->|"alerting-backend"| AM
-    AM -->|"alerting-egress"| SMTP["SMTP relay"]
-    AM -->|"alerting-egress"| HA["Home Assistant webhook via Traefik"]
+    VS["victoria-metrics, victoria-logs"] -->|"victoria-backend: queries"| VMM["vmalert-metrics :8880"]
+    VS -->|"victoria-backend: queries"| VML["vmalert-logs :8880"]
+    VMM -->|"alerting-backend"| AM
+    VML -->|"alerting-backend"| AM
+    AM -->|"alerting-egress"| Out["SMTP relay and Home Assistant webhook"]
 ```
 
 ### Services
@@ -87,6 +104,8 @@ All image references are digest-pinned in `compose.yaml`.
 | - | - | - |
 | `alerting-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`, only `CHOWN`. Fails when a required secret is empty, `GENERATE` or `CHANGE_ME`, renders the template to `./data/config/alertmanager.yml` (`root:3150`, `0440`, directory `0750`) and creates `./data/alertmanager` as `3150:3150`, mode `0700`. Never touches `./config` |
 | `alertmanager` | `dhi.io/alertmanager:0.35.1-debian13` | Docker Hardened Image (multi-arch index, amd64 and arm64); runs as `3150:3150`; serves `:9093`. Clustering is off: `--cluster.listen-address=` is empty, so there is no gossip port `9094` |
+| `vmalert-logs` | `dhi.io/victoriametrics-vmalert:1.156.0-debian13` | Docker Hardened Image (multi-arch index, no shell); runs as `3150:3150`; serves `:8880`; evaluates `config/rules/logs/*.yml` against VictoriaLogs. Starts after Alertmanager is healthy |
+| `vmalert-metrics` | `dhi.io/victoriametrics-vmalert:1.156.0-debian13` | Same image and identity; evaluates `config/rules/metrics/*.yml` against VictoriaMetrics. Starts after Alertmanager is healthy |
 
 Every container sets `no-new-privileges`, `cap_drop: ALL`, a read-only root
 filesystem, a memory limit and `pids_limit: 100`. Alertmanager adds a `/tmp`
@@ -94,14 +113,19 @@ tmpfs.
 
 The hardened image has no shell. The health check runs
 `amtool --alertmanager.url=http://127.0.0.1:9093 silence query --quiet`,
-which fails when the API does not answer. The `config.sha256` label recreates
-Alertmanager when `./config` changes; see
+which fails when the API does not answer. The vmalert hardened image has no
+shell and no probe tool, so both vmalert health checks are disabled; dccd
+treats a running container without a health check as healthy, and Gatus
+probes `/health`. The `config.sha256` label recreates Alertmanager and both
+vmalerts when `./config` changes; see
 [Config-Change Container Recreation](../ARCHITECTURE.md#config-change-container-recreation).
 
 | Container | Memory limit |
 | - | - |
 | `alerting-init` | `64m` |
 | `alertmanager` | `${ALERTMANAGER_MEM_LIMIT:-128m}` |
+| `vmalert-logs` | `${VMALERT_MEM_LIMIT:-128m}` |
+| `vmalert-metrics` | `${VMALERT_MEM_LIMIT:-128m}` |
 
 ### Config Rendering
 
@@ -126,20 +150,29 @@ API and UI show secret fields as `<secret>`.
 
 | Network | Members | Access |
 | - | - | - |
-| `alerting-frontend` | `alertmanager`, Traefik | Internal IPv4-only bridge owned by this stack; the UI router and the monitor router |
-| `alerting-backend` | `alertmanager` | Internal IPv4-only bridge owned by this stack; vmalert's notifier path from #1655. No Traefik |
+| `alerting-frontend` | `alertmanager`, both vmalerts, Traefik | Internal IPv4-only bridge owned by this stack; the Alertmanager UI router and the three monitor routers |
+| `alerting-backend` | `alertmanager`, both vmalerts, vmagent | Internal IPv4-only bridge owned by this stack; the vmalert notifier path and vmagent's scrape. No Traefik |
 | `alerting-egress` | `alertmanager` | IPv4-only bridge with an internet route, owned by this stack; the SMTP relay and the Home Assistant webhook |
+| `victoria-backend` | Both vmalerts, `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal, owned by the [Victoria](victoria.md) stack; vmalert's queries, remote write and remote read |
 | None | `alerting-init` | `network_mode: none` |
 
-Alertmanager is the only container in the stack with an internet route. It
-never joins `victoria-backend`: anything on that network can call
-VictoriaMetrics' unauthenticated write and delete API.
+Alertmanager is the only container in the stack with an internet route; the
+vmalerts never join `alerting-egress`. Alertmanager never joins
+`victoria-backend`: anything on that network can call VictoriaMetrics'
+unauthenticated write and delete API. Its own API on `alerting-backend` has
+no authentication either, so only the two vmalerts and vmagent join that
+network.
+
+The stack joins the external `victoria-backend`, and vmagent joins the
+external `alerting-backend`. dccd retries an app after the others when an
+external network does not exist yet.
 
 No network pins a subnet. Nothing depends on the addresses (no `ClientIP`
 rule, `ipAllowList` or static address), so no `172.30.100.x` block is
 allocated. This was checked on 2026-12-22 against `main` and the open pull
-requests #1619, #1624, #1633, #1634, #1649 and #1650. All three networks are
-new, so Traefik joining `alerting-frontend` needs no DCCD pause (see
+requests #1619, #1624, #1633, #1634, #1649 and #1650. Traefik, vmagent and
+the vmalerts only join networks, which needs no DCCD pause; only a change to
+an existing network does (see
 [Changing an Existing Docker Network](../CONTRIBUTING.md#changing-an-existing-docker-network)).
 See the
 [Alerting network and access model](../ARCHITECTURE.md#alerting-network-and-access-model).
@@ -149,9 +182,32 @@ See the
 | Host path | Container path | Mode | Owner |
 | - | - | - | - |
 | `./config` | `/template` in `alerting-init` | Read-only | Git |
+| `./config/rules` | `/etc/vmalert/rules` in both vmalerts | Read-only | Git |
 | `./data` | `/data` in `alerting-init` | Read-write | Root |
 | `./data/config` | `/etc/alertmanager` in `alertmanager` | Read-only | `root:3150`, `0750`; file `0440` |
 | `./data/alertmanager` | `/alertmanager` in `alertmanager` | Read-write | `3150:3150`, `0700` |
+
+## Rules
+
+One vmalert instance takes exactly one `-datasource.url`, so the stack runs
+two:
+
+| Instance | Datasource | Rules | Extra flags |
+| - | - | - | - |
+| `vmalert-metrics` | `http://victoria-metrics:8428` | `config/rules/metrics/*.yml` (MetricsQL) | None |
+| `vmalert-logs` | `http://victoria-logs:9428` | `config/rules/logs/*.yml` (LogsQL); empty for now, and vmalert starts without rules | `-rule.defaultRuleType=vlogs`, `-rule.evalDelay=10s` |
+
+Both evaluate every minute (`-evaluationInterval=1m`), add
+`host=svlnas` (`-external.label`) and send to `http://alertmanager:9093`.
+Both remote-write and remote-read `victoria-metrics`: alert state is stored
+as the `ALERTS` and `ALERTS_FOR_STATE` series and restored after a restart,
+so vmalert keeps no local state and has no `./data` path.
+
+`config/rules/metrics/watchdog.yml` holds the first rule: `Watchdog` in group
+`meta`, `expr: vector(1)`, `severity: none`. It always fires. Alertmanager
+routes it to `blackhole` until the Gatus heartbeat in
+[#1658](https://github.com/DevSecNinja/truenas-apps/issues/1658) turns it
+into a dead man's switch for the vmalert to Alertmanager path.
 
 ## Routing
 
@@ -167,7 +223,7 @@ order; the first match wins.
 
 | Receiver | Delivers to |
 | - | - |
-| `blackhole` | Nothing. A later change in #1652 sends the always-firing `Watchdog` alert to a Gatus heartbeat |
+| `blackhole` | Nothing. The Gatus heartbeat in #1658 takes over the always-firing `Watchdog` alert |
 | `email` | `${NOTIFICATIONS_EMAIL_TO}`, with resolved notifications |
 | `email-and-home-assistant` | The same email, plus `https://home.${DOMAINNAME}/api/webhook/<id>` with resolved notifications and at most 10 alerts per message |
 
@@ -260,10 +316,12 @@ Reviewed **2026-12-22** under
 | Image | Flag | Confidence | HIGH/CRITICAL | Decision |
 | - | - | - | - | - |
 | `dhi.io/alertmanager:0.35.1-debian13` | well maintained | high | Trivy: OS packages 0 of any severity; Go binary 0 | Approved; the merge waits for the [soak](#soak) to end on 2027-01-02 |
+| `dhi.io/victoriametrics-vmalert:1.156.0-debian13` | well maintained | high | Trivy (`gobinary`): 6 HIGH, all fixable in Go | Blocked until the owner approves the [proposed exception](#vmalert-exception-proposed) or a clean DHI build has soaked |
 | `docker.io/library/busybox:1.38.0` | n/a | n/a | n/a | Reused; shared pin, see [BusyBox Init](#busybox-init) |
 
-No finding needs an exception, so there is no `.trivyignore.yaml` entry for
-this stack.
+The vmalert image needs an exception; see
+[vmalert Exception (Proposed)](#vmalert-exception-proposed). It is not
+approved, and there is no `.trivyignore.yaml` entry for it.
 
 ### Alertmanager Image
 
@@ -292,6 +350,58 @@ this stack.
 - **Gaps:** only the amd64 artifact was scanned. svlnas is amd64.
 - **Flag:** **well maintained**, confidence **high**.
 
+### vmalert Image
+
+- **Artifact:**
+    `dhi.io/victoriametrics-vmalert:1.156.0-debian13@sha256:c9dd8af5a0660f72c8d60cca4b093f0d8b64bf1389935fa0565557863e7f8010`,
+    a multi-arch index for `linux/amd64`
+    (`sha256:0c6b23ba6e71f1b0e567ff439ae001b3f5bb70e55f7da356105bf952c86effee`)
+    and `linux/arm64`. DHI built it on 2026-11-22 (`org.opencontainers.image.created`
+    `2026-11-22T03:21:58Z`). It is the only DHI vmalert build, so it is also
+    the newest DHI digest that is at least 14 days old at the 2027-01-04 gate.
+- **Decision:** the owner chose DHI on 2026-12-22 at 23:22, verbatim: "D105
+    go with DHI". vmalert does not switch back to the upstream image unless
+    the owner decides so.
+- **Trivy:** Trivy 0.77.0 (DB 2026-12-22) on the exact amd64 artifact found
+    Debian 13.8 OS packages with 0 vulnerabilities. The image scan does not
+    inventory the Go binary, so it was extracted and scanned as `gobinary`:
+    **6 HIGH, all fixable**. The binary is vmalert 1.156.0 built with
+    go1.27.3 and `golang.org/x/net` v0.62.0:
+    - `golang.org/x/net` CVE-2026-97044, fixed in 0.64.0;
+    - stdlib CVE-2026-97044, CVE-2026-97048, CVE-2026-97049 and
+        CVE-2026-97053, fixed in go1.26.12 and go1.27.5;
+    - stdlib CVE-2026-97050, fixed in go1.27.5.
+- **DHI VEX:** the DHI advisories repository has no statement for these
+    CVEs in vmalert (checked 2026-12-23), so none is marked `not_affected`.
+- **Upstream comparison:** upstream v1.159.0 (go1.27.5) has none of these
+    findings; v1.158.0 (go1.27.4) has the same 6.
+- **Maintenance:** same project and release train as the adopted
+    `victoria-metrics` image; see the
+    [Victoria review](victoria.md#victoriametrics). Upstream releases come
+    about every two weeks. DHI has not yet rebuilt vmalert on go1.27.5.
+- **Flag:** **well maintained** upstream, confidence **high**; the DHI build
+    lags upstream by three releases.
+
+### vmalert Exception (Proposed)
+
+```text
+Status:            PROPOSED - NOT APPROVED
+Image:             dhi.io/victoriametrics-vmalert:1.156.0-debian13@sha256:c9dd8af5a0660f72c8d60cca4b093f0d8b64bf1389935fa0565557863e7f8010 (linux/amd64 sha256:0c6b23ba6e71f1b0e567ff439ae001b3f5bb70e55f7da356105bf952c86effee)
+Covers:            CVE-2026-97044 (golang.org/x/net v0.62.0 and stdlib), CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053 (stdlib go1.27.3), all in /usr/local/bin/vmalert
+Does not cover:    Any other finding, any other image or digest, and any finding Trivy reports in a later scan of this digest
+Impact:            CVE-2026-97044, -97048, -97049 and -97050 allow excessive CPU or memory use while parsing a crafted hostname, MIME header or JSON input: a denial of service of vmalert, so alert rules stop running. CVE-2026-97053 lets an HTTPS proxy read requests sent through it.
+Exposure:          isolated (vmalert-metrics and vmalert-logs on svlnas). Networks alerting-frontend (Traefik monitor routers on the internal monitoring entrypoint, GET /health only), alerting-backend (Alertmanager, vmagent) and victoria-backend; no published port and no egress. From #1662, read-only vmalert pages are also proxied by VictoriaMetrics and VictoriaLogs behind Forward Auth (private).
+Reachability:      Low. Request parsing (CVE-2026-97048, -97049) needs a crafted request to vmalert's HTTP server, which only Gatus, vmagent and, from #1662, the VictoriaMetrics and VictoriaLogs proxies for signed-in users reach. JSON decoding (CVE-2026-97050) and hostname conversion (CVE-2026-97044) apply to responses from VictoriaMetrics, VictoriaLogs and Alertmanager and to the fixed hostnames in its flags, all our own services. CVE-2026-97053 needs an https:// proxy; vmalert uses none.
+Exploitation:      Not in CISA KEV (catalog 2026.12.22); EPSS 0.0125, 0.0114, 0.0097, 0.0114 and 0.0070 for CVE-2026-97044, -97048, -97049, -97050 and -97053 (2026-12-22)
+Likelihood:        low: isolated tier (private through the proxies), no KEV listing, EPSS below 0.1, and only our own services can send the inputs
+Risk:              low: the worst case is a stalled vmalert, which the Gatus alertmanager-watchdog heartbeat (#1663) reports within 30 minutes
+Compensating:      Read-only, non-root (3150), cap_drop ALL, no-new-privileges, 128m memory and 100 PIDs limits; no egress; the Gatus Watchdog heartbeat and the vmalert /health monitors
+Proposed expiry:   2027-03-23, or earlier when DHI publishes a vmalert build with go1.27.5 or newer and it has soaked for 14 days
+Approved by:
+Approval date:
+Review date:
+```
+
 ### BusyBox Init
 
 `alerting-init` uses the same pinned `docker.io/library/busybox:1.38.0`
@@ -301,8 +411,11 @@ digest as the other busybox init containers in this repository, for example
 ### Soak
 
 The Alertmanager digest was built on 2026-12-19, so the 14-day soak ends on
-**2027-01-02**. There is no waiver. The pull request stays a draft until the
-soak ends.
+**2027-01-02**. The vmalert digest was built on 2026-11-22 and has soaked.
+The vmalert layer still stays a draft until the 2027-01-04 gate: a DHI
+vmalert build with go1.27.5 or newer that is at least 14 days old by then
+replaces this one; otherwise the gate needs the owner's decision on the
+[proposed exception](#vmalert-exception-proposed). There is no waiver.
 
 ## Runtime Evidence
 
@@ -322,6 +435,23 @@ Tested in Podman with synthetic secrets on 2026-12-22:
 - Alertmanager runs as `3150:3150`.
 - A silence survives a restart.
 - The status API shows secret fields as `<secret>`.
+
+vmalert, tested on 2026-12-22 in Podman with VictoriaMetrics v1.159.0,
+VictoriaLogs v1.56.0, Alertmanager and both vmalerts on one network:
+
+- `/health` answers on both vmalerts.
+- `Watchdog` reaches Alertmanager with receiver `blackhole` and label
+    `host=svlnas`.
+- A LogsQL test rule, `level:error | stats count() as n | filter n:>0`,
+    fires on an ingested error line and is routed to `email`.
+- `count(ALERTS{alertstate="firing"}) by (alertname,host)` in
+    VictoriaMetrics returns both alerts.
+
+The same run was repeated on 2026-12-23 with the DHI image
+`dhi.io/victoriametrics-vmalert:1.156.0-debian13`, read-only as `3150:3150`
+with all capabilities dropped: both instances accept every flag in
+`compose.yaml`, answer `/health`, load all rule groups and write their alert
+state to VictoriaMetrics, with no notifier errors.
 
 ## First-Run Setup
 
@@ -370,13 +500,15 @@ On `svlnas`, the aliases must already be sourced from
     dccd-all
     ```
 
-    The new Custom App created `alerting-frontend`. `dccd-all` redeploys
-    Traefik so it joins that network.
+    The new Custom App created `alerting-frontend` and `alerting-backend`.
+    `dccd-all` redeploys Traefik and vmagent so they join them. If the
+    alerting app already runs, this step alone deploys the vmalerts.
 5. Verify:
     - Sign in through Forward Auth at `https://alertmanager.${DOMAINNAME}`.
         The **Status** page shows the loaded config, with secret fields
-        shown as `<secret>`.
-    - Gatus shows the Alertmanager monitor healthy.
+        shown as `<secret>`, and the alert list shows `Watchdog`.
+    - Gatus shows the Alertmanager, `vmalert-metrics` and `vmalert-logs`
+        monitors healthy.
     - Optionally, send a test warning and confirm that the email arrives:
 
         ```sh
@@ -398,12 +530,12 @@ and the [Alerting dataset](../INFRASTRUCTURE.md#alerting-dataset).
 
 ## Upgrade Notes
 
-- **Image updates:** the DHI image is pinned by digest. Renovate tracks
-    `dhi.io` images through the Docker-gated route, so each update waits for
-    the 14-day `pr-cooldown` check (see
+- **Image updates:** every new tag or digest needs a fresh exact-artifact
+    review. The DHI Alertmanager image goes through the Docker-gated route
+    and the 14-day `pr-cooldown` check (see
     [Enforcing the soak without a trusted timestamp](../CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp)).
-    Every new tag or digest needs a fresh exact-artifact review. Trivy does
-    not inventory the Go binary in this image; extract and scan it as well.
+    The DHI vmalert image takes the same route. Trivy does not inventory the
+    Go binary in either DHI image; extract and scan it as well.
 - **Template:** keep every placeholder inside a single-quoted scalar. A new
     placeholder needs its variable in `secret.sops.env` and in the
     `alerting-init` check list.

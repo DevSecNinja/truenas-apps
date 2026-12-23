@@ -224,14 +224,15 @@ _rendered_values() {
     assert_equal "$(q '.services.alertmanager.healthcheck.test | join(" ")')" \
         "CMD amtool --alertmanager.url=http://127.0.0.1:9093 silence query --quiet"
 
-    assert_equal "$(q '.networks | keys | .[]' | sort | paste -sd, -)" "alerting-backend,alerting-egress,alerting-frontend"
+    assert_equal "$(q '.networks | keys | .[]' | sort | paste -sd, -)" "alerting-backend,alerting-egress,alerting-frontend,victoria-backend"
+    assert_equal "$(q '.networks."victoria-backend".external')" "true"
     assert_equal "$(_networks_of alertmanager | paste -sd, -)" "alerting-frontend,alerting-backend,alerting-egress"
     for service in $(q '.services | keys | .[]'); do
         run _networks_of "${service}"
         assert_success
-        ! grep -qx "victoria-backend" <<<"${output}" || fail "${service} joins victoria-backend"
         if [ "${service}" = "alertmanager" ]; then
             grep -qx "alerting-egress" <<<"${output}" || fail "alertmanager lacks alerting-egress"
+            ! grep -qx "victoria-backend" <<<"${output}" || fail "alertmanager joins victoria-backend"
         else
             ! grep -qx "alerting-egress" <<<"${output}" || fail "${service} joins alerting-egress"
         fi
@@ -240,8 +241,61 @@ _rendered_values() {
     assert_equal "$(q '.networks."alerting-frontend".internal')" "true"
     assert_equal "$(q '.networks."alerting-backend".internal')" "true"
     assert_equal "$(q '.networks."alerting-egress".internal // false')" "false"
-    assert_equal "$(q '[.networks[] | select(.enable_ipv6 != false)] | length')" "0"
+    assert_equal "$(q '[.networks[] | select(.external != true and .enable_ipv6 != false)] | length')" "0"
     assert_equal "$(q '[.networks[] | select(has("ipam"))] | length')" "0"
+}
+
+@test "vmalert: one instance per datasource, both on the pinned DHI image and the service account" {
+    local id svc image
+    id="$(yq -r '.apps.alerting.account_id' "${REPO_ROOT}/truenas-apps.json")"
+    image="$(q '.services."vmalert-metrics".image')"
+    [[ "${image}" == dhi.io/victoriametrics-vmalert:*-debian13@sha256:* ]] || fail "unexpected vmalert image: ${image}"
+    assert_equal "$(q '.services."vmalert-logs".image')" "${image}"
+    for svc in vmalert-metrics vmalert-logs; do
+        assert_equal "$(q ".services.\"${svc}\".user")" "${id}:${id}"
+        assert_equal "$(q ".services.\"${svc}\".volumes | join(\",\")")" "./config/rules:/etc/vmalert/rules:ro"
+        assert_equal "$(_networks_of "${svc}" | paste -sd, -)" "alerting-frontend,alerting-backend,victoria-backend"
+        assert_equal "$(q ".services.\"${svc}\".depends_on.alertmanager.condition")" "service_healthy"
+        run q ".services.\"${svc}\".command[]"
+        assert_line -- '-remoteWrite.url=http://victoria-metrics:8428'
+        assert_line -- '-remoteRead.url=http://victoria-metrics:8428'
+        assert_line -- '-notifier.url=http://alertmanager:9093'
+        assert_line -- '-external.label=host=svlnas'
+    done
+    run q '.services."vmalert-metrics".command[]'
+    assert_line -- '-rule=/etc/vmalert/rules/metrics/*.yml'
+    assert_line -- '-datasource.url=http://victoria-metrics:8428'
+    run q '.services."vmalert-logs".command[]'
+    assert_line -- '-rule=/etc/vmalert/rules/logs/*.yml'
+    assert_line -- '-rule.defaultRuleType=vlogs'
+    assert_line -- '-datasource.url=http://victoria-logs:9428'
+}
+
+@test "vmalert: Traefik reaches only GET /health on the monitoring entrypoint" {
+    local svc
+    for svc in vmalert-metrics vmalert-logs; do
+        run q ".services.\"${svc}\".labels[]"
+        assert_line "traefik.docker.network=alerting-frontend"
+        assert_line "traefik.http.routers.${svc}-monitor.rule=Host(\`${svc}.\${DOMAINNAME}\`) && Path(\`/health\`) && Method(\`GET\`)"
+        assert_line "traefik.http.routers.${svc}-monitor.entrypoints=monitoring"
+        assert_line "traefik.http.routers.${svc}-monitor.middlewares=chain-no-auth@file"
+        assert_equal "$(q "[.services.\"${svc}\".labels[] | select(test(\"^traefik.http.routers.[^.]+.rule=\"))] | length")" "1"
+    done
+}
+
+@test "rules: the always-firing Watchdog reaches only the blackhole route" {
+    local rules="${REPO_ROOT}/services/alerting/config/rules/metrics/watchdog.yml"
+    assert_equal "$(yq -r '.groups[].rules[] | select(.alert == "Watchdog") | .expr' "${rules}")" "vector(1)"
+    assert_equal "$(yq -r '.route.routes[0].receiver' "${TEMPLATE}")" "blackhole"
+    assert_equal "$(yq -r '.route.routes[0].matchers | join(",")' "${TEMPLATE}")" 'alertname="Watchdog"'
+}
+
+@test "vmagent scrapes both vmalerts and Alertmanager over alerting-backend" {
+    local vmagent="${REPO_ROOT}/services/vmagent"
+    assert_equal "$(yq -r '.services.vmagent.networks | has("alerting-backend")' "${vmagent}/compose.yaml")" "true"
+    assert_equal "$(yq -r '.networks."alerting-backend".external' "${vmagent}/compose.yaml")" "true"
+    run yq -r '.scrape_configs[] | select(.job_name == "vmalert" or .job_name == "alertmanager") | .static_configs[].targets[]' "${vmagent}/config/scrape.yml"
+    assert_output "$(printf '%s\n' vmalert-metrics:8880 vmalert-logs:8880 alertmanager:9093)"
 }
 
 @test "alertmanager: the UI router uses HTTPS and Forward Auth, the monitor router only GET /-/healthy" {

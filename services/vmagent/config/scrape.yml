@@ -87,3 +87,22 @@ scrape_configs:
           - "localhost:8429"
         labels:
           instance: vmagent
+
+  # The alerting stack (issue #1655), over alerting-backend: rule evaluation
+  # errors and notification delivery.
+  - job_name: vmalert
+    static_configs:
+      - targets:
+          - "vmalert-metrics:8880"
+        labels:
+          instance: vmalert-metrics
+      - targets:
+          - "vmalert-logs:8880"
+        labels:
+          instance: vmalert-logs
+  - job_name: alertmanager
+    static_configs:
+      - targets:
+          - "alertmanager:9093"
+        labels:
+          instance: alertmanager

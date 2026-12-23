@@ -77,6 +77,8 @@ services:
       vmagent-backend:
       # Push to victoria-metrics and scrape victoria-logs.
       victoria-backend:
+      # Scrape vmalert and Alertmanager.
+      alerting-backend:
       # postgres_exporter sidecars sit on their app's backend network, next
       # to the database; Alloy joined the same five networks.
       airtrail-backend:
@@ -195,6 +197,9 @@ networks:
   victoria-backend:
     name: victoria-backend
     external: true # Created by the victoria stack; dccd retries vmagent after it
+  alerting-backend:
+    name: alerting-backend
+    external: true # Created by the alerting stack
   airtrail-backend:
     name: airtrail-backend
     external: true
