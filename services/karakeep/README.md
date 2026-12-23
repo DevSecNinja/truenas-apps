@@ -17,9 +17,9 @@ version floor and no active version exception.
 
 ## Access and Authentication
 
-| Access path                      | Traefik authentication                                       | Karakeep authentication                               |
-| -------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------- |
-| Web UI and all unspecified APIs  | `chain-auth@file`                                            | Local user session                                    |
+| Access path | Traefik authentication | Karakeep authentication |
+| - | - | - |
+| Web UI and all unspecified APIs | `chain-auth@file` | Local user session |
 | Allowlisted official mobile APIs | Proxy token header, then `chain-no-auth@file` after matching | Public discovery/exchange or API key/session for data |
 
 The standard `karakeep-rtr` router remains behind `chain-auth@file`. The
@@ -61,13 +61,13 @@ Pinning the value limits sign-in to the published URL.
 The bypass, audited against official mobile app 1.11.1 at the pinned upstream
 commit below, accepts only:
 
-| Method | Path                                                 |
-| ------ | ---------------------------------------------------- |
-| `GET`  | `/api/health`                                        |
-| `GET`  | `/api/version`                                       |
-| `GET`  | `/api/assets/{single-path-segment}`                  |
-| `POST` | `/api/assets`                                        |
-| `GET`  | `/api/trpc/{allowlisted-query-or-query-batch}`       |
+| Method | Path |
+| - | - |
+| `GET` | `/api/health` |
+| `GET` | `/api/version` |
+| `GET` | `/api/assets/{single-path-segment}` |
+| `POST` | `/api/assets` |
+| `GET` | `/api/trpc/{allowlisted-query-or-query-batch}` |
 | `POST` | `/api/trpc/{allowlisted-mutation-or-mutation-batch}` |
 
 The tRPC path must contain one of the following procedures or a
@@ -100,10 +100,10 @@ browser without custom headers, so registration remains behind SSO.
 
 In the mobile app's **Server Address** form, configure:
 
-| Field               | Value                                   |
-| ------------------- | --------------------------------------- |
-| Server URL          | `https://karakeep.${DOMAINNAME}`        |
-| Custom header name  | `X-Karakeep-Proxy-Token`                |
+| Field | Value |
+| - | - |
+| Server URL | `https://karakeep.${DOMAINNAME}` |
+| Custom header name | `X-Karakeep-Proxy-Token` |
 | Custom header value | Decrypted `KARAKEEP_MOBILE_PROXY_TOKEN` |
 
 The app accepts arbitrary custom header name/value pairs and applies them to
@@ -162,15 +162,15 @@ starting the server.
 
 ### Services
 
-| Container                | Role                                                                  |
-| ------------------------ | --------------------------------------------------------------------- |
-| `karakeep`               | Web UI and API on the internal container port `3000`                  |
-| `karakeep-browser-proxy` | Stateless Squid proxy; filters browser HTTP(S) to public websites     |
-| `karakeep-chrome`        | DHI browser with a mandatory Chromium version floor                   |
-| `karakeep-db-backup`     | One-shot encrypted SQLite backup sidecar                              |
-| `karakeep-init`          | Validates required settings and assigns runtime directory ownership   |
-| `karakeep-meilisearch`   | Full-text search engine on the internal port `7700`                   |
-| `karakeep-workers`       | Background crawling, asset processing, indexing, and optional AI work |
+| Container | Role |
+| - | - |
+| `karakeep` | Web UI and API on the internal container port `3000` |
+| `karakeep-browser-proxy` | Stateless Squid proxy; filters browser HTTP(S) to public websites |
+| `karakeep-chrome` | DHI browser with a mandatory Chromium version floor |
+| `karakeep-db-backup` | One-shot encrypted SQLite backup sidecar |
+| `karakeep-init` | Validates required settings and assigns runtime directory ownership |
+| `karakeep-meilisearch` | Full-text search engine on the internal port `7700` |
+| `karakeep-workers` | Background crawling, asset processing, indexing, and optional AI work |
 
 ### Browser Rendering and Screenshots
 
@@ -328,24 +328,24 @@ workflows. No version exception is active. See
 
 ### Volumes
 
-| Host path                             | Container path                    | Used by         | Purpose                                                        |
-| ------------------------------------- | --------------------------------- | --------------- | -------------------------------------------------------------- |
-| `./backups`                           | `/backups`                        | Init            | Creates and assigns ownership of the `db-backup` child         |
-| `./backups`                           | `/backup-data`                    | Database backup | Parent mount; output is written below `/backup-data/db-backup` |
-| `./data/karakeep`                     | `/data`                           | Web, workers    | SQLite database and saved assets                               |
-| `./data/karakeep`                     | `/karakeep-data` (`:ro`)          | Database backup | Read-only source containing `db.db`                            |
-| `./data/meilisearch`                  | `/meili_data`                     | Meilisearch     | Regeneratable full-text search index                           |
-| `../shared/config/browser/launch.mjs` | `/opt/browser/launch.mjs` (`:ro`) | Chrome          | Shared version gate and CDP relay; no persistent browser data  |
-| `../shared/config/browser/squid.conf` | `/etc/squid/squid.conf` (`:ro`)   | Browser proxy   | Shared public-website-only policy; no persistent proxy data    |
+| Host path | Container path | Used by | Purpose |
+| - | - | - | - |
+| `./backups` | `/backups` | Init | Creates and assigns ownership of the `db-backup` child |
+| `./backups` | `/backup-data` | Database backup | Parent mount; output is written below `/backup-data/db-backup` |
+| `./data/karakeep` | `/data` | Web, workers | SQLite database and saved assets |
+| `./data/karakeep` | `/karakeep-data` (`:ro`) | Database backup | Read-only source containing `db.db` |
+| `./data/meilisearch` | `/meili_data` | Meilisearch | Regeneratable full-text search index |
+| `../shared/config/browser/launch.mjs` | `/opt/browser/launch.mjs` (`:ro`) | Chrome | Shared version gate and CDP relay; no persistent browser data |
+| `../shared/config/browser/squid.conf` | `/etc/squid/squid.conf` (`:ro`) | Browser proxy | Shared public-website-only policy; no persistent proxy data |
 
 ### Networks
 
-| Network                   | Members and purpose                                                          |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| `karakeep-backend`        | Web, workers, and Meilisearch; internal application and search traffic       |
-| `karakeep-browser`        | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic |
-| `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites        |
-| `karakeep-frontend`       | Web and workers; Traefik access plus outbound crawling and optional AI calls |
+| Network | Members and purpose |
+| - | - |
+| `karakeep-backend` | Web, workers, and Meilisearch; internal application and search traffic |
+| `karakeep-browser` | Web, workers, Chrome, and browser proxy; internal CDP and HTTP proxy traffic |
+| `karakeep-browser-egress` | Browser proxy only; outbound connections to permitted public websites |
+| `karakeep-frontend` | Web and workers; Traefik access plus outbound crawling and optional AI calls |
 
 Karakeep joins no OpenClaw network. OpenClaw's read-only Karakeep MCP server
 reaches the API only through the
@@ -360,14 +360,14 @@ See [OpenClaw: Karakeep Access](https://github.com/DevSecNinja/truenas-apps/blob
 Store these values in `secret.sops.env`, committed only in SOPS-encrypted form
 and decrypted to `.env` during deployment. Do not commit plaintext values.
 
-| Variable                      | Classification  | Purpose                                                        |
-| ----------------------------- | --------------- | -------------------------------------------------------------- |
-| `DB_ENC_PASSPHRASE`           | Required secret | Encrypts the `karakeep-db-backup` SQLite backup                |
-| `DOMAINNAME`                  | Required config | Base domain for Traefik routing and NextAuth                   |
-| `KARAKEEP_NEXTAUTH_SECRET`    | Required secret | Random secret used to protect Karakeep authentication sessions |
-| `KARAKEEP_MEILI_MASTER_KEY`   | Required secret | Random Meilisearch master key                                  |
-| `KARAKEEP_MOBILE_PROXY_TOKEN` | Required secret | Authenticates the official mobile client's Traefik bypass      |
-| `KARAKEEP_OPENAI_API_KEY`     | Optional secret | User-supplied OpenAI API key for automatic AI tagging          |
+| Variable | Classification | Purpose |
+| - | - | - |
+| `DB_ENC_PASSPHRASE` | Required secret | Encrypts the `karakeep-db-backup` SQLite backup |
+| `DOMAINNAME` | Required config | Base domain for Traefik routing and NextAuth |
+| `KARAKEEP_NEXTAUTH_SECRET` | Required secret | Random secret used to protect Karakeep authentication sessions |
+| `KARAKEEP_MEILI_MASTER_KEY` | Required secret | Random Meilisearch master key |
+| `KARAKEEP_MOBILE_PROXY_TOKEN` | Required secret | Authenticates the official mobile client's Traefik bypass |
+| `KARAKEEP_OPENAI_API_KEY` | Optional secret | User-supplied OpenAI API key for automatic AI tagging |
 
 Before rollout, ensure every required variable above exists in the
 SOPS-encrypted service file. Add or rotate `KARAKEEP_MOBILE_PROXY_TOKEN` only
@@ -386,16 +386,16 @@ The `karakeep-db-backup` sidecar (`tiredofit/db-backup`) produces an
 application-consistent SQLite backup independently of the broader dataset
 coverage:
 
-| Property    | Value                                                                                                                                                                                                                                           |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cadence     | One-shot — runs whenever a full `dccd.sh`/`dccd-all` deployment starts it (`MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`, then exits); cadence follows the operator's deployment/cron schedule, documented as every 15 minutes with `-f` on TrueNAS |
-| Source      | `/karakeep-data/db.db` (`./data/karakeep/db.db` on the host, mounted read-only); the result is a binary database copy, not a plain-text SQL dump                                                                                                |
-| Consistency | SQLite Online Backup API while Karakeep remains online in WAL mode (`DB_WAL_MODE=true`)                                                                                                                                                         |
-| Compression | ZSTD                                                                                                                                                                                                                                            |
-| Checksum    | SHA1 sidecar file                                                                                                                                                                                                                               |
-| Encryption  | GPG, via `DB_ENC_PASSPHRASE`                                                                                                                                                                                                                    |
-| Retention   | 2880 minutes (48 hours)                                                                                                                                                                                                                         |
-| Output      | `services/karakeep/backups/db-backup/`                                                                                                                                                                                                          |
+| Property | Value |
+| - | - |
+| Cadence | One-shot — runs whenever a full `dccd.sh`/`dccd-all` deployment starts it (`MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`, then exits); cadence follows the operator's deployment/cron schedule, documented as every 15 minutes with `-f` on TrueNAS |
+| Source | `/karakeep-data/db.db` (`./data/karakeep/db.db` on the host, mounted read-only); the result is a binary database copy, not a plain-text SQL dump |
+| Consistency | SQLite Online Backup API while Karakeep remains online in WAL mode (`DB_WAL_MODE=true`) |
+| Compression | ZSTD |
+| Checksum | SHA1 sidecar file |
+| Encryption | GPG, via `DB_ENC_PASSPHRASE` |
+| Retention | 2880 minutes (48 hours) |
+| Output | `services/karakeep/backups/db-backup/` |
 
 The sidecar mounts the parent `./backups` directory at `/backup-data` and sets
 `DEFAULT_FILESYSTEM_PATH=/backup-data/db-backup`. The image resets read-write
@@ -422,12 +422,12 @@ capability set, and `3130:3130` backup identity passed an end-to-end synthetic
 test with Podman 5.8.6 while the source database remained live in WAL mode.
 This was not a production deployment or a test on the TrueNAS host.
 
-| Stage    | Evidence                                                                                                                                                                                                                                                                                          |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source   | Karakeep 0.33.2 ran in WAL mode against the real `/data/db.db` schema; `karakeep-backup-sentinel` was inserted into a synthetic `synthetic_restore_probe` table                                                                                                                                   |
-| Backup   | The exact pinned `tiredofit/db-backup:4.1.100` image started s6 as root with the reduced capability set, dropped the backup process to `3130:3130`, and produced exactly one encrypted GPG+ZSTD `sqlite3_db_*.sqlite3.zst.gpg` artifact, its `.sha1` sidecar, and the `latest-sqlite3_db` symlink |
-| Artifact | SHA1 verification and GPG passphrase decryption passed; ZSTD decompression produced a binary file with the `SQLite format 3` header                                                                                                                                                               |
-| Restore  | The database was restored into a disposable volume with the configured Karakeep service-account ownership, opened with Karakeep's own `better-sqlite3` runtime, and returned `ok` from `PRAGMA integrity_check`; the sentinel row matched                                                         |
+| Stage | Evidence |
+| - | - |
+| Source | Karakeep 0.33.2 ran in WAL mode against the real `/data/db.db` schema; `karakeep-backup-sentinel` was inserted into a synthetic `synthetic_restore_probe` table |
+| Backup | The exact pinned `tiredofit/db-backup:4.1.100` image started s6 as root with the reduced capability set, dropped the backup process to `3130:3130`, and produced exactly one encrypted GPG+ZSTD `sqlite3_db_*.sqlite3.zst.gpg` artifact, its `.sha1` sidecar, and the `latest-sqlite3_db` symlink |
+| Artifact | SHA1 verification and GPG passphrase decryption passed; ZSTD decompression produced a binary file with the `SQLite format 3` header |
+| Restore | The database was restored into a disposable volume with the configured Karakeep service-account ownership, opened with Karakeep's own `better-sqlite3` runtime, and returned `ok` from `PRAGMA integrity_check`; the sentinel row matched |
 
 **Restore guidance:** see
 [Backup Strategy § Restore a Database Dump](../BACKUP.md#restore-a-database-dump)
