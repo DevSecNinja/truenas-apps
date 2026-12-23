@@ -65,6 +65,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Traefik](https://traefik.io/) | Reverse proxy with automatic SSL via Cloudflare DNS |
 | [Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth) | SSO authentication via Microsoft Entra ID or Pocket ID |
 | [TREK](services/trek/README.md) | Collaborative travel planner with native Pocket ID OIDC |
+| [TREK airport buffers](services/trek-airport-buffers/README.md) | Adds airport and Schiphol travel buffers before TREK flights; **implemented, first deployment pending (dry run)** |
 | [TREK exporter](services/trek-export/README.md) | Read-only export of every TREK trip to JSON, Markdown, GPX and ICS; **implemented, first deployment pending** |
 | [TubeSync](https://github.com/meeb/tubesync) | YouTube channel and playlist synchronisation |
 | [Unifi](https://ui.com/) | Ubiquiti network controller with MongoDB backend |
@@ -192,6 +193,7 @@ vm-pool/apps/services/sqlite-web
 vm-pool/apps/services/traefik
 vm-pool/apps/services/traefik-forward-auth
 vm-pool/apps/services/trek
+vm-pool/apps/services/trek-airport-buffers
 vm-pool/apps/services/trek-export
 vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi

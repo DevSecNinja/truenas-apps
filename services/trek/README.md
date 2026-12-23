@@ -34,7 +34,8 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 - `services/dawarich/compose.yaml`: `dawarich-api-trek` router labels for the TREK integration.
 - `services/airtrail/compose.yaml`: `airtrail-api-trek` router labels for the TREK integration ([AirTrail integration](#airtrail-integration)).
 - `services/dawarich/compose.yaml`: Dawarich (`dawarich` and `dawarich-sidekiq`), consumer of router `trek-api-dawarich` ([Dawarich trip import](#dawarich-trip-import-internal-api-provider)).
-- `services/_bootstrap/compose.yaml`: owns the internal `api-trek-airport-buffers` network for the TREK airport buffers job, consumer of router `trek-api-trek-airport-buffers` ([TREK airport buffers](#trek-airport-buffers-internal-api-provider)).
+- `services/_bootstrap/compose.yaml`: owns the internal `api-trek-airport-buffers` network for the TREK airport buffers job.
+- `services/trek-airport-buffers/compose.yaml`: TREK airport buffers job, consumer of router `trek-api-trek-airport-buffers` ([TREK airport buffers](#trek-airport-buffers-internal-api-provider)).
 
 ## Access
 
@@ -390,8 +391,8 @@ TREK API key. Owner steps, key scopes and troubleshooting are in
 
 ### TREK Airport Buffers (Internal API Provider)
 
-The TREK airport buffers job adds "At the airport" buffer bookings before
-flights. It calls `http://trek.internal-api:8446` from its own
+The [TREK airport buffers](trek-airport-buffers.md) job adds "At the airport"
+buffer bookings before flights. It calls `http://trek.internal-api:8446` from its own
 `api-trek-airport-buffers` network; TREK joins no new network. Router
 `trek-api-trek-airport-buffers` on this service matches
 ``Host(`trek.internal-api`)``, ``ClientIP(`172.30.100.160/29`)`` and only
@@ -408,8 +409,9 @@ TREK checks the token audience (`APP_URL/mcp`), not the `Host` header, so no
 Host rewrite is needed. The router is internal only and never publicly
 routed, so no outer gate applies: the `internal-api` entrypoint is
 unpublished and allowlisted, and the router is pinned by `ClientIP`. The
-read-only `trek-api-trek-export` router is separate. The job is not deployed
-yet; only its network and router exist. See
+read-only `trek-api-trek-export` router is separate. The job is implemented;
+its first deployment, in dry run, is pending. Rules, owner setup and rollout
+are in [TREK airport buffers](trek-airport-buffers.md); see also
 [Internal API gateway](../ARCHITECTURE.md#internal-api-current-pairs).
 
 ### State

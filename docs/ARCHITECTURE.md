@@ -402,7 +402,7 @@ approved.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-airport-buffers/compose.yaml` (python), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
 
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
@@ -1130,13 +1130,13 @@ Dawarich is a third consumer, also with TREK as provider: router
 Dawarich's TREK trip import. See
 [Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer).
 
-The TREK airport buffers job is a fourth consumer with TREK as provider:
-router `trek-api-trek-airport-buffers` on the same `chain-internal-api-trek`
-chain. It exchanges a TREK OAuth 2.1 machine client (`client_credentials`) for
-a scoped token at `/oauth/token` and uses it on TREK's MCP endpoint `/mcp` to
-add "At the airport" buffer bookings before flights. The job itself is not
-deployed yet; only its network and router exist. See
-[TREK: TREK airport buffers](services/trek.md#trek-airport-buffers-internal-api-provider).
+The [TREK airport buffers](services/trek-airport-buffers.md) job is a fourth
+consumer with TREK as provider: router `trek-api-trek-airport-buffers` on the
+same `chain-internal-api-trek` chain. It exchanges a TREK OAuth 2.1 machine
+client (`client_credentials`) for a scoped token at `/oauth/token` and uses it
+on TREK's MCP endpoint `/mcp` to add "At the airport" buffer bookings before
+flights. It is implemented; its first deployment, in dry run, is pending. See
+[TREK airport buffers: network and router](services/trek-airport-buffers.md#network-and-router).
 
 Immich is a second provider for TREK: router `immich-api-trek` and chain
 `chain-internal-api-immich`, for TREK's read-only Immich photo provider.
@@ -1287,7 +1287,7 @@ in CI once the outer-gate check from pull request #1280
 | TREK | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key) |
 | TREK | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
 | TREK | Immich | `immich-api-trek` | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration)) | `http://immich.internal-api:8446` | Read-only photo library |
-| TREK airport buffers | TREK | `trek-api-trek-airport-buffers` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` | `http://trek.internal-api:8446` | Adds airport buffer bookings (OAuth machine client, scoped token) |
+| TREK airport buffers | TREK | `trek-api-trek-airport-buffers` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` ([TREK airport buffers](services/trek-airport-buffers.md#network-and-router)) | `http://trek.internal-api:8446` | Adds airport buffer bookings (OAuth machine client, scoped token) |
 | TREK exporter | TREK | `trek-api-trek-export` | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router)) | `http://trek.internal-api:8446` | Read-only trip export |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
@@ -1939,6 +1939,7 @@ account and dataset. No service has a Compose profile.
 | Component | Access and isolation |
 | - | - |
 | `trek` | `trek-frontend` and internal `api-trek` ([Internal API gateway](#internal-api-gateway)); no host ports; direct non-root Node, read-only root, dropped capabilities, private `/tmp`; native Pocket ID OIDC only |
+| `trek-airport-buffers` | Internal `api-trek-airport-buffers` only ([Internal API gateway](#internal-api-gateway)); reaches TREK only through router `trek-api-trek-airport-buffers` with a scoped OAuth machine-client token; no host ports, no init container; direct `3147:3147`, read-only root, dropped capabilities, private `/tmp`, `./config` read-only |
 | `trek-db-backup` | No network; `./data/app:ro` source and writable backup output; exact writable-root s6/capability risk conditionally [accepted until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22) |
 | `trek-export` | Internal `api-trek-export` only ([Internal API gateway](#internal-api-gateway)); reaches TREK only through router `trek-api-trek-export`; no host ports; direct `3137:3137`, read-only root, dropped capabilities, private `/tmp` |
 | `trek-export-init` | No network; validates `TREK_API_KEY`, then prepares only `./data/export` and `./data/state` with `CHOWN`, `FOWNER`, `DAC_OVERRIDE` |
