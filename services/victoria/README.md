@@ -50,6 +50,9 @@ every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
 | Homepage | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group |
 | Gatus | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`. The `TrueNAS syslog - freshness` endpoint runs one instant query through `victoria-metrics-query-monitor`; see [Monitoring Query Router](#monitoring-query-router) |
 
+[Queries](../QUERIES.md) collects the LogsQL and PromQL queries for both UIs,
+grouped by pipeline.
+
 ### Read-Only Path Allowlist
 
 The UI routers match read paths only. Any other path has no router, and
