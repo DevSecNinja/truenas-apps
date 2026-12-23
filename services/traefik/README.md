@@ -97,13 +97,13 @@ The `accessLog` block in `config/traefik.yml` controls what Traefik records. The
 
 These routers set `observability.accesslogs=false`, either because a credential sits in the path (query dropping does not cover paths) or as defense in depth:
 
-| Router                       | Reason                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------ |
-| `dawarich-auth-rtr`          | OIDC callback and account-link query strings carry one-time credentials (defense in depth) |
-| `home-assistant-webhook-rtr` | The webhook ID in `/api/webhook/` is the credential (Companion app, Gatus custom alerts)   |
-| `pocket-id-monitor`          | Same as `pocket-id-rtr`; the `monitoring` entrypoint already has no access log             |
-| `pocket-id-rtr`              | Rejected recovery-token paths carry the token                                              |
-| `trek-rtr`                   | A rejected invitation `token` sits in the path (`/api/auth/invite/:token`)                 |
+| Router | Reason |
+| - | - |
+| `dawarich-auth-rtr` | OIDC callback and account-link query strings carry one-time credentials (defense in depth) |
+| `home-assistant-webhook-rtr` | The webhook ID in `/api/webhook/` is the credential (Companion app, Gatus custom alerts) |
+| `pocket-id-monitor` | Same as `pocket-id-rtr`; the `monitoring` entrypoint already has no access log |
+| `pocket-id-rtr` | Rejected recovery-token paths carry the token |
+| `trek-rtr` | A rejected invitation `token` sits in the path (`/api/auth/invite/:token`) |
 
 Failed requests on these routers do not appear in the access log. `tests/traefik/config.bats` checks the query-string setting and the Home Assistant webhook router.
 
