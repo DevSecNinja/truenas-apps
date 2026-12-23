@@ -7,7 +7,7 @@ services:
   # Runs as the image's nonroot UID 65532 on port 8080, so it needs no
   # capabilities. No persistent data or git-tracked config: no init container.
   excalidraw:
-    image: ghcr.io/devsecninja/excalidraw:2026.12.21@sha256:072c1195603c5d18ec5d45098909f6f016e235280c0f97af38e90cd73d32634d
+    image: ghcr.io/devsecninja/excalidraw:1.0.0@sha256:533e8ac5626329423cd5e3b65e29396c27c8de20df1de4c9afed3ebaee610f52
     container_name: excalidraw
     env_file:
       - path: .env # Decrypted from secret.sops.env
