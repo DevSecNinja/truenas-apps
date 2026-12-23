@@ -265,10 +265,12 @@ _rendered_values() {
     run q '.services."vmalert-metrics".command[]'
     assert_line -- '-rule=/etc/vmalert/rules/metrics/*.yml'
     assert_line -- '-datasource.url=http://victoria-metrics:8428'
+    assert_line -- '-external.url=https://victoria-metrics.${DOMAINNAME}'
     run q '.services."vmalert-logs".command[]'
     assert_line -- '-rule=/etc/vmalert/rules/logs/*.yml'
     assert_line -- '-rule.defaultRuleType=vlogs'
     assert_line -- '-datasource.url=http://victoria-logs:9428'
+    assert_line -- '-external.url=https://victoria-logs.${DOMAINNAME}/select'
 }
 
 @test "vmalert: Traefik reaches only GET /health on the monitoring entrypoint" {

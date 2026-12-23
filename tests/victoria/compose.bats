@@ -119,6 +119,12 @@ PY
 /prometheus/api/v1/status/tsdb
 /prometheus/api/v1/status/active_queries
 /prometheus/prettify-query
+/vmalert/api/v1/rules
+/prometheus/vmalert/api/v1/rules
+/vmalert/groups
+/api/v1/rules
+/api/v1/alerts
+/prometheus/api/v1/rules
 /api/v1/write
 /api/v1/admin/status/metric_names_stats/reset
 /api/v1/import
@@ -141,16 +147,23 @@ PY
 /prometheus/api/v1/admin/status/metric_names_stats/reset
 /prometheus/admin/tenants
 /admin/tenants
-/prometheus/vmalert/api/v1/rules
-/vmalert/api/v1/rules
+/api/v1/rulesx
+/vmalertx/api/v1/rules
 /prometheus/downsampling-filters-debug
 /prometheus/flags
 /prometheus/vmuix
 PATHS
     assert_success
     local i
-    for i in $(seq 0 22); do assert_line --index "${i}" "ALLOW"; done
-    for i in $(seq 23 49); do assert_line --index "${i}" "DENY"; done
+    for i in $(seq 0 28); do assert_line --index "${i}" "ALLOW"; done
+    for i in $(seq 29 55); do assert_line --index "${i}" "DENY"; done
+}
+
+@test "VictoriaMetrics and VictoriaLogs proxy only to their own vmalert" {
+    run q '.services."victoria-metrics".command[]'
+    assert_line -- '-vmalert.proxyURL=http://vmalert-metrics:8880'
+    run q '.services."victoria-logs".command[]'
+    assert_line -- '-vmalert.proxyURL=http://vmalert-logs:8880'
 }
 
 @test "the VictoriaLogs UI router serves the web UI and /select only" {

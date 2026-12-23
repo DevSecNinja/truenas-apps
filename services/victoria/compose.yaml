@@ -66,6 +66,9 @@ services:
       - -retentionPeriod=${VM_RETENTION:-13}
       - -httpListenAddr=:8428
       - -selfScrapeInterval=60s
+      # VMUI's alert and rule pages: VictoriaMetrics forwards only vmalert's
+      # read-only UI and API paths (issue #1653).
+      - -vmalert.proxyURL=http://vmalert-metrics:8880
     restart: on-failure:3
     networks:
       - victoria-frontend
@@ -99,7 +102,10 @@ services:
       - "traefik.docker.network=victoria-frontend"
       ## HTTP Routers: VMUI and the read-only query API it calls. VMUI opened
       ## at /vmui/ uses <origin>/prometheus as its server URL, so every API
-      ## path is also allowed under the /prometheus prefix.
+      ## path is also allowed under the /prometheus prefix. /vmalert/ and the
+      ## rules and alerts API reach vmalert-metrics through
+      ## -vmalert.proxyURL, which forwards read-only paths only (it answers
+      ## 400 for /-/reload, /metrics, /flags and pprof).
       - >-
         traefik.http.routers.victoria-metrics-rtr.rule=Host(`victoria-metrics.${DOMAINNAME}`) &&
         (Path(`/`) ||
@@ -109,6 +115,8 @@ services:
         PathRegexp(`^(/prometheus)?/api/v1/label/[^/]+/values$`) ||
         PathRegexp(`^(/prometheus)?/api/v1/status/(tsdb|top_queries|active_queries|buildinfo|metric_names_stats)$`) ||
         PathRegexp(`^(/prometheus)?/(prettify-query|expand-with-exprs|metric-relabel-debug)$`) ||
+        PathRegexp(`^(/prometheus)?/vmalert/.*$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/(rules|alerts)$`) ||
         PathRegexp(`^/(downsampling-filters-debug|retention-filters-debug)$`))
       - "traefik.http.routers.victoria-metrics-rtr.entrypoints=https"
       ## Middlewares
@@ -152,6 +160,9 @@ services:
       # The oldest per-day partitions are dropped first once the cap is reached.
       - -retention.maxDiskSpaceUsageBytes=${VL_MAX_DISK:-20GiB}
       - -httpListenAddr=:9428
+      # The web UI's alert and rule pages under /select/vmalert/: VictoriaLogs
+      # forwards only vmalert's read-only UI and API paths (issue #1653).
+      - -vmalert.proxyURL=http://vmalert-logs:8880
     restart: on-failure:3
     networks:
       - victoria-frontend
