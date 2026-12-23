@@ -261,6 +261,20 @@
       addLabels: ["merge: manual"],
     },
     {
+      // Agents read host metrics and logs through these MCP servers. Every new
+      // digest needs a fresh artifact review after its soak: tool list,
+      // read-only flags, and the BusyBox exception, which is pinned to the
+      // reviewed package versions (services/victoria/README.md). Name only,
+      // so it still matches after the ledger rule's datasource override.
+      description: "Require owner review for the Victoria MCP server images",
+      matchPackageNames: [
+        "ghcr.io/victoriametrics/mcp-victoriametrics",
+        "ghcr.io/victoriametrics/mcp-victorialogs",
+      ],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
       // OpenClaw runs this MCP server with a Karakeep API key. Review every
       // bump (release notes, tool list, toolFilter names) before merging, and
       // keep it on the same version as the deployed Karakeep server image.

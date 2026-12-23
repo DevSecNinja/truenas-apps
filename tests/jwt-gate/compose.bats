@@ -15,6 +15,7 @@ setup_file() {
 setup() {
     load '../libs/bats-support/load'
     load '../libs/bats-assert/load'
+    load '../repo/helpers/compose_networks'
 }
 
 q() {
@@ -56,19 +57,50 @@ label() {
 # that presents a valid route token, so only Traefik may reach its listener.
 @test "only the gate and Traefik join jwt-gate-frontend, in any compose file" {
     [ "$(q '.services | keys | join(",")')" = "jwt-gate" ]
-    # Prints "<service> <network>" for every network of every service, in
-    # both the list and the map form of compose networks.
-    local pairs='(.services // {}) | to_entries[] | .key as $s
-        | (.value.networks // [])
-        | ((select(tag == "!!map") | keys | .[]), (select(tag == "!!seq") | .[]))
-        | $s + " " + .'
-    local members
-    members="$(
-        for f in "${REPO_ROOT}"/services/*/compose*.yaml; do
-            yq -r "${pairs}" "${f}"
-        done | awk '$2 == "jwt-gate-frontend" { print $1 }' | sort -u | paste -sd, -
-    )"
-    assert_equal "${members}" "jwt-gate,traefik"
+    assert_equal "$(network_members "${REPO_ROOT}" jwt-gate-frontend)" "jwt-gate/jwt-gate,traefik/traefik"
+}
+
+@test "network_members resolves aliased network keys and keeps each service's stack" {
+    local root="${BATS_TEST_TMPDIR}/repo"
+    mkdir -p "${root}/services/gate" "${root}/services/other" "${root}/services/proxy"
+    cat >"${root}/services/gate/compose.yaml" <<'YAML'
+services:
+  gate:
+    networks: [gate-net]
+networks:
+  gate-net:
+    name: shared-net
+YAML
+    # Another stack reuses the gate's service name and joins through an alias.
+    cat >"${root}/services/other/compose.yaml" <<'YAML'
+services:
+  gate:
+    networks:
+      sneaky: {}
+  bystander:
+    networks: [shared-net-lookalike]
+networks:
+  sneaky:
+    name: shared-net
+    external: true
+YAML
+    # The base file names the key; the override only attaches to it.
+    cat >"${root}/services/proxy/compose.yaml" <<'YAML'
+services:
+  proxy:
+    image: x
+networks:
+  gate-net:
+    name: shared-net
+    external: true
+YAML
+    cat >"${root}/services/proxy/compose.override-host.yaml" <<'YAML'
+services:
+  proxy:
+    networks:
+      gate-net: {}
+YAML
+    assert_equal "$(network_members "${root}" shared-net)" "gate/gate,other/gate,proxy/proxy"
 }
 
 @test "the configuration trusts only Pocket ID with RS256" {

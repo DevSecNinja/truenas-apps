@@ -17,6 +17,7 @@ setup_file() {
 setup() {
     load '../libs/bats-support/load'
     load '../libs/bats-assert/load'
+    load '../repo/helpers/compose_networks'
 }
 
 q() {
@@ -78,19 +79,8 @@ _wrapper() {
 @test "only the stores, the MCP servers and Traefik join victoria-mcp, in any compose file" {
     [ "$(q '.services."victoria-metrics-mcp".ports')" = "null" ]
     [ "$(q '.services."victoria-logs-mcp".ports')" = "null" ]
-    # Prints "<service> <network>" for every network of every service, in
-    # both the list and the map form of compose networks.
-    local pairs='(.services // {}) | to_entries[] | .key as $s
-        | (.value.networks // [])
-        | ((select(tag == "!!map") | keys | .[]), (select(tag == "!!seq") | .[]))
-        | $s + " " + .'
-    local members
-    members="$(
-        for f in "${REPO_ROOT}"/services/*/compose*.yaml; do
-            yq -r "${pairs}" "${f}"
-        done | awk '$2 == "victoria-mcp" { print $1 }' | sort -u | paste -sd, -
-    )"
-    assert_equal "${members}" "traefik,victoria-logs,victoria-logs-mcp,victoria-metrics,victoria-metrics-mcp"
+    assert_equal "$(network_members "${REPO_ROOT}" victoria-mcp)" \
+        "traefik/traefik,victoria/victoria-logs,victoria/victoria-logs-mcp,victoria/victoria-metrics,victoria/victoria-metrics-mcp"
 }
 
 @test "each server talks to its own store over HTTP mode with its own bearer token" {
