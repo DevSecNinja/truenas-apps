@@ -51,6 +51,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Home Assistant](https://www.home-assistant.io/) | Open source home automation platform |
 | [Homepage](https://gethomepage.dev/) | Customizable dashboard for home lab services |
 | [Immich](https://immich.app/) | Self-hosted photo and video management |
+| [jwt-gate](services/jwt-gate/README.md) | Pocket ID access-token gate (ForwardAuth) for machine clients such as MCP |
 | [Karakeep](https://karakeep.app/) | Bookmark manager for links, notes, images, and full-text search |
 | [Matter Server](https://github.com/home-assistant-libs/python-matter-server) | Matter/Thread smart home device bridge |
 | [Memos](https://usememos.com/) | Private note-taking and knowledge service |

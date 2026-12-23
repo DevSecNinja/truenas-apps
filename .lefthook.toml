@@ -149,6 +149,11 @@ glob = ["services/**/compose*.yaml", "services/**/compose*.yml", "services/**/do
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/warehouse"
 glob = ["services/warehouse/**", "services/alloy/**", "services/vmagent/**", "services/_bootstrap/compose.yaml", "truenas-apps.json", "tests/warehouse/**"]
 
+[pre-commit.commands.jwt-gate-tests]
+# Fast offline guard: jwt-gate hardening, network and per-route wiring.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/jwt-gate"
+glob = ["services/jwt-gate/**", "services/traefik/compose.yaml", "tests/jwt-gate/**", "tests/repo/helpers/compose_networks.bash", "tests/setup_libs.sh"]
+
 [pre-commit.commands.victoria-tests]
 # Fast offline guard: Victoria hardening, retention and read-only UI routers.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/victoria"

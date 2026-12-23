@@ -1,0 +1,99 @@
+---
+# jwt-gate (DevSecNinja/jwt-gate): ForwardAuth server that validates Pocket ID
+# API access tokens per route (RFC 9068: signature, typ, iss, aud, time claims,
+# lifetime and a required scope),
+# swaps in the upstream's static token and serves RFC 9728 metadata. Traefik
+# calls it over the internal jwt-gate-frontend network. The gate reaches Pocket
+# ID through Traefik's id.${DOMAINNAME} alias on that network and has no other
+# route out. Routes live in config/jwt-gate.json (README "Adding a Route").
+services:
+  jwt-gate:
+    # First release; its soak was waived once for this digest only (README "Image").
+    image: ghcr.io/devsecninja/jwt-gate:0.1.0@sha256:1a159bfd6ff4026ec8a51a2167c157e4cda76f554505240f2fb691325bdb3c73
+    container_name: jwt-gate
+    command:
+      - -config
+      - /config/jwt-gate.json
+    env_file:
+      # DOMAINNAME and the upstream tokens named in config/jwt-gate.json.
+      - path: .env # Decrypted from secret.sops.env
+        required: false
+      - path: ../shared/env/tz.env
+    restart: on-failure:3
+    networks:
+      - jwt-gate-frontend
+    mem_limit: ${MEM_LIMIT:-64m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - ./config/jwt-gate.json:/config/jwt-gate.json:ro
+    healthcheck:
+      # Built-in subcommand: the static image has no shell or HTTP client.
+      test:
+        - "CMD"
+        - "/jwt-gate"
+        - "healthcheck"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      # Traefik
+      - "traefik.enable=true"
+      - "traefik.docker.network=jwt-gate-frontend"
+      - "traefik.http.services.jwt-gate-svc.loadbalancer.server.port=8080"
+      ## ForwardAuth middlewares, one per route in config/jwt-gate.json. The
+      ## gate returns the upstream token in Authorization, which replaces the
+      ## client's JWT before the request reaches the service.
+      - "traefik.http.middlewares.jwt-gate-victoria-metrics.forwardauth.address=http://jwt-gate:8080/verify/victoria-metrics"
+      - "traefik.http.middlewares.jwt-gate-victoria-metrics.forwardauth.authResponseHeaders=Authorization"
+      - "traefik.http.middlewares.jwt-gate-victoria-logs.forwardauth.address=http://jwt-gate:8080/verify/victoria-logs"
+      - "traefik.http.middlewares.jwt-gate-victoria-logs.forwardauth.authResponseHeaders=Authorization"
+      ## RFC 9728 metadata for each protected resource. Clients read it before
+      ## they have a token, so it has no JWT gate: LAN/VPN only, exact path,
+      ## GET only, public metadata (README "Metadata Routes").
+      - >-
+        traefik.http.routers.jwt-gate-victoria-metrics-metadata.rule=Host(`victoria-metrics.${DOMAINNAME}`) &&
+        Path(`/.well-known/oauth-protected-resource/mcp`) && Method(`GET`)
+      - "traefik.http.routers.jwt-gate-victoria-metrics-metadata.entrypoints=https"
+      - "traefik.http.routers.jwt-gate-victoria-metrics-metadata.middlewares=chain-no-auth-mobile@file"
+      - "traefik.http.routers.jwt-gate-victoria-metrics-metadata.service=jwt-gate-svc"
+      - >-
+        traefik.http.routers.jwt-gate-victoria-logs-metadata.rule=Host(`victoria-logs.${DOMAINNAME}`) &&
+        Path(`/.well-known/oauth-protected-resource/mcp`) && Method(`GET`)
+      - "traefik.http.routers.jwt-gate-victoria-logs-metadata.entrypoints=https"
+      - "traefik.http.routers.jwt-gate-victoria-logs-metadata.middlewares=chain-no-auth-mobile@file"
+      - "traefik.http.routers.jwt-gate-victoria-logs-metadata.service=jwt-gate-svc"
+      ## Monitoring (Gatus — internal entrypoint only). /readyz is 200 once
+      ## the Pocket ID signing keys are loaded.
+      - "traefik.http.routers.jwt-gate-monitor.rule=Host(`jwt-gate.${DOMAINNAME}`) && Path(`/readyz`) && Method(`GET`)"
+      - "traefik.http.routers.jwt-gate-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.jwt-gate-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.jwt-gate-monitor.service=jwt-gate-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/readyz"
+      - "gatus.headers.Host=jwt-gate.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Config hash: recreates the container when ./config changes.
+      - "config.sha256=${CONFIG_HASH:-}"
+
+networks:
+  # Internal: no internet route. Traefik joins it to call the gate and carries
+  # the id.${DOMAINNAME} alias the gate uses for Pocket ID discovery and JWKS.
+  jwt-gate-frontend:
+    name: jwt-gate-frontend
+    enable_ipv6: false
+    driver: bridge
+    internal: true
+    ipam:
+      # Pinned because config/jwt-gate.json trusts exactly one peer: Traefik's
+      # static .158. ip_range keeps Docker's dynamic IPAM in .152/30 (gateway
+      # .153, usable .154-.155), so no other container can take .158.
+      config:
+        - subnet: 172.30.100.152/29
+          ip_range: 172.30.100.152/30

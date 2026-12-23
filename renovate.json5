@@ -218,6 +218,7 @@
         "ghcr.io/coleifer/sqlite-web",
         "ghcr.io/bitwarden/lite",
         "ghcr.io/devsecninja/excalidraw",
+        "ghcr.io/devsecninja/jwt-gate",
       ],
       overrideDatasource: "custom.first-seen",
       // Custom datasources have no default versioning.
@@ -250,6 +251,16 @@
       // after the ledger rule's datasource override.
       description: "Require owner review for the self-built Excalidraw image",
       matchPackageNames: ["ghcr.io/devsecninja/excalidraw"],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // Self-built edge gate (services/jwt-gate/README.md): it decides who
+      // reaches the gated APIs, so every new tag needs owner review after
+      // its soak. Name only, so it still matches after the ledger rule's
+      // datasource override.
+      description: "Require owner review for the self-built jwt-gate image",
+      matchPackageNames: ["ghcr.io/devsecninja/jwt-gate"],
       automerge: false,
       addLabels: ["merge: manual"],
     },

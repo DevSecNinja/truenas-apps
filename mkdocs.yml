@@ -88,6 +88,7 @@ nav:
       - Home Assistant: services/home-assistant.md
       - Homepage: services/homepage.md
       - Immich: services/immich.md
+      - jwt-gate: services/jwt-gate.md
       - Karakeep: services/karakeep.md
       - Matter Server: services/matter-server.md
       - Memos: services/memos.md
