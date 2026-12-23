@@ -1,0 +1,652 @@
+---
+# Vector unit tests for services/vector/config/syslog.yaml, run by
+# tests/vector/e2e/pipeline.bats with `vector test`. Each input is a syslog
+# event built in VRL with the fields the syslog source sets.
+tests:
+  - name: a middleware line gets host, job, app and level and nothing else
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "[2026/12/22 09:00:00] (ERROR) middlewared.job.run():520 - Job failed"
+          .appname = "MIDDLEWARE"
+          .hostname = "svlnas"
+          .severity = "error"
+          .facility = "user"
+          .procid = 1234
+          .source_ip = "10.88.0.1"
+          .version = 1
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.host, "svlnas")
+              assert_eq!(.job, "truenas")
+              assert_eq!(.identifier, "MIDDLEWARE")
+              assert!(!exists(.unit))
+              assert!(!exists(.app))
+              assert_eq!(.level, "err")
+              assert_eq!(.facility, "user")
+              assert_eq!(.pid, 1234)
+              assert!(!exists(.source_ip))
+              assert!(!exists(.hostname))
+              assert!(!exists(.version))
+
+  # One input per case: `vector test` passes a condition when any output
+  # event matches it.
+  - name: a middleware audit record keeps only the allowlisted fields
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          sd = encode_json({"vers": {"major": 0, "minor": 1}, "origin": "192.0.2.4:51000", "protocol": "WEBSOCKET", "credentials": {"credentials": "LOGIN_PASSWORD", "credentials_data": {"username": "truenas_admin", "login_at": "2026-12-22"}}})
+          ed = encode_json({"method": "auth.generate_token", "params": [600, {"note": "ParamValue"}], "description": "DescriptionText", "authenticated": true, "authorized": true})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"aid": "AidValue", "vers": {"major": 0, "minor": 1}, "addr": "192.0.2.4", "user": "truenas_admin", "sess": "6f0c-sess", "time": "2026-12-22 10:00:00.000000", "svc": "MIDDLEWARE", "svc_data": sd, "event": "METHOD_CALL", "event_data": ed, "success": true}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .procid = 42
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "TNAUDIT_MIDDLEWARE")
+              assert_eq!(.level, "notice")
+              assert_eq!(.message, "METHOD_CALL auth.generate_token by truenas_admin from 192.0.2.4 (success)")
+              assert_eq!(.audit_service, "MIDDLEWARE")
+              assert_eq!(.audit_event, "METHOD_CALL")
+              assert_eq!(.audit_method, "auth.generate_token")
+              assert_eq!(.audit_user, "truenas_admin")
+              assert_eq!(.audit_address, "192.0.2.4")
+              assert_eq!(.audit_success, true)
+              assert_eq!(.audit_protocol, "WEBSOCKET")
+              assert_eq!(.audit_credentials, "LOGIN_PASSWORD")
+              assert_eq!(.audit_session, "6f0c-sess")
+              assert_eq!(.audit_time, "2026-12-22 10:00:00.000000")
+              assert_eq!(.pid, 42)
+              assert_eq!(keys(.), ["audit_address", "audit_credentials", "audit_event", "audit_method", "audit_protocol", "audit_service", "audit_session", "audit_success", "audit_time", "audit_user", "facility", "host", "identifier", "job", "level", "message", "pid", "timestamp"])
+              stored = encode_json(.)
+              assert!(!contains(stored, "ParamValue"))
+              assert!(!contains(stored, "DescriptionText"))
+              assert!(!contains(stored, "AidValue"))
+              assert!(!contains(stored, "login_at"))
+              assert!(!contains(stored, "51000"))
+              assert!(!contains(stored, "@cee:"))
+
+  - name: an SMB audit record keeps only the allowlisted fields
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          sd = encode_json({"vers": {"major": 0, "minor": 1}, "service": "ShareName", "session_guid": "GuidValue", "session_id": "1234", "tcon_id": "5678"})
+          ed = encode_json({"vers": {"major": 0, "minor": 1}, "host": "WorkstationName", "unix_token": {"uid": 3000, "gid": 3000, "groups": [545]}, "result": {"type": "NTSTATUS", "value_raw": 0, "value_parsed": "SUCCESS"}})
+          .message = "@cee:{\"TNAUDIT\": " + encode_json({"aid": "AidValue", "vers": {"major": 0, "minor": 1}, "addr": "192.0.2.20", "user": "alice", "sess": "s-smb", "time": "2026-12-22 10:00:00.000000Z", "svc": "SMB", "svc_data": sd, "event": "CONNECT", "event_data": ed, "success": true}) + "}"
+          .appname = "TNAUDIT_SMB"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "CONNECT by alice from 192.0.2.20 (success)")
+              assert_eq!(.audit_service, "SMB")
+              assert_eq!(.audit_event, "CONNECT")
+              assert!(!exists(.audit_method))
+              assert!(!exists(.audit_protocol))
+              assert!(!exists(.audit_credentials))
+              stored = encode_json(.)
+              assert!(!contains(stored, "ShareName"))
+              assert!(!contains(stored, "GuidValue"))
+              assert!(!contains(stored, "WorkstationName"))
+              assert!(!contains(stored, "unix_token"))
+
+  - name: audit records that do not parse or validate are dropped
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"TNAUDIT\": {\"svc\": \"MIDDLEWARE\", \"event\": \"METHOD_CALL\""
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "audit: user.update password=hunter2"
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\", \"params\": [", "success": true}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "[]", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{}", "success": true}})
+          .appname = "TNAUDIT_SMB"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": encode_json({"method": "user.update {\"password\": \"hunter2\"}"}), "success": true}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": encode_json({"credentials": {"credentials": "hunter2-not-a-type"}}), "event": "METHOD_CALL", "event_data": encode_json({"method": "user.update"}), "success": true}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": encode_json({"method": "user.update"}), "success": "yes", "user": {"name": "x"}}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: a rejected audit record is counted
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "@cee:{not json"
+          .appname = "TNAUDIT_SMB"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_audit_rejected
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.name, "audit_rejected_total")
+              assert_eq!(.namespace, "truenas_syslog")
+
+  - name: only rejected audit records reach the reject counter
+    no_outputs_from:
+      - truenas_audit_rejects
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "[2026/12/22 09:00:00] (INFO) middlewared.plugins.pool: Pool healthy"
+          .appname = "MIDDLEWARE"
+          .severity = "info"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "AUTHENTICATION", "event_data": "{}", "success": false}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: an API-key login attempt on a password session keeps the attempted credential type
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          sd = encode_json({"protocol": "WEBSOCKET", "credentials": {"credentials": "LOGIN_PASSWORD", "credentials_data": {"username": "truenas_admin"}}})
+          ed = encode_json({"credentials": {"credentials": "API_KEY", "credentials_data": {"username": null, "api_key": "9-AnotherKeyValue"}}, "error": "Invalid API key"})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"addr": "192.0.2.10", "user": "truenas_admin", "svc": "MIDDLEWARE", "svc_data": sd, "event": "AUTHENTICATION", "event_data": ed, "success": false}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.audit_credentials, "API_KEY")
+              assert!(!contains(encode_json(.), "AnotherKeyValue"))
+
+  - name: app lifecycle lines are kept
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "App vaultwarden: redeploy failed"
+          .appname = "APP_LIFECYCLE"
+          .severity = "info"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "APP_LIFECYCLE")
+              assert_eq!(.level, "info")
+
+  - name: zettarepl lines are kept and an unknown severity becomes info
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "replication task 3 finished"
+          .appname = "ZETTAREPL"
+          .severity = "bogus"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "ZETTAREPL")
+              assert_eq!(.level, "info")
+
+  - name: the decoder's emergency severity becomes emerg
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "pool degraded"
+          .appname = "MIDDLEWARE"
+          .severity = "emergency"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "MIDDLEWARE")
+              assert_eq!(.level, "emerg")
+
+  - name: the decoder's critical severity becomes crit
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "pool faulted"
+          .appname = "MIDDLEWARE"
+          .severity = "critical"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "MIDDLEWARE")
+              assert_eq!(.level, "crit")
+
+  - name: the decoder's warn severity becomes warning
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "disk temperature high"
+          .appname = "MIDDLEWARE"
+          .severity = "warn"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "MIDDLEWARE")
+              assert_eq!(.level, "warning")
+
+  - name: the journal part of the stream is dropped
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Accepted publickey for admin"
+          .appname = "sshd"
+          .severity = "info"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "deploy finished"
+          .appname = "dccd"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Out of memory: Killed process 4242"
+          .appname = "kernel"
+          .severity = "err"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "no program name"
+          .severity = "info"
+          .timestamp = now()
+
+  - name: sudo and Linux audit records are dropped
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"sudo\":{\"accept\":{\"runargv\":[\"psql\"]}}}"
+          .appname = "sudo"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "type=EXECVE msg=audit(1766390400.000:42): argc=2 a0=\"cat\""
+          .appname = "TNAUDIT_SYSTEM"
+          .severity = "info"
+          .timestamp = now()
+
+  - name: runenv and submitenv in a kept program are redacted
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"x\":{\"runenv\":[\"PATH=/bin\",\"TOKEN=abc\\\"]def\"],\"submitenv\":[\"API_KEY=zzz\"]}}"
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "\"runenv\":\"<redacted>\""))
+              assert!(contains(string!(.message), "\"submitenv\":\"<redacted>\""))
+              assert!(!contains(string!(.message), "TOKEN=abc"))
+              assert!(!contains(string!(.message), "API_KEY=zzz"))
+
+  - name: a truncated runenv array fails closed
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"x\":{\"runenv\":[\"PATH=/bin\",\"HOME=/root"
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: secret assignments, SQL clients and docker exec or run never reach the store
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "app.update: environment GRAFANA_PROM_PASSWORD=hunter2"
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "running psql -U dw -c 'select * from trips'"
+          .appname = "MIDDLEWARE"
+          .severity = "info"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "COMMAND=/usr/bin/docker exec 3f2a1b pg_dump dw"
+          .appname = "APP_LIFECYCLE"
+          .severity = "info"
+          .timestamp = now()
+
+  - name: an Invalid API key AUTHENTICATION event keeps no part of the key
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = encode_json({"credentials": {"credentials": "API_KEY", "credentials_data": {"username": null, "api_key": "7-SuperSecretKeyValue"}}, "error": "Invalid API key"})
+          sd = encode_json({"vers": {"major": 0, "minor": 1}, "origin": "192.0.2.10:52000", "protocol": "WEBSOCKET", "credentials": null})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"aid": "a1", "vers": {"major": 0, "minor": 1}, "addr": "192.0.2.10", "user": ".UNAUTHENTICATED", "sess": "s1", "time": "2026-12-22 10:00:00.000000", "svc": "MIDDLEWARE", "svc_data": sd, "event": "AUTHENTICATION", "event_data": ed, "success": false}})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "AUTHENTICATION by .UNAUTHENTICATED from 192.0.2.10 (failure)")
+              assert_eq!(.audit_event, "AUTHENTICATION")
+              assert_eq!(.audit_success, false)
+              assert_eq!(.audit_credentials, "API_KEY")
+              assert!(!exists(.audit_method))
+              stored = encode_json(.)
+              assert!(!contains(stored, "SuperSecretKeyValue"))
+              assert!(!contains(stored, "credentials_data"))
+              assert!(!contains(stored, "Invalid API key"))
+
+  - name: a session's nested credentials_data is redacted wholesale
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          sd = encode_json({"vers": {"major": 0, "minor": 1}, "protocol": "WEBSOCKET", "credentials": {"credentials": "API_KEY", "credentials_data": {"username": "truenas_admin", "api_key": {"id": 7, "name": "automation-key"}}}})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": sd, "event": "METHOD_CALL", "event_data": encode_json({"method": "system.info", "params": []}), "success": true}})
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "\\\"credentials_data\\\":\\\"<redacted>\\\""))
+              assert!(!contains(string!(.message), "automation-key"))
+              assert!(contains(string!(.message), "system.info"))
+
+  - name: secret-named params are redacted inside the nested event_data string
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = encode_json({"method": "directoryservices.update", "params": [{"bindpw": "x", "password": "p\"w\\d", "token_ttl": 600, "private_key": "-----BEGIN KEY-----\nabc", "secret_enabled": true, "name": "keep-me"}], "description": "Update", "authenticated": true, "authorized": true})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}})
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              m = string!(.message)
+              assert!(contains(m, "\\\"password\\\":\\\"<redacted>\\\""))
+              assert!(contains(m, "\\\"token_ttl\\\":\\\"<redacted>\\\""))
+              assert!(contains(m, "\\\"private_key\\\":\\\"<redacted>\\\""))
+              assert!(contains(m, "\\\"secret_enabled\\\":\\\"<redacted>\\\""))
+              assert!(!contains(m, "BEGIN KEY"))
+              assert!(!contains(m, "p\\\\\\\"w"))
+              assert!(contains(m, "keep-me"))
+              assert!(contains(m, "bindpw"))
+
+  - name: a plain JSON line with a secret key is redacted and kept
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Failed: {\"username\": \"svc\", \"password\": \"hunter2\", \"api_key\": null, \"passphrase\": \"********\"}"
+          .appname = "MIDDLEWARE"
+          .severity = "err"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "\"password\": \"<redacted>\""))
+              assert!(contains(string!(.message), "\"api_key\": null"))
+              assert!(!contains(string!(.message), "hunter2"))
+
+  - name: a secret-named key holding an object fails closed
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          ed = encode_json({"method": "app.update", "params": ["x", {"secrets": {"db": "s3cr3t"}}]})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}})
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: a closing brace inside a credentials_data value does not end the redaction
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = encode_json({"credentials": {"credentials": "API_KEY", "credentials_data": {"username": null, "api_key": "7-}SensitiveTail{x"}}, "error": "Invalid API key"})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "AUTHENTICATION", "event_data": ed, "success": false}}) + " plain {\"credentials_data\": {\"api_key\": \"8-}PlainTail\"}, \"keep\": \"KEEP-ME\"}"
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              m = string!(.message)
+              assert!(!contains(m, "SensitiveTail"))
+              assert!(!contains(m, "PlainTail"))
+              assert!(contains(m, "KEEP-ME"))
+              assert!(contains(m, "Invalid API key"))
+
+  - name: secret names with punctuation are redacted, plain and escaped
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = encode_json({"method": "app.update", "params": [{"client-secret": "cs-value", "db.password": "db-value", "X-Auth-Token": "tok-value", "name": "KEEP-ME"}]})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}}) + " plain {\"client-secret\": \"pcs-value\", \"Db.Password\": \"pdb-value\"}"
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |-
+              m = string!(.message)
+              assert!(!contains(m, "cs-value"))
+              assert!(!contains(m, "db-value"))
+              assert!(!contains(m, "tok-value"))
+              assert!(contains(m, "KEEP-ME"))
+
+  - name: an object or array under a key with an escaped quote fails closed in plain JSON
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Failed: {\"secret\\\"suffix\": {\"db\": \"s3cr3t\"}}"
+          .appname = "MIDDLEWARE"
+          .severity = "err"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Failed: {\"x\\\"token\": [\"t0k3n\"]}"
+          .appname = "MIDDLEWARE"
+          .severity = "err"
+          .timestamp = now()
+
+  - name: an object or array under a key with an escaped quote fails closed in nested event_data
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = encode_json({"method": "app.update", "params": [{"secret\"suffix": {"db": "s3cr3t"}}]})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}})
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          ed = encode_json({"method": "app.update", "params": [{"my\"api_key": ["k3y"]}]})
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}})
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: an escaped safe pair inside a plain member name fails closed
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "Failed: {\"\\\"secret\\\":null\": {\"db\": \"s3cr3t\"}}"
+          .appname = "MIDDLEWARE"
+          .severity = "err"
+          .timestamp = now()
+
+  - name: a unicode-escaped ASCII character fails closed in both encodings
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          .message = "Failed: {\"pass\\u0077ord\": \"hunter2\"}"
+          .appname = "MIDDLEWARE"
+          .severity = "err"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          ed = "{\"method\": \"user.update\", \"params\": [{\"pass\\u0077ord\": \"hunter2\"}]}"
+          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "event": "METHOD_CALL", "event_data": ed, "success": true}})
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "@cee:{\"TNAUDIT\": {\"svc\": \"MIDDLEWARE\", \"event_data\": \"{\\\"pass\\u0077ord\\\": \\\"hunter2\\\"}\", \"success\": true}}"
+          .appname = "MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: a non-ASCII unicode escape is kept
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |-
+          .message = "Updated: {\"description\": \"caf\\u00e9\"}"
+          .appname = "MIDDLEWARE"
+          .severity = "info"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(contains(string!(.message), "caf\\u00e9"))

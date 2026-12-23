@@ -1,0 +1,247 @@
+// Grafana Alloy metrics pipeline, svlazext only.
+//
+// compose.svlazext.yaml runs the whole /etc/alloy directory, so this file
+// loads there next to config.alloy and journal.alloy. svlnas runs
+// config.alloy alone: its metrics come from vmagent and node_exporter
+// (services/vmagent) and go to the local VictoriaMetrics (issue #1612).
+//
+// svlazext has no metrics store of its own yet, so metrics go to Grafana Cloud
+// Free (METRICS_WRITE_* from compose.svlazext.yaml). The `svlazext;` drop
+// rules below keep it within the 10k active-series budget.
+
+////////////////////////////////////////////////////////////////////////////////
+// Remote-write endpoint
+////////////////////////////////////////////////////////////////////////////////
+
+// Grafana Cloud on svlazext (compose.svlazext.yaml sets METRICS_WRITE_*).
+prometheus.remote_write "metrics" {
+	endpoint {
+		url = sys.env("METRICS_WRITE_URL")
+		basic_auth {
+			username = sys.env("METRICS_WRITE_USERNAME")
+			password = sys.env("METRICS_WRITE_PASSWORD")
+		}
+	}
+
+	// Disk-backed WAL keeps metrics safe across restarts and brief WAN outages.
+	wal {
+		truncate_frequency = "2h"
+		min_keepalive_time = "5m"
+		max_keepalive_time = "8h"
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Host metrics — prometheus.exporter.unix (node_exporter)
+//
+// Reads /proc, /sys, and the rootfs from the host bind-mounts declared in
+// compose.svlazext.yaml. Expensive collectors (hugetlb, processes, perf, scheduler,
+// cpufreq) stay disabled to keep cardinality and CPU low.
+//
+// Grafana Cloud budget: svlazext writes to Grafana Cloud Free (10k active
+// series), so the relabel blocks drop the series trimmed for that budget when
+// host="svlazext". svlnas scrapes the same collectors with node_exporter and
+// keeps every series (services/vmagent). Remove those `svlazext;` rules once
+// svlazext has its own store (issue #1523).
+////////////////////////////////////////////////////////////////////////////////
+
+prometheus.exporter.unix "host" {
+	rootfs_path = "/host/rootfs"
+	procfs_path = "/host/proc"
+	sysfs_path  = "/host/sys"
+
+	// netstat, conntrack, edac, filefd, nvme, os, pressure, softnet,
+	// thermal_zone and timex were off for Grafana Cloud's series budget. They
+	// are dropped again on svlazext in prometheus.relabel "host".
+	set_collectors = [
+		"conntrack",
+		"cpu",
+		"diskstats",
+		"edac",
+		"filefd",
+		"filesystem",
+		"hwmon",
+		"loadavg",
+		"meminfo",
+		"netdev",
+		"netstat",
+		"nvme",
+		"os",
+		"pressure",
+		"sockstat",
+		"softnet",
+		"stat",
+		"thermal_zone",
+		"time",
+		"timex",
+		"uname",
+		"vmstat",
+		"zfs",
+	]
+
+	filesystem {
+		fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$"
+		mount_points_exclude = "^/(dev|proc|sys|var/lib/docker/.+|run/.+|host/(proc|sys))($|/)"
+	}
+
+	netdev {
+		device_exclude = "^(veth.*|docker.*|br-.*|lo)$"
+	}
+}
+
+prometheus.scrape "host" {
+	targets    = prometheus.exporter.unix.host.targets
+	forward_to = [prometheus.relabel.host.receiver]
+
+	scrape_interval = "60s"
+	scrape_timeout  = "10s"
+}
+
+prometheus.relabel "host" {
+	forward_to = [prometheus.remote_write.metrics.receiver]
+
+	rule {
+		target_label = "host"
+		replacement  = sys.env("HOSTNAME_OVERRIDE")
+	}
+	// `instance` and `job=integrations/node_exporter` are required by Grafana
+	// Cloud's "Linux Server" integration — its dashboards and alerts query
+	// `node_*` series with that exact job label and use `instance` as the
+	// per-host variable. The same label set is mirrored on the journal stream
+	// (journal.alloy) so the integration's "Logs" dashboard works against this Alloy.
+	rule {
+		target_label = "instance"
+		replacement  = sys.env("HOSTNAME_OVERRIDE")
+	}
+	rule {
+		target_label = "job"
+		replacement  = "integrations/node_exporter"
+	}
+	// Grafana Cloud budget, svlazext only: drop the collectors svlnas uses
+	// (netstat is about 40 series with Alloy's default field filter).
+	rule {
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;node_(netstat|nf_conntrack|edac|filefd|nvme|os|pressure|softnet|thermal_zone|timex)_.*"
+		action        = "drop"
+	}
+	// Their per-collector health series as well (two per collector); the
+	// health series of the original collectors stay on both hosts.
+	rule {
+		source_labels = ["host", "__name__", "collector"]
+		separator     = ";"
+		regex         = "svlazext;node_scrape_collector_(duration_seconds|success);(conntrack|edac|filefd|netstat|nvme|os|pressure|softnet|thermal_zone|timex)"
+		action        = "drop"
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Container metrics — DEFERRED to a later phase of #15.
+//
+// There is no `otelcol.receiver.docker_stats` component in Alloy (the OTel
+// `dockerstatsreceiver` is part of upstream collector-contrib but was never
+// wrapped as an Alloy component). The available alternative is
+// `prometheus.exporter.cadvisor`, which the embedded cAdvisor library powers —
+// but cAdvisor wants `privileged: true` plus several host mounts (`/sys`,
+// `/var/lib/docker`, `/dev/disk`, `/var/run`), which conflicts with the
+// hardened-container posture used elsewhere in this repo.
+//
+// For now we ship only host metrics + container logs. Container logs already
+// surface the signals that matter for alerting (restarts, OOM, crashes).
+// Per-container CPU/memory dashboards are a deliberate Phase 2 decision —
+// either run a hardened cAdvisor with the necessary mounts, or accept that
+// host-level metrics + log-based detection is enough for a home lab.
+////////////////////////////////////////////////////////////////////////////////
+
+
+////////////////////////////////////////////////////////////////////////////////
+// Self-observability — scrape Alloy's own /metrics endpoint.
+////////////////////////////////////////////////////////////////////////////////
+
+prometheus.exporter.self "alloy" {}
+
+prometheus.scrape "alloy_self" {
+	targets         = prometheus.exporter.self.alloy.targets
+	forward_to      = [prometheus.relabel.alloy_self.receiver]
+	scrape_interval = "60s"
+}
+
+prometheus.relabel "alloy_self" {
+	forward_to = [prometheus.remote_write.metrics.receiver]
+
+	rule {
+		target_label = "host"
+		replacement  = sys.env("HOSTNAME_OVERRIDE")
+	}
+	rule {
+		target_label = "job"
+		replacement  = "alloy"
+	}
+	// Noise on every host: Prometheus library internal histograms and pools
+	// that say nothing useful about this lab.
+	rule {
+		source_labels = ["__name__"]
+		regex         = "prometheus_fanout_latency_.*|prometheus_remote_storage_string_interner_.*|prometheus_target_.*_pool_.*|net_conntrack_.*"
+		action        = "drop"
+	}
+	// Grafana Cloud budget: Go runtime and process series. `up`,
+	// `alloy_build_info`, `alloy_component_*`, WAL state and remote-write
+	// health metrics stay.
+	rule {
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;(go_.*|process_.*)"
+		action        = "drop"
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Traefik — scrape the Prometheus /metrics endpoint exposed on the internal
+// `metrics` entrypoint (:8082) of the local Traefik instance.
+//
+// The metrics entrypoint is unpublished (no host port mapping) and gated by
+// an entrypoint-level ipAllowList middleware (metrics-ipallowlist@file in
+// services/traefik/config/rules/middlewares.yml) restricted to the
+// collectors' subnets (alloy-frontend 172.30.100.8/29 here). Alloy reaches Traefik via the
+// shared `alloy-frontend` Docker network (joined by both this Alloy instance
+// and the Traefik instance running on the same host).
+//
+// `addRoutersLabels`, `addServicesLabels`, and `addEntryPointsLabels` are
+// enabled in traefik.yml, so the metrics include per-router / per-service /
+// per-entrypoint cardinality. Acceptable for this lab's router count; revisit
+// if Grafana Cloud Free's active-series budget tightens.
+////////////////////////////////////////////////////////////////////////////////
+
+prometheus.scrape "traefik" {
+	targets = [
+		{ __address__ = "traefik:8082", instance = sys.env("HOSTNAME_OVERRIDE") },
+	]
+	forward_to = [prometheus.relabel.traefik.receiver]
+
+	scrape_interval = "60s"
+	scrape_timeout  = "10s"
+	metrics_path    = "/metrics"
+}
+
+prometheus.relabel "traefik" {
+	forward_to = [prometheus.remote_write.metrics.receiver]
+
+	rule {
+		target_label = "host"
+		replacement  = sys.env("HOSTNAME_OVERRIDE")
+	}
+	rule {
+		target_label = "job"
+		replacement  = "traefik"
+	}
+	// Grafana Cloud budget, svlazext only: the per-router/service/entrypoint
+	// duration histogram buckets (about 600 series or more); `_count` and
+	// `_sum` stay. svlnas keeps the buckets for p95/p99 latency per router
+	// (services/vmagent).
+	rule {
+		source_labels = ["host", "__name__"]
+		separator     = ";"
+		regex         = "svlazext;traefik_(router|service|entrypoint)_request_duration_seconds_bucket"
+		action        = "drop"
+	}
+}
