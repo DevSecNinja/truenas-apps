@@ -132,23 +132,25 @@ Approval date:     2026-12-21
 Review date:       2027-03-21
 ```
 
-Proposed for `1.0.0`, pending the owner's decision:
+The owner approved the same exception for the `1.0.0` digest on 2026-12-22 at 23:27 CET. Asked to approve the record below for this digest only (decision D113, [#1626](https://github.com/DevSecNinja/truenas-apps/issues/1626)), @DevSecNinja answered, verbatim:
+
+> "D113 approved"
 
 ```text
-Status:            PROPOSED, awaiting the owner's decision
+Status:            APPROVED by the owner in chat, 2026-12-22 23:27 CET (quoted above)
 Image:             ghcr.io/devsecninja/excalidraw:1.0.0@sha256:533e8ac5626329423cd5e3b65e29396c27c8de20df1de4c9afed3ebaee610f52 (linux/amd64 sha256:09ae46c380ad44b033e379f9215a3824bd49e41aa1934c70a6c4261fe7d8ed85, linux/arm64 sha256:cb6341a16ee132640556fc47c4f0225d1b44fb68d4592be40982ba5acd5a1777)
 Covers:            nanoid 3.3.8 and 4.0.2 (CVE-2026-67213, CVE-2026-67214, CVE-2026-73086) and socket.io-parser 4.2.4 (CVE-2026-33151, CVE-2026-69185), bundled in the static JavaScript under /usr/share/nginx/html/assets/
 Does not cover:    any other finding, any other digest, or these packages in any later build
 Impact:            nanoid: none in this app; the CVEs hang the tab or make IDs predictable only for a caller-controlled size, and every call site passes a constant. socket.io-parser: low; memory exhaustion of the user's own browser tab, no data access
 Exposure:          private; svlnas only, Traefik https entrypoint behind chain-auth@file, LAN and WireGuard VPN
 Reachability:      nanoid: not reachable; call sites pass 21, 12 or 40, and customAlphabet, customRandom and nanoid/non-secure are not used. socket.io-parser: reachable only from excalidraw's collaboration server (oss-collab.excalidraw.com) during a live session, affecting only that user's own tab
-Exploitation:      Not in CISA KEV (catalog 2026.12.18); EPSS 0.0033 to 0.0056 (2026-12-20) (not re-checked for this proposal)
+Exploitation:      Not in CISA KEV (catalog 2026.12.22); EPSS 0.0033 to 0.0056 (2026-12-22)
 Likelihood:        low; nanoid none, socket.io-parser very low (the collaboration server would have to be malicious or compromised)
 Risk:              low
 Compensating:      stateless static app; private exposure behind authentication; the builder reports the lockfile findings in every run's summary
 Expiry:            the next upstream update of the pin or 2027-03-21, whichever comes first
-Approved by:       (owner fills in)
-Approval date:     (owner fills in)
+Approved by:       DevSecNinja (owner), chat decision "D113 approved"
+Approval date:     2026-12-22
 Review date:       2027-03-21
 ```
 
