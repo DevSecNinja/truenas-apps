@@ -1,8 +1,10 @@
 ---
-# Alert routing for this host (issue #1652). Prometheus Alertmanager groups,
-# silences and routes alerts to email and a Home Assistant webhook. Its UI sits
-# behind Forward Auth. Alertmanager is the only container in the stack with an
-# internet route (alerting-egress), and it never joins victoria-backend.
+# Alert routing for this host (issue #1652). vmalert evaluates the rules in
+# ./config/rules against VictoriaMetrics and VictoriaLogs; Prometheus
+# Alertmanager groups, silences and routes the alerts to email and a Home
+# Assistant webhook. Its UI sits behind Forward Auth. Alertmanager is the only
+# container in the stack with an internet route (alerting-egress), and it
+# never joins victoria-backend.
 
 services:
   # Validates the deploy-time secrets, renders the git-tracked Alertmanager
@@ -165,6 +167,129 @@ services:
       # Config hash — triggers container recreation when ./config changes
       - "config.sha256=${CONFIG_HASH:-}"
 
+  # Evaluates the MetricsQL rules in ./config/rules/metrics against
+  # VictoriaMetrics. Alert state goes back to VictoriaMetrics (remote write)
+  # and is restored from it after a restart (remote read), so vmalert keeps
+  # no local state.
+  vmalert-metrics:
+    # Docker Hardened Image (multi-arch index). Its Go toolchain carries
+    # fixable HIGH findings under a proposed exception; see the service README.
+    image: dhi.io/victoriametrics-vmalert:1.156.0-debian13@sha256:c9dd8af5a0660f72c8d60cca4b093f0d8b64bf1389935fa0565557863e7f8010
+    container_name: vmalert-metrics
+    depends_on:
+      alertmanager:
+        condition: service_healthy
+    user: "3150:3150" # svc-app-alerting
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - -rule=/etc/vmalert/rules/metrics/*.yml
+      - -datasource.url=http://victoria-metrics:8428
+      - -remoteWrite.url=http://victoria-metrics:8428
+      - -remoteRead.url=http://victoria-metrics:8428
+      - -notifier.url=http://alertmanager:9093
+      - -evaluationInterval=1m
+      - -external.label=host=svlnas
+      - -httpListenAddr=:8880
+    restart: on-failure:3
+    networks:
+      # Traefik's monitor router only.
+      - alerting-frontend
+      # Alertmanager, and vmagent's scrape.
+      - alerting-backend
+      # Queries, remote write and remote read.
+      - victoria-backend
+    mem_limit: ${VMALERT_MEM_LIMIT:-128m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - ./config/rules:/etc/vmalert/rules:ro
+    healthcheck:
+      # The hardened image has no shell or probe tools.
+      # Gatus probes /health through the monitoring entrypoint instead.
+      disable: true
+    labels:
+      # Traefik: Gatus health check only (the UI comes through VMUI)
+      - "traefik.enable=true"
+      - "traefik.docker.network=alerting-frontend"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.vmalert-metrics-monitor.rule=Host(`vmalert-metrics.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.vmalert-metrics-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.vmalert-metrics-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.vmalert-metrics-monitor.service=vmalert-metrics-svc"
+      - "traefik.http.services.vmalert-metrics-svc.loadbalancer.server.port=8880"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=vmalert-metrics.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+
+  # Evaluates the LogsQL rules in ./config/rules/logs against VictoriaLogs.
+  # One vmalert takes one datasource, so logs need their own instance.
+  vmalert-logs:
+    # Docker Hardened Image (multi-arch index); same build as vmalert-metrics.
+    image: dhi.io/victoriametrics-vmalert:1.156.0-debian13@sha256:c9dd8af5a0660f72c8d60cca4b093f0d8b64bf1389935fa0565557863e7f8010
+    container_name: vmalert-logs
+    depends_on:
+      alertmanager:
+        condition: service_healthy
+    user: "3150:3150" # svc-app-alerting
+    env_file:
+      - path: ../shared/env/tz.env
+    command:
+      - -rule=/etc/vmalert/rules/logs/*.yml
+      - -rule.defaultRuleType=vlogs
+      - -datasource.url=http://victoria-logs:9428
+      - -remoteWrite.url=http://victoria-metrics:8428
+      - -remoteRead.url=http://victoria-metrics:8428
+      - -notifier.url=http://alertmanager:9093
+      - -evaluationInterval=1m
+      # VictoriaLogs has no intentional search delay.
+      - -rule.evalDelay=10s
+      - -external.label=host=svlnas
+      - -httpListenAddr=:8880
+    restart: on-failure:3
+    networks:
+      - alerting-frontend
+      - alerting-backend
+      - victoria-backend
+    mem_limit: ${VMALERT_MEM_LIMIT:-128m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - ./config/rules:/etc/vmalert/rules:ro
+    healthcheck:
+      # The hardened image has no shell or probe tools.
+      # Gatus probes /health through the monitoring entrypoint instead.
+      disable: true
+    labels:
+      # Traefik: Gatus health check only (the UI comes through VictoriaLogs)
+      - "traefik.enable=true"
+      - "traefik.docker.network=alerting-frontend"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.vmalert-logs-monitor.rule=Host(`vmalert-logs.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.vmalert-logs-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.vmalert-logs-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.vmalert-logs-monitor.service=vmalert-logs-svc"
+      - "traefik.http.services.vmalert-logs-svc.loadbalancer.server.port=8880"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=vmalert-logs.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+
 networks:
   alerting-frontend:
     name: alerting-frontend
@@ -180,3 +305,6 @@ networks:
     name: alerting-egress
     enable_ipv6: false
     driver: bridge
+  victoria-backend:
+    name: victoria-backend
+    external: true # Created by the victoria stack, which deploys first
