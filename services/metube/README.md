@@ -12,8 +12,8 @@ Sometimes you need to save a specific video or podcast episode for offline viewi
 
 ## Access
 
-| URL                            | Description                   |
-| ------------------------------ | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://metube.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
 ## Architecture
@@ -26,10 +26,10 @@ Sometimes you need to save a specific video or podcast episode for offline viewi
 
 ### Services
 
-| Container     | Role                                                |
-| ------------- | --------------------------------------------------- |
+| Container | Role |
+| - | - |
 | `metube-init` | One-shot init: chowns `./data/state` to `3107:3200` |
-| `metube`      | Web UI and yt-dlp download engine                   |
+| `metube` | Web UI and yt-dlp download engine |
 
 ### File Permissions
 
