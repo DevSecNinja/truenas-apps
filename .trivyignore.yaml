@@ -869,3 +869,37 @@ vulnerabilities:
       rating: low
     risk: low
     expired_at: 2027-03-21
+
+  # Victoria MCP servers (services/victoria):
+  # ghcr.io/victoriametrics/mcp-victoriametrics:v1.23.0@sha256:b3a829204e7e3e900b8c10adff8d956598ecced54d13ceb5a109638c046348cc
+  # and ghcr.io/victoriametrics/mcp-victorialogs:v1.12.0@sha256:ff1850217a3ce09f27a07497f1aea54306959f151c6020139368ec340d448fd8
+  # (Alpine 3.25.1). The owner accepted this finding on 2026-12-21 (chat
+  # decision: "Busybox vuln accepted for now too."). Trivy cannot scope an
+  # ignore to one image, so the entry is pinned to the exact package versions
+  # through purls; a rebuilt image with another busybox revision is reported
+  # again. Approval record in services/victoria/README.md.
+  - id: CVE-2026-124747
+    purls:
+      - "pkg:apk/alpine/busybox@1.38.0-r9?arch=x86_64&distro=3.25.1"
+      - "pkg:apk/alpine/busybox-binsh@1.38.0-r9?arch=x86_64&distro=3.25.1"
+      - "pkg:apk/alpine/ssl_client@1.38.0-r9?arch=x86_64&distro=3.25.1"
+    statement: >-
+      BusyBox wget heap overflow when resuming an FTP download. The MCP servers
+      run wget only as the Docker healthcheck, with a fixed plain-HTTP loopback
+      URL and no resume option. Owner-accepted 2026-12-21; approval record in
+      services/victoria/README.md.
+    impact: >-
+      Memory corruption in the wget process when it resumes an FTP download with
+      an offset past the end of the file, possibly code execution as that
+      process's user.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: the only wget call is the healthcheck to
+        http://127.0.0.1 on the server's port; the server binary never runs
+        wget, no client input reaches wget arguments, and the containers sit on
+        the internal victoria-mcp network without an internet or FTP route.
+      exploitation: Not in CISA KEV; EPSS 0.004 (2026-12-21).
+      rating: low
+    risk: low
+    expired_at: 2027-03-21

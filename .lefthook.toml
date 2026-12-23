@@ -157,7 +157,7 @@ glob = ["services/jwt-gate/**", "services/traefik/compose.yaml", "tests/jwt-gate
 [pre-commit.commands.victoria-tests]
 # Fast offline guard: Victoria hardening, retention and read-only UI routers.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/victoria"
-glob = ["services/victoria/**", "services/traefik/compose.yaml", "services/adguard/config/unbound/conf.d/a-records.conf", "truenas-apps.json", "tests/victoria/**", "tests/setup_libs.sh"]
+glob = ["services/victoria/**", "services/traefik/compose.yaml", "services/adguard/config/unbound/conf.d/a-records.conf", "truenas-apps.json", "tests/victoria/**", "tests/repo/helpers/compose_networks.bash", "tests/setup_libs.sh"]
 
 [pre-commit.commands.vector-tests]
 # Fast offline guard: Vector hardening, the read-only Docker proxy and its log filters.
