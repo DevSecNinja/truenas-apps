@@ -77,10 +77,11 @@ against fixtures of allowed and denied paths.
 
 #### Monitoring Query Router
 
-`victoria-metrics-query-monitor` serves the Gatus check
+`victoria-metrics-query-monitor` serves the Gatus checks
 `TrueNAS syslog - freshness` (see
-[Vector](vector.md#truenas-syslog-pipeline)) on the `monitoring` entrypoint
-with `chain-no-auth@file`. Its rule is
+[Vector](vector.md#truenas-syslog-pipeline)) and
+`svlnas ECC - uncorrectable errors` (see [Gatus](gatus.md#alerting)) on the
+`monitoring` entrypoint with `chain-no-auth@file`. Its rule is
 ``Host(`victoria-metrics.${DOMAINNAME}`) && Path(`/api/v1/query`) && Method(`GET`)``:
 GET on the exact instant-query path only. `/api/v1/query_range`,
 `/api/v1/export`, the series paths and the admin paths are not routed on

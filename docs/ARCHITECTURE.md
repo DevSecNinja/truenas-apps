@@ -2124,7 +2124,7 @@ flowchart LR
 | `victoria-logs-monitor` | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file` | Gatus |
 | `victoria-logs-rtr` | `https` | ``Host(`victoria-logs.${DOMAINNAME}`)`` and ``Path(`/`)`` or ``PathPrefix(`/select/`)``; `chain-auth@file` | Web UI at `/select/vmui/` and the `/select` API |
 | `victoria-metrics-monitor` | `monitoring` | Host, exact ``Path(`/health`)`` and `GET`; `chain-no-auth@file` | Gatus |
-| `victoria-metrics-query-monitor` | `monitoring` | Host, exact ``Path(`/api/v1/query`)`` and `GET`; `chain-no-auth@file` | Gatus `TrueNAS syslog - freshness`; instant queries only, the query string is not pinned |
+| `victoria-metrics-query-monitor` | `monitoring` | Host, exact ``Path(`/api/v1/query`)`` and `GET`; `chain-no-auth@file` | Gatus `TrueNAS syslog - freshness` and `svlnas ECC - uncorrectable errors`; instant queries only, the query string is not pinned |
 | `victoria-metrics-rtr` | `https` | ``Host(`victoria-metrics.${DOMAINNAME}`)`` and `/`, `/vmui`, `/vmui/*`, exact read-only `/api/v1/` query and status paths, and five VMUI helpers; `chain-auth@file` | VMUI and the read-only query API |
 
 The UI routers allowlist read paths only. Write, import and insert endpoints,
