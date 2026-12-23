@@ -226,7 +226,9 @@ See the [shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-
 for private/reserved IPv4, native IPv6, and transition-address filtering.
 
 The proxy runs as `65534:65534`, with a read-only root, `cap_drop: ALL`,
-`no-new-privileges`, a 100-PID limit, and only `/tmp` as writable scratch.
+`no-new-privileges`, a 100-PID limit, and only `/tmp` and `/var/spool/squid`
+as writable tmpfs scratch. Squid saves `netdb.state` to `/var/spool/squid`
+hourly.
 It has no published ports, persistent state, disk cache, or URL access log.
 Its bundled Perl health check requires an HTTP `403` for a loopback
 destination. Both services use `config.watch=../shared/config/browser`

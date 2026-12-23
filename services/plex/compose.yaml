@@ -21,7 +21,7 @@ services:
     command:
       - "sh"
       - "-c"
-      - "chown -Rv 911:3200 /config /backups"
+      - "chown -R 911:3200 /config /backups"
     volumes:
       - ./data/config:/config
       - ./backups:/backups

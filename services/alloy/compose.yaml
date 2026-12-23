@@ -19,11 +19,12 @@ services:
       - ALL
     cap_add:
       - CHOWN # Required to chown ./data to 3125:3125
+      - DAC_READ_SEARCH # Alloy creates ./data/data mode 0700; UID 0 needs this to traverse it on repeat deployments
     read_only: true
     command:
       - "sh"
       - "-c"
-      - chown -Rv 3125:3125 /data || true
+      - chown -R 3125:3125 /data || true
     volumes:
       - ./data:/data
 

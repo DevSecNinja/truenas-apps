@@ -598,7 +598,7 @@ changedetection.io and Karakeep each use a dedicated Canonical Squid
 `services/shared/config/browser/squid.conf`. Both browser and proxy services
 are active by default in Compose, without profiles. Neither proxy needs a
 dataset, host service account, ownership init, new secret, or database backup.
-Each uses only `/tmp` scratch, a read-only root filesystem, dropped
+Each uses only `/tmp` and `/var/spool/squid` tmpfs scratch, a read-only root filesystem, dropped
 capabilities, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, and a 100-PID limit.
 
 Only each proxy joins its app's browser-egress bridge. Chrome is attached
