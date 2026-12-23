@@ -28,7 +28,7 @@ tests/
 ├── host-init/                 # Mocked host-init.sh Avahi block and re-apply watcher tests (7 tests)
 ├── image-security/            # Exposure derivation, risk report and exception-statement checks
 │   └── fixtures/              # Fixture repository, Trivy JSON and KEV/EPSS feed responses
-├── repo/                      # Offline Git index guards for symlinks, paths and dprint hook scope
+├── repo/                      # Offline Git index guards for symlinks, paths and stage_fixed hooks
 ├── sops-secrets/
 │   ├── helpers/               # Shared fixtures and command mocks
 │   ├── unit/                  # Mocked secret-generation tests (21 tests)
@@ -222,16 +222,18 @@ checked-out commit. `paths.bats` requires every `docs/services` entry to be a sy
 `../../services/<name>/README.md`, rejects symlink targets with line breaks or untracked
 destinations, blocks staged changes that retype or retarget an existing symlink (deleting one is
 allowed), and rejects tracked paths containing `*`, `?` or `[` or starting with `:`.
-`stage_fixed.bats` reads the staged `.lefthook.toml` and `docs/dprint.json` and checks that the
-dprint hook covers root-level and nested Markdown, keeps `stage_fixed` and
-`--allow-no-files -- {staged_files}`, that `docs/dprint.json` excludes `services/**`, and that every
-`stage_fixed` command starts with `scripts/lefthook-safe-paths.sh`.
+`stage_fixed.bats` reads the staged `.lefthook.toml` and `docs/dprint.json` and checks that
+`docs/dprint.json` excludes `services/**` and that every repo-owned `stage_fixed` command starts
+with `scripts/lefthook-safe-paths.sh`. The formatter hooks (dprint, yamlfmt, shfmt) come from the
+synced `.lefthook/shared.toml`; DevSecNinja/.github tests their globs and settings, and they run
+through the synced `scripts/lefthook-stage-fixed.sh`, which applies the same path checks and leaves
+symlinks out.
 
 On a `core.symlinks=false` checkout the `docs/services` links are plain text files, and a formatter
 appending a newline would commit a broken link target. Lefthook's `stage_fixed` re-stages files
 with `git add --force -- <paths>`, which reads `*`, `?`, `[` and a leading `:` as pathspec syntax
-and could stage unrelated changes. `lefthook-safe-paths.sh` rejects such paths before the
-formatter runs, so the index stays unchanged.
+and could stage unrelated changes. `lefthook-safe-paths.sh` and `lefthook-stage-fixed.sh` reject
+such paths before the formatter runs, so the index stays unchanged.
 
 Lefthook runs the suite on every commit (`repo-path-tests`) and CI runs it from
 `.github/workflows/test.yml`. Run it locally with:

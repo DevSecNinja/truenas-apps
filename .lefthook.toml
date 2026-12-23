@@ -1,61 +1,27 @@
 # Finish tool setup before parallel checks can race to repair mise's runtime symlinks.
 lefthook = "mise install && mise exec -- lefthook"
 
+# Shared hooks (actionlint, zizmor, yamlfmt, yamllint, shellcheck, shfmt,
+# dprint, gitleaks, cocogitto and the pre-push conflict check) come from
+# .lefthook/shared.toml, which config-sync overwrites. Add only this repo's own
+# hooks here; turn a shared one off with `skip = true` or narrow it with
+# `exclude` under its name. See "Shared hooks" in
+# config-sync/templates/README.md in DevSecNinja/.github.
+extends = [".lefthook/shared.toml"]
+
 [pre-commit]
 parallel = true
-
-[pre-commit.commands.actionlint]
-run = "mise exec -- actionlint {staged_files}"
-glob = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
 
 [pre-commit.commands.checkov]
 run = "mise exec -- checkov --skip-download -d . --skip-path tests/libs"
 
-[pre-commit.commands.format-yaml]
-# Every stage_fixed command starts with lefthook-safe-paths: stage_fixed re-stages with
-# `git add -- <paths>`, which would expand *, ? and [ (and a leading :) as pathspecs.
-run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- yamlfmt {staged_files}"
-glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
-stage_fixed = true
-
-[pre-commit.commands.gitleaks]
-run = "mise exec -- gitleaks protect --staged --redact"
-
-[pre-commit.commands.shellcheck]
-run = "mise exec -- shellcheck {staged_files}"
-glob = ["**/*.sh", "tests/**/*.bash"]
-exclude = ["scripts/lib/**"]
-
-[pre-commit.commands.shfmt]
-run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- shfmt --write {staged_files}"
-glob = ["**/*.sh", "tests/**/*.bash"]
-exclude = ["scripts/lib/**"]
-stage_fixed = true
-
 [pre-commit.commands.trivy]
 run = "mise exec -- trivy fs --scanners misconfig,secret ."
-
-[pre-commit.commands.yamllint]
-run = "mise exec -- yamllint {staged_files}"
-glob = ["*.yaml", "*.yml", "**/*.yaml", "**/*.yml"]
-
-[pre-commit.commands.zizmor]
-run = "mise exec -- zizmor {staged_files}"
-glob = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
 
 [pre-commit.commands.docker-compose-config]
 # The locked Aqua package exposes this executable on both Linux and Windows.
 run = "for f in {staged_files}; do mise exec -- docker-cli-plugin-docker-compose -f \"$f\" config --quiet; done"
 glob = ["services/**/compose.yaml", "services/**/compose.yml", "services/**/docker-compose.yaml", "services/**/docker-compose.yml"]
-
-[pre-commit.commands.dprint]
-# --allow-no-files: dprint.json excludes some Markdown (e.g. CHANGELOG.md, .github/skills/**); without it a commit staging only those exits 14.
-# "*.md" is listed separately because lefthook's default glob matcher needs a directory for "**/".
-# docs/dprint.json excludes the docs/services/*.md symlinks: with core.symlinks=false dprint would add a newline to the link target and stage_fixed would commit it.
-# tests/repo guards these settings and symlink integrity.
-run = "bash scripts/lefthook-safe-paths.sh {staged_files} && mise exec -- dprint fmt --allow-no-files -- {staged_files}"
-glob = ["*.md", "**/*.md"]
-stage_fixed = true
 
 [pre-commit.commands.mkdocs-build]
 run = "mise exec -- mkdocs build --strict"
@@ -178,13 +144,9 @@ glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tes
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dns-diagnostics"
 glob = ["scripts/dns-diagnostics.sh", "services/adguard/compose.yaml", "services/adguard/config/unbound/**", "tests/dns-diagnostics/**", "tests/setup_libs.sh"]
 
-[commit-msg.commands.cocogitto]
-run = "mise exec -- cog verify --file '{1}'"
+# Keep the vendored scripts/lib/** out of the shared shellcheck and shfmt hooks.
+[pre-commit.commands.shellcheck]
+exclude = ["scripts/lib/**"]
 
-# Blocks a push whose branch conflicts with its PR's base, before CI runs.
-# config-sync ships the script; `bash` runs it whatever its file mode.
-# use_stdin passes Git's ref updates to the script. See "Pre-push conflict
-# check" in config-sync/templates/README.md in DevSecNinja/.github.
-[pre-push.commands.conflict-check]
-run = "bash scripts/pre-push-conflict-check.sh {1} {2}"
-use_stdin = true
+[pre-commit.commands.shfmt]
+exclude = ["scripts/lib/**"]
