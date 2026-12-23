@@ -18,17 +18,18 @@ with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
     [Victoria](victoria.md) move to vmalert, which sends the alerts to
     Alertmanager. Alertmanager owns grouping, silences, inhibition and
     routing.
-- **Only the heartbeat fires for now.** The only rule is `Watchdog`, which
-    always fires. Alertmanager posts it to a Gatus heartbeat endpoint; see
-    [Gatus Heartbeat](#gatus-heartbeat).
+- **A first rule set.** vmalert watches host memory and disk space, the
+    TrueNAS syslog feed, the monitoring pipeline, the Victoria stores and the
+    database backup logs; see [Rules](#rules). `Watchdog` always fires and
+    goes to a Gatus heartbeat; see [Gatus Heartbeat](#gatus-heartbeat).
 
 <!-- dprint-ignore -->
 !!! note "Follow-up changes"
     These follow in later pull requests, tracked in
     [#1652](https://github.com/DevSecNinja/truenas-apps/issues/1652):
 
-    - the alert rules
-      ([#1654](https://github.com/DevSecNinja/truenas-apps/issues/1654))
+    - container restart alerts from a dccd textfile collector
+      ([#1656](https://github.com/DevSecNinja/truenas-apps/issues/1656))
 
 ## Compose Files
 
@@ -39,7 +40,8 @@ with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
     [Config Rendering](#config-rendering).
 - `services/alerting/config/rules/metrics/*.yml` and
     `services/alerting/config/rules/logs/*.yml`: the vmalert rules, mounted
-    read-only; see [Rules](#rules).
+    read-only; `services/alerting/config/rules/tests/rules_test.yml`: their
+    unit tests. See [Rules](#rules).
 - `services/vmagent/compose.yaml` and `services/vmagent/config/scrape.yml`:
     vmagent joins `alerting-backend` and scrapes the jobs `vmalert` and
     `alertmanager`; see [vmagent](vmagent.md#scrape-jobs).
@@ -54,6 +56,8 @@ with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
 - `tests/alerting/compose.bats`: offline checks, including the two vmalert
     instances, their monitor routers, the `Watchdog` route and the vmagent
     scrape. `tests/vmagent/config.bats` expects the two new jobs.
+- `tests/alerting/rules.bats`: offline checks of the rule files; see
+    [Rule Tests](#rule-tests).
 
 ## Access
 
@@ -197,7 +201,7 @@ two:
 | Instance | Datasource | Rules | Extra flags |
 | - | - | - | - |
 | `vmalert-metrics` | `http://victoria-metrics:8428` | `config/rules/metrics/*.yml` (MetricsQL) | None |
-| `vmalert-logs` | `http://victoria-logs:9428` | `config/rules/logs/*.yml` (LogsQL); empty for now, and vmalert starts without rules | `-rule.defaultRuleType=vlogs`, `-rule.evalDelay=10s` |
+| `vmalert-logs` | `http://victoria-logs:9428` | `config/rules/logs/*.yml` (LogsQL) | `-rule.defaultRuleType=vlogs`, `-rule.evalDelay=10s` |
 
 Both evaluate every minute (`-evaluationInterval=1m`), add
 `host=svlnas` (`-external.label`) and send to `http://alertmanager:9093`.
@@ -209,6 +213,73 @@ so vmalert keeps no local state and has no `./data` path.
 `meta`, `expr: vector(1)`, `severity: none`. It always fires, which makes it
 a dead man's switch for the whole vmalert to Alertmanager to Gatus path; see
 [Gatus Heartbeat](#gatus-heartbeat).
+
+### Rule Set
+
+Tracked in [#1654](https://github.com/DevSecNinja/truenas-apps/issues/1654).
+Groups `host`, `truenas` and `pipeline` run every minute; `storage` and
+`backups` every 5 minutes.
+
+| Group | Alert | Fires when | For | Severity |
+| - | - | - | - | - |
+| `host` | `EdacUncorrectableErrors` | `node_edac_uncorrectable_errors_total` increased in 10 minutes | None | critical |
+| `host` | `EdacCorrectableErrors` | `node_edac_correctable_errors_total` increased in 24 hours | None | warning |
+| `host` | `FilesystemAlmostFull` | Less than 10% (warning) or 5% (critical) free on a writable mount | 30m | warning or critical |
+| `host` | `FilesystemFillsIn24h` | `predict_linear` over 6 hours reaches 0 within 24 hours, with less than 25% free, on a writable mount | 1h | warning |
+| `truenas` | `TrueNASSyslogSilent` | No TrueNAS syslog line in 30 minutes, or the counter is missing | 10m | critical |
+| `pipeline` | `ScrapeTargetDown` | `up == 0` | 10m | warning |
+| `pipeline` | `VmagentRemoteWriteBacklog` | More than 100 MB queued for VictoriaMetrics | 15m | warning |
+| `pipeline` | `VmalertRuleErrors` | Rule evaluation errors in 15 minutes | None | warning |
+| `pipeline` | `VmalertNotifyErrors` | Failed sends to Alertmanager in 15 minutes | None | warning |
+| `pipeline` | `AlertmanagerNotificationsFailing` | Failed notifications in 15 minutes, per integration | None | warning |
+| `storage` | `VictoriaLogsNearDiskCap` | Above 90% of the 20 GiB `VL_MAX_DISK` cap | 1h | warning |
+| `storage` | `VictoriaMetricsDiskFillsIn7d` | `predict_linear` of `vm_free_disk_space_bytes` over 1 day reaches 0 within 7 days | 1h | warning |
+| `backups` | `DbBackupErrors` | A `*-db-backup` container logged a line with the word `error` or `failed` (any case) in the last 5 minutes | None | critical |
+
+- **`EdacUncorrectableErrors`** also fires on the spurious `ie31200_edac`
+    bursts after a cold boot
+    ([#1643](https://github.com/DevSecNinja/truenas-apps/issues/1643)). That
+    is intended: it is the signal to apply the documented `memtest=1` fix.
+- **`FilesystemAlmostFull`** uses one alert name for both levels, so the
+    critical inhibits the warning. The inhibit rule matches only `alertname`
+    and `host`, so a critical on one mount also mutes warnings on other
+    mounts.
+- **`TrueNASSyslogSilent`** overlaps the Gatus `TrueNAS syslog - freshness`
+    check for 7 days; then
+    [#1657](https://github.com/DevSecNinja/truenas-apps/issues/1657) removes
+    the Gatus check.
+- **`AlertmanagerNotificationsFailing`** may not arrive on the failing
+    channel; the Gatus `Alerts firing` check shows it.
+- **`DbBackupErrors`** runs on `vmalert-logs`. LogsQL matches whole words, so
+    `0 errors` does not match. The Gatus `docker-compose-cd` heartbeat stays:
+    it says whether dccd ran, and this rule says which backup failed. See
+    [Backup](../BACKUP.md#how-they-run).
+- **`VictoriaLogsNearDiskCap`** hardcodes the 20 GiB cap;
+    `tests/alerting/rules.bats` keeps it in sync with the `VL_MAX_DISK`
+    default in `services/victoria/compose.yaml`.
+
+Container restarts are not covered yet; see
+[#1656](https://github.com/DevSecNinja/truenas-apps/issues/1656). Metric
+names were checked on 2026-12-22 against `/metrics` of VictoriaMetrics
+v1.159.0, VictoriaLogs v1.56.0, vmalert v1.159.0 and vmagent 1.158.0. The
+LogsQL query was checked against VictoriaLogs v1.56.0 with synthetic lines:
+it matched an `ERROR` line from `gatus-db-backup` and ignored `0 errors` from
+`outline-db-backup` and lines from containers that are not backups.
+
+### Rule Tests
+
+`config/rules/tests/rules_test.yml` holds 8 `vmalert-tool unittest` groups,
+which pass. `vmalert -dryRun` validates every rule file. Run the unit tests
+from the repository root:
+
+```sh
+podman run --rm --tmpfs /tmp -v ./services/alerting/config/rules:/rules:ro -w /rules/tests docker.io/victoriametrics/vmalert-tool:v1.159.0-scratch unittest --files=/rules/tests/rules_test.yml
+```
+
+CI does not run `vmalert-tool` yet; that needs a new pinned image in a
+workflow. `tests/alerting/rules.bats` runs offline in the `alerting-tests`
+hook and checks severities, summaries, the `vlogs` type, a unit test for
+every metrics group and the VictoriaLogs cap.
 
 ## Routing
 
@@ -545,6 +616,9 @@ On `svlnas`, the aliases must already be sourced from
     - Gatus shows the Alertmanager, `vmalert-metrics` and `vmalert-logs`
         monitors healthy. The `alertmanager-watchdog` endpoint turns green
         within 10 minutes, and `Alerts firing` is green.
+    - On a healthy host, no alert other than `Watchdog` fires: check the
+        alert list in Alertmanager or the vmalert page in VMUI at
+        `https://victoria-metrics.${DOMAINNAME}/vmalert/`.
     - Optionally, send a test warning and confirm that the email arrives:
 
         ```sh
