@@ -547,7 +547,7 @@ The init container runs as root, chowns the volume paths to the service's UID:GI
 
 For services that only chown runtime-only paths (named Docker volumes, `./data/`), the `chmod 775/664` step and `FOWNER`/`DAC_OVERRIDE` capabilities can be omitted — only `CHOWN` is needed. Docker creates named volumes and `./data/` directories as `root:root 755`, so UID 0 is always the owner and can traverse them without `DAC_OVERRIDE`.
 
-**Exception — external bind-mount paths with non-root ownership:** If the bind-mount source is a host directory owned by a non-root user (e.g., a TrueNAS dataset with `truenas_admin:truenas_admin 770`), UID 0 inside the container matches neither owner nor group and has no permissions. Busybox `chown -Rv` opens the directory before chowning it, which fails without `DAC_OVERRIDE`. Add `DAC_OVERRIDE` to any init container that chowns such a path.
+**Exception — external bind-mount paths with non-root ownership:** If the bind-mount source is a host directory owned by a non-root user (e.g., a TrueNAS dataset with `truenas_admin:truenas_admin 770`), UID 0 inside the container matches neither owner nor group and has no permissions. Busybox `chown -Rv` opens the directory before chowning it, which fails without `DAC_OVERRIDE`. Add `DAC_OVERRIDE` to any init container that chowns such a path. When the init only needs to traverse a directory it cannot read, as `alloy-init` does for the mode `0700` `./data/data` that Alloy creates, `DAC_READ_SEARCH` is enough; `DAC_OVERRIDE` is needed when the init must also write there.
 
 **Exceptions — images that manage their own permissions:**
 
@@ -568,7 +568,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard | `adguard-init` | `./data/work`, `./data/conf` |
 | adguard | `adguard-unbound-init` | `./data/unbound` (generated template output) |
 | airtrail | `airtrail-init` | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config` |
-| alloy | `alloy-init` | `./data` (WAL + queue) |
+| alloy | `alloy-init` | `./data` (WAL + queue, + `DAC_READ_SEARCH` because Alloy creates `./data/data` mode 0700) |
 | changedetection | `changedetection-init` | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=` |
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |
@@ -1383,7 +1383,7 @@ Basic HTTP paths or optional AI calls.
 | Destinations | Eligible public IPv4/native IPv6, excluding configured private, loopback, link-local, reserved/special-use, and transition ranges |
 | IPv6 transitions | IPv4-mapped addresses checked against IPv4 policy; NAT64 and 6to4 excluded by eligibility/deny rules |
 | Request checks | `host_verify_strict on`; cache-manager access denied |
-| Proxy runtime | Explicit `65534:65534`, read-only root, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, `/tmp` tmpfs only |
+| Proxy runtime | Explicit `65534:65534`, read-only root, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, `/tmp` and `/var/spool/squid` tmpfs only |
 | State and logs | No disk cache or persistent state; access/store logs disabled; diagnostics to stderr; pinger disabled |
 | Readiness | Bundled Perl sends a loopback-destination HTTP request and requires `403`, not just an open socket |
 
@@ -1641,7 +1641,10 @@ and the browser loads map tiles directly.
 Both proxies run as `65534:65534` with a read-only root, `/tmp` tmpfs,
 `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, and
 `${PROXY_MEM_LIMIT:-256m}`, and use the same `403` readiness probe as the
-browser proxies. Access logging and caching are disabled. Configs live in
+browser proxies. Access logging and caching are disabled. Squid still saves
+`netdb.state` hourly, so each Squid proxy in the repository mounts an 8 MB
+tmpfs at `/var/spool/squid` owned by its `user`;
+`tests/traefik/egress_proxy.bats` enforces this. Configs live in
 `services/immich/config/squid/`, so the
 [config hash](#config-change-container-recreation) recreates the proxies on
 change.
