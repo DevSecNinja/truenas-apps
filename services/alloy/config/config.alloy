@@ -88,12 +88,13 @@ discovery.docker "containers" {
 discovery.relabel "containers" {
 	targets = discovery.docker.containers.targets
 
-	// Skip containers labelled alloy.logs=false. They run with Docker's
-	// `logging.driver: none` (Pocket ID, TREK), which has no log reader:
+	// Skip containers labelled alloy.logs=false. TREK runs with Docker's
+	// `logging.driver: none`, which has no log reader:
 	// every tail attempt fails with HTTP 501 and is retried every few
 	// seconds, flooding alloy-docker-proxy's access log. Docker discovery
 	// does not expose the logging driver, so the opt-out is a label;
 	// tests/alloy/logging.bats requires it on every driver-none service.
+	// Pocket ID carries it to keep its readable `local` logs on the host.
 	rule {
 		source_labels = ["__meta_docker_container_label_alloy_logs"]
 		regex         = "false"

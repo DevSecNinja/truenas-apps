@@ -47,8 +47,9 @@ transforms:
       del(.source_type)
 
   # Drops, in this order:
-  # - containers labelled alloy.logs=false (they log with Docker's driver
-  #   `none`; tests/alloy/logging.bats requires the label);
+  # - containers labelled alloy.logs=false (TREK logs with Docker's driver
+  #   `none`; tests/alloy/logging.bats requires the label. Pocket ID keeps
+  #   its `local` driver logs on the host);
   # - the personal data warehouse Compose project: PostgreSQL can quote row
   #   values, and agents read VictoriaLogs (owner decision 2026-12-21);
   # - lines more than 15 minutes old: docker_logs reads only from Vector's

@@ -139,7 +139,7 @@ the Dawarich add-on has a dedicated [integration path](#dawarich-integration).
 - Only TREK's public router loses those proxy access diagnostics; other routers
     and shared logging are unchanged. The monitoring entrypoint already disables
     access logs.
-- The `trek` container uses `logging: driver: none`, like Pocket ID. The
+- The `trek` container uses `logging: driver: none`. The
     November 22 review of `5.1.4` found that at `LOG_LEVEL=info` TREK logs a
     rate-limited request's full path, including a still-valid
     `/api/auth/invite/:token`, and Alloy exports container logs without

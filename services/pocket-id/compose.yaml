@@ -85,9 +85,13 @@ services:
       LOG_QUERY_ARGS: "false"
       OTEL_LOGS_EXPORTER: none
       OTEL_TRACES_EXPORTER: none
-    # Request-log redaction is unverified on this deployment; keep no app logs.
+    # v3 at info redacts login codes from request logs (README). Keep a small
+    # host-local copy for docker logs; alloy.logs=false keeps it off-host.
     logging:
-      driver: none
+      driver: local
+      options:
+        max-size: 5m
+        max-file: "3"
     restart: on-failure:3
     networks:
       - pocket-id-frontend
@@ -112,7 +116,7 @@ services:
       retries: 3
       start_period: 15s
     labels:
-      # logging.driver none has no log reader; Alloy skips the tail (config.alloy).
+      # Keep app logs host-local: Alloy and Vector drop this label (README).
       - alloy.logs=false
       - homepage.group=Infrastructure
       - homepage.name=Pocket ID
