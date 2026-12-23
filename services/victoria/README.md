@@ -57,16 +57,23 @@ Traefik answers `404`.
 
 | Router | Allowed paths |
 | - | - |
-| `victoria-metrics-rtr` | `/`, `/vmui`, `/vmui/*`; under `/api/v1/`: `query`, `query_range`, `query_exemplars`, `series`, `labels`, `label/<name>/values`, `metadata`, `export`, `export/csv`, `status/tsdb`, `status/top_queries`, `status/active_queries`, `status/buildinfo`, `status/metric_names_stats`; VMUI helpers `/prettify-query`, `/expand-with-exprs`, `/metric-relabel-debug`, `/downsampling-filters-debug`, `/retention-filters-debug`. Every path except `/` and the two enterprise-only helpers `/downsampling-filters-debug` and `/retention-filters-debug` is also allowed under a `/prometheus` prefix, because VMUI opened at `/vmui/` uses `<origin>/prometheus` as its server URL |
+| `victoria-metrics-rtr` | `/`, `/vmui`, `/vmui/*`; under `/api/v1/`: `query`, `query_range`, `query_exemplars`, `series`, `labels`, `label/<name>/values`, `metadata`, `export`, `export/csv`, `status/tsdb`, `status/top_queries`, `status/active_queries`, `status/buildinfo`, `status/metric_names_stats`, `rules`, `alerts`; `/vmalert/*`; VMUI helpers `/prettify-query`, `/expand-with-exprs`, `/metric-relabel-debug`, `/downsampling-filters-debug`, `/retention-filters-debug`. Every path except `/` and the two enterprise-only helpers `/downsampling-filters-debug` and `/retention-filters-debug` is also allowed under a `/prometheus` prefix, because VMUI opened at `/vmui/` uses `<origin>/prometheus` as its server URL |
 | `victoria-logs-rtr` | `/`, `/select/*` |
 
 The API and helper paths are exact matches (`PathRegexp` anchored with `^`
 and `$`), so `/api/v1/export/native` is not routed. These are never routed,
 with or without the `/prometheus` prefix: write, import and insert
 endpoints, admin delete, snapshots, `/internal/*`, `/flags`, `/metrics` and
-`/-/reload`. VMUI's alert explorer (`/vmalert/*`) is not routed because
-`-vmalert.proxyURL` is not set; `/vmui/config.json` reports vmalert as
-disabled, and VMUI hides the Alerting menu. The tenant list
+`/-/reload`. VMUI's alert explorer reaches `vmalert-metrics` through
+`-vmalert.proxyURL` (issue
+[#1653](https://github.com/DevSecNinja/truenas-apps/issues/1653)): the router
+allows `/vmalert/*` and `/api/v1/rules` and `/api/v1/alerts`, with or without
+the `/prometheus` prefix. VictoriaMetrics itself forwards only vmalert's
+read-only UI and API paths; on 2026-12-22 it answered `400` for
+`/vmalert/-/reload`, `/vmalert/metrics`, `/vmalert/flags` and
+`/vmalert/debug/pprof/`. VictoriaLogs proxies to `vmalert-logs` under
+`/select/vmalert/*`, which `/select/*` already covers, with the same
+restriction. The tenant list
 (`/admin/tenants`) is not routed because single-node VictoriaMetrics returns
 `400` "unsupported path" and VMUI calls it only for cluster
 `/select/<tenant>/` URLs. The list was checked against every endpoint the VMUI

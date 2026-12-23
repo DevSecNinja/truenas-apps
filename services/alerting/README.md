@@ -26,8 +26,6 @@ with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
     These follow in later pull requests, tracked in
     [#1652](https://github.com/DevSecNinja/truenas-apps/issues/1652):
 
-    - the vmalert UI proxy
-      ([#1653](https://github.com/DevSecNinja/truenas-apps/issues/1653))
     - the Gatus bridge
       ([#1658](https://github.com/DevSecNinja/truenas-apps/issues/1658))
     - the alert rules
@@ -71,8 +69,13 @@ with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
 Gatus also probes `GET /health` on each vmalert through the routers
 `vmalert-metrics-monitor` and `vmalert-logs-monitor`, with a
 `Host: vmalert-metrics.${DOMAINNAME}` or `Host: vmalert-logs.${DOMAINNAME}`
-header, so they need no DNS record. vmalert has no UI router; #1653 shows it
-through VMUI and the VictoriaLogs UI. Gatus alerts on all three monitors by
+header, so they need no DNS record. vmalert has no router of its own: its
+rule and alert pages open through VMUI at
+`https://victoria-metrics.${DOMAINNAME}/vmalert/` and through the
+VictoriaLogs UI at `https://victoria-logs.${DOMAINNAME}/select/vmalert/`,
+both behind Forward Auth (see
+[Victoria](victoria.md#read-only-path-allowlist)). `-external.url` points each
+vmalert's alert links at those pages. Gatus alerts on all three monitors by
 email and through the custom provider; see [Gatus alerting](gatus.md#alerting).
 
 Alertmanager has no native OIDC. It supports only basic auth and TLS on its

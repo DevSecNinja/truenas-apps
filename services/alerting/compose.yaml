@@ -190,6 +190,8 @@ services:
       - -notifier.url=http://alertmanager:9093
       - -evaluationInterval=1m
       - -external.label=host=svlnas
+      # Alert links open vmalert's pages through VMUI (issue #1653).
+      - -external.url=https://victoria-metrics.${DOMAINNAME}
       - -httpListenAddr=:8880
     restart: on-failure:3
     networks:
@@ -253,6 +255,8 @@ services:
       # VictoriaLogs has no intentional search delay.
       - -rule.evalDelay=10s
       - -external.label=host=svlnas
+      # Alert links open vmalert's pages through the VictoriaLogs UI.
+      - -external.url=https://victoria-logs.${DOMAINNAME}/select
       - -httpListenAddr=:8880
     restart: on-failure:3
     networks:
