@@ -189,6 +189,11 @@ accessLog:
     statusCodes:
       - "400-599"
   fields:
+    # Logged paths omit the query string. Some clients put secrets there
+    # (Plex X-Plex-Token, OAuth state), and the access log is visible in
+    # Dozzle and shipped to VictoriaLogs and Grafana Cloud.
+    queryParameters:
+      defaultMode: drop
     headers:
       names:
         User-Agent: keep

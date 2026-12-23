@@ -133,9 +133,10 @@ the Dawarich add-on has a dedicated [integration path](#dawarich-integration).
     The existing entrypoint-level `monitoring-ipallowlist@file` restricts sources
     to `172.30.100.0/29`; port `8444` remains unpublished.
 - Public `trek-rtr` sets `observability.accesslogs=false`. Shared Traefik logs
-    `400-599` responses with query strings, and Alloy forwards those logs without
-    redaction. Rejected OIDC callbacks or invitations could otherwise expose
-    `code` or `token`; app-level redaction cannot protect proxy logs.
+    `400-599` responses and drops their query strings, but a rejected invitation
+    keeps its `token` in the path (`/api/auth/invite/:token`), and the access
+    log is shipped off the host without redaction. App-level redaction cannot
+    protect proxy logs.
 - Only TREK's public router loses those proxy access diagnostics; other routers
     and shared logging are unchanged. The monitoring entrypoint already disables
     access logs.
@@ -1086,7 +1087,7 @@ checks under the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediat
     so the app's container logs are now disabled like Pocket's
     ([log privacy](#proxy-health-and-log-privacy)). Do not debug real OIDC flows until reviewed.
     Error stacks may vary: this is not blanket log safety or privacy/ingress acceptance. App
-    redaction does not cover Traefik's query-bearing error access logs; the router-specific
-    control disables those for TREK.
+    redaction does not cover Traefik's error access logs, which drop query strings but keep
+    path tokens; the router-specific control disables those for TREK.
 
 [history]: https://github.com/DevSecNinja/truenas-apps/blob/e37798bde88184534ec54d171e27f0ab1a25792b/services/trek/README.md
