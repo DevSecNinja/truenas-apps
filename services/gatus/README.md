@@ -89,6 +89,27 @@ Upstream publishes no release tags and no container image, so `gatus-sidecar` is
 
 Keep the Renovate comment directly above `build:` when editing the compose file, otherwise bumps stop arriving.
 
+#### Local Build Exception
+
+A local build skips the Trivy image scan, attestation, SBOM and the 14-day soak, so it needs an exception under [Local Builds by Exception](../ARCHITECTURE.md#image-selection-local-builds-by-exception). This one is temporary: `gatus-sidecar` moves to the CI-built, scanned `ghcr.io/devsecninja/config-sidecar` image, and the PR that makes that switch removes this block.
+
+```text
+Status:            PROPOSED - NOT APPROVED
+Build:             gatus-sidecar (services/gatus/compose.yaml)
+Source:            https://github.com/DevSecNinja/gatus-sidecar.git#41e702147ad573b7b05153edbdd91f59b6e1637c, built by dccd.sh on svlnas as ix-gatus-gatus-sidecar
+Reason:            upstream published no release or image when the sidecar was adopted; the CI-built replacement is not deployed yet
+Skipped controls:  Trivy image scan, image attestation and SBOM, 14-day soak
+Impact:            high; the sidecar reads the configuration of every container on svlnas, including environment variables that hold secrets, through the read-only socket proxy, and writes the monitoring config Gatus loads
+Exposure:          isolated; gatus-backend only (internal network, no router, no published port), egress none
+Likelihood:        low; first-party code pinned to a full commit SHA, each bump reviewed as a manual-merge PR, digest-pinned golang and distroless base images, no inbound or outbound network path
+Risk:              medium; high impact with low likelihood, and a vulnerable dependency in the build would go unnoticed because nothing scans the image
+Compensating:      read_only root, cap_drop ALL, no-new-privileges, internal network; the socket proxy allows GET only (POST=0)
+Proposed expiry:   2027-01-31, or when the switch to ghcr.io/devsecninja/config-sidecar merges, whichever is first
+Approved by:
+Approval date:
+Review date:
+```
+
 ### Services
 
 | Container | Role |
