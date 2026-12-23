@@ -136,13 +136,17 @@ the remaining finding (A) and staying on 3.7.19 with an exception for all six
 
 > "d180 a, a, a"
 
-The `.trivyignore.yaml` entry for this CVE carries the same statement.
+The `.trivyignore.yaml` entry for this CVE carries the same statement. Trivy
+matches that entry on the CVE, the binary path and the x/net version, not on the
+image digest. Until it expires, it also covers this CVE in any other Traefik
+build that ships x/net 0.63.0 at `/usr/bin/traefik`, so re-review it on every
+Traefik image update.
 
 ```text
 Status:            APPROVED by the owner in chat, 2026-12-23 (decision D177 A, quoted above)
 Image:             dhi.io/traefik:3.7.21-debian13@sha256:f2fdddb02a93f43575549faa9550cafec470be15deb61907479ff0f16f51ca5d (linux/amd64 sha256:ffeb189e9c1847120fa3d35ff2880ade725963eb85072cc5b7cdfda4c6794f16, linux/arm64 sha256:747e2a2f2d8c3f7a3d9f23012007e8b554b1e14bb88fc895a285b0e146cc9aa3)
 Covers:            CVE-2026-97044 in golang.org/x/net v0.63.0 compiled into /usr/bin/traefik (fixed in 0.64.0)
-Does not cover:    any other finding, any other x/net version or any other image; the go1.27.5 stdlib copy of this CVE is already fixed
+Does not cover:    any other finding or any other x/net version; the go1.27.5 stdlib copy of this CVE is already fixed. The scan entry is not digest-bound (see above), so this CVE in another Traefik build with x/net 0.63.0 needs re-review on update
 Impact:            denial of service: a long, invalid Unicode hostname makes IDNA conversion consume excessive CPU, slowing or stalling the edge proxy for every routed app on that host; no confidentiality or integrity impact
 Exposure:          public-open on svlazext (80/tcp and 443/tcp published, traefik-rtr behind forward-auth); private on svlnas (LAN only)
 Reachability:      unknown; only direct golang.org/x/net/idna callers in Traefik or its dependencies remain, and whether client-supplied hostnames (Host header, SNI, ACME) reach them is not verified
