@@ -50,7 +50,7 @@ services:
 
   vmagent:
     # Docker Hardened Image (multi-arch index).
-    image: dhi.io/victoriametrics-vmagent:1.158.0-debian13@sha256:4011d7ec31dbb4da4ea05411e4a5888f5cc4465ec26a402b0ca829de3dc22fd8
+    image: dhi.io/victoriametrics-vmagent:1.159.0-debian13@sha256:34175fc114585b858349314669de23cd0bb0f8e315a2bb5549368da3c52534e9
     container_name: vmagent
     depends_on:
       vmagent-init:
