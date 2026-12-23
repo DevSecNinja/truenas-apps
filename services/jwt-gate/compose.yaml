@@ -8,9 +8,8 @@
 # route out. Routes live in config/jwt-gate.json (README "Adding a Route").
 services:
   jwt-gate:
-    # PLACEHOLDER: replaced with the first release, 0.1.0@sha256:<digest>,
-    # once release-please cuts it. This pull request stays a draft until then.
-    image: ghcr.io/devsecninja/jwt-gate:0.1.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    # First release; its soak was waived once for this digest only (README "Image").
+    image: ghcr.io/devsecninja/jwt-gate:0.1.0@sha256:1a159bfd6ff4026ec8a51a2167c157e4cda76f554505240f2fb691325bdb3c73
     container_name: jwt-gate
     command:
       - -config
