@@ -209,6 +209,22 @@ services:
       - "traefik.http.routers.trek-api-dawarich.service=trek"
       - "traefik.http.routers.trek-api-dawarich.observability.accesslogs=true"
       - "traefik.http.routers.trek-api-dawarich.observability.metrics=true"
+      # Internal API gateway: TREK airport buffers job -> TREK. The job calls
+      # http://trek.internal-api:8446 over its api-trek-airport-buffers
+      # network. It exchanges its machine client for a token at /oauth/token
+      # and then uses the MCP endpoint (POST for calls, DELETE to close the
+      # session). TREK still requires the scoped OAuth token on /mcp. Internal
+      # only: no public router reaches these paths from this consumer.
+      - >-
+        traefik.http.routers.trek-api-trek-airport-buffers.rule=Host(`trek.internal-api`) &&
+        ClientIP(`172.30.100.160/29`) &&
+        ((Method(`POST`) && Path(`/oauth/token`)) ||
+        ((Method(`POST`) || Method(`DELETE`)) && Path(`/mcp`)))
+      - "traefik.http.routers.trek-api-trek-airport-buffers.entrypoints=internal-api"
+      - "traefik.http.routers.trek-api-trek-airport-buffers.middlewares=chain-internal-api-trek@file"
+      - "traefik.http.routers.trek-api-trek-airport-buffers.service=trek"
+      - "traefik.http.routers.trek-api-trek-airport-buffers.observability.accesslogs=true"
+      - "traefik.http.routers.trek-api-trek-airport-buffers.observability.metrics=true"
       - "gatus.url=http://172.30.100.6:8444/api/health/ready"
       - "gatus.headers.Host=trek.${DOMAINNAME}"
       - 'gatus.client={"ignore-redirect": true}'

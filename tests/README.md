@@ -426,7 +426,7 @@ their `services/*/compose*.yaml` or `*compose*.yaml` glob and by a `grep --inclu
 scan, which means a new one is picked up automatically. Server overrides
 (`services/<name>/compose.<server>.yaml`) also run `tests/dccd/unit`. The mapper's hang guard is
 900 seconds by default and can be changed with `LEFTHOOK_BATS_TIMEOUT`. The other bats hooks
-(`tests/workflows`, `tests/alloy`, `tests/homepage`, `tests/trek-export`,
+(`tests/workflows`, `tests/alloy`, `tests/homepage`, `tests/trek-export`, `tests/trek-airport-buffers`,
 `tests/truenas-prep-app/integration`) run their own directories under a 300-second `timeout`.
 Every bats hook has a `glob`.
 

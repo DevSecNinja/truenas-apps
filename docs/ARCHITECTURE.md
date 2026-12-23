@@ -1016,9 +1016,9 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-export`, `arr-egress`,
+On full deployment, `_bootstrap` still creates `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-airport-buffers`, `api-trek-export`, `arr-egress`,
 `arr-stack-backend`, `dawarich-backend`, `iot-backend`, `openclaw-home-assistant`, and
-`warehouse-backend` through `arr-egress-init`, which attaches to all ten networks. Its egress validation
+`warehouse-backend` through `arr-egress-init`, which attaches to all eleven networks. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
@@ -1130,6 +1130,14 @@ Dawarich is a third consumer, also with TREK as provider: router
 Dawarich's TREK trip import. See
 [Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer).
 
+The TREK airport buffers job is a fourth consumer with TREK as provider:
+router `trek-api-trek-airport-buffers` on the same `chain-internal-api-trek`
+chain. It exchanges a TREK OAuth 2.1 machine client (`client_credentials`) for
+a scoped token at `/oauth/token` and uses it on TREK's MCP endpoint `/mcp` to
+add "At the airport" buffer bookings before flights. The job itself is not
+deployed yet; only its network and router exist. See
+[TREK: TREK airport buffers](services/trek.md#trek-airport-buffers-internal-api-provider).
+
 Immich is a second provider for TREK: router `immich-api-trek` and chain
 `chain-internal-api-immich`, for TREK's read-only Immich photo provider.
 Containers cannot resolve the public `photos.${DOMAINNAME}` name, and that
@@ -1160,7 +1168,7 @@ flowchart LR
 | Entrypoint allowlist | `internal-api-ipallowlist@file` admits the union of all consumer subnets and is the single list of consumers |
 | Router source pin | Each router matches `ClientIP` on its consumer's subnet, so another consumer admitted by the entrypoint cannot use this pair's router |
 | Host | Each router matches ``Host(`<provider>.internal-api`)``; Traefik carries that alias on each consumer network allowed to reach the provider |
-| Method and path | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default; `POST` only for a read-only query (Immich metadata search) |
+| Method and path | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default; `POST` for a read-only query (Immich metadata search), and `POST` and `DELETE` only where the provider scopes the write by token (TREK `/oauth/token` and `/mcp` for the airport buffers job) |
 | Middlewares | `chain-internal-api-<provider>@file` (rate limit and provider headers) and, when the app checks `Host`, `<provider>-internal-api-host` |
 | App auth | The provider still authenticates each request; the gateway never replaces its API keys |
 | Not a default | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `internal-api` does not, so routers that declare no entrypoint never attach to `:8446` |
@@ -1179,6 +1187,7 @@ flowchart LR
 #### Internal API subnet ranges
 
 Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
+That block is full, so new consumer blocks continue at `172.30.100.160/29`.
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
@@ -1196,6 +1205,7 @@ Node client happened to use IPv4.
 | `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw` | Allocated |
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
 | `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich` | Allocated |
+| `172.30.100.160/29` | `172.30.100.160/30` | `172.30.100.166` | `api-trek-airport-buffers` | Allocated |
 
 #### Internal API observability
 
@@ -1229,7 +1239,9 @@ metrics in the VictoriaMetrics UI.
 #### Adding an internal API consumer
 
 1. Allocate the next free `/29` from
-    [Internal API subnet ranges](#internal-api-subnet-ranges).
+    [Internal API subnet ranges](#internal-api-subnet-ranges). Blocks after
+    `172.30.100.160/29` may already be claimed by open pull requests; check
+    their diffs first ([Fixed Subnets](#fixed-subnets)).
 2. In `services/_bootstrap/compose.yaml`, add `api-<consumer>` as an
     `internal: true` bridge with `enable_ipv6: false`, `ipam.config` `subnet`
     and `ip_range`, and attach it to `arr-egress-init` like the other networks.
@@ -1275,6 +1287,7 @@ in CI once the outer-gate check from pull request #1280
 | TREK | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key) |
 | TREK | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
 | TREK | Immich | `immich-api-trek` | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration)) | `http://immich.internal-api:8446` | Read-only photo library |
+| TREK airport buffers | TREK | `trek-api-trek-airport-buffers` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` | `http://trek.internal-api:8446` | Adds airport buffer bookings (OAuth machine client, scoped token) |
 | TREK exporter | TREK | `trek-api-trek-export` | `GET` on four Public API v1 paths ([TREK exporter](services/trek-export.md#network-and-router)) | `http://trek.internal-api:8446` | Read-only trip export |
 
 TREK needs `ALLOW_INTERNAL_NETWORK: "true"`, a global TREK switch with no
@@ -2604,7 +2617,7 @@ On svlazext, Alloy tails the host journal via `loki.source.journal` in `services
 | - | - | - | - |
 | `monitoring` | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks |
 | `metrics` | 8082 | `vmagent-frontend` (`172.30.100.144/29`) and `alloy-frontend` (`172.30.100.8/29`) | Prometheus scrape of Traefik: vmagent on svlnas, Alloy on svlazext |
-| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`) | [Internal API gateway](#internal-api-gateway) |
+| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27` and `172.30.100.160/29`) | [Internal API gateway](#internal-api-gateway) |
 
 **Configuration locations (keep in sync when changing the subnet):**
 
@@ -2621,7 +2634,6 @@ On svlazext, Alloy tails the host journal via `loki.source.journal` in `services
 | `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange` |
 | `services/dawarich/compose.yaml` | `dawarich-api-trek` router `ClientIP` matcher |
 | `services/airtrail/compose.yaml` | `airtrail-api-trek` router `ClientIP` matcher |
-
 | `services/_bootstrap/compose.yaml` | `api-trek-export` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-trek-export` `ipv4_address` (`172.30.100.54`) |
 | `services/trek/compose.yaml` | `trek-api-trek-export` router `ClientIP` matcher |
@@ -2631,6 +2643,9 @@ On svlazext, Alloy tails the host journal via `loki.source.journal` in `services
 | `services/_bootstrap/compose.yaml` | `api-dawarich` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`) |
 | `services/trek/compose.yaml` | `trek-api-dawarich` router `ClientIP` matcher |
+| `services/_bootstrap/compose.yaml` | `api-trek-airport-buffers` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml` | Traefik `api-trek-airport-buffers` `ipv4_address` (`172.30.100.166`) |
+| `services/trek/compose.yaml` | `trek-api-trek-airport-buffers` router `ClientIP` matcher |
 
 ### Permissions-Policy
 
