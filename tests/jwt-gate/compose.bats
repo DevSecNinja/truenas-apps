@@ -101,7 +101,8 @@ services:
       gate-net: {}
 YAML
     # A stack that renames its implicit default network: services without
-    # networks join it, unless network_mode or an override says otherwise.
+    # networks join it. network_mode keeps "isolated" out on every host;
+    # "elsewhere" joins it on hosts without the override that adds networks.
     mkdir -p "${root}/services/implicit"
     cat >"${root}/services/implicit/compose.yaml" <<'YAML'
 services:
@@ -121,7 +122,38 @@ services:
   elsewhere:
     networks: [other-net]
 YAML
-    assert_equal "$(network_members "${root}" shared-net)" "gate/gate,implicit/joiner,other/gate,proxy/proxy"
+    # A host override that renames a key to the protected network: the base
+    # name must not hide it, and the override reads in either file order.
+    mkdir -p "${root}/services/hosted"
+    cat >"${root}/services/hosted/compose.yaml" <<'YAML'
+services:
+  edge:
+    networks: [edge]
+networks:
+  edge:
+    name: ordinary-net
+YAML
+    cat >"${root}/services/hosted/compose.anotherhost.yaml" <<'YAML'
+networks:
+  edge:
+    name: shared-net
+    external: true
+YAML
+    # Compose's !override tag on a service's networks.
+    mkdir -p "${root}/services/tagged"
+    cat >"${root}/services/tagged/compose.yaml" <<'YAML'
+services:
+  listed:
+    networks: !override [shared-net]
+  mapped:
+    networks: !override
+      shared-net: {}
+networks:
+  shared-net:
+    external: true
+YAML
+    assert_equal "$(network_members "${root}" shared-net)" \
+        "gate/gate,hosted/edge,implicit/elsewhere,implicit/joiner,other/gate,proxy/proxy,tagged/listed,tagged/mapped"
 }
 
 @test "the configuration trusts only Pocket ID with RS256" {
