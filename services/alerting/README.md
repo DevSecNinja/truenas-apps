@@ -19,17 +19,18 @@ with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
     Alertmanager. Alertmanager owns grouping, silences, inhibition and
     routing.
 - **A first rule set.** vmalert watches host memory and disk space, the
-    TrueNAS syslog feed, the monitoring pipeline, the Victoria stores and the
-    database backup logs; see [Rules](#rules). `Watchdog` always fires and
-    goes to a Gatus heartbeat; see [Gatus Heartbeat](#gatus-heartbeat).
+    TrueNAS syslog feed, the monitoring pipeline, the Victoria stores, the
+    database backup logs, container restarts and the dccd backup check; see
+    [Rules](#rules). `Watchdog` always fires and goes to a Gatus heartbeat;
+    see [Gatus Heartbeat](#gatus-heartbeat).
 
 <!-- dprint-ignore -->
-!!! note "Follow-up changes"
-    These follow in later pull requests, tracked in
-    [#1652](https://github.com/DevSecNinja/truenas-apps/issues/1652):
-
-    - container restart alerts from a dccd textfile collector
-      ([#1656](https://github.com/DevSecNinja/truenas-apps/issues/1656))
+!!! note "Follow-up change"
+    After the 7-day overlap,
+    [#1657](https://github.com/DevSecNinja/truenas-apps/issues/1657) removes
+    the Gatus `TrueNAS syslog - freshness` check, which `TrueNASSyslogSilent`
+    replaces. Tracked in
+    [#1652](https://github.com/DevSecNinja/truenas-apps/issues/1652).
 
 ## Compose Files
 
@@ -58,6 +59,9 @@ with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
     scrape. `tests/vmagent/config.bats` expects the two new jobs.
 - `tests/alerting/rules.bats`: offline checks of the rule files; see
     [Rule Tests](#rule-tests).
+- `scripts/dccd.sh` (`export_node_metrics`) and the node-exporter textfile
+    collector in `services/vmagent/compose.yaml`: the source of the `dccd`
+    rule group; see [Rule Set](#rule-set).
 
 ## Access
 
@@ -217,8 +221,8 @@ a dead man's switch for the whole vmalert to Alertmanager to Gatus path; see
 ### Rule Set
 
 Tracked in [#1654](https://github.com/DevSecNinja/truenas-apps/issues/1654).
-Groups `host`, `truenas` and `pipeline` run every minute; `storage` and
-`backups` every 5 minutes.
+Groups `host`, `truenas` and `pipeline` run every minute; `storage`,
+`backups` and `dccd` every 5 minutes.
 
 | Group | Alert | Fires when | For | Severity |
 | - | - | - | - | - |
@@ -235,6 +239,8 @@ Groups `host`, `truenas` and `pipeline` run every minute; `storage` and
 | `storage` | `VictoriaLogsNearDiskCap` | Above 90% of the 20 GiB `VL_MAX_DISK` cap | 1h | warning |
 | `storage` | `VictoriaMetricsDiskFillsIn7d` | `predict_linear` of `vm_free_disk_space_bytes` over 1 day reaches 0 within 7 days | 1h | warning |
 | `backups` | `DbBackupErrors` | A `*-db-backup` container logged a line with the word `error` or `failed` (any case) in the last 5 minutes | None | critical |
+| `dccd` | `ContainerRestarting` | `increase(dccd_container_restarts_total[1h]) > 2` for a container | None | warning |
+| `dccd` | `DbBackupCheckFailed` | `dccd_backup_check_success == 0` after the last full `dccd.sh -B` run | None | critical |
 
 - **`EdacUncorrectableErrors`** also fires on the spurious `ie31200_edac`
     bursts after a cold boot
@@ -257,10 +263,19 @@ Groups `host`, `truenas` and `pipeline` run every minute; `storage` and
 - **`VictoriaLogsNearDiskCap`** hardcodes the 20 GiB cap;
     `tests/alerting/rules.bats` keeps it in sync with the `VL_MAX_DISK`
     default in `services/victoria/compose.yaml`.
+- **`ContainerRestarting`** and **`DbBackupCheckFailed`** read the metrics
+    that `dccd.sh` writes for node_exporter's textfile collector after each
+    TrueNAS-mode run (see
+    [Node Metrics](../INFRASTRUCTURE.md#node-metrics-from-dccd)). dccd runs
+    every 15 minutes, so detection lags up to one run. A recreated container
+    starts again at 0, which `increase()` treats as a counter reset. The
+    Gatus `docker-compose-cd` heartbeat still reports a failed backup check
+    through the dccd exit status; `DbBackupCheckFailed` adds an Alertmanager
+    notification and the status in VictoriaMetrics. This route was chosen
+    because there is no cAdvisor, and Docker engine metrics would need a
+    `daemon.json` change that the TrueNAS middleware owns.
 
-Container restarts are not covered yet; see
-[#1656](https://github.com/DevSecNinja/truenas-apps/issues/1656). Metric
-names were checked on 2026-12-22 against `/metrics` of VictoriaMetrics
+Metric names were checked on 2026-12-22 against `/metrics` of VictoriaMetrics
 v1.159.0, VictoriaLogs v1.56.0, vmalert v1.159.0 and vmagent 1.158.0. The
 LogsQL query was checked against VictoriaLogs v1.56.0 with synthetic lines:
 it matched an `ERROR` line from `gatus-db-backup` and ignored `0 errors` from
@@ -268,7 +283,7 @@ it matched an `ERROR` line from `gatus-db-backup` and ignored `0 errors` from
 
 ### Rule Tests
 
-`config/rules/tests/rules_test.yml` holds 8 `vmalert-tool unittest` groups,
+`config/rules/tests/rules_test.yml` holds 10 `vmalert-tool unittest` groups,
 which pass. `vmalert -dryRun` validates every rule file. Run the unit tests
 from the repository root:
 

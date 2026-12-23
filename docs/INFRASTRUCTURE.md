@@ -1696,9 +1696,10 @@ is needed.
 | - | - |
 | `./config` | Git-tracked scrape config (`scrape.yml`), mounted read-only; never chowned |
 | `./data/vmagent` | vmagent's remote-write queue (regeneratable cache); owned by `3149:3149`, created by `vmagent-init` |
+| `./data/textfile` | `dccd.prom` for node_exporter's textfile collector (regeneratable); written by `dccd.sh` as root, `0644`, mounted read-only |
 
-`node-exporter` mounts the host `/`, `/proc` and `/sys` read-only and writes
-nothing. There is no database and no `db-backup` sidecar; see the
+`node-exporter` mounts the host `/`, `/proc`, `/sys` and `./data/textfile`
+read-only and writes nothing. There is no database and no `db-backup` sidecar; see the
 [vmagent persistent state](services/vmagent.md#persistent-state). Storage-layer
 coverage of the child dataset still needs verification after deployment.
 
@@ -2199,6 +2200,15 @@ Every image update leaves the version it replaced on the host. Docker only recor
 4. **Removal.** It removes each expired image's tags and digest references with `docker image rm`, or its ID when it has none, without `--force`. Each removal is logged as `Removed image <refs> (<id>), unused for at least 14 days`. A refused removal logs a warning and keeps its record, so the next run retries.
 
 The cleanup never runs `docker image prune -a` or `docker system prune` (the opt-in `-p` flag does). If it cannot list images or containers, or cannot save the record file, it removes nothing. A failure only logs a warning; it never fails the deployment.
+
+### Node Metrics from dccd
+
+At the end of each TrueNAS-mode (`-t`) run, after the backup checks, `dccd.sh` runs `export_node_metrics` ([#1656](https://github.com/DevSecNinja/truenas-apps/issues/1656)). It writes `services/vmagent/data/textfile/dccd.prom` for node_exporter's textfile collector in the [vmagent](services/vmagent.md) app, which scrapes it with the `integrations/node_exporter` job. The [Alerting](services/alerting.md#rule-set) rules `ContainerRestarting` and `DbBackupCheckFailed` read it.
+
+- **`dccd_container_restarts_total{container}`:** `RestartCount` from `docker inspect` for every container: restarts by the restart policy since the container was created. Recreating a container resets it.
+- **`dccd_backup_check_success`:** `1` or `0`, written only after a full `-B` run without `-a`. A filtered run keeps the previous value.
+- **Write:** a temporary file renamed over the target, root-owned `0644` through `sudo`, so the collector never reads a partial file. Container names and counts are validated before they are written.
+- **Failure:** any error logs a warning and never fails the deployment. Other modes (`-S` or the default) do not write the file. It needs no new host tool.
 
 ### Per-Server Age Keys
 

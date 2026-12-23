@@ -165,3 +165,40 @@ tests:
             exp_annotations:
               summary: VictoriaLogs uses 18.72GiB of its 20 GiB cap
               description: Older logs are dropped once the cap is reached. Raise VL_MAX_DISK or reduce log volume.
+  - name: a container restarting three times in an hour
+    interval: 15m
+    input_series:
+      - series: 'dccd_container_restarts_total{container="gatus"}'
+        values: "0 1 2 3 3"
+      - series: 'dccd_container_restarts_total{container="traefik"}'
+        values: "0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 60m
+        groupname: dccd
+        alertname: ContainerRestarting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              container: gatus
+            exp_annotations:
+              summary: gatus restarted 3 times in an hour
+              description: The restart policy keeps restarting it; check its logs.
+  - name: a failed backup check
+    interval: 15m
+    input_series:
+      - series: 'dccd_backup_check_success'
+        values: "1 1 0"
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: dccd
+        alertname: DbBackupCheckFailed
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: dccd
+        alertname: DbBackupCheckFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: The last dccd backup check failed
+              description: dccd -B found a failed, stale or unfinished backup container; see the dccd log.

@@ -1605,6 +1605,69 @@ cleanup_orphaned_projects() {
     done <<<"${before_apps}"
 }
 
+# Writes container restart counts and the backup check result for
+# node_exporter's textfile collector (issue #1656). node-exporter runs in the
+# vmagent app on svlnas and reads services/vmagent/data/textfile read-only.
+# TrueNAS mode only. A failure logs a warning and never fails the run.
+# $1: the backup check result (0 passed, 1 failed), or empty when this run did
+# not check every backup; the previous result is then kept.
+export_node_metrics() {
+    local backup_failed="${1:-}"
+    [ "${TRUENAS}" -eq 1 ] || return 0
+    local dir="${NODE_METRICS_DIR:-${BASE_DIR}/services/vmagent/data/textfile}"
+    local target="${dir}/dccd.prom"
+
+    local ids inspect=""
+    if ! ids=$(${SUDO} docker ps --all --quiet 2>/dev/null); then
+        log_warn "Node metrics skipped: unable to list containers"
+        return 0
+    fi
+    if [ -n "${ids}" ]; then
+        local -a id_list
+        mapfile -t id_list <<<"${ids}"
+        if ! inspect=$(${SUDO} docker inspect --format '{{.Name}} {{.RestartCount}}' "${id_list[@]}" 2>/dev/null); then
+            log_warn "Node metrics skipped: unable to inspect containers"
+            return 0
+        fi
+    fi
+
+    local backup_lines=""
+    if [ -n "${backup_failed}" ]; then
+        local success=1
+        [ "${backup_failed}" -eq 0 ] || success=0
+        backup_lines="dccd_backup_check_success ${success}"
+    elif [ -f "${target}" ]; then
+        backup_lines=$(grep -E '^dccd_backup_check_success [01]$' "${target}" 2>/dev/null || true)
+    fi
+
+    local content name count
+    content="# HELP dccd_container_restarts_total Restarts by the restart policy since the container was created."$'\n'
+    content+="# TYPE dccd_container_restarts_total counter"$'\n'
+    while read -r name count; do
+        name="${name#/}"
+        [[ "${name}" =~ ^[A-Za-z0-9_.-]+$ ]] || continue
+        [[ "${count}" =~ ^[0-9]+$ ]] || continue
+        content+="dccd_container_restarts_total{container=\"${name}\"} ${count}"$'\n'
+    done <<<"${inspect}"
+    if [ -n "${backup_lines}" ]; then
+        content+="# HELP dccd_backup_check_success 1 when the last full dccd -B backup check passed, 0 when it failed."$'\n'
+        content+="# TYPE dccd_backup_check_success gauge"$'\n'
+        content+="${backup_lines}"$'\n'
+    fi
+
+    # Write next to the target, then rename: the collector never reads a
+    # partial file.
+    local tmp="${dir}/.dccd.prom.tmp"
+    if ! ${SUDO} mkdir -p "${dir}" ||
+        ! printf '%s' "${content}" | ${SUDO} tee "${tmp}" >/dev/null ||
+        ! ${SUDO} chmod 0644 "${tmp}" ||
+        ! ${SUDO} mv -f "${tmp}" "${target}"; then
+        log_warn "Node metrics skipped: unable to write ${target}"
+        return 0
+    fi
+    log_info "Wrote node metrics to ${target}"
+}
+
 # Remove images that Docker Compose built (`build:`) for a project dccd
 # manages once no container, running or stopped, uses them, then prune build
 # cache that no build has used for a week. Compose labels every image it
@@ -2949,6 +3012,13 @@ if [ "${CHECK_BACKUPS}" -eq 1 ]; then
         fi
     done
 fi
+
+# Only a full -B run speaks for every backup; a filtered run keeps the last result.
+_node_backup_result=""
+if [ "${CHECK_BACKUPS}" -eq 1 ] && [ -z "${APP_FILTER}" ]; then
+    _node_backup_result="${_backup_check_failed}"
+fi
+export_node_metrics "${_node_backup_result}"
 
 _end_time=$(date +%s)
 _elapsed_time=$((_end_time - _CD_START_TIME))

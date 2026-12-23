@@ -1,0 +1,23 @@
+---
+# Host facts that dccd.sh exports through node_exporter's textfile collector
+# (issue #1656): container restarts and the last full backup check.
+groups:
+  - name: dccd
+    interval: 5m
+    rules:
+      # dccd refreshes the counts on every run (every 15 minutes), so a crash
+      # loop shows up within one run.
+      - alert: ContainerRestarting
+        expr: increase(dccd_container_restarts_total[1h]) > 2
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.container }} restarted {{ $value }} times in an hour"
+          description: "The restart policy keeps restarting it; check its logs."
+      - alert: DbBackupCheckFailed
+        expr: dccd_backup_check_success == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "The last dccd backup check failed"
+          description: "dccd -B found a failed, stale or unfinished backup container; see the dccd log."
