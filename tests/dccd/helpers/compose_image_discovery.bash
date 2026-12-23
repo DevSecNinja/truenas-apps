@@ -61,6 +61,8 @@ discovery_mock_monitors() {
     chmod +x "${MOCK_BIN}/${command}"
   done
   export DISCOVERY_SARIF="${DISCOVERY_FIXTURES}/scan.sarif"
+  export DISCOVERY_DHI_LIB_SARIF="${DISCOVERY_FIXTURES}/scan-dhi-binary.sarif"
+  export DISCOVERY_DHI_LIB_JSON="${DISCOVERY_FIXTURES}/scan-dhi-binary.json"
   export DISCOVERY_OPEN_ISSUE=0 DISCOVERY_STALE=0
   export THRESHOLD_DAYS=90 GH_TOKEN=offline-fixture GITHUB_TOKEN=offline-fixture
   export HOME="${DISCOVERY_TMPDIR}" GH_CONFIG_DIR="${DISCOVERY_TMPDIR}/gh"

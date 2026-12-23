@@ -31,7 +31,9 @@
 # repository_url=dhi.io/<name> while the repository index uses dhi.io, so the
 # repository alone misses image-level statements. A failed VEX download fails
 # the dhi.io scans. Every suppressed finding is listed in the job summary
-# ($GITHUB_STEP_SUMMARY), or on stdout outside GitHub Actions.
+# ($GITHUB_STEP_SUMMARY), or on stdout outside GitHub Actions. Every dhi.io
+# scan also runs a second, language-package pass, so the application binary
+# that DHI installs from its own .deb package is scanned too (see scan_image).
 #
 # The SARIF scan above is the gate and stays CRITICAL and fixable only. After
 # the gate loop, each image that passed it gets a non-blocking JSON scan
@@ -86,6 +88,59 @@ trap cleanup EXIT
 
 trivy_with_dhi_vex() {
     mise exec -- env "XDG_DATA_HOME=${dhi_vex_home}" trivy "$@"
+}
+
+# Writes the results of several SARIF files as one run: combine_sarif OUTPUT FILE...
+combine_sarif() {
+    local output="$1"
+    shift
+    # shellcheck disable=SC2312
+    jq -s '{
+        "version": "2.1.0",
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "runs": [{
+            "tool": {
+                "driver": (.[0].runs[0].tool.driver + {
+                    "rules": ([.[].runs[].tool.driver.rules[]?] | unique_by(.id))
+                })
+            },
+            "results": [.[].runs[].results[]],
+            "artifacts": ([.[].runs[].artifacts[]?] | unique_by(.location.uri))
+        }]
+    }' "$@" >"${output}"
+}
+
+# Scans one image: scan_image IMAGE FORMAT OUTPUT TRIVY_ARG...
+#
+# dhi.io images install their application from DHI's own .deb packages. In its
+# default precise mode Trivy drops every language package that an OS package
+# installed, so it never scanned the app binary (the Go binary in
+# dhi.io/traefik, for example). A dhi.io image therefore gets two passes: OS
+# packages as before, then language packages only with --detection-priority
+# comprehensive, which keeps those files and matches them against upstream
+# advisories. Both passes go into one output file, so callers still see one
+# scan per image, and a failure in either pass fails the image.
+scan_image() {
+    local image="$1" format="$2" output="$3" status=0
+    shift 3
+    if [[ "${image}" != dhi.io/* ]]; then
+        mise exec -- trivy image "$@" --format "${format}" --output "${output}" "${image}"
+        return
+    fi
+    if ! trivy_with_dhi_vex image "$@" --pkg-types os \
+        --format "${format}" --output "${output}.os" "${image}"; then
+        status=1
+    elif ! trivy_with_dhi_vex image "$@" --pkg-types library --detection-priority comprehensive \
+        --format "${format}" --output "${output}.lib" "${image}"; then
+        status=1
+    elif [[ "${format}" == sarif ]]; then
+        combine_sarif "${output}" "${output}.os" "${output}.lib" 2>/dev/null || status=1
+    else
+        jq -s '.[0] + {"Results": [.[].Results // [] | .[]]}' \
+            "${output}.os" "${output}.lib" >"${output}" 2>/dev/null || status=1
+    fi
+    rm -f "${output}.os" "${output}.lib"
+    return "${status}"
 }
 
 # Configures the DHI VEX repository as the only one and downloads it once.
@@ -158,7 +213,6 @@ risk_images=()
 declare -A risk_vex=()
 
 for full_image in "${images[@]}"; do
-    scanner=(mise exec -- trivy)
     vex_args=()
     if [[ "${full_image}" == dhi.io/* ]]; then
         if [[ "${have_dhi_credentials}" == false ]]; then
@@ -173,7 +227,6 @@ for full_image in "${images[@]}"; do
             failed+=("${full_image}")
             continue
         fi
-        scanner=(trivy_with_dhi_vex)
         vex_args=(--vex repo --skip-vex-repo-update)
         if [[ -n "${image_vex}" ]]; then
             vex_args+=(--vex "${image_vex}")
@@ -184,12 +237,7 @@ for full_image in "${images[@]}"; do
     slug=$(echo "${full_image}" | tr '/:@' '_' | tr -cd '[:alnum:]_-')
     outfile="sarif-tmp/${slug}.sarif"
     log_state "Scanning ${full_image}"
-    if "${scanner[@]}" image \
-        "${scan_args[@]}" \
-        "${vex_args[@]}" \
-        --format sarif \
-        --output "${outfile}" \
-        "${full_image}"; then
+    if scan_image "${full_image}" sarif "${outfile}" "${scan_args[@]}" "${vex_args[@]}"; then
         # Validate that the output is parseable SARIF before keeping it, and
         # name the image in every result. Trivy may write a partial or empty
         # file on non-fatal errors.
@@ -219,13 +267,8 @@ for full_image in "${images[@]}"; do
     # SARIF would carry them as results and open alerts for them.
     if [[ "${#vex_args[@]}" -gt 0 ]]; then
         report="sarif-tmp/${slug}.suppressed.json"
-        if "${scanner[@]}" image \
-            "${scan_args[@]}" \
-            "${vex_args[@]}" \
-            --show-suppressed \
-            --format json \
-            --output "${report}" \
-            "${full_image}" &&
+        if scan_image "${full_image}" json "${report}" \
+            "${scan_args[@]}" "${vex_args[@]}" --show-suppressed &&
             jq -e '.Results | type == "array" or . == null' "${report}" >/dev/null 2>&1; then
             suppressed_reports+=("${full_image}" "${report}")
         else
@@ -271,7 +314,7 @@ fi
 # registry pulls cannot rate-limit a gate scan, and nothing in it changes the
 # exit status or the SARIF output.
 run_risk_report() {
-    local exposure_file="sarif-tmp/exposure.json" image slug report risk_reports=() scanner vex_args
+    local exposure_file="sarif-tmp/exposure.json" image slug report risk_reports=() vex_args
     [[ "${IMAGE_RISK_REPORT:-false}" == true ]] || return 0
     # Without exposure every image ranks as unknown, which the report treats as public-open.
     if ! bash "${_TRIVY_SCAN_DIR}/image-exposure.sh" >"${exposure_file}"; then
@@ -279,18 +322,15 @@ run_risk_report() {
         printf '[]\n' >"${exposure_file}"
     fi
     for image in "${risk_images[@]}"; do
-        scanner=(mise exec -- trivy)
         vex_args=()
         if [[ "${image}" == dhi.io/* ]]; then
-            scanner=(trivy_with_dhi_vex)
             vex_args=(--vex repo --skip-vex-repo-update)
             [[ -z "${risk_vex["${image}"]:-}" ]] || vex_args+=(--vex "${risk_vex["${image}"]}")
         fi
         slug=$(echo "${image}" | tr '/:@' '_' | tr -cd '[:alnum:]_-')
         report="sarif-tmp/${slug}.risk.json"
         log_state "Risk scan ${image}"
-        if "${scanner[@]}" image "${risk_scan_args[@]}" "${vex_args[@]}" \
-            --format json --output "${report}" "${image}" &&
+        if scan_image "${image}" json "${report}" "${risk_scan_args[@]}" "${vex_args[@]}" &&
             jq -e '.Results | type == "array" or . == null' "${report}" >/dev/null 2>&1; then
             risk_reports+=("${image}" "${report}")
         else
@@ -318,20 +358,7 @@ merge_sarif() {
     # Merge per-image SARIF files into one file with a single combined run.
     # GitHub rejects SARIF with >20 runs, and also rejects multiple runs under
     # the same tool+category — a single merged run avoids both constraints.
-    # shellcheck disable=SC2312
-    jq -s '{
-        "version": "2.1.0",
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "runs": [{
-            "tool": {
-                "driver": (.[0].runs[0].tool.driver + {
-                    "rules": ([.[].runs[].tool.driver.rules[]?] | unique_by(.id))
-                })
-            },
-            "results": [.[].runs[].results[]],
-            "artifacts": ([.[].runs[].artifacts[]?] | unique_by(.location.uri))
-        }]
-    }' "$@" >"${output}"
+    combine_sarif "${output}" "$@"
     log_result "Merged $# SARIF file(s) into ${output}"
 }
 

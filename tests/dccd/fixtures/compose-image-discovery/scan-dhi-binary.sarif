@@ -1,0 +1,14 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Trivy",
+          "rules": [{"id": "fixture-dhi-binary"}]
+        }
+      },
+      "results": [{"ruleId": "fixture-dhi-binary", "message": {"text": "offline dhi binary fixture finding"}}]
+    }
+  ]
+}
