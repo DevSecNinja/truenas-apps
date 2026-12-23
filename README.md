@@ -71,7 +71,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Vector](services/vector/README.md) | Log collector shipping svlnas Docker container logs to the local VictoriaLogs |
 | [Victoria](services/victoria/README.md) | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs |
 | [vmagent](services/vmagent/README.md) | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics |
-| [Warehouse](services/warehouse/README.md) | Personal data warehouse on PostgreSQL 18, one schema per source; **TripIt and Untappd loaders; first deploy pending** |
+| [Warehouse](services/warehouse/README.md) | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters) | Wireless M-Bus smart meter reader (water/gas/heat) |
 
 ---

@@ -1616,7 +1616,7 @@ traversal rights on the parents.
 | Dataset ACL | `truenas_admin` Full Control; personal SMB user Modify; `svc-app-warehouse` Read; all inherited |
 | Share | `warehouse-inbox`, Default Share, guest off; share ACL CHANGE for the personal user only; LAN or VPN |
 | Loader mount | `/inbox`, read-only, `create_host_path: false`; a missing dataset fails the deployment |
-| Intake | Regular files matching the source glob (`*.json` for TripIt and Untappd), up to 32 MiB; symbolic links rejected; temporary names skipped; files newer than 30 s deferred |
+| Intake | Regular files matching the source glob (`*.json` for all loader sources), up to 32 MiB; symbolic links rejected; temporary names skipped; files newer than 30 s deferred |
 
 The dataset is not provisioned by `truenas-prep-app.sh`; the owner creates it
 before the first full deployment. Follow

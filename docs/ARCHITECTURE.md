@@ -2060,8 +2060,8 @@ provider.
 ### Warehouse Network and Access Model
 
 [Warehouse](services/warehouse.md) has a foundation layer and a loader with
-TripIt and Untappd sources, pending their first deployment through the
-[rollout after merge](services/warehouse.md#rollout-after-merge).
+TripIt, Untappd, and certifications sources, pending their first deployment
+through the [rollout after merge](services/warehouse.md#rollout-after-merge).
 It has no web UI, Traefik router, published port, DNS record, or Homepage tile.
 All database traffic stays on the internal `warehouse-backend` network.
 
