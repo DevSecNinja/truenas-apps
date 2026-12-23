@@ -117,3 +117,43 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 No special upgrade procedures. Traefik handles configuration changes gracefully on restart. Check the [Traefik migration guides](https://doc.traefik.io/traefik/migrate/v2-to-v3/) when upgrading across major versions (e.g. v2 → v3). Image updates are managed by Renovate.
 
 The global default `global.aliasHeadersStrategy` requires Traefik 3.7.17 or later. Do not pin an older image.
+
+## Image Exceptions
+
+### CVE-2026-97044 in DHI Traefik 3.7.21
+
+The pinned DHI Traefik 3.7.19 build had six fixable HIGH findings in its binary
+(go1.27.4 stdlib and `golang.org/x/net` 0.62.0). The scan found them once it
+covered DHI application binaries ([#1684](https://github.com/DevSecNinja/truenas-apps/issues/1684)).
+No soaked DHI build fixed all six: DHI first pushed the 3.7.21 rebuild with
+go1.27.5 on 2026-12-09 14:02 UTC, and 3.7.23 with `golang.org/x/net` 0.65.0
+only on 2026-12-18. Of the six, only CVE-2026-97044 in `golang.org/x/net`
+0.63.0 remains in this build (Trivy 0.77.0, both platforms, 2026-12-23).
+
+Asked to choose between pinning the soaked 3.7.21 rebuild with an exception for
+the remaining finding (A) and staying on 3.7.19 with an exception for all six
+(B), the owner chose A on 2026-12-23 (decision D177), verbatim:
+
+> "d180 a, a, a"
+
+The `.trivyignore.yaml` entry for this CVE carries the same statement.
+
+```text
+Status:            APPROVED by the owner in chat, 2026-12-23 (decision D177 A, quoted above)
+Image:             dhi.io/traefik:3.7.21-debian13@sha256:f2fdddb02a93f43575549faa9550cafec470be15deb61907479ff0f16f51ca5d (linux/amd64 sha256:ffeb189e9c1847120fa3d35ff2880ade725963eb85072cc5b7cdfda4c6794f16, linux/arm64 sha256:747e2a2f2d8c3f7a3d9f23012007e8b554b1e14bb88fc895a285b0e146cc9aa3)
+Covers:            CVE-2026-97044 in golang.org/x/net v0.63.0 compiled into /usr/bin/traefik (fixed in 0.64.0)
+Does not cover:    any other finding, any other x/net version or any other image; the go1.27.5 stdlib copy of this CVE is already fixed
+Impact:            denial of service: a long, invalid Unicode hostname makes IDNA conversion consume excessive CPU, slowing or stalling the edge proxy for every routed app on that host; no confidentiality or integrity impact
+Exposure:          public-open on svlazext (80/tcp and 443/tcp published, traefik-rtr behind forward-auth); private on svlnas (LAN only)
+Reachability:      unknown; only direct golang.org/x/net/idna callers in Traefik or its dependencies remain, and whether client-supplied hostnames (Host header, SNI, ACME) reach them is not verified
+Exploitation:      Not in CISA KEV (catalog 2026.12.23); EPSS 0.01254, 71st percentile (2026-12-23)
+Likelihood:        medium; public-open exposure with unverified reachability, no exploitation evidence and a low EPSS score
+Risk:              medium; denial-of-service impact on the edge proxy combined with medium likelihood
+Compensating:      the health check and Gatus monitoring surface a stall, and the restart policy recovers only if the process exits; svlnas is LAN-only; DHI 3.7.23 or later ships x/net 0.65.0
+Expiry:            2027-01-01, when DHI 3.7.23 finishes its 14-day soak
+Approved by:       DevSecNinja (owner), chat decision D177 A, "d180 a, a, a"
+Approval date:     2026-12-23
+Review date:       2027-01-01
+```
+
+Renovate's 3.8.0 candidate ([#1209](https://github.com/DevSecNinja/truenas-apps/pull/1209), go1.27.4) still has all six findings and is closed.
