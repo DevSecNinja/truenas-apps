@@ -58,10 +58,10 @@ for the full rules.
 
 ## Routes
 
-| Route              | Resource (`aud`)                             | Scope          | Upstream token               | Consumer                    |
-| ------------------ | -------------------------------------------- | -------------- | ---------------------------- | --------------------------- |
+| Route | Resource (`aud`) | Scope | Upstream token | Consumer |
+| - | - | - | - | - |
 | `victoria-metrics` | `https://victoria-metrics.${DOMAINNAME}/mcp` | `read:metrics` | `VICTORIA_METRICS_MCP_TOKEN` | [Victoria](victoria.md) MCP |
-| `victoria-logs`    | `https://victoria-logs.${DOMAINNAME}/mcp`    | `read:logs`    | `VICTORIA_LOGS_MCP_TOKEN`    | [Victoria](victoria.md) MCP |
+| `victoria-logs` | `https://victoria-logs.${DOMAINNAME}/mcp` | `read:logs` | `VICTORIA_LOGS_MCP_TOKEN` | [Victoria](victoria.md) MCP |
 
 Each route has a ForwardAuth middleware on this stack,
 `jwt-gate-<route>@docker`, and a metadata router for its host. The consuming
@@ -111,8 +111,8 @@ Review date:       2027-03-21
 
 ## Networks
 
-| Network             | Members           | Access                                                                                                                                                                         |
-| ------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Network | Members | Access |
+| - | - | - |
 | `jwt-gate-frontend` | jwt-gate, Traefik | Internal, IPv4-only, `172.30.100.152/29`. Traefik (static `.158`) calls the gate here, and carries the `id.${DOMAINNAME}` alias the gate uses for Pocket ID discovery and JWKS |
 
 The gate has no internet route. Pocket ID's certificate is the wildcard
@@ -131,12 +131,12 @@ is not trusted because its gateway is the Docker host.
 
 dccd decrypts `secret.sops.env` to the ignored `.env`, which the gate reads.
 
-| Variable                     | Source              | Purpose                                                                           |
-| ---------------------------- | ------------------- | --------------------------------------------------------------------------------- |
-| `DOMAINNAME`                 | User-supplied       | Issuer and resource URLs in `config/jwt-gate.json`                                |
-| `JWT_GATE_COPILOT_CLIENT_ID` | User-supplied       | Client ID of the Pocket ID `Copilot app` client: `allowed_clients` on every route |
-| `VICTORIA_METRICS_MCP_TOKEN` | Generated, 32 bytes | Static bearer for `victoria-metrics-mcp`; the same value is its `MCP_AUTH_TOKEN`  |
-| `VICTORIA_LOGS_MCP_TOKEN`    | Generated, 32 bytes | Static bearer for `victoria-logs-mcp`; the same value is its `MCP_AUTH_TOKEN`     |
+| Variable | Source | Purpose |
+| - | - | - |
+| `DOMAINNAME` | User-supplied | Issuer and resource URLs in `config/jwt-gate.json` |
+| `JWT_GATE_COPILOT_CLIENT_ID` | User-supplied | Client ID of the Pocket ID `Copilot app` client: `allowed_clients` on every route |
+| `VICTORIA_METRICS_MCP_TOKEN` | Generated, 32 bytes | Static bearer for `victoria-metrics-mcp`; the same value is its `MCP_AUTH_TOKEN` |
+| `VICTORIA_LOGS_MCP_TOKEN` | Generated, 32 bytes | Static bearer for `victoria-logs-mcp`; the same value is its `MCP_AUTH_TOKEN` |
 
 The gate refuses to start when a named upstream token is missing, shorter
 than 32 characters or still a sentinel.
@@ -214,9 +214,9 @@ Reviewed **2026-12-23** under
 for `ghcr.io/devsecninja/jwt-gate:0.1.0@sha256:1a159bfd6ff4026ec8a51a2167c157e4cda76f554505240f2fb691325bdb3c73`.
 jwt-gate is first-party: DevSecNinja/jwt-gate, created 2026-12-21.
 
-| Image                                | Flag    | Confidence | HIGH/CRITICAL in the exact artifact | Decision                                                                       |
-| ------------------------------------ | ------- | ---------- | ----------------------------------- | ------------------------------------------------------------------------------ |
-| `ghcr.io/devsecninja/jwt-gate:0.1.0` | partial | low        | None (0 findings of any severity)   | Approved artifact under the owner's one-time soak waiver (see [Image](#image)) |
+| Image | Flag | Confidence | HIGH/CRITICAL in the exact artifact | Decision |
+| - | - | - | - | - |
+| `ghcr.io/devsecninja/jwt-gate:0.1.0` | partial | low | None (0 findings of any severity) | Approved artifact under the owner's one-time soak waiver (see [Image](#image)) |
 
 Evidence, checked 2026-12-23:
 

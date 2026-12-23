@@ -69,27 +69,27 @@ The Compose-pinned derivative is unchanged; the revised image source has not
 yet been published or runtime tested. Real Entra configuration and host checks
 remain pending.
 
-| Item                             | Current evidence                                                                                                                                                                                                                                                                                                                                |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App source                       | Exact upstream revision `2082eba984ca771c23c2a7c60fc9284794e24b9b`, containing the archive integrity fix                                                                                                                                                                                                                                        |
-| Derivative build                 | Native rootless Podman build passed; runtime identity `3132:3132` loaded `sqlite3` and could read application artifacts and all migration files                                                                                                                                                                                                 |
-| Published image                  | `ghcr.io/devsecninja/truenas-apps/open-archiver:831954bc4caac4edee212c2bf07cbabca6267c35@sha256:b094239f1eff4a02cc85c68a8def7d8838bd70805705c71a85bf09c6c8aee702`; anonymously pullable and pinned in Compose                                                                                                                                   |
-| Publication checks               | [Workflow 36323007982](https://github.com/DevSecNinja/truenas-apps/actions/runs/36323007982) passed the build, 18 supervisor tests, non-root artifact test, and GHCR publication with SBOM/provenance for pushed commit `831954bc4caac4edee212c2bf07cbabca6267c35`                                                                              |
-| Secrets                          | SOPS-native creation and encrypted-file validation completed for eight generated secrets; values are not reproduced here                                                                                                                                                                                                                        |
-| Stack smoke                      | Exact published GHCR digest pulled anonymously; full stack recreated healthy in rootless Podman, with init and migration exiting `0`                                                                                                                                                                                                            |
-| Runtime controls                 | App verified as `3132:3132`, `CapEff=0`, `NoNewPrivs=1`; observed `pids.current` was `68/100` for the app and `55/100` for Tika                                                                                                                                                                                                                 |
-| Filesystem and database controls | App root-filesystem write failed with `EROFS`; archive hardlink succeeded; app database role verified with `rolsuper=false`, `rolcreatedb=false`, `rolcreaterole=false`                                                                                                                                                                         |
-| Repeat startup                   | Init succeeded repeatedly; restarting the original test stack preserved its email and search index                                                                                                                                                                                                                                              |
-| Provisioning tests               | All 26 tests passed, including the new UID `3132` registry case; pre-existing Memos helper warnings remain                                                                                                                                                                                                                                      |
-| Application smoke                | Real upstream schema migrated; first administrator created; second setup returned `403`, unauthenticated access returned `401`; ZIP containing MIME EML and a text attachment ingested and indexed exactly one email                                                                                                                            |
-| OCR smoke                        | A generated PNG containing `ARCHIVE OCR 1420` was recognized through the app-to-Tika isolated parser network                                                                                                                                                                                                                                    |
-| Backup                           | After queue drain and clean app exit `0`, mapped-identity backup ran one PostgreSQL and one Redis job exactly once, exiting `0`; both GPG+ZSTD dumps passed SHA1 verification                                                                                                                                                                   |
-| Backup permissions               | Verified output directory `3132:3132`, mode `0700`; fresh dump mode `0600`                                                                                                                                                                                                                                                                      |
-| Recovery                         | Synthetic PostgreSQL, copied encrypted archive, and Valkey recovery passed on rootless Podman AMD64; [exact outcomes](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/BACKUP.md#open-archiver-synthetic-restore-evidence)                                                                                                            |
-| Search rebuild                   | Emptied Meilisearch documents to `0`; `POST reindex-all` with `mode=full` rebuilt `1` document from preserved archive data; database email count remained `1`                                                                                                                                                                                   |
-| HTTPS proxy boundary             | Earlier router labels and repository middleware passed real HTTPS tests with upstream Traefik `3.7.10` and only Forward Auth replaced by a synthetic responder; this did not test the new role gate; [exact scope and responses](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/BACKUP.md#open-archiver-synthetic-restore-evidence) |
-| Production gate                  | **Not approved**: known fixable HIGH/CRITICAL dependencies require an upstream-fixed artifact or explicit, narrowly reviewed operator risk acceptance; the raw scan count is not a deduplicated or exploitability assessment                                                                                                                    |
-| Further validation               | After clearing the security gate: actual Entra login, TrueNAS rollout, MFA, mailbox-provider integration, UI download acceptance, and load testing                                                                                                                                                                                              |
+| Item | Current evidence |
+| - | - |
+| App source | Exact upstream revision `2082eba984ca771c23c2a7c60fc9284794e24b9b`, containing the archive integrity fix |
+| Derivative build | Native rootless Podman build passed; runtime identity `3132:3132` loaded `sqlite3` and could read application artifacts and all migration files |
+| Published image | `ghcr.io/devsecninja/truenas-apps/open-archiver:831954bc4caac4edee212c2bf07cbabca6267c35@sha256:b094239f1eff4a02cc85c68a8def7d8838bd70805705c71a85bf09c6c8aee702`; anonymously pullable and pinned in Compose |
+| Publication checks | [Workflow 36323007982](https://github.com/DevSecNinja/truenas-apps/actions/runs/36323007982) passed the build, 18 supervisor tests, non-root artifact test, and GHCR publication with SBOM/provenance for pushed commit `831954bc4caac4edee212c2bf07cbabca6267c35` |
+| Secrets | SOPS-native creation and encrypted-file validation completed for eight generated secrets; values are not reproduced here |
+| Stack smoke | Exact published GHCR digest pulled anonymously; full stack recreated healthy in rootless Podman, with init and migration exiting `0` |
+| Runtime controls | App verified as `3132:3132`, `CapEff=0`, `NoNewPrivs=1`; observed `pids.current` was `68/100` for the app and `55/100` for Tika |
+| Filesystem and database controls | App root-filesystem write failed with `EROFS`; archive hardlink succeeded; app database role verified with `rolsuper=false`, `rolcreatedb=false`, `rolcreaterole=false` |
+| Repeat startup | Init succeeded repeatedly; restarting the original test stack preserved its email and search index |
+| Provisioning tests | All 26 tests passed, including the new UID `3132` registry case; pre-existing Memos helper warnings remain |
+| Application smoke | Real upstream schema migrated; first administrator created; second setup returned `403`, unauthenticated access returned `401`; ZIP containing MIME EML and a text attachment ingested and indexed exactly one email |
+| OCR smoke | A generated PNG containing `ARCHIVE OCR 1420` was recognized through the app-to-Tika isolated parser network |
+| Backup | After queue drain and clean app exit `0`, mapped-identity backup ran one PostgreSQL and one Redis job exactly once, exiting `0`; both GPG+ZSTD dumps passed SHA1 verification |
+| Backup permissions | Verified output directory `3132:3132`, mode `0700`; fresh dump mode `0600` |
+| Recovery | Synthetic PostgreSQL, copied encrypted archive, and Valkey recovery passed on rootless Podman AMD64; [exact outcomes](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/BACKUP.md#open-archiver-synthetic-restore-evidence) |
+| Search rebuild | Emptied Meilisearch documents to `0`; `POST reindex-all` with `mode=full` rebuilt `1` document from preserved archive data; database email count remained `1` |
+| HTTPS proxy boundary | Earlier router labels and repository middleware passed real HTTPS tests with upstream Traefik `3.7.10` and only Forward Auth replaced by a synthetic responder; this did not test the new role gate; [exact scope and responses](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/BACKUP.md#open-archiver-synthetic-restore-evidence) |
+| Production gate | **Not approved**: known fixable HIGH/CRITICAL dependencies require an upstream-fixed artifact or explicit, narrowly reviewed operator risk acceptance; the raw scan count is not a deduplicated or exploitability assessment |
+| Further validation | After clearing the security gate: actual Entra login, TrueNAS rollout, MFA, mailbox-provider integration, UI download acceptance, and load testing |
 
 These synthetic results used no production credentials and are not host
 deployment or storage-layer recovery evidence. Publication and full-stack
@@ -134,10 +134,10 @@ These source links target the repository's default branch.
 
 ## Access
 
-| URL                                         | Authentication                                                                                        | Purpose                                  |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `https://open-archiver.${DOMAINNAME}`       | `chain-auth@file`, then app-local `open-archiver-access` role gate, then local authentication and MFA | Web UI and API after reviewed activation |
-| `https://open-archiver.${DOMAINNAME}/setup` | Same chain and role gate; assign only the bootstrap administrator before Custom App creation          | First-run administrator setup            |
+| URL | Authentication | Purpose |
+| - | - | - |
+| `https://open-archiver.${DOMAINNAME}` | `chain-auth@file`, then app-local `open-archiver-access` role gate, then local authentication and MFA | Web UI and API after reviewed activation |
+| `https://open-archiver.${DOMAINNAME}/setup` | Same chain and role gate; assign only the bootstrap administrator before Custom App creation | First-run administrator setup |
 
 The existing middleware uses
 [ItalyPaleAle's Traefik Forward Auth](https://github.com/ItalyPaleAle/traefik-forward-auth),
@@ -160,16 +160,16 @@ creating the Custom App or exposing its route.
 
 All image references below are digest-pinned in the source files.
 
-| Container                   | Image                                                                     | Role                                                                                       |
-| --------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `open-archiver`             | Derivative GHCR image; base `docker.io/logiclabshq/open-archiver:2082eba` | Node supervisor plus API, frontend, ingestion worker, indexing worker, and scheduler       |
-| `open-archiver-db`          | `docker.io/library/postgres:17.11-alpine3.24`                             | PostgreSQL metadata, users, and encrypted mailbox credentials                              |
-| `open-archiver-db-backup`   | `docker.io/nfrastack/db-backup:4.9.2`                                     | One-shot PostgreSQL and Valkey backup                                                      |
-| `open-archiver-init`        | `docker.io/library/busybox:1.38.0`                                        | Validate required settings, create private runtime paths, assign ownership, and exit       |
-| `open-archiver-meilisearch` | `docker.io/getmeili/meilisearch:v1.38.2`                                  | Derived full-text search index                                                             |
-| `open-archiver-migrate`     | Same derivative image as the app                                          | One-shot `node /app/packages/backend/dist/database/migrate.js` after PostgreSQL is healthy |
-| `open-archiver-tika`        | `docker.io/apache/tika:3.2.2.0-full`                                      | Attachment parsing and Tesseract OCR                                                       |
-| `open-archiver-valkey`      | `docker.io/valkey/valkey:8.1.10-alpine3.24`                               | Authenticated Redis-protocol queue and transient MFA state                                 |
+| Container | Image | Role |
+| - | - | - |
+| `open-archiver` | Derivative GHCR image; base `docker.io/logiclabshq/open-archiver:2082eba` | Node supervisor plus API, frontend, ingestion worker, indexing worker, and scheduler |
+| `open-archiver-db` | `docker.io/library/postgres:17.11-alpine3.24` | PostgreSQL metadata, users, and encrypted mailbox credentials |
+| `open-archiver-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot PostgreSQL and Valkey backup |
+| `open-archiver-init` | `docker.io/library/busybox:1.38.0` | Validate required settings, create private runtime paths, assign ownership, and exit |
+| `open-archiver-meilisearch` | `docker.io/getmeili/meilisearch:v1.38.2` | Derived full-text search index |
+| `open-archiver-migrate` | Same derivative image as the app | One-shot `node /app/packages/backend/dist/database/migrate.js` after PostgreSQL is healthy |
+| `open-archiver-tika` | `docker.io/apache/tika:3.2.2.0-full` | Attachment parsing and Tesseract OCR |
+| `open-archiver-valkey` | `docker.io/valkey/valkey:8.1.10-alpine3.24` | Authenticated Redis-protocol queue and transient MFA state |
 
 ```mermaid
 flowchart TD
@@ -225,11 +225,11 @@ Valkey's authenticated `valkey-cli ping` health check uses
 
 ### Networks
 
-| Network                  | Members                                                  | Access                                                              |
-| ------------------------ | -------------------------------------------------------- | ------------------------------------------------------------------- |
-| `open-archiver-backend`  | App, migrations, PostgreSQL, Valkey, Meilisearch, backup | Internal only                                                       |
-| `open-archiver-frontend` | App only; shared Traefik attachment deferred             | App egress to mailbox providers; HTTPS requires reviewed activation |
-| `open-archiver-parser`   | App and Tika only                                        | Internal parser traffic; no direct internet route                   |
+| Network | Members | Access |
+| - | - | - |
+| `open-archiver-backend` | App, migrations, PostgreSQL, Valkey, Meilisearch, backup | Internal only |
+| `open-archiver-frontend` | App only; shared Traefik attachment deferred | App egress to mailbox providers; HTTPS requires reviewed activation |
+| `open-archiver-parser` | App and Tika only | Internal parser traffic; no direct internet route |
 
 After the reviewed network activation, Traefik forwards to the frontend on
 port `3000`; the API uses
@@ -241,14 +241,14 @@ See [network and access model](https://github.com/DevSecNinja/truenas-apps/blob/
 
 ### Identity and Hardening
 
-| Component/path                                           | Configured UID:GID | Mechanism                                                                             |
-| -------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------- |
-| App, migrations, Meilisearch                             | `3132:3132`        | Direct `user:`; `svc-app-open-archiver`                                               |
-| Backup process                                           | `3132:3132`        | Pre-init creates/verifies `archivebackup`; `DBBACKUP_USER`/`DBBACKUP_GROUP` select it |
-| `./data/archive`, `./data/scratch`, `./data/meilisearch` | `3132:3132`        | Pre-owned by init                                                                     |
-| `./data/postgres`                                        | `70:70`            | Pre-owned by init; direct PostgreSQL identity                                         |
-| `./data/valkey`                                          | `999:1000`         | Pre-owned by init; direct Valkey identity                                             |
-| Tika                                                     | `35002:35002`      | Direct parser identity; tmpfs-only writable storage                                   |
+| Component/path | Configured UID:GID | Mechanism |
+| - | - | - |
+| App, migrations, Meilisearch | `3132:3132` | Direct `user:`; `svc-app-open-archiver` |
+| Backup process | `3132:3132` | Pre-init creates/verifies `archivebackup`; `DBBACKUP_USER`/`DBBACKUP_GROUP` select it |
+| `./data/archive`, `./data/scratch`, `./data/meilisearch` | `3132:3132` | Pre-owned by init |
+| `./data/postgres` | `70:70` | Pre-owned by init; direct PostgreSQL identity |
+| `./data/valkey` | `999:1000` | Pre-owned by init; direct Valkey identity |
+| Tika | `35002:35002` | Direct parser identity; tmpfs-only writable storage |
 
 The dedicated TrueNAS account has matching primary UID/GID, no shared groups,
 and `admin_group_member=false`. See [Open Archiver Identity](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/INFRASTRUCTURE.md#open-archiver-identity).
@@ -281,25 +281,25 @@ It mounts only backup output, not archive/database data or the Docker socket.
 
 ### Runtime Settings
 
-| Setting                 | Configured value                                                                                             |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| App memory              | `${MEM_LIMIT:-4096m}`                                                                                        |
-| PostgreSQL memory       | `${DB_MEM_LIMIT:-1024m}`; shared memory `128mb`                                                              |
-| Valkey container memory | `${VALKEY_MEM_LIMIT:-512m}`                                                                                  |
-| Valkey maxmemory        | `--maxmemory ${VALKEY_MAXMEMORY:-192mb}`                                                                     |
-| Meilisearch memory      | `${MEILI_MEM_LIMIT:-1024m}`; indexing memory `512Mb`, two indexing threads                                   |
-| Tika memory             | `${TIKA_MEM_LIMIT:-1536m}`; `-Xmx512m -XX:ActiveProcessorCount=2` per each of two JVMs; `OMP_THREAD_LIMIT=2` |
-| Backup memory           | `${BACKUP_MEM_LIMIT:-512m}`                                                                                  |
-| Init / migration memory | `64m` / `512m`                                                                                               |
-| Import body limit       | `BODY_SIZE_LIMIT=100M`                                                                                       |
-| Archive policy          | `ENABLE_DELETION=false`, `ALL_INCLUSIVE_ARCHIVE=false`, `ARCHIVE_DRAFTS=false`                               |
-| Synchronization         | `SYNC_FREQUENCY=*/5 * * * *`                                                                                 |
-| Concurrency             | Ingestion worker, ingestion email, and indexing worker concurrency each `2`                                  |
-| Indexing                | Worker heap `1024` MiB; Meilisearch batch `100`, chunk `10`                                                  |
-| Local storage           | `STORAGE_TYPE=local`, `STORAGE_LOCAL_ROOT_PATH=/archive`                                                     |
-| Valkey persistence      | RDB `--save 300 1`; AOF enabled with `everysec`; `noeviction` policy                                         |
-| Sessions                | `JWT_EXPIRES_IN=1d`                                                                                          |
-| Shared environment      | All eight containers include `../shared/env/tz.env`                                                          |
+| Setting | Configured value |
+| - | - |
+| App memory | `${MEM_LIMIT:-4096m}` |
+| PostgreSQL memory | `${DB_MEM_LIMIT:-1024m}`; shared memory `128mb` |
+| Valkey container memory | `${VALKEY_MEM_LIMIT:-512m}` |
+| Valkey maxmemory | `--maxmemory ${VALKEY_MAXMEMORY:-192mb}` |
+| Meilisearch memory | `${MEILI_MEM_LIMIT:-1024m}`; indexing memory `512Mb`, two indexing threads |
+| Tika memory | `${TIKA_MEM_LIMIT:-1536m}`; `-Xmx512m -XX:ActiveProcessorCount=2` per each of two JVMs; `OMP_THREAD_LIMIT=2` |
+| Backup memory | `${BACKUP_MEM_LIMIT:-512m}` |
+| Init / migration memory | `64m` / `512m` |
+| Import body limit | `BODY_SIZE_LIMIT=100M` |
+| Archive policy | `ENABLE_DELETION=false`, `ALL_INCLUSIVE_ARCHIVE=false`, `ARCHIVE_DRAFTS=false` |
+| Synchronization | `SYNC_FREQUENCY=*/5 * * * *` |
+| Concurrency | Ingestion worker, ingestion email, and indexing worker concurrency each `2` |
+| Indexing | Worker heap `1024` MiB; Meilisearch batch `100`, chunk `10` |
+| Local storage | `STORAGE_TYPE=local`, `STORAGE_LOCAL_ROOT_PATH=/archive` |
+| Valkey persistence | RDB `--save 300 1`; AOF enabled with `everysec`; `noeviction` policy |
+| Sessions | `JWT_EXPIRES_IN=1d` |
+| Shared environment | All eight containers include `../shared/env/tz.env` |
 
 Valkey's default `maxmemory` is **192 MiB**, leaving **320 MiB** within the
 default **512 MiB** container limit for allocator overhead, AOF buffers, and
@@ -323,14 +323,14 @@ prove ingestion, indexing, MFA, or end-to-end archive integrity.
 
 ### Persistent State
 
-| Host path             | Container path             | Classification and recovery                                                                     |
-| --------------------- | -------------------------- | ----------------------------------------------------------------------------------------------- |
-| `./backups/db-backup` | `/backup`                  | Encrypted database/queue dump output; 48-hour local retention                                   |
-| `./data/archive`      | `/archive`                 | Critical encrypted messages/attachments; independently back up at storage layer                 |
-| `./data/meilisearch`  | `/meili_data`              | Rebuildable **sensitive searchable plaintext**; full reindex after loss                         |
-| `./data/postgres`     | `/var/lib/postgresql/data` | PostgreSQL database; portable recovery from DB01 dump                                           |
-| `./data/scratch`      | `/tmp` in app              | Regeneratable disk-backed imports/temp files; may contain sensitive plaintext or in-flight work |
-| `./data/valkey`       | `/data` in Valkey          | Persistent queue and transient MFA state; DB02 RDB backup plus storage-layer persistence        |
+| Host path | Container path | Classification and recovery |
+| - | - | - |
+| `./backups/db-backup` | `/backup` | Encrypted database/queue dump output; 48-hour local retention |
+| `./data/archive` | `/archive` | Critical encrypted messages/attachments; independently back up at storage layer |
+| `./data/meilisearch` | `/meili_data` | Rebuildable **sensitive searchable plaintext**; full reindex after loss |
+| `./data/postgres` | `/var/lib/postgresql/data` | PostgreSQL database; portable recovery from DB01 dump |
+| `./data/scratch` | `/tmp` in app | Regeneratable disk-backed imports/temp files; may contain sensitive plaintext or in-flight work |
+| `./data/valkey` | `/data` in Valkey | Persistent queue and transient MFA state; DB02 RDB backup plus storage-layer persistence |
 
 The SQL hook at `./config/init-database.sql` is mounted read-only. Tika uses
 tmpfs scratch, not persistent archive storage. Do not delete scratch while
@@ -343,17 +343,17 @@ reviewed cleanup. Do not expose runtime paths to shared groups or SMB.
 values have already been created and validated through native SOPS; do not
 regenerate them during deployment or recovery.
 
-| Variable                  | Classification                                                        | Purpose                                                                   |
-| ------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `DB_ENC_PASSPHRASE`       | Generated, 36 random bytes encoded as hex                             | GPG backup encryption                                                     |
-| `DOMAINNAME`              | Existing static value inherited from app configuration; not generated | HTTPS URL, origin, and router hostname                                    |
-| `ENCRYPTION_KEY`          | Generated, 32 random bytes encoded as 64 hex characters               | Encrypt stored source credentials/application secrets                     |
-| `JWT_SECRET`              | Generated, 36 random bytes encoded as hex                             | Sign local authentication tokens                                          |
-| `MEILI_MASTER_KEY`        | Generated, 36 random bytes encoded as hex                             | Authenticate to Meilisearch                                               |
-| `POSTGRES_ADMIN_PASSWORD` | Generated, 36 random bytes encoded as hex                             | PostgreSQL administrator only; never passed to app, migrations, or backup |
-| `POSTGRES_PASSWORD`       | Generated, 36 random bytes encoded as hex                             | Nonsuperuser app database role                                            |
-| `REDIS_PASSWORD`          | Generated, 36 random bytes encoded as hex                             | Valkey/Redis-protocol authentication                                      |
-| `STORAGE_ENCRYPTION_KEY`  | Generated, 32 random bytes encoded as 64 hex characters               | Encrypt local archived files                                              |
+| Variable | Classification | Purpose |
+| - | - | - |
+| `DB_ENC_PASSPHRASE` | Generated, 36 random bytes encoded as hex | GPG backup encryption |
+| `DOMAINNAME` | Existing static value inherited from app configuration; not generated | HTTPS URL, origin, and router hostname |
+| `ENCRYPTION_KEY` | Generated, 32 random bytes encoded as 64 hex characters | Encrypt stored source credentials/application secrets |
+| `JWT_SECRET` | Generated, 36 random bytes encoded as hex | Sign local authentication tokens |
+| `MEILI_MASTER_KEY` | Generated, 36 random bytes encoded as hex | Authenticate to Meilisearch |
+| `POSTGRES_ADMIN_PASSWORD` | Generated, 36 random bytes encoded as hex | PostgreSQL administrator only; never passed to app, migrations, or backup |
+| `POSTGRES_PASSWORD` | Generated, 36 random bytes encoded as hex | Nonsuperuser app database role |
+| `REDIS_PASSWORD` | Generated, 36 random bytes encoded as hex | Valkey/Redis-protocol authentication |
+| `STORAGE_ENCRYPTION_KEY` | Generated, 32 random bytes encoded as 64 hex characters | Encrypt local archived files |
 
 Mailbox OAuth/IMAP credentials are **user-supplied through the app UI**,
 not generated infrastructure secrets. Select only the provider permissions
@@ -519,19 +519,19 @@ On `svlnas`, the aliases must already be sourced from
 
 ## Database Backup
 
-| Property               | Configuration                                                                                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Image                  | Digest-pinned `docker.io/nfrastack/db-backup:4.9.2`                                                                                                    |
-| Execution              | Inline Bash runner: `backup01-now now`, then `backup02-now now`; `MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`; internal scheduling/notifications disabled |
-| Cadence                | Intended nightly host dccd run, plus full `dccd-all` deployments; no in-container nightly timer                                                        |
-| DB01                   | PostgreSQL `openarchiver`, backed up as nonsuperuser `openarchiver`                                                                                    |
-| DB02                   | Valkey via Redis protocol, including queue and transient MFA state                                                                                     |
-| Compression / checksum | ZSTD / SHA1 sidecars                                                                                                                                   |
-| Encryption             | GPG using `${DB_ENC_PASSPHRASE}`                                                                                                                       |
-| Retention              | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                                                         |
-| Output                 | `./backups/db-backup`                                                                                                                                  |
-| Normal dependency      | Healthy app, after migrations                                                                                                                          |
-| Acceptance             | Default `dccd-all` backup freshness check with `dccd.backup-jobs=01,02`; verify both database artifacts                                                |
+| Property | Configuration |
+| - | - |
+| Image | Digest-pinned `docker.io/nfrastack/db-backup:4.9.2` |
+| Execution | Inline Bash runner: `backup01-now now`, then `backup02-now now`; `MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`; internal scheduling/notifications disabled |
+| Cadence | Intended nightly host dccd run, plus full `dccd-all` deployments; no in-container nightly timer |
+| DB01 | PostgreSQL `openarchiver`, backed up as nonsuperuser `openarchiver` |
+| DB02 | Valkey via Redis protocol, including queue and transient MFA state |
+| Compression / checksum | ZSTD / SHA1 sidecars |
+| Encryption | GPG using `${DB_ENC_PASSPHRASE}` |
+| Retention | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours) |
+| Output | `./backups/db-backup` |
+| Normal dependency | Healthy app, after migrations |
+| Acceptance | Default `dccd-all` backup freshness check with `dccd.backup-jobs=01,02`; verify both database artifacts |
 
 The runner attempts both jobs exactly once, in order, even if DB01 fails.
 It emits an `ERROR` diagnostic for each nonzero job-command exit and returns

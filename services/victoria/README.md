@@ -53,27 +53,27 @@ every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
 
 ## Access
 
-| Surface                   | Configuration                                                                                                                                                                                                                                                                                |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VictoriaMetrics UI (VMUI) | `https://victoria-metrics.${DOMAINNAME}/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                                                                                                                   |
-| VictoriaLogs UI           | `https://victoria-logs.${DOMAINNAME}/select/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                                                                                                               |
-| VictoriaMetrics MCP       | `https://victoria-metrics.${DOMAINNAME}/mcp`; jwt-gate (Pocket ID token, audience and scope), LAN/VPN allowlist and inner bearer on the `https` entrypoint; see [MCP Servers](#mcp-servers)                                                                                                  |
-| VictoriaLogs MCP          | `https://victoria-logs.${DOMAINNAME}/mcp`; jwt-gate (Pocket ID token, audience and scope), LAN/VPN allowlist and inner bearer; same design as the VictoriaMetrics MCP                                                                                                                        |
-| MCP metadata              | `/.well-known/oauth-protected-resource/mcp` on both hosts; served by jwt-gate, not by this stack (see [How the Gate Works](#how-the-gate-works))                                                                                                                                             |
-| Ports                     | None published; Traefik reaches both stores over `victoria-frontend` and the MCP servers over `victoria-mcp`                                                                                                                                                                                 |
-| Homepage                  | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group                                                                                                                                                                      |
-| Gatus                     | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`. The `TrueNAS syslog - freshness` endpoint runs one instant query through `victoria-metrics-query-monitor`; see [Monitoring Query Router](#monitoring-query-router) |
-| Gatus (MCP)               | `/health/readiness` on each MCP server through the monitoring entrypoint, same hosts; routers `victoria-metrics-mcp-monitor` and `victoria-logs-mcp-monitor`                                                                                                                                 |
+| Surface | Configuration |
+| - | - |
+| VictoriaMetrics UI (VMUI) | `https://victoria-metrics.${DOMAINNAME}/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint |
+| VictoriaLogs UI | `https://victoria-logs.${DOMAINNAME}/select/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint |
+| VictoriaMetrics MCP | `https://victoria-metrics.${DOMAINNAME}/mcp`; jwt-gate (Pocket ID token, audience and scope), LAN/VPN allowlist and inner bearer on the `https` entrypoint; see [MCP Servers](#mcp-servers) |
+| VictoriaLogs MCP | `https://victoria-logs.${DOMAINNAME}/mcp`; jwt-gate (Pocket ID token, audience and scope), LAN/VPN allowlist and inner bearer; same design as the VictoriaMetrics MCP |
+| MCP metadata | `/.well-known/oauth-protected-resource/mcp` on both hosts; served by jwt-gate, not by this stack (see [How the Gate Works](#how-the-gate-works)) |
+| Ports | None published; Traefik reaches both stores over `victoria-frontend` and the MCP servers over `victoria-mcp` |
+| Homepage | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group |
+| Gatus | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`. The `TrueNAS syslog - freshness` endpoint runs one instant query through `victoria-metrics-query-monitor`; see [Monitoring Query Router](#monitoring-query-router) |
+| Gatus (MCP) | `/health/readiness` on each MCP server through the monitoring entrypoint, same hosts; routers `victoria-metrics-mcp-monitor` and `victoria-logs-mcp-monitor` |
 
 ### Read-Only Path Allowlist
 
 The UI routers match read paths only. Any other path has no router, and
 Traefik answers `404`.
 
-| Router                 | Allowed paths                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Router | Allowed paths |
+| - | - |
 | `victoria-metrics-rtr` | `/`, `/vmui`, `/vmui/*`; under `/api/v1/`: `query`, `query_range`, `query_exemplars`, `series`, `labels`, `label/<name>/values`, `metadata`, `export`, `export/csv`, `status/tsdb`, `status/top_queries`, `status/active_queries`, `status/buildinfo`, `status/metric_names_stats`; VMUI helpers `/prettify-query`, `/expand-with-exprs`, `/metric-relabel-debug`, `/downsampling-filters-debug`, `/retention-filters-debug`. Every path except `/` and the two enterprise-only helpers `/downsampling-filters-debug` and `/retention-filters-debug` is also allowed under a `/prometheus` prefix, because VMUI opened at `/vmui/` uses `<origin>/prometheus` as its server URL |
-| `victoria-logs-rtr`    | `/`, `/select/*`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `victoria-logs-rtr` | `/`, `/select/*` |
 
 The API and helper paths are exact matches (`PathRegexp` anchored with `^`
 and `$`), so `/api/v1/export/native` is not routed. These are never routed,
@@ -156,13 +156,13 @@ flowchart TD
 
 All image references are digest-pinned in `compose.yaml`.
 
-| Container              | Image                                                         | Role                                                                                                                                                                      |
-| ---------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `victoria-init`        | `docker.io/library/busybox:1.38.0`                            | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/metrics` and `./data/logs` as `3142:3142` |
-| `victoria-logs`        | `docker.io/victoriametrics/victoria-logs:v1.56.0`             | VictoriaLogs on `:9428`; distroless Debian 13; runs as `3142:3142`; storage `./data/logs:/vlogs`                                                                          |
-| `victoria-logs-mcp`    | `ghcr.io/victoriametrics/mcp-victorialogs:v1.12.0`            | Read-only MCP server over VictoriaLogs on `:8081`; Alpine 3.25; runs as `3142:3142`; starts only with a valid bearer token (see [Fail-Closed Guard](#fail-closed-guard))  |
-| `victoria-metrics`     | `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | VictoriaMetrics single-node on `:8428`; scratch image with the binary only; runs as `3142:3142`; storage `./data/metrics:/storage`                                        |
-| `victoria-metrics-mcp` | `ghcr.io/victoriametrics/mcp-victoriametrics:v1.23.0`         | Read-only MCP server over VictoriaMetrics on `:8080`; Alpine 3.25; runs as `3142:3142`; starts only with a valid bearer token                                             |
+| Container | Image | Role |
+| - | - | - |
+| `victoria-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/metrics` and `./data/logs` as `3142:3142` |
+| `victoria-logs` | `docker.io/victoriametrics/victoria-logs:v1.56.0` | VictoriaLogs on `:9428`; distroless Debian 13; runs as `3142:3142`; storage `./data/logs:/vlogs` |
+| `victoria-logs-mcp` | `ghcr.io/victoriametrics/mcp-victorialogs:v1.12.0` | Read-only MCP server over VictoriaLogs on `:8081`; Alpine 3.25; runs as `3142:3142`; starts only with a valid bearer token (see [Fail-Closed Guard](#fail-closed-guard)) |
+| `victoria-metrics` | `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | VictoriaMetrics single-node on `:8428`; scratch image with the binary only; runs as `3142:3142`; storage `./data/metrics:/storage` |
+| `victoria-metrics-mcp` | `ghcr.io/victoriametrics/mcp-victoriametrics:v1.23.0` | Read-only MCP server over VictoriaMetrics on `:8080`; Alpine 3.25; runs as `3142:3142`; starts only with a valid bearer token |
 
 Every container sets `no-new-privileges`, `cap_drop: ALL`, a read-only root
 filesystem, a memory limit and `pids_limit: 100`. The stores and the MCP
@@ -177,22 +177,22 @@ The MCP containers have a health check: BusyBox `wget -q --spider` from the
 Alpine image against `/health/liveness` on loopback. Gatus probes their
 `/health/readiness`.
 
-| Container              | Memory limit                |
-| ---------------------- | --------------------------- |
-| `victoria-init`        | `64m`                       |
-| `victoria-logs`        | `${VL_MEM_LIMIT:-512m}`     |
-| `victoria-logs-mcp`    | `${VL_MCP_MEM_LIMIT:-256m}` |
-| `victoria-metrics`     | `${VM_MEM_LIMIT:-512m}`     |
+| Container | Memory limit |
+| - | - |
+| `victoria-init` | `64m` |
+| `victoria-logs` | `${VL_MEM_LIMIT:-512m}` |
+| `victoria-logs-mcp` | `${VL_MCP_MEM_LIMIT:-256m}` |
+| `victoria-metrics` | `${VM_MEM_LIMIT:-512m}` |
 | `victoria-metrics-mcp` | `${VM_MCP_MEM_LIMIT:-256m}` |
 
 ### Networks
 
-| Network             | Members                                                                                   | Access                                                                                                                                                                                |
-| ------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik                                              | IPv4-only bridge owned by this stack; Traefik joins it as external                                                                                                                    |
-| `victoria-backend`  | `victoria-metrics`, `victoria-logs`, Alloy, Vector                                        | Internal IPv4-only bridge owned by this stack; Alloy's and Vector's write path                                                                                                        |
-| `victoria-mcp`      | `victoria-metrics-mcp`, `victoria-logs-mcp`, `victoria-metrics`, `victoria-logs`, Traefik | Internal IPv4-only bridge owned by this stack, no fixed subnet; Traefik joins it as external. The MCP servers' only network: they reach the stores over it and have no internet route |
-| None                | `victoria-init`                                                                           | `network_mode: none`                                                                                                                                                                  |
+| Network | Members | Access |
+| - | - | - |
+| `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik | IPv4-only bridge owned by this stack; Traefik joins it as external |
+| `victoria-backend` | `victoria-metrics`, `victoria-logs`, Alloy, Vector | Internal IPv4-only bridge owned by this stack; Alloy's and Vector's write path |
+| `victoria-mcp` | `victoria-metrics-mcp`, `victoria-logs-mcp`, `victoria-metrics`, `victoria-logs`, Traefik | Internal IPv4-only bridge owned by this stack, no fixed subnet; Traefik joins it as external. The MCP servers' only network: they reach the stores over it and have no internet route |
+| None | `victoria-init` | `network_mode: none` |
 
 Alloy joins `victoria-backend` as an external network. dccd retries Alloy
 after this stack when the network does not exist yet. Traefik joins
@@ -201,19 +201,19 @@ after this stack when the network does not exist yet. Traefik joins
 
 ### Volumes
 
-| Host path        | Container path                   | Owner       |
-| ---------------- | -------------------------------- | ----------- |
-| `./data`         | `/data` in `victoria-init`       | Root        |
-| `./data/logs`    | `/vlogs` in `victoria-logs`      | `3142:3142` |
+| Host path | Container path | Owner |
+| - | - | - |
+| `./data` | `/data` in `victoria-init` | Root |
+| `./data/logs` | `/vlogs` in `victoria-logs` | `3142:3142` |
 | `./data/metrics` | `/storage` in `victoria-metrics` | `3142:3142` |
 
 ## Retention
 
-| Store           | Flag                                                      | Default   | Note                                                                    |
-| --------------- | --------------------------------------------------------- | --------- | ----------------------------------------------------------------------- |
-| VictoriaLogs    | `-retentionPeriod=${VL_RETENTION:-30d}`                   | 30 days   |                                                                         |
-| VictoriaLogs    | `-retention.maxDiskSpaceUsageBytes=${VL_MAX_DISK:-20GiB}` | 20 GiB    | The oldest per-day partitions are dropped first once the cap is reached |
-| VictoriaMetrics | `-retentionPeriod=${VM_RETENTION:-13}`                    | 13 months | A bare number is months                                                 |
+| Store | Flag | Default | Note |
+| - | - | - | - |
+| VictoriaLogs | `-retentionPeriod=${VL_RETENTION:-30d}` | 30 days | |
+| VictoriaLogs | `-retention.maxDiskSpaceUsageBytes=${VL_MAX_DISK:-20GiB}` | 20 GiB | The oldest per-day partitions are dropped first once the cap is reached |
+| VictoriaMetrics | `-retentionPeriod=${VM_RETENTION:-13}` | 13 months | A bare number is months |
 
 ## MCP Servers
 
@@ -235,9 +235,9 @@ Facts below were checked against each repository's README and
     automated or shared agent, and never put the static bearer tokens in a
     client: every caller reads all stored metrics and logs.
 
-| Server                 | Enabled tools                                                                                                                                                                                                                         | `MCP_DISABLED_TOOLS`                                                                                                                                                                                                                    |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `victoria-logs-mcp`    | `documentation`, `facets`, `field_names`, `field_values`, `hits`, `query`, `stats_query`, `stats_query_range`, `stream_field_names`, `stream_field_values`, `stream_ids`, `streams`                                                   | `flags`; upstream disables nothing by default                                                                                                                                                                                           |
+| Server | Enabled tools | `MCP_DISABLED_TOOLS` |
+| - | - | - |
+| `victoria-logs-mcp` | `documentation`, `facets`, `field_names`, `field_values`, `hits`, `query`, `stats_query`, `stats_query_range`, `stream_field_names`, `stream_field_values`, `stream_ids`, `streams` | `flags`; upstream disables nothing by default |
 | `victoria-metrics-mcp` | `active_queries`, `alerts`, `documentation`, `explain_query`, `label_values`, `labels`, `metric_statistics`, `metrics`, `metrics_metadata`, `prettify_query`, `query`, `query_range`, `rules`, `series`, `top_queries`, `tsdb_status` | `export`, `flags`, `metric_relabel_debug`, `downsampling_filters_debug`, `retention_filters_debug`, `test_rules`: upstream's default list, set explicitly because an empty value would enable them; `test_rules` writes temporary files |
 
 - Every backend call is a `GET`. No tool writes or deletes data.
@@ -266,26 +266,26 @@ ForwardAuth middleware (`jwt-gate-victoria-metrics@docker` or
 `jwt-gate-victoria-logs@docker`) then validates the Pocket ID access token. It
 reads the token from the `Authorization` header only.
 
-| Check               | Requirement                                                                                        |
-| ------------------- | -------------------------------------------------------------------------------------------------- |
-| Signature           | RS256 only, keys from Pocket ID's JWKS, `kid` required                                             |
-| Token type          | RFC 9068 access token: `typ` `at+jwt`; `crit`, `jwk`, `jku`, `x5u` and `x5c` headers refused       |
-| `iss`               | `https://id.${DOMAINNAME}`                                                                         |
-| `aud`               | Contains `https://victoria-metrics.${DOMAINNAME}/mcp` or `https://victoria-logs.${DOMAINNAME}/mcp` |
-| `exp`, `iat`, `nbf` | `exp` and `iat` required, `nbf` checked when present, 30 s leeway; `exp - iat` at most 10 minutes  |
-| Identity            | `sub`, `client_id` and `jti` required                                                              |
-| Scope               | `read:metrics` or `read:logs` in the `scope` claim                                                 |
+| Check | Requirement |
+| - | - |
+| Signature | RS256 only, keys from Pocket ID's JWKS, `kid` required |
+| Token type | RFC 9068 access token: `typ` `at+jwt`; `crit`, `jwk`, `jku`, `x5u` and `x5c` headers refused |
+| `iss` | `https://id.${DOMAINNAME}` |
+| `aud` | Contains `https://victoria-metrics.${DOMAINNAME}/mcp` or `https://victoria-logs.${DOMAINNAME}/mcp` |
+| `exp`, `iat`, `nbf` | `exp` and `iat` required, `nbf` checked when present, 30 s leeway; `exp - iat` at most 10 minutes |
+| Identity | `sub`, `client_id` and `jti` required |
+| Scope | `read:metrics` or `read:logs` in the `scope` claim |
 
 A metrics token is refused on the logs route, because its audience differs.
 On success jwt-gate returns `Authorization: Bearer <VICTORIA_METRICS_MCP_TOKEN>`
 (or the logs token) through `authResponseHeaders`. That header replaces the
 client's JWT, so the server never sees the Pocket ID token.
 
-| Status | When                                                       | Response                                                                                                                                                                                                 |
-| ------ | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 401    | No token, or an invalid token                              | `WWW-Authenticate: Bearer resource_metadata="https://victoria-metrics.${DOMAINNAME}/.well-known/oauth-protected-resource/mcp", scope="read:metrics"`, plus `error="invalid_token"` when a token was sent |
-| 403    | Valid token without the required scope                     | `insufficient_scope`                                                                                                                                                                                     |
-| 503    | jwt-gate has no Pocket ID keys, or keys older than an hour | Fail closed with `Retry-After`; there is no fallback credential                                                                                                                                          |
+| Status | When | Response |
+| - | - | - |
+| 401 | No token, or an invalid token | `WWW-Authenticate: Bearer resource_metadata="https://victoria-metrics.${DOMAINNAME}/.well-known/oauth-protected-resource/mcp", scope="read:metrics"`, plus `error="invalid_token"` when a token was sent |
+| 403 | Valid token without the required scope | `insufficient_scope` |
+| 503 | jwt-gate has no Pocket ID keys, or keys older than an hour | Fail closed with `Retry-After`; there is no fallback credential |
 
 On the logs route the challenge names the logs host and `read:logs`.
 
@@ -328,9 +328,9 @@ flowchart LR
 
 ### Tokens
 
-| Variable                     | Generated in                                                    | Checked by                                                      | Size             |
-| ---------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------- | ---------------- |
-| `VICTORIA_LOGS_MCP_TOKEN`    | `services/jwt-gate/secret.sops.env` ([Step B](#step-b-secrets)) | `victoria-logs-mcp` (`MCP_AUTH_TOKEN`); injected by jwt-gate    | 32 bytes, 64 hex |
+| Variable | Generated in | Checked by | Size |
+| - | - | - | - |
+| `VICTORIA_LOGS_MCP_TOKEN` | `services/jwt-gate/secret.sops.env` ([Step B](#step-b-secrets)) | `victoria-logs-mcp` (`MCP_AUTH_TOKEN`); injected by jwt-gate | 32 bytes, 64 hex |
 | `VICTORIA_METRICS_MCP_TOKEN` | `services/jwt-gate/secret.sops.env` ([Step B](#step-b-secrets)) | `victoria-metrics-mcp` (`MCP_AUTH_TOKEN`); injected by jwt-gate | 32 bytes, 64 hex |
 
 - Each token holds the same value in `services/jwt-gate/secret.sops.env` and
@@ -407,23 +407,23 @@ The owner runs four steps: A and B before merge, C and D after the
 
 In Pocket ID (v2.19.3), enable the APIs feature and create two APIs:
 
-| Name                  | Resource URI                                 | Permission     |
-| --------------------- | -------------------------------------------- | -------------- |
-| `VictoriaLogs MCP`    | `https://victoria-logs.${DOMAINNAME}/mcp`    | `read:logs`    |
+| Name | Resource URI | Permission |
+| - | - | - |
+| `VictoriaLogs MCP` | `https://victoria-logs.${DOMAINNAME}/mcp` | `read:logs` |
 | `VictoriaMetrics MCP` | `https://victoria-metrics.${DOMAINNAME}/mcp` | `read:metrics` |
 
 Each consuming app gets its own public OIDC client. Create the client for the
 desktop Copilot app:
 
-| Setting               | Value                                                                    |
-| --------------------- | ------------------------------------------------------------------------ |
-| Name                  | `Copilot app`                                                            |
-| Client type           | Public client, PKCE                                                      |
-| Callback URLs         | `http://127.0.0.1/callback` and `http://127.0.0.1/` (loopback, any port) |
-| Allowed user groups   | The owner's admin group                                                  |
-| Access token lifetime | 5 minutes                                                                |
-| Refresh token         | 7 days                                                                   |
-| API access            | `VictoriaMetrics MCP` and `VictoriaLogs MCP`                             |
+| Setting | Value |
+| - | - |
+| Name | `Copilot app` |
+| Client type | Public client, PKCE |
+| Callback URLs | `http://127.0.0.1/callback` and `http://127.0.0.1/` (loopback, any port) |
+| Allowed user groups | The owner's admin group |
+| Access token lifetime | 5 minutes |
+| Refresh token | 7 days |
+| API access | `VictoriaMetrics MCP` and `VictoriaLogs MCP` |
 
 Pocket ID cannot revoke an issued token. The 5-minute access token lifetime
 bounds how long access lasts after a revocation (see
@@ -550,11 +550,11 @@ dccd decrypts `secret.sops.env` to the ignored `.env`. It holds `DOMAINNAME`
 and, once the owner copies them from `services/jwt-gate` before merge, the two
 MCP tokens (neither exists yet).
 
-| Variable                     | Source                                         | Purpose                                                                                                                                    |
-| ---------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DOMAINNAME`                 | User-supplied                                  | Host names in the router rules, Homepage links and Gatus `Host` headers. `victoria-init` fails when it is empty, `GENERATE` or `CHANGE_ME` |
-| `VICTORIA_LOGS_MCP_TOKEN`    | Copied from `services/jwt-gate`, pending owner | Inner bearer for `victoria-logs-mcp`; see [Tokens](#tokens)                                                                                |
-| `VICTORIA_METRICS_MCP_TOKEN` | Copied from `services/jwt-gate`, pending owner | Inner bearer for `victoria-metrics-mcp`; see [Tokens](#tokens)                                                                             |
+| Variable | Source | Purpose |
+| - | - | - |
+| `DOMAINNAME` | User-supplied | Host names in the router rules, Homepage links and Gatus `Host` headers. `victoria-init` fails when it is empty, `GENERATE` or `CHANGE_ME` |
+| `VICTORIA_LOGS_MCP_TOKEN` | Copied from `services/jwt-gate`, pending owner | Inner bearer for `victoria-logs-mcp`; see [Tokens](#tokens) |
+| `VICTORIA_METRICS_MCP_TOKEN` | Copied from `services/jwt-gate`, pending owner | Inner bearer for `victoria-metrics-mcp`; see [Tokens](#tokens) |
 
 The owner set `DOMAINNAME` on 2026-12-21; it is committed encrypted. To change it
 later, edit it from a worktree on a Windows workstation with the PowerShell
@@ -570,9 +570,9 @@ in [Step B](#step-b-secrets).
 
 ## Persistent State
 
-| Host path        | Container path                   | Classification                      | Coverage                                   |
-| ---------------- | -------------------------------- | ----------------------------------- | ------------------------------------------ |
-| `./data/logs`    | `/vlogs` in `victoria-logs`      | **Database** (VictoriaLogs storage) | vm-pool 3-layer; host verification pending |
+| Host path | Container path | Classification | Coverage |
+| - | - | - | - |
+| `./data/logs` | `/vlogs` in `victoria-logs` | **Database** (VictoriaLogs storage) | vm-pool 3-layer; host verification pending |
 | `./data/metrics` | `/storage` in `victoria-metrics` | **Database** (VictoriaMetrics TSDB) | vm-pool 3-layer; host verification pending |
 
 Both paths hold telemetry history only. The stack has no `./config` and no
@@ -586,15 +586,15 @@ as an exception too". The same reasoning covers the logs store. The exception
 is also recorded in the
 [Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
 
-| Aspect      | Decision                                                                                                                                                                                                  |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scope       | `./data/metrics` and `./data/logs`                                                                                                                                                                        |
-| Data value  | Telemetry history only. Since the metrics cut-over this is the only copy of svlnas metrics; logs still reach Grafana Cloud. Loss is acceptable but not ideal                                              |
-| Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point                                                                                                                         |
-| Coverage    | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A)                                 |
-| Off-site    | **Accepted gap** (owner, 2026-12-20). Task A copies live files without a snapshot, so the Azure copy may be torn and is not a consistent recovery point. It may be unusable after losing both local pools |
-| Restore     | Stop the app, then roll the child dataset back to a snapshot; see [Layer 1](../BACKUP.md#layer-1-zfs-periodic-snapshots)                                                                                  |
-| Alternative | A `vmbackup` one-shot, if metrics history becomes important                                                                                                                                               |
+| Aspect | Decision |
+| - | - |
+| Scope | `./data/metrics` and `./data/logs` |
+| Data value | Telemetry history only. Since the metrics cut-over this is the only copy of svlnas metrics; logs still reach Grafana Cloud. Loss is acceptable but not ideal |
+| Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point |
+| Coverage | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A) |
+| Off-site | **Accepted gap** (owner, 2026-12-20). Task A copies live files without a snapshot, so the Azure copy may be torn and is not a consistent recovery point. It may be unusable after losing both local pools |
+| Restore | Stop the app, then roll the child dataset back to a snapshot; see [Layer 1](../BACKUP.md#layer-1-zfs-periodic-snapshots) |
+| Alternative | A `vmbackup` one-shot, if metrics history becomes important |
 
 A rollback restores both stores to the same point. Storage-layer coverage of
 the child dataset is not yet verified on the host.
@@ -620,13 +620,13 @@ same way on 2026-12-21, for `linux/amd64` only (svlnas). Counts are
 raw Trivy entries. The vulnerability database timestamp is not recorded in
 this review.
 
-| Image                                                         | Flag            | Confidence | HIGH/CRITICAL in the exact artifact     | Decision                                                                                                         |
-| ------------------------------------------------------------- | --------------- | ---------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `docker.io/library/busybox:1.38.0`                            | n/a             | n/a        | n/a                                     | Reused; shared pin, see [BusyBox init](#busybox-init)                                                            |
-| `docker.io/victoriametrics/victoria-logs:v1.56.0`             | well maintained | high       | None                                    | Approved artifact; re-scanned 2026-12-21; soak waived for initial adoption                                       |
-| `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | well maintained | high       | None                                    | Approved; soak waived for initial adoption                                                                       |
-| `ghcr.io/victoriametrics/mcp-victorialogs:v1.12.0`            | partial         | medium     | 3 HIGH entries, busybox CVE-2026-124747 | Approved artifact; soak waived once; BusyBox exception approved; see [VictoriaLogs MCP](#victorialogs-mcp)       |
-| `ghcr.io/victoriametrics/mcp-victoriametrics:v1.23.0`         | partial         | medium     | 3 HIGH entries, busybox CVE-2026-124747 | Approved artifact; soak waived once; BusyBox exception approved; see [VictoriaMetrics MCP](#victoriametrics-mcp) |
+| Image | Flag | Confidence | HIGH/CRITICAL in the exact artifact | Decision |
+| - | - | - | - | - |
+| `docker.io/library/busybox:1.38.0` | n/a | n/a | n/a | Reused; shared pin, see [BusyBox init](#busybox-init) |
+| `docker.io/victoriametrics/victoria-logs:v1.56.0` | well maintained | high | None | Approved artifact; re-scanned 2026-12-21; soak waived for initial adoption |
+| `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | well maintained | high | None | Approved; soak waived for initial adoption |
+| `ghcr.io/victoriametrics/mcp-victorialogs:v1.12.0` | partial | medium | 3 HIGH entries, busybox CVE-2026-124747 | Approved artifact; soak waived once; BusyBox exception approved; see [VictoriaLogs MCP](#victorialogs-mcp) |
+| `ghcr.io/victoriametrics/mcp-victoriametrics:v1.23.0` | partial | medium | 3 HIGH entries, busybox CVE-2026-124747 | Approved artifact; soak waived once; BusyBox exception approved; see [VictoriaMetrics MCP](#victoriametrics-mcp) |
 
 ### DHI Catalog
 
@@ -765,12 +765,12 @@ change.
 All four CVEs affect the Alpine packages `busybox`, `busybox-binsh` and
 `ssl_client` 1.38.0-r9 in both MCP images (3 raw entries each).
 
-| CVE             | Severity | Component             | Fixed in   |
-| --------------- | -------- | --------------------- | ---------- |
-| CVE-2026-124747 | HIGH     | wget FTP resume       | 1.38.0-r12 |
-| CVE-2026-38753  | MEDIUM   | awk                   | 1.38.0-r10 |
-| CVE-2026-38755  | MEDIUM   | ash `evalcommand`     | 1.38.0-r13 |
-| CVE-2025-60876  | LOW      | wget header injection | 1.38.0-r11 |
+| CVE | Severity | Component | Fixed in |
+| - | - | - | - |
+| CVE-2026-124747 | HIGH | wget FTP resume | 1.38.0-r12 |
+| CVE-2026-38753 | MEDIUM | awk | 1.38.0-r10 |
+| CVE-2026-38755 | MEDIUM | ash `evalcommand` | 1.38.0-r13 |
+| CVE-2025-60876 | LOW | wget header injection | 1.38.0-r11 |
 
 Only the HIGH finding blocks adoption. The owner accepted it on 2026-12-21;
 the matching entry in `.trivyignore.yaml` is scoped to the three package

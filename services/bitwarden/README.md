@@ -21,10 +21,10 @@ This deployment uses **SQLite** for zero database management. The `vault.db` fil
 
 ## Access
 
-| URL                                 | Auth                                   | Description                                     |
-| ----------------------------------- | -------------------------------------- | ----------------------------------------------- |
-| `https://vault.${DOMAINNAME}`       | Bitwarden built-in (account password)  | Web vault, mobile/desktop/browser-extension API |
-| `https://vault.${DOMAINNAME}/admin` | Traefik Forward Auth + Bitwarden admin | System administrator portal (defence in depth)  |
+| URL | Auth | Description |
+| - | - | - |
+| `https://vault.${DOMAINNAME}` | Bitwarden built-in (account password) | Web vault, mobile/desktop/browser-extension API |
+| `https://vault.${DOMAINNAME}/admin` | Traefik Forward Auth + Bitwarden admin | System administrator portal (defence in depth) |
 
 The `/admin` panel sits behind both Traefik Forward Auth (Microsoft Entra ID SSO) and Bitwarden's built-in admin token authentication. The rest of the host is exposed via `chain-no-auth@file` so the Bitwarden API and Identity service can authenticate clients themselves — placing forward-auth in front of those endpoints would break every Bitwarden client.
 
@@ -41,15 +41,15 @@ The `/admin` panel sits behind both Traefik Forward Auth (Microsoft Entra ID SSO
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                       | Description                                                                            |
-| ------------------------------ | -------------------------------------------------------------------------------------- |
-| `DOMAINNAME`                   | Base domain for Traefik routing                                                        |
-| `BW_INSTALLATION_ID`           | Installation ID from <https://bitwarden.com/host/>                                     |
-| `BW_INSTALLATION_KEY`          | Installation key from <https://bitwarden.com/host/>                                    |
-| `BW_ADMIN_EMAILS`              | Comma-separated admin emails for `/admin` panel access                                 |
+| Variable | Description |
+| - | - |
+| `DOMAINNAME` | Base domain for Traefik routing |
+| `BW_INSTALLATION_ID` | Installation ID from <https://bitwarden.com/host/> |
+| `BW_INSTALLATION_KEY` | Installation key from <https://bitwarden.com/host/> |
+| `BW_ADMIN_EMAILS` | Comma-separated admin emails for `/admin` panel access |
 | `BW_DISABLE_USER_REGISTRATION` | `false` until your account is created, then flip to `true` to lock down the deployment |
-| `NOTIFICATIONS_EMAIL_*`        | SMTP settings (host/port/username/password/from) — required for verification emails    |
-| `DB_ENC_PASSPHRASE`            | Encryption passphrase for `bitwarden-db-backup` dump files                             |
+| `NOTIFICATIONS_EMAIL_*` | SMTP settings (host/port/username/password/from) — required for verification emails |
+| `DB_ENC_PASSPHRASE` | Encryption passphrase for `bitwarden-db-backup` dump files |
 
 ## Database Backup
 
