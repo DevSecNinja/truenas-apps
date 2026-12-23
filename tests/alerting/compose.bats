@@ -30,6 +30,7 @@ setup() {
         NOTIFICATIONS_EMAIL_USERNAME=synthetic-user
         "NOTIFICATIONS_EMAIL_PASSWORD=${TRICKY}"
         HA_ALERTMANAGER_WEBHOOK_ID=synthetic-webhook-id
+        GATUS_ALERTMANAGER_TOKEN=synthetic-token
     )
 }
 
@@ -285,10 +286,10 @@ _rendered_values() {
     done
 }
 
-@test "rules: the always-firing Watchdog reaches only the blackhole route" {
+@test "rules: the always-firing Watchdog reaches only the Gatus heartbeat" {
     local rules="${REPO_ROOT}/services/alerting/config/rules/metrics/watchdog.yml"
     assert_equal "$(yq -r '.groups[].rules[] | select(.alert == "Watchdog") | .expr' "${rules}")" "vector(1)"
-    assert_equal "$(yq -r '.route.routes[0].receiver' "${TEMPLATE}")" "blackhole"
+    assert_equal "$(yq -r '.route.routes[0].receiver' "${TEMPLATE}")" "gatus-heartbeat"
     assert_equal "$(yq -r '.route.routes[0].matchers | join(",")' "${TEMPLATE}")" 'alertname="Watchdog"'
 }
 
@@ -312,19 +313,20 @@ _rendered_values() {
     assert_equal "$(q '[.services.alertmanager.labels[] | select(test("^traefik.http.routers.[^.]+.rule="))] | length')" "2"
 }
 
-@test "template: Watchdog goes to blackhole, critical to email and Home Assistant, the rest to email" {
+@test "template: Watchdog goes to the Gatus heartbeat, critical to email and Home Assistant, the rest to email" {
     assert_equal "$(yq -r '.route.receiver' "${TEMPLATE}")" "email"
     assert_equal "$(yq -r '.route.group_by | join(",")' "${TEMPLATE}")" "alertname,host"
 
     run yq -r '.route.routes[] | [.receiver, (.matchers | join(";")), (.repeat_interval // "")] | join("|")' "${TEMPLATE}"
     assert_success
     assert_equal "${#lines[@]}" "2"
-    assert_line --index 0 'blackhole|alertname="Watchdog"|'
+    assert_line --index 0 'gatus-heartbeat|alertname="Watchdog"|10m'
     assert_line --index 1 'email-and-home-assistant|severity="critical"|4h'
 
     run yq -r '.receivers[].name' "${TEMPLATE}"
-    assert_output "$(printf '%s\n' blackhole email email-and-home-assistant)"
-    assert_equal "$(yq -r '.receivers[] | select(.name == "blackhole") | keys | join(",")' "${TEMPLATE}")" "name"
+    assert_output "$(printf '%s\n' gatus-heartbeat email email-and-home-assistant)"
+    run yq -r '.receivers[] | select(.name == "gatus-heartbeat") | .webhook_configs[0] | [.url, .send_resolved, .http_config.authorization.type, .http_config.authorization.credentials] | join("|")' "${TEMPLATE}"
+    assert_output "https://status.\${DOMAINNAME}/api/v1/endpoints/Webhooks_alertmanager-watchdog/external?success=true|false|Bearer|\${GATUS_ALERTMANAGER_TOKEN}"
     assert_equal "$(yq -r '.receivers[] | select(.name == "email-and-home-assistant") | keys | join(",")' "${TEMPLATE}")" \
         "name,email_configs,webhook_configs"
 
@@ -342,4 +344,14 @@ _rendered_values() {
     grep -qF 'local-data: "alertmanager.${DOMAINNAME} A ${IP_SVLNAS}"' \
         "${REPO_ROOT}/services/adguard/config/unbound/conf.d/a-records.conf" ||
         fail "missing the alertmanager A record"
+}
+
+@test "gatus: an external heartbeat endpoint for the Watchdog and a status-only Alerts firing check" {
+    local gatus="${REPO_ROOT}/services/gatus/config/config.yaml"
+    run yq -r '."external-endpoints"[] | select(.name == "alertmanager-watchdog") | [.group, .token, .heartbeat.interval, (.alerts[0].failure-threshold | tostring)] | join("|")' "${gatus}"
+    assert_output 'Webhooks|${GATUS_ALERTMANAGER_TOKEN}|30m|1'
+    run yq -r --yaml-fix-merge-anchor-to-spec '.endpoints[] | select(.name == "Alerts firing") | [.url, .headers.Host, (.alerts | length | tostring), (.conditions | join(";"))] | join("|")' "${gatus}"
+    assert_output 'http://172.30.100.6:8444/api/v1/query?query=count%28ALERTS%7Balertstate%3D%22firing%22%2Calertname%21%3D%22Watchdog%22%7D%29%20or%20vector%280%29|victoria-metrics.${DOMAINNAME}|0|[STATUS] == 200;[BODY].data.result[0].value[1] == 0'
+    python3 -c 'import sys, urllib.parse; q = sys.argv[1].split("query=", 1)[1]; assert urllib.parse.unquote(q) == "count(ALERTS{alertstate=\"firing\",alertname!=\"Watchdog\"}) or vector(0)", urllib.parse.unquote(q)' \
+        "$(yq -r '.endpoints[] | select(.name == "Alerts firing") | .url' "${gatus}")"
 }

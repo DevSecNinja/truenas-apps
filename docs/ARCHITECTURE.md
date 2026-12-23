@@ -568,7 +568,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard | `adguard-init` | `./data/work`, `./data/conf` |
 | adguard | `adguard-unbound-init` | `./data/unbound` (generated template output) |
 | airtrail | `airtrail-init` | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config` |
-| alerting | `alerting-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` value for the eight required secrets, renders `./config/alertmanager.yml` into `./data/config/alertmanager.yml` (`root:3150`, `0440`; directory `0750`) and creates `./data/alertmanager` → UID/GID `3150:3150`, mode `0700`; never `./config` |
+| alerting | `alerting-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` value for the nine required secrets, renders `./config/alertmanager.yml` into `./data/config/alertmanager.yml` (`root:3150`, `0440`; directory `0750`) and creates `./data/alertmanager` → UID/GID `3150:3150`, mode `0700`; never `./config` |
 | alloy | `alloy-init` | `./data` (WAL + queue) |
 | changedetection | `changedetection-init` | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=` |
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
@@ -2245,14 +2245,14 @@ flowchart LR
     Mon -->|"alerting-frontend"| AM
     VS["victoria-metrics, victoria-logs"] -->|"victoria-backend"| VMA["vmalert-metrics, vmalert-logs :8880"]
     VMA -->|"alerting-backend"| AM
-    AM -->|"alerting-egress"| Out["SMTP relay and Home Assistant webhook"]
+    AM -->|"alerting-egress"| Out["SMTP, Home Assistant webhook, Gatus heartbeat"]
 ```
 
 | Network | Members | Access |
 | - | - | - |
 | `alerting-frontend` | `alertmanager`, `vmalert-metrics`, `vmalert-logs`, Traefik | Internal; routers `alertmanager-rtr` (`https`), `alertmanager-monitor`, `vmalert-metrics-monitor` and `vmalert-logs-monitor` (`monitoring`) |
 | `alerting-backend` | `alertmanager`, `vmalert-metrics`, `vmalert-logs`, vmagent | Internal; the vmalert notifier path and vmagent's scrape. No Traefik |
-| `alerting-egress` | `alertmanager` | Bridge with an internet route; SMTP and the Home Assistant webhook |
+| `alerting-egress` | `alertmanager` | Bridge with an internet route; SMTP, the Home Assistant webhook and the Gatus heartbeat |
 | `victoria-backend` | `vmalert-metrics`, `vmalert-logs`, `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal, owned by the Victoria stack; vmalert's queries, remote write and remote read |
 
 All three networks the stack owns are IPv4-only and pin no subnet: nothing depends on their

@@ -19,15 +19,14 @@ with [#1655](https://github.com/DevSecNinja/truenas-apps/issues/1655).
     Alertmanager. Alertmanager owns grouping, silences, inhibition and
     routing.
 - **Only the heartbeat fires for now.** The only rule is `Watchdog`, which
-    always fires and goes to the `blackhole` receiver; see [Rules](#rules).
+    always fires. Alertmanager posts it to a Gatus heartbeat endpoint; see
+    [Gatus Heartbeat](#gatus-heartbeat).
 
 <!-- dprint-ignore -->
 !!! note "Follow-up changes"
     These follow in later pull requests, tracked in
     [#1652](https://github.com/DevSecNinja/truenas-apps/issues/1652):
 
-    - the Gatus bridge
-      ([#1658](https://github.com/DevSecNinja/truenas-apps/issues/1658))
     - the alert rules
       ([#1654](https://github.com/DevSecNinja/truenas-apps/issues/1654))
 
@@ -96,7 +95,7 @@ flowchart LR
     VS -->|"victoria-backend: queries"| VML["vmalert-logs :8880"]
     VMM -->|"alerting-backend"| AM
     VML -->|"alerting-backend"| AM
-    AM -->|"alerting-egress"| Out["SMTP relay and Home Assistant webhook"]
+    AM -->|"alerting-egress"| Out["SMTP relay, Home Assistant webhook, Gatus heartbeat"]
 ```
 
 ### Services
@@ -135,9 +134,9 @@ vmalerts when `./config` changes; see
 Alertmanager does not expand environment variables in its config file.
 `alerting-init` therefore renders the Git-tracked template:
 
-1. It checks that `DOMAINNAME`, the six `NOTIFICATIONS_EMAIL_*` values and
-    `HA_ALERTMANAGER_WEBHOOK_ID` are set, and are not `GENERATE` or
-    `CHANGE_ME`.
+1. It checks that `DOMAINNAME`, the six `NOTIFICATIONS_EMAIL_*` values,
+    `HA_ALERTMANAGER_WEBHOOK_ID` and `GATUS_ALERTMANAGER_TOKEN` are set, and
+    are not `GENERATE` or `CHANGE_ME`.
 2. It replaces every `${NAME}` placeholder with the value from the
     environment. Each placeholder sits inside a single-quoted YAML scalar,
     and the renderer doubles any single quote in a value. An unknown
@@ -155,7 +154,7 @@ API and UI show secret fields as `<secret>`.
 | - | - | - |
 | `alerting-frontend` | `alertmanager`, both vmalerts, Traefik | Internal IPv4-only bridge owned by this stack; the Alertmanager UI router and the three monitor routers |
 | `alerting-backend` | `alertmanager`, both vmalerts, vmagent | Internal IPv4-only bridge owned by this stack; the vmalert notifier path and vmagent's scrape. No Traefik |
-| `alerting-egress` | `alertmanager` | IPv4-only bridge with an internet route, owned by this stack; the SMTP relay and the Home Assistant webhook |
+| `alerting-egress` | `alertmanager` | IPv4-only bridge with an internet route, owned by this stack; the SMTP relay, the Home Assistant webhook and the Gatus heartbeat |
 | `victoria-backend` | Both vmalerts, `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal, owned by the [Victoria](victoria.md) stack; vmalert's queries, remote write and remote read |
 | None | `alerting-init` | `network_mode: none` |
 
@@ -207,10 +206,9 @@ as the `ALERTS` and `ALERTS_FOR_STATE` series and restored after a restart,
 so vmalert keeps no local state and has no `./data` path.
 
 `config/rules/metrics/watchdog.yml` holds the first rule: `Watchdog` in group
-`meta`, `expr: vector(1)`, `severity: none`. It always fires. Alertmanager
-routes it to `blackhole` until the Gatus heartbeat in
-[#1658](https://github.com/DevSecNinja/truenas-apps/issues/1658) turns it
-into a dead man's switch for the vmalert to Alertmanager path.
+`meta`, `expr: vector(1)`, `severity: none`. It always fires, which makes it
+a dead man's switch for the whole vmalert to Alertmanager to Gatus path; see
+[Gatus Heartbeat](#gatus-heartbeat).
 
 ## Routing
 
@@ -220,13 +218,13 @@ order; the first match wins.
 
 | Match | Receiver | Repeat interval |
 | - | - | - |
-| `alertname="Watchdog"` | `blackhole` | n/a |
+| `alertname="Watchdog"` | `gatus-heartbeat` | 10m (`group_wait: 0s`, `group_interval: 1m`) |
 | `severity="critical"` | `email-and-home-assistant` | 4h |
 | Anything else | `email` | 24h |
 
 | Receiver | Delivers to |
 | - | - |
-| `blackhole` | Nothing. The Gatus heartbeat in #1658 takes over the always-firing `Watchdog` alert |
+| `gatus-heartbeat` | `https://status.${DOMAINNAME}/api/v1/endpoints/Webhooks_alertmanager-watchdog/external?success=true` with `Authorization: Bearer ${GATUS_ALERTMANAGER_TOKEN}`; no resolved notifications |
 | `email` | `${NOTIFICATIONS_EMAIL_TO}`, with resolved notifications |
 | `email-and-home-assistant` | The same email, plus `https://home.${DOMAINNAME}/api/webhook/<id>` with resolved notifications and at most 10 alerts per message |
 
@@ -242,16 +240,38 @@ the same `alertname` and `host`.
     (backup sidecars cannot reach SMTP) does not affect Alertmanager, which
     has its own egress network.
 
+### Gatus Heartbeat
+
+Tracked in [#1658](https://github.com/DevSecNinja/truenas-apps/issues/1658).
+Two entries in `services/gatus/config/config.yaml` keep the Gatus status page
+the single overview; see [Gatus alerting](gatus.md#alerting).
+
+- **`alertmanager-watchdog`** (external endpoint, group `Webhooks`):
+    Alertmanager posts `Watchdog` to it every 10 minutes over
+    `alerting-egress`, through the public Gatus router at
+    `status.${DOMAINNAME}` (`chain-no-auth@file`), which also serves dccd's
+    `docker-compose-cd` endpoint. The heartbeat interval is 30 minutes. With
+    no post for that long, Gatus sends an email (`failure-threshold: 1`):
+    vmalert, Alertmanager or its egress or delivery path to Gatus stopped.
+- **`Alerts firing`** (static endpoint, every minute): the instant query
+    `count(ALERTS{alertstate="firing",alertname!="Watchdog"}) or vector(0)`
+    through the existing `victoria-metrics-query-monitor` router (see
+    [Victoria](victoria.md#monitoring-query-router)); green when the value is
+    0. It has `alerts: []`, so it shows on the status page only:
+    Alertmanager already notifies about each alert.
+
 ## Secrets
 
-dccd decrypts `secret.sops.env` to the ignored `.env`. All values are
-user-supplied; none is generated. They are currently the encrypted placeholder `CHANGE_ME`, and
-`alerting-init` fails until the owner sets them.
+dccd decrypts `secret.sops.env` to the ignored `.env`. None of the values is
+generated in this file: `GATUS_ALERTMANAGER_TOKEN` is generated in the Gatus
+secret file and copied here, and the others are user-supplied. They are
+currently the encrypted placeholder `CHANGE_ME`, and `alerting-init` fails until the owner sets
+them.
 
 | Variable | Source | Purpose |
 | - | - | - |
 | `DOMAINNAME` | User-supplied (shared value) | Router rules, Homepage link, Gatus `Host` header and the webhook host name |
-| `GATUS_ALERTMANAGER_TOKEN` | User-supplied (shared value) | Bearer token for the Gatus `alertmanager-watchdog` heartbeat, the same value as in `services/gatus/secret.sops.env`; used from [#1658](https://github.com/DevSecNinja/truenas-apps/issues/1658) |
+| `GATUS_ALERTMANAGER_TOKEN` | Generated in the Gatus file (shared value) | Bearer token for the Gatus `alertmanager-watchdog` heartbeat; the same value as in `services/gatus/secret.sops.env` |
 | `HA_ALERTMANAGER_WEBHOOK_ID` | User-supplied (new) | Webhook ID of the Home Assistant automation for critical alerts |
 | `NOTIFICATIONS_EMAIL_FROM` | User-supplied (shared value) | Sender address |
 | `NOTIFICATIONS_EMAIL_HOST` | User-supplied (shared value) | SMTP relay host |
@@ -292,8 +312,8 @@ Never commit a value in plaintext.
 
 `./data/alertmanager` is small. Losing it loses the silences, and some
 notifications are sent again. `./data/config` is rebuilt from the template
-and the secrets on every deploy; it holds the SMTP password and the webhook
-ID in plaintext, readable only by root and group `3150`. There is no
+and the secrets on every deploy; it holds the SMTP password, the webhook ID
+and the Gatus token in plaintext, readable only by root and group `3150`. There is no
 database. `./config` is Git-tracked and mounted read-only. The stack has no
 `./backups`. The dataset is the child dataset that
 `truenas-prep-app.sh alerting` provisions; see the
@@ -432,7 +452,7 @@ Tested in Podman with synthetic secrets on 2026-12-22:
     3 receivers.
 - `amtool config routes test` sends `critical` to
     `email-and-home-assistant`, `warning` to `email` and `Watchdog` to
-    `blackhole`.
+    `blackhole`, the receiver before #1658.
 - The health check command exits 0, and `/-/healthy` returns 200.
 - The cluster status is disabled.
 - Alertmanager runs as `3150:3150`.
@@ -443,8 +463,8 @@ vmalert, tested on 2026-12-22 in Podman with VictoriaMetrics v1.159.0,
 VictoriaLogs v1.56.0, Alertmanager and both vmalerts on one network:
 
 - `/health` answers on both vmalerts.
-- `Watchdog` reaches Alertmanager with receiver `blackhole` and label
-    `host=svlnas`.
+- `Watchdog` reaches Alertmanager with receiver `blackhole` (before #1658)
+    and label `host=svlnas`.
 - A LogsQL test rule, `level:error | stats count() as n | filter n:>0`,
     fires on an ingested error line and is routed to `email`.
 - `count(ALERTS{alertstate="firing"}) by (alertname,host)` in
@@ -461,7 +481,18 @@ state to VictoriaMetrics, with no notifier errors.
 ### Before Merge
 
 1. Set the secrets with SOPS; see [Secrets](#secrets).
-2. In Home Assistant, create an automation with a **Webhook** trigger whose
+2. Generate `GATUS_ALERTMANAGER_TOKEN` in the Gatus secret file, then set
+    the same value in `services/alerting/secret.sops.env`:
+
+    ```powershell
+    Invoke-SopsOp -Mode Generate -File services/gatus/secret.sops.env -Variable GATUS_ALERTMANAGER_TOKEN=32
+    ```
+
+    Without it, Gatus gets an empty token for `alertmanager-watchdog` and
+    `alerting-init` refuses to start. Coordinate with
+    [#1512](https://github.com/DevSecNinja/truenas-apps/issues/1512) (Gatus
+    secret rotation), which touches the same Gatus file.
+3. In Home Assistant, create an automation with a **Webhook** trigger whose
     ID matches `HA_ALERTMANAGER_WEBHOOK_ID`. The request reaches Home
     Assistant from the svlnas host through Traefik, so the trigger needs no
     change to its local-only setting.
@@ -509,9 +540,11 @@ On `svlnas`, the aliases must already be sourced from
 5. Verify:
     - Sign in through Forward Auth at `https://alertmanager.${DOMAINNAME}`.
         The **Status** page shows the loaded config, with secret fields
-        shown as `<secret>`, and the alert list shows `Watchdog`.
+        shown as `<secret>`, and the alert list shows `Watchdog` with
+        receiver `gatus-heartbeat`.
     - Gatus shows the Alertmanager, `vmalert-metrics` and `vmalert-logs`
-        monitors healthy.
+        monitors healthy. The `alertmanager-watchdog` endpoint turns green
+        within 10 minutes, and `Alerts firing` is green.
     - Optionally, send a test warning and confirm that the email arrives:
 
         ```sh
