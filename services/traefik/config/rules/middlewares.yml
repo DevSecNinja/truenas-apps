@@ -21,7 +21,8 @@ http:
           - "172.30.100.144/29"
     # Restricts the internal-api entrypoint (:8446) to the union of the
     # Internal API gateway consumer subnets (api-<consumer> networks in
-    # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27).
+    # services/_bootstrap/compose.yaml, allocated from 172.30.100.32/27 and,
+    # once that block filled up, from 172.30.100.160/29 onwards).
     # Applied at the entrypoint level in traefik.yml. This is the single
     # list of consumers; each router still pins its own consumer with
     # ClientIP. Add a consumer's /29 here when adding its network.
@@ -32,6 +33,7 @@ http:
           - "172.30.100.40/29" # api-openclaw
           - "172.30.100.48/29" # api-trek-export
           - "172.30.100.56/29" # api-dawarich
+          - "172.30.100.160/29" # api-trek-airport-buffers
     # Encoded characters in the request path (Traefik checks the escaped path
     # only, never the query string). The https and http entrypoints reject
     # %00 and %5C for every router; traefik.yml documents why the other five

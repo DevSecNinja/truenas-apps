@@ -27,13 +27,14 @@ Pocket ID OIDC rather than placing Forward Auth in front of TREK's own login.
 
 - `services/trek/compose.yaml`: init, app, and backup.
 - `services/trek/config/backup.sh`: fail-closed backup verifier.
-- `services/traefik/compose.yaml`: joins the external `trek-frontend`, `api-trek`, `api-trek-export` and `api-dawarich` networks.
+- `services/traefik/compose.yaml`: joins the external `trek-frontend`, `api-trek`, `api-trek-export`, `api-dawarich` and `api-trek-airport-buffers` networks.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `trek.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
 - `services/_bootstrap/compose.yaml`: owns the internal `api-trek` network ([Dawarich integration](#dawarich-integration)).
 - `services/trek-export/compose.yaml`: TREK exporter, consumer of router `trek-api-trek-export` ([TREK exporter](#trek-exporter-internal-api-provider)).
 - `services/dawarich/compose.yaml`: `dawarich-api-trek` router labels for the TREK integration.
 - `services/airtrail/compose.yaml`: `airtrail-api-trek` router labels for the TREK integration ([AirTrail integration](#airtrail-integration)).
 - `services/dawarich/compose.yaml`: Dawarich (`dawarich` and `dawarich-sidekiq`), consumer of router `trek-api-dawarich` ([Dawarich trip import](#dawarich-trip-import-internal-api-provider)).
+- `services/_bootstrap/compose.yaml`: owns the internal `api-trek-airport-buffers` network for the TREK airport buffers job, consumer of router `trek-api-trek-airport-buffers` ([TREK airport buffers](#trek-airport-buffers-internal-api-provider)).
 
 ## Access
 
@@ -386,6 +387,30 @@ entrypoint only, with the same `chain-internal-api-trek@file` as the exporter.
 Access logs and metrics are on. Every request still needs the user's read-only
 TREK API key. Owner steps, key scopes and troubleshooting are in
 [Dawarich: TREK integration (internal API consumer)](dawarich.md#trek-integration-internal-api-consumer).
+
+### TREK Airport Buffers (Internal API Provider)
+
+The TREK airport buffers job adds "At the airport" buffer bookings before
+flights. It calls `http://trek.internal-api:8446` from its own
+`api-trek-airport-buffers` network; TREK joins no new network. Router
+`trek-api-trek-airport-buffers` on this service matches
+``Host(`trek.internal-api`)``, ``ClientIP(`172.30.100.160/29`)`` and only
+`POST` on `/oauth/token` and `POST` or `DELETE` on `/mcp`, on the
+`internal-api` entrypoint only, with the same `chain-internal-api-trek@file`
+as the exporter. Access logs and metrics are on.
+
+| Path | Method | TREK authentication |
+| - | - | - |
+| `/oauth/token` | `POST` | OAuth 2.1 machine client credentials (`client_credentials` grant) |
+| `/mcp` | `POST` (calls), `DELETE` (close session) | Scoped OAuth access token |
+
+TREK checks the token audience (`APP_URL/mcp`), not the `Host` header, so no
+Host rewrite is needed. The router is internal only and never publicly
+routed, so no outer gate applies: the `internal-api` entrypoint is
+unpublished and allowlisted, and the router is pinned by `ClientIP`. The
+read-only `trek-api-trek-export` router is separate. The job is not deployed
+yet; only its network and router exist. See
+[Internal API gateway](../ARCHITECTURE.md#internal-api-current-pairs).
 
 ### State
 
