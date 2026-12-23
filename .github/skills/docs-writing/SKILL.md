@@ -26,6 +26,36 @@ Both files describe the same project. When you update one, always update the oth
 
 All new `docs/*.md` files must be added to the `nav:` block in `mkdocs.yml`. Without this, MkDocs will warn and the page will not appear in the sidebar. New guides go under `Guides:` in alphabetical order by display name.
 
+## Where service documentation goes
+
+These two rules keep open PRs from conflicting in the central docs (`docs/ARCHITECTURE.md`, `docs/INFRASTRUCTURE.md`, `docs/BACKUP.md`).
+
+### Rule 1: per-service detail lives in the service README
+
+Write each service's own detail in `services/<app>/README.md`. MkDocs publishes it as `docs/services/<app>.md` through a symlink. This covers:
+
+- Network and access model
+- Identity and UID notes beyond the shared table row
+- Dataset and storage layout
+- Restore runbook and synthetic restore evidence
+- Adoption reviews and status notes
+
+Central docs hold cross-cutting rules, shared tables with one row per service, and at most a one-line link to the service README section.
+
+- From a central doc, link relative to `docs/`: `[Restore](services/<app>.md#anchor)`.
+- From a service README, link relative to `docs/services/`: `[Architecture](../ARCHITECTURE.md#anchor)`.
+
+Existing per-service sections in the central docs move one service at a time, in small PRs, and only when no open PR edits that section. Do not mass-move them.
+
+### Rule 2: no service lists or counts in prose
+
+Do not enumerate services, apps, networks, registry keys, or test suites in sentences. Do not write counts of them either. Link to the source of truth instead: `truenas-apps.json`, `servers.yaml`, the compose file, a table, or a generated index. A table with one row per item is fine, because a new item adds one line.
+
+Rationale: a list or count in a sentence makes every new-service PR edit that same sentence, which conflicts with every other open PR doing the same.
+
+- Bad: "The registry currently declares 22 app stacks: adguard, alloy, ..."
+- Good: "The registry declares every app stack in `truenas-apps.json`."
+
 ## Markdown conventions
 
 - **Indent**: 4 spaces for Markdown files (enforced by `.editorconfig` and `dprint`).

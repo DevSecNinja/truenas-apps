@@ -56,14 +56,19 @@ Prefer `flowchart LR` (left-to-right) for data/request flows and `flowchart TD` 
 
 When documenting a new service, always cross-check and update **all four** of these:
 
-| File                       | What to update                                                   |
-| -------------------------- | ---------------------------------------------------------------- |
-| `README.md`                | Apps table row, dataset list entry                               |
-| `docs/ARCHITECTURE.md`     | Init container table, shared env table, access model section     |
-| `docs/INFRASTRUCTURE.md`   | UID/GID table, shared purpose group table, storage section       |
+| File | What to update |
+| - | - |
+| `README.md` | Apps table row, dataset list entry |
+| `docs/ARCHITECTURE.md` | Init container table and shared env table rows only (the access model goes in `services/<app>/README.md`) |
+| `docs/INFRASTRUCTURE.md` | UID/GID table and shared purpose group table rows only (the storage layout goes in `services/<app>/README.md`) |
 | `docs/RETIRED-SERVICES.md` | Entry with reason and last active commit (for retired apps only) |
 
 Tables must stay **alphabetically sorted** by app name within each section.
+
+Two rules prevent merge conflicts in the central docs (details in `.github/skills/docs-writing/SKILL.md`, section "Where service documentation goes"):
+
+- **Per-service detail lives in the service README.** Access model, identity notes, storage layout, restore runbook, restore evidence, and status notes go in `services/<app>/README.md`. Central docs keep cross-cutting rules, one shared table row per service, and at most a one-line link (`services/<app>.md#anchor`). Migrate existing central sections one service at a time, only when no open PR edits them.
+- **No service lists or counts in prose.** Never enumerate or count services, networks, registry keys, or test suites in sentences. Link to the source of truth or use a one-row-per-item table, because a shared sentence conflicts with every other open PR that adds a service.
 
 When documenting init containers, include: image used, `chown` target path (must be `./data`, never `./config`), and the PUID/PGID being set.
 
