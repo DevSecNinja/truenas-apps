@@ -41,10 +41,14 @@ teardown() {
     "unifi|3108|false"
     "vector|3146|false"
     "victoria|3142|false"
+    "vmagent|3149|false"
     "warehouse|3139|false"
     "wmbusmeters|3123|false"
   )
 
+  # prep_common_setup turns errexit off; without it only the last command
+  # decides the result, so a wrong count or row would still pass.
+  set -e
   for row in "${cases[@]}"; do
     IFS='|' read -r app account_id admin_group_member <<<"${row}"
     run load_app_config_values "${app}"

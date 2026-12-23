@@ -108,6 +108,7 @@ nav:
       - Unifi: services/unifi.md
       - Vector: services/vector.md
       - Victoria: services/victoria.md
+      - vmagent: services/vmagent.md
       - Warehouse: services/warehouse.md
       - wmbusmeters: services/wmbusmeters.md
   - Retired Services: RETIRED-SERVICES.md

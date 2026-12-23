@@ -56,18 +56,18 @@ Key settings in `config/immich.yaml`:
 
 ### Services
 
-| Container                 | Role                                                                                                                                                      |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `immich-init`             | One-shot init: chowns all writable paths to `3106:3202` and substitutes config placeholders                                                               |
-| `immich-server`           | Main API server and web UI                                                                                                                                |
-| `immich-schema-check`     | Post-rollout database check: runs `immich-admin schema-check` once `immich-server` is healthy; fails the deploy on schema drift or pending migrations     |
-| `immich-machine-learning` | Face recognition, CLIP embeddings, smart search                                                                                                           |
-| `immich-server-proxy`     | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID                                                                           |
-| `immich-ml-proxy`         | Squid egress proxy for `immich-machine-learning`; allows HTTPS only to model download hosts                                                               |
-| `immich-redis`            | Valkey (Redis-compatible) — job queue cache, ephemeral only                                                                                               |
-| `immich-db`               | Custom Postgres with pgvecto.rs and vectorchord vector extensions                                                                                         |
-| `immich-db-backup`        | One-shot nightly backup sidecar (restarted by `dccd.sh`, then exits)                                                                                      |
-| `immich-db-exporter`      | `postgres_exporter` sidecar — exposes Postgres metrics on `immich-backend:9187` for Alloy to scrape (reuses `IMMICH_DB_PASSWORD`; no host port published) |
+| Container                 | Role                                                                                                                                                                                |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `immich-init`             | One-shot init: chowns all writable paths to `3106:3202` and substitutes config placeholders                                                                                         |
+| `immich-server`           | Main API server and web UI                                                                                                                                                          |
+| `immich-schema-check`     | Post-rollout database check: runs `immich-admin schema-check` once `immich-server` is healthy; fails the deploy on schema drift or pending migrations                               |
+| `immich-machine-learning` | Face recognition, CLIP embeddings, smart search                                                                                                                                     |
+| `immich-server-proxy`     | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID                                                                                                     |
+| `immich-ml-proxy`         | Squid egress proxy for `immich-machine-learning`; allows HTTPS only to model download hosts                                                                                         |
+| `immich-redis`            | Valkey (Redis-compatible) — job queue cache, ephemeral only                                                                                                                         |
+| `immich-db`               | Custom Postgres with pgvecto.rs and vectorchord vector extensions                                                                                                                   |
+| `immich-db-backup`        | One-shot nightly backup sidecar (restarted by `dccd.sh`, then exits)                                                                                                                |
+| `immich-db-exporter`      | `postgres_exporter` sidecar: exposes Postgres metrics on `immich-backend:9187` for vmagent to scrape as job `postgres_immich` (reuses `IMMICH_DB_PASSWORD`; no host port published) |
 
 ### Init Container
 
@@ -104,14 +104,14 @@ flowchart LR
     MP -->|immich-ml-egress| Models[Hugging Face and ModelScope]
 ```
 
-| Network                  | Internal | Members                                                                               |
-| ------------------------ | -------- | ------------------------------------------------------------------------------------- |
-| `immich-ingress`         | Yes      | `immich-server`, Traefik                                                              |
-| `immich-backend`         | Yes      | Server, ML, Redis, Postgres, exporter, backup, schema check, and Alloy (metrics only) |
-| `immich-server-outbound` | Yes      | `immich-server`, `immich-server-proxy`                                                |
-| `immich-server-egress`   | No       | `immich-server-proxy` only                                                            |
-| `immich-ml-outbound`     | Yes      | `immich-machine-learning`, `immich-ml-proxy`                                          |
-| `immich-ml-egress`       | No       | `immich-ml-proxy` only                                                                |
+| Network                  | Internal | Members                                                                                 |
+| ------------------------ | -------- | --------------------------------------------------------------------------------------- |
+| `immich-ingress`         | Yes      | `immich-server`, Traefik                                                                |
+| `immich-backend`         | Yes      | Server, ML, Redis, Postgres, exporter, backup, schema check, and vmagent (metrics only) |
+| `immich-server-outbound` | Yes      | `immich-server`, `immich-server-proxy`                                                  |
+| `immich-server-egress`   | No       | `immich-server-proxy` only                                                              |
+| `immich-ml-outbound`     | Yes      | `immich-machine-learning`, `immich-ml-proxy`                                            |
+| `immich-ml-egress`       | No       | `immich-ml-proxy` only                                                                  |
 
 #### Allowlists
 

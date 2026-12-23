@@ -57,16 +57,12 @@ services:
       # Grafana Cloud. Defaults to svlnas (the TrueNAS host); overridden per
       # non-default host via compose.<server>.yaml (e.g. compose.svlazext.yaml).
       - HOSTNAME_OVERRIDE=svlnas
-      # Metrics destination (config.alloy `prometheus.remote_write "metrics"`):
-      # the local VictoriaMetrics on svlnas, without credentials. svlazext
-      # overrides all three with its Grafana Cloud values (compose.svlazext.yaml).
-      - METRICS_WRITE_URL=http://victoria-metrics:8428/api/v1/write
-      - METRICS_WRITE_USERNAME=
-      - METRICS_WRITE_PASSWORD=
     user: "3125:3125" # svc-app-alloy
-    # No journal access here: svlnas ships its journal through vector-journal
-    # (services/vector). compose.svlazext.yaml adds the journal mounts, the
-    # systemd-journal group and journal.alloy for svlazext.
+    # No journal or host access here: svlnas ships its logs through Vector and
+    # its metrics through vmagent (services/vector, services/vmagent).
+    # compose.svlazext.yaml adds the journal and host mounts, the
+    # systemd-journal group and the metrics.alloy and journal.alloy pipelines
+    # for svlazext.
     deploy:
       update_config:
         order: start-first
@@ -78,17 +74,6 @@ services:
     networks:
       - alloy-frontend
       - alloy-backend
-      # Postgres exporter sidecars sit on each app's *-backend network. Alloy
-      # joins those networks to scrape the exporters' :9187 endpoint. These
-      # apps run on svlnas only — compose.svlazext.yaml drops these networks
-      # via `networks: !override`.
-      - airtrail-backend
-      - dawarich-backend
-      - immich-backend
-      - outline-backend
-      - warehouse-backend
-      # Internal network to the local VictoriaMetrics (svlnas only).
-      - victoria-backend
     mem_limit: ${MEM_LIMIT:-512m}
     pids_limit: 200
     security_opt:
@@ -106,10 +91,6 @@ services:
       # `read_only: true` makes the rest of /var/lib/alloy in the image read-only,
       # so Alloy must own a writable parent for any path it tries to create.
       - ./data:/var/lib/alloy
-      # Host filesystem mounts for prometheus.exporter.unix (host metrics)
-      - /:/host/rootfs:ro,rslave
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
 
     healthcheck:
       # The DHI alloy image is binary-only — no shell, no probe utilities.
@@ -127,7 +108,7 @@ services:
       - homepage.name=Alloy
       - homepage.icon=alloy.svg
       - homepage.href=https://alloy.${DOMAINNAME}
-      - homepage.description=Telemetry collector (metrics, logs)
+      - homepage.description=Telemetry collector (retiring on svlnas)
       # Traefik
       - "traefik.enable=true"
       - "traefik.docker.network=alloy-frontend"
@@ -219,21 +200,3 @@ networks:
     enable_ipv6: false
     driver: bridge
     internal: true
-  dawarich-backend:
-    name: dawarich-backend
-    external: true
-  immich-backend:
-    name: immich-backend
-    external: true
-  airtrail-backend:
-    name: airtrail-backend
-    external: true
-  outline-backend:
-    name: outline-backend
-    external: true
-  warehouse-backend:
-    name: warehouse-backend
-    external: true
-  victoria-backend:
-    name: victoria-backend
-    external: true # Created by the victoria stack; dccd retries Alloy after it

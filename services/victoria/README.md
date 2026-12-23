@@ -25,10 +25,11 @@ first change of a series; see [Roadmap](#roadmap).
     writes its metrics only here. Logs still go to Grafana Cloud until a later
     change, and svlazext keeps Grafana Cloud until it has its own stack.
 
-Alloy writes svlnas metrics to `victoria-metrics` over the internal
-`victoria-backend` network. [Vector](vector.md) writes svlnas Docker container
-logs to `victoria-logs` over the same network. VictoriaMetrics also scrapes
-itself every 60 seconds (`-selfScrapeInterval=60s`).
+[vmagent](vmagent.md) writes svlnas metrics to `victoria-metrics` over the
+internal `victoria-backend` network and scrapes `victoria-logs`' `/metrics`
+over the same network. [Vector](vector.md) writes svlnas Docker container
+logs to `victoria-logs` over the same network. VictoriaMetrics scrapes itself
+every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
 
 ## Compose Files
 
@@ -52,17 +53,17 @@ itself every 60 seconds (`-selfScrapeInterval=60s`).
 
 ## Access
 
-| Surface                   | Configuration                                                                                                                                                                               |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VictoriaMetrics UI (VMUI) | `https://victoria-metrics.${DOMAINNAME}/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                  |
-| VictoriaLogs UI           | `https://victoria-logs.${DOMAINNAME}/select/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                              |
-| VictoriaMetrics MCP       | `https://victoria-metrics.${DOMAINNAME}/mcp`; jwt-gate (Pocket ID token, audience and scope), LAN/VPN allowlist and inner bearer on the `https` entrypoint; see [MCP Servers](#mcp-servers) |
-| VictoriaLogs MCP          | `https://victoria-logs.${DOMAINNAME}/mcp`; jwt-gate (Pocket ID token, audience and scope), LAN/VPN allowlist and inner bearer; same design as the VictoriaMetrics MCP                       |
-| MCP metadata              | `/.well-known/oauth-protected-resource/mcp` on both hosts; served by jwt-gate, not by this stack (see [How the Gate Works](#how-the-gate-works))                                            |
-| Ports                     | None published; Traefik reaches both stores over `victoria-frontend` and the MCP servers over `victoria-mcp`                                                                                |
-| Homepage                  | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group                                                                     |
-| Gatus                     | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`                                                                    |
-| Gatus (MCP)               | `/health/readiness` on each MCP server through the monitoring entrypoint, same hosts; routers `victoria-metrics-mcp-monitor` and `victoria-logs-mcp-monitor`                                |
+| Surface                   | Configuration                                                                                                                                                                                                                                                                                |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VictoriaMetrics UI (VMUI) | `https://victoria-metrics.${DOMAINNAME}/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                                                                                                                   |
+| VictoriaLogs UI           | `https://victoria-logs.${DOMAINNAME}/select/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                                                                                                               |
+| VictoriaMetrics MCP       | `https://victoria-metrics.${DOMAINNAME}/mcp`; jwt-gate (Pocket ID token, audience and scope), LAN/VPN allowlist and inner bearer on the `https` entrypoint; see [MCP Servers](#mcp-servers)                                                                                                  |
+| VictoriaLogs MCP          | `https://victoria-logs.${DOMAINNAME}/mcp`; jwt-gate (Pocket ID token, audience and scope), LAN/VPN allowlist and inner bearer; same design as the VictoriaMetrics MCP                                                                                                                        |
+| MCP metadata              | `/.well-known/oauth-protected-resource/mcp` on both hosts; served by jwt-gate, not by this stack (see [How the Gate Works](#how-the-gate-works))                                                                                                                                             |
+| Ports                     | None published; Traefik reaches both stores over `victoria-frontend` and the MCP servers over `victoria-mcp`                                                                                                                                                                                 |
+| Homepage                  | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group                                                                                                                                                                      |
+| Gatus                     | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`. The `TrueNAS syslog - freshness` endpoint runs one instant query through `victoria-metrics-query-monitor`; see [Monitoring Query Router](#monitoring-query-router) |
+| Gatus (MCP)               | `/health/readiness` on each MCP server through the monitoring entrypoint, same hosts; routers `victoria-metrics-mcp-monitor` and `victoria-logs-mcp-monitor`                                                                                                                                 |
 
 ### Read-Only Path Allowlist
 
@@ -88,6 +89,32 @@ source calls at v1.158.0. The check was repeated at v1.159.0: VMUI calls the
 same 52 endpoints. Those checks missed that VMUI sends them under its
 `/prometheus` server URL, which the prefix now covers. `tests/victoria/compose.bats` evaluates both rules
 against fixtures of allowed and denied paths.
+
+#### Monitoring Query Router
+
+`victoria-metrics-query-monitor` serves the Gatus check
+`TrueNAS syslog - freshness` (see
+[Vector](vector.md#truenas-syslog-pipeline)) on the `monitoring` entrypoint
+with `chain-no-auth@file`. Its rule is
+``Host(`victoria-metrics.${DOMAINNAME}`) && Path(`/api/v1/query`) && Method(`GET`)``:
+GET on the exact instant-query path only. `/api/v1/query_range`,
+`/api/v1/export`, the series paths and the admin paths are not routed on
+that entrypoint. The monitoring entrypoint admits only the Gatus subnet
+(`172.30.100.0/29`).
+
+<!-- dprint-ignore -->
+!!! warning "The Gatus subnet can read every metric"
+    The router matches the path and the method, not the query string. The
+    Gatus subnet can run any PromQL instant query over every metric: host,
+    Traefik, PostgreSQL schema and table names, and the Vector and
+    VictoriaLogs statistics. It cannot read log content. A VictoriaLogs
+    query router was rejected because it would expose all log content,
+    audit events included.
+
+    Accepted by the owner on 2026-12-22 at 12:33, verbatim: "Freshness
+    option A." Option A is this scope: any PromQL instant query over all
+    metrics, no log content. Option B, a Traefik `QueryRegexp` allowlist of
+    exactly the Gatus queries, was not chosen.
 
 ## Authentication
 
@@ -920,8 +947,9 @@ On `svlnas`, with the aliases sourced:
     The items below are planned follow-up changes. None of them is part of
     this stack yet.
 
-1. **Done: metrics cut-over on svlnas.** Alloy writes svlnas metrics only
-    here, over the internal `victoria-backend` network.
+1. **Done: metrics cut-over on svlnas.** svlnas metrics are written only
+    here, over the internal `victoria-backend` network: by Alloy at first, by
+    [vmagent](vmagent.md) since #1612.
 2. **PR 3, svlazext stack:** a small stack of its own on svlazext.
 3. **PR 4, svlazext dual-write:** Alloy on svlazext writes to that stack.
 4. **In review, blocked candidate: read-only MCP servers (PR 5).** Two MCP

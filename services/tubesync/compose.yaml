@@ -7,7 +7,7 @@ services:
   # user: is omitted (init requires root to chown/chmod /config to PUID:PGID).
   # cap_drop: ALL still applied; CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID/SETPCAP re-added for init.
   tubesync:
-    image: ghcr.io/meeb/tubesync:v0.19.3@sha256:3f0617e817ff992aec6e920ebe63ad18d82e17bafa4a82e38e3a37c2ed402c1b
+    image: ghcr.io/meeb/tubesync:v0.19.4@sha256:11db8901d84752994bf1850afb7124b66f624826de2ec4e5cbb2e4b355c37729
     container_name: tubesync
     env_file:
       - path: .env # Decrypted from secret.sops.env

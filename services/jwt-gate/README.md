@@ -176,21 +176,36 @@ Renovate updates the pin by digest through the first-seen ledger, so every
 new release soaks 14 days; updates merge by hand.
 
 The first pin is release `0.1.0`, the first semver release cut by
-DevSecNinja/jwt-gate's release-please. The owner waived its soak once, in
-chat on 2026-12-21 at 22:16, verbatim: "jwt-gate waive the one time soak."
+DevSecNinja/jwt-gate's release-please (published 2026-12-22). The owner
+waived its soak in two chat decisions: in advance on 2026-12-21 at 22:16,
+verbatim: "jwt-gate waive the one time soak.", and for the published digest
+on 2026-12-22 at 23:21, after merging the release PR (jwt-gate#18), verbatim:
+"18 merged. You are allowed to use this one without soak."
 
 ```text
-Status:            APPROVED by the owner in chat, 2026-12-21 22:16 CET (quoted above)
-Covers:            ghcr.io/devsecninja/jwt-gate:0.1.0 at the digest pinned in compose.yaml only
+Status:            APPROVED by the owner in chat, 2026-12-22 23:21 CET (quoted above)
+Covers:            ghcr.io/devsecninja/jwt-gate:0.1.0@sha256:1a159bfd6ff4026ec8a51a2167c157e4cda76f554505240f2fb691325bdb3c73 only
 Does not cover:    any other tag or digest; every later release soaks 14 days through the ledger
-Condition:         pinned only after 0.1.0 is published with verified provenance and no Trivy findings
-Approved by:       DevSecNinja (owner), chat decision "jwt-gate waive the one time soak."
-Approval date:     2026-12-21
+Condition:         published with verified provenance and no Trivy findings (checked below)
+Approved by:       DevSecNinja (owner), chat decision "18 merged. You are allowed to use this one without soak."
+Approval date:     2026-12-22
 ```
 
-Until `0.1.0` is published, the pin in `compose.yaml` is a placeholder and
-this stack is not deployed. Its digest, Trivy result and provenance check
-are recorded here when it is pinned.
+Checks of the pinned digest on 2026-12-22:
+
+- **Digest:** the `0.1.0` tag resolves to `sha256:1a159bfd6ff4026ec8a51a2167c157e4cda76f554505240f2fb691325bdb3c73`
+    (an OCI index with `linux/amd64` and its attestation manifest), pulled
+    anonymously from GHCR. The image runs as `65532:65532` and carries
+    `org.opencontainers.image.version=0.1.0`.
+- **Provenance:** `gh attestation verify oci://ghcr.io/devsecninja/jwt-gate@sha256:1a159bfd6ff4026ec8a51a2167c157e4cda76f554505240f2fb691325bdb3c73 --owner DevSecNinja`
+    passes: SLSA provenance v1, signed by
+    `DevSecNinja/jwt-gate/.github/workflows/build.yml@refs/tags/v0.1.0`.
+- **Trivy** 0.77.0 (`linux/amd64`): 0 vulnerabilities of any severity in the
+    Alpine 3.23 base packages of the Docker Hardened static image and in the
+    `jwt-gate` Go binary.
+- **Ledger:** DevSecNinja/image-release-ledger tracks
+    `ghcr.io/devsecninja/jwt-gate` with the semver tag pattern
+    `^\d{1,3}\.\d+\.\d+$`, so later releases soak from their first-seen time.
 
 ## Rollout After Merge
 
@@ -199,8 +214,7 @@ jwt-gate is a brand-new Custom App, but it is not in the
 data, so it needs no host account or dataset (apps without one are deferred
 to [issue #772](https://github.com/DevSecNinja/truenas-apps/issues/772)).
 Skip `truenas-prep-app.sh`. Deploy it before the
-[Victoria MCP servers](victoria.md#mcp-servers-rollout), and only once
-`compose.yaml` pins the real `0.1.0` digest.
+[Victoria MCP servers](victoria.md#mcp-servers-rollout).
 
 On `svlnas`, the aliases must already be sourced from
 `/mnt/vm-pool/apps/scripts/aliases.sh`.
