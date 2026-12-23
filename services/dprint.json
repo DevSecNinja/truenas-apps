@@ -6,6 +6,6 @@
   },
   "excludes": ["**/CHANGELOG.md", "**/release-notes.md"],
   "plugins": [
-    "https://plugins.dprint.dev/markdown-0.31.0.wasm"
+    "https://plugins.dprint.dev/markdown-0.31.1.wasm"
   ]
 }
