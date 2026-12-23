@@ -1216,9 +1216,11 @@ TREK's browser router.
 - **Headers:** `accessLog.fields.headers` keeps only `User-Agent` and
     `Content-Type` and drops `Authorization`. Traefik drops all unlisted headers
     by default, so API keys sent as headers are never logged.
-- **Query strings:** the logged path includes the query string, so consumers
-    must send keys in headers. TREK sends `Authorization: Bearer` to Dawarich
-    and `x-api-key` to Immich.
+- **Query strings:** the access log drops them
+    (`accessLog.fields.queryParameters.defaultMode: drop`). Consumers must
+    still send keys in headers, because query strings can reach backend logs
+    and other proxies. TREK sends `Authorization: Bearer` to Dawarich and
+    `x-api-key` to Immich.
 
 Where to look: Traefik container logs (`docker logs traefik`; on svlnas also
 forwarded by Vector to the local VictoriaLogs, on svlazext by Alloy to Grafana
@@ -1971,9 +1973,10 @@ exact `/api/health/ready` path and `GET`, using `chain-no-auth@file`. Gatus targ
 unchanged; this is not a general UI/API bypass.
 
 Public `trek-rtr` disables only its own access logs with
-`observability.accesslogs=false`: shared Traefik's `400-599` access logs retain
-query strings, and Alloy forwards them without redaction. App redaction cannot
-protect rejected OIDC `code` or invitation `token` values at the proxy.
+`observability.accesslogs=false`. Shared Traefik's `400-599` access logs drop
+query strings, but a rejected invitation `token` sits in the path
+(`/api/auth/invite/:token`), and Alloy forwards log lines without redaction.
+App redaction cannot protect that path at the proxy.
 TREK therefore loses public-router access diagnostics, not app `LOG_LEVEL=info`,
 health checks, metrics, or backup receipts; other routers are unchanged.
 The monitoring entrypoint already disables access logs. The
@@ -2279,8 +2282,9 @@ Behind Forward Auth, Dawarich signs users in with native Pocket ID OIDC (see
 `/users/auth/openid_connect/callback` and `/auth/account_link`, uses the same
 `chain-auth-dawarich@file`, and sets `observability.accesslogs=false`. Their
 query strings carry one-time credentials (`code` and `state`, or the emailed
-account-link `token`), and Traefik logs 4xx and 5xx requests with the query,
-which would record them.
+account-link `token`). Traefik now drops query strings from its access log
+globally, and the router keeps `observability.accesslogs=false` as defense in
+depth.
 
 All other requests use the main router unless one of two higher-priority,
 `chain-no-auth@file` routers matches:
@@ -2326,9 +2330,10 @@ token also fall through to Forward Auth. This prevents the known seeded
 API key without first passing SSO; the credentials must still be changed
 immediately after first login.
 
-Third-party clients may send API keys in query strings. Because query strings
-can be recorded in proxy access logs, access to those logs must be restricted
-and exposed keys must be rotated.
+Third-party clients may send API keys in query strings. Traefik's access log no
+longer records query strings, but other logs (such as app logs) may still
+record them, so access to those logs must be restricted and exposed keys
+must be rotated.
 
 A separate `dawarich-api-trek` router serves TREK's read-only add-on on the
 internal `internal-api` entrypoint only, so it does not affect the routing
@@ -2855,13 +2860,14 @@ is enough for a deny-all and a redirect. The implicit `traefik` entrypoint
 (`:8080`, ping only, unpublished) is not configured.
 
 **Diagnosing a 400.** The access log keeps status `400-599` in Common Log Format
-and includes the router name:
+and includes the router name. Logged paths omit the query string:
 
 ```sh
 docker logs --since 1h traefik 2>&1 | grep '" 400 '
 ```
 
-`trek-rtr` and `pocket-id-rtr` disable their access logs, and the `monitoring`
+`trek-rtr`, `pocket-id-rtr`, `dawarich-auth-rtr` and
+`home-assistant-webhook-rtr` disable their access logs, and the `monitoring`
 and `metrics` entrypoints have none, so 400s there do not appear.
 
 **Adding an exemption:**

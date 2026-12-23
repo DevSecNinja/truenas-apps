@@ -107,7 +107,21 @@ setup() {
     assert_line "traefik.http.routers.openclaw-rtr.middlewares=chain-auth-openclaw@file"
     assert_line "traefik.http.routers.trek-rtr.middlewares=chain-no-auth-trek@file"
     assert_line "traefik.http.routers.home-assistant-rtr.middlewares=chain-no-auth-home-assistant@file"
-    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "4"
+    assert_line "traefik.http.routers.home-assistant-webhook-rtr.middlewares=chain-no-auth-home-assistant@file"
+    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "5"
+}
+
+@test "access logs drop query strings and Home Assistant webhook IDs" {
+    run yq -r '.accessLog.fields.queryParameters.defaultMode' "${TRAEFIK_YML}"
+    assert_output "drop"
+    local ha="${REPO_ROOT}/services/home-assistant/compose.yaml" label
+    label() { yq -r ".services[\"home-assistant\"].labels[] | select(test(\"^traefik.http.routers.$1.$2=\")) | sub(\"^[^=]+=\"; \"\")" "${ha}"; }
+    assert_equal "$(label home-assistant-webhook-rtr rule)" 'Host(`home-assistant.${DOMAINNAME}`) && PathPrefix(`/api/webhook/`)'
+    assert_equal "$(label home-assistant-webhook-rtr observability.accesslogs)" "false"
+    local key
+    for key in entrypoints middlewares service; do
+        assert_equal "$(label home-assistant-webhook-rtr "${key}")" "$(label home-assistant-rtr "${key}")"
+    done
 }
 
 @test "the Gatus monitor router serves only GET /ping, never the Traefik API" {
@@ -252,7 +266,8 @@ setup() {
     assert_line "traefik.http.routers.esphome-rtr.middlewares=chain-auth-esphome@file"
     assert_line "traefik.http.routers.memos-rtr.middlewares=chain-auth-memos@file"
     assert_line "traefik.http.routers.home-assistant-rtr.middlewares=chain-no-auth-home-assistant@file"
-    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "4"
+    assert_line "traefik.http.routers.home-assistant-webhook-rtr.middlewares=chain-no-auth-home-assistant@file"
+    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "5"
     run yq -r '.http.middlewares | to_entries[] | select(.value.chain) | .key + " " + (.value.chain.middlewares | join(","))' "${RULES}/middlewares-chains.yml"
     assert_line --regexp '^chain-auth-frigate .*,middlewares-frigate-secure-headers,middlewares-forward-auth$'
     assert_line --regexp '^chain-auth-esphome .*,middlewares-esphome-secure-headers,middlewares-forward-auth$'
