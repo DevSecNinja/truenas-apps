@@ -26,31 +26,31 @@ Snapshots are listed newest first. Each entry covers a fixed reporting period an
 
 #### Load average
 
-| Window          | Max  | Mean | Min  |
-| --------------- | ---- | ---- | ---- |
+| Window | Max | Mean | Min |
+| - | - | - | - |
 | Short term (1m) | 5.48 | 1.24 | 0.37 |
-| Mid term (5m)   | 4.07 | 1.24 | 0.65 |
+| Mid term (5m) | 4.07 | 1.24 | 0.65 |
 | Long term (15m) | 2.98 | 1.22 | 0.80 |
 
 #### CPU usage (%)
 
-| Core            | Max  | Mean | Min  |
-| --------------- | ---- | ---- | ---- |
+| Core | Max | Mean | Min |
+| - | - | - | - |
 | cpu (aggregate) | 41.9 | 18.8 | 16.0 |
-| cpu0            | 40.2 | 18.7 | 15.5 |
-| cpu1            | 40.3 | 18.6 | 15.4 |
-| cpu2            | 40.6 | 18.6 | 15.5 |
-| cpu3            | 44.4 | 19.0 | 15.4 |
+| cpu0 | 40.2 | 18.7 | 15.5 |
+| cpu1 | 40.3 | 18.6 | 15.4 |
+| cpu2 | 40.6 | 18.6 | 15.5 |
+| cpu3 | 44.4 | 19.0 | 15.4 |
 
 #### CPU temperature (°C)
 
-| Core          | Max  | Mean | Min  |
-| ------------- | ---- | ---- | ---- |
+| Core | Max | Mean | Min |
+| - | - | - | - |
 | cpu (package) | 42.8 | 38.5 | 37.0 |
-| cpu0          | 42.3 | 37.6 | 36.3 |
-| cpu1          | 44.6 | 40.2 | 38.5 |
-| cpu2          | 43.4 | 39.0 | 37.4 |
-| cpu3          | 43.0 | 38.7 | 36.9 |
+| cpu0 | 42.3 | 37.6 | 36.3 |
+| cpu1 | 44.6 | 40.2 | 38.5 |
+| cpu2 | 43.4 | 39.0 | 37.4 |
+| cpu3 | 43.0 | 38.7 | 36.9 |
 
 #### Interpretation
 
