@@ -61,7 +61,7 @@ services:
       retries: 3
 
   trek-export:
-    image: dhi.io/python:3.14-debian13@sha256:ae5650b3446e4af6b9e812cf3dd87d057c3c9a58b496a789a6faf452d60ba5a9
+    image: dhi.io/python:3.15-debian13@sha256:af0b72322de119398e4669a555094d7a41ff3e2a362cc7f4a61135ee881e4d3d
     container_name: trek-export
     depends_on:
       trek-export-init:
