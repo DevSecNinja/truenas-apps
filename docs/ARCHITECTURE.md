@@ -1363,9 +1363,13 @@ to it. A Node health check validates `/json/version` and its WebSocket URL.
 
 changedetection.io and Karakeep each use a dedicated `<app>-browser-proxy`.
 Both use the operator-approved Canonical image
-`docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c`
+`docker.io/ubuntu/squid:7.2-26.04_stable@sha256:ce85cbfd7261f87b3679b2972e65e275cbf32676219b3bd01ba4039f1fb6fd44`
 and mount `services/shared/config/browser/squid.conf` read-only at
 `/etc/squid/squid.conf`.
+Every Squid proxy pins Canonical's explicit `_stable` channel tag, not
+`_edge` or the bare `7.2-26.04` alias, so Renovate's Docker versioning (which
+compares the `26.04_stable` suffix) only proposes updates within the stable
+risk channel.
 
 Chrome joins only its app's internal browser network. Only the Squid proxy
 joins both that control network and the existing browser-egress bridge.

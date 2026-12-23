@@ -145,7 +145,7 @@ These links are pinned to upstream commit
 ## Architecture
 
 - **Active images**: `ghcr.io/karakeep-app/karakeep:0.33.2`,
-    `dhi.io/playwright:1.63.0-debian13`, `docker.io/ubuntu/squid:7.2-26.04_edge`,
+    `dhi.io/playwright:1.63.0-debian13`, `docker.io/ubuntu/squid:7.2-26.04_stable`,
     `docker.io/getmeili/meilisearch:v1.54.0`, and
     `docker.io/tiredofit/db-backup:4.1.100`
 - **Application user/group**: `3130:3130` (`svc-app-karakeep`) for the web,
@@ -218,7 +218,7 @@ containers.
 #### Public-Website-Only Browser Proxy
 
 `karakeep-browser-proxy` uses the operator-approved, digest-pinned Canonical
-`docker.io/ubuntu/squid:7.2-26.04_edge` image and mounts
+`docker.io/ubuntu/squid:7.2-26.04_stable` image and mounts
 `../shared/config/browser/squid.conf` read-only. The policy permits
 only eligible public destinations on ports `80`/`443`, with `CONNECT`
 restricted to `443`.
