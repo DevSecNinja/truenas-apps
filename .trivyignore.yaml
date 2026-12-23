@@ -7,6 +7,20 @@
 # used. Scope every entry to the exact in-image path. Give it a statement and
 # an expired_at about 90 days out. When an entry expires, Trivy reports the
 # finding again: re-check it, then renew the entry or drop it.
+#
+# Every entry also states its risk, per
+# docs/ARCHITECTURE.md#exception-risk-statements:
+#   impact      what the CVE allows if the vulnerable code runs.
+#   likelihood  exposure: the highest tier of any image the entry covers
+#                 (scripts/image-exposure.sh), from isolated through
+#                 public-open. The weekly risk report warns when an image's
+#                 derived tier is higher.
+#               reachability: whether our use of the image reaches the
+#                 vulnerable code.
+#               exploitation: CISA KEV listing and FIRST EPSS score, dated.
+#               rating: low, medium or high.
+#   risk        low, medium or high: impact combined with likelihood.
+# Trivy ignores these extra keys; trivyignore.schema.json requires them.
 vulnerabilities:
   # gosu (tianon/gosu) is the setuid helper that database entrypoints run once
   # at container start to drop root. Its crypto/tls finding comes from the Go
@@ -19,6 +33,18 @@ vulnerabilities:
     statement: >-
       gosu only drops privileges at container start and never uses crypto/tls;
       stdlib CVE not reachable. Vendor images bundle gosu, upstream 1.20 fixes it.
+    impact: >-
+      A TLS client or server can resume a session it should have refused after
+      its trusted CAs changed, so a peer could skip certificate checks.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: gosu execs the database process at start and never opens
+        a TLS connection. The MongoDB and PostgreSQL images verified on
+        2026-12-16 are isolated; private covers vendor images not yet checked.
+      exploitation: Not in CISA KEV; EPSS 0.009 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   # tempio (home-assistant/tempio) renders config files from container env at
   # start in a Home Assistant base image. This build uses Go 1.17. It makes no
@@ -30,6 +56,18 @@ vulnerabilities:
     statement: >-
       tempio renders local config templates at container start and never uses crypto/tls;
       stdlib CVE not reachable. Vendor base image bundles an old tempio.
+    impact: >-
+      A TLS client or server can resume a session it should have refused after
+      its trusted CAs changed, so a peer could skip certificate checks.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio runs once at start on trusted container env and
+        never opens a TLS connection. Home Assistant base images run on svlnas
+        only.
+      exploitation: Not in CISA KEV; EPSS 0.009 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   - id: CVE-2024-24790
     paths:
@@ -37,6 +75,17 @@ vulnerabilities:
     statement: >-
       net/netip Is* methods with IPv4-mapped IPv6 addresses; tempio does no IP
       address checks. Vendor base image bundles an old tempio.
+    impact: >-
+      IsPrivate, IsLoopback and related checks misclassify IPv4-mapped IPv6
+      addresses, which can bypass an IP-based access decision.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio makes no IP address decisions and receives no
+        network input. Home Assistant base images run on svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.020 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   - id: CVE-2023-24540
     paths:
@@ -44,6 +93,18 @@ vulnerabilities:
     statement: >-
       html/template JavaScript escaping; tempio renders config files from trusted
       container env, not HTML. Vendor base image bundles an old tempio.
+    impact: >-
+      Attacker-controlled input rendered into JavaScript by html/template can
+      escape its context, giving cross-site scripting in a browser.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio renders config files from trusted container env
+        and never serves HTML or JavaScript. Home Assistant base images run on
+        svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.016 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   - id: CVE-2023-24538
     paths:
@@ -51,6 +112,18 @@ vulnerabilities:
     statement: >-
       html/template backtick handling; tempio renders config files from trusted
       container env, not HTML. Vendor base image bundles an old tempio.
+    impact: >-
+      Attacker-controlled input in a JavaScript template literal rendered by
+      html/template can inject script, giving cross-site scripting.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio renders config files from trusted container env
+        and never serves HTML or JavaScript. Home Assistant base images run on
+        svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.023 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   - id: CVE-2022-23806
     paths:
@@ -58,6 +131,17 @@ vulnerabilities:
     statement: >-
       crypto/elliptic IsOnCurve; tempio does no elliptic-curve cryptography.
       Vendor base image bundles an old tempio.
+    impact: >-
+      IsOnCurve accepts some invalid points, so code that validates
+      attacker-supplied elliptic-curve points can panic or accept bad input.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: tempio does no elliptic-curve cryptography and receives
+        no network input. Home Assistant base images run on svlnas only.
+      exploitation: Not in CISA KEV; EPSS 0.031 (2026-12-16).
+      rating: low
+    risk: low
     expired_at: 2027-02-22
   # AirTrail (services/airtrail): docker.io/johly/airtrail:v3.15.1@sha256:0d81f5f09affe6ece156cdd504a9dc573cac45014ddf73555a5ef1da65c4654b
   # (linux/amd64 sha256:ae3173e842799f4b70be04e7f6358b552316ace7aa56824fbbf375d487142e60).
@@ -712,3 +796,76 @@ vulnerabilities:
       via the Squid allowlist. Owner-accepted 2026-12-16 (chat instruction);
       approval record in services/airtrail/README.md.
     expired_at: 2027-03-16
+
+  # vector-journal (services/vector): docker.io/timberio/vector:0.64.0-debian@sha256:7082f74b3b403057f75fdde4233a61e91c665b3c94106cd1792b86c2a5042a63
+  # (linux/amd64 sha256:505ae9239405e3ce0b0016671cc6dd5b488a69c18addc98339f352903942992c).
+  # Upstream Debian 13.8 base. The owner approved the narrow exception for the
+  # upstream image that reads the journal on 2026-12-21 (chat decision). Trivy
+  # (2026-12-21) reports 5 fixable HIGH findings in 3 CVEs, no CRITICAL. Each
+  # entry is pinned to the exact Debian 13.8 package versions through purls, so
+  # a rebuilt image or a new finding is reported again. Approval record in
+  # services/vector/README.md.
+  - id: CVE-2026-136270
+    purls:
+      - "pkg:deb/debian/libc-bin@2.41-12%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+      - "pkg:deb/debian/libc6@2.41-12%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+    statement: >-
+      vector-journal runs Vector and journalctl as UID 3146 with
+      no-new-privileges and cap_drop ALL; it never runs a setuid program, and
+      setuid bits are inert under no-new-privileges. Fixed in 2.41-12+deb13u6;
+      the next upstream image rebuild picks it up.
+    impact: >-
+      glibc passes OUTPUT_CHARSET to setuid (AT_SECURE) programs, so a local
+      user who controls the environment can escalate privileges through one.
+    likelihood:
+      exposure: isolated
+      reachability: >-
+        Not reachable: no setuid program runs in the container and
+        no-new-privileges makes setuid bits inert. svlnas only, no published
+        port; the only route is the Gatus health check.
+      exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.00238 (2026-12-21).
+      rating: low
+    risk: low
+    expired_at: 2027-03-21
+  - id: CVE-2026-124851
+    purls:
+      - "pkg:deb/debian/libzstd1@1.5.7%2Bdfsg-1?arch=amd64&distro=debian-13.8"
+    statement: >-
+      journalctl uses libzstd to decompress the host's journal files, which
+      systemd-journald writes as root; the sink compresses with gzip. Fixed in
+      1.5.7+dfsg-1+deb13u1; the next upstream image rebuild picks it up.
+    impact: >-
+      Crafted zstd data can disclose up to 64 KiB of an internal buffer,
+      including data from earlier decompressions, to whoever sees the output.
+    likelihood:
+      exposure: isolated
+      reachability: >-
+        Very low: the only zstd input is the host journal, written and
+        compressed by journald as root. Writing a crafted journal file needs
+        root on svlnas. The decompressed output goes to the local VictoriaLogs
+        only.
+      exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.00711 (2026-12-21).
+      rating: low
+    risk: low
+    expired_at: 2027-03-21
+  - id: CVE-2026-150246
+    purls:
+      - "pkg:deb/debian/login.defs@4.17.4-2?arch=all&distro=debian-13.8&epoch=1"
+      - "pkg:deb/debian/passwd@4.17.4-2?arch=amd64&distro=debian-13.8&epoch=1"
+    statement: >-
+      Nothing in vector-journal runs usermod or another shadow-utils account
+      tool, and the root filesystem is read-only. Fixed in 1:4.17.5-0+deb13u1;
+      the next upstream image rebuild picks it up.
+    impact: >-
+      A privileged process that passes an attacker-controlled string to usermod
+      can be tricked, with a symlink race, into overwriting the password file:
+      root.
+    likelihood:
+      exposure: isolated
+      reachability: >-
+        Not reachable: no account management runs in the container, it runs as
+        UID 3146 with cap_drop ALL and a read-only root filesystem.
+      exploitation: Not in CISA KEV (catalog 2026.12.18); EPSS 0.00469 (2026-12-21).
+      rating: low
+    risk: low
+    expired_at: 2027-03-21

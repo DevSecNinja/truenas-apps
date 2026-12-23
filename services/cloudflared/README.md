@@ -29,6 +29,7 @@ _No services currently tunneled. The `hadiscover` API was retired on 2026-05-17.
 - **No dedicated UID/GID**: The official image runs as the built-in `nonroot` user (UID 65532). No writable volumes are mounted, so there is no file ownership to manage.
 - **No init container**: No writable volumes means no chown is needed.
 - **Tunnel mode**: Token-based (`TUNNEL_TOKEN`). Routing rules (which hostname maps to which backend) are configured in the Cloudflare Zero Trust dashboard, not in local config files.
+- **Edge IP version**: pinned to IPv4 (`--edge-ip-version 4`). cloudflared 2026.4.0 changed the default from `4` to `auto`, which uses whichever address family the system resolver returns first. The container's Compose bridge network is IPv4-only (no `enable_ipv6`), so the pin keeps edge connections on IPv4. Switch to `auto` only once IPv6 works end to end from the container.
 - **Metrics**: Exposes a metrics endpoint on port 2000 (container-internal only, not published) for the health check.
 
 ### Services
@@ -57,4 +58,15 @@ No TrueNAS dataset, service account, or init container is needed — this servic
 
 ## Upgrade Notes
 
-No special upgrade procedures. Image updates are managed by Renovate.
+Image updates are managed by Renovate.
+
+- **cloudflared 2026.4.0**: the `--edge-ip-version` default changed from `4` to `auto` (see the upstream [CHANGES.md](https://github.com/cloudflare/cloudflared/blob/2026.10.1/CHANGES.md)). This stack pins `4` in `compose.yaml`. Valid values are `4`, `6`, and `auto` (also settable via `TUNNEL_EDGE_IP_VERSION`). Review this pin when IPv6 is enabled on the lab's Docker networks.
+
+### Verify After Deploy
+
+The stack is currently paused on `svlazext`. Run these checks when it is re-enabled:
+
+1. `docker logs cloudflared` shows the startup `Settings:` line listing `edge-ip-version:4`.
+2. The `Registered tunnel connection` lines show IPv4 addresses in their `ip=` values.
+3. The logs contain no `Invalid edge-ip-version` or `Overriding edge-ip-version` warnings.
+4. `docker inspect --format '{{.State.Health.Status}}' cloudflared` returns `healthy`.

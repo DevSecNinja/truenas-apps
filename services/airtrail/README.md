@@ -219,7 +219,7 @@ no path reaches the code.
 - `services/airtrail/secret.sops.env`: encrypted secrets.
 - `services/traefik/compose.yaml`: joins the external `airtrail-frontend` network (alias `id.${DOMAINNAME}`) and adds alias `airtrail.internal-api` on `api-trek`.
 - `services/traefik/config/rules/middlewares-chains.yml`: `chain-internal-api-airtrail`.
-- `services/alloy/compose.yaml` and `services/alloy/config/config.alloy`: the `postgres_airtrail` scrape over `airtrail-backend`.
+- `services/vmagent/compose.yaml` and `services/vmagent/config/scrape.yml`: the `postgres_airtrail` scrape over `airtrail-backend`.
 - `services/adguard/config/unbound/conf.d/a-records.conf`: `airtrail.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
 - `truenas-apps.json`: registry key `airtrail` (account `svc-app-airtrail`, `admin_group_member: false`).
 
@@ -271,7 +271,7 @@ flowchart LR
 | Network | Type | Members and purpose |
 | - | - | - |
 | `airtrail-frontend` | `internal: true` | `airtrail` and Traefik. Traefik carries alias `id.${DOMAINNAME}`, so AirTrail reaches the Pocket ID issuer through Traefik (`NO_PROXY` lists that host). No direct internet |
-| `airtrail-backend` | `internal: true` | App, database, backup, exporter, and Alloy's scrape |
+| `airtrail-backend` | `internal: true` | App, database, backup, exporter, and vmagent's scrape |
 | `airtrail-egress` | `internal: true` | App to proxy only |
 | `airtrail-proxy-out` | Normal bridge | Proxy only; its route to the internet |
 
@@ -342,10 +342,10 @@ checked in the `v3.15.1` source:
 | `worker-src` | `'self'` | MapLibre's same-origin worker |
 
 With the shared `connect-src 'self'`, the browser could not load the
-OpenFreeMap tiles, and the globe stayed blank. Like every headers middleware,
-it sends the standard `Permissions-Policy` syntax (see
-[Permissions-Policy](../ARCHITECTURE.md#permissions-policy)). It denies camera,
-microphone, payment and USB, and
+OpenFreeMap tiles, and the globe stayed blank. Like every secure-headers
+middleware, it sends the standard `Permissions-Policy` syntax (see
+[Permissions-Policy](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/ARCHITECTURE.md#permissions-policy)).
+It denies camera, microphone, payment and USB, and
 allows geolocation for AirTrail's own origin only (`geolocation=(self)`),
 because the locate button on the main map, the visited-countries map and the
 airport location editor uses it.
@@ -827,8 +827,10 @@ secret's SOPS encryption statically in CI, and expects four routers.
 - **Gatus**: `http://172.30.100.6:8444/api/ping` with `Host: airtrail.${DOMAINNAME}`;
     conditions `[STATUS] == 200`, `[BODY] == pong`, `[RESPONSE_TIME] < 1000`;
     email and custom alerts.
-- **Alloy**: job `postgres_airtrail` scrapes `airtrail-db-exporter:9187` over
-    `airtrail-backend` (see [Alloy](alloy.md)). The exporter runs with
+- **vmagent**: job `postgres_airtrail` (`instance=airtrail-db`) scrapes
+    `airtrail-db-exporter:9187` over `airtrail-backend` (see
+    [vmagent](vmagent.md)); the job and labels are unchanged from Alloy. The
+    exporter runs with
     `--web.disable-exporter-metrics`.
 - **Homepage**: group **Productivity**, name **AirTrail**, icon `sh-airtrail`
     (selfh.st, blue `#3c83f6` glyph, HTTP 200), description "Flight Log".
@@ -951,10 +953,10 @@ Run the host steps on `svlnas` with the aliases from
 `/mnt/vm-pool/apps/scripts/aliases.sh` sourced. They follow the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout).
 
-Traefik references `airtrail-frontend` and Alloy references `airtrail-backend`
+Traefik references `airtrail-frontend` and vmagent references `airtrail-backend`
 as external networks. The AirTrail stack creates both, so they exist only after
 the Custom App starts. Until then a scheduled DCCD run records Traefik and
-Alloy deploy failures while the running containers keep serving. Pause the
+vmagent deploy failures while the running containers keep serving. Pause the
 scheduled DCCD job before merging, or run the steps promptly after merge.
 
 1. Pull and decrypt, limited to AirTrail:
@@ -980,7 +982,7 @@ scheduled DCCD job before merging, or run the steps promptly after merge.
     services: {}
     ```
 
-4. Deploy all apps so Traefik and Alloy join the AirTrail networks:
+4. Deploy all apps so Traefik and vmagent join the AirTrail networks:
 
     ```sh
     dccd-all

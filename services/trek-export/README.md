@@ -116,9 +116,9 @@ trek-export: successful backup job confirmed in logs (Xm ago)
 ```
 
 A failure makes `dccd.sh` exit `1`, which DCCD reports to the Gatus
-`docker-compose-cd` endpoint (email alert). The per-app `backup-check.sh` hook
-was not usable: it skips apps without a running container, and this job has
-normally exited by the time the check runs.
+`docker-compose-cd` endpoint. Its email alert fires on the first failed run.
+The per-app `backup-check.sh` hook was not usable: it skips apps without a
+running container, and this job has normally exited by the time the check runs.
 
 `MIN_RUNTIME_SECONDS=4` keeps a fast successful run alive past the first health
 probe so `docker compose up --wait` accepts it. An early failure exits first

@@ -1,0 +1,254 @@
+---
+# vector-syslog: receives TrueNAS's remote syslog on loopback (issue #1630)
+# and ships the logs that bypass the systemd journal to the local
+# VictoriaLogs. TrueNAS 25.10's middleware writes to a syslog-ng socket, and
+# syslog-ng writes those lines to /var/log files and the audit databases only.
+# The remote stream also carries the whole journal, which vector-journal
+# already ships, so only the programs in truenas_filter pass.
+data_dir: /var/lib/vector
+
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
+sources:
+  # syslog-ng's syslog() driver: RFC 5424 with octet-counted framing. The
+  # port is published on 127.0.0.1 only (compose.yaml).
+  truenas:
+    type: syslog
+    mode: tcp
+    address: 0.0.0.0:5514
+    # syslog-ng keeps one connection per remote destination.
+    connection_limit: 4
+
+transforms:
+  # Same field set and sudo env redaction as journal_shape in journal.yaml.
+  truenas_shape:
+    type: remap
+    inputs:
+      - truenas
+    source: |
+      # Journal-style level keywords, as journal_shape sets them. Vector's
+      # syslog decoder names four severities differently (emergency,
+      # critical, error, warn); anything unknown becomes info.
+      levels = {
+        "emerg": "emerg", "emergency": "emerg", "alert": "alert",
+        "crit": "crit", "critical": "crit", "err": "err", "error": "err",
+        "warning": "warning", "warn": "warning", "notice": "notice",
+        "info": "info", "debug": "debug"
+      }
+      sev = downcase(string(.severity) ?? "")
+      level = string(get(levels, [sev]) ?? "info") ?? "info"
+      raw = string(.message) ?? ""
+      ident = string(.appname) ?? ""
+      # Each complete JSON string array becomes the string "<redacted>". The
+      # pattern consumes whole JSON strings, so escaped quotes and `]` inside
+      # a value cannot end the match early.
+      msg = string(.message) ?? ""
+      msg = replace(msg, r'"runenv"\s*:\s*\[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]', "\"runenv\":\"<redacted>\"")
+      msg = replace(msg, r'"submitenv"\s*:\s*\[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]', "\"submitenv\":\"<redacted>\"")
+      # Secret-named JSON keys (issue #1641). TrueNAS replaces Secret-typed
+      # method params itself, but a failed API-key login logs the presented
+      # key in credentials_data. Audit records carry event_data as a JSON
+      # string inside the JSON, so each rule has a plain form ("key") and an
+      # escaped form (\"key\"). credentials_data goes first and wholesale
+      # (one nesting level; string values may contain braces); then every
+      # string, number or boolean under a key whose name contains password,
+      # passphrase, secret, token, api_key or private_key, punctuation such
+      # as client-secret or db.password included, becomes "<redacted>". truenas_filter drops any line
+      # where such a key still has another value.
+      msg = replace_with(msg, r'("credentials_data"\s*:\s*)\{(?:"(?:[^"\\]|\\.)*"|[^{}"]|\{(?:"(?:[^"\\]|\\.)*"|[^{}"])*\})*\}') -> |m| { (string(m.captures[0]) ?? "") + "\"<redacted>\"" }
+      msg = replace_with(msg, r'(\\"credentials_data\\"\s*:\s*)\{(?:\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"|[^{}"\\]|\{(?:\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"|[^{}"\\])*\})*\}') -> |m| { (string(m.captures[0]) ?? "") + "\\\"<redacted>\\\"" }
+      msg = replace_with(msg, r'(?i)("(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key)(?:[^"\\]|\\.)*"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*|true|false)') -> |m| { (string(m.captures[0]) ?? "") + "\"<redacted>\"" }
+      msg = replace_with(msg, r'(?i)(\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*)(?:\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"|-?[0-9][0-9.eE+-]*|true|false)') -> |m| { (string(m.captures[0]) ?? "") + "\\\"<redacted>\\\"" }
+      . = {
+        "timestamp": .timestamp,
+        "message": msg,
+        "host": get_env_var("HOSTNAME_OVERRIDE") ?? "unknown",
+        "job": "truenas",
+        # The syslog tag as sent (not lowercased), like journal.yaml's
+        # identifier. Syslog carries no systemd unit, so there is no unit field.
+        "identifier": ident,
+        "level": level,
+        "facility": .facility,
+        "pid": .procid
+      }
+      # Audit records (issue #1646): an allowlist is the control here, not
+      # the regexes above. The record and its nested svc_data and event_data
+      # JSON strings are parsed, and only the audit_* fields below plus a
+      # summary message are kept: never the raw record, event_data,
+      # svc_data, params or credentials_data. A record that does not parse
+      # or validate is marked, dropped by truenas_filter and counted by
+      # truenas_audit_rejected.
+      if ident == "TNAUDIT_MIDDLEWARE" || ident == "TNAUDIT_SMB" {
+        a = {}
+        sd = {}
+        ed = {}
+        ok = starts_with(raw, "@cee:")
+        if ok {
+          rec, rec_err = parse_json(slice!(raw, 5))
+          a = object(get(object(rec) ?? {}, ["TNAUDIT"]) ?? null) ?? {}
+          sdv, sd_err = parse_json(string(a.svc_data) ?? "")
+          edv, ed_err = parse_json(string(a.event_data) ?? "")
+          ok = rec_err == null && sd_err == null && ed_err == null && is_object(sdv) && is_object(edv)
+          sd = object(sdv) ?? {}
+          ed = object(edv) ?? {}
+        }
+        event = string(a.event) ?? ""
+        method = if event == "METHOD_CALL" { get(ed, ["method"]) ?? null } else { null }
+        # The credential type only. A login attempt records the presented
+        # credentials in event_data, which win over the session's own.
+        ctype = get(sd, ["credentials", "credentials"]) ?? null
+        if event == "AUTHENTICATION" {
+          attempted = get(ed, ["credentials", "credentials"]) ?? null
+          if attempted != null { ctype = attempted }
+        }
+        protocol = get(sd, ["protocol"]) ?? null
+        want_svc = if ident == "TNAUDIT_SMB" { "SMB" } else { "MIDDLEWARE" }
+        ok = ok &&
+          (string(a.svc) ?? "") == want_svc &&
+          match(event, r'^[A-Z_]{1,64}$') &&
+          is_boolean(a.success) &&
+          (event != "METHOD_CALL" || match(string(method) ?? "", r'^[A-Za-z0-9_.]{1,128}$')) &&
+          (ctype == null || match(string(ctype) ?? "", r'^[A-Z0-9_]{1,64}$')) &&
+          (protocol == null || match(string(protocol) ?? "", r'^[A-Z]{1,16}$')) &&
+          (a.user == null || is_string(a.user)) &&
+          (a.addr == null || is_string(a.addr)) &&
+          (a.sess == null || is_string(a.sess)) &&
+          (a.time == null || is_string(a.time))
+        if ok {
+          user = truncate(string(a.user) ?? "", 256)
+          addr = truncate(string(a.addr) ?? "", 128)
+          summary = event
+          if method != null { summary = summary + " " + (string(method) ?? "") }
+          who = if user == "" { "unknown" } else { user }
+          summary = summary + " by " + who
+          if addr != "" { summary = summary + " from " + addr }
+          outcome = if a.success == true { " (success)" } else { " (failure)" }
+          summary = summary + outcome
+          .message = summary
+          . = merge(., compact({
+            "audit_service": a.svc,
+            "audit_event": event,
+            "audit_method": method,
+            "audit_user": user,
+            "audit_address": addr,
+            "audit_success": a.success,
+            "audit_protocol": protocol,
+            "audit_credentials": ctype,
+            "audit_session": truncate(string(a.sess) ?? "", 128),
+            "audit_time": truncate(string(a.time) ?? "", 64)
+          }))
+        } else {
+          .message = ""
+          .audit_rejected = true
+        }
+      }
+
+  # Keeps, in this order:
+  # - only the TrueNAS middleware log programs and the middleware and SMB
+  #   audit programs. Everything else in the stream is the journal again.
+  #   TNAUDIT_SYSTEM (Linux auditd, STIG mode) and sudo are never kept: both
+  #   can carry command lines;
+  # and then drops, as journal_filter does:
+  # - any line whose runenv/submitenv is still not a string (fail closed);
+  # - any line where a secret-named JSON key or credentials_data still holds
+  #   anything but "<redacted>", null or TrueNAS's "********" (fail closed);
+  # - any line with a \u escape of a printable ASCII character (space to ~),
+  #   which TrueNAS's json.dumps never writes and could spell a secret key
+  #   name (fail closed);
+  # - any line with a secret-looking assignment;
+  # - SQL client invocations and every docker/podman exec or run (warehouse
+  #   privacy; owner decision 2026-12-21).
+  truenas_filter:
+    type: filter
+    inputs:
+      - truenas_shape
+    condition: |
+      ident = string(.identifier) ?? ""
+      msg = string(.message) ?? ""
+      # Complete, escape-aware member names in both encodings: a quote
+      # escaped inside a key must not end the name early. Each check runs on
+      # its own copy with only its own layer's safe pairs removed, so a
+      # removal in one encoding cannot delete text the other check needs.
+      plain_key = r'(?i)"(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:[^"\\]|\\.)*"\s*:\s*'
+      escaped_key = r'(?i)\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*'
+      settled_escaped = replace(msg, r'(?i)\\"(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:\\\\\\"|\\\\\\\\|\\\\[^"\\]|[^"\\])*\\"\s*:\s*(?:\\"<redacted>\\"|\\"\*+\\"|null)', "")
+      settled_plain = replace(msg, r'(?i)"(?:[^"\\]|\\.)*?(?:password|passphrase|secret|token|api_?key|private_?key|credentials_data)(?:[^"\\]|\\.)*"\s*:\s*(?:"<redacted>"|"\*+"|null)', "")
+      match(ident, r'^(MIDDLEWARE|APP_LIFECYCLE|APP_MIGRATION|DOCKER_IMAGE|FAILOVER|NETDATA_API|TRUENAS_CONNECT|ZETTAREPL|TNAUDIT_MIDDLEWARE|TNAUDIT_SMB)$') &&
+        !(bool(.audit_rejected) ?? false) &&
+        !match(msg, r'"(?:runenv|submitenv)"\s*:\s*[^"\s]') &&
+        !match(settled_escaped, escaped_key) &&
+        !match(settled_plain, plain_key) &&
+        !match(msg, r'(?i)\\u00(?:[2-6][0-9a-f]|7[0-9a-e])') &&
+        !match(msg, r'(?i)\b[A-Z0-9_]*(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=') &&
+        !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
+        !match(msg, r'(?i)(docker|podman)\b.*(exec|run)\b')
+
+  # Freshness signal for Gatus (issue #1638): one counter of every line
+  # TrueNAS sends, counted before truenas_filter so the journal part of the
+  # stream keeps it moving. No tags: nothing from the lines themselves.
+  truenas_received:
+    type: log_to_metric
+    inputs:
+      - truenas
+    metrics:
+      - type: counter
+        field: message
+        namespace: truenas_syslog
+        name: received_lines_total
+
+  # Audit records truenas_shape could not parse or validate (issue #1646).
+  # They are dropped, so this counter is the only trace. Only rejected
+  # records reach it: log_to_metric counts a missing field as an error.
+  truenas_audit_rejects:
+    type: filter
+    inputs:
+      - truenas_shape
+    condition: exists(.audit_rejected)
+
+  # No tags. The series appears with the first rejected record.
+  truenas_audit_rejected:
+    type: log_to_metric
+    inputs:
+      - truenas_audit_rejects
+    metrics:
+      - type: counter
+        field: audit_rejected
+        namespace: truenas_syslog
+        name: audit_rejected_total
+
+sinks:
+  # Only the two counters above. vmagent scrapes them over victoria-backend;
+  # the port is not published.
+  freshness:
+    type: prometheus_exporter
+    inputs:
+      - truenas_received
+      - truenas_audit_rejected
+    address: 0.0.0.0:9598
+    # Never expire the counter. With the 60-second default, a counter idle for
+    # longer restarts at 1 on the next line, and increase() would read zero
+    # across gaps. It is one tagless series, so it cannot grow.
+    flush_period_secs: 0
+
+  victorialogs:
+    type: elasticsearch
+    inputs:
+      - truenas_filter
+    endpoints:
+      - http://victoria-logs:9428/insert/elasticsearch/
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    query:
+      _msg_field: message
+      _time_field: timestamp
+      _stream_fields: host,job,identifier
+    # A full buffer blocks the TCP reads, so syslog-ng queues instead of
+    # Vector dropping lines.
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: block

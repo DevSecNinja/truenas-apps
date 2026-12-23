@@ -4,8 +4,8 @@
     "list.indentKind": "pythonMarkdown",
     "table.cellPadding": "space"
   },
-  "excludes": ["**/CHANGELOG.md", "**/release-notes.md"],
+  "excludes": ["**/CHANGELOG.md", "**/release-notes.md", "services/**"],
   "plugins": [
-    "https://plugins.dprint.dev/markdown-0.30.1.wasm"
+    "https://plugins.dprint.dev/markdown-0.31.0.wasm"
   ]
 }

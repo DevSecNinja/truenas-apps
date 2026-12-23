@@ -67,7 +67,7 @@ Key settings in `config/immich.yaml`:
 | `immich-redis` | Valkey (Redis-compatible) — job queue cache, ephemeral only |
 | `immich-db` | Custom Postgres with pgvecto.rs and vectorchord vector extensions |
 | `immich-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`, then exits) |
-| `immich-db-exporter` | `postgres_exporter` sidecar — exposes Postgres metrics on `immich-backend:9187` for Alloy to scrape (reuses `IMMICH_DB_PASSWORD`; no host port published) |
+| `immich-db-exporter` | `postgres_exporter` sidecar: exposes Postgres metrics on `immich-backend:9187` for vmagent to scrape as job `postgres_immich` (reuses `IMMICH_DB_PASSWORD`; no host port published) |
 
 ### Init Container
 
@@ -107,7 +107,7 @@ flowchart LR
 | Network | Internal | Members |
 | - | - | - |
 | `immich-ingress` | Yes | `immich-server`, Traefik |
-| `immich-backend` | Yes | Server, ML, Redis, Postgres, exporter, backup, schema check, and Alloy (metrics only) |
+| `immich-backend` | Yes | Server, ML, Redis, Postgres, exporter, backup, schema check, and vmagent (metrics only) |
 | `immich-server-outbound` | Yes | `immich-server`, `immich-server-proxy` |
 | `immich-server-egress` | No | `immich-server-proxy` only |
 | `immich-ml-outbound` | Yes | `immich-machine-learning`, `immich-ml-proxy` |

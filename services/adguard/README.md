@@ -137,6 +137,8 @@ To see cache hits, prefetches, and stale answers served:
 docker exec adguard-unbound unbound-control -c /usr/local/unbound/conf.d/remote-control.conf stats_noreset | grep -E 'total.num.(queries|cachehits|prefetch|expired)'
 ```
 
+`dns-diag` also reports these counters and compares the live tuning with `server-overrides.conf`; see [Troubleshooting](#troubleshooting).
+
 ### Healthcheck
 
 Unbound's healthcheck verifies three things in sequence:
@@ -157,6 +159,48 @@ advertising another resolver.
 - When changing the memory limit, recreate the AdGuard container on each affected host, verify the effective limit (including any external override), and observe peak memory through a filter refresh. A restart alone does not apply a changed Compose limit.
 
 **Restart policy:** `on-failure` with `max_attempts: 3` allows at most three automatic retries. Standalone Compose ignores `window: 120s`; long uptime does not reset the retry count. See [Compose restart-policy semantics](../ARCHITECTURE.md#compose-file-standards).
+
+## Troubleshooting
+
+[`scripts/dns-diagnostics.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/dns-diagnostics.sh) prints a read-only health report for this stack. Run it when clients fail to resolve names, internal names return the wrong address, or after a deploy that touched `services/adguard`, and paste the whole output into the issue or chat. It changes nothing: every check is a DNS query, a `docker inspect`, `exec` or `logs` read, or an AdGuard API `GET`.
+
+Run it on svlnas as the deployment user, not root. It calls `sudo docker` and may prompt for the sudo password:
+
+```sh
+source /mnt/vm-pool/apps/scripts/aliases.sh
+dns-diag
+dns-diag plex example.com
+```
+
+Without the aliases, run `bash /mnt/vm-pool/apps/scripts/dns-diagnostics.sh`. Each extra name is looked up through AdGuard (A and AAAA), Unbound and the public resolver, together with AdGuard's filtering verdict. A name without a dot gets `.<DOMAINNAME>` appended.
+
+| Option | Purpose |
+| - | - |
+| `-d DIR` | Repository checkout (default: the checkout holding the script) |
+| `-i IP` | Address AdGuard listens on (default: source address of the default route, then the first global interface outside container bridges) |
+| `-p IP` | Public resolver for the outside view (default: `1.1.1.1`) |
+| `-S` | Show the real domain instead of `<DOMAINNAME>` |
+| `-h` | Show help |
+
+| Section | Checks |
+| - | - |
+| Header | Host, time, checkout and Git revision, NAS IP and how it was detected, domain source, public resolver |
+| 1. Containers and images | `adguard`, `adguard-unbound` and `adguard-redis` healthy; restarts and OOM kills; running image against `compose.yaml` (WARN `deploy pending?` when they differ); one-shot init and flush containers completed |
+| 2. Resolution through AdGuard | `example.com` resolves; `doubleclick.net` blocked (hint only); a `plex.direct` name keeps its private answer; `dnssec-failed.org` is SERVFAIL; Unbound on `172.30.53.2:5335` refuses clients other than AdGuard; host reaches the public resolver |
+| 3. Unbound | Version and uptime; live prefetch, serve-expired and cache sizes against `server-overrides.conf`; root servers over UDP and TCP; DNSSEC (`ad` flag for `example.com`, SERVFAIL for `dnssec-failed.org`); cache hits increase; hit rate and selected stats |
+| 4. Redis cache | `maxmemory` and `maxmemory-policy` against the `compose.yaml` command; used and peak memory, keys, evictions, hits and misses |
+| 5. Local domain | Every `a-records.conf` record through Unbound against its `IP_*` value in `.env`; one sample per `IP_*` through AdGuard; healthcheck canary; NXDOMAIN for an unknown name; HTTPS (type 65) is NOERROR, not SERVFAIL; public view of internal names, with a WARN for a private address in public DNS |
+| 6. AdGuard API | Version, protection enabled, statistics, answers per upstream (WARN when a fallback answered), last 500 query-log entries: SERVFAIL count, queries slower than 1 s, top SERVFAIL names, recently blocked names. Needs `jq` on the host (TrueNAS ships `/usr/bin/jq`) |
+| 7. Container logs | Lines matching error, fail or warn from the last hour |
+| 8. Lookups | Only when names are given |
+
+Every line starts with `PASS`, `FAIL`, `WARN` or `INFO`, and the report ends with `Result: X passed, Y failed, Z warnings`. A `FAIL` is a check that did not get the expected result; start with the first one, because a stopped or unhealthy container also fails later checks that depend on it. A `WARN` needs a look but is not necessarily broken, for example a pending deploy or a fallback upstream that answered. The exit code is `0` with no `FAIL`, `1` with at least one, and `2` on a usage error.
+
+If the header shows `NAS IP: unknown`, section 2 reports a `FAIL`; rerun with `-i <NAS IP>`, the address AdGuard listens on.
+
+Expected values come from tracked config (`compose.yaml`, `server-overrides.conf`, `a-records.conf`), so Renovate bumps and config changes need no script edits. Client-side queries run with `drill` in a throwaway `--network host` container from the running Unbound image. Only about 20 queries go through AdGuard, well under its rate limit; the bulk internal-record check queries Unbound directly.
+
+Review the output before sharing it. The domain is printed as `<DOMAINNAME>` unless `-S` is given, and only `DOMAINNAME` and the `IP_*` values are read from `.env`. The Redis password goes from `docker inspect` into an unexported variable and reaches `redis-cli` on stdin, never on argv, in the environment or in the output (see [Sudo Audit Logging and Secret Hygiene](https://github.com/DevSecNinja/truenas-apps/blob/main/docs/INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Other query names, container log lines and private addresses such as the NAS IP do appear, so redact anything you consider sensitive.
 
 ## Multi-Server Deployment
 
@@ -196,3 +240,13 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 ## Upgrade Notes
 
 No special upgrade procedures are required for this stack. AdGuard Home and Unbound handle schema and data migrations automatically on startup. Image updates are managed by Renovate via digest-pinning PRs.
+
+### v0.107.79: `tls.strict_sni_check` Deprecated
+
+AdGuard Home v0.107.79 deprecated `tls.strict_sni_check` with no replacement (see the upstream [CHANGELOG](https://github.com/AdguardTeam/AdGuardHome/blob/master/CHANGELOG.md)). The key was removed from `config/conf/AdGuardHome.yaml`, and `adguard-init` applies the change on the next deploy. Behaviour is unchanged: the key defaults to `false` when absent, matching the previous explicit value, and only applies when `tls.enabled` is `true`. TLS is disabled in this stack because DoT/DoH is not configured yet. If DoT/DoH is added later, note that strict SNI checking has no supported replacement setting. v0.107.79 logs no deprecation warning for the key, and it still writes `strict_sni_check: false` back into the runtime copy in `data/conf` when it migrates the config on startup. That is expected until upstream removes the field.
+
+Verify after deploy:
+
+1. `docker logs adguard` shows a normal start (`AdGuard Home is available at the following addresses` and `dnsproxy: starting dns proxy server`) with no error mentioning `strict_sni_check` or `failed to parse configuration file`.
+2. `docker inspect --format '{{.State.Health.Status}}' adguard` returns `healthy`.
+3. A DNS query via the host resolves, e.g. `dig @<host-ip> example.com +short` returns an answer.

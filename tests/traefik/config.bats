@@ -29,11 +29,15 @@ setup() {
     assert_output 'metrics PathPrefix(`/metrics`) prometheus@internal'
 }
 
-@test "the metrics entrypoint keeps the Alloy-only ipAllowList" {
+@test "the metrics entrypoint admits only the collectors' pinned subnets" {
     run yq -r '.entryPoints.metrics.http.middlewares | join(",")' "${TRAEFIK_YML}"
     assert_output "metrics-ipallowlist@file"
+    local alloy vmagent
+    alloy="$(yq -r '.networks."alloy-frontend".ipam.config[0].subnet' "${REPO_ROOT}/services/alloy/compose.yaml")"
+    vmagent="$(yq -r '.networks."vmagent-frontend".ipam.config[0].subnet' "${REPO_ROOT}/services/vmagent/compose.yaml")"
     run yq -r '.http.middlewares["metrics-ipallowlist"].ipAllowList.sourceRange | join(",")' "${RULES}/middlewares.yml"
-    assert_output "172.30.100.8/29"
+    assert_output "${alloy},${vmagent}"
+    assert_output "172.30.100.8/29,172.30.100.144/29"
     run yq -r '.services.traefik.ports | join(",")' "${REPO_ROOT}/services/traefik/compose.yaml"
     refute_output --partial "8082"
 }
@@ -210,7 +214,7 @@ setup() {
 }
 
 @test "permissionsPolicy grants (self) only to apps whose UI uses the feature" {
-    # Every headers middleware sets the five features; a grant needs upstream
+    # Every secure-headers middleware sets the five features; a grant needs upstream
     # evidence in middlewares.yml. AirTrail is pinned in tests/airtrail.
     local deny="camera=(), geolocation=(), microphone=(), payment=(), usb=()"
     local expected=(

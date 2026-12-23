@@ -1,0 +1,2 @@
+run.bats tests the by-hand host test runner with mocked docker and zfs. It has
+no pre-commit hook: only CI runs it, and the scenarios run on the server.
