@@ -1,6 +1,11 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Global gitleaks allowlist"
 regexes = ["\\d+/api/verify"]
+
+[[allowlists]]
+description = "A secret that is exactly a semver Alpine image tag (valkey:8.1.10-alpine3.24) is not a credential"
+regexTarget = "secret"
+regexes = ['''^\d+\.\d+\.\d+-alpine\d+(?:\.\d+)*$''']

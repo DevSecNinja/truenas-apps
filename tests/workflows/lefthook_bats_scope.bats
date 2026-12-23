@@ -115,15 +115,19 @@ assert_skips() {
     assert_skips tests/pocket-id
 }
 
-@test "shared DNS records and the Alloy config select only the tests that read them" {
+@test "shared DNS records and the collector configs select only the tests that read them" {
     run "${SCRIPT}" --print services/adguard/config/unbound/conf.d/a-records.conf
     [ "${status}" -eq 0 ]
     assert_selects tests/pocket-id tests/airtrail/integration
     [ "${output}" != "${FULL_SUITE}" ]
 
-    run "${SCRIPT}" --print services/alloy/config/config.alloy
+    run "${SCRIPT}" --print services/vmagent/config/scrape.yml
     [ "${status}" -eq 0 ]
     assert_selects tests/airtrail/integration
+    [ "${output}" != "${FULL_SUITE}" ]
+
+    run "${SCRIPT}" --print services/alloy/config/metrics.alloy
+    [ "${status}" -eq 0 ]
     [ "${output}" != "${FULL_SUITE}" ]
 }
 
@@ -318,5 +322,5 @@ EOF
     grep -Fxq 'services/airtrail/**' <<<"${globs}"
     grep -Fxq 'tests/airtrail/**' <<<"${globs}"
     grep -Fxq 'services/adguard/config/unbound/**' <<<"${globs}"
-    grep -Fxq 'services/alloy/config/config.alloy' <<<"${globs}"
+    grep -Fxq 'services/vmagent/config/**' <<<"${globs}"
 }

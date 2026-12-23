@@ -12,14 +12,14 @@ Traditional NVRs record continuously and leave you to scrub through hours of foo
 
 ## Access
 
-| URL                             | Description                   |
-| ------------------------------- | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://frigate.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
-| Port | Protocol  | Description      |
-| ---- | --------- | ---------------- |
-| 8554 | RTSP      | RTSP restreaming |
-| 8555 | TCP + UDP | WebRTC           |
+| Port | Protocol | Description |
+| - | - | - |
+| 8554 | RTSP | RTSP restreaming |
+| 8555 | TCP + UDP | WebRTC |
 
 ## Architecture
 
@@ -37,10 +37,10 @@ Frigate runs as root because it requires direct access to hardware devices (GPU 
 
 ### Services
 
-| Container      | Role                                                              |
-| -------------- | ----------------------------------------------------------------- |
+| Container | Role |
+| - | - |
 | `frigate-init` | One-shot init: seeds `config.yml` into `./data/config/` (`cp -n`) |
-| `frigate`      | NVR with AI object detection, RTSP restreaming, and WebRTC        |
+| `frigate` | NVR with AI object detection, RTSP restreaming, and WebRTC |
 
 ### Hardware Acceleration
 

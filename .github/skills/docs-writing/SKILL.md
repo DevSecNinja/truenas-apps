@@ -30,7 +30,7 @@ All new `docs/*.md` files must be added to the `nav:` block in `mkdocs.yml`. Wit
 
 - **Indent**: 4 spaces for Markdown files (enforced by `.editorconfig` and `dprint`).
 - **Line endings**: LF, trailing newline required.
-- **Table alignment**: `dprint` auto-formats tables — run `mise exec -- dprint fmt FILE` after editing tables rather than aligning by hand.
+- **Tables**: `dprint` writes one space on each side of every cell (`table.cellPadding: "space"`) instead of aligning columns, so adding a row changes one line and doesn't re-pad the whole table. Don't align columns by hand; run `mise exec -- dprint fmt FILE` after editing a table.
 - **Admonitions**: Use MkDocs Material admonition syntax for callouts — they render as styled boxes on the site and are readable as plain text in editors.
 
   ```markdown

@@ -4,6 +4,8 @@
 # network. Docker is reached only through the read-only vector-docker-proxy.
 # vector-journal ships the host's systemd journal the same way. Replaces
 # Alloy's Docker log and journal pipelines on svlnas; svlazext keeps Alloy.
+# vector-syslog receives TrueNAS's remote syslog on loopback for the
+# middleware and audit logs that bypass the journal.
 
 services:
   # Validates the deploy-time secret, then prepares Vector's data directories
@@ -37,8 +39,8 @@ services:
             exit 1
             ;;
         esac
-        mkdir -p /data/vector /data/vector-journal
-        chown 3146:3146 /data/vector /data/vector-journal
+        mkdir -p /data/vector /data/vector-journal /data/vector-syslog
+        chown 3146:3146 /data/vector /data/vector-journal /data/vector-syslog
     volumes:
       - ./data:/data
     healthcheck:
@@ -46,7 +48,7 @@ services:
         - "CMD"
         - "test"
         - "-d"
-        - "/data/vector-journal"
+        - "/data/vector-syslog"
       interval: 10s
       timeout: 5s
       retries: 3
@@ -185,6 +187,68 @@ services:
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
       # Config hash — triggers container recreation when ./config changes
       - "config.sha256=${CONFIG_HASH:-}"
+
+  # TrueNAS remote syslog (System > Advanced Settings > Syslog) for the
+  # middleware and audit logs that syslog-ng writes past the journal. Same DHI
+  # image and digest as `vector`. The port is published on loopback only:
+  # TrueNAS sends to 127.0.0.1:5514, and nothing on the LAN can reach it.
+  # No access to the Docker API or the journal.
+  vector-syslog:
+    image: dhi.io/vector:0.64.0-debian13@sha256:ca9125009683649bc4a7bef9f3eeef202b9432aa9f5b6b4c3bfa23d286225120
+    container_name: vector-syslog
+    hostname: vector-syslog
+    depends_on:
+      vector-init:
+        condition: service_completed_successfully
+    user: "3146:3146" # svc-app-vector
+    env_file:
+      - path: ../shared/env/tz.env
+    environment:
+      - HOSTNAME_OVERRIDE=svlnas
+    command:
+      - --config
+      - /etc/vector/syslog.yaml
+    restart: on-failure:3
+    ports:
+      - "127.0.0.1:5514:5514/tcp" # TrueNAS syslog-ng; loopback only
+    networks:
+      - vector-frontend
+      # Push path to victoria-logs; internal, no Traefik.
+      - victoria-backend
+    mem_limit: ${VECTOR_SYSLOG_MEM_LIMIT:-128m}
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./config:/etc/vector:ro
+      # Sink disk buffer.
+      - ./data/vector-syslog:/var/lib/vector
+    healthcheck:
+      # Distroless image without a shell or probe tools; Gatus probes /health.
+      disable: true
+    labels:
+      # Traefik: Gatus health check only (no UI)
+      - "traefik.enable=true"
+      - "traefik.docker.network=vector-frontend"
+      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      - "traefik.http.routers.vector-syslog-monitor.rule=Host(`vector-syslog.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)"
+      - "traefik.http.routers.vector-syslog-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.vector-syslog-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.vector-syslog-monitor.service=vector-syslog-svc"
+      - "traefik.http.services.vector-syslog-svc.loadbalancer.server.port=8686"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/health"
+      - "gatus.headers.Host=vector-syslog.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Config hash — triggers container recreation when ./config changes
+      - "config.sha256=${CONFIG_HASH:-}"
+
   # Read-only Docker API for Vector's docker_logs source. Same flags as
   # alloy-docker-proxy, minus NETWORKS (Vector does not query networks).
   # LinuxServer socket-proxy runs as root by design (requires Docker socket access).

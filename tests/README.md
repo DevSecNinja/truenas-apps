@@ -66,14 +66,14 @@ by Renovate.
 
 ### With go-task (preferred)
 
-| Command                               | What it runs                                          |
-| ------------------------------------- | ----------------------------------------------------- |
-| `task test`                           | All DCCD and SOPS tests; DCCD E2E is skipped locally  |
-| `task test:unit`                      | DCCD and SOPS unit tests                              |
-| `task test:integration`               | DCCD and SOPS integration tests                       |
-| `task test:e2e`                       | DCCD E2E tests (sets `DCCD_E2E=1` automatically)      |
-| `task test:file -- path/to/test.bats` | A single test file                                    |
-| `task test:ci`                        | DCCD unit and integration tests with JUnit XML output |
+| Command | What it runs |
+| - | - |
+| `task test` | All DCCD and SOPS tests; DCCD E2E is skipped locally |
+| `task test:unit` | DCCD and SOPS unit tests |
+| `task test:integration` | DCCD and SOPS integration tests |
+| `task test:e2e` | DCCD E2E tests (sets `DCCD_E2E=1` automatically) |
+| `task test:file -- path/to/test.bats` | A single test file |
+| `task test:ci` | DCCD unit and integration tests with JUnit XML output |
 
 ### With mise
 
@@ -106,17 +106,17 @@ command (docker, git, sops, curl, etc.) is mocked. These tests are fast and dete
 
 Each file tests a single function:
 
-| File                             | Function under test           |
-| -------------------------------- | ----------------------------- |
-| `quiet_mode.bats`                | quiet mode buffering          |
-| `ensure_sops.bats`               | `ensure_sops()`               |
-| `decrypt_sops_files.bats`        | `decrypt_sops_files()`        |
-| `parse_server_apps.bats`         | `parse_server_apps()`         |
-| `get_project_image_info.bats`    | `get_project_image_info()`    |
-| `log_image_changes.bats`         | `log_image_changes()`         |
-| `remove_compose_project.bats`    | `remove_compose_project()`    |
+| File | Function under test |
+| - | - |
+| `quiet_mode.bats` | quiet mode buffering |
+| `ensure_sops.bats` | `ensure_sops()` |
+| `decrypt_sops_files.bats` | `decrypt_sops_files()` |
+| `parse_server_apps.bats` | `parse_server_apps()` |
+| `get_project_image_info.bats` | `get_project_image_info()` |
+| `log_image_changes.bats` | `log_image_changes()` |
+| `remove_compose_project.bats` | `remove_compose_project()` |
 | `cleanup_orphaned_projects.bats` | `cleanup_orphaned_projects()` |
-| `flush_output_buffer.bats`       | `flush_output_buffer()`       |
+| `flush_output_buffer.bats` | `flush_output_buffer()` |
 | `report_cd_status_to_gatus.bats` | `report_cd_status_to_gatus()` |
 
 ### Integration tests (`tests/dccd/integration/`)
@@ -125,19 +125,19 @@ Integration tests exercise multiple functions working together or test the scrip
 External commands are still mocked, but tests verify end-to-end behaviour of larger workflows
 like option parsing, deploy orchestration, and cleanup.
 
-| File                    | Workflow under test                |
-| ----------------------- | ---------------------------------- |
-| `option_parsing.bats`   | `getopts` argument parsing         |
-| `deploy_standard.bats`  | Standard (non-TrueNAS) deploy flow |
-| `deploy_truenas.bats`   | TrueNAS-mode deploy flow           |
-| `deploy_server.bats`    | Multi-server deploy (`-S` flag)    |
-| `decrypt_only.bats`     | Decrypt-only mode (`-D` flag)      |
-| `remove_mode.bats`      | App removal (`-R` flag)            |
-| `orphan_cleanup.bats`   | Orphaned project auto-cleanup      |
-| `traefik_ordering.bats` | Traefik deploy-last ordering       |
-| `quiet_mode.bats`       | Quiet/buffered output mode         |
-| `root_guard.bats`       | Root-user rejection guard          |
-| `edge_cases.bats`       | Edge cases and error handling      |
+| File | Workflow under test |
+| - | - |
+| `option_parsing.bats` | `getopts` argument parsing |
+| `deploy_standard.bats` | Standard (non-TrueNAS) deploy flow |
+| `deploy_truenas.bats` | TrueNAS-mode deploy flow |
+| `deploy_server.bats` | Multi-server deploy (`-S` flag) |
+| `decrypt_only.bats` | Decrypt-only mode (`-D` flag) |
+| `remove_mode.bats` | App removal (`-R` flag) |
+| `orphan_cleanup.bats` | Orphaned project auto-cleanup |
+| `traefik_ordering.bats` | Traefik deploy-last ordering |
+| `quiet_mode.bats` | Quiet/buffered output mode |
+| `root_guard.bats` | Root-user rejection guard |
+| `edge_cases.bats` | Edge cases and error handling |
 
 ### SOPS secret tests (`tests/sops-secrets/`)
 
@@ -195,11 +195,11 @@ mise exec -- bats tests/host-init/
 End-to-end tests use **real Docker containers** — no mocks. They create temporary compose stacks,
 run actual `docker compose` commands, and verify container state.
 
-| File                       | Scenario                              |
-| -------------------------- | ------------------------------------- |
-| `deploy_real.bats`         | Real deploy with health check waiting |
-| `remove_real.bats`         | Real app teardown                     |
-| `orphan_cleanup_real.bats` | Real orphan detection and cleanup     |
+| File | Scenario |
+| - | - |
+| `deploy_real.bats` | Real deploy with health check waiting |
+| `remove_real.bats` | Real app teardown |
+| `orphan_cleanup_real.bats` | Real orphan detection and cleanup |
 
 E2E tests are **skipped by default** in local development. To run them:
 
@@ -258,15 +258,15 @@ sudo bash tests/host/run.sh run db-backup-v5 --yes  # run it; paste the === host
 cd / && rm -rf /tmp/truenas-apps-hosttest
 ```
 
-| Command                                      | What it does                                                   |
-| -------------------------------------------- | -------------------------------------------------------------- |
-| `run.sh list`                                | Scenarios and leftovers from earlier runs                      |
-| `run.sh plan <scenario>`                     | Dry run: guards, isolation check and missing host tools        |
-| `run.sh run <scenario> --yes`                | Run it; without `--yes` this is `plan`                         |
-| `run.sh run <scenario> --yes --zfs <parent>` | Scratch on a throwaway child dataset instead of `/tmp`         |
-| `run.sh run <scenario> --yes --keep`         | Keep the scratch directory for debugging (remove with `clean`) |
-| `run.sh clean [--yes]`                       | Remove leftovers; without `--yes` it only lists them           |
-| `run.sh check`                               | Static isolation check of every scenario (also runs in CI)     |
+| Command | What it does |
+| - | - |
+| `run.sh list` | Scenarios and leftovers from earlier runs |
+| `run.sh plan <scenario>` | Dry run: guards, isolation check and missing host tools |
+| `run.sh run <scenario> --yes` | Run it; without `--yes` this is `plan` |
+| `run.sh run <scenario> --yes --zfs <parent>` | Scratch on a throwaway child dataset instead of `/tmp` |
+| `run.sh run <scenario> --yes --keep` | Keep the scratch directory for debugging (remove with `clean`) |
+| `run.sh clean [--yes]` | Remove leftovers; without `--yes` it only lists them |
+| `run.sh check` | Static isolation check of every scenario (also runs in CI) |
 
 Isolation, for every run:
 
@@ -287,8 +287,8 @@ Isolation, for every run:
   `<parent>/hosttest-<run id>` and only destroys datasets whose name and
   `org.devsecninja:hosttest` property both match a run id.
 
-| Scenario       | What it proves on the host                                                                                                                                                                                 |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scenario | What it proves on the host |
+| - | - |
 | `db-backup-v5` | nfrastack/db-backup v5 PostgreSQL and SQLite backups, AGE decrypt, restore and a consistent dump under writes, by running `scripts/gha-backup-restore-test-v5.sh` (the CI test) with a non-root backup UID |
 
 A new scenario is `tests/host/<name>/scenario.sh`: exit 0 on pass, list host tools on a
@@ -341,16 +341,16 @@ teardown() {
 
 **`mocks.bash`** provides:
 
-| Function                                        | Purpose                                                  |
-| ----------------------------------------------- | -------------------------------------------------------- |
-| `create_mock <cmd> [exit_code] [stdout]`        | Create a stub that logs calls and returns fixed output   |
-| `create_sequential_mock <cmd> <exit1:out1> ...` | Stub that returns different output on each call          |
-| `create_default_mocks`                          | Creates stubs for docker, git, curl, dig, sops, sudo, yq |
-| `assert_mock_called <cmd>`                      | Assert a mock was called at least once                   |
-| `assert_mock_not_called <cmd>`                  | Assert a mock was never called                           |
-| `assert_mock_called_with <cmd> <substring>`     | Assert a mock was called with specific arguments         |
-| `get_mock_call_count <cmd>`                     | Return the number of times a mock was called             |
-| `get_mock_call_args <cmd>`                      | Return all recorded call arguments                       |
+| Function | Purpose |
+| - | - |
+| `create_mock <cmd> [exit_code] [stdout]` | Create a stub that logs calls and returns fixed output |
+| `create_sequential_mock <cmd> <exit1:out1> ...` | Stub that returns different output on each call |
+| `create_default_mocks` | Creates stubs for docker, git, curl, dig, sops, sudo, yq |
+| `assert_mock_called <cmd>` | Assert a mock was called at least once |
+| `assert_mock_not_called <cmd>` | Assert a mock was never called |
+| `assert_mock_called_with <cmd> <substring>` | Assert a mock was called with specific arguments |
+| `get_mock_call_count <cmd>` | Return the number of times a mock was called |
+| `get_mock_call_args <cmd>` | Return all recorded call arguments |
 
 ### The source guard (`DCCD_TESTING=1`)
 
@@ -381,11 +381,11 @@ This avoids modifying `dccd.sh` for testability — the same script runs in prod
 
 Tests run automatically on pull requests and can also be started manually.
 
-| Workflow            | File                             | What it runs             |
-| ------------------- | -------------------------------- | ------------------------ |
-| Tests               | `.github/workflows/test.yml`     | Caller workflow          |
-| BATS (reusable)     | `.github/workflows/bats.yml`     | Unit + integration tests |
-| BATS E2E (reusable) | `.github/workflows/bats-e2e.yml` | E2E tests with Docker    |
+| Workflow | File | What it runs |
+| - | - | - |
+| Tests | `.github/workflows/test.yml` | Caller workflow |
+| BATS (reusable) | `.github/workflows/bats.yml` | Unit + integration tests |
+| BATS E2E (reusable) | `.github/workflows/bats-e2e.yml` | E2E tests with Docker |
 
 The test caller workflow (`.github/workflows/test.yml`) invokes both reusable workflows. Unit and
 integration tests run in a standard runner after `mise-action` installs the pinned tools, including
@@ -416,7 +416,8 @@ shared scripts and unknown paths select the full unit suite. A change to any fil
 `services/<name>/` also runs every unit directory whose tests or helpers mention `services/<name>`.
 For example, the Immich, Pocket ID and AirTrail tests read Traefik's Compose file, and
 `tests/traefik/config.bats` reads the Traefik Forward Auth config. The shared DNS records
-(`services/adguard/config/unbound/`) and the Alloy config (`services/alloy/config/config.alloy`)
+(`services/adguard/config/unbound/`) and the collector configs (`services/alloy/config/*.alloy`,
+`services/vmagent/config/`)
 run only the tests that read them, such as the Pocket ID and AirTrail tests. Every Compose
 change also runs the tests that check every Compose file. Today these are
 `tests/dccd/unit/compose_image_discovery.bats`, the Traefik `config.bats`, `egress_proxy.bats` and

@@ -12,9 +12,9 @@ Google Photos and iCloud lock your personal photos into proprietary ecosystems w
 
 ## Access
 
-| URL                                   | Description                                                                           |
-| ------------------------------------- | ------------------------------------------------------------------------------------- |
-| `https://photos.${DOMAINNAME}`        | Web UI (Traefik forward-auth + Immich OAuth)                                          |
+| URL | Description |
+| - | - |
+| `https://photos.${DOMAINNAME}` | Web UI (Traefik forward-auth + Immich OAuth) |
 | `https://photos-mobile.${DOMAINNAME}` | Mobile app endpoint (no Traefik forward-auth — Immich handles its own authentication) |
 
 TREK's Immich photo provider uses the internal-only router `immich-api-trek` on
@@ -56,18 +56,18 @@ Key settings in `config/immich.yaml`:
 
 ### Services
 
-| Container                 | Role                                                                                                                                                      |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `immich-init`             | One-shot init: chowns all writable paths to `3106:3202` and substitutes config placeholders                                                               |
-| `immich-server`           | Main API server and web UI                                                                                                                                |
-| `immich-schema-check`     | Post-rollout database check: runs `immich-admin schema-check` once `immich-server` is healthy; fails the deploy on schema drift or pending migrations     |
-| `immich-machine-learning` | Face recognition, CLIP embeddings, smart search                                                                                                           |
-| `immich-server-proxy`     | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID                                                                           |
-| `immich-ml-proxy`         | Squid egress proxy for `immich-machine-learning`; allows HTTPS only to model download hosts                                                               |
-| `immich-redis`            | Valkey (Redis-compatible) — job queue cache, ephemeral only                                                                                               |
-| `immich-db`               | Custom Postgres with pgvecto.rs and vectorchord vector extensions                                                                                         |
-| `immich-db-backup`        | One-shot nightly backup sidecar (restarted by `dccd.sh`, then exits)                                                                                      |
-| `immich-db-exporter`      | `postgres_exporter` sidecar — exposes Postgres metrics on `immich-backend:9187` for Alloy to scrape (reuses `IMMICH_DB_PASSWORD`; no host port published) |
+| Container | Role |
+| - | - |
+| `immich-init` | One-shot init: chowns all writable paths to `3106:3202` and substitutes config placeholders |
+| `immich-server` | Main API server and web UI |
+| `immich-schema-check` | Post-rollout database check: runs `immich-admin schema-check` once `immich-server` is healthy; fails the deploy on schema drift or pending migrations |
+| `immich-machine-learning` | Face recognition, CLIP embeddings, smart search |
+| `immich-server-proxy` | Squid egress proxy for `immich-server`; allows HTTPS only to Microsoft Entra ID |
+| `immich-ml-proxy` | Squid egress proxy for `immich-machine-learning`; allows HTTPS only to model download hosts |
+| `immich-redis` | Valkey (Redis-compatible) — job queue cache, ephemeral only |
+| `immich-db` | Custom Postgres with pgvecto.rs and vectorchord vector extensions |
+| `immich-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`, then exits) |
+| `immich-db-exporter` | `postgres_exporter` sidecar: exposes Postgres metrics on `immich-backend:9187` for vmagent to scrape as job `postgres_immich` (reuses `IMMICH_DB_PASSWORD`; no host port published) |
 
 ### Init Container
 
@@ -104,24 +104,24 @@ flowchart LR
     MP -->|immich-ml-egress| Models[Hugging Face and ModelScope]
 ```
 
-| Network                  | Internal | Members                                                                               |
-| ------------------------ | -------- | ------------------------------------------------------------------------------------- |
-| `immich-ingress`         | Yes      | `immich-server`, Traefik                                                              |
-| `immich-backend`         | Yes      | Server, ML, Redis, Postgres, exporter, backup, schema check, and Alloy (metrics only) |
-| `immich-server-outbound` | Yes      | `immich-server`, `immich-server-proxy`                                                |
-| `immich-server-egress`   | No       | `immich-server-proxy` only                                                            |
-| `immich-ml-outbound`     | Yes      | `immich-machine-learning`, `immich-ml-proxy`                                          |
-| `immich-ml-egress`       | No       | `immich-ml-proxy` only                                                                |
+| Network | Internal | Members |
+| - | - | - |
+| `immich-ingress` | Yes | `immich-server`, Traefik |
+| `immich-backend` | Yes | Server, ML, Redis, Postgres, exporter, backup, schema check, and vmagent (metrics only) |
+| `immich-server-outbound` | Yes | `immich-server`, `immich-server-proxy` |
+| `immich-server-egress` | No | `immich-server-proxy` only |
+| `immich-ml-outbound` | Yes | `immich-machine-learning`, `immich-ml-proxy` |
+| `immich-ml-egress` | No | `immich-ml-proxy` only |
 
 #### Allowlists
 
-| Proxy                 | Allowed host                | Used for                                                                    |
-| --------------------- | --------------------------- | --------------------------------------------------------------------------- |
-| `immich-server-proxy` | `login.microsoftonline.com` | OIDC discovery, token exchange, JWKS                                        |
-| `immich-server-proxy` | `graph.microsoft.com`       | OIDC userinfo and profile picture                                           |
-| `immich-ml-proxy`     | `huggingface.co`            | CLIP and facial recognition models via `huggingface_hub`                    |
-| `immich-ml-proxy`     | `.hf.co`                    | Hugging Face CDN hosts that model file downloads redirect to                |
-| `immich-ml-proxy`     | `.modelscope.cn`            | RapidOCR models; `www.modelscope.cn` redirects to `cdn-lfs-*.modelscope.cn` |
+| Proxy | Allowed host | Used for |
+| - | - | - |
+| `immich-server-proxy` | `login.microsoftonline.com` | OIDC discovery, token exchange, JWKS |
+| `immich-server-proxy` | `graph.microsoft.com` | OIDC userinfo and profile picture |
+| `immich-ml-proxy` | `huggingface.co` | CLIP and facial recognition models via `huggingface_hub` |
+| `immich-ml-proxy` | `.hf.co` | Hugging Face CDN hosts that model file downloads redirect to |
+| `immich-ml-proxy` | `.modelscope.cn` | RapidOCR models; `www.modelscope.cn` redirects to `cdn-lfs-*.modelscope.cn` |
 
 A leading dot matches the domain and all of its subdomains. Both configs also deny private, loopback, link-local, and other special-use destinations, even for allowlisted names.
 
@@ -131,13 +131,13 @@ A leading dot matches the domain and all of its subdomains. Both configs also de
 
 #### Client Settings
 
-| Container                 | Variable                    | Value                                         |
-| ------------------------- | --------------------------- | --------------------------------------------- |
-| `immich-server`           | `NODE_USE_ENV_PROXY`        | `1`                                           |
-| `immich-server`           | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-server-proxy:3128`             |
-| `immich-server`           | `NO_PROXY`                  | `localhost,127.0.0.1,immich-machine-learning` |
-| `immich-machine-learning` | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-ml-proxy:3128`                 |
-| `immich-machine-learning` | `NO_PROXY`                  | `localhost,127.0.0.1`                         |
+| Container | Variable | Value |
+| - | - | - |
+| `immich-server` | `NODE_USE_ENV_PROXY` | `1` |
+| `immich-server` | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-server-proxy:3128` |
+| `immich-server` | `NO_PROXY` | `localhost,127.0.0.1,immich-machine-learning` |
+| `immich-machine-learning` | `HTTP_PROXY`, `HTTPS_PROXY` | `http://immich-ml-proxy:3128` |
+| `immich-machine-learning` | `NO_PROXY` | `localhost,127.0.0.1` |
 
 `NODE_USE_ENV_PROXY=1` is required: the built-in `fetch` in Node 24 ignores the proxy variables without it. `immich-machine-learning` in `NO_PROXY` keeps server-to-ML requests direct over `immich-backend`.
 
@@ -188,11 +188,11 @@ The Immich policy allows the map styles and tiles at `tiles.immich.cloud`. Map t
 All Immich media is stored under a single bind-mount on archive-pool. Immich creates its subdirectory
 layout (`library/`, `thumbs/`, `encoded-video/`, etc.) automatically within that tree.
 
-| What              | Host Path                                 | Pool         | Backed up?                    |
-| ----------------- | ----------------------------------------- | ------------ | ----------------------------- |
-| All media         | `/mnt/archive-pool/private/photos/immich` | archive-pool | ✅ ZFS snapshots              |
-| ML model cache    | `./data/model-cache`                      | vm-pool SSD  | ❌ Regeneratable              |
-| Postgres database | `./data/db`                               | vm-pool SSD  | ✅ `immich-db-backup` sidecar |
+| What | Host Path | Pool | Backed up? |
+| - | - | - | - |
+| All media | `/mnt/archive-pool/private/photos/immich` | archive-pool | ✅ ZFS snapshots |
+| ML model cache | `./data/model-cache` | vm-pool SSD | ❌ Regeneratable |
+| Postgres database | `./data/db` | vm-pool SSD | ✅ `immich-db-backup` sidecar |
 
 Thumbnails and encoded video are regeneratable but stored on archive-pool alongside the originals.
 This avoids cross-pool Docker nested bind mounts, which are unreliable on TrueNAS/ZFS due to mount
@@ -319,11 +319,11 @@ After registration:
 
 `config/immich.yaml` sets `oauth.roleClaim: immich_role`, which is also Immich's default. Since Immich v3.1.0 ([immich-app/immich#29991](https://github.com/immich-app/immich/pull/29991)), Immich re-evaluates this claim on every OAuth login and accepts a string or an array:
 
-| `immich_role` claim          | Existing account | New account  |
-| ---------------------------- | ---------------- | ------------ |
-| Includes `admin`             | Admin            | Admin        |
-| Includes `user`, not `admin` | Regular user     | Regular user |
-| Missing or any other value   | Unchanged        | Regular user |
+| `immich_role` claim | Existing account | New account |
+| - | - | - |
+| Includes `admin` | Admin | Admin |
+| Includes `user`, not `admin` | Regular user | Regular user |
+| Missing or any other value | Unchanged | Regular user |
 
 A missing claim therefore changes nothing, and a new account is never an admin unless the identity provider sends `admin`. Immich requests the `profile` scope (`openid email profile`), which Pocket ID requires before it adds custom claims to the token.
 
@@ -344,10 +344,10 @@ Pocket ID v2.19.3 can set custom claims on users and on groups. Values that pars
 
 The design uses two disjoint groups:
 
-| Pocket ID group | Custom claim            | Immich role  |
-| --------------- | ----------------------- | ------------ |
-| `immich-admins` | `immich_role` = `admin` | Admin        |
-| `immich-users`  | `immich_role` = `user`  | Regular user |
+| Pocket ID group | Custom claim | Immich role |
+| - | - | - |
+| `immich-admins` | `immich_role` = `admin` | Admin |
+| `immich-users` | `immich_role` = `user` | Regular user |
 
 - Add both groups to the Allowed User Groups of the `Immich` OIDC client
 - Put each person in exactly one of the two groups
@@ -404,26 +404,26 @@ The next login re-applies the claim, so this only lasts if the group membership 
 
 ## Volumes
 
-| Container Path        | Host Path                                 | Mode | Purpose                                    |
-| --------------------- | ----------------------------------------- | ---- | ------------------------------------------ |
-| `/usr/src/app/upload` | `/mnt/archive-pool/private/photos/immich` | rw   | All media (library, thumbs, encoded video) |
-| `/config/immich.yaml` | `./data/immich.yaml`                      | ro   | Processed config file (from envsubst)      |
-| `/cache`              | `./data/model-cache`                      | rw   | ML model cache (vm-pool SSD)               |
-| `/var/lib/postgresql` | `./data/db`                               | rw   | Postgres database                          |
-| `/backup`             | `./backups/db-backup`                     | rw   | Nightly encrypted database backups         |
+| Container Path | Host Path | Mode | Purpose |
+| - | - | - | - |
+| `/usr/src/app/upload` | `/mnt/archive-pool/private/photos/immich` | rw | All media (library, thumbs, encoded video) |
+| `/config/immich.yaml` | `./data/immich.yaml` | ro | Processed config file (from envsubst) |
+| `/cache` | `./data/model-cache` | rw | ML model cache (vm-pool SSD) |
+| `/var/lib/postgresql` | `./data/db` | rw | Postgres database |
+| `/backup` | `./backups/db-backup` | rw | Nightly encrypted database backups |
 
 ## Secrets
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time).
 To add or change values, run `sops services/immich/secret.sops.env`.
 
-| Variable                     | Purpose                                                                     |
-| ---------------------------- | --------------------------------------------------------------------------- |
-| `DOMAINNAME`                 | Base domain for Traefik routing rules and config file substitution          |
-| `IMMICH_DB_PASSWORD`         | Postgres password for the `immich` user                                     |
-| `IMMICH_REDIS_PASSWORD`      | Valkey (Redis) password                                                     |
-| `DB_ENC_PASSPHRASE`          | Encryption passphrase for database backups                                  |
-| `NOTIFICATIONS_EMAIL_*`      | SMTP settings for backup job email alerts                                   |
-| `IMMICH_OAUTH_CLIENT_ID`     | Entra ID app registration client ID                                         |
-| `IMMICH_OAUTH_CLIENT_SECRET` | Entra ID app registration client secret                                     |
-| `IMMICH_OAUTH_ISSUER_URL`    | Entra ID OIDC issuer — `https://login.microsoftonline.com/<TENANT_ID>/v2.0` |
+| Variable | Purpose |
+| - | - |
+| `DOMAINNAME` | Base domain for Traefik routing rules and config file substitution |
+| `IMMICH_DB_PASSWORD` | Postgres password for the `immich` user |
+| `IMMICH_REDIS_PASSWORD` | Valkey (Redis) password |
+| `DB_ENC_PASSPHRASE` | Encryption passphrase for database backups |
+| `NOTIFICATIONS_EMAIL_*` | SMTP settings for backup job email alerts |
+| `IMMICH_OAUTH_CLIENT_ID` | Entra ID app registration client ID |
+| `IMMICH_OAUTH_CLIENT_SECRET` | Entra ID app registration client secret |
+| `IMMICH_OAUTH_ISSUER_URL` | Entra ID OIDC issuer — `https://login.microsoftonline.com/<TENANT_ID>/v2.0` |
