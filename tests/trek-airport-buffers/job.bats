@@ -1,0 +1,357 @@
+#!/usr/bin/env bats
+# Exercises services/trek-airport-buffers/config/trek_airport_buffers.py
+# against an in-memory fake of TREK's OAuth token and MCP endpoints
+# (tests/trek-airport-buffers/helpers). No network, containers or real
+# credentials are used; all trip data is synthetic.
+
+setup() {
+    command -v python3 >/dev/null || skip "python3 is not installed"
+    REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+    if [ ! -f "${REPO_ROOT}/tests/libs/bats-support/load.bash" ]; then
+        bash "${REPO_ROOT}/tests/setup_libs.sh"
+    fi
+    load "${REPO_ROOT}/tests/libs/bats-support/load"
+    load "${REPO_ROOT}/tests/libs/bats-assert/load"
+
+    JOB="${REPO_ROOT}/services/trek-airport-buffers/config/trek_airport_buffers.py"
+    HELPERS="${REPO_ROOT}/tests/trek-airport-buffers/helpers"
+    WORK="$(mktemp -d "${BATS_TMPDIR}/trek-airport-buffers-test.XXXXXX")"
+    export PYTHONDONTWRITEBYTECODE=1
+    export FAKE_STATE="${WORK}/fake.json"
+    python3 "${HELPERS}/fixtures.py" "${FAKE_STATE}"
+    python3 "${HELPERS}/fake_trek_mcp.py" "${FAKE_STATE}" "${WORK}/port" &
+    FAKE_PID=$!
+    for _ in $(seq 1 50); do
+        [ -s "${WORK}/port" ] && break
+        sleep 0.1
+    done
+
+    export TREK_URL="http://127.0.0.1:$(cat "${WORK}/port")"
+    export TREK_MCP_CLIENT_ID="synthetic-client"
+    export TREK_MCP_CLIENT_SECRET="trekcs_synthetic_secret_value"
+    export RUN_ONCE=true
+    export NOW="2026-12-23T19:00:00+01:00"
+    export HEARTBEAT_FILE="${WORK}/heartbeat"
+    export REQUEST_INTERVAL_SECONDS=0
+    export MAX_RETRIES=1
+    unset DRY_RUN MAX_WRITES MAX_DELETES HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy
+}
+
+teardown() {
+    [ -z "${FAKE_PID:-}" ] || kill "${FAKE_PID}" 2>/dev/null || true
+    [ -z "${WORK:-}" ] || rm -rf "${WORK}"
+}
+
+# Applies Python statements to the fake state `s`; fixtures helpers are in scope.
+mutate() {
+    python3 - "${FAKE_STATE}" "${HELPERS}" "$1" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[2])
+from fixtures import *
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+exec(sys.argv[3])
+json.dump(s, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+}
+
+# Evaluates Python statements (usually asserts) against the fake state `s`.
+check() {
+    python3 - "${FAKE_STATE}" "${HELPERS}" "$1" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[2])
+from fixtures import *
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+exec(sys.argv[3])
+PY
+}
+
+run_job() {
+    mutate 's["log"] = []'
+    run python3 "${JOB}"
+}
+
+live_run() {
+    DRY_RUN=false run_job
+}
+
+@test "trek_airport_buffers: the six hand-made buffers need no write" {
+    live_run
+    assert_success
+    assert_line 'cycle=ok dry_run=false trips=2 writes=0 deletes=0'
+    refute_output --partial 'action='
+    run check '
+assert writes(s) == [], writes(s)
+assert s["log"][0] == {"method": "POST", "path": "/oauth/token", "host": s["log"][0]["host"], "grant_type": "client_credentials"}
+assert s["log"][-1]["method"] == "DELETE"
+'
+    assert_success
+    [ -s "${HEARTBEAT_FILE}" ]
+}
+
+@test "trek_airport_buffers: a fresh run recreates exactly the hand-made buffers and a rerun writes nothing" {
+    mutate 'strip_buffers(s)'
+    live_run
+    assert_success
+    assert_line 'cycle=ok dry_run=false trips=2 writes=6 deletes=0'
+    run check '
+want = base_state()
+for trip_id in ("53", "54"):
+    made = {r["notes"]: r for r in s["trips"][trip_id]["reservations"] if r["type"] == "transport_other"}
+    for w in want["trips"][trip_id]["reservations"]:
+        if w["type"] != "transport_other":
+            continue
+        got = made[w["notes"]]
+        for key in ("title", "status", "day_id", "end_day_id", "reservation_time", "reservation_end_time"):
+            assert got[key] == w[key], (key, got[key], w[key])
+'
+    assert_success
+    live_run
+    assert_success
+    assert_line 'cycle=ok dry_run=false trips=2 writes=0 deletes=0'
+}
+
+@test "trek_airport_buffers: dry run is the default and writes nothing" {
+    mutate 'strip_buffers(s)'
+    run_job
+    assert_success
+    assert_line 'action=would-create dry_run=true trip=54 flight=207 kind=airport'
+    assert_line 'action=would-create dry_run=true trip=54 flight=207 kind=travel-ams'
+    assert_line 'cycle=ok dry_run=true trips=2 writes=6 deletes=0'
+    run check 'assert writes(s) == []'
+    assert_success
+}
+
+@test "trek_airport_buffers: an inbound ATL to AMS flight gets 3 h and no Schiphol block" {
+    mutate 's["trips"]["53"]["reservations"].append(flight(300, 305, [("ATL", "2027-01-29", "18:00"), ("AMS", "2027-01-30", "08:00")]))'
+    live_run
+    assert_success
+    assert_line 'action=create dry_run=false trip=53 flight=300 kind=airport buffer=1001'
+    refute_output --partial 'flight=300 kind=travel-ams'
+    run check '
+b = res(s, 53, 1001)
+assert (b["reservation_time"], b["reservation_end_time"]) == ("2027-01-29T15:00", "2027-01-29T18:00"), b
+assert b["title"] == "At the airport (Atlanta)"
+assert b["notes"].startswith("Airport buffer: 3 h before a non-Schengen flight (TEST300, departs 18:00).")
+assert b["day_id"] == b["end_day_id"] == 305
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: a stopover is non-Schengen if any airport is, with one buffer before the first departure" {
+    mutate 's["trips"]["53"]["reservations"].append(flight(301, 302, [("AMS", "2027-01-26", "10:00"), ("CDG", "2027-01-26", "12:30"), ("JFK", "2027-01-26", "16:00")]))'
+    live_run
+    assert_success
+    run check '
+mine = [r for r in s["trips"]["53"]["reservations"] if "res-301]" in (r["notes"] or "")]
+assert sorted((r["reservation_time"], r["reservation_end_time"]) for r in mine) == [
+    ("2027-01-26T06:30", "2027-01-26T07:00"), ("2027-01-26T07:00", "2027-01-26T10:00")], mine
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: a buffer that crosses midnight starts on the previous trip day, or the departure day" {
+    mutate '
+s["trips"]["53"]["reservations"].append(flight(302, 301, [("AMS", "2027-01-25", "01:30"), ("CPH", "2027-01-25", "03:00")]))
+s["trips"]["54"]["reservations"].append(flight(303, 326, [("CPH", "2026-12-24", "00:30"), ("FRA", "2026-12-24", "02:00")]))
+'
+    live_run
+    assert_success
+    run check '
+air = next(r for r in s["trips"]["53"]["reservations"] if "[auto-buffer:airport:res-302]" in (r["notes"] or ""))
+travel = next(r for r in s["trips"]["53"]["reservations"] if "[auto-buffer:travel-ams:res-302]" in (r["notes"] or ""))
+assert (air["reservation_time"], air["reservation_end_time"], air["day_id"], air["end_day_id"]) == ("2027-01-24T23:30", "2027-01-25T01:30", 300, 301), air
+assert (travel["reservation_time"], travel["day_id"], travel["end_day_id"]) == ("2027-01-24T23:00", 300, 300), travel
+first = next(r for r in s["trips"]["54"]["reservations"] if "[auto-buffer:airport:res-303]" in (r["notes"] or ""))
+assert (first["reservation_time"], first["day_id"], first["end_day_id"]) == ("2026-12-23T22:30", 326, 326), first
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: durations are real time across a DST change" {
+    mutate '
+t = trip(60, ["2027-03-27", "2027-03-28"], 500, [flight(310, 501, [("AMS", "2027-03-28", "03:30"), ("CPH", "2027-03-28", "05:00")])])
+s["trips"]["60"] = t
+'
+    live_run
+    assert_success
+    # 03:30 CEST is 01:30 UTC; 2 h earlier is 00:30 CET, and 30 min before that 00:00 CET.
+    run check '
+mine = {r["title"]: r for r in s["trips"]["60"]["reservations"] if r["type"] == "transport_other"}
+assert mine["At the airport (Schiphol)"]["reservation_time"] == "2027-03-28T00:30", mine
+assert mine["Travel to Schiphol"]["reservation_time"] == "2027-03-28T00:00", mine
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: a separate booking within 6 h of landing at its airport is a connection" {
+    for case in "15:59 none" "16:00 none" "16:01 buffer"; do
+        set -- ${case}
+        python3 "${HELPERS}/fixtures.py" "${FAKE_STATE}"
+        mutate "
+s['trips']['53']['reservations'] += [
+    flight(320, 302, [('AMS', '2027-01-26', '08:00'), ('FRA', '2027-01-26', '10:00')]),
+    flight(321, 302, [('FRA', '2027-01-26', '$1'), ('HAN', '2027-01-27', '06:00')]),
+]"
+        live_run
+        assert_success
+        if [ "$2" = none ]; then
+            refute_output --partial 'flight=321'
+        else
+            assert_line 'action=create dry_run=false trip=53 flight=321 kind=airport buffer=1003'
+        fi
+        assert_line --partial 'flight=320 kind=airport'
+    done
+}
+
+@test "trek_airport_buffers: a changed departure time updates both blocks and nothing else" {
+    mutate '
+f = res(s, 54, 207)
+f["endpoints"][0]["local_time"] = "08:40"
+f["reservation_time"] = "2026-12-24T08:40"
+'
+    live_run
+    assert_success
+    assert_line 'action=update dry_run=false trip=54 flight=207 kind=airport buffer=218 changed=notes,reservation_end_time,reservation_time'
+    assert_line 'action=update dry_run=false trip=54 flight=207 kind=travel-ams buffer=222 changed=notes,reservation_end_time,reservation_time'
+    assert_line 'cycle=ok dry_run=false trips=2 writes=2 deletes=0'
+    run check '
+assert (res(s, 54, 218)["reservation_time"], res(s, 54, 218)["reservation_end_time"]) == ("2026-12-24T06:40", "2026-12-24T08:40")
+assert (res(s, 54, 222)["reservation_time"], res(s, 54, 222)["reservation_end_time"]) == ("2026-12-24T06:10", "2026-12-24T06:40")
+assert res(s, 54, 218)["title"] == "At the airport (Schiphol)"
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: a cancelled or removed flight deletes only bookings with its marker" {
+    mutate '
+res(s, 54, 207)["status"] = "cancelled"
+s["trips"]["53"]["reservations"] = [r for r in s["trips"]["53"]["reservations"] if r["id"] != 206]
+s["trips"]["54"]["reservations"] += [
+    buffer(400, 326, "2026-12-24T04:00", "2026-12-24T05:00", "my own taxi", "Taxi"),
+    buffer(401, 326, "2026-12-24T04:00", "2026-12-24T05:00", "[auto-buffer:airport:res-207]", "Restaurant", btype="restaurant"),
+]'
+    live_run
+    assert_success
+    assert_line 'action=delete dry_run=false trip=54 flight=207 kind=airport buffer=218 reason=flight_cancelled'
+    assert_line 'action=delete dry_run=false trip=54 flight=207 kind=travel-ams buffer=222 reason=flight_cancelled'
+    assert_line 'action=delete dry_run=false trip=53 flight=206 kind=airport buffer=223 reason=flight_gone'
+    assert_line 'cycle=ok dry_run=false trips=2 writes=3 deletes=3'
+    run check '
+ids = {r["id"] for t in s["trips"].values() for r in t["reservations"]}
+assert {400, 401, 219, 220, 221} <= ids and not ({218, 222, 223} & ids), ids
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: past flights, started buffers, archived trips and owner-cancelled buffers are left alone" {
+    mutate '
+s["trips"]["54"]["reservations"].append(flight(330, 326, [("CPH", "2026-12-23", "20:00"), ("AMS", "2026-12-23", "21:30")]))
+s["trips"]["54"]["reservations"].append(flight(331, 326, [("CPH", "2026-12-22", "20:00"), ("AMS", "2026-12-22", "21:30")]))
+s["trips"]["54"]["reservations"].append(buffer(402, 326, "2026-12-23T18:00", "2026-12-23T20:00", "[auto-buffer:airport:res-330]", "At the airport (Copenhagen)"))
+s["trips"]["54"]["reservations"].append(flight(332, 326, [("CPH", "2026-12-23", "19:30"), ("AMS", "2026-12-23", "21:00")], status="cancelled"))
+s["trips"]["54"]["reservations"].append(buffer(403, 326, "2026-12-23T17:30", "2026-12-23T19:30", "[auto-buffer:airport:res-332]", "At the airport (Copenhagen)"))
+res(s, 53, 220)["status"] = "cancelled"
+res(s, 53, 220)["reservation_time"] = "2027-01-23T11:00"
+s["trips"]["70"] = trip(70, ["2027-05-01"], 700, [flight(340, 700, [("AMS", "2027-05-01", "09:00"), ("CPH", "2027-05-01", "10:30")])], archived=1)
+'
+    live_run
+    assert_success
+    assert_line 'cycle=ok dry_run=false trips=2 writes=0 deletes=0'
+}
+
+@test "trek_airport_buffers: duplicate markers keep the lowest id" {
+    mutate 's["trips"]["54"]["reservations"].append(buffer(450, 326, "2026-12-24T05:40", "2026-12-24T07:40", "[auto-buffer:airport:res-207]", "At the airport (Schiphol)"))'
+    live_run
+    assert_success
+    assert_line 'action=delete dry_run=false trip=54 flight=207 kind=airport buffer=450 reason=duplicate'
+    assert_line 'cycle=ok dry_run=false trips=2 writes=1 deletes=1'
+}
+
+@test "trek_airport_buffers: the circuit breaker stops a cycle before its first write" {
+    mutate 'strip_buffers(s)'
+    MAX_WRITES=5 DRY_RUN=false run_job
+    assert_failure
+    assert_line --partial 'cycle=failed reason="circuit breaker: 6 writes (0 deletes) exceed 5 (5); nothing written"'
+    run check 'assert writes(s) == []'
+    assert_success
+    [ ! -e "${HEARTBEAT_FILE}" ]
+
+    python3 "${HELPERS}/fixtures.py" "${FAKE_STATE}"
+    mutate 'res(s, 54, 207)["status"] = "cancelled"'
+    MAX_DELETES=1 DRY_RUN=false run_job
+    assert_failure
+    assert_line --partial 'circuit breaker: 2 writes (2 deletes)'
+}
+
+@test "trek_airport_buffers: an unknown airport skips the flight and keeps its buffers" {
+    mutate '
+del s["airports"]["HAN"]
+res(s, 53, 206)["endpoints"][0]["local_time"] = "07:30"
+'
+    live_run
+    assert_success
+    assert_line 'action=skip trip=53 flight=205 reason=unknown_airport'
+    assert_line 'action=skip trip=53 flight=206 reason=unknown_airport'
+    assert_line 'cycle=ok dry_run=false trips=2 writes=0 deletes=0'
+}
+
+@test "trek_airport_buffers: a machine client without the required scopes fails before any tool call" {
+    mutate 's["scope"] = "trips:read reservations:read geo:read"'
+    live_run
+    assert_failure
+    assert_line 'cycle=failed reason="machine client lacks scopes: reservations:write"'
+    run check 'assert [e["path"] for e in s["log"]] == ["/oauth/token"], s["log"]'
+    assert_success
+}
+
+@test "trek_airport_buffers: a rejected client secret fails without retrying" {
+    TREK_MCP_CLIENT_SECRET=trekcs_wrong live_run
+    assert_failure
+    assert_line --partial 'cycle=failed reason="POST /oauth/token: HTTP 401'
+    run check 'assert len(s["log"]) == 1, s["log"]'
+    assert_success
+}
+
+@test "trek_airport_buffers: missing, placeholder or foreign credentials are refused without a request" {
+    for secret in "" GENERATE CHANGE_ME trek_not_a_client_secret; do
+        TREK_MCP_CLIENT_SECRET="${secret}" run_job
+        assert_failure
+        assert_output --partial "ERROR:"
+    done
+    TREK_MCP_CLIENT_ID=CHANGE_ME run_job
+    assert_failure
+    run check 'assert s["log"] == []'
+    assert_success
+}
+
+@test "trek_airport_buffers: logs carry ids only, never titles, secrets or tokens" {
+    mutate '
+strip_buffers(s)
+res(s, 54, 207)["status"] = "cancelled"
+'
+    live_run
+    assert_success
+    for secret in trekcs_synthetic_secret_value trekoa_synthetic_token_value synthetic-client KL1267 VN82 Schiphol Copenhagen Hanoi; do
+        refute_output --partial "${secret}"
+    done
+}
+
+@test "trek_airport_buffers: a write is refused when the target lost its marker since planning" {
+    run python3 - "${JOB}" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("job", sys.argv[1])
+job = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(job)
+action = {"op": "delete", "buffer": 218, "flight": 207, "kind": "airport"}
+ours = {"reservations": [{"id": 218, "type": "transport_other", "notes": "x\n[auto-buffer:airport:res-207]"}]}
+edited = {"reservations": [{"id": 218, "type": "transport_other", "notes": "owner took it over"}]}
+retyped = {"reservations": [{"id": 218, "type": "restaurant", "notes": "[auto-buffer:airport:res-207]"}]}
+assert job.still_ours(ours, action)
+assert not job.still_ours(edited, action)
+assert not job.still_ours(retyped, action)
+assert not job.still_ours({"reservations": []}, action)
+reply = job.parse_rpc_reply(b'{"jsonrpc":"2.0","id":3,"result":{"ok":1}}', "application/json", 3)
+assert reply["result"] == {"ok": 1}
+PY
+    assert_success
+}

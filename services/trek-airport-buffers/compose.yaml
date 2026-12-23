@@ -1,0 +1,63 @@
+---
+# TREK airport buffers: a long-running job that keeps "At the airport" and
+# "Travel to Schiphol" buffer bookings in front of every upcoming TREK flight.
+# It signs in as a TREK OAuth 2.1 machine client and writes through TREK's MCP
+# endpoint over the Internal API gateway (router trek-api-trek-airport-buffers).
+# DRY_RUN logs the planned writes without making them. See README.md.
+services:
+  trek-airport-buffers:
+    image: dhi.io/python:3.14-debian13@sha256:ae5650b3446e4af6b9e812cf3dd87d057c3c9a58b496a789a6faf452d60ba5a9
+    container_name: trek-airport-buffers
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "3147:3147" # svc-app-trek-airport-buffers; provision with truenas-prep-app.sh.
+    environment:
+      TREK_MCP_CLIENT_ID: ${TREK_MCP_CLIENT_ID:-}
+      TREK_MCP_CLIENT_SECRET: ${TREK_MCP_CLIENT_SECRET:-}
+      TREK_URL: http://trek.internal-api:8446
+      # First deployment: log the planned writes only. Set "false" once the
+      # dry-run log looks right (README.md, Rollout).
+      DRY_RUN: "true"
+      INTERVAL_SECONDS: "3600"
+      RETRY_SECONDS: "300"
+      HEARTBEAT_FILE: /tmp/trek-airport-buffers.heartbeat
+      PYTHONDONTWRITEBYTECODE: "1"
+    command:
+      - "python3"
+      - "/app/trek_airport_buffers.py"
+    restart: unless-stopped
+    networks:
+      - api-trek-airport-buffers # Internal; reaches only Traefik's internal-api entrypoint
+    mem_limit: 128m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=1m
+    volumes:
+      - ./config:/app:ro
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
+    healthcheck:
+      # Healthy while the last cycle that reached TREK finished within 2 h 15 min
+      # (hourly cycles, plus retries). A failing cycle never refreshes it.
+      test:
+        - "CMD"
+        - "python3"
+        - "-c"
+        - "import os,sys,time; p='/tmp/trek-airport-buffers.heartbeat'; sys.exit(0 if os.path.exists(p) and time.time() -
+          os.path.getmtime(p) < 8100 else 1)"
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 300s
+      start_interval: 5s
+
+networks:
+  # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist).
+  api-trek-airport-buffers:
+    name: api-trek-airport-buffers
+    external: true

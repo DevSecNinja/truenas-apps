@@ -415,6 +415,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3100 | `svc-app-traefik` | traefik, traefik-init | Yes (`./config`) |
 | 3105 | `svc-app-tfa` | traefik-forward-auth, init | No (`./data`) |
 | 3134 | `svc-app-trek` | trek, trek-db-backup process; trek-init ownership target | Read-only backup wrapper (`./config`) |
+| 3147 | `svc-app-trek-airport-buffers` | trek-airport-buffers | No (read-only script mount) |
 | 3137 | `svc-app-trek-export` | trek-export; trek-export-init ownership target | No (read-only script mount) |
 | 3118 | `svc-app-tubesync` | tubesync | No |
 | 3108 | `svc-app-unifi` | unifi, unifi-db-backup | No |
@@ -690,10 +691,10 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **26 app stacks** using the existing dedicated
+The registry currently declares **27 app stacks** using the existing dedicated
 account model: `adguard`, `airtrail`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
-`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
+`open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-airport-buffers`, `trek-export`, `unifi`,
 `vector`, `victoria`, `vmagent`, `warehouse`, and `wmbusmeters`.
 
 Registry declaration is not host provisioning or deployment approval.
@@ -1403,8 +1404,8 @@ or DNS changes are involved. See
 The internal `api-trek-airport-buffers` network is the consumer network of the
 TREK airport buffers job for the Internal API gateway. It is owned by
 `_bootstrap` (attached to `arr-egress-init` so Docker creates it) and
-referenced as external by `traefik` today and by the job once it is deployed;
-TREK does not join it. It has the fixed subnet `172.30.100.160/29` (dynamic
+referenced as external by `trek-airport-buffers` and `traefik` only; TREK does
+not join it. It has the fixed subnet `172.30.100.160/29` (dynamic
 range `172.30.100.160/30`), IPv4-only (`enable_ipv6: false`), the first block
 after the full `172.30.100.32/27` consumer block, listed in
 `internal-api-ipallowlist`. Traefik takes the static address `172.30.100.166`
@@ -1412,9 +1413,11 @@ with alias `trek.internal-api`. Router `trek-api-trek-airport-buffers` admits
 only `POST` on `/oauth/token` and `POST` and `DELETE` on `/mcp` from this
 subnet. It is a new network, so no DCCD pause is needed: run
 `dccd-app _bootstrap` before `dccd-all` so the network exists before Traefik
-redeploys. No dataset, UID, GID, secret, or DNS changes are involved. See
+redeploys. The network itself needs no dataset, UID, GID, secret, or DNS
+change; the job's account is in
+[TREK Airport Buffers Dataset](#trek-airport-buffers-dataset). See
 [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
-[TREK guide](services/trek.md#trek-airport-buffers-internal-api-provider).
+[TREK airport buffers guide](services/trek-airport-buffers.md#network-and-router).
 
 ### Karakeep Dataset
 
@@ -1548,6 +1551,34 @@ After deployment, verify recursive snapshots, replication, and
 off-site recovery for the actual child dataset before claiming protection.
 Restore the database, original keys, and uploads as one consistent set; see
 [TREK coverage and restore](BACKUP.md#trek-coverage-and-restore).
+
+### TREK Airport Buffers Dataset
+
+Registry key `trek-airport-buffers` declares the account below
+(`account_id: 3147`, `admin_group_member: false`) and the
+`vm-pool/apps/services/trek-airport-buffers` dataset. Host provisioning is
+pending the [job rollout](services/trek-airport-buffers.md#rollout).
+
+| Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - |
+| `svc-app-trek-airport-buffers` | 3147 | `svc-app-trek-airport-buffers` | 3147 | None | `trek-airport-buffers` |
+
+| Path | Role |
+| - | - |
+| `./config` | Git-tracked job script, mounted read-only at `/app` |
+
+There is no `./data` and no init container: the job runs as `3147:3147`
+directly and writes only to its `/tmp` tmpfs. Provision the account and dataset
+before creating the Custom App:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo bash scripts/truenas-prep-app.sh trek-airport-buffers
+```
+
+The child dataset falls under the existing recursive vm-pool snapshots,
+replication and off-site Task A, although it holds only git-tracked files; see
+the job's [persistent state](services/trek-airport-buffers.md#persistent-state).
 
 ### TREK Exporter Dataset
 
