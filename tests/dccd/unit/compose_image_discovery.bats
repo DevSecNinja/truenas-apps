@@ -208,36 +208,81 @@ resolved: ${resolved}"
   run bash "${REPO_ROOT}/scripts/gha-trivy-image-scan.sh"
   assert_success
   refute_output --partial "Not scanned"
-  assert_output --partial "Listed 1 suppressed finding(s) in the job summary"
+  assert_output --partial "Listed 2 suppressed finding(s) in the job summary"
   run get_mock_call_count docker
   assert_output 1
-  # One VEX download, the plain image scan, and the dhi.io SARIF and JSON scans.
+  # One VEX download, the plain image scan, and the OS and binary passes of
+  # the dhi.io SARIF and JSON scans.
   run get_mock_call_count mise
-  assert_output 4
+  assert_output 6
   run get_mock_call_count trivy
   assert_output 1
   # Only the DHI repository is configured, and only dhi.io scans use it.
   run yq -o=json -I=0 '.' "${MOCK_LOG}/vex-repository.yaml"
   assert_output '{"repositories":[{"name":"dhi","url":"https://github.com/docker-hardened-images/advisories","enabled":true}]}'
-  local slug="${DISCOVERY_DHI_IMAGE//[\/:@]/_}" vex
+  local slug="${DISCOVERY_DHI_IMAGE//[\/:@]/_}" vex gate
   slug="${slug//[^[:alnum:]_-]/}"
   vex="${DISCOVERY_TMPDIR}/.cache/trivy/vex/repositories/dhi/0.1/pkg/oci/dhi.io/redis/dhi-redis.vex.json"
+  gate="--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml --vex repo --skip-vex-repo-update --vex ${vex}"
   run cat "${MOCK_LOG}/trivy-vex.calls"
   assert_output "trivy vex repo download
-trivy image --scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml --vex repo --skip-vex-repo-update --vex ${vex} --format sarif --output sarif-tmp/${slug}.sarif ${DISCOVERY_DHI_IMAGE}
-trivy image --scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml --vex repo --skip-vex-repo-update --vex ${vex} --show-suppressed --format json --output sarif-tmp/${slug}.suppressed.json ${DISCOVERY_DHI_IMAGE}"
+trivy image ${gate} --pkg-types os --format sarif --output sarif-tmp/${slug}.sarif.os ${DISCOVERY_DHI_IMAGE}
+trivy image ${gate} --pkg-types library --detection-priority comprehensive --format sarif --output sarif-tmp/${slug}.sarif.lib ${DISCOVERY_DHI_IMAGE}
+trivy image ${gate} --show-suppressed --pkg-types os --format json --output sarif-tmp/${slug}.suppressed.json.os ${DISCOVERY_DHI_IMAGE}
+trivy image ${gate} --show-suppressed --pkg-types library --detection-priority comprehensive --format json --output sarif-tmp/${slug}.suppressed.json.lib ${DISCOVERY_DHI_IMAGE}"
   run jq -c '[.runs[0].results[].ruleId]' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images.sarif"
   assert_output '["fixture-image"]'
-  run jq -c '[.runs[0].results[].ruleId]' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
-  assert_output '["fixture-dhi"]'
-  run jq -r '.runs[0].results[0].message.text' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
-  assert_output "offline dhi fixture finding"$'\n'"Image: ${DISCOVERY_DHI_IMAGE}"
+  # Both passes of the image land in its dhi.io report.
+  run jq -c '[(.runs | length), [.runs[0].results[].ruleId], [.runs[0].tool.driver.rules[].id]]' \
+    "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+  assert_output '[1,["fixture-dhi","fixture-dhi-binary"],["fixture-dhi","fixture-dhi-binary"]]'
+  # Each pass numbers its rules from 0; a kept ruleIndex would point at the wrong rule.
+  run jq -c '[.runs[0].results[] | has("ruleIndex")]' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+  assert_output '[false,false]'
+  run jq -r '.runs[0].results[1].message.text' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+  assert_output "offline dhi binary fixture finding"$'\n'"Image: ${DISCOVERY_DHI_IMAGE}"
   run grep -F "| ${DISCOVERY_DHI_IMAGE} |" "${GITHUB_STEP_SUMMARY}"
-  assert_output "| ${DISCOVERY_DHI_IMAGE} | fixture-pkg | 1.0.0+dhi1 | CVE-0000-0001 | CRITICAL | not_affected | vulnerable_code_not_present | VEX Repository: dhi (https://github.com/docker-hardened-images/advisories) |"
+  assert_output "| ${DISCOVERY_DHI_IMAGE} | fixture-pkg | 1.0.0+dhi1 | CVE-0000-0001 | CRITICAL | not_affected | vulnerable_code_not_present | VEX Repository: dhi (https://github.com/docker-hardened-images/advisories) |
+| ${DISCOVERY_DHI_IMAGE} | stdlib | v1.0.0 | CVE-0000-0002 | CRITICAL | not_affected | vulnerable_code_not_in_execute_path | VEX Repository: dhi (https://github.com/docker-hardened-images/advisories) |"
+  # The pass files are merged and removed.
+  run find "${DISCOVERY_TMPDIR}" -name '*.os' -o -name '*.lib'
+  assert_output ''
   # The temporary VEX config home is removed on exit.
   run cat "${MOCK_LOG}/vex-home"
   assert_success
   assert_dir_not_exists "${output}"
+}
+
+@test "gha_trivy_image_scan: a failed dhi.io binary pass fails the image without writing SARIF" {
+  discovery_mock_monitors
+  export DOCKERHUB_USERNAME=fixture-user DOCKERHUB_TOKEN=fixture-token DISCOVERY_DHI_USER=fixture-user
+  export DISCOVERY_DHI_SARIF="${DISCOVERY_FIXTURES}/scan-dhi.sarif" DISCOVERY_DHI_LIB_FAIL=1
+  mkdir -p services/dhi-fixture
+  printf 'services:\n  app:\n    image: dhi.io/redis:8-debian13\n' >services/dhi-fixture/compose.yaml
+  run bash "${REPO_ROOT}/scripts/gha-trivy-image-scan.sh"
+  assert_failure
+  assert_output --partial "::error::trivy scan failed for dhi.io/redis:8-debian13"
+  assert_output --partial "1 image scan(s) failed"
+  assert_file_not_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images.sarif"
+  assert_file_not_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+}
+
+@test "gha_trivy_image_scan: an empty dhi.io binary pass fails the image instead of being dropped" {
+  discovery_mock_monitors
+  export DOCKERHUB_USERNAME=fixture-user DOCKERHUB_TOKEN=fixture-token DISCOVERY_DHI_USER=fixture-user
+  export DISCOVERY_DHI_SARIF="${DISCOVERY_FIXTURES}/scan-dhi.sarif"
+  mkdir -p services/dhi-fixture
+  printf 'services:\n  app:\n    image: dhi.io/redis:8-debian13\n' >services/dhi-fixture/compose.yaml
+  : >"${DISCOVERY_TMPDIR}/empty.sarif"
+  printf '{"version":"2.1.0","runs":[]}\n' >"${DISCOVERY_TMPDIR}/no-runs.sarif"
+  local pass
+  for pass in empty no-runs; do
+    export DISCOVERY_DHI_LIB_SARIF="${DISCOVERY_TMPDIR}/${pass}.sarif"
+    run bash "${REPO_ROOT}/scripts/gha-trivy-image-scan.sh"
+    assert_failure
+    assert_output --partial "::error::trivy scan failed for dhi.io/redis:8-debian13"
+    assert_file_not_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+  done
 }
 
 @test "gha_trivy_image_scan: a failed DHI VEX download fails the dhi.io scans without writing SARIF" {
@@ -270,8 +315,9 @@ trivy image --scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .t
   assert_success
   assert_output --partial "No image-level DHI VEX document for dhi.io/traefik:3-debian13"
   run cat "${MOCK_LOG}/trivy-vex.calls"
-  assert_output --partial "--vex repo --skip-vex-repo-update --format sarif"
-  assert_output --partial "--vex repo --skip-vex-repo-update --show-suppressed --format json"
+  assert_output --partial "--vex repo --skip-vex-repo-update --pkg-types os --format sarif"
+  assert_output --partial "--vex repo --skip-vex-repo-update --pkg-types library --detection-priority comprehensive --format sarif"
+  assert_output --partial "--vex repo --skip-vex-repo-update --show-suppressed --pkg-types os --format json"
   refute_output --partial ".vex.json"
   assert_file_exists "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
 }

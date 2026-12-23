@@ -70,8 +70,13 @@ mise)
     fi
     [[ "$1" == image && "${*: -1}" == dhi.io/* ]] || exit 97
     case "$*" in
-    *' --format sarif '*) cp "${DISCOVERY_DHI_SARIF}" "${*: -2:1}" ;;
-    *' --show-suppressed --format json '*) cp "${DISCOVERY_DHI_JSON}" "${*: -2:1}" ;;
+    *' --pkg-types library --detection-priority comprehensive --format sarif '*)
+      [[ "${DISCOVERY_DHI_LIB_FAIL:-0}" == 0 ]] || exit 1
+      cp "${DISCOVERY_DHI_LIB_SARIF}" "${*: -2:1}"
+      ;;
+    *' --pkg-types library --detection-priority comprehensive --format json '*) cp "${DISCOVERY_DHI_LIB_JSON}" "${*: -2:1}" ;;
+    *' --pkg-types os --format sarif '*) cp "${DISCOVERY_DHI_SARIF}" "${*: -2:1}" ;;
+    *' --show-suppressed --pkg-types os --format json '*) cp "${DISCOVERY_DHI_JSON}" "${*: -2:1}" ;;
     *) exit 97 ;;
     esac
     exit 0
