@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Install crane
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           # Only crane, pinned in .mise.toml, not the whole toolset.
           install_args: aqua:google/go-containerregistry
@@ -85,7 +85,7 @@ jobs:
           persist-credentials: false
 
       - name: Install mise
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
@@ -102,7 +102,7 @@ jobs:
         run: bash scripts/gha-trivy-image-scan.sh
 
       - name: Upload combined SARIF to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: sarif-output/trivy-images.sarif
           category: trivy-images
@@ -111,7 +111,7 @@ jobs:
       # that run leaves this category's alerts open instead of closing them.
       - name: Upload dhi.io SARIF to GitHub Security tab
         if: hashFiles('sarif-output/trivy-images-dhi.sarif') != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: sarif-output/trivy-images-dhi.sarif
           category: trivy-images-dhi
