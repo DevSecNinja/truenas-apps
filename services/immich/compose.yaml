@@ -389,7 +389,7 @@ services:
       - "config.sha256=${CONFIG_HASH:-}"
 
   immich-redis:
-    image: docker.io/valkey/valkey:9-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: docker.io/valkey/valkey:9-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     container_name: immich-redis
     # requirepass via command because the REDIS_PASSWORD env var isn't picked up
     command: >
