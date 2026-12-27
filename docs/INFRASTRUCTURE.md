@@ -393,6 +393,7 @@ An SMB password is still required when SSH is public-key-only.
 | - | - | - | - |
 | 3101 | `svc-app-adguard` | adguard, adguard-init, adguard-unbound-init | No (`./data/conf`) |
 | 3140 | `svc-app-airtrail` | airtrail, airtrail-db-backup process; airtrail-init ownership target (not provisioned yet) | Read-only Squid config for the egress proxy (`./config`); no runtime writes |
+| 3150 | `svc-app-alerting` | alertmanager; alerting-init ownership target (not provisioned yet) | Read-only config template (`./config`); rendered copy in `./data/config` |
 | 3125 | `svc-app-alloy` | alloy, alloy-init | Yes (`./config`) |
 | 3126 | `svc-app-bitwarden` | bitwarden | No |
 | 3131 | `svc-app-changedetection` | changedetection; changedetection-init ownership target | No (`./data`) |
@@ -659,7 +660,7 @@ See the [Immich network and egress model](ARCHITECTURE.md#immich-network-and-egr
 
 These groups have no matching user account. They grant cross-service access to shared datasets.
 
-changedetection.io, Open Archiver, Pocket ID, TREK, Vector, Victoria, vmagent, and Warehouse use only their dedicated primary groups; they require no
+Alerting, changedetection.io, Open Archiver, Pocket ID, TREK, Vector, Victoria, vmagent, and Warehouse use only their dedicated primary groups; they require no
 membership in the shared groups below.
 
 | GID | Group | Purpose | Active services using as primary group |
@@ -690,8 +691,8 @@ JSON registry and construct TrueNAS API payloads.
 
 #### Registry Coverage
 
-The registry currently declares **26 app stacks** using the existing dedicated
-account model: `adguard`, `airtrail`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
+The registry currently declares **27 app stacks** using the existing dedicated
+account model: `adguard`, `airtrail`, `alerting`, `alloy`, `bitwarden`, `changedetection`, `dawarich`,
 `dozzle`, `drawio`, `gatus`, `homepage`, `karakeep`, `memos`, `mosquitto`,
 `open-archiver`, `openclaw`, `outline`, `pocket-id`, `traefik`, `trek`, `trek-export`, `unifi`,
 `vector`, `victoria`, `vmagent`, `warehouse`, and `wmbusmeters`.
@@ -1700,6 +1701,30 @@ is needed.
 nothing. There is no database and no `db-backup` sidecar; see the
 [vmagent persistent state](services/vmagent.md#persistent-state). Storage-layer
 coverage of the child dataset still needs verification after deployment.
+
+### Alerting Dataset
+
+Registry key `alerting` declares the account below (`account_id: 3150`,
+`admin_group_member: false`) and the `vm-pool/apps/services/alerting` dataset.
+The [rollout after merge](services/alerting.md#rollout-after-merge) provisions
+them with `truenas-prep-app.sh alerting`. No shared-purpose group or SMB access
+is needed. UID 3150 was checked on 2026-12-22: it is unused in `main` and in
+the open pull requests, including #1619, #1624, #1633, #1634, #1649 and #1650.
+
+| Username | UID | Primary group | Primary GID | Shared memberships | Services using the identity |
+| - | - | - | - | - | - |
+| `svc-app-alerting` | 3150 | `svc-app-alerting` | 3150 | None | `alertmanager`; `alerting-init` ownership target |
+
+| Path | Classification and protection |
+| - | - |
+| `./config` | Git-tracked config template (`alertmanager.yml`), mounted read-only into `alerting-init`; never chowned |
+| `./data/alertmanager` | Silences and notification log (critical mutable file state, small); owned by `3150:3150`, mode `0700`, created by `alerting-init` |
+| `./data/config` | Rendered `alertmanager.yml` with the SMTP password and webhook ID (regeneratable, rendered on every deploy); directory `root:3150` `0750`, file `root:3150` `0440` |
+
+There is no database and no backup sidecar. ZFS snapshots of the dataset are
+the only protection, by owner decision on 2026-12-22; see the
+[Alerting backup](services/alerting.md#backup). Storage-layer coverage of the
+child dataset still needs verification after deployment.
 
 ## Media Access
 

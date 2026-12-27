@@ -112,6 +112,8 @@ services:
         ipv4_address: 172.30.100.62
         aliases:
           - trek.internal-api
+      # Alertmanager UI (internal network owned by the alerting stack).
+      alerting-frontend:
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -312,6 +314,10 @@ networks:
     external: true
   api-dawarich:
     name: api-dawarich
+    external: true
+  # Internal network owned by the alerting stack.
+  alerting-frontend:
+    name: alerting-frontend
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to
