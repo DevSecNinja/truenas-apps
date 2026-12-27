@@ -71,7 +71,9 @@ s() { yq -r "$1" "${SCRAPE}"; }
     assert_line '/:/host/rootfs:ro,rslave'
     assert_line '/proc:/host/proc:ro'
     assert_line '/sys:/host/sys:ro'
-    [ "${#lines[@]}" -eq 3 ]
+    # dccd's textfile metrics (issue #1656).
+    assert_line './data/textfile:/host/textfile:ro'
+    [ "${#lines[@]}" -eq 4 ]
     [ "$(q '.services."node-exporter".networks | join(",")')" = "vmagent-backend" ]
     [ "$(q '.networks."vmagent-backend".internal')" = "true" ]
 }
@@ -79,11 +81,14 @@ s() { yq -r "$1" "${SCRAPE}"; }
 @test "node_exporter enables exactly Alloy's collectors and filters" {
     local alloy_collectors ours
     alloy_collectors="$(awk '/set_collectors = \[/ { on = 1; next } on && /\]/ { exit } on { gsub(/[",\t ]/, ""); print }' "${ALLOY_METRICS}" | sort)"
-    ours="$(q '.services."node-exporter".command[]' | sed -n 's/^--collector\.\([a-z_]*\)$/\1/p' | sort)"
+    # textfile is ours alone: it reads dccd's host facts (issue #1656).
+    ours="$(q '.services."node-exporter".command[]' | sed -n 's/^--collector\.\([a-z_]*\)$/\1/p' | grep -vx textfile | sort)"
     [ -n "${alloy_collectors}" ]
     [ "${ours}" = "${alloy_collectors}" ] || fail "collectors differ: ours=[${ours//$'\n'/ }] alloy=[${alloy_collectors//$'\n'/ }]"
     run q '.services."node-exporter".command[]'
     assert_line -- '--collector.disable-defaults'
+    assert_line -- '--collector.textfile'
+    assert_line -- '--collector.textfile.directory=/host/textfile'
     local pair alloy_value
     for pair in fs_types_exclude:filesystem.fs-types-exclude mount_points_exclude:filesystem.mount-points-exclude device_exclude:netdev.device-exclude; do
         alloy_value="$(sed -n "s/^[[:space:]]*${pair%%:*}[[:space:]]*= \"\(.*\)\"$/\1/p" "${ALLOY_METRICS}")"

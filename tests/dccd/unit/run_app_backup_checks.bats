@@ -158,6 +158,19 @@ add_hook() {
   assert_success
 }
 
+@test "run_app_backup_checks: an excluded hook marks the pass as incomplete" {
+  _BACKUP_HOOKS_EXCLUDED=0
+  add_hook other 'echo other-ok'
+  EXCLUDE="shared"
+  run_app_backup_checks >/dev/null
+  assert_equal "${_BACKUP_HOOKS_EXCLUDED}" "0"
+
+  add_hook widget 'exit 1'
+  EXCLUDE="widget"
+  run_app_backup_checks >/dev/null
+  assert_equal "${_BACKUP_HOOKS_EXCLUDED}" "1"
+}
+
 @test "run_app_backup_checks: server mode only checks assigned apps" {
   SERVER_APPS=(other)
   add_hook widget 'exit 1'

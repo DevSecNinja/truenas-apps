@@ -156,6 +156,9 @@ services:
       - --collector.uname
       - --collector.vmstat
       - --collector.zfs
+      # dccd's container restart counts and backup check result (issue #1656).
+      - --collector.textfile
+      - --collector.textfile.directory=/host/textfile
       - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$
       - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|run/.+|host/(proc|sys))($|/)
       - --collector.netdev.device-exclude=^(veth.*|docker.*|br-.*|lo)$
@@ -173,6 +176,8 @@ services:
       - /:/host/rootfs:ro,rslave
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      # Written by dccd.sh on the host (root, 0644), read-only here.
+      - ./data/textfile:/host/textfile:ro
     healthcheck:
       # Hardened image without a shell or probe tools; vmagent's `up` series
       # for job integrations/node_exporter shows whether it answers.
