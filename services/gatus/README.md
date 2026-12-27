@@ -47,9 +47,13 @@ At the 1-minute interval used by the static endpoints, an outage must last about
 | `config.yaml` endpoints that merge `endpoint-defaults` or `tcp-udp-defaults` | Email and custom |
 | `config.yaml` endpoints without either anchor (the DNS and ICMP checks) | None |
 | `docker-compose-cd` external endpoint | Email only |
+| `alertmanager-watchdog` external endpoint | Email only, `failure-threshold: 1`: no Alertmanager heartbeat for 30 minutes |
+| `Alerts firing` (instant query through `victoria-metrics-query-monitor`) | None (`alerts: []`); status page only, Alertmanager notifies about each alert |
 | Sidecar-discovered containers | Only with a `gatus.alerts` label, for example `gatus.alerts=[{"type": "email"}, {"type": "custom"}]` |
 
 A sidecar endpoint without `gatus.alerts` still appears on the status page but never notifies anyone. For routed services, the coverage check in `tests/monitoring/routers.bats` fails CI when the label is missing; see [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint) for the exact rule and the allowlist.
+
+The two alerting entries bridge [Alerting](alerting.md#gatus-heartbeat) into the status page: Alertmanager posts vmalert's always-firing `Watchdog` alert to `alertmanager-watchdog` every 10 minutes with a bearer token, and `Alerts firing` turns red while any other alert fires.
 
 #### Internal-Only Hostnames
 
@@ -117,6 +121,7 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 - `GATUS_DB_PASSWORD` — PostgreSQL password
 - `DB_ENC_PASSPHRASE` — encryption passphrase for database backups
 - `NOTIFICATIONS_EMAIL_*` — SMTP settings for alert emails
+- `GATUS_ALERTMANAGER_TOKEN`: bearer token for the `alertmanager-watchdog` external endpoint. Generate it here with `Invoke-SopsOp -Mode Generate -File services/gatus/secret.sops.env -Variable GATUS_ALERTMANAGER_TOKEN=32`, then set the same value in `services/alerting/secret.sops.env`. When it is empty, the endpoint gets an empty token
 
 ## First-Run Setup
 

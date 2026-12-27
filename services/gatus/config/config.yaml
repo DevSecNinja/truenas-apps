@@ -95,6 +95,21 @@ external-endpoints:
         #   description: "CD pipeline reported a failure or has not reported in 25 hours"
         #   failure-threshold: 1
 
+  # Dead man's switch for the alerting pipeline (issue #1658). Alertmanager
+  # posts vmalert's always-firing Watchdog alert here every 10 minutes
+  # (key Webhooks_alertmanager-watchdog). No post for 30 minutes means
+  # vmalert, Alertmanager or its egress stopped.
+  - name: alertmanager-watchdog
+    group: Webhooks
+    token: "${GATUS_ALERTMANAGER_TOKEN}"
+    heartbeat:
+      interval: 30m
+    alerts:
+      - type: email
+        description: "Alertmanager has not delivered the Watchdog heartbeat in 30 minutes"
+        send-on-resolved: true
+        failure-threshold: 1
+
 endpoints:
   #
   # External HTTP
@@ -201,6 +216,23 @@ endpoints:
     conditions:
       - "[STATUS] == 200"
       - "[BODY].data.result[0].value[1] > 0"
+
+  # Bridge to the alert rules (issue #1658): red while vmalert has any alert
+  # firing other than the Watchdog heartbeat. The query is
+  # count(ALERTS{alertstate="firing",alertname!="Watchdog"}) or vector(0),
+  # URL-encoded, through the victoria-metrics-query-monitor router. Status
+  # page only: Alertmanager already notifies about each alert.
+  - name: Alerts firing
+    <<: *defaults
+    url: "http://172.30.100.6:8444/api/v1/query?query=count%28ALERTS%7Balertstate%3D%22firing%22%2Calertname%21%3D%22Watchdog%22%7D%29%20or%20vector%280%29"
+    headers:
+      Host: "victoria-metrics.${DOMAINNAME}"
+    client:
+      ignore-redirect: true
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].data.result[0].value[1] == 0"
+    alerts: []
 
   - name: UniFi - Inform (TCP)
     <<: *tcp-udp-defaults

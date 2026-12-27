@@ -1719,7 +1719,7 @@ the open pull requests, including #1619, #1624, #1633, #1634, #1649 and #1650.
 | - | - |
 | `./config` | Git-tracked config template (`alertmanager.yml`), mounted read-only into `alerting-init`, and vmalert rules (`rules/`), mounted read-only into both vmalerts; never chowned |
 | `./data/alertmanager` | Silences and notification log (critical mutable file state, small); owned by `3150:3150`, mode `0700`, created by `alerting-init` |
-| `./data/config` | Rendered `alertmanager.yml` with the SMTP password and webhook ID (regeneratable, rendered on every deploy); directory `root:3150` `0750`, file `root:3150` `0440` |
+| `./data/config` | Rendered `alertmanager.yml` with the SMTP password, webhook ID and Gatus token (regeneratable, rendered on every deploy); directory `root:3150` `0750`, file `root:3150` `0440` |
 
 There is no database and no backup sidecar. The vmalerts keep no local
 state; their alert state lives in VictoriaMetrics. ZFS snapshots of the dataset are
