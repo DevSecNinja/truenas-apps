@@ -92,6 +92,16 @@ PY
     assert_line -- '-storageDataPath=/vlogs'
 }
 
+@test "free disk space: both stores turn read-only with 50 GiB left on the pool" {
+    run q '.services."victoria-metrics".command[]'
+    assert_line -- '-storage.minFreeDiskSpaceBytes=${VM_MIN_FREE_DISK:-50GiB}'
+    run q '.services."victoria-logs".command[]'
+    assert_line -- '-storage.minFreeDiskSpaceBytes=${VL_MIN_FREE_DISK:-50GiB}'
+    # The writers' disk buffers stay bounded while the stores refuse writes.
+    run yq -r '.services.vmagent.command[]' "${REPO_ROOT}/services/vmagent/compose.yaml"
+    assert_line -- '-remoteWrite.maxDiskUsagePerURL=1GiB'
+}
+
 @test "the VictoriaMetrics UI router serves VMUI and read-only queries only" {
     local rule
     rule="$(q '.services."victoria-metrics".labels[] | select(test("^traefik.http.routers.victoria-metrics-rtr.rule=")) | sub("^[^=]+=", "")')"
