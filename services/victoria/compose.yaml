@@ -69,6 +69,9 @@ services:
       - -storage.minFreeDiskSpaceBytes=${VM_MIN_FREE_DISK:-50GiB}
       - -httpListenAddr=:8428
       - -selfScrapeInterval=60s
+      # VMUI's alert and rule pages: VictoriaMetrics forwards only vmalert's
+      # read-only UI and API paths (issue #1653).
+      - -vmalert.proxyURL=http://vmalert-metrics:8880
     restart: on-failure:3
     networks:
       - victoria-frontend
@@ -102,7 +105,12 @@ services:
       - "traefik.docker.network=victoria-frontend"
       ## HTTP Routers: VMUI and the read-only query API it calls. VMUI opened
       ## at /vmui/ uses <origin>/prometheus as its server URL, so every API
-      ## path is also allowed under the /prometheus prefix.
+      ## path is also allowed under the /prometheus prefix. /vmalert/ and the
+      ## rules and alerts API reach vmalert-metrics through
+      ## -vmalert.proxyURL, which forwards read-only paths only (it answers
+      ## 400 for /-/reload, /metrics, /flags and pprof). The slashless
+      ## /vmalert (vmalert's logo link) is allowed so VictoriaMetrics can
+      ## redirect it to /vmalert/.
       - >-
         traefik.http.routers.victoria-metrics-rtr.rule=Host(`victoria-metrics.${DOMAINNAME}`) &&
         (Path(`/`) ||
@@ -112,6 +120,8 @@ services:
         PathRegexp(`^(/prometheus)?/api/v1/label/[^/]+/values$`) ||
         PathRegexp(`^(/prometheus)?/api/v1/status/(tsdb|top_queries|active_queries|buildinfo|metric_names_stats)$`) ||
         PathRegexp(`^(/prometheus)?/(prettify-query|expand-with-exprs|metric-relabel-debug)$`) ||
+        PathRegexp(`^(/prometheus)?/vmalert(/.*)?$`) ||
+        PathRegexp(`^(/prometheus)?/api/v1/(rules|alerts)$`) ||
         PathRegexp(`^/(downsampling-filters-debug|retention-filters-debug)$`))
       - "traefik.http.routers.victoria-metrics-rtr.entrypoints=https"
       ## Middlewares
@@ -158,6 +168,9 @@ services:
       # value as VictoriaMetrics.
       - -storage.minFreeDiskSpaceBytes=${VL_MIN_FREE_DISK:-50GiB}
       - -httpListenAddr=:9428
+      # The web UI's alert and rule pages under /select/vmalert/: VictoriaLogs
+      # forwards only vmalert's read-only UI and API paths (issue #1653).
+      - -vmalert.proxyURL=http://vmalert-logs:8880
     restart: on-failure:3
     networks:
       - victoria-frontend
@@ -194,7 +207,11 @@ services:
         PathPrefix(`/select/`))
       - "traefik.http.routers.victoria-logs-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.victoria-logs-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.victoria-logs-rtr.middlewares=chain-auth@file,victoria-logs-vmalert-slash"
+      # vmalert's logo links to the slashless /select/vmalert, which
+      # VictoriaLogs does not serve; redirect it to /select/vmalert/.
+      - "traefik.http.middlewares.victoria-logs-vmalert-slash.redirectregex.regex=^(https?://[^/]+/select/vmalert)(\\?.*)?$$"
+      - "traefik.http.middlewares.victoria-logs-vmalert-slash.redirectregex.replacement=$${1}/$${2}"
       ## HTTP Services
       - "traefik.http.routers.victoria-logs-rtr.service=victoria-logs-svc"
       - "traefik.http.services.victoria-logs-svc.loadbalancer.server.port=9428"

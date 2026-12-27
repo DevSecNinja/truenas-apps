@@ -129,6 +129,14 @@ PY
 /prometheus/api/v1/status/tsdb
 /prometheus/api/v1/status/active_queries
 /prometheus/prettify-query
+/vmalert/api/v1/rules
+/prometheus/vmalert/api/v1/rules
+/vmalert/groups
+/api/v1/rules
+/api/v1/alerts
+/prometheus/api/v1/rules
+/vmalert
+/prometheus/vmalert
 /api/v1/write
 /api/v1/admin/status/metric_names_stats/reset
 /api/v1/import
@@ -151,16 +159,24 @@ PY
 /prometheus/api/v1/admin/status/metric_names_stats/reset
 /prometheus/admin/tenants
 /admin/tenants
-/prometheus/vmalert/api/v1/rules
-/vmalert/api/v1/rules
+/api/v1/rulesx
+/vmalertx/api/v1/rules
+/vmalertx
 /prometheus/downsampling-filters-debug
 /prometheus/flags
 /prometheus/vmuix
 PATHS
     assert_success
     local i
-    for i in $(seq 0 22); do assert_line --index "${i}" "ALLOW"; done
-    for i in $(seq 23 49); do assert_line --index "${i}" "DENY"; done
+    for i in $(seq 0 30); do assert_line --index "${i}" "ALLOW"; done
+    for i in $(seq 31 58); do assert_line --index "${i}" "DENY"; done
+}
+
+@test "VictoriaMetrics and VictoriaLogs proxy only to their own vmalert" {
+    run q '.services."victoria-metrics".command[]'
+    assert_line -- '-vmalert.proxyURL=http://vmalert-metrics:8880'
+    run q '.services."victoria-logs".command[]'
+    assert_line -- '-vmalert.proxyURL=http://vmalert-logs:8880'
 }
 
 @test "the VictoriaLogs UI router serves the web UI and /select only" {
@@ -191,9 +207,42 @@ PATHS
     for svc in victoria-metrics victoria-logs; do
         run q ".services.\"${svc}\".labels[]"
         assert_line "traefik.http.routers.${svc}-rtr.entrypoints=https"
-        assert_line "traefik.http.routers.${svc}-rtr.middlewares=chain-auth@file"
         assert_line "traefik.http.routers.${svc}-monitor.rule=Host(\`${svc}.\${DOMAINNAME}\`) && Path(\`/health\`) && Method(\`GET\`)"
     done
+    run q '.services."victoria-metrics".labels[]'
+    assert_line "traefik.http.routers.victoria-metrics-rtr.middlewares=chain-auth@file"
+    run q '.services."victoria-logs".labels[]'
+    assert_line "traefik.http.routers.victoria-logs-rtr.middlewares=chain-auth@file,victoria-logs-vmalert-slash"
+}
+
+@test "the VictoriaLogs UI router redirects only the slashless /select/vmalert" {
+    local label regex replacement
+    label='.services."victoria-logs".labels[] | select(test("^traefik.http.middlewares.victoria-logs-vmalert-slash.redirectregex.%s=")) | sub("^[^=]+=", "")'
+    # shellcheck disable=SC2059 # The format string is the yq expression above.
+    regex="$(q "$(printf "${label}" regex)" | sed 's/\$\$/$/g')"
+    # shellcheck disable=SC2059
+    replacement="$(q "$(printf "${label}" replacement)" | sed 's/\$\$/$/g')"
+    run python3 - "${regex}" "${replacement}" <<'PY'
+import re
+import sys
+
+regex, replacement = sys.argv[1], sys.argv[2].replace("${1}", r"\g<1>").replace("${2}", r"\g<2>")
+for url in (
+    "https://victoria-logs.example/select/vmalert",
+    "https://victoria-logs.example/select/vmalert?x=1",
+    "https://victoria-logs.example/select/vmalert/",
+    "https://victoria-logs.example/select/vmalert/groups",
+    "https://victoria-logs.example/select/vmalertx",
+):
+    m = re.fullmatch(regex, url)
+    print(re.sub(regex, replacement, url) if m else "NONE")
+PY
+    assert_success
+    assert_line --index 0 "https://victoria-logs.example/select/vmalert/"
+    assert_line --index 1 "https://victoria-logs.example/select/vmalert/?x=1"
+    assert_line --index 2 "NONE"
+    assert_line --index 3 "NONE"
+    assert_line --index 4 "NONE"
 }
 
 @test "Traefik joins the frontend network and DNS resolves both hosts to svlnas" {
