@@ -1,0 +1,20 @@
+---
+# Database backup sidecars (issue #1654). Each *-db-backup container logs to
+# VictoriaLogs through Vector; any error line in the last 5 minutes fires.
+# Without a _time filter vmalert queries only the last evaluation interval,
+# so windows do not overlap and a line Vector delivers late (it retries for
+# 60 seconds) can miss every window. The group runs every minute over an
+# explicit _time:5m window instead, so a late line is still counted.
+groups:
+  - name: backups
+    type: vlogs
+    interval: 1m
+    rules:
+      - alert: DbBackupErrors
+        expr: '_time:5m {job="docker"} container:~"-db-backup$" (i(error) OR i(failed)) | stats by (container) count() as
+          errors | filter errors:>0'
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.container }} logged backup errors"
+          description: "{{ $value }} error lines in 5 minutes. Check the container log and docs/BACKUP.md."

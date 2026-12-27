@@ -1,0 +1,17 @@
+---
+# TrueNAS syslog freshness (issues #1638 and #1654). Replaces the Gatus
+# "TrueNAS syslog - freshness" check after a 7-day overlap (#1657).
+groups:
+  - name: truenas
+    interval: 1m
+    rules:
+      - alert: TrueNASSyslogSilent
+        expr: |
+          sum(increase(truenas_syslog_received_lines_total[30m])) == 0
+            or absent(truenas_syslog_received_lines_total)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No TrueNAS syslog line reached vector-syslog for 30 minutes"
+          description: "Check the TrueNAS syslog server settings, syslog-ng and the vector-syslog container."
