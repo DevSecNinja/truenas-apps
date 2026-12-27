@@ -62,6 +62,7 @@ nav:
       - Architecture: ARCHITECTURE.md
       - Infrastructure: INFRASTRUCTURE.md
       - Performance: PERFORMANCE.md
+      - Queries: QUERIES.md
   - Guides:
       - Backup Strategy: BACKUP.md
       - Contributing: CONTRIBUTING.md
