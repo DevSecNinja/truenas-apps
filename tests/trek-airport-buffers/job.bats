@@ -459,6 +459,92 @@ s["airport_http_status"] = 503
     [ ! -e "${HEARTBEAT_FILE}" ]
 }
 
+@test "trek_airport_buffers: date-only times are not read as midnight" {
+    mutate '
+f = flight(380, 302, [("AMS", "2027-01-26", "10:00"), ("CPH", "2027-01-26", "11:30")])
+for e in f["endpoints"]:
+    e["local_time"] = None
+f["reservation_time"], f["reservation_end_time"] = "2027-01-26", "2027-01-26"
+s["trips"]["53"]["reservations"].append(f)
+# A date-only arrival at FRA must not make the next flight a connection.
+g = flight(381, 302, [("CPH", "2027-01-26", "10:00"), ("FRA", "2027-01-26", "11:30")])
+g["endpoints"][1]["local_time"] = None
+g["reservation_end_time"] = "2027-01-26"
+s["trips"]["53"]["reservations"] += [g, flight(382, 302, [("FRA", "2027-01-26", "02:00"), ("HAN", "2027-01-26", "20:00")])]
+'
+    live_run
+    assert_success
+    assert_line 'action=skip trip=53 flight=380 reason=no_departure_time'
+    refute_output --partial 'flight=380 kind='
+    assert_line --regexp '^action=create dry_run=false trip=53 flight=382 kind=airport buffer=[0-9]+$'
+}
+
+@test "trek_airport_buffers: a time-only booking time takes the date of its trip day" {
+    mutate '
+f = flight(383, 302, [("AMS", "2027-01-26", "07:40"), ("CPH", "2027-01-26", "09:00")])
+for e in f["endpoints"]:
+    e["local_time"] = e["local_date"] = None
+f["reservation_time"], f["reservation_end_time"] = "07:40", "09:00"
+s["trips"]["53"]["reservations"].append(f)
+'
+    live_run
+    assert_success
+    run check '
+mine = {r["title"]: r for r in s["trips"]["53"]["reservations"] if "res-383]" in (r["notes"] or "")}
+air = mine["At the airport (Schiphol)"]
+assert (air["reservation_time"], air["reservation_end_time"], air["day_id"]) == ("2027-01-26T05:40", "2027-01-26T07:40", 302), air
+assert mine["Travel to Schiphol"]["reservation_time"] == "2027-01-26T05:10"
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: a create without a matching trip day omits the day ids" {
+    mutate '
+f = flight(384, None, [("AMS", "2027-03-10", "10:00"), ("CPH", "2027-03-10", "11:30")])
+f["end_day_id"] = None
+s["trips"]["53"]["reservations"].append(f)
+'
+    live_run
+    assert_success
+    assert_line --regexp '^action=create dry_run=false trip=53 flight=384 kind=airport buffer=[0-9]+$'
+    run check '
+args = [e["arguments"] for e in writes(s)]
+assert args and all("start_day_id" not in a and "end_day_id" not in a for a in args), args
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: the pre-write re-plan samples the clock after its read" {
+    run python3 - "${JOB}" "${HELPERS}" <<'PY'
+import datetime, importlib.util, sys
+sys.path.insert(0, sys.argv[2])
+import fixtures
+spec = importlib.util.spec_from_file_location("job", sys.argv[1])
+job = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(job)
+state = fixtures.base_state()
+airports = state["airports"]
+trip = state["trips"]["54"]
+f = fixtures.res(state, 54, 207)
+f["endpoints"][0]["local_time"], f["reservation_time"] = "08:40", "2026-12-24T08:40"
+before = datetime.datetime(2026, 12, 24, 4, 0, tzinfo=job.UTC)
+actions, _ = job.plan_trip(trip, airports, before)
+update = next(a for a in actions if a["op"] == "update" and a["kind"] == "airport")
+clock = {"now": before}
+class SlowClient:
+    def call(self, tool, args):
+        clock["now"] = datetime.datetime(2026, 12, 24, 4, 45, tzinfo=job.UTC)  # 05:45 CET, buffer 218 started
+        return trip
+assert job.still_planned(SlowClient(), 54, update, airports, lambda: clock["now"]) is False
+clock["now"] = before
+class FastClient:
+    def call(self, tool, args):
+        return trip
+assert job.still_planned(FastClient(), 54, update, airports, lambda: clock["now"]) is True
+PY
+    assert_success
+}
+
 @test "trek_airport_buffers: JSON and SSE replies are both parsed" {
     run python3 - "${JOB}" <<'PY'
 import importlib.util, sys

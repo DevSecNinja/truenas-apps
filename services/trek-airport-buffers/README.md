@@ -62,10 +62,12 @@ Each cycle:
     failure during a lookup fails the cycle, so health reflects the outage.
 4. Plans every create, update and delete, then applies the
     [circuit breaker](#idempotency-and-drift).
-5. In a live run, before each write, re-reads the trip and makes a fresh plan
-    at the current time. The write happens only if that plan still contains
-    the exact same action (operation, target and payload); otherwise the job
-    logs `action=drop ... reason=changed_since_plan` and skips it.
+5. In a live run, before each write, re-reads the trip and then makes a fresh
+    plan at the current time (the clock is read after the trip, so a slow read
+    cannot approve a write to a buffer that has started meanwhile). The write
+    happens only if that plan still contains the exact same action (operation,
+    target and payload); otherwise the job logs
+    `action=drop ... reason=changed_since_plan` and skips it.
 6. Logs `cycle=ok`, writes the heartbeat file and closes the session with
     `DELETE /mcp`.
 
@@ -115,9 +117,14 @@ no duplicate booking is created.
 - **Countries:** from TREK's `get_airport` (OurAirports data). Overseas
     territories such as `RE`, `GP`, `SJ`, `FO` and `GL` count as non-Schengen.
 - **Times:** TREK local times of the departure airport. Durations are real
-    elapsed time, so they stay correct across a DST change.
+    elapsed time, so they stay correct across a DST change. A time-only
+    booking time (`07:40`) takes the date of the booking's trip day. A
+    date-only time (for example an imported flight without a clock) is not a
+    time: the flight is skipped as `no_departure_time`, and a date-only
+    arrival never makes another flight a connection.
 - **Days:** a block that crosses midnight starts on the previous trip day, or
-    on the departure day if the previous day is not in the trip.
+    on the departure day if the previous day is not in the trip. When neither
+    is a trip day, the buffer is created without day ids.
 
 Booking format:
 

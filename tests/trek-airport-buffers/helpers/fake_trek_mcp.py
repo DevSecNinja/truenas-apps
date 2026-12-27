@@ -67,6 +67,9 @@ def call_tool(state, name, args):
         return tool_result({"airport": airport}) if airport else tool_result("Airport not found.", True)
     if name in state.get("fail_tools", []):
         return tool_result("forced failure", True)
+    if name in ("create_transport", "update_transport") and any(v is None for v in args.values()):
+        # TREK's optional ids and fields are not nullable.
+        return tool_result("Invalid arguments: expected number, received null", True)
     if name == "create_transport":
         trip = find_trip(state, args["tripId"])
         state["next_id"] += 1

@@ -269,15 +269,30 @@ def parse_rpc_reply(raw, content_type, request_id):
 # ---------------------------------------------------------------------------
 
 
+LOCAL_DATETIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?")
+LOCAL_TIME_RE = re.compile(r"\d{1,2}:\d{2}(:\d{2})?")
+
+
 def parse_local(value):
-    """Parse TREK's local "YYYY-MM-DDTHH:MM" (seconds optional) or return None."""
-    if not isinstance(value, str) or not value.strip():
+    """Parse TREK's local "YYYY-MM-DDTHH:MM" (seconds optional) or return None.
+
+    A date without a clock is not a time: TREK stores date-only flights (for
+    example AirTrail imports), and reading them as midnight would invent one.
+    """
+    if not isinstance(value, str) or not LOCAL_DATETIME_RE.fullmatch(value.strip()):
         return None
     try:
         parsed = datetime.datetime.fromisoformat(value.strip().replace(" ", "T"))
     except ValueError:
         return None
     return parsed.replace(tzinfo=None, second=0, microsecond=0)
+
+
+def local_moment(value, date):
+    """A full local datetime, or a time-only value on the given ISO date."""
+    if isinstance(value, str) and date and LOCAL_TIME_RE.fullmatch(value.strip()):
+        return parse_local(f"{date}T{value.strip()}")
+    return parse_local(value)
 
 
 def fmt_local(moment):
@@ -291,16 +306,19 @@ def zone(name):
         return None
 
 
-def endpoint_moment(endpoint, fallback, airport):
-    """Aware datetime of an endpoint, from its local date and time or a fallback."""
+def endpoint_moment(endpoint, fallback, fallback_date, airport):
+    """Aware datetime of an endpoint, from its local date and time or the booking's time.
+
+    A time-only value takes the endpoint's own date, else the date of the
+    booking's trip day (fallback_date).
+    """
     tz = zone(endpoint.get("timezone")) or zone((airport or {}).get("tz"))
     if tz is None:
         return None
-    local = None
-    if endpoint.get("local_date") and endpoint.get("local_time"):
-        local = parse_local(f"{endpoint['local_date']}T{endpoint['local_time']}")
+    date = endpoint.get("local_date") or fallback_date
+    local = local_moment(endpoint.get("local_time"), date)
     if local is None:
-        local = parse_local(fallback)
+        local = local_moment(fallback, date)
     return local.replace(tzinfo=tz) if local else None
 
 
@@ -316,8 +334,12 @@ def city_label(code, airport):
     return city or code
 
 
-def describe_flight(reservation, airports):
-    """Return (info, None) for a usable flight booking or (None, reason)."""
+def describe_flight(reservation, airports, day_dates=None):
+    """Return (info, None) for a usable flight booking or (None, reason).
+
+    day_dates maps trip day ids to ISO dates, for time-only booking times.
+    """
+    day_dates = day_dates or {}
     endpoints = sorted(reservation.get("endpoints") or [], key=lambda e: e.get("sequence", 0))
     if len(endpoints) < 2:
         return None, "no_airports"
@@ -326,8 +348,10 @@ def describe_flight(reservation, airports):
     codes = [str(e["code"]).strip().upper() for e in endpoints]
     if any(airports.get(code) is None for code in codes):
         return None, "unknown_airport"
-    departure = endpoint_moment(endpoints[0], reservation.get("reservation_time"), airports[codes[0]])
-    arrival = endpoint_moment(endpoints[-1], reservation.get("reservation_end_time"), airports[codes[-1]])
+    start_date = day_dates.get(reservation.get("day_id"))
+    end_date = day_dates.get(reservation.get("end_day_id")) or start_date
+    departure = endpoint_moment(endpoints[0], reservation.get("reservation_time"), start_date, airports[codes[0]])
+    arrival = endpoint_moment(endpoints[-1], reservation.get("reservation_end_time"), end_date, airports[codes[-1]])
     if departure is None:
         return None, "no_departure_time"
     return {
@@ -423,7 +447,9 @@ def in_future(buffer, tz, now):
 def plan_trip(summary, airports, now):
     """Return (actions, skipped) for one trip summary. Never plans a write to an unmarked booking."""
     trip_id = summary["trip"]["id"]
-    day_ids = {d["date"]: d["id"] for d in summary.get("days") or [] if d.get("date") and d.get("id")}
+    days = [d for d in summary.get("days") or [] if d.get("date") and d.get("id")]
+    day_ids = {d["date"]: d["id"] for d in days}
+    day_dates = {d["id"]: d["date"] for d in days}
     reservations = summary.get("reservations") or []
     zone_by_flight = {r["id"]: departure_zone(r, airports) for r in reservations if r.get("type") == "flight"}
 
@@ -437,7 +463,7 @@ def plan_trip(summary, airports, now):
     for r in reservations:
         if r.get("type") != "flight" or r.get("status") == "cancelled":
             continue
-        info, reason = describe_flight(r, airports)
+        info, reason = describe_flight(r, airports, day_dates)
         if info is None:
             skipped.append((r["id"], reason))
         else:
@@ -508,12 +534,16 @@ def action_key(action):
     )
 
 
-def still_planned(client, trip_id, action, airports, now):
-    """Re-read the trip and confirm that a fresh plan still holds this exact action."""
+def still_planned(client, trip_id, action, airports, clock):
+    """Re-read the trip and confirm that a fresh plan still holds this exact action.
+
+    The clock is sampled after the read, so a slow read cannot approve a write
+    to a buffer that started meanwhile.
+    """
     fresh = client.call("get_trip_summary", {"tripId": trip_id})
     if (fresh.get("trip") or {}).get("is_archived"):
         return False
-    current, _ = plan_trip(fresh, airports, now)
+    current, _ = plan_trip(fresh, airports, clock())
     return action_key(action) in {action_key(a) for a in current}
 
 
@@ -531,20 +561,19 @@ def apply(client, action, dry_run):
         return
     if op == "create":
         wanted = action["fields"]
-        result = client.call(
-            "create_transport",
-            {
-                "tripId": action["trip"],
-                "type": BUFFER_TYPE,
-                "title": wanted["title"],
-                "status": "confirmed",
-                "start_day_id": wanted["start_day_id"],
-                "end_day_id": wanted["end_day_id"],
-                "reservation_time": wanted["reservation_time"],
-                "reservation_end_time": wanted["reservation_end_time"],
-                "notes": wanted["notes"],
-            },
-        )
+        arguments = {
+            "tripId": action["trip"],
+            "type": BUFFER_TYPE,
+            "title": wanted["title"],
+            "status": "confirmed",
+            "start_day_id": wanted["start_day_id"],
+            "end_day_id": wanted["end_day_id"],
+            "reservation_time": wanted["reservation_time"],
+            "reservation_end_time": wanted["reservation_end_time"],
+            "notes": wanted["notes"],
+        }
+        # TREK's day ids are optional but not nullable: omit unset ones.
+        result = client.call("create_transport", {k: v for k, v in arguments.items() if v is not None})
         fields["buffer"] = (result.get("reservation") or {}).get("id", "?")
     elif op == "update":
         arguments = {"tripId": action["trip"], "reservationId": action["buffer"]}
@@ -606,7 +635,7 @@ def run_cycle(settings, airport_cache):
             for action in actions:
                 # Only actions planned above are ever written, so the limits hold;
                 # each one must survive a fresh plan made right before its write.
-                if not settings["dry_run"] and not still_planned(client, trip_id, action, airport_cache, settings["now"]()):
+                if not settings["dry_run"] and not still_planned(client, trip_id, action, airport_cache, settings["now"]):
                     log(action="drop", trip=trip_id, flight=action["flight"], kind=action["kind"], reason="changed_since_plan")
                     continue
                 apply(client, action, settings["dry_run"])
