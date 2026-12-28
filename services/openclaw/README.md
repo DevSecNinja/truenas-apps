@@ -369,7 +369,8 @@ Leave `deviceAutoApprove` unset (off), so new browsers still need an explicit
     (`middlewares-openclaw-secure-headers`: HSTS, frame, nosniff, referrer,
     permissions policy and CSP). It is a copy of `middlewares-secure-headers`
     whose Permissions-Policy allows `camera=(self)` and `microphone=(self)`
-    for the Control UI's chat camera capture and Talk mode. Traefik replaces
+    for the Control UI's chat camera capture and Talk mode, and whose CSP
+    adds `img-src blob:` for the agent avatars (see [Agent profiles](#agent-profiles)). Traefik replaces
     the gateway's own Permissions-Policy
     (`camera=(self), microphone=*, geolocation=*, clipboard-write=*`):
     `geolocation` is denied (location lookup is IP-based), and
@@ -771,8 +772,11 @@ No restart is needed: OpenClaw re-reads the file.
 The gateway serves the avatar to the Control UI at the same-origin route
 `GET /avatar/<agentId>`, which needs Control UI read auth (401 without). A PNG
 is re-encoded to a 128 px PNG thumbnail; the SVG is served as is
-(`image/svg+xml`). The Control UI CSP has `img-src 'self' data: blob: https:`,
-so both load. An agent without an avatar, such as `main`, returns 404.
+(`image/svg+xml`). The Control UI fetches that route and shows the image as a
+`blob:` URL, so the Traefik CSP for OpenClaw (`middlewares-openclaw-secure-headers`)
+has `img-src 'self' data: blob: https:`. Without `blob:` the browser blocks
+the image and the picker falls back to the emoji. An agent without an avatar,
+such as `main`, returns 404.
 
 Logo provenance, pinned to commit SHAs and checked on 2026-12-28:
 
