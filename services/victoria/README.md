@@ -13,23 +13,26 @@ first change of a series; see [Roadmap](#roadmap).
     own store and keeps only its own telemetry. This stack holds svlnas data
     only. svlazext gets its own small stack in a later change. Nothing crosses
     between environments.
-- **Privacy.** Once Alloy writes here, svlnas logs stay on the host. That
-    includes the warehouse logs that Alloy's
-    [off-site filter](alloy.md#off-site-filter-for-warehouse-data) keeps out of
-    Grafana Cloud. MCP access is the exception: tool results go to the model
-    provider behind the Copilot app (see [Data Exposure](#data-exposure)).
+- **Privacy.** svlnas logs stay on the host. Vector still drops the
+    warehouse project's logs before they reach VictoriaLogs, because agents
+    read VictoriaLogs (see
+    [Vector § Pipeline and Filters](vector.md#pipeline-and-filters)). MCP
+    access is the exception: tool results go to the model provider behind the
+    Copilot app (see [Data Exposure](#data-exposure)).
 - **Agent access.** The owner's desktop Copilot app reads both stores through
     two read-only MCP servers; see [MCP Servers](#mcp-servers). They are a
     blocked candidate until the [Adoption Gate](#adoption-gate) clears.
-- **Metrics are local on svlnas.** Since the metrics cut-over, svlnas Alloy
-    writes its metrics only here. Logs still go to Grafana Cloud until a later
-    change, and svlazext keeps Grafana Cloud until it has its own stack.
+- **Metrics and logs are local on svlnas.** Since the cut-overs, svlnas sends
+    no metrics or logs to Grafana Cloud. svlazext keeps Grafana Cloud until it
+    has its own stack.
 
 [vmagent](vmagent.md) writes svlnas metrics to `victoria-metrics` over the
 internal `victoria-backend` network and scrapes `victoria-logs`' `/metrics`
-over the same network. [Vector](vector.md) writes svlnas Docker container
-logs to `victoria-logs` over the same network. VictoriaMetrics scrapes itself
-every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
+over the same network. [Vector](vector.md) writes the svlnas Docker container
+logs (`vector`), the host journal (`vector-journal`) and the TrueNAS
+middleware and audit syslog (`vector-syslog`) to `victoria-logs` over the same
+network. VictoriaMetrics scrapes itself every 60 seconds
+(`-selfScrapeInterval=60s`), so vmagent does not.
 
 ## Compose Files
 
@@ -131,7 +134,8 @@ feature.
 - **Web UIs:** Traefik Forward Auth (`chain-auth@file`) is the only user login
     layer. The UI routers expose read paths only (see
     [Read-Only Path Allowlist](#read-only-path-allowlist)). Writes stay
-    internal: Alloy writes over `victoria-backend`, which is never routed.
+    internal: vmagent and Vector write over `victoria-backend`, which is
+    never routed.
 - **MCP servers:** the Copilot app cannot complete Forward Auth. The client
     signs in to Pocket ID and sends a Pocket ID API access token, which
     [jwt-gate](jwt-gate.md) validates at the edge together with the LAN/VPN
@@ -193,12 +197,12 @@ Alpine image against `/health/liveness` on loopback. Gatus probes their
 | Network | Members | Access |
 | - | - | - |
 | `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik | IPv4-only bridge owned by this stack; Traefik joins it as external |
-| `victoria-backend` | `victoria-metrics`, `victoria-logs`, Alloy, Vector | Internal IPv4-only bridge owned by this stack; Alloy's and Vector's write path |
+| `victoria-backend` | `victoria-metrics`, `victoria-logs`, vmagent, `vector`, `vector-journal`, `vector-syslog` | Internal IPv4-only bridge owned by this stack; vmagent's and Vector's write path |
 | `victoria-mcp` | `victoria-metrics-mcp`, `victoria-logs-mcp`, `victoria-metrics`, `victoria-logs`, Traefik | Internal IPv4-only bridge owned by this stack, no fixed subnet; Traefik joins it as external. The MCP servers' only network: they reach the stores over it and have no internet route |
 | None | `victoria-init` | `network_mode: none` |
 
-Alloy joins `victoria-backend` as an external network. dccd retries Alloy
-after this stack when the network does not exist yet. Traefik joins
+vmagent and Vector join `victoria-backend` as an external network. Alloy
+left it when vmagent took over the svlnas metrics. Traefik joins
 `victoria-mcp` as external, so this stack deploys first (see
 [MCP Servers Rollout](#mcp-servers-rollout)).
 
@@ -426,7 +430,7 @@ exist before merge.
 
 <!-- dprint-ignore -->
 !!! warning "What the MCP servers expose"
-    - **Metrics:** everything svlnas Alloy writes to VictoriaMetrics since the metrics cut-over ([#1559](https://github.com/DevSecNinja/truenas-apps/issues/1559)): node exporter host metrics (CPU, disks, filesystems, network, ZFS), Traefik metrics, Alloy's own metrics, the Postgres exporters of AirTrail, Dawarich, Immich, Outline and the warehouse, and GitHub repository stats, plus VictoriaMetrics' self-scrape. Alloy collects no per-container metrics. Label values can carry container names, mount points, host names, Traefik router and service names and database names.
+    - **Metrics:** everything [vmagent](vmagent.md) scrapes on svlnas: node_exporter host metrics (CPU, disks, filesystems, network, ZFS), Traefik metrics, the Postgres exporters of AirTrail, Dawarich, Immich, Outline and the warehouse, VictoriaLogs, `vector-syslog` and vmagent's own metrics, plus VictoriaMetrics' self-scrape. No per-container metrics are collected. Label values can carry container names, mount points, host names, Traefik router and service names and database names.
     - **Logs:** [Vector](vector.md#pipeline-and-filters) ships svlnas container logs here since [#1606](https://github.com/DevSecNinja/truenas-apps/pull/1606): every Compose project except the warehouse, and except containers that log with Docker's `none` driver. Since [#1610](https://github.com/DevSecNinja/truenas-apps/pull/1610) it also ships the host journal, through the [journal pipeline](vector.md#journal-pipeline). Agents can read every stream stored: VictoriaLogs has no per-stream access control, and the MCP server reads everything the store holds.
     - Tool output is sent to the model provider behind the Copilot app, so query results leave the home network. For logs this would undo the privacy reason for keeping them local.
     - To revoke access, see [Rotate or Revoke](#rotate-or-revoke).
@@ -441,7 +445,7 @@ the Grafana Cloud plan:
     [Sudo Audit Logging and Secret Hygiene](../INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)).
 - **Journal lines that can quote warehouse rows** are dropped: SQL client
     invocations and every `docker`/`podman` `exec` or `run`, with the same
-    regexes as the Grafana Cloud
+    regexes as Alloy's former Grafana Cloud
     [off-site filter](alloy.md#off-site-filter-for-warehouse-data).
 - **`dccd` lines with a secret-looking assignment** are dropped.
 
@@ -970,9 +974,9 @@ On `svlnas`, the aliases must already be sourced from
         `https://victoria-metrics.${DOMAINNAME}/vmui/` and
         `https://victoria-logs.${DOMAINNAME}/select/vmui/`.
     - In VMUI, query `vm_app_version`. The self-scrape series is present.
-    - The VictoriaLogs UI loads. It stays empty until Alloy writes logs here.
-    - After the Alloy redeploy, `up{host="svlnas"}` returns Alloy's scrape
-        targets.
+    - The VictoriaLogs UI shows svlnas logs once the Vector containers write
+        here, for example `{host="svlnas", job="docker"} _time:15m`.
+    - `up{host="svlnas"}` returns vmagent's scrape targets.
     - Gatus shows both monitors healthy.
 
 See the
