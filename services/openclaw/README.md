@@ -738,7 +738,7 @@ Supported fields in OpenClaw 2026.12.10 (from `openclaw config schema`):
 - `identity.emoji`: the fallback when the avatar cannot be shown.
 - `identity.avatar`: a workspace-relative path, an http(s) URL or a data URI.
 - `description` (entry level): shown on the chat welcome screen.
-- `recommendedPrompts` (entry level): up to three, each at most 128 code points.
+- `recommendedPrompts` (entry level): up to three, each at most 128 code points. The Control UI shows them on the chat welcome screen only while the agent has no other recent sessions; otherwise it lists up to five of that agent's recent sessions in their place. Archive or delete old chats to see the prompts again.
 
 The Karakeep and TREK logos are bundled: each `identity.avatar` is the file
 under `config/avatars/` as a `data:<mime>;base64,` URI:
