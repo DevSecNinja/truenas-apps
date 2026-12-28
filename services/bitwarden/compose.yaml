@@ -41,7 +41,7 @@ services:
   # chown chain, and supervisord/nginx keep their sockets, pids and temp files
   # under /tmp/bitwarden. Only /tmp (tmpfs) and the ./data mounts are writable.
   bitwarden:
-    image: ghcr.io/bitwarden/lite:2026.11.0@sha256:89c1844364fa6fe09e145e73b035c0e01d6194d317fb10853e30bc672a4648fb
+    image: ghcr.io/bitwarden/lite:2026.11.3@sha256:c59e637eef80bcafd431afa258114eea8abd61cf321e5733d8fe9eb18a85f409
     container_name: bitwarden
     depends_on:
       bitwarden-init:
@@ -152,12 +152,12 @@ services:
       ## HTTP Services
       - "traefik.http.services.bitwarden.loadbalancer.server.port=8080"
       ## Monitoring (Gatus — internal entrypoint only, no auth)
-      - "traefik.http.routers.bitwarden-monitor.rule=Host(`vault.${DOMAINNAME}`)"
+      - "traefik.http.routers.bitwarden-monitor.rule=Host(`vault.${DOMAINNAME}`) && Path(`/alive`) && Method(`GET`)"
       - "traefik.http.routers.bitwarden-monitor.entrypoints=monitoring"
       - "traefik.http.routers.bitwarden-monitor.middlewares=chain-no-auth-bitwarden@file"
       - "traefik.http.routers.bitwarden-monitor.service=bitwarden"
       ## Gatus
-      - "gatus.url=http://172.30.100.6:8444"
+      - "gatus.url=http://172.30.100.6:8444/alive"
       - "gatus.headers.Host=vault.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 2000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
@@ -191,7 +191,7 @@ services:
   # covers vault.db alone: the data-protection key ring, attachments and the
   # IdentityServer certificate in ./data are covered by the dataset's ZFS
   # snapshot, replication and off-site layers. Restore a dump only together
-  # with a key ring at least as new as the dump; see docs/BACKUP.md.
+  # with a key ring at least as new as the dump; see services/bitwarden/README.md.
   bitwarden-db-backup:
     image: docker.io/tiredofit/db-backup:4.1.100@sha256:78e3cb669ee9648c1a4ab7e8421c6e89d01b659bfa5963f7611a2347b2009eab
     container_name: bitwarden-db-backup
@@ -213,6 +213,11 @@ services:
       # Run once and exit — restarted nightly by dccd.sh
       - MODE=MANUAL
       - MANUAL_RUN_FOREVER=FALSE
+      # Log the stdout/stderr of the sqlite3 step so a failed dump shows its
+      # real error instead of only "reported errors". Do not use
+      # DEBUG_BACKUP_SQLITE3: its set -x stays on while a failure sends the
+      # SMTP notification, which can trace mail settings into the logs.
+      - SHOW_OUTPUT=TRUE
       # Notification settings
       - ENABLE_NOTIFICATIONS=TRUE
       - NOTIFICATION_TYPE=EMAIL
@@ -244,10 +249,18 @@ services:
     security_opt:
       - no-new-privileges=true
     volumes:
-      - ./data:/bw-data:ro
+      # Read-write on purpose (#1420). vault.db is in WAL mode, and SQLite can
+      # open it only when vault.db-wal and vault.db-shm exist or can be
+      # created. Bitwarden's connection pool closes idle connections after a
+      # few minutes and the last close deletes both files, so with a read-only
+      # mount the backup failed with "unable to open database file" whenever
+      # the vault was idle. sqlite3 runs as root here; SQLite chowns the files
+      # it creates to the database owner and removes them again on close.
+      - ./data:/bw-data
       - ./backups/db-backup:/backup
 
 networks:
   bitwarden-frontend:
     name: bitwarden-frontend
+    enable_ipv6: false
     driver: bridge

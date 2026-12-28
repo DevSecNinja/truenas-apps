@@ -36,7 +36,7 @@ services:
   frigate:
     profiles:
       - surveillance
-    image: ghcr.io/blakeblackshear/frigate:0.18.3@sha256:d1a3e0008557bb3f3314d442ecd4ba68e9b16ab7872d64612649f7a6e5156635
+    image: ghcr.io/blakeblackshear/frigate:0.18.4@sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b
     container_name: frigate
     depends_on:
       frigate-init:
@@ -106,12 +106,12 @@ services:
       - "traefik.http.routers.frigate-rtr.rule=Host(`frigate.${DOMAINNAME}`)"
       - "traefik.http.routers.frigate-rtr.entrypoints=https"
       ## Middlewares
-      - "traefik.http.routers.frigate-rtr.middlewares=chain-auth@file"
+      - "traefik.http.routers.frigate-rtr.middlewares=chain-auth-frigate@file"
       ## HTTP Services
       - "traefik.http.routers.frigate-rtr.service=frigate"
       - "traefik.http.services.frigate.loadbalancer.server.port=5000"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.frigate-monitor.rule=Host(`frigate.${DOMAINNAME}`)"
+      - "traefik.http.routers.frigate-monitor.rule=Host(`frigate.${DOMAINNAME}`) && Path(`/api/version`) && Method(`GET`)"
       - "traefik.http.routers.frigate-monitor.entrypoints=monitoring"
       - "traefik.http.routers.frigate-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.frigate-monitor.service=frigate"
@@ -127,6 +127,7 @@ services:
 networks:
   frigate-frontend:
     name: frigate-frontend
+    enable_ipv6: false
     driver: bridge
   iot-backend:
     name: iot-backend

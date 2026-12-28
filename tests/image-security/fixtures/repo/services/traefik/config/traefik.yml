@@ -1,0 +1,10 @@
+---
+entryPoints:
+  http:
+    address: ":80"
+  https:
+    address: ":443"
+  monitoring:
+    address: ":8444"
+  admin:
+    address: ":9000"

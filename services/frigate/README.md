@@ -12,20 +12,22 @@ Traditional NVRs record continuously and leave you to scrub through hours of foo
 
 ## Access
 
-| URL                             | Description                   |
-| ------------------------------- | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://frigate.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
-| Port | Protocol  | Description      |
-| ---- | --------- | ---------------- |
-| 8554 | RTSP      | RTSP restreaming |
-| 8555 | TCP + UDP | WebRTC           |
+| Port | Protocol | Description |
+| - | - | - |
+| 8554 | RTSP | RTSP restreaming |
+| 8555 | TCP + UDP | WebRTC |
 
 ## Architecture
 
 - **Image**: [blakeblackshear/frigate](https://github.com/blakeblackshear/frigate)
 - **Networks**: `frigate-frontend` (Traefik-facing), `iot-backend` (internal IoT communication — connects to Mosquitto for MQTT events)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth-frigate@file` middleware (`chain-auth` with `middlewares-frigate-secure-headers`, whose Permissions-Policy allows `microphone=(self)` for two-way talk in the WebRTC live view, see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy))
+
+Mosquitto requires a username and password, and Frigate has no MQTT user yet, so the broker refuses its connection until one is added in [#1565](https://github.com/DevSecNinja/truenas-apps/issues/1565).
 
 ### Root Container Exception
 
@@ -37,10 +39,10 @@ Frigate runs as root because it requires direct access to hardware devices (GPU 
 
 ### Services
 
-| Container      | Role                                                              |
-| -------------- | ----------------------------------------------------------------- |
+| Container | Role |
+| - | - |
 | `frigate-init` | One-shot init: seeds `config.yml` into `./data/config/` (`cp -n`) |
-| `frigate`      | NVR with AI object detection, RTSP restreaming, and WebRTC        |
+| `frigate` | NVR with AI object detection, RTSP restreaming, and WebRTC |
 
 ### Hardware Acceleration
 

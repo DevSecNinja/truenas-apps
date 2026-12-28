@@ -21,10 +21,10 @@ This deployment uses **SQLite** for zero database management. The `vault.db` fil
 
 ## Access
 
-| URL                                 | Auth                                   | Description                                     |
-| ----------------------------------- | -------------------------------------- | ----------------------------------------------- |
-| `https://vault.${DOMAINNAME}`       | Bitwarden built-in (account password)  | Web vault, mobile/desktop/browser-extension API |
-| `https://vault.${DOMAINNAME}/admin` | Traefik Forward Auth + Bitwarden admin | System administrator portal (defence in depth)  |
+| URL | Auth | Description |
+| - | - | - |
+| `https://vault.${DOMAINNAME}` | Bitwarden built-in (account password) | Web vault, mobile/desktop/browser-extension API |
+| `https://vault.${DOMAINNAME}/admin` | Traefik Forward Auth + Bitwarden admin | System administrator portal (defence in depth) |
 
 The `/admin` panel sits behind both Traefik Forward Auth (Microsoft Entra ID SSO) and Bitwarden's built-in admin token authentication. The rest of the host is exposed via `chain-no-auth@file` so the Bitwarden API and Identity service can authenticate clients themselves — placing forward-auth in front of those endpoints would break every Bitwarden client.
 
@@ -44,15 +44,15 @@ The `/admin` panel sits behind both Traefik Forward Auth (Microsoft Entra ID SSO
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
-| Variable                       | Description                                                                            |
-| ------------------------------ | -------------------------------------------------------------------------------------- |
-| `DOMAINNAME`                   | Base domain for Traefik routing                                                        |
-| `BW_INSTALLATION_ID`           | Installation ID from <https://bitwarden.com/host/>                                     |
-| `BW_INSTALLATION_KEY`          | Installation key from <https://bitwarden.com/host/>                                    |
-| `BW_ADMIN_EMAILS`              | Comma-separated admin emails for `/admin` panel access                                 |
+| Variable | Description |
+| - | - |
+| `DOMAINNAME` | Base domain for Traefik routing |
+| `BW_INSTALLATION_ID` | Installation ID from <https://bitwarden.com/host/> |
+| `BW_INSTALLATION_KEY` | Installation key from <https://bitwarden.com/host/> |
+| `BW_ADMIN_EMAILS` | Comma-separated admin emails for `/admin` panel access |
 | `BW_DISABLE_USER_REGISTRATION` | `false` until your account is created, then flip to `true` to lock down the deployment |
-| `NOTIFICATIONS_EMAIL_*`        | SMTP settings (host/port/username/password/from) — required for verification emails    |
-| `DB_ENC_PASSPHRASE`            | Encryption passphrase for `bitwarden-db-backup` dump files                             |
+| `NOTIFICATIONS_EMAIL_*` | SMTP settings (host/port/username/password/from) — required for verification emails |
+| `DB_ENC_PASSPHRASE` | Encryption passphrase for `bitwarden-db-backup` dump files |
 
 ## Database Backup
 
@@ -74,6 +74,14 @@ The sidecar (`tiredofit/db-backup` 4.1.100 with s6-overlay) snapshots `vault.db`
 
 - **Mode**: `MANUAL` with `MANUAL_RUN_FOREVER=FALSE`: runs one backup and exits. The nightly CD script (`dccd.sh`) restarts the container fresh each run, and `dccd.sh -B` checks backup freshness.
 - **Notifications**: Sends email notifications on backup success/failure via SMTP.
+- **Source mount**: `./data` is mounted read-write, not `:ro`. SQLite can open the WAL-mode `vault.db` only when `vault.db-wal` and `vault.db-shm` exist or can be created, and Bitwarden deletes both files once its connections have been idle for a few minutes, so a read-only mount made backups fail intermittently ([#1420](https://github.com/DevSecNinja/truenas-apps/issues/1420)). `SHOW_OUTPUT=TRUE` logs the real `sqlite3` error; do not use `DEBUG_BACKUP_SQLITE3`, because its `set -x` tracing can write SMTP settings to the logs when a failure notification is sent. The sidecar runs as root on an end-of-life image with default capabilities, so this write access is a recorded risk acceptance until the db-backup v5 migration ([#1555](https://github.com/DevSecNinja/truenas-apps/pull/1555)):
+    - **Impact**: a compromised or faulty sidecar can now modify or delete `vault.db`, the data-protection key ring, attachments and the IdentityServer certificate, not only read them. Every vault would become unusable until restored from the dataset's ZFS snapshots or the off-site copy, which works only while a clean copy is still within their retention (the off-site copy keeps prior versions for 14 days; see [Backup](../BACKUP.md#layer-3-off-site-azure-blob-cloud-sync)). Confidentiality does not change: the sidecar could already read all of `./data`.
+    - **Exposure**: `isolated` (`scripts/image-exposure.sh`, 2026-12-22): `network_mode: none`, no router, no published port, egress `none`.
+    - **Reachability**: no network connection reaches the sidecar. Its only input is the content of `vault.db`, which Bitwarden clients shape indirectly; the Online Backup API copies its pages without interpreting the vault data. It runs a single `backup-now` per deploy from a digest-pinned image and exits. Its writes to `./data` are SQLite's: it creates and removes `vault.db-wal`/`vault.db-shm`, and when it closes the last connection it checkpoints the WAL into `vault.db`, as Bitwarden itself would.
+    - **Exploitation**: not a CVE, so CISA KEV and EPSS do not apply (checked 2026-12-22).
+    - **Likelihood**: low (`isolated` tier).
+    - **Risk**: low. The impact is high, but the likelihood is low and the data is recoverable from snapshots while a clean copy is within retention.
+    - **Accepted** by the owner for [#1639](https://github.com/DevSecNinja/truenas-apps/pull/1639) on 2026-12-22 at 12:56, verbatim: "1639 risk for now is accepted as I believe I merged that PR."
 - **Storage**: Backups are written to `./backups/db-backup/` (gitignored). Old backups are cleaned up after 48 hours (`DEFAULT_CLEANUP_TIME=2880`).
 - **Network**: `network_mode: none`. `./data` is mounted read-only.
 
@@ -81,17 +89,134 @@ The sidecar (`tiredofit/db-backup` 4.1.100 with s6-overlay) snapshots `vault.db`
 
 The dump contains `vault.db` only. Bitwarden encrypts `User.Key` and `User.MasterPassword` at rest with the ASP.NET Core data-protection key ring. A dump restored without the matching key ring starts, but nobody can log in and no vault can be decrypted.
 
-| Path                     | Contents                                                     | Classification                             |
-| ------------------------ | ------------------------------------------------------------ | ------------------------------------------ |
-| `./data/data-protection` | Data-protection key ring (`/etc/bitwarden/data-protection`)  | Critical; a dump is unusable without it    |
-| `./data/attachments`     | File attachments, including Send files in `attachments/send` | Critical mutable file state                |
-| `./data/identity.pfx`    | IdentityServer signing certificate                           | Critical; losing it signs every client out |
-| `./data/licenses`        | License files                                                | Critical mutable file state                |
-| `./data/logs`            | Application logs                                             | Regeneratable cache                        |
+| Path | Contents | Classification |
+| - | - | - |
+| `./data/data-protection` | Data-protection key ring (`/etc/bitwarden/data-protection`) | Critical; a dump is unusable without it |
+| `./data/attachments` | File attachments, including Send files in `attachments/send` | Critical mutable file state |
+| `./data/identity.pfx` | IdentityServer signing certificate | Critical; losing it signs every client out |
+| `./data/licenses` | License files | Critical mutable file state |
+| `./data/logs` | Application logs | Regeneratable cache |
 
 These paths, and `./backups`, live on the `vm-pool/apps/services/bitwarden` dataset. They are covered by the vm-pool 3-layer storage protection: ZFS snapshots, local replication, and off-site Azure sync. See [Persistent State Inventory](../BACKUP.md#additional-persistent-paths-in-covered-database-apps).
 
-**Restore rule:** pair a dump with a key ring copy at least as new as the dump. ASP.NET Core keeps retired keys in the ring, so a newer ring can still unprotect older data. An older ring may lack a key created later. Attachments follow a different rule: keep the live tree and merge in missing files from a snapshot close to the dump. See [Restore Bitwarden](../BACKUP.md#restore-bitwarden) for the full procedure.
+**Restore rule:** pair a dump with a key ring copy at least as new as the dump. ASP.NET Core keeps retired keys in the ring, so a newer ring can still unprotect older data. An older ring may lack a key created later. Attachments follow a different rule: keep the live tree and merge in missing files from a snapshot close to the dump. See [Restore Bitwarden](#restore-bitwarden) for the full procedure.
+
+### Restore Bitwarden
+
+The Bitwarden dump covers `vault.db` only. Bitwarden encrypts user keys and
+master password hashes at rest with the ASP.NET Core data-protection key ring
+in `./data/data-protection`. A restored database therefore needs a key ring
+copy **at least as new as the dump**. ASP.NET Core keeps retired keys in the
+ring, so a newer ring can still unprotect older data; an older ring may lack a
+key created after it. A restore with the wrong key ring starts normally, but
+nobody can log in or decrypt a vault.
+
+Bitwarden has `admin_group_member=false` and its `./data` tree belongs to
+`svc-app-bitwarden` (`3126:3126`), so the file operations below need `sudo`.
+Run them from `/mnt/vm-pool/apps` on `svlnas` with
+`/mnt/vm-pool/apps/scripts/aliases.sh` sourced. TrueNAS runs the app as the
+Compose project `ix-bitwarden`; the `dccd-down` and `dccd-app` aliases use
+that project name, so a plain `docker compose -f ... down` would leave the
+live vault running.
+
+1. Pause the scheduled DCCD cron job in the TrueNAS UI and wait until no
+    deployment is running (`pgrep -af dccd.sh` prints nothing). A scheduled
+    run would otherwise redeploy `main` and reopen or back up a half-restored
+    vault. Then stop the app so nothing holds `vault.db` or its WAL open:
+
+    ```sh
+    dccd-down bitwarden
+    sudo docker ps --filter name=bitwarden --format '{{.Names}} {{.Status}}'
+    ```
+
+    The second command must print nothing.
+
+2. Preserve the current state. Take a ZFS snapshot of the dataset (or copy
+    `services/bitwarden/data` aside). This is the rollback point:
+
+    ```sh
+    sudo zfs snapshot vm-pool/apps/services/bitwarden@pre-restore-<timestamp>
+    ```
+
+3. Make sure `./data/data-protection` comes from a copy at least as new as the
+    dump. The live key ring normally qualifies. If it is lost, first restore
+    `./data/data-protection`, `./data/identity.pfx` and `./data/licenses` from
+    a [ZFS snapshot](../BACKUP.md#selective-file-restore), the
+    [local replica](../BACKUP.md#restore-from-replica) or the
+    [off-site copy](../BACKUP.md#restore-from-azure-blob), choosing a recovery point at
+    least as new as the dump:
+
+    ```sh
+    SNAP=/mnt/vm-pool/apps/services/bitwarden/.zfs/snapshot/<snapshot-name>/data
+    sudo cp -a "$SNAP/data-protection" "$SNAP/identity.pfx" "$SNAP/licenses" \
+      services/bitwarden/data/
+    ```
+
+    Attachments are never in the dump and need a different recovery point.
+    The restored `vault.db` can reference attachment files that were deleted
+    after the dump was taken, so neither the live tree nor a newer snapshot
+    is guaranteed to have them. Keep the live `./data/attachments` tree, and
+    merge in missing files from a snapshot taken close to the dump without
+    overwriting existing files:
+
+    ```sh
+    ASNAP=/mnt/vm-pool/apps/services/bitwarden/.zfs/snapshot/<snapshot-near-dump>/data
+    sudo rsync -a --ignore-existing "$ASNAP/attachments/" \
+      services/bitwarden/data/attachments/
+    ```
+
+    Attachment files added after the chosen snapshot and not present in the
+    live tree cannot be recovered.
+
+4. Decrypt and decompress the dump in a restricted scratch directory outside
+    the Git checkout. File names follow the tiredofit pattern
+    `sqlite3_vault_YYYYMMDD-HHMMSS.sqlite3.zst.gpg`, each with a `.sha1`
+    sidecar; replace `<dump>` with the actual base name:
+
+    ```sh
+    sha1sum -c <dump>.sqlite3.zst.gpg.sha1
+    # Read the passphrase without echo and pass it on a file descriptor, so
+    # it stays out of shell history and the process list. Works in bash and zsh.
+    printf 'DB_ENC_PASSPHRASE: '; stty -echo; IFS= read -r BW_PASS; stty echo; echo
+    printf '%s' "$BW_PASS" | gpg --batch --pinentry-mode loopback \
+      --passphrase-fd 0 --output <dump>.sqlite3.zst \
+      --decrypt <dump>.sqlite3.zst.gpg
+    unset BW_PASS
+    zstd -d <dump>.sqlite3.zst
+    ```
+
+5. Replace the database. Remove the stale `vault.db-wal` and `vault.db-shm`
+    files, which belong to the old database. `vault.db.bak` alone lacks the
+    removed WAL contents, so the step 2 snapshot remains the real rollback
+    point:
+
+    ```sh
+    sudo mv services/bitwarden/data/vault.db{,.bak}
+    sudo rm -f services/bitwarden/data/vault.db-wal \
+      services/bitwarden/data/vault.db-shm
+    sudo cp <dump>.sqlite3 services/bitwarden/data/vault.db
+
+    # Verify integrity before starting.
+    sudo sqlite3 services/bitwarden/data/vault.db "PRAGMA integrity_check;"
+
+    # bitwarden-init re-applies this on start; the rootless entrypoint
+    # refuses to start if any file is owned by another UID/GID.
+    sudo chown -R 3126:3126 services/bitwarden/data
+    ```
+
+6. Start the app after `integrity_check` returns `ok`:
+
+    ```sh
+    dccd-app bitwarden
+    ```
+
+7. Log in to the web vault as an existing user and open an item. This is the
+    only meaningful check: a healthy container and a passing
+    `integrity_check` do not show that the key ring matches the dump. If
+    login fails, stop the app with `dccd-down bitwarden` and check the key
+    ring before changing anything else. Then download one attachment, since
+    item reads do not check attachment files. Re-enable the DCCD cron job
+    only after these checks succeed.
 
 ## First-Run Setup
 
@@ -203,17 +328,17 @@ Both paths were exercised in the synthetic test below.
 
 Run on **2026-12-13** with rootless Podman 5.8.6 and the exact pinned images (`bitwarden/lite` 2026.11.0, `tiredofit/db-backup` 4.1.100, `busybox` 1.38.0), using the container settings from `compose.yaml` and synthetic data only. A throwaway TLS proxy stood in for Traefik, and the official Bitwarden CLI 2026.11.2 did the logins and item reads, which decrypt the user key and every item.
 
-| Step                                                                                                                                                                                            | Result                                                                                                                                                                        |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Previous config (root start, six added capabilities): register a user, create an item                                                                                                           | Passed. The start log warned that automatic backups will not run (no `/backups` mount).                                                                                       |
-| Pre-change backup: sidecar dump and dataset copy                                                                                                                                                | Passed: encrypted `.sqlite3.zst.gpg` with `.sha1`, exit code `0`                                                                                                              |
-| `bitwarden-init` with only `CHOWN` on a `0700` directory owned by `3126`                                                                                                                        | Failed with `Permission denied`; passed with `CHOWN` and `DAC_OVERRIDE`                                                                                                       |
-| `bitwarden-init`, then rootless start on the same data                                                                                                                                          | Passed: `uid=3126`, root filesystem read-only (`touch /etc/passwd` denied), only `/tmp` writable, no backup warning, supervisord `backup` program `EXITED` with `BACKUP_DB=0` |
-| Log in, read the old item, create a second item                                                                                                                                                 | Passed                                                                                                                                                                        |
-| Sidecar backup under the rootless config                                                                                                                                                        | Passed: exit code `0`, encrypted dump with `.sha1`                                                                                                                            |
-| Restore into a fresh directory: `./data` from the dataset copy without `vault.db`, `vault.db` from the decrypted dump (`sha1sum -c` OK, `integrity_check` ok), `bitwarden-init`, rootless start | Passed: login works and both items decrypt                                                                                                                                    |
-| Same dump restored **without** the key ring                                                                                                                                                     | Container healthy, login fails with HTTP 500, as expected                                                                                                                     |
-| Rollback 1: previous config on the migrated data                                                                                                                                                | Passed: login works and both items decrypt                                                                                                                                    |
-| Rollback 2: pre-change dataset copy with the previous config                                                                                                                                    | Passed: login works and the original item decrypts                                                                                                                            |
+| Step | Result |
+| - | - |
+| Previous config (root start, six added capabilities): register a user, create an item | Passed. The start log warned that automatic backups will not run (no `/backups` mount). |
+| Pre-change backup: sidecar dump and dataset copy | Passed: encrypted `.sqlite3.zst.gpg` with `.sha1`, exit code `0` |
+| `bitwarden-init` with only `CHOWN` on a `0700` directory owned by `3126` | Failed with `Permission denied`; passed with `CHOWN` and `DAC_OVERRIDE` |
+| `bitwarden-init`, then rootless start on the same data | Passed: `uid=3126`, root filesystem read-only (`touch /etc/passwd` denied), only `/tmp` writable, no backup warning, supervisord `backup` program `EXITED` with `BACKUP_DB=0` |
+| Log in, read the old item, create a second item | Passed |
+| Sidecar backup under the rootless config | Passed: exit code `0`, encrypted dump with `.sha1` |
+| Restore into a fresh directory: `./data` from the dataset copy without `vault.db`, `vault.db` from the decrypted dump (`sha1sum -c` OK, `integrity_check` ok), `bitwarden-init`, rootless start | Passed: login works and both items decrypt |
+| Same dump restored **without** the key ring | Container healthy, login fails with HTTP 500, as expected |
+| Rollback 1: previous config on the migrated data | Passed: login works and both items decrypt |
+| Rollback 2: pre-change dataset copy with the previous config | Passed: login works and the original item decrypts |
 
 This test does not cover the TrueNAS host, the Custom App wrapper, Traefik routing, SMTP, attachments, or the `dccd.sh -B` checker.

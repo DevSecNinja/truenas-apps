@@ -1,0 +1,309 @@
+---
+# Vector unit tests for services/vector/config/journal.yaml, run by
+# tests/vector/e2e/pipeline.bats with `vector test`. Each input is a journald
+# event built in VRL with the journal fields the transforms read.
+tests:
+  - name: a cron-spawned dccd line keeps its scope unit and gets identifier=dccd
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "deploy finished: 42 apps healthy"
+          .SYSLOG_IDENTIFIER = "dccd"
+          ._TRANSPORT = "syslog"
+          ._SYSTEMD_UNIT = "session-12.scope"
+          .PRIORITY = "6"
+          ._PID = "4242"
+          .timestamp = now()
+          ._BOOT_ID = "dropped"
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.host, "svlnas")
+              assert_eq!(.job, "journal")
+              assert_eq!(.unit, "session-12.scope")
+              assert_eq!(.identifier, "dccd")
+              assert!(!exists(.syslog_identifier))
+              assert_eq!(.transport, "syslog")
+              assert_eq!(.level, "info")
+              assert_eq!(.pid, "4242")
+              assert!(!exists(._BOOT_ID))
+
+  - name: a stdout-transport service keeps its systemd unit and level
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "Accepted publickey for admin"
+          .SYSLOG_IDENTIFIER = "sshd"
+          ._TRANSPORT = "stdout"
+          ._SYSTEMD_UNIT = "ssh.service"
+          .PRIORITY = "3"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.unit, "ssh.service")
+              assert_eq!(.identifier, "sshd")
+              assert_eq!(.level, "err")
+
+  - name: a syslog tag never replaces the systemd unit
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "(root) CMD (/usr/sbin/run-parts /etc/cron.hourly)"
+          .SYSLOG_IDENTIFIER = "CRON"
+          ._TRANSPORT = "syslog"
+          ._SYSTEMD_UNIT = "cron.service"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.unit, "cron.service")
+              assert_eq!(.identifier, "CRON")
+
+  - name: an entry without unit or tag leaves both fields out
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "zfs: pool scrub finished"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!exists(.unit))
+              assert!(!exists(.identifier))
+              assert_eq!(.transport, "kernel")
+
+  - name: sudo audit records are dropped
+    no_outputs_from:
+      - journal_filter
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"sudo\":{\"accept\":{\"command\":\"/usr/bin/psql\"}}}"
+          .SYSLOG_IDENTIFIER = "sudo"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+
+  - name: runenv and submitenv relayed under another tag are redacted
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"x\":{\"runenv\":[\"PATH=/bin\",\"TOKEN=abc\\\"]def\"],\"submitenv\":[\"API_KEY=zzz\"]}}"
+          .SYSLOG_IDENTIFIER = "relay"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "\"runenv\":\"<redacted>\""))
+              assert!(contains(string!(.message), "\"submitenv\":\"<redacted>\""))
+              assert!(!contains(string!(.message), "TOKEN=abc"))
+              assert!(!contains(string!(.message), "API_KEY=zzz"))
+
+  - name: a truncated runenv array fails closed
+    no_outputs_from:
+      - journal_filter
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "@cee:{\"x\":{\"runenv\":[\"PATH=/bin\",\"HOME=/root"
+          .SYSLOG_IDENTIFIER = "relay"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+
+  - name: dccd lines with a secret assignment are dropped
+    no_outputs_from:
+      - journal_filter
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "env: GRAFANA_PROM_PASSWORD=hunter2"
+          .SYSLOG_IDENTIFIER = "dccd"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+
+  - name: SQL clients and docker exec or run never reach the store
+    no_outputs_from:
+      - journal_filter
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "COMMAND=/bin/sh -c \\npsql -U dw -c 'select * from trips'"
+          .SYSLOG_IDENTIFIER = "audit"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "COMMAND=/usr/bin/docker exec 3f2a1b pg_dump dw"
+          .SYSLOG_IDENTIFIER = "audit"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "COMMAND=/usr/bin/podman run --rm busybox"
+          .SYSLOG_IDENTIFIER = "audit"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+
+  - name: PAM session noise from cron is dropped
+    no_outputs_from:
+      - journal_filter
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "pam_unix(cron:session): session opened for user root(uid=0)"
+          .SYSLOG_IDENTIFIER = "CRON"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+
+  - name: kernel veth and bridge-port churn is dropped
+    no_outputs_from:
+      - journal_filter
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "br-f99b47e3b911: port 5(vethc95d0f7) entered disabled state"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "br-0257cfa3ca65: port 6(veth830963c) entered blocking state"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "docker0: port 1(veth1234567) entered forwarding state"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "veth830963c: entered allmulticast mode"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "veth830963c: entered promiscuous mode"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "vethc95d0f7 (unregistering): left allmulticast mode"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "vethc95d0f7 (unregistering): left promiscuous mode"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "veth16530d0: renamed from eth0"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "eth0: renamed from veth5f7dadf"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+
+  - name: other kernel lines are kept
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "cgroup: fork rejected by pids controller in /docker/3f2a1b"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "kernel")
+              assert!(starts_with(string!(.message), "cgroup: fork rejected"))
+
+  - name: a veth line with extra text is kept
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "br-f99b47e3b911: port 5(vethc95d0f7) entered disabled state (link down, carrier lost)"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "carrier lost"))
+
+  - name: churn-shaped text from another program is kept
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "veth830963c: entered promiscuous mode"
+          .SYSLOG_IDENTIFIER = "networkd-dispatcher"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "networkd-dispatcher")
+
+  - name: entries older than 167 hours are dropped
+    no_outputs_from:
+      - journal_filter
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |-
+          .message = "old kernel line"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = from_unix_timestamp!(to_unix_timestamp(now()) - 168 * 3600)

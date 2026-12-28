@@ -104,3 +104,59 @@ teardown() {
     assert_success
     assert_mock_called "dig"
 }
+
+@test "report_cd_status_to_gatus: passes the token on stdin, never on argv or in the environment" {
+    set -e # common_setup disables errexit; fail on any assertion
+    # sudo's log_subcmds audit (TrueNAS 24.10-25.10) logs each child's argv and env.
+    GATUS_URL="https://gatus.example.com"
+    GATUS_CD_TOKEN='synthetic"cd\token'
+    # shellcheck disable=SC2016 # Expansion occurs inside the generated PATH stub.
+    printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >> "${MOCK_LOG}/curl.calls"' \
+        'env > "${MOCK_LOG}/curl.env"' 'cat > "${MOCK_LOG}/curl.stdin"' >"${MOCK_BIN}/curl"
+    chmod +x "${MOCK_BIN}/curl"
+    run report_cd_status_to_gatus "true" "" "10s"
+    assert_success
+    assert_output --partial "reported to Gatus"
+    assert_mock_called_with "curl" "--config -"
+    run grep -F "synthetic" "${MOCK_LOG}/curl.calls" "${MOCK_LOG}/curl.env"
+    assert_failure
+    run cat "${MOCK_LOG}/curl.stdin"
+    assert_output 'header = "Authorization: Bearer synthetic\"cd\\token"'
+}
+
+# --- read_dotenv_value / unexport_secret_vars tests ---
+
+@test "read_dotenv_value: reads the last assignment into an unexported variable" {
+    set -e # common_setup disables errexit; fail on any assertion
+    local env_file="${BATS_TEST_TMPDIR}/test.env"
+    printf '%s\n' 'OTHER=1' 'SYNTH_TOKEN=first' '# SYNTH_TOKEN=comment' 'SYNTH_TOKEN="a b=c"' >"${env_file}"
+    printf 'SYNTH_LAST=no-newline\r' >>"${env_file}"
+    unset SYNTH_VALUE SYNTH_LAST
+    read_dotenv_value "${env_file}" SYNTH_TOKEN SYNTH_VALUE
+    [[ "${SYNTH_VALUE}" == "a b=c" ]]
+    run bash -c 'printf "%s" "${SYNTH_VALUE-unset}"'
+    assert_output "unset"
+    read_dotenv_value "${env_file}" SYNTH_LAST SYNTH_LAST
+    [[ "${SYNTH_LAST}" == "no-newline" ]]
+}
+
+@test "read_dotenv_value: returns 1 and leaves the variable alone when the key is absent" {
+    set -e # common_setup disables errexit; fail on any assertion
+    local env_file="${BATS_TEST_TMPDIR}/test.env"
+    printf '%s\n' 'SYNTH_TOKEN_EXTRA=1' >"${env_file}"
+    SYNTH_VALUE="kept"
+    run read_dotenv_value "${env_file}" SYNTH_TOKEN SYNTH_VALUE
+    assert_failure 1
+    [[ "${SYNTH_VALUE}" == "kept" ]]
+}
+
+@test "unexport_secret_vars: keeps secret values local but hides them from children" {
+    set -e # common_setup disables errexit; fail on any assertion
+    export SYNTH_API_TOKEN="t" SYNTH_DB_PASSWORD="p" SYNTH_PASSPHRASE="s" SYNTH_CLIENT_SECRET="c"
+    export SOPS_AGE_KEY_FILE="/synthetic/age.key" SYNTH_PLAIN="visible"
+    unexport_secret_vars
+    [[ "${SYNTH_API_TOKEN}" == "t" ]]
+    # shellcheck disable=SC2016 # Expanded by the child shell.
+    run bash -c 'printf "%s|" "${SYNTH_API_TOKEN-}" "${SYNTH_DB_PASSWORD-}" "${SYNTH_PASSPHRASE-}" "${SYNTH_CLIENT_SECRET-}" "${SOPS_AGE_KEY_FILE-}" "${SYNTH_PLAIN-}"'
+    assert_output "||||/synthetic/age.key|visible|"
+}
