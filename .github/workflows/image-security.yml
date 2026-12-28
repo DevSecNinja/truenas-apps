@@ -97,6 +97,10 @@ jobs:
           # the dhi.io images are listed as unscanned.
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          # Authenticates the DHI VEX repository download, which Trivy fetches
+          # through the GitHub API. Unauthenticated, the shared runner IP hits
+          # the API rate limit. The script passes it to that download only.
+          DHI_VEX_GITHUB_TOKEN: ${{ github.token }}
           # Non-blocking KEV/EPSS risk report after the gate scans.
           IMAGE_RISK_REPORT: "true"
         run: bash scripts/gha-trivy-image-scan.sh
