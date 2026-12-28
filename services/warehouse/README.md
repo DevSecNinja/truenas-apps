@@ -32,8 +32,9 @@ workstation route is a follow-up change listed under [Roadmap](#roadmap).
 - `services/warehouse/secret.sops.env`: encrypted secrets.
 - `services/_bootstrap/compose.yaml`: owns the internal `warehouse-backend`
     network.
-- `services/vmagent/compose.yaml` and `services/vmagent/config/scrape.yml`: the
-    `postgres_warehouse` scrape over `warehouse-backend`.
+- `services/vmagent/compose.yaml` and `services/vmagent/config/scrape.yml`:
+    vmagent joins `warehouse-backend`; the `postgres_warehouse` job is added
+    back with the [first deployment](#rollout-after-merge).
 - `services/warehouse/config/loader/`: the one-shot loader, its SQL, and the
     source definitions.
 
@@ -44,12 +45,15 @@ workstation route is a follow-up change listed under [Roadmap](#roadmap).
 | Web UI | None; the stack has no web interface |
 | Database port | Not published; `warehouse-db:5432` is reachable only on internal `warehouse-backend` |
 | Traefik | No router; no DNS record, Homepage tile, or Gatus endpoint |
-| Metrics | vmagent scrapes `warehouse-db-exporter:9187` as job `postgres_warehouse` |
+| Metrics | Job `postgres_warehouse` is not scraped until the first deployment (see [Rollout After Merge](#rollout-after-merge)); then vmagent scrapes `warehouse-db-exporter:9187` |
 | SMB inbox | Share `warehouse-inbox`; `warehouse-load` mounts it read-only at `/inbox` |
 | Reader roles | `dw_mcp` and `dw_bi` exist as `NOLOGIN`; later layers enable their logins |
 
 [vmagent](vmagent.md) joins `warehouse-backend` to scrape the exporter, with
-the same job and `instance=warehouse-db` label Alloy used. It can therefore reach
+the same job and `instance=warehouse-db` label Alloy used. Until the first
+deployment vmagent only joins the network and has no warehouse job, because an
+unresolvable target reports `up == 0` and would fire `ScrapeTargetDown`
+([#1773](https://github.com/DevSecNinja/truenas-apps/issues/1773)). It can reach
 `warehouse-db:5432` at the network level, but it holds no warehouse
 credentials. Workstation access is a later change; see [Roadmap](#roadmap).
 Until then no login role can read the warehouse from outside the stack. See
@@ -97,7 +101,8 @@ the deployment rather than passing a plain `pg_isready` probe.
 
 The exporter image is built `FROM scratch` and has no shell or probe tool. Its
 Compose health check is disabled; liveness is monitored through vmagent's
-`up{job="postgres_warehouse"}`, the same as Outline.
+`up{job="postgres_warehouse"}`, the same as Outline, once the scrape job is
+restored at the first deployment.
 
 ### Networks
 
@@ -1495,6 +1500,18 @@ ACL, and DCCD `-B` confirmation, which needs #1337.
     Custom App already starts Compose. If the foundation is not deployed yet,
     run foundation steps 1 to 3, then [Loader Rollout](#loader-rollout) step 1,
     then foundation steps 4 to 6.
+
+<!-- dprint-ignore -->
+!!! warning "Restore the metrics scrape at the first deployment"
+    vmagent has no `postgres_warehouse` job while the stack is undeployed
+    ([#1773](https://github.com/DevSecNinja/truenas-apps/issues/1773)). After
+    foundation step 5 (`dccd-all`) succeeds, open and merge a change that
+    restores the job (target `warehouse-db-exporter:9187`,
+    `instance: warehouse-db`) in `services/vmagent/config/scrape.yml` and flips
+    the checks in `tests/warehouse/compose.bats` and
+    `tests/vmagent/config.bats`. The next DCCD run recreates vmagent because
+    its config hash changes. The step 6 `up{job="postgres_warehouse"}` check
+    applies after that.
 
 On `svlnas`, the aliases must already be sourced from
 `/mnt/vm-pool/apps/scripts/aliases.sh`.

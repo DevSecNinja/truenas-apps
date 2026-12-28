@@ -57,12 +57,9 @@ scrape_configs:
           - "outline-db-exporter:9187"
         labels:
           instance: outline-db
-  - job_name: postgres_warehouse
-    static_configs:
-      - targets:
-          - "warehouse-db-exporter:9187"
-        labels:
-          instance: warehouse-db
+  # postgres_warehouse (warehouse-db-exporter:9187, instance warehouse-db) is
+  # added back with the warehouse's first deployment: until that stack runs,
+  # the name does not resolve and the target would only report up == 0.
 
   # VictoriaLogs and the collector itself. VictoriaMetrics scrapes itself
   # (-selfScrapeInterval in services/victoria/compose.yaml), so a job here

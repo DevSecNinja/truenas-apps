@@ -194,7 +194,6 @@ outage does not lose samples until the queue is full.
 | `postgres_dawarich` | `dawarich-db-exporter:9187` | `dawarich-db` | `dawarich-backend` |
 | `postgres_immich` | `immich-db-exporter:9187` | `immich-db` | `immich-backend` |
 | `postgres_outline` | `outline-db-exporter:9187` | `outline-db` | `outline-backend` |
-| `postgres_warehouse` | `warehouse-db-exporter:9187` | `warehouse-db` | `warehouse-backend` |
 | `victoria-logs` | `victoria-logs:9428` | `victoria-logs` | `victoria-backend` |
 | `vector-syslog` | `vector-syslog:9598` | `vector-syslog` | `victoria-backend` |
 | `vmagent` | `localhost:8429` | `vmagent` | None (self) |
@@ -202,6 +201,12 @@ outage does not lose samples until the queue is full.
 `vector-syslog` serves one counter, `truenas_syslog_received_lines_total`,
 for the Gatus TrueNAS syslog freshness check; see
 [Vector](vector.md#truenas-syslog-pipeline).
+
+vmagent joins `warehouse-backend` but has no `postgres_warehouse` job until the
+warehouse's first deployment
+([#1773](https://github.com/DevSecNinja/truenas-apps/issues/1773)). The stack is
+not deployed, so the target name does not resolve and `up` would stay `0`. See
+[Warehouse](warehouse.md#rollout-after-merge).
 
 VictoriaMetrics is not in the list: it scrapes itself
 (`-selfScrapeInterval=60s` in the Victoria stack, `job="victoria-metrics"`,
