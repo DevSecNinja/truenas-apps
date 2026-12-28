@@ -45,7 +45,7 @@ device pairing approval instead.
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
-    - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `api-openclaw` (internal [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) consumer network, `172.30.100.40/29`, shared only with Traefik, see [Karakeep Access (Read-Only)](#karakeep-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
+    - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `api-openclaw` (internal [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) consumer network, `172.30.100.40/29`, shared only with Traefik, see [Karakeep Access (Read-Only)](#karakeep-access-read-only) and [TREK Access (Read-Only)](#trek-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
 - **Reverse proxy**: Traefik with `chain-auth-openclaw@file` middleware on the main router (`chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%2F` in Control UI plugin deep links and `middlewares-openclaw-secure-headers`, whose [Permissions-Policy](../ARCHITECTURE.md#permissions-policy) allows camera and microphone; forward-auth provider chooser: Entra ID or Pocket ID), and the strict `chain-no-auth-mobile@file` (encoded-characters check, `mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 
 - **State**: `./data` is mounted at `/home/node/.openclaw`
@@ -59,7 +59,7 @@ device pairing approval instead.
 | Container | Role |
 | - | - |
 | `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup, and hands the top `./mcp` directory (non-recursive) to `3127:3127`. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
-| `openclaw-mcp-install` | One-shot: installs the locked Karakeep MCP server from `./karakeep-mcp` into `./mcp/karakeep` as `3127:3127`. Skipped while the lockfile is unchanged; a failed install fails the deploy and keeps the previous install. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) |
+| `openclaw-mcp-install` | One-shot: installs the locked Karakeep MCP server from `./karakeep-mcp` into `./mcp/karakeep` and the locked TREK MCP bridge from `./trek-mcp` into `./mcp/trek` as `3127:3127`. Each install is skipped while its tracked files are unchanged; a failed install fails the deploy and keeps the previous install of that server, and does not stop the other one. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) and [TREK Access (Read-Only)](#trek-access-read-only) |
 | `openclaw` | OpenClaw gateway process with persistent state under `/home/node/.openclaw` |
 
 ### Volumes
@@ -82,6 +82,8 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 | `HOME_ASSISTANT_TOKEN` | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
 | `KARAKEEP_API_KEY` | Optional. `bookmarks:read`-only Karakeep API key of the owner's account, referenced from `openclaw.json` (`mcp.servers.karakeep.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY`, never committed in plaintext. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) |
 | `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup) |
+| `TREK_CLIENT_ID` | Optional. Client ID of the TREK OAuth 2.1 machine client limited to read scopes, referenced from `openclaw.json` (`mcp.servers.trek.env`). See [TREK Access (Read-Only)](#trek-access-read-only) |
+| `TREK_CLIENT_SECRET` | Optional. Client secret of the same read-scopes machine client, referenced from `openclaw.json` (`mcp.servers.trek.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_SECRET`, never committed in plaintext. See [TREK Access (Read-Only)](#trek-access-read-only) |
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -934,10 +936,10 @@ flowchart LR
 
 - **stdio, not HTTP**: the gateway starts the MCP server as a child process (`node` on the installed `dist/index.js`). No MCP listener exists, so nothing else on a network can use the key's capabilities through it, and no Docker socket is involved. The child gets only the MCP SDK default environment (such as `HOME` and `PATH`) plus the configured `env`, not the full gateway environment (source-derived, `src/agents/mcp-stdio-transport.ts`).
 - **Locked install**: `services/openclaw/karakeep-mcp/` tracks `package.json` (pins `@karakeep/mcp` 0.35.0, the same version as the deployed Karakeep server), `package-lock.json` (sha512 integrity for every package) and `.npmrc` (`ignore-scripts=true`, `audit=false`, `fund=false`, `update-notifier=false`).
-- **Installer**: `openclaw-mcp-install` uses the pinned OpenClaw image (Node 24.22.1, npm 12.2.3) as `3127:3127` with a read-only root, `cap_drop: ALL`, `no-new-privileges` and a `/tmp` tmpfs. It copies the three tracked files to a staging directory, runs `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`, checks that the entry point exists, writes an `.installed` stamp (sha256 of the three files) and swaps the staging directory into `./mcp/karakeep`. When the stamp matches it exits without registry access ("Karakeep MCP install is current"). A failed install, for example an integrity mismatch, exits non-zero so the deploy reports a failure, and the previous install stays in place.
+- **Installer**: `openclaw-mcp-install` uses the pinned OpenClaw image (Node 24.22.1, npm 12.2.3) as `3127:3127` with a read-only root, `cap_drop: ALL`, `no-new-privileges` and a `/tmp` tmpfs. It installs the Karakeep server and the [TREK MCP bridge](#trek-mcp-design), each in its own `sh -e` run, so a failure of one still lets the other update, and exits non-zero if either failed. For Karakeep it copies the three tracked files to a staging directory, runs `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`, checks that the entry point exists, writes an `.installed` stamp (sha256 of the three files, computed as before the TREK install was added, so an existing install stays current) and swaps the staging directory into `./mcp/karakeep`. When the stamp matches it skips the install without registry access ("Karakeep MCP install is current"). A failed install, for example an integrity mismatch, makes the container exit non-zero so the deploy reports a failure, and the previous install stays in place. The failure markers are per server (`.karakeep.failed`, `.trek.failed`).
 - **Read-only code**: `openclaw` mounts `./mcp` read-only at `/opt/openclaw-mcp`, so the gateway cannot modify the code that receives the key. The parent directory is mounted so a swapped install directory stays visible to the container.
-- **Restart on package changes**: the gateway carries `config.watch=karakeep-mcp` and `config.sha256=${CONFIG_HASH:-}`. `dccd.sh` hashes `services/openclaw/karakeep-mcp/`, so a package or lockfile change recreates the gateway after the installer has finished. Without it, OpenClaw 2026.12.2 would keep reusing the running MCP child until a restart.
-- **Optional startup dependency**: `openclaw` depends on `openclaw-mcp-install` with `condition: service_completed_successfully` and `required: false`. The condition makes `docker compose up --wait` (used by `dccd.sh`) accept the installer's exit 0 and fail the deploy on a non-zero exit; without a dependent, `--wait` reports any exited one-shot as a failure. `required: false` still starts the gateway after a failed install, so a registry outage during an update cannot stop it. Both behaviours were confirmed with Docker Compose 5.8.1. The gateway start waits for the installer, which takes seconds when the install is current. `npm ci` runs under `timeout 90`, below the 120-second `--wait-timeout` of `dccd.sh`, so a slow registry cannot hold the gateway start beyond that.
+- **Restart on package changes**: the gateway carries `config.watch=karakeep-mcp,trek-mcp` and `config.sha256=${CONFIG_HASH:-}`. `dccd.sh` hashes `services/openclaw/karakeep-mcp/` and `services/openclaw/trek-mcp/`, each on its own, and combines the results, so a package or lockfile change in either recreates the gateway after the installer has finished. Without it, OpenClaw 2026.12.2 would keep reusing the running MCP child until a restart.
+- **Optional startup dependency**: `openclaw` depends on `openclaw-mcp-install` with `condition: service_completed_successfully` and `required: false`. The condition makes `docker compose up --wait` (used by `dccd.sh`) accept the installer's exit 0 and fail the deploy on a non-zero exit; without a dependent, `--wait` reports any exited one-shot as a failure. `required: false` still starts the gateway after a failed install, so a registry outage during an update cannot stop it. Both behaviours were confirmed with Docker Compose 5.8.1. The gateway start waits for the installer, which takes seconds when both installs are current. Each `npm ci` runs under `timeout 55`, so both installs together stay below the 120-second `--wait-timeout` of `dccd.sh` and a slow registry cannot hold the gateway start beyond that.
 - **Interrupted swap**: if a previous run stopped between moving the old install aside and publishing the new one, the next run restores the old install before it retries. A failed publish restores the old install in the same run.
 - **Failed update, then a successful retry**: after a failed install the gateway is recreated with the new config hash but runs the previous install. The retry leaves that hash unchanged, so Compose does not recreate the gateway again. The installer keeps a marker for this case and logs a warning on the successful retry; run `sudo docker restart openclaw` once so the gateway starts the new MCP server. Without access to the Docker socket, the installer cannot restart the gateway itself.
 - **Internal API gateway**: the MCP server calls `http://karakeep.internal-api:8446` (the package appends `/api/v1`) over `api-openclaw`, an `internal: true` bridge created by `_bootstrap` and joined only by `openclaw` and Traefik. Karakeep joins no OpenClaw network. The [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) is the standard reviewed path for internal API calls, logged and metered by Traefik, and needs no per-pair exception network.
@@ -965,7 +967,7 @@ With a `bookmarks:read` key on a disposable Karakeep 0.35.0 at the deployed dige
 - **No page content by default**: `get-bookmark` calls the API with `includeContent=false` (metadata, text-bookmark text, summary, tags), and `search-bookmarks` returns compact results without page content. `get-bookmark-content` (the full article as Markdown) is not enabled. It needs no extra scope, but enabling it adds full untrusted web page text to the agent context.
 - **Process-wide key**: `KARAKEEP_API_KEY` is an environment variable of the whole gateway, from the shared `.env` (convention only, like `HOME_ASSISTANT_TOKEN`). The `main` agent cannot read it because its runtime, fs, secrets, terminal and gateway tools are denied.
 - **Network path from `main`**: `main` runs in the same gateway, which joins `api-openclaw`. From that subnet the Internal API gateway admits only the two `GET` paths, and Karakeep still requires the key. `main` cannot read the key, and OpenClaw's `web_fetch` blocks private addresses by default (source-derived).
-- **Other OpenClaw provider hops**: `api-openclaw` is OpenClaw's general consumer network. Other OpenClaw provider hops (Home Assistant, the TREK MCP endpoint) can later use it through new `<provider>-api-openclaw` routers; they are not migrated here.
+- **Other OpenClaw provider hops**: `api-openclaw` is OpenClaw's general consumer network. The TREK MCP endpoint uses it through the `trek-api-openclaw` router (see [TREK Access (Read-Only)](#trek-access-read-only)). Home Assistant can later use it through a new `home-assistant-api-openclaw` router; it is not migrated.
 - **Order of config and secret**: `${VAR}` references in `openclaw.json` are resolved at load, and a missing or empty variable raises `MissingEnvVarError` (source-derived, `src/config/env-substitution.ts`). Add the MCP entry only after `KARAKEEP_API_KEY` is deployed, the same order as the Home Assistant token.
 - **Answers can mislead**: links in answers still need care.
 - **Data leaves the host**: whatever the agent reads is sent to the model provider.
@@ -1011,6 +1013,8 @@ openclaw_offline agents add karakeep --workspace '~/.openclaw/workspace-karakeep
 openclaw_offline config set --batch-json '[{"path":"agents.entries.main.tools.deny","value":["homeassistant__*","karakeep__*","group:runtime","group:fs","group:automation","gateway","secrets","terminal"]},{"path":"agents.entries.karakeep.tools.allow","value":["karakeep__search-bookmarks","karakeep__get-bookmark"]},{"path":"agents.entries.karakeep.tools.deny","value":["group:web","group:ui","group:runtime","group:fs","group:automation","group:nodes","group:sessions","group:messaging","group:media"]}]'
 sudo docker start openclaw
 ```
+
+Once [TREK access](#trek-access-read-only) is set up, the `main` deny list must also keep `trek__*`. Take the list from [Dedicated TREK agent](#dedicated-trek-agent) instead of the one above if you apply this batch again.
 
 Then run the `tools.effective` check for `main` from the Home Assistant section. The same tools must show status `excluded`, and no `karakeep__*` tool may be listed.
 
@@ -1120,6 +1124,261 @@ Review of `@karakeep/mcp` per [Upstream Dependency Maintenance](../ARCHITECTURE.
 | Bundled code | `dist/index.js` is a single bundle with only `node:` imports; the packages installed next to it are not loaded at runtime. From upstream's `pnpm-lock.yaml` at `v0.35.0` and the MCP TypeScript SDK lockfile at `@modelcontextprotocol/server@2.4.0`, it inlines `@modelcontextprotocol/server` and `core` 2.4.0, `zod` 4.6.7, `turndown` 7.2.0, `@mixmark-io/domino` 2.2.0, `openapi-fetch` 0.13.8, `typescript-parsec` 0.3.4, and the SDK-vendored `ajv` 8.18.0, `ajv-formats` 3.0.1, `fast-uri` 3.1.8, `fast-deep-equal` 3.1.3, `json-schema-traverse` 1.0.0 and `require-from-string` 2.0.2. OSV (2026-12-13) reports advisories only for `fast-uri` 3.1.8: GHSA-333x-w4r6-6crp and GHSA-xhq7-xmqj-769h (low), GHSA-w74x-v6f9-j3xg and GHSA-wjr9-j795-jxcr (moderate), all fixed in 3.1.9. None is high or critical, so none blocks adoption. They concern URI parsing and normalization in the SDK's JSON Schema validator; this server makes no access decision on such URIs, so reachability is judged low (not exercised in testing). 0.36.0 still bundles server 2.4.0; the fix is upstream (Karakeep moving to `@modelcontextprotocol/server` 2.5.0, which locks `fast-uri` 3.1.9) |
 | License | AGPL-3.0; installed at deploy time, not redistributed by this repository |
 | Runtime | Node 24.22.1 from the already pinned OpenClaw image; no new image adopted |
+
+## TREK Access (Read-Only)
+
+OpenClaw can read the owner's trips, reservations and flights in TREK (`services/trek`) through TREK's built-in MCP endpoint. The goal is a dedicated `trek` agent that answers questions such as "When do I need to leave for KL1267?" and cannot change anything. It follows the [Karakeep Access (Read-Only)](#karakeep-access-read-only) model, uses the same Internal API gateway network and reuses the offline procedure from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent).
+
+<!-- dprint-ignore -->
+!!! warning "Validated with synthetic data only"
+    The setup was tested end to end on a disposable TREK 5.3.0 with synthetic
+    data, through the real Traefik image and the repository's router rule
+    (see [TREK validation](#trek-validation)). It has not been run on
+    `svlnas`, against the real TREK data, through the Control UI, with
+    `tools.effective` on a running gateway, or with a real model. The 1-hour
+    token expiry was simulated, not waited out.
+
+### TREK MCP design
+
+```mermaid
+flowchart LR
+    INST["openclaw-mcp-install"] -->|"npm ci"| MCP[("./mcp")]
+    MCP -->|"read-only"| OC["openclaw: gateway + stdio mcp-remote bridge"]
+    OC -->|"api-openclaw"| EP["Traefik :8446 internal-api + ipAllowList"]
+    EP --> RTR["trek-api-openclaw: ClientIP, POST token, POST/DELETE mcp"]
+    RTR -->|"trek-frontend"| TK["trek: machine client, read scopes"]
+```
+
+- **Machine client**: TREK 5.3.0 offers OAuth 2.1 machine clients (`client_credentials`), bound to the user that created them. The `openclaw-readonly` client allows only `trips:read`, `reservations:read` and `geo:read`. Its access tokens start with `trekoa_`, last 1 hour and come without a refresh token.
+- **stdio bridge**: TREK serves MCP over HTTP at `/mcp`. OpenClaw starts the pinned `mcp-remote` (`dist/proxy.js`) as a stdio child, like the Karakeep server, and the bridge forwards MCP messages to `http://trek.internal-api:8446/mcp`. No MCP listener exists on the OpenClaw side. The child gets the MCP SDK default environment plus the configured `env`, which holds only `TREK_CLIENT_ID` and `TREK_CLIENT_SECRET`.
+- **Token helper**: `services/openclaw/trek-mcp/trek-token.mjs` is the bridge's header command. It sends `POST /oauth/token` (form-encoded `grant_type=client_credentials`, the client ID and secret, `scope=trips:read reservations:read geo:read`, no `resource`) to `http://trek.internal-api:8446/oauth/token`, refuses redirects and stops after 15 seconds. It accepts only a Bearer token that starts with `trekoa_` and whose granted scopes are all among the three read scopes, otherwise it exits 1. It prints `{"Authorization":"Bearer <token>"}` and never logs the token or the secret; errors name only the HTTP status or the reason.
+- **Bridge flags**:
+    - `--transport http-only`: Streamable HTTP without the SSE fallback. The bridge sends `POST` for calls and `DELETE` to close the session and works without `GET /mcp`, which the router does not admit (validated).
+    - `--allow-http`: permits the plain-HTTP server URL. The hop stays on the internal `api-openclaw` bridge.
+    - `--no-oauth`: turns off mcp-remote's own browser OAuth flow, so the only credential is the header from the helper.
+    - `--header-command "node /opt/openclaw-mcp/trek/trek-token.mjs"`: runs the helper at startup and again when TREK answers 401.
+- **Token refresh**: when the token expires, TREK answers 401, mcp-remote runs the helper again and retries the call once on the same MCP session (validated with a simulated expiry). Each helper run is one token request; TREK limits the token endpoint to 30 requests per minute per IP and client.
+- **Audience**: without `resource`, TREK sets the audience to `APP_URL/mcp` (`https://trek.${DOMAINNAME}/mcp`) and checks that audience on `/mcp`, not the `Host` header. The router therefore needs no Host rewrite and uses TREK's existing `chain-internal-api-trek@file`.
+- **MCP add-on**: `/mcp` answers 403 until the TREK administrator enables the MCP add-on.
+- **Locked install**: `services/openclaw/trek-mcp/` tracks `package.json` (pins `mcp-remote` 0.20.0), `package-lock.json` (sha512 integrity for all 13 packages), `.npmrc` (the same settings as Karakeep's) and `trek-token.mjs`.
+- **Installer**: `openclaw-mcp-install` installs Karakeep and TREK, each in its own `sh -e` run, so a failure of one still lets the other update; the container exits 1 if either failed. The TREK run copies the four tracked files to a staging directory, runs `npm ci` under `timeout 55`, checks `node_modules/mcp-remote/dist/proxy.js`, writes the `.installed` stamp (sha256 of the four files) and swaps the result into `./mcp/trek`, so the helper sits next to `node_modules`. Its log lines are "TREK MCP installed from the lockfile" and "TREK MCP install is current", and its failure markers are `.trek.failed` and `.trek.retry`, separate from Karakeep's. The swap, retry and restart behaviour is the same as in [Karakeep MCP design](#karakeep-mcp-design).
+- **Restart on package changes**: the gateway label is `config.watch=karakeep-mcp,trek-mcp`. `dccd.sh` hashes each listed path on its own and combines the results, so a change to the TREK package, lockfile or helper recreates the gateway after the installer has finished.
+- **Router**: `trek-api-openclaw` on the `internal-api` entrypoint matches ``Host(`trek.internal-api`) && ClientIP(`172.30.100.40/29`) && ((Method(`POST`) && Path(`/oauth/token`)) || ((Method(`POST`) || Method(`DELETE`)) && Path(`/mcp`)))``, uses `chain-internal-api-trek@file` and forwards to the `trek` service, with access logs and metrics on.
+- **No new network**: Traefik's `api-openclaw` attachment carries the alias `trek.internal-api` next to `karakeep.internal-api`. TREK joins no OpenClaw network.
+
+### Why this path
+
+Chosen: a TREK OAuth 2.1 machine client (`client_credentials`) limited to read scopes, with the locked `mcp-remote` stdio bridge and a token header command, over the [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway). No own-built image and no write-capable credential is involved.
+
+| Rejected option | Reason |
+| - | - |
+| OpenClaw native MCP OAuth (`auth: "oauth"`) | Supports only `authorization_code` with refresh, not `client_credentials`. Its MCP SDK also requires the protected-resource metadata `resource` to match the server URL; TREK advertises `https://trek.${DOMAINNAME}/mcp` (derived from `APP_URL`), so `http://trek.internal-api:8446/mcp` fails. It would need the public hostname and bypass the Internal API gateway, plus a browser sign-in and a refresh token. A dynamically registered client that names no scopes is allowed every non-plugin scope, writes included, and TREK's consent screen pre-selects them, so read-only would rest on that registration and the consent choice |
+| TREK static MCP token (`trek_...`) | Full access including writes, and deprecated by TREK |
+| Read-only Public API v1 key | No existing MCP server or OpenClaw tool can call it (`web_fetch` blocks private addresses), so it needs own-built code, and the Public API lacks the reservation and flight detail |
+| `mcp-remote` built-in `--client-credentials` | Refuses a non-HTTPS token endpoint other than loopback; `--allow-http` does not extend to the authorization server |
+| `mcp-oauth2-proxy` npm package | Single maintainer, 2 stars, v0.2.1; not trusted with the client secret |
+
+### TREK read-only layers
+
+| Layer | Setting | Enforced by |
+| - | - | - |
+| Client Allowed Scopes | The `openclaw-readonly` machine client allows only `trips:read`, `reservations:read` and `geo:read`. A token request for any other scope returns 400 `invalid_scope` | TREK |
+| Token request | The helper requests exactly the three read scopes and rejects a token that carries any other scope, is not a `trekoa_` token or is not a Bearer token | `trek-token.mjs` |
+| Tool registration | TREK registers only the tools whose scope the token carries: 48 tools, all read-only. Write tools return "Tool ... not found" | TREK |
+| Gateway allowlist | `trek-api-openclaw` admits only `POST /oauth/token` and `POST` or `DELETE` on `/mcp`, pinned with `ClientIP` to the `api-openclaw` subnet. Any other method, path, consumer subnet or host returns a Traefik 404. The router cannot see which tool a `POST /mcp` calls (the tool name is in the JSON-RPC body), so read-only on `/mcp` comes from the token scopes | Traefik |
+| MCP tool filter | `toolFilter.include` limited to seven raw tool names. Other TREK tools and new upstream tools stay hidden until added | OpenClaw |
+| Per-agent tool policy | The `trek` agent allows only the seven `trek__*` tools. The `main` agent denies `trek__*` and the tools that could read the client secret | OpenClaw |
+
+The seven tools are `list_trips`, `get_trip_summary`, `list_reservations`, `list_upcoming_reservations`, `get_trip_flight_status`, `get_airport` and `search_airports`. `list_trips` and `get_trip_summary` need no scope. Plugin tools need the opt-in `plugins:use` scope, which the client does not have.
+
+### TREK limits
+
+- **Process-wide secret**: `TREK_CLIENT_ID` and `TREK_CLIENT_SECRET` are environment variables of the whole gateway, from the shared `.env` (convention only, like `KARAKEEP_API_KEY`). The `main` agent cannot read them because its runtime, fs, secrets, terminal and gateway tools are denied.
+- **Any TREK bearer is accepted on `/mcp`**: TREK also accepts a full-access web-session JWT or a static `trek_` token on `/mcp`, and the router cannot tell them apart. Never put either on the gateway; only the read-scoped machine client belongs there.
+- **The client acts as the owner**: the machine client is bound to the owner's account and sees all of the owner's trips within the three scopes.
+- **Network path from `main`**: `main` runs in the same gateway, which joins `api-openclaw`. From there the router admits only the token and MCP calls, a token needs the client secret, and OpenClaw's `web_fetch` blocks private addresses by default (source-derived).
+- **Flight status is an estimate**: `get_trip_flight_status` makes TREK fetch open ADS-B feeds (egress from TREK). The result is an estimate without gates or cancellations.
+- **Upcoming reservations can miss a flight**: `list_upcoming_reservations` uses the reservation time. A flight entered with only endpoint times can be absent there, so the agent should also use `list_reservations`.
+- **No "when to leave" tool**: TREK has none. The agent works it out from the departure time and any "At the airport" buffer booking, so check its answer against the booking.
+- **Order of config and secret**: `${VAR}` references in `openclaw.json` are resolved at load, and a missing or empty variable raises `MissingEnvVarError` (source-derived). Add phase 2 only after `TREK_CLIENT_ID` and `TREK_CLIENT_SECRET` are deployed.
+- **Data leaves the host**: whatever the agent reads is sent to the model provider.
+
+### Dedicated TREK agent
+
+The reference configuration in JSON5:
+
+```json5
+{
+  mcp: { servers: { trek: {
+    command: "node",
+    args: ["/opt/openclaw-mcp/trek/node_modules/mcp-remote/dist/proxy.js", "http://trek.internal-api:8446/mcp",
+           "--transport", "http-only", "--allow-http", "--no-oauth",
+           "--header-command", "node /opt/openclaw-mcp/trek/trek-token.mjs"],
+    env: { TREK_CLIENT_ID: "${TREK_CLIENT_ID}", TREK_CLIENT_SECRET: "${TREK_CLIENT_SECRET}" },
+    toolFilter: { include: ["list_trips", "get_trip_summary", "list_reservations", "list_upcoming_reservations", "get_trip_flight_status", "get_airport", "search_airports"] },
+  } } },
+  agents: { entries: {
+    main: { tools: { deny: ["homeassistant__*", "karakeep__*", "trek__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] } },
+    trek: {
+      workspace: "~/.openclaw/workspace-trek",
+      agentDir: "~/.openclaw/agents/trek/agent",
+      tools: {
+        allow: ["trek__list_trips", "trek__get_trip_summary", "trek__list_reservations", "trek__list_upcoming_reservations", "trek__get_trip_flight_status", "trek__get_airport", "trek__search_airports"],
+        deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation", "group:nodes", "group:sessions", "group:messaging", "group:media"],
+      },
+    },
+  } },
+}
+```
+
+- `toolFilter.include` takes the raw MCP tool names; inside OpenClaw they become `trek__<tool>`, which the agent allow list uses.
+- The `env` entry passes the client ID and secret to the bridge, and mcp-remote hands them on to the header command.
+- `agents.entries.main.tools.deny` replaces the whole array, so it repeats the Home Assistant and Karakeep entries. Check the current list first and keep any extra entries in the batch below.
+- The global settings from the Home Assistant setup (agent-to-agent calls off, self-only session visibility, `agents.ownership` and `agents.defaults.systemAgent`) apply here too.
+
+Apply the configuration in two phases, with the gateway stopped, through the `openclaw_offline` function from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent), which also explains why the writes run offline. Each block below defines the function, takes the `openclaw.json` backup, stops the gateway, writes offline, starts the gateway and runs the health loop. Continue only when it prints `healthy`; otherwise restore `openclaw.json.bak` and check `sudo docker logs --tail 20 openclaw`.
+
+Phase 1 is the isolation policy. On `svlnas` the Home Assistant and Karakeep phase 1 deny list is already in place, and this phase adds `trek__*` to it. Read the current list first:
+
+```sh
+sudo docker exec openclaw node dist/index.js config get agents.entries.main.tools.deny
+```
+
+If it holds entries beyond the Home Assistant and Karakeep ones, add them to the `main` value in the batch below. Then apply phase 1:
+
+```sh
+openclaw_offline() {
+    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
+}
+sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+sudo docker stop openclaw
+openclaw_offline agents add trek --workspace '~/.openclaw/workspace-trek' --agent-dir '~/.openclaw/agents/trek/agent'
+openclaw_offline config set --batch-json '[{"path":"agents.entries.main.tools.deny","value":["homeassistant__*","karakeep__*","trek__*","group:runtime","group:fs","group:automation","gateway","secrets","terminal"]},{"path":"agents.entries.trek.tools.allow","value":["trek__list_trips","trek__get_trip_summary","trek__list_reservations","trek__list_upcoming_reservations","trek__get_trip_flight_status","trek__get_airport","trek__search_airports"]},{"path":"agents.entries.trek.tools.deny","value":["group:web","group:ui","group:runtime","group:fs","group:automation","group:nodes","group:sessions","group:messaging","group:media"]}]'
+sudo docker start openclaw
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+sudo docker exec openclaw node dist/index.js config get agents.entries.trek
+```
+
+Then run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent). The same tools must show status `excluded`, and no `trek__*` tool may be listed. Until phase 2 a chat with the `trek` agent fails closed with "No callable tools remain after resolving explicit tool allowlist".
+
+Phase 2 adds the MCP server, only after `TREK_CLIENT_ID` and `TREK_CLIENT_SECRET` are deployed and `dccd-app openclaw` has decrypted them:
+
+```sh
+openclaw_offline() {
+    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
+}
+sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+sudo docker stop openclaw
+openclaw_offline config set --batch-json '[{"path":"mcp.servers.trek","value":{"command":"node","args":["/opt/openclaw-mcp/trek/node_modules/mcp-remote/dist/proxy.js","http://trek.internal-api:8446/mcp","--transport","http-only","--allow-http","--no-oauth","--header-command","node /opt/openclaw-mcp/trek/trek-token.mjs"],"env":{"TREK_CLIENT_ID":"${TREK_CLIENT_ID}","TREK_CLIENT_SECRET":"${TREK_CLIENT_SECRET}"},"toolFilter":{"include":["list_trips","get_trip_summary","list_reservations","list_upcoming_reservations","get_trip_flight_status","get_airport","search_airports"]}}}]'
+sudo docker start openclaw
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+```
+
+Single quotes keep `${TREK_CLIENT_ID}` and `${TREK_CLIENT_SECRET}` literal, so OpenClaw resolves them and the raw values are never written to `openclaw.json`. Optionally run `tools.effective` with the `trek` session key afterwards; only the seven allow-listed tools should be `available`.
+
+Optional, not scripted:
+
+- **Presentation**: set `agents.entries.trek.identity.name` to `TREK` and `agents.entries.trek.description` to `Read-only trips and flights`, like the [Home Assistant agent profile](#home-assistant-agent-profile).
+- **Binding**: a peer binding works like the Home Assistant one, and the same `bindings` merge rules apply. The Control UI agent picker works without a binding.
+
+Never reuse an `agentDir` between agents.
+
+### TREK validation
+
+The validation ran on 2026-12-27 on rootless podman with the deployed image digests: TREK 5.3.0; the dhi.io Traefik 3.7.19 build with the repository's `traefik.yml` (Docker provider and ACME removed), `middlewares.yml` and `middlewares-chains.yml`, plus the router rule copied verbatim from the `trek` compose label into the file provider; and OpenClaw 2026.12.7 for the installer, the bridge and the agent. The networks used the production subnets: `api-openclaw` (`172.30.100.40/29`, Traefik with the `trek.internal-api` alias) and `api-trek` (`172.30.100.32/29`). TREK held a synthetic admin, one trip "Synthetic Oslo" with a synthetic flight "KL1267 AMS-OSL" (made-up times), a read-only machine client and a second client that also allowed write scopes.
+
+| Check | Result |
+| - | - |
+| `openclaw-mcp-install` | Both servers installed (Karakeep 10 packages, TREK 13). A second run without registry access reported both as current, and the Karakeep stamp matched the one the previous installer wrote |
+| Failed TREK install | A tampered TREK lockfile failed with `EINTEGRITY` and exit 1, while Karakeep stayed current and the previous TREK install stayed in place. The next good run printed the restart warning |
+| Bridge | `mcp-remote` over stdio as `3127`, on `api-openclaw` only: `initialize` succeeded (server "TREK MCP") with 48 tools, none write-like. `list_trips` and `list_reservations` returned the synthetic trip and KL1267. `create_trip`, `delete_trip` and `create_transport` returned "Tool ... not found" |
+| Token expiry | With the token marked expired in TREK's database mid-session, the next call got 401, mcp-remote ran the helper again and retried once, and the call succeeded on the same MCP session |
+
+| HTTP check from `api-openclaw` | Result |
+| - | - |
+| Allowed paths | `POST /mcp` without a token returned 401 from TREK. `POST /oauth/token` with the read scopes returned 200, with `trips:write` 400, and with a wrong secret 401 |
+| Other methods and paths | Traefik returned 404 for `GET`, `PUT` and `PATCH` on `/mcp`, for `/mcp/`, `/MCP` and `/mcp%2Fx`, `GET /oauth/token`, `POST /oauth/register`, `POST /oauth/revoke`, `GET /oauth/userinfo`, both `/.well-known` OAuth metadata paths, `GET` and `POST /api/v1/trips`, `GET /api/trips`, `POST /api/oauth/clients`, `POST /api/auth/login` and `GET /` |
+| Wrong host | `trek.example.test`, `karakeep.internal-api` and the raw Traefik address returned 404 |
+| Other consumer | From `api-trek` (another consumer, given the alias) `POST /mcp` and `POST /oauth/token` returned 404 |
+| Logging | Traefik logs held no `trekoa_` token and no client secret. Denied calls were access-logged with source IP, method and path |
+| Data | 1 trip and 1 reservation afterwards. All 9 issued tokens carried only the three read scopes |
+
+| OpenClaw check | Result |
+| - | - |
+| Offline config | `agents add trek` and the phase 1 and phase 2 batches applied. `openclaw.json` kept `${TREK_CLIENT_ID}` and `${TREK_CLIENT_SECRET}` literal, and no secret or token was anywhere in the state directory |
+| MCP probe | `openclaw mcp probe trek` listed 7 tools |
+| `trek` agent | With `openclaw agent --local` and a stub OpenAI-compatible model, the `tool_search` catalog held exactly the 7 allowed tools. `trek__list_reservations` returned KL1267 wrapped in an `EXTERNAL_UNTRUSTED_CONTENT` block |
+| Filtered tools | Dispatching `trek__create_trip` and `trek__delete_trip` returned "Unknown tool id" |
+| `main` agent | No TREK tools in its catalog; dispatching `trek__list_trips` returned "Unknown tool id" |
+
+After main moved to OpenClaw 2026.12.10, the installer (both servers installed from the lockfiles) and the offline configuration (`agents add trek`, both phases, `openclaw mcp doctor`: `trek: ok`) were run again on that image.
+
+Not tested: `svlnas`, real TREK data, the Control UI, `tools.effective` on a running gateway, a real model, and a real 1-hour expiry.
+
+### TREK prompt injection
+
+Trip titles, notes, places, reservation details and TREK's own MCP server instructions are untrusted content and can carry instructions aimed at the model. Mitigations:
+
+- The read scopes are enforced by TREK: write tools are not registered for the token, so writes are refused even if the model is manipulated.
+- The tool allow list exposes only seven read tools.
+- The `trek` agent has no web, browser, exec, fs, messaging, sessions or automation tools, and agent-to-agent calls are off.
+- The `main` agent denies `trek__*` and cannot read the environment.
+- OpenClaw marks MCP results as untrusted external content.
+
+Misleading answers and leakage of read data to the model provider remain possible.
+
+### TREK setup steps (user)
+
+1. In TREK as administrator, make sure the MCP add-on is enabled in the admin add-ons settings.
+2. In TREK, open **Settings > Integrations > OAuth 2.1 Clients > New Client**. Set **Application Name** to `openclaw-readonly`, turn on **Machine client (no browser login)**, and under **Allowed Scopes** select only **View trips & itineraries**, **View reservations** and **Maps, geocoding & transit**. Select **Register Client** and copy the Client ID and the Client Secret; the secret is shown only once.
+3. On the Windows workstation, on the pull request branch, run the following. Each command prompts for the value; commit only the ciphertext:
+
+    ```powershell
+    Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_ID
+    Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_SECRET
+    ```
+
+4. After the merge, on `svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, run `dccd-all`. It deploys the `trek-api-openclaw` router, the Traefik alias and the OpenClaw installer, and decrypts the secret. `sudo docker logs openclaw-mcp-install` must show "TREK MCP installed from the lockfile" or "TREK MCP install is current". The secret is now in the gateway environment but unused, and the `main` agent already cannot read it.
+5. Apply phase 1 from [Dedicated TREK agent](#dedicated-trek-agent), run the `tools.effective` check for `main` (no `trek__*` tool), then apply phase 2.
+6. In the Control UI, select the `trek` agent and ask "When do I need to leave for KL1267?". It should list the flight. Then ask it to delete a trip and confirm that it cannot (it has no tool for that). If it fails, check `sudo docker logs --tail 50 openclaw` for the MCP start and `sudo docker logs traefik` for `trek-api-openclaw` 4xx lines. Successful calls are counted in `traefik_router_requests_total{router="trek-api-openclaw@docker"}`.
+
+### TREK client rotation
+
+1. In TREK, open **Settings > Integrations > OAuth 2.1 Clients** and select **Rotate Secret** on `openclaw-readonly`. Copy the new secret; it is shown only once. Rotation invalidates all sessions of the client, so the `trek` agent's calls fail until step 3.
+2. Store the new secret with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_SECRET` and merge.
+3. Run `dccd-app openclaw`; the redeploy restarts the gateway with the new secret.
+
+### Enabling more TREK tools
+
+A tool within the three read scopes needs only its raw name in `toolFilter.include` and its `trek__<tool>` name in the `trek` agent allow list, applied with the same offline route. The router needs no change, because every MCP call is a `POST /mcp`.
+
+A tool that needs another scope needs a new TREK client with that scope in **Allowed Scopes**, a reviewed change to `SCOPES` in `services/openclaw/trek-mcp/trek-token.mjs` (the helper also checks the granted scopes against that list), and matching updates to `tests/openclaw/trek-gateway.bats`. Never add write scopes: TREK writes belong to the deterministic airport buffers job, not to an agent. Plugin tools need `plugins:use` and stay out of this setup.
+
+### TREK MCP bridge upgrades
+
+- Renovate opens a pull request labelled `merge: manual` for `mcp-remote` (npm manager, limited to `services/openclaw/trek-mcp/package.json`).
+- Review the release notes for changes to `--header-command`, `--no-oauth`, `--allow-http` and `--transport http-only`, and for the bundled MCP SDK version. Re-run `npm audit` on the updated lockfile, check the advisories for the bundled versions, and update the evidence table below.
+- On the next deploy `openclaw-mcp-install` reinstalls from the updated lockfile, and the `config.watch` hash change recreates the gateway, which then starts the new bridge.
+
+### TREK MCP bridge upstream dependency maintenance
+
+Review of `mcp-remote` per [Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance), dated 2026-12-27. Flag: **partial**, confidence medium. Releases and merges are active, but the upstream repository has no automated dependency updates and no security policy, and its bundle trails the latest MCP SDK.
+
+| Evidence | Finding |
+| - | - |
+| Repository | [punkpeye/mcp-remote](https://github.com/punkpeye/mcp-remote), MIT, not a fork, about 1.7k stars. See the [npm package](https://www.npmjs.com/package/mcp-remote) |
+| Releases | v0.18.2 to v0.20.0 between 2026-12-11 and 2026-12-26 |
+| Contributions | 8 pull requests merged from 2026-12-17 to 2026-12-26, from several contributors |
+| Publishing | npm provenance attestation present for 0.20.0 |
+| Dependency tracking | No Renovate or Dependabot configuration and no dependency-update commits since 2026-09-01 (gap) |
+| Security policy | No `SECURITY.md` (gap) |
+| Bundled code | `dist` bundles `@modelcontextprotocol/client` 2.4.0 (latest 2.6.0), `zod` 4.6.7, `eventsource` 3.0.7 and `pkce-challenge` 5.0.1 |
+| Runtime dependencies | `undici` 7.30.5, `open` 10.2.0 (browser launch, unused with `--no-oauth`) and `strict-url-sanitise` 0.0.1 |
+| Installation lockfile | `npm audit` on the tracked lockfile: 0 vulnerabilities (2026-12-27) |
+| Advisories | GitHub advisories checked for these exact versions: none apply (MCP SDK advisories cover versions below 1.32.0, `zod` below 4.6.6, `undici` 7 below 7.30.1, `mcp-remote` up to 0.1.38) |
+| Image scans | The `./mcp` installs are not covered by the Trivy image scans |
+| Header command | `--header-command` runs through a shell, but the command string is fixed in `openclaw.json` and not influenced by the server |
+| Runtime | Node from the already pinned OpenClaw image; no new image adopted |
 
 ## Troubleshooting
 
@@ -1469,3 +1728,4 @@ not application-consistent. SQLite recovers from its WAL after a crash.
 - The official image does not update itself. `openclaw update` tells you to pull a new image instead.
 - Take a dataset snapshot of `./data` before every upgrade.
 - The `@karakeep/mcp` package has its own manual-merge Renovate pull requests; see [Karakeep MCP upgrades](#karakeep-mcp-upgrades).
+- The `mcp-remote` package for TREK also has its own manual-merge Renovate pull requests; see [TREK MCP bridge upgrades](#trek-mcp-bridge-upgrades).

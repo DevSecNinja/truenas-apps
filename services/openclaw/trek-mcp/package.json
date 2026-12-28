@@ -1,0 +1,9 @@
+{
+  "name": "openclaw-trek-mcp",
+  "private": true,
+  "description": "Pinned stdio bridge that OpenClaw runs to reach TREK's HTTP MCP endpoint with a read-only machine client.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "mcp-remote": "0.20.0"
+  }
+}

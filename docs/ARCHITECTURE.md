@@ -1136,6 +1136,12 @@ Containers cannot resolve the public `photos.${DOMAINNAME}` name, and that
 route is behind Forward Auth. Immich does not check `Host`, so no Host rewrite
 is needed. See [TREK: Immich integration](services/trek.md#immich-integration).
 
+OpenClaw is also a consumer with TREK as provider: router `trek-api-openclaw`
+on `chain-internal-api-trek`, for OpenClaw's read-only TREK MCP access. It
+allows `POST` on `/oauth/token` and `POST` and `DELETE` on `/mcp`, because
+TREK scopes every MCP call by the machine client's read-only token. See
+[OpenClaw: TREK Access (Read-Only)](services/openclaw.md#trek-access-read-only).
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
@@ -1272,6 +1278,7 @@ in CI once the outer-gate check from pull request #1280
 | - | - | - | - | - | - |
 | Dawarich | TREK | `trek-api-dawarich` | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446` | Read-only trip import |
 | OpenClaw | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only)) | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
+| OpenClaw | TREK | `trek-api-openclaw` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` ([OpenClaw: TREK Access](services/openclaw.md#trek-access-read-only)) | `http://trek.internal-api:8446` | Read-only trips and flights (machine client with read scopes, stdio MCP bridge inside OpenClaw) |
 | TREK | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key) |
 | TREK | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
 | TREK | Immich | `immich-api-trek` | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration)) | `http://immich.internal-api:8446` | Read-only photo library |
@@ -1291,7 +1298,6 @@ Not migrated yet; each needs its own review:
     `api-openclaw` network.
 - Karakeep API access for internal clients other than OpenClaw, which
     already uses `karakeep-api-openclaw`.
-- TREK's MCP endpoint for OpenClaw's machine client.
 
 ### Exception: immich-ingress
 
@@ -2628,6 +2634,7 @@ On svlazext, Alloy tails the host journal via `loki.source.journal` in `services
 | `services/_bootstrap/compose.yaml` | `api-openclaw` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-openclaw` `ipv4_address` (`172.30.100.46`) |
 | `services/karakeep/compose.yaml` | `karakeep-api-openclaw` router `ClientIP` matcher |
+| `services/trek/compose.yaml` | `trek-api-openclaw` router `ClientIP` matcher |
 | `services/_bootstrap/compose.yaml` | `api-dawarich` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`) |
 | `services/trek/compose.yaml` | `trek-api-dawarich` router `ClientIP` matcher |
@@ -2998,6 +3005,7 @@ prove that old containers or their monitoring labels have disappeared.
     - Omit or set `config.watch=config` (default) — hash the entire `./config` directory
     - Set `config.watch=none` — disable config-change detection (no hashing)
     - Set `config.watch=config/subdir` — hash only a specific config path (relative to service directory)
+    - Set `config.watch=first,second` to hash several comma-separated paths (for example OpenClaw's `karakeep-mcp,trek-mcp`). Each existing path is hashed on its own and the results are combined; a single path keeps the same hash as before
 
 2. On all services that should recreate when config changes, add a label with the `config.sha256` key:
     ```yaml
