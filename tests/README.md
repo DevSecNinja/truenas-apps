@@ -204,6 +204,11 @@ so no secret is read. The `alerting-tests` lefthook pre-commit command runs the 
 mise exec -- bats tests/alerting
 ```
 
+`rules.bats` contains 5 offline tests for the vmalert rule files: every alert has a routable severity
+and a summary, no rule sets `host` itself, LogsQL groups declare `type: vlogs` and live under
+`rules/logs`, every metrics group has a `vmalert-tool` unit test, and the VictoriaLogs cap matches
+the Compose default.
+
 ### E2E tests (`tests/dccd/e2e/`)
 
 End-to-end tests use **real Docker containers** — no mocks. They create temporary compose stacks,

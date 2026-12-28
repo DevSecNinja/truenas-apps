@@ -1412,6 +1412,14 @@ DCCD_CHECK_BACKUPS=0 dccd-all
 
 `false` and `no` are also accepted instead of `0`.
 
+The [Alerting](services/alerting.md#rule-set) app adds a second, independent
+signal: its `DbBackupErrors` rule fires (critical) when a `*-db-backup`
+container logs a line with the word `error` or `failed` to VictoriaLogs, and
+names the container. The sidecars cannot send email themselves
+([#1410](https://github.com/DevSecNinja/truenas-apps/issues/1410)); this alert
+goes out through Alertmanager instead. The Gatus endpoint still says whether
+dccd ran.
+
 #### Per-app backup check hooks
 
 Apps without a `*-db-backup` sidecar can opt in to the same `-B` check by

@@ -211,7 +211,11 @@ and a threshold above the available space:
     checkpoint. See [Vector § Restarts and Gaps](vector.md#restarts-and-gaps).
 - Neither writer can fill the remaining space.
 
-**Alerting.** No check alerts on read-only directly:
+**Alerting.** No check alerts on read-only directly. The
+[alerting rules](alerting.md#rule-set) warn before the threshold instead:
+`VictoriaMetricsReadOnlyIn7d` when free space is predicted to drop below
+50 GiB within 7 days, and `FilesystemAlmostFull` at 10% and 5% free.
+Once read-only:
 
 - A read-only VictoriaMetrics stores no new samples, so the Gatus check
     `TrueNAS syslog - freshness` (see
