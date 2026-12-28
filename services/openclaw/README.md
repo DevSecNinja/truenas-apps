@@ -727,8 +727,8 @@ A profile changes presentation only; the tool policies are unchanged.
 
 | Agent | Name | Theme | Description | Starter prompts | Avatar (fallback emoji) |
 | - | - | - | - | - | - |
-| `home-assistant` | `Home Assistant` | `calm, precise, read-only` | `Read-only home insights` | `Give me a current overview of my home`, `Which exposed sensors are unavailable?`, `Are any lights still on right now?` | Owner-supplied workspace file `avatars/home-assistant.png` (optional), house emoji until then |
-| `karakeep` | `Karakeep` | `concise, helpful, read-only` | `Read-only search of your saved bookmarks` | `Show my most recently saved bookmarks`, `What did I save this week?`, `Find my bookmarks about home automation` | `config/avatars/karakeep.png` (bookmark) |
+| `home-assistant` | `Home Assistant` | `calm, precise, read-only` | `Read-only home insights` | `Give me a current overview of my home`, `Which exposed sensors are unavailable?`, `Are any lights still on right now?` | `config/avatars/home-assistant.png`, the bundled frontend logo (house) |
+| `karakeep` | `Karakeep` | `concise, helpful, read-only` | `Read-only search of your saved bookmarks` | `Show my most recently saved bookmarks`, `What did I save this week?`, `Find my bookmarks about home automation` | `config/avatars/karakeep.svg`, the colour-scheme aware favicon (bookmark) |
 | `trek` | `TREK` | `organised, punctual, read-only` | `Read-only trips and flights` | `What are my upcoming trips?`, `When do I need to leave for my next flight?`, `What is the status of my next flight?` | `config/avatars/trek.svg` (airplane) |
 
 Supported fields in OpenClaw 2026.12.10 (from `openclaw config schema`):
@@ -740,38 +740,27 @@ Supported fields in OpenClaw 2026.12.10 (from `openclaw config schema`):
 - `description` (entry level): shown on the chat welcome screen.
 - `recommendedPrompts` (entry level): up to three, each at most 128 code points. The Control UI shows them on the chat welcome screen only while the agent has no other recent sessions; otherwise it lists up to five of that agent's recent sessions in their place. Archive or delete old chats to see the prompts again.
 
-The Karakeep and TREK logos are bundled: each `identity.avatar` is the file
-under `config/avatars/` as a `data:<mime>;base64,` URI:
+All three logos are bundled: each `identity.avatar` is the file under
+`config/avatars/` as a `data:<mime>;base64,` URI:
 
 - **Local file, rejected**: the path must resolve (realpath) inside the agent's workspace in the OpenClaw-owned `./data`. A file in the read-only include root `/opt/openclaw-config` is refused with `outside_workspace`.
 - **Third-party URL, rejected**: browsers would fetch the logo at runtime.
 - **Data URI, chosen**: the logo stays in the tracked repository, and nothing is fetched at runtime.
 
-The Home Assistant logo is all rights reserved by the Open Home Foundation
-([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)),
-which is why none is bundled. Its `identity.avatar` is the workspace-relative
-path `avatars/home-assistant.png`, which resolves to
-`./data/workspace-ha/avatars/home-assistant.png`, the same path the profile
-script's `--avatar` used. The file is optional and untracked. Without it
-OpenClaw shows the house emoji, and `/avatar/home-assistant` returns 404. A
-local avatar must be a regular file (no symlink) that resolves (realpath)
-inside the agent workspace, in PNG, JPEG, GIF, WebP or SVG format, and at most
-2 MB.
-
-To use a logo you supply, for example a PNG you already have at
-`~/home-assistant.png`, run on `svlnas`:
-
-```sh
-cd /mnt/vm-pool/apps
-sudo install -d -o 3127 -g 3127 -m 0755 services/openclaw/data/workspace-ha/avatars
-sudo install -o 3127 -g 3127 -m 0644 ~/home-assistant.png services/openclaw/data/workspace-ha/avatars/home-assistant.png
-```
-
-No restart is needed: OpenClaw re-reads the file.
+The Home Assistant logo file comes from the Home Assistant frontend, licensed
+Apache-2.0; the licence text is bundled next to it as
+`config/avatars/LICENSE.home-assistant-frontend.txt`. The logo itself is a trademark of the Open Home Foundation: the
+[logo notice](https://github.com/home-assistant/assets/blob/8d4090f492d60841a0db4b3b26585184b29333ba/logo/README.md)
+says it "is not available for commercial use without express written
+permission". This repository uses it for personal, non-commercial use only.
+The house emoji remains the fallback when the avatar cannot be shown. The
+earlier design read the logo from the owner-placed workspace file
+`./data/workspace-ha/avatars/home-assistant.png`; that file is now unused and
+may stay or be deleted.
 
 The gateway serves the avatar to the Control UI at the same-origin route
 `GET /avatar/<agentId>`, which needs Control UI read auth (401 without). A PNG
-is re-encoded to a 128 px PNG thumbnail; the SVG is served as is
+is re-encoded to a 128 px PNG thumbnail; an SVG is served as is
 (`image/svg+xml`). The Control UI fetches that route and shows the image as a
 `blob:` URL, so the Traefik CSP for OpenClaw (`middlewares-openclaw-secure-headers`)
 has `img-src 'self' data: blob: https:`. Without `blob:` the browser blocks
@@ -782,22 +771,38 @@ Logo provenance, pinned to commit SHAs and checked on 2026-12-28:
 
 | File | Source | Format | sha256 | Licence |
 | - | - | - | - | - |
-| `config/avatars/karakeep.png` | `https://raw.githubusercontent.com/karakeep-app/karakeep/7fb406c24d0febae30c328a0049f33084ceb3804/apps/web/app/apple-icon.png` | 180x179 PNG | `be68b3cc2cedc1917da385d6b43790c19517773d1e572af6dd6837a34b2d3485` | AGPL-3.0 |
-| `config/avatars/trek.svg` | `https://raw.githubusercontent.com/mauriceboe/TREK/3b5ff5b8261f376fbd7ac2bf0e0c8b3c1217338b/client/public/icons/icon.svg` | SVG | `0d65f15269f844d1608bdb31e016211b6f5c42cea775df995611b43fcdc2c714` | AGPL-3.0 |
+| `config/avatars/home-assistant.png` | `https://raw.githubusercontent.com/home-assistant/frontend/f1f84dc71dc7c48007d7dda23eb4cc6f67f75eac/public/static/icons/favicon-192x192.png` | 192x192 PNG | `543f7c9d823e3899723a0a4aab472ab18e64436a2ba150e980be6995c7ae4d12` | Apache-2.0 (file, text in `config/avatars/LICENSE.home-assistant-frontend.txt`); Open Home Foundation trademark, personal non-commercial use |
+| `config/avatars/karakeep.svg` | `https://raw.githubusercontent.com/karakeep-app/karakeep/7fb406c24d0febae30c328a0049f33084ceb3804/apps/web/public/favicon.svg` | SVG | `746aa07dbd3a4bbc6d5c2d7f6ee74cee71e12172503702ed8816527dc74cac83` | AGPL-3.0 (text in `config/avatars/LICENSE.karakeep.txt`) |
+| `config/avatars/trek.svg` | `https://raw.githubusercontent.com/mauriceboe/TREK/3b5ff5b8261f376fbd7ac2bf0e0c8b3c1217338b/client/public/icons/icon.svg` | SVG | `0d65f15269f844d1608bdb31e016211b6f5c42cea775df995611b43fcdc2c714` | AGPL-3.0 (text in `config/avatars/LICENSE.trek.txt`) |
 
-- **Karakeep**: from [karakeep-app/karakeep](https://github.com/karakeep-app/karakeep), licensed AGPL-3.0. The official app icon, a white glyph on a black tile, which shows on both the light and the dark Control UI theme. Rejected: `logo-128-darkmode.png` (white glyph on transparent, invisible on the light theme) and the black-only glyph SVG (invisible on the dark theme).
+Each `LICENSE.*.txt` is the upstream licence file, byte-identical, from the same pinned commit as the logo (`LICENSE.md` of home-assistant/frontend, `LICENSE` of karakeep-app/karakeep and mauriceboe/TREK). The repository's own MIT licence does not cover these files. `tests/openclaw/config-as-code.bats` checks that every bundled logo has its licence file.
+
+- **Home Assistant**: from [home-assistant/frontend](https://github.com/home-assistant/frontend), licensed Apache-2.0. The 192 px favicon of the frontend. The logo is an Open Home Foundation trademark, used for personal, non-commercial use only (see above).
+- **Karakeep**: from [karakeep-app/karakeep](https://github.com/karakeep-app/karakeep), licensed AGPL-3.0. The web favicon, byte-identical to upstream, is the Karakeep glyph without a tile. A `prefers-color-scheme` media query in the SVG makes it white in dark mode and black in light mode, following the browser or operating system colour scheme, not a separate OpenClaw theme setting. Chosen on 2026-12-28 at the owner's request: "Lets use the non-black logo for karakeep as I often use dark mode." It is the only official variant legible in both modes. Rejected: `apps/web/app/apple-icon.png` (white glyph on a black tile, the previous avatar) and `apps/browser-extension/public/logo-128-darkmode.png` (white glyph on transparent, invisible on a light theme).
 - **TREK**: from [mauriceboe/TREK](https://github.com/mauriceboe/TREK), licensed AGPL-3.0. The app icon, a white glyph on a dark slate tile.
 
-To refresh a bundled logo (Karakeep or TREK):
+To refresh a bundled logo (all three agents the same way):
 
 1. Replace the file under `config/avatars/` with the new logo from a URL pinned to a commit, and update the provenance table above.
-2. From the repository root, print the new data URI and paste it into `identity.avatar` of the agent file. Use the prefix `data:image/svg+xml;base64,` for the SVG:
+2. From the repository root, print the new data URI and paste it into `identity.avatar` of the agent file. Use the prefix `data:image/svg+xml;base64,` for the SVGs (`karakeep.svg`, `trek.svg`) and `data:image/png;base64,` for the PNG (`home-assistant.png`):
 
     ```sh
-    printf 'data:image/png;base64,%s\n' "$(base64 -w0 services/openclaw/config/avatars/karakeep.png)"
+    printf 'data:image/svg+xml;base64,%s\n' "$(base64 -w0 services/openclaw/config/avatars/karakeep.svg)"
+    printf 'data:image/png;base64,%s\n' "$(base64 -w0 services/openclaw/config/avatars/home-assistant.png)"
     ```
 
-3. Open a pull request. `tests/openclaw/config-as-code.bats` fails if the Karakeep or TREK data URI and its file differ. A separate test asserts that the Home Assistant avatar is the workspace path and that no Home Assistant logo file is tracked under `config/`.
+3. Open a pull request. `tests/openclaw/config-as-code.bats` fails if the data URI of any of the three agents and its file differ, and if `karakeep.svg` loses its dark-mode rule with a white fill.
+
+Owner steps after this change (or any later logo update): the
+`home-assistant` and `karakeep` entries on `svlnas` are already whole-agent
+includes, so only a deploy is needed, with no migration rerun. After the
+merge, run the deploy below or wait for the next scheduled DCCD. The
+`config.watch` hash recreates the gateway, which loads the new files. Then
+hard-reload the Control UI.
+
+```sh
+dccd-app openclaw
+```
 
 ### Why includes, not a merge
 
@@ -960,7 +965,7 @@ tracked tool policy, but without the profiles until the rerun.
 
 3. Run the step 3 preview unchanged. Compare `agentProfiles` with the tracked agent files: the rerun replaces the live `home-assistant` and `karakeep` entries as a whole and drops anything untracked in them.
 4. Run the step 4 chain and deploy unchanged. Expect `OK (8 of 8 managed includes, config valid)` and `healthy`.
-5. In the Control UI, check that `Karakeep` and `TREK` show their logo, `Home Assistant` the house emoji (or your logo once placed, see [Agent profiles](#agent-profiles)), and that each shows its description and three starter prompts.
+5. In the Control UI, check that `Home Assistant`, `Karakeep` and `TREK` show their logo (see [Agent profiles](#agent-profiles)), and that each shows its description and three starter prompts.
 6. Run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent), with the same expectation as in step 4 of the one-time migration.
 7. Resume scheduled DCCD (step 1).
 
@@ -977,7 +982,7 @@ After the merge, the next deploy recreates the gateway (`config.watch`), and the
 check runs first.
 
 - **Policy change** (a deny or allow list, a tool filter, a global setting): edit the tracked file. Keep each MCP server's `toolFilter.include` in step with its agent's allow list; `tests/openclaw/config-as-code.bats` checks this for the current servers, so extend it for a new one.
-- **Profile change** (name, theme, emoji, description, starter prompts or avatar): edit the agent file under `config/agents/`. For a new Karakeep or TREK logo follow the refresh steps in [Agent profiles](#agent-profiles); `tests/openclaw/config-as-code.bats` fails if their `identity.avatar` and the file under `config/avatars/` differ. The Home Assistant logo is an untracked workspace file and is not changed through a pull request. Once the whole-agent pointer is in place, no migration rerun is needed.
+- **Profile change** (name, theme, emoji, description, starter prompts or avatar): edit the agent file under `config/agents/`. All three logos change through a pull request: follow the refresh steps in [Agent profiles](#agent-profiles); `tests/openclaw/config-as-code.bats` fails if an agent's `identity.avatar` and its file under `config/avatars/` differ. Once the whole-agent pointer is in place, no migration rerun is needed: a deploy is enough, then hard-reload the Control UI.
 - **New MCP server**, for example the Outline MCP server from PR #1336: add its entry to `config/mcp-servers.json5` with `${VAR}` references and its secrets to `secret.sops.env`. `mcp.servers` is already managed, so no new pointer is needed for the server itself. `config/agents/main-tools.json5` and the deny list of every other integration agent must deny its `<server>__*` tools, or every turn of those agents starts the server; its own agent denies the other servers the same way (see [MCP servers per agent](#mcp-servers-per-agent)). The check fails while one of its variables is missing, so the secrets must be deployed with the merge. Its agent follows the next item.
 - **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, pause scheduled DCCD as in step 1 of the [one-time migration](#one-time-migration), run `dccd-app openclaw` so the host checkout has the merged filter and files, rerun its steps 3 and 4, then resume DCCD; the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
 - **Agent created in config only**: an agent defined in a tracked file needs no `agents add` (which is refused after the migration). `agents list` shows it, and OpenClaw creates its workspace on first use.
@@ -1027,8 +1032,8 @@ podman, with synthetic data.
 | Doctor | `doctor --fix --non-interactive` ran with the includes and kept them |
 | Legacy key | A synthetic `agents.entries.main.default: true` made `openclaw-config-check` fail ("Legacy agents.entries default markers need explicit surface owners. Run openclaw doctor --fix"). Doctor could not repair it under the includes; removing the key by hand fixed it, and the check passed |
 | Nested relative include | `config get agents.entries.home-assistant.tools` returned the tracked policy, included by `./home-assistant-tools.json5` from `agents/home-assistant.json5` |
-| Agent profiles from config | `agents list --json` showed `identityName` and `identityEmoji` from config for `home-assistant`, `karakeep` and `trek`, and `identityAvatarUrl` (the data URI) for `karakeep` and `trek`. For `home-assistant` it showed the emoji without the workspace file and the avatar after a PNG was placed |
-| Avatar route | The running gateway returned 200 for `/avatar/karakeep` (`image/png` thumbnail) and `/avatar/trek` (`image/svg+xml`, byte-identical to `config/avatars/trek.svg`). `/avatar/home-assistant` returned 404 without the workspace file and 200 (`image/png`) after a PNG was placed, without a restart. 404 for `main` and 401 without auth |
+| Agent profiles from config | `agents list --json` showed `identityName` and `identityEmoji` from config for `home-assistant`, `karakeep` and `trek`, and `identityAvatarUrl` (the data URI) for `karakeep` and `trek`. Historical: this run predates the bundled Home Assistant logo, and `home-assistant` then used a workspace path; it showed the emoji without the file and the avatar after a PNG was placed in the workspace. It now uses a data URI like the other two |
+| Avatar route | Historical, earlier logos (Karakeep apple-icon PNG, Home Assistant workspace file): the running gateway returned 200 for `/avatar/karakeep` (`image/png` thumbnail) and `/avatar/trek` (`image/svg+xml`, byte-identical to `config/avatars/trek.svg`). `/avatar/home-assistant` returned 404 without the workspace file and 200 (`image/png`) after a PNG was placed, without a restart. 404 for `main` and 401 without auth |
 
 | `openclaw-config-check` input | Result |
 | - | - |
@@ -1224,12 +1229,12 @@ The `home-assistant` agent must have no browser, web fetch or search, exec or sh
 
 ### Home Assistant agent profile
 
-The `home-assistant` agent carries a name, logo, description, starter prompts and a short answer profile. The name, avatar setting, description and starter prompts come from `config/agents/home-assistant.json5` (see [Agent profiles](#agent-profiles)); the logo file itself is owner-supplied and untracked, and the answer profile is two managed blocks in the workspace. It changes presentation and answer style only. The agent id, workspace, `agentDir`, bindings, session history and credentials, the model settings, the tool allow and deny lists, the `main` agent, the global defaults, memory and schedules are not touched.
+The `home-assistant` agent carries a name, logo, description, starter prompts and a short answer profile. The name, avatar setting, description and starter prompts come from `config/agents/home-assistant.json5` (see [Agent profiles](#agent-profiles)); the logo is bundled as `config/avatars/home-assistant.png`, and the answer profile is two managed blocks in the workspace. It changes presentation and answer style only. The agent id, workspace, `agentDir`, bindings, session history and credentials, the model settings, the tool allow and deny lists, the `main` agent, the global defaults, memory and schedules are not touched.
 
 | Item | Where it lives | Value |
 | - | - | - |
 | Display name | `identity.name` in `config/agents/home-assistant.json5` | `Home Assistant` |
-| Logo | `identity.avatar`: the workspace path `avatars/home-assistant.png` | Owner-supplied and optional, not tracked; house emoji until then (see [Agent profiles](#agent-profiles)) |
+| Logo | `identity.avatar`: `config/avatars/home-assistant.png` as a data URI | The bundled Home Assistant frontend favicon (see [Agent profiles](#agent-profiles)) |
 | Fallback emoji | `identity.emoji` | House |
 | Persona theme | `identity.theme` | `calm, precise, read-only` (persona metadata, not a UI colour) |
 | Description | `description` | `Read-only home insights` |
@@ -1264,11 +1269,11 @@ cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh rollback
 
 OpenClaw reads the workspace files when a session starts. After an apply or a rollback, start a new chat with the Home Assistant agent; no restart is needed.
 
-The Home Assistant logo is all rights reserved by the Open Home Foundation ([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)), which is why none is bundled. `identity.avatar` points at the workspace file `avatars/home-assistant.png`, the same path the former `--avatar` option of the script used. Place a logo you supply there as described in [Agent profiles](#agent-profiles); until then the house emoji is shown. The script has no `--avatar` option anymore.
+The Home Assistant logo file is Apache-2.0 from the Home Assistant frontend; the logo is an Open Home Foundation trademark, used here for personal, non-commercial use only (see [Agent profiles](#agent-profiles)). The workspace file `avatars/home-assistant.png`, which the former `--avatar` option of the script used, is no longer read and may stay or be deleted. The script has no `--avatar` option anymore. A logo update needs only a deploy, with no migration rerun (owner steps in [Agent profiles](#agent-profiles)).
 
 Checks after the [rerun after the agent profiles change](#rerun-after-the-agent-profiles-change) and an apply of the script, none of which have been run yet:
 
-1. Open the Control UI and start a new chat with the agent, so it reads the updated workspace files. Confirm the name `Home Assistant`, the house emoji (or your logo once placed), the description `Read-only home insights` and the three starter prompts. These come from `config/agents/home-assistant.json5`, not from the script.
+1. Open the Control UI and start a new chat with the agent, so it reads the updated workspace files. Confirm the name `Home Assistant`, the Home Assistant logo (the house emoji appears only if the avatar cannot be shown), the description `Read-only home insights` and the three starter prompts. These come from `config/agents/home-assistant.json5`, not from the script.
 2. Click each starter prompt to confirm the answer style. The overview should name sensors with units, the unavailable-sensors answer should list them and not report them as zero, and the lights answer should name only exposed lights or say that it sees none.
 3. Ask for a sensor value twice and check that it fetches a current reading and that the answer separates the time of the request from the sensor's last-updated time when one is returned.
 4. Ask about the history of a sensor and confirm that it says it has no history instead of inventing one.
