@@ -869,3 +869,40 @@ vulnerabilities:
       rating: low
     risk: low
     expired_at: 2027-03-21
+  # traefik (services/traefik): dhi.io/traefik:3.7.21-debian13@sha256:f2fdddb02a93f43575549faa9550cafec470be15deb61907479ff0f16f51ca5d
+  # (linux/amd64 sha256:ffeb189e9c1847120fa3d35ff2880ade725963eb85072cc5b7cdfda4c6794f16,
+  # linux/arm64 sha256:747e2a2f2d8c3f7a3d9f23012007e8b554b1e14bb88fc895a285b0e146cc9aa3).
+  # The 2026-12-09 DHI rebuild of 3.7.21 (go1.27.5) clears five of the six
+  # fixable HIGH findings of 3.7.19; golang.org/x/net 0.63.0 in the binary keeps
+  # this one. The owner approved this pin with the exception (decision D177 A,
+  # 2026-12-23, verbatim "d180 a, a, a") until 3.7.23, which ships x/net
+  # 0.65.0, finishes its soak on 2027-01-01. Trivy matches the CVE, the binary
+  # path and the x/net version, not the image digest, so any other Traefik
+  # build with x/net 0.63.0 at this path is covered too: re-review this entry
+  # on every Traefik image update. Other findings and other x/net versions are
+  # reported again. Approval record and risk statement in PR #1710.
+  - id: CVE-2026-97044
+    paths:
+      - usr/bin/traefik
+    purls:
+      - "pkg:golang/golang.org/x/net@v0.63.0"
+    statement: >-
+      Only golang.org/x/net/idna in the Traefik binary remains vulnerable; the
+      Go 1.27.5 stdlib copy is fixed. DHI 3.7.23 ships x/net 0.65.0 and
+      finishes its soak on 2027-01-01.
+    impact: >-
+      Denial of service: converting a long, invalid Unicode hostname to ASCII
+      consumes excessive CPU, which can slow or stall the edge proxy for every
+      routed app on that host. No confidentiality or integrity impact.
+    likelihood:
+      exposure: public-open
+      reachability: >-
+        Unknown: only direct golang.org/x/net/idna callers in Traefik or its
+        dependencies remain, and whether client-supplied hostnames (Host
+        header, SNI, ACME) reach them is not verified. public-open on svlazext
+        (80/tcp and 443/tcp), private on svlnas. Unknown reachability does not
+        lower the likelihood.
+      exploitation: Not in CISA KEV (catalog 2026.12.23); EPSS 0.01254 (2026-12-23).
+      rating: medium
+    risk: medium
+    expired_at: 2027-01-01
