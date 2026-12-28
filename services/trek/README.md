@@ -358,6 +358,30 @@ Valkey, DHI Traefik `3.7.19` and TREK `5.3.0` images with the repository's
 Not covered: TrueNAS host networking and a live TREK UI session. Setup is in
 [Immich integration setup](#immich-integration-setup).
 
+### OpenClaw MCP (Internal API Provider)
+
+OpenClaw reads trips, reservations and flights through TREK's MCP endpoint.
+Its stdio MCP bridge calls `http://trek.internal-api:8446` from OpenClaw's
+`api-openclaw` network; TREK joins no new network. Router `trek-api-openclaw`
+on this service matches ``Host(`trek.internal-api`)``,
+``ClientIP(`172.30.100.40/29`)`` and only the calls below, on the
+`internal-api` entrypoint only, with the same `chain-internal-api-trek@file`
+as the exporter. Access logs and metrics are on.
+
+| Path | Method | Use |
+| - | - | - |
+| `/oauth/token` | `POST` | Exchanges the machine client credentials (`client_credentials`) for a 1-hour access token |
+| `/mcp` | `POST` | MCP calls, with the scoped Bearer token |
+| `/mcp` | `DELETE` | Closes the MCP session, with the scoped Bearer token |
+
+The token request sends no `resource`, so the audience is `APP_URL/mcp`. TREK
+checks that audience, not `Host`, so no Host rewrite is needed. The router
+cannot see which tool a `POST /mcp` calls; read-only comes from the machine
+client's Allowed Scopes (`trips:read`, `reservations:read`, `geo:read`), and
+TREK registers only the tools those scopes allow. The MCP add-on must be
+enabled. Owner steps, the agent configuration and the validation are in
+[OpenClaw: TREK Access (Read-Only)](openclaw.md#trek-access-read-only).
+
 ### TREK Exporter (Internal API Provider)
 
 TREK is also a provider on the

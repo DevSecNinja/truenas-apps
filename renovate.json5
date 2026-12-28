@@ -265,6 +265,18 @@
       addLabels: ["merge: manual"],
     },
     {
+      // OpenClaw runs mcp-remote with the TREK machine client secret, and its
+      // --header-command, --no-oauth and --allow-http flags are part of the
+      // read-only setup. Review every bump (release notes, those flags, the
+      // bundled dependencies) before merging (services/openclaw/README.md).
+      description: "Require owner review for the OpenClaw TREK MCP bridge package",
+      matchManagers: ["npm"],
+      matchFileNames: ["services/openclaw/trek-mcp/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
       // The weekly batch (shared groups.json5) also takes the `min_version`
       // pin in .mise.toml, a custom.regex dependency named jdx/mise. Renovate
       // hands every updated dependency of .mise.toml to `mise lock`, which
