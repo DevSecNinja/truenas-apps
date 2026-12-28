@@ -70,10 +70,10 @@ sudo docker logs --since 72h gatus 2>&1 | grep -iE 'alert|email|smtp' | sed -E '
 
 The `sed` step masks the Home Assistant webhook token, which can appear in custom-alert errors. Don't run `docker inspect gatus`, print `.env`, or share unfiltered logs: they can expose the SMTP credentials and the webhook token.
 
-Alloy also ships these logs to Grafana Cloud. In Explore, query Loki with the filter below. Grafana shows the lines unmasked, so apply the same care before sharing results.
+Vector ships these logs to the local VictoriaLogs. In the VictoriaLogs UI, run the query below. It shows the lines unmasked, so apply the same care before sharing results.
 
 ```text
-{host="svlnas", container="gatus"} |~ "(?i)alert|email|smtp"
+{host="svlnas", container="gatus"} ~"(?i)alert|email|smtp"
 ```
 
 No alert lines during an outage usually means the endpoint never reached 5 consecutive failures, or it has no alerts configured.
