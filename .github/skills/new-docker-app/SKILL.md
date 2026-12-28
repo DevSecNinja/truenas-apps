@@ -273,7 +273,7 @@ When a sidecar is required:
 - Output encrypted dumps to `./backups/db-backup` — never `./data` or `./config` — so they are picked up by the dccd freshness check and the existing Cloud Sync layers.
 - Name the container `<app>-db-backup`. `dccd.sh -B` (enabled by default via `dccd-all`) discovers sidecars by this `*-db-backup` naming convention and fails the deploy if one exits non-zero or its last successful run is stale (> 48 hours).
 - Add `DB_ENC_PASSPHRASE` to `services/<app>/secret.sops.env` as a random, app-owned secret — never share a passphrase across apps.
-- Add the new sidecar to the `Covered Databases` table in `docs/BACKUP.md` (Step 6), and add app-specific restore guidance to `docs/BACKUP.md`'s Restore a Database Dump section (extend an existing engine-specific subsection — e.g. SQLite, PostgreSQL, MongoDB — where the engine matches). Link to it from the service's README "Database Backup" section (Step 7).
+- Add the new sidecar to the `Covered Databases` table in `docs/BACKUP.md` (Step 6). Write the app-specific restore runbook in the service's README "Database Backup" section (Step 7), and link from it to the engine-generic steps in `docs/BACKUP.md`'s Restore a Database Dump section (e.g. SQLite, PostgreSQL, MongoDB). Only edit that section when the engine-generic procedure itself changes.
 - Exercise the backup and restore path with a representative synthetic test before merging: seed a throwaway record, run the sidecar once, decrypt/decompress the dump, and restore it into a scratch instance of the same engine. The weekly `backup-restore-test` CI job only proves the generic `tiredofit`/`nfrastack` workflow — it does not substitute for validating this app's specific schema/data on first adoption.
 - End the final response for this app with an honest status report, not a claim of production deployment. Cover, in order: (1) the backup behavior actually implemented in the compose file (sidecar image, cadence, compression/checksum/encryption, retention, output path); (2) the synthetic backup/restore evidence actually obtained during this change — the seed/backup/decrypt/restore result from the bullet above, or an explicit statement that it has not yet been run; (3) the exact post-merge operator deployment/run steps required (e.g. `dccd-app <app>`, then `dccd-all`) so the sidecar executes at least once on the target host; and (4) a link to the documented restore path. Only describe the sidecar as "deployed" or "running successfully in production" when there is actual host evidence for that specific run (e.g. a real `docker compose`/`dccd.sh -B` log, exit code, or operator confirmation from the target host) obtained during this session — before that evidence exists, describe it as implemented and validated in a synthetic test, pending the operator's post-merge deployment.
 
@@ -308,13 +308,15 @@ If unsure what host the app should run on, ask the user.
 
 Update these files (keep tables alphabetically sorted by app name):
 
-| File                     | What to update                                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `README.md`              | Apps table row, dataset list entry                                                                                                               |
-| `docs/index.md`          | Keep in sync with README.md (plain Markdown only, no HTML)                                                                                       |
-| `docs/ARCHITECTURE.md`   | Init container table entries, shared env entries, access model section                                                                           |
-| `docs/INFRASTRUCTURE.md` | UID/GID table entries, shared purpose group entries, storage section                                                                             |
-| `docs/BACKUP.md`         | Covered Databases table (if a backup sidecar was added in Step 3), or the Persistent State Inventory (if a documented exception applies instead) |
+| File | What to update |
+| - | - |
+| `README.md` | Apps table row, dataset list entry |
+| `docs/index.md` | Keep in sync with README.md (plain Markdown only, no HTML) |
+| `docs/ARCHITECTURE.md` | Init container table and shared env table rows only (the access model goes in the service README, Step 7) |
+| `docs/INFRASTRUCTURE.md` | UID/GID table and shared purpose group table rows only (the storage layout goes in the service README, Step 7) |
+| `docs/BACKUP.md` | Covered Databases table row (if a backup sidecar was added in Step 3), or a Persistent State Inventory row (if a documented exception applies instead). The restore runbook goes in the service README, Step 7 |
+
+Do not add per-service sections to the central docs, and do not list or count services in prose. See [Where service documentation goes](../docs-writing/SKILL.md#where-service-documentation-goes).
 
 ### Step 7 — Create per-service documentation
 
@@ -323,11 +325,11 @@ Create `services/<app>/README.md` with standard sections:
 - Title, description, why this app
 - Compose file links
 - Access information (URL, auth method)
-- Architecture (services, networks, volumes)
+- Architecture (services, networks, volumes), including the app's access model and storage layout
 - Secrets table
 - First-run setup
 - Upgrade notes (if applicable)
-- A "Database Backup" section for any embedded database from Step 3 (cadence, compression, checksum, encryption, retention, output path, restore link) — see `services/memos/README.md` or `services/gatus/README.md` for the expected shape
+- A "Database Backup" section for any embedded database from Step 3 (cadence, compression, checksum, encryption, retention, output path, app-specific restore runbook) — see `services/memos/README.md` or `services/gatus/README.md` for the expected shape
 
 For a TrueNAS-hosted app declared in `truenas-apps.json`, the first-run setup must document the complete post-merge rollout in Step 11. Use the helper command instead of manual group, user, or dataset instructions:
 
@@ -556,7 +558,7 @@ Use this as a final review before committing:
 - [ ] Backup sidecar writes encrypted, ZSTD-compressed, SHA1-checksummed dumps to `./backups/db-backup` (never `./data`/`./config`) with 48-hour retention
 - [ ] Backup sidecar container is named `<app>-db-backup` for the `dccd.sh -B` freshness check
 - [ ] `DB_ENC_PASSPHRASE` (or equivalent) was generated via the SOPS/1Password preflight — 1Password CLI authenticated/unlocked, a valid SOPS identity confirmed, decryption proven before editing, and the encrypted `GENERATE` workflow completed with `scripts/generate-sops-secrets.sh` or `Add-SopsGeneratedEnvSecret`, never plaintext or a placeholder
-- [ ] `docs/BACKUP.md` Covered Databases table and Restore a Database Dump section are updated (or the Persistent State Inventory records the reviewed exception)
+- [ ] `docs/BACKUP.md` Covered Databases table row is added (or a Persistent State Inventory row records the reviewed exception), and the app-specific restore runbook is in the service README
 - [ ] A representative synthetic backup/restore test was performed and confirmed before merge
 - [ ] Final response reports the backup sidecar's implemented behavior, synthetic restore evidence, required post-merge deployment/run steps, and restore-doc link — without claiming production deployment or a successful run unless actual host evidence exists
 - [ ] Traefik network and labels are configured
