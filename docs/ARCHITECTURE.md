@@ -548,10 +548,14 @@ The init container runs as root, chowns the volume paths to the service's UID:GI
     - "sh"
     - "-c"
     - |-
-      chown -Rv <UID>:<GID> /data
+      set -eo pipefail
+      mismatched=$$(find /data \( ! -user <UID> -o ! -group <GID> \) -exec chown -h <UID>:<GID> {} + -print | wc -l)
+      echo "<app>-init: $$mismatched paths under /data had another owner"
   volumes:
     - ./data:/data
 ```
+
+The `find` form chowns only paths whose owner differs and logs a single count line. `chown -Rv` logs one line per file on every deploy, which floods the log store and exposes file names in it, and plain `chown -R` still rewrites the ctime of every inode. `-h` changes a symlink itself, like busybox `chown -R`, instead of its target. `set -eo pipefail` keeps a failed chown fatal despite the pipe into `wc`. A count that stays above zero on every deploy means something keeps writing as another user.
 
 For services that only chown runtime-only paths (named Docker volumes, `./data/`), the `chmod 775/664` step and `FOWNER`/`DAC_OVERRIDE` capabilities can be omitted — only `CHOWN` is needed. Docker creates named volumes and `./data/` directories as `root:root 755`, so UID 0 is always the owner and can traverse them without `DAC_OVERRIDE`.
 
