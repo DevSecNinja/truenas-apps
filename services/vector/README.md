@@ -3,7 +3,7 @@
 [Vector](https://vector.dev/) log collector for svlnas. It ships the Docker
 container logs of every svlnas container, the svlnas systemd journal and the
 TrueNAS middleware and audit logs to the local [VictoriaLogs](victoria.md).
-Grafana Alloy no longer collects svlnas logs; svlazext keeps Alloy and Grafana
+Grafana Alloy no longer runs on svlnas; svlazext keeps Alloy and Grafana
 Cloud for its logs. Tracked in
 [#1605](https://github.com/DevSecNinja/truenas-apps/issues/1605) (Docker
 logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
@@ -596,7 +596,7 @@ that containers write while Vector is stopped are never collected.
 - **Vector redeploy:** loses a few seconds of logs.
 - **Host reboot:** loses what containers log before Vector is up.
 - **Mitigation:** Docker keeps the source logs on the host (`docker logs`,
-    Dozzle). Alloy no longer ships svlnas container logs to Grafana Cloud.
+    Dozzle). Alloy no longer runs on svlnas.
 
 **Accepted gap.** Accepted by the owner on 2026-12-21 (19:14): "1606 accepted
 that Vector misses container logs written when its down."
@@ -921,8 +921,8 @@ history, and an empty result for a missing series.
 
 ## Grafana Cloud
 
-After this change, Grafana Cloud no longer receives svlnas logs. Alloy on
-svlnas drops every Docker target and no longer reads the journal, so svlnas
+After this change, Grafana Cloud no longer receives svlnas logs. Alloy no
+longer runs on svlnas, so svlnas
 Docker container logs and the svlnas journal reach only the local
 VictoriaLogs. svlazext keeps Alloy and Grafana Cloud for its Docker logs and
 its journal. svlnas metrics already go to the local VictoriaMetrics since
