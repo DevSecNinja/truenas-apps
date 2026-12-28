@@ -55,15 +55,15 @@ services:
       - path: ../shared/env/tz.env
     environment:
       # Static `host` label injected into every metric/log line shipped to
-      # Grafana Cloud. Defaults to svlnas (the TrueNAS host); overridden per
-      # non-default host via compose.<server>.yaml (e.g. compose.svlazext.yaml).
+      # Grafana Cloud. compose.svlazext.yaml sets the svlazext value; the base
+      # default is never deployed, because svlnas no longer runs Alloy.
       - HOSTNAME_OVERRIDE=svlnas
     user: "3125:3125" # svc-app-alloy
-    # No journal or host access here: svlnas ships its logs through Vector and
-    # its metrics through vmagent (services/vector, services/vmagent).
-    # compose.svlazext.yaml adds the journal and host mounts, the
-    # systemd-journal group and the metrics.alloy and journal.alloy pipelines
-    # for svlazext.
+    # No journal or host access here. compose.svlazext.yaml adds the journal
+    # and host mounts, the systemd-journal group and the metrics.alloy and
+    # journal.alloy pipelines for svlazext. svlnas ships its logs through
+    # Vector and its metrics through vmagent (services/vector,
+    # services/vmagent).
     deploy:
       update_config:
         order: start-first
@@ -96,41 +96,17 @@ services:
     healthcheck:
       # The DHI alloy image is binary-only — no shell, no probe utilities.
       # Liveness is monitored externally instead:
-      #   - Gatus probes https://alloy.${DOMAINNAME}/-/ready every 60s
-      #   - Traefik logs every request
+      #   - Traefik logs every request to the svlazext debug UI
       #   - Alloy self-metrics (alloy_*) cover internal health
       # `dccd.sh` (compose_up_wait_tolerant) treats "no healthcheck" as
       # successful once the container reaches "running", which is sufficient
       # because Alloy refuses to bind :12345 unless config parsed.
       disable: true
     labels:
-      # Homepage
-      - homepage.group=Infrastructure
-      - homepage.name=Alloy
-      - homepage.icon=alloy.svg
-      - homepage.href=https://alloy.${DOMAINNAME}
-      - homepage.description=Telemetry collector (retiring on svlnas)
-      # Traefik
-      - "traefik.enable=true"
-      - "traefik.docker.network=alloy-frontend"
-      ## HTTP Routers
-      - "traefik.http.routers.alloy-rtr.rule=Host(`alloy.${DOMAINNAME}`)"
-      - "traefik.http.routers.alloy-rtr.entrypoints=https"
-      ## Middlewares
-      - "traefik.http.routers.alloy-rtr.middlewares=chain-auth@file"
-      ## HTTP Services
-      - "traefik.http.routers.alloy-rtr.service=alloy-svc"
-      - "traefik.http.services.alloy-svc.loadbalancer.server.port=12345"
-      ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.alloy-monitor.rule=Host(`alloy.${DOMAINNAME}`) && Path(`/-/ready`) && Method(`GET`)"
-      - "traefik.http.routers.alloy-monitor.entrypoints=monitoring"
-      - "traefik.http.routers.alloy-monitor.middlewares=chain-no-auth@file"
-      - "traefik.http.routers.alloy-monitor.service=alloy-svc"
-      ## Gatus
-      - "gatus.url=http://172.30.100.6:8444/-/ready"
-      - "gatus.headers.Host=alloy.${DOMAINNAME}"
-      - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
-      - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+      # Only svlazext runs Alloy, and compose.svlazext.yaml replaces this list
+      # with its own Traefik, Homepage and Gatus labels. svlnas no longer runs
+      # the app, so the base file routes nothing.
+      - "traefik.enable=false"
       # Config hash — triggers container recreation when ./config changes.
       # Alloy only reloads config.alloy on SIGHUP or POST /-/reload; it does
       # not watch the file, so without this label edits never take effect.

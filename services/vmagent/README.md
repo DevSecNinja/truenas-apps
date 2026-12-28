@@ -13,8 +13,8 @@ svlazext keeps Alloy for its metrics; see [Alloy](alloy.md). Tracked in
 ## Why
 
 - **One collector per signal.** Vector ships the svlnas logs. With vmagent
-    shipping the metrics, Alloy on svlnas ships nothing and can be retired in
-    a follow-up change.
+    shipping the metrics, Alloy no longer runs on svlnas; see
+    [Alloy § Removal from svlnas](alloy.md#removal-from-svlnas).
 - **Data stays at home.** svlnas metrics go only to the local
     VictoriaMetrics, over an internal network. The owner's agent queries them
     there through the read-only Victoria MCP servers planned in the
@@ -132,8 +132,8 @@ The `vmagent-frontend` subnet is pinned so that Traefik's
 [Metrics Scrape Entrypoint](../ARCHITECTURE.md#metrics-scrape-entrypoint).
 
 **Parity with Alloy.** vmagent joins the same five app backend networks that
-Alloy joined on svlnas. Alloy on svlnas now leaves all five and
-`victoria-backend`, so the set of collectors that can reach the database
+Alloy joined on svlnas. Alloy left all five and `victoria-backend` and no
+longer runs on svlnas, so the set of collectors that can reach the database
 networks does not grow. At the network level vmagent can also reach each
 database port, but it holds no database credentials: each exporter carries
 its own.
@@ -463,8 +463,9 @@ AirTrail Custom App must be running, as it had to be for Alloy.
     - `count by (job) ({host="svlnas"})` returns series for each of those
         jobs.
 
-After the rollout, Alloy on svlnas ships no metrics and no logs. It keeps
-running until its retirement change.
+After the rollout, Alloy on svlnas shipped no metrics and no logs. It no
+longer runs on svlnas; see
+[Alloy § Removal from svlnas](alloy.md#removal-from-svlnas).
 
 See the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout)

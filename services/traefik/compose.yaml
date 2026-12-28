@@ -67,7 +67,6 @@ services:
     networks:
       traefik-backend:
       adguard-frontend:
-      alloy-frontend:
       changedetection-frontend:
       dawarich-frontend:
       echo-server-frontend:
@@ -270,9 +269,6 @@ networks:
     external: true
   adguard-frontend:
     name: adguard-frontend
-    external: true
-  alloy-frontend:
-    name: alloy-frontend
     external: true
   changedetection-frontend:
     name: changedetection-frontend

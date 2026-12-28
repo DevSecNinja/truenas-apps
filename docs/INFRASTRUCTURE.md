@@ -394,7 +394,7 @@ An SMB password is still required when SSH is public-key-only.
 | - | - | - | - |
 | 3101 | `svc-app-adguard` | adguard, adguard-init, adguard-unbound-init | No (`./data/conf`) |
 | 3140 | `svc-app-airtrail` | airtrail, airtrail-db-backup process; airtrail-init ownership target (not provisioned yet) | Read-only Squid config for the egress proxy (`./config`); no runtime writes |
-| 3125 | `svc-app-alloy` | alloy, alloy-init | Yes (`./config`) |
+| 3125 | `svc-app-alloy` | alloy, alloy-init on svlazext only; the svlnas account is removed with `destroy-app` (see [Removal from svlnas](services/alloy.md#removal-from-svlnas)), and the UID/GID stays reserved | Yes (`./config`) |
 | 3126 | `svc-app-bitwarden` | bitwarden | No |
 | 3131 | `svc-app-changedetection` | changedetection; changedetection-init ownership target | No (`./data`) |
 | 3128 | `svc-app-dawarich` | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup | No |
