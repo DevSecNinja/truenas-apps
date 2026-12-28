@@ -315,6 +315,14 @@ Facts below were checked against each repository's README and
 - The documentation tool uses an embedded index; there is no runtime docs
     fetch. No telemetry was found in the application source.
 - `MCP_LOG_LEVEL=info`: `debug` would log MCP request and result payloads.
+- `MCP_STATELESS=true`: the servers accept requests without
+    `Mcp-Session-Id`. Requests on the 2026-07-28 protocol carry no session
+    anyway, but the Copilot app also sends requests without the protocol
+    header or `_meta`. In the default stateful mode, mcp-go rejected these
+    with `400 Missing session ID` and the app kept loading (#1761). jwt-gate
+    and the bearer token still authenticate every request, and every tool is
+    a stateless read. `MCP_DISABLE_LOCALHOST_PROTECTION` stays unset, because
+    Traefik connects over `victoria-mcp`, not loopback.
 
 ### How the Gate Works
 
