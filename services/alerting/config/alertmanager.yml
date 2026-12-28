@@ -22,10 +22,14 @@ route:
   group_interval: 5m
   repeat_interval: 24h
   routes:
-    # Always-firing heartbeat from vmalert. Silent until Gatus receives it.
-    - receiver: blackhole
+    # Always-firing heartbeat from vmalert, posted to the Gatus external
+    # endpoint every 10 minutes; Gatus alerts when it stops (issue #1658).
+    - receiver: gatus-heartbeat
       matchers:
         - alertname="Watchdog"
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 10m
     - receiver: email-and-home-assistant
       matchers:
         - severity="critical"
@@ -42,7 +46,14 @@ inhibit_rules:
       - host
 
 receivers:
-  - name: blackhole
+  - name: gatus-heartbeat
+    webhook_configs:
+      - url: 'https://status.${DOMAINNAME}/api/v1/endpoints/Webhooks_alertmanager-watchdog/external?success=true'
+        send_resolved: false
+        http_config:
+          authorization:
+            type: Bearer
+            credentials: '${GATUS_ALERTMANAGER_TOKEN}'
   - name: email
     email_configs:
       - to: '${NOTIFICATIONS_EMAIL_TO}'
