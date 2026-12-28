@@ -59,8 +59,9 @@ services:
       # Gatus
       - GATUS_CONFIG_PATH=/config
       # INFO logs one line per check run, including failed checks and sent
-      # alerts. WARN keeps warnings and errors only; check results stay in the
-      # UI, the database and /metrics.
+      # alerts. WARN suppresses Gatus's leveled INFO output; warnings, errors
+      # and the unleveled "Sending initial/reminder ... TRIGGERED" line stay.
+      # Check results stay in the UI, the database and /metrics.
       - GATUS_LOG_LEVEL=WARN
     deploy:
       update_config:
