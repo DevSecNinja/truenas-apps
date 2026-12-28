@@ -58,7 +58,11 @@ def find_trip(state, trip_id):
 
 def call_tool(state, name, args):
     if name == "list_trips":
-        return tool_result({"trips": [dict(t["trip"]) for t in state["trips"].values() if not t["trip"].get("is_archived")]})
+        # TREK leaves archived trips out unless asked; "list_archived" makes the
+        # fake return them anyway, so the job's own filter is exercised.
+        show_all = args.get("include_archived") or state.get("list_archived")
+        return tool_result({"trips": [dict(t["trip"]) for t in state["trips"].values()
+                                      if show_all or not t["trip"].get("is_archived")]})
     if name == "get_trip_summary":
         trip = find_trip(state, args["tripId"])
         if trip is None:

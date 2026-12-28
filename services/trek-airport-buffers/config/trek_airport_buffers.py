@@ -326,16 +326,36 @@ def endpoint_moment(endpoint, fallback, fallback_date, airport):
     """Aware datetime of an endpoint, from its local date and time or the booking's time.
 
     A time-only value takes the endpoint's own date, else the date of the
-    booking's trip day (fallback_date).
+    booking's trip day (fallback_date). Returns (moment, inferred), where
+    inferred says the date came from the trip day, not from the booking.
     """
     tz = zone(endpoint.get("timezone")) or zone((airport or {}).get("tz"))
     if tz is None:
-        return None
-    date = endpoint.get("local_date") or fallback_date
-    local = local_moment(endpoint.get("local_time"), date)
-    if local is None:
-        local = local_moment(fallback, date)
-    return local.replace(tzinfo=tz) if local else None
+        return None, False
+    own_date = endpoint.get("local_date")
+    for value in (endpoint.get("local_time"), fallback):
+        local = local_moment(value, own_date or fallback_date)
+        if local is not None:
+            inferred = not own_date and parse_local(value) is None
+            return local.replace(tzinfo=tz), inferred
+    return None, False
+
+
+def arrival_after(departure, arrival, inferred):
+    """The arrival as a real instant after the departure, or None.
+
+    An arrival whose date was only inferred from the trip day lands on the
+    next day when it would otherwise precede the departure (an overnight
+    flight). An explicit arrival before the departure is inconsistent data
+    and is ignored, so it can never mark a connection.
+    """
+    if arrival is None or departure is None or arrival.astimezone(UTC) > departure.astimezone(UTC):
+        return arrival
+    if inferred:
+        nxt = (arrival.replace(tzinfo=None) + datetime.timedelta(days=1)).replace(tzinfo=arrival.tzinfo)
+        if nxt.astimezone(UTC) > departure.astimezone(UTC):
+            return nxt
+    return None
 
 
 def shift(moment, delta):
@@ -368,15 +388,16 @@ def describe_flight(reservation, airports, day_dates=None):
         return None, "unknown_airport", None
     start_date = day_dates.get(reservation.get("day_id"))
     end_date = day_dates.get(reservation.get("end_day_id")) or start_date
-    departure = endpoint_moment(endpoints[0], reservation.get("reservation_time"), start_date, airports[codes[0]])
-    arrival = endpoint_moment(endpoints[-1], reservation.get("reservation_end_time"), end_date, airports[codes[-1]])
+    departure, _ = endpoint_moment(endpoints[0], reservation.get("reservation_time"), start_date, airports[codes[0]])
+    arrival, inferred = endpoint_moment(endpoints[-1], reservation.get("reservation_end_time"), end_date, airports[codes[-1]])
+    arrival = arrival_after(departure, arrival, inferred)
     info = {
         "id": reservation["id"],
         "title": reservation.get("title") or "",
         "codes": codes,
         "departure": departure,
         "arrival": arrival,
-        "schengen": all(airports[code].get("country") in SCHENGEN for code in codes),
+        "schengen": all(airports[code]["country"] in SCHENGEN for code in codes),
         "label": city_label(codes[0], airports[codes[0]]),
         "day_id": reservation.get("day_id"),
     }
@@ -608,30 +629,39 @@ def apply(client, action, dry_run):
 
 
 def load_airports(client, summary, cache):
+    """Fill the per-cycle cache with the airports of a trip's flights.
+
+    An airport TREK does not know, or one without a two-letter country code,
+    is cached as None for this cycle, so its flights are skipped instead of
+    being guessed as Schengen or non-Schengen.
+    """
     for r in summary.get("reservations") or []:
         if r.get("type") != "flight":
             continue
         for endpoint in r.get("endpoints") or []:
-            code = str(endpoint.get("code") or "").upper()
-            if re.fullmatch(r"[A-Z0-9]{3}", code) and code not in cache:
-                try:
-                    airport = client.call("get_airport", {"iata": code}).get("airport")
-                except ToolError:
-                    continue  # TREK does not know the code: its flights are skipped this cycle.
-                if isinstance(airport, dict):
-                    cache[code] = airport
+            code = str(endpoint.get("code") or "").strip().upper()
+            if not re.fullmatch(r"[A-Z0-9]{3}", code) or code in cache:
+                continue
+            try:
+                airport = client.call("get_airport", {"iata": code}).get("airport")
+            except ToolError:
+                airport = None  # TREK does not know the code.
+            country = str((airport or {}).get("country") or "").strip().upper() if isinstance(airport, dict) else ""
+            cache[code] = dict(airport, country=country) if re.fullmatch(r"[A-Z]{2}", country) else None
 
 
-def run_cycle(settings, airport_cache):
+def run_cycle(settings):
     now = settings["now"]()
+    airport_cache = {}  # Per cycle: a TREK upgrade can change its airport data.
     client = Client(settings, time.monotonic() + settings["deadline"])
     client.authenticate()
     client.open()
     try:
         trips = client.call("list_trips", {}).get("trips") or []
-        horizon = (now.astimezone(UTC) - datetime.timedelta(days=1)).date().isoformat()
+        # Only the owner's own, non-archived trips. Every trip is read, whatever
+        # its dates: a booked flight can fall outside the trip's date range.
         active = sorted(
-            (t for t in trips if not t.get("is_archived") and (t.get("end_date") or "9999") >= horizon),
+            (t for t in trips if not t.get("is_archived") and t.get("is_owner")),
             key=lambda t: t["id"],
         )
         plans = []
@@ -691,7 +721,9 @@ def load_settings():
         "max_deletes": int(env("MAX_DELETES", "5")),
         "timeout": float(env("HTTP_TIMEOUT_SECONDS", "30")),
         "retries": int(env("MAX_RETRIES", "4")),
-        "interval": float(env("REQUEST_INTERVAL_SECONDS", "0.2")),
+        # 200 requests per minute, under TREK's default 300 per minute per client;
+        # every trip is read each cycle.
+        "interval": float(env("REQUEST_INTERVAL_SECONDS", "0.3")),
         "deadline": float(env("CYCLE_DEADLINE_SECONDS", "600")),
         "now": (lambda: fixed_now) if fixed_now else (lambda: datetime.datetime.now(UTC)),
     }
@@ -700,10 +732,9 @@ def load_settings():
 def main():
     settings = load_settings()
     log(event="start", dry_run=str(settings["dry_run"]).lower(), interval=int(settings["interval_seconds"]))
-    airport_cache = {}
     while True:
         try:
-            run_cycle(settings, airport_cache)
+            run_cycle(settings)
             with open(settings["heartbeat"], "w", encoding="utf-8") as handle:
                 handle.write(datetime.datetime.now(UTC).isoformat() + "\n")
             ok, pause = True, settings["interval_seconds"]

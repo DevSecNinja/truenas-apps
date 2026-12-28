@@ -11,6 +11,8 @@ AIRPORTS = {
     "CPH": {"iata": "CPH", "city": "Copenhagen", "country": "DK", "tz": "Europe/Copenhagen"},
     "HAN": {"iata": "HAN", "city": "Hanoi (Soc Son)", "country": "VN", "tz": "Asia/Bangkok"},
     "ATL": {"iata": "ATL", "city": "Atlanta", "country": "US", "tz": "America/New_York"},
+    "AKL": {"iata": "AKL", "city": "Auckland", "country": "NZ", "tz": "Pacific/Auckland"},
+    "HNL": {"iata": "HNL", "city": "Honolulu", "country": "US", "tz": "Pacific/Honolulu"},
     "FRA": {"iata": "FRA", "city": "Frankfurt am Main", "country": "DE", "tz": "Europe/Berlin"},
     "CDG": {"iata": "CDG", "city": "Paris", "country": "FR", "tz": "Europe/Paris"},
     "JFK": {"iata": "JFK", "city": "New York", "country": "US", "tz": "America/New_York"},
@@ -43,9 +45,9 @@ def days(first_id, dates):
     return [{"id": first_id + i, "date": d, "day_number": i + 1} for i, d in enumerate(dates)]
 
 
-def trip(tid, dates, first_day, reservations, archived=0):
+def trip(tid, dates, first_day, reservations, archived=0, owner=1):
     return {"trip": {"id": tid, "title": f"Trip {tid}", "start_date": dates[0], "end_date": dates[-1],
-                     "is_archived": archived},
+                     "is_archived": archived, "is_owner": owner},
             "days": days(first_day, dates), "reservations": reservations}
 
 

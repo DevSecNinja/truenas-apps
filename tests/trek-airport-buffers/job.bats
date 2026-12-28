@@ -591,6 +591,108 @@ s["trips"]["54"]["days"] = [d for d in s["trips"]["54"]["days"] if d["date"] != 
     assert_success
 }
 
+@test "trek_airport_buffers: an overnight arrival without its own date lands the next day" {
+    # HAN 23:30 to FRA 07:00, both time-only on the departure day: the
+    # arrival is the next morning, so a FRA departure at 10:00 that day is a
+    # connection and gets no buffer.
+    mutate '
+f = flight(392, 302, [("HAN", "2027-01-26", "23:30"), ("FRA", "2027-01-27", "07:00")])
+for e in f["endpoints"]:
+    e["local_date"] = None
+f["reservation_time"], f["reservation_end_time"] = "23:30", "07:00"
+f["end_day_id"] = 302
+s["trips"]["53"]["reservations"] += [f, flight(393, 303, [("FRA", "2027-01-27", "10:00"), ("AMS", "2027-01-27", "11:30")])]
+'
+    live_run
+    assert_success
+    refute_output --partial 'flight=393'
+}
+
+@test "trek_airport_buffers: an arrival across the date line is compared as a real instant" {
+    # AKL 23:00 (UTC+13) to HNL 09:00 the same calendar day (UTC-10): it lands
+    # after it departs. A HNL departure at 12:00 that day is a connection.
+    mutate '
+s["trips"]["62"] = trip(62, ["2027-01-10", "2027-01-11"], 620, [
+    flight(394, 620, [("AKL", "2027-01-10", "23:00"), ("HNL", "2027-01-10", "09:00")]),
+    flight(395, 620, [("HNL", "2027-01-10", "12:00"), ("ATL", "2027-01-11", "06:00")]),
+])'
+    live_run
+    assert_success
+    assert_line --regexp '^action=create dry_run=false trip=62 flight=394 kind=airport buffer=[0-9]+$'
+    refute_output --partial 'flight=395'
+}
+
+@test "trek_airport_buffers: an explicit arrival before its departure never marks a connection" {
+    mutate '
+s["trips"]["53"]["reservations"] += [
+    flight(396, 302, [("AMS", "2027-01-26", "12:00"), ("FRA", "2027-01-26", "11:00")]),
+    flight(397, 302, [("FRA", "2027-01-26", "13:00"), ("HAN", "2027-01-27", "06:00")]),
+]'
+    live_run
+    assert_success
+    assert_line --regexp '^action=create dry_run=false trip=53 flight=397 kind=airport buffer=[0-9]+$'
+}
+
+@test "trek_airport_buffers: an airport without a two-letter country is skipped, a lowercase one is used" {
+    mutate '
+s["airports"]["CPH"] = dict(s["airports"]["CPH"], country="")
+s["airports"]["FRA"] = dict(s["airports"]["FRA"], country="de")
+s["trips"]["53"]["reservations"].append(flight(398, 302, [("AMS", "2027-01-26", "10:00"), ("FRA", "2027-01-26", "11:30")]))
+'
+    live_run
+    assert_success
+    assert_line 'action=skip trip=54 flight=207 reason=unknown_airport'
+    assert_line 'action=skip trip=54 flight=208 reason=unknown_airport'
+    run check '
+air = next(r for r in s["trips"]["53"]["reservations"] if "[auto-buffer:airport:res-398]" in (r["notes"] or ""))
+assert air["reservation_time"] == "2027-01-26T08:00" and "2 h before a Schengen flight" in air["notes"], air
+'
+    assert_success
+}
+
+@test "trek_airport_buffers: airport data is fetched again in every cycle" {
+    run python3 - "${JOB}" "${FAKE_STATE}" <<'PY'
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("job", sys.argv[1])
+job = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(job)
+settings = job.load_settings()
+settings["dry_run"] = False
+job.run_cycle(settings)
+state = json.load(open(sys.argv[2]))
+state["airports"]["HAN"] = dict(state["airports"]["HAN"], country="NL")  # Data changed after a TREK upgrade.
+json.dump(state, open(sys.argv[2], "w"))
+job.run_cycle(settings)
+state = json.load(open(sys.argv[2]))
+air = next(r for r in state["trips"]["53"]["reservations"] if r["id"] == 220)
+assert air["reservation_time"] == "2027-01-23T14:00", air
+calls = [e for e in state["log"] if e.get("tool") == "get_airport" and e["arguments"]["iata"] == "HAN"]
+assert len(calls) == 2, calls
+PY
+    assert_success
+}
+
+@test "trek_airport_buffers: only the owner's non-archived trips are read, whatever their dates" {
+    mutate '
+s["list_archived"] = True
+s["trips"]["70"] = trip(70, ["2027-05-01"], 700, [flight(340, 700, [("AMS", "2027-05-01", "09:00"), ("CPH", "2027-05-01", "10:30")])], archived=1)
+s["trips"]["71"] = trip(71, ["2027-05-02"], 710, [flight(341, 710, [("AMS", "2027-05-02", "09:00"), ("CPH", "2027-05-02", "10:30")]),
+    buffer(470, 710, "2027-05-02T06:30", "2027-05-02T07:00", "x\n[auto-buffer:travel-ams:res-999]", "Travel to Schiphol")], owner=0)
+# A trip whose dates ended last year still holds an upcoming flight.
+s["trips"]["72"] = trip(72, ["2025-06-01"], 720, [flight(342, 720, [("AMS", "2027-06-01", "09:00"), ("CPH", "2027-06-01", "10:30")])])
+'
+    live_run
+    assert_success
+    refute_output --partial 'trip=70'
+    refute_output --partial 'trip=71'
+    assert_line --regexp '^action=create dry_run=false trip=72 flight=342 kind=airport buffer=[0-9]+$'
+    run check '
+summaries = {e["arguments"]["tripId"] for e in s["log"] if e.get("tool") == "get_trip_summary"}
+assert summaries == {53, 54, 72}, summaries
+'
+    assert_success
+}
+
 @test "trek_airport_buffers: JSON and SSE replies are both parsed" {
     run python3 - "${JOB}" <<'PY'
 import importlib.util, sys

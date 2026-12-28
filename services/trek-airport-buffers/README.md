@@ -55,11 +55,15 @@ Each cycle:
 1. Gets a token at `POST /oauth/token` (`client_credentials`, valid 1 h, no
     refresh token) and fails the cycle if a required scope is missing.
 2. Opens an MCP session (`initialize`, `Mcp-Session-Id`).
-3. Reads `list_trips`, then `get_trip_summary` for each non-archived trip that
-    ended no more than a day ago (or has no end date), and `get_airport` for
-    each airport code it has not seen. Only TREK's tool-level "airport not
-    found" makes a flight skip as `unknown_airport`; an HTTP or transport
-    failure during a lookup fails the cycle, so health reflects the outage.
+3. Reads `list_trips`, then `get_trip_summary` for every non-archived trip
+    the owner of the machine client owns, whatever its dates (a booked flight
+    can fall outside the trip's date range). Trips shared with the owner by
+    other users are never read or written. It then calls `get_airport` once
+    per airport code per cycle, so changed airport data after a TREK upgrade
+    is used from the next cycle on. Only TREK's tool-level "airport not
+    found", or an airport without a two-letter country code, makes a flight
+    skip as `unknown_airport`; an HTTP or transport failure during a lookup
+    fails the cycle, so health reflects the outage.
 4. Plans every create, update and delete, then applies the
     [circuit breaker](#idempotency-and-drift).
 5. In a live run, before each write, re-reads the trip and then makes a fresh
@@ -106,7 +110,7 @@ reading its response body, ends at the cycle deadline.
 | Connection | No buffer |
 
 - **Scope:** every upcoming, not cancelled flight booking in every
-    non-archived trip.
+    non-archived trip that the machine client's owner owns.
 - **Connection:** a separate flight booking that departs from the airport where
     another flight of the same trip landed at most 6 h earlier
     (`CONNECTION_WINDOW`, inclusive). The window is real elapsed time (UTC),
@@ -123,6 +127,12 @@ reading its response body, ends at the cycle deadline.
     time: the flight is skipped as `no_departure_time`, and a date-only
     arrival never makes another flight a connection. A skipped booking whose
     arrival time is known still marks the next flight as a connection.
+- **Overnight and date-line flights:** departure and arrival are compared as
+    real instants (UTC), so a flight that lands on an earlier calendar day
+    across the date line is handled. A time-only arrival without its own date
+    that would precede the departure lands on the next day (an overnight
+    flight). An explicit arrival before the departure is inconsistent and
+    never marks a connection.
 - **Days:** a block that crosses midnight starts on the previous trip day, or
     on the departure day if the previous day is not in the trip. When neither
     is a trip day, the buffer is created without day ids.
@@ -155,7 +165,8 @@ markers in TREK are its whole state.
     owner set to `cancelled` is never deleted.
 - **Never touched:** bookings without the marker, a marker on another type, a
     buffer the owner set to `cancelled` (the per-buffer opt-out), a buffer that
-    has already started, past flights, archived trips, and flights with an
+    has already started, past flights, archived trips, trips other users share
+    with the owner, and flights with an
     unknown airport, an incomplete route or no departure time (logged as
     `action=skip`).
 - **Re-check:** before each write in a live run, the job re-reads the trip,
@@ -290,7 +301,7 @@ dropped actions are not counted. Read the log in Dozzle
 | `circuit breaker: ...` | Many changes at once, for example an imported trip or many cancelled flights | Check TREK first, then raise `MAX_WRITES` or `MAX_DELETES` in `compose.yaml` for one deployment |
 | `cycle=failed reason="POST /mcp: ... on a write; not retried, the next cycle reconciles"` | A write failed: TREK or the gateway timed out, failed or rate-limited it | Nothing: the next cycle, 5 minutes later, re-plans and reconciles by marker. Check TREK if it repeats |
 | `action=drop ... reason=changed_since_plan` | The trip changed between planning and the write | None needed |
-| `action=skip ... reason=unknown_airport` | TREK's airport data lacks the IATA code | Fix the flight's airport in TREK |
+| `action=skip ... reason=unknown_airport` | TREK's airport data lacks the IATA code, or the airport has no two-letter country | Fix the flight's airport in TREK |
 | `action=skip ... reason=incomplete_route` | An endpoint of the flight's route has no airport code | Add the missing airport to the flight in TREK |
 | Container unhealthy | Last successful cycle older than 2 h 15 min | Read the `cycle=failed` lines |
 
