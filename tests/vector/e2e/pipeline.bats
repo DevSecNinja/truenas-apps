@@ -23,7 +23,7 @@ setup() {
     refute_output --partial 'failed'
     assert_output --partial 'warehouse containers on TrueNAS never reach the store ... passed'
     assert_output --partial 'a socket-proxy 403 denial is kept ... passed'
-    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 14 ]] || fail "expected 14 passed cases: ${output}"
+    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 21 ]] || fail "expected 21 passed cases: ${output}"
 }
 
 @test "Vector unit tests pass against the real journal pipeline" {
