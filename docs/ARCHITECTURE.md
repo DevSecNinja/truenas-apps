@@ -3012,6 +3012,7 @@ Services never mount `/var/run/docker.sock` directly. Instead, each gets its own
 - `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Alloy, Dozzle, Vector).
 - The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
 - Separate proxy per service to prevent lateral movement
+- Logging: the proxies log every request at the image default `info`, so Dozzle and `docker logs` keep the full stream. Vector drops only successful request lines (2xx, normal termination) before VictoriaLogs, so denials and errors stay searchable there; see [Vector § Pipeline and Filters](services/vector.md#pipeline-and-filters).
 
 **Why one proxy per service instead of sharing?**
 

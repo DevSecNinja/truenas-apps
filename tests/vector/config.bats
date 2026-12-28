@@ -205,8 +205,8 @@ q() { yq -r "$1" "${COMPOSE}"; }
 }
 
 @test "replays after a stream error are deduplicated before the sink" {
-    run yq -r '[.transforms.docker_dedupe.inputs[0], .transforms.docker_out.inputs[0], .sinks.victorialogs.inputs[0]] | join(",")' "${CONFIG}"
-    assert_output 'docker_filter,docker_dedupe,docker_out'
+    run yq -r '[.transforms.docker_proxy_access.inputs[0], .transforms.docker_dedupe.inputs[0], .transforms.docker_out.inputs[0], .sinks.victorialogs.inputs[0]] | join(",")' "${CONFIG}"
+    assert_output 'docker_filter,docker_proxy_access,docker_dedupe,docker_out'
     [ "$(yq -r '.transforms.docker_dedupe.fields.match | join(",")' "${CONFIG}")" = "dedupe_key" ]
     # The key must outlive the 900-second age window plus the retry wait.
     (($(yq -r '.transforms.docker_dedupe.time_settings.max_age_ms' "${CONFIG}") > (900 + $(yq -r '.sources.docker.retry_backoff_secs' "${CONFIG}")) * 1000))
