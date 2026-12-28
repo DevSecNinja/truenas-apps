@@ -1331,11 +1331,11 @@ Misleading answers and leakage of read data to the model provider remain possibl
 
 1. In TREK as administrator, make sure the MCP add-on is enabled in the admin add-ons settings.
 2. In TREK, open **Settings > Integrations > OAuth 2.1 Clients > New Client**. Set **Application Name** to `openclaw-readonly`, turn on **Machine client (no browser login)**, and under **Allowed Scopes** select only **View trips & itineraries**, **View reservations** and **Maps, geocoding & transit**. Select **Register Client** and copy the Client ID and the Client Secret; the secret is shown only once.
-3. On the Windows workstation, on the pull request branch, run the following. Each command prompts for the value; commit only the ciphertext:
+3. On the Windows workstation, in the checkout of the pull request branch, run the following. `Invoke-SopsOp` prompts for each value; commit only the ciphertext:
 
     ```powershell
-    Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_ID
-    Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_SECRET
+    mise install
+    Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_ID, TREK_CLIENT_SECRET
     ```
 
 4. After the merge, on `svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, run `dccd-all`. It deploys the `trek-api-openclaw` router, the Traefik alias and the OpenClaw installer, and decrypts the secret. `sudo docker logs openclaw-mcp-install` must show "TREK MCP installed from the lockfile" or "TREK MCP install is current". The secret is now in the gateway environment but unused, and the `main` agent already cannot read it.
