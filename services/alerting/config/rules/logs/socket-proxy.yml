@@ -1,0 +1,22 @@
+---
+# Docker socket proxies (issue #1772). Each *-docker-proxy is HAProxy in
+# front of /var/run/docker.sock and answers 403 to any Docker API call its
+# allow-list does not permit: a client that needs more access after an
+# update, or one probing the API. Like backups.yml, the group runs every
+# minute over an explicit _time:5m, so a line Vector delivers late is still
+# counted. The status is extracted from the HAProxy line, so a 403 byte
+# count or timer does not match.
+groups:
+  - name: socket-proxy
+    type: vlogs
+    interval: 1m
+    rules:
+      - alert: SocketProxyDenied
+        expr: '_time:5m {job="docker"} compose_service:~"-docker-proxy$" "403" | extract "] <frontend> <backend> <timers>
+          <status> " | filter status:=403 | stats by (compose_service) count() as denied | filter denied:>0'
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.compose_service }} denied a Docker API call"
+          description: "{{ $value }} denied calls in 5 minutes. The client asked for an endpoint the proxy does not allow.
+            Find the request in the proxy log (the <NOSRV> line) and grant it in compose.yaml only if the client needs it."

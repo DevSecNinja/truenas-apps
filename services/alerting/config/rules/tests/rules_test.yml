@@ -254,6 +254,30 @@ tests:
               summary: The node_exporter zfs collector failed for 30 minutes
               description: Its metrics are stale, and alerts that read them cannot fire. Check the node-exporter container
                 log.
+  - name: a collector failing from its first sample or after a scrape gap waits the full 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'node_scrape_collector_success{collector="zfs"}'
+        values: "0x45"
+      # Up at 0m, no samples until 41m, then failing.
+      - series: 'node_scrape_collector_success{collector="textfile"}'
+        values: "1 _x40 0x5"
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: node
+        alertname: NodeCollectorFailing
+        exp_alerts: []
+      - eval_time: 43m
+        groupname: node
+        alertname: NodeCollectorFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              collector: zfs
+            exp_annotations:
+              summary: The node_exporter zfs collector failed for 30 minutes
+              description: Its metrics are stale, and alerts that read them cannot fire. Check the node-exporter container
+                log.
   - name: a degraded pool fires after 5 minutes
     interval: 1m
     input_series:

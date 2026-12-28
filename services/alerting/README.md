@@ -227,8 +227,8 @@ a dead man's switch for the whole vmalert to Alertmanager to Gatus path; see
 Tracked in [#1654](https://github.com/DevSecNinja/truenas-apps/issues/1654)
 and [#1772](https://github.com/DevSecNinja/truenas-apps/issues/1772).
 Groups `host`, `node`, `traefik`, `postgres`, `truenas`, `pipeline`,
-`backups` and `journal` run every minute; `storage` and `dccd` every
-5 minutes; `log-volume` every 15 minutes.
+`backups`, `journal` and `socket-proxy` run every minute; `storage` and
+`dccd` every 5 minutes; `log-volume` every 15 minutes.
 
 | Group | Alert | Fires when | For | Severity |
 | - | - | - | - | - |
@@ -247,7 +247,7 @@ Groups `host`, `node`, `traefik`, `postgres`, `truenas`, `pipeline`,
 | `backups` | `DbBackupErrors` | A `*-db-backup` container logged a line with the word `error` or `failed` (any case) in the last 5 minutes | None | critical |
 | `dccd` | `ContainerRestarting` | `increase(dccd_container_restarts_total[1h]) > 2` for a container | None | warning |
 | `dccd` | `DbBackupCheckFailed` | `dccd_backup_check_success == 0` after the last full `dccd.sh -B` run | None | critical |
-| `node` | `NodeCollectorFailing` | Every scrape of a node_exporter collector failed for 30 minutes | None | warning |
+| `node` | `NodeCollectorFailing` | `node_scrape_collector_success == 0` for a collector | 30m | warning |
 | `node` | `ZpoolNotOnline` | A ZFS pool is in any state but `online` | 5m | critical |
 | `node` | `HostMemoryPressure` | Memory PSI (some) above 10% | 15m | warning |
 | `node` | `HostCpuPressure` | CPU PSI (some) above 50% | 30m | warning |
@@ -259,6 +259,7 @@ Groups `host`, `node`, `traefik`, `postgres`, `truenas`, `pipeline`,
 | `journal` | `DccdDeployFailed` | dccd logged `<app> deployment failed` at level `err` in the last 5 minutes, per app | None | warning |
 | `journal` | `KernelOomKill` | The kernel logged an `oom-kill` line in the last 5 minutes, per task | None | warning |
 | `log-volume` | `LogFlood` | A Compose project wrote more than 100,000 Docker log lines in the last hour | None | warning |
+| `socket-proxy` | `SocketProxyDenied` | A `*-docker-proxy` logged an HAProxy status 403 in the last 5 minutes, per proxy | None | warning |
 
 - **`EdacUncorrectableErrors`** also fires on the spurious `ie31200_edac`
     bursts after a cold boot
@@ -302,9 +303,11 @@ Groups `host`, `node`, `traefik`, `postgres`, `truenas`, `pipeline`,
     notification and the status in VictoriaMetrics. This route was chosen
     because there is no cAdvisor, and Docker engine metrics would need a
     `daemon.json` change that the TrueNAS middleware owns.
-- **`NodeCollectorFailing`** uses `max_over_time`, so it fires only when
-    every scrape in 30 minutes failed. The `zfs` collector fails a single
-    scrape now and then; that stays quiet. While the `zfs` collector fails,
+- **`NodeCollectorFailing`** needs every evaluation in 30 minutes to see a
+    failed scrape (`for: 30m`). A range function such as
+    `max_over_time(...[30m])` would fire on the first failure after a scrape
+    gap or a restart. The `zfs` collector fails a single scrape now and
+    then; that stays quiet. While the `zfs` collector fails,
     `ZpoolNotOnline` reads stale data, which is why the collector alert
     exists.
 - **`HostMemoryPressure`** uses pressure stall information, not
@@ -334,6 +337,17 @@ Groups `host`, `node`, `traefik`, `postgres`, `truenas`, `pipeline`,
     6 times for `ix-openclaw` (70,000 per-file `chown` lines per
     `openclaw-init` run); every other project stayed below 40,000 lines an
     hour.
+- **`SocketProxyDenied`** fires when a
+    [Docker socket proxy](../ARCHITECTURE.md#docker-socket-proxy) refuses a
+    Docker API call that is not on its allow-list (HAProxy logs
+    `proxy/<NOSRV>`, status 403, flags `PR--`). The cause is a client that
+    needs more access after an update, or one probing the API, so grant the
+    endpoint only if the client needs it. The rule extracts the status
+    field, so a 403-byte response does not match, and it does not depend on
+    the proxies' 2xx lines, which Vector may drop. It runs every minute over
+    `_time:5m`, without a `for`, because one denied call is the event. In
+    the week to 2026-12-28 it would have fired once:
+    `dozzle-docker-proxy` denied `GET /system/df` on 2026-12-27.
 
 Metric names were checked on 2026-12-22 against `/metrics` of VictoriaMetrics
 v1.159.0, VictoriaLogs v1.56.0, vmalert v1.159.0 and vmagent 1.158.0. The
@@ -341,17 +355,18 @@ LogsQL query was checked against VictoriaLogs v1.56.0 with synthetic lines:
 it matched an `ERROR` line from `gatus-db-backup` and ignored `0 errors` from
 `outline-db-backup` and lines from containers that are not backups.
 
-The `node`, `traefik`, `postgres`, `journal` and `log-volume` rules were
-evaluated on 2026-12-28 against the live svlnas VictoriaMetrics and
-VictoriaLogs, over the current values and 7 days of history. The LogsQL
-rules also ran in vmalert v1.159.0 against VictoriaLogs v1.56.0 with
-synthetic lines: each fired on its positive line and ignored
-`invoked oom-killer`, `oom_kill_process`, an unknown-app dccd error and a
-project with 99,999 lines.
+The `node`, `traefik`, `postgres`, `journal`, `log-volume` and
+`socket-proxy` rules were evaluated on 2026-12-28 against the live svlnas
+VictoriaMetrics and VictoriaLogs, over the current values and 7 days of
+history. The LogsQL rules also ran in vmalert v1.159.0 against
+VictoriaLogs v1.56.0 with synthetic lines: each fired on its positive line
+and ignored `invoked oom-killer`, `oom_kill_process`, an unknown-app dccd
+error, a project with 99,999 lines and a proxy line with status 200 and
+403 bytes.
 
 ### Rule Tests
 
-`config/rules/tests/rules_test.yml` holds 21 `vmalert-tool unittest` groups,
+`config/rules/tests/rules_test.yml` holds 22 `vmalert-tool unittest` groups,
 which pass. `vmalert -dryRun` validates every rule file. Run the unit tests
 from the repository root:
 

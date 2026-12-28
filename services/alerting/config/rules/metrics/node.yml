@@ -7,11 +7,12 @@ groups:
     interval: 1m
     rules:
       # A failing collector leaves its metrics stale, so the alerts built on
-      # them (ZpoolNotOnline needs the zfs collector) go quiet. max, not min:
-      # only every scrape in 30 minutes failing counts. The zfs collector
-      # fails a single scrape now and then, which is not worth a page.
+      # them (ZpoolNotOnline needs the zfs collector) go quiet. The zfs
+      # collector fails a single scrape now and then, which is not worth a
+      # page; for: 30m needs every evaluation in 30 minutes to see a failure.
       - alert: NodeCollectorFailing
-        expr: max_over_time(node_scrape_collector_success[30m]) == 0
+        expr: node_scrape_collector_success == 0
+        for: 30m
         labels:
           severity: warning
         annotations:
