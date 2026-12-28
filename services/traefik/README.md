@@ -28,6 +28,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 ### Key Features
 
 - **Automatic TLS**: Wildcard certificate for `*.${DOMAINNAME}` via Cloudflare DNS challenge (`dns-cloudflare` resolver)
+- **Post-quantum key exchange**: The default TLS options offer the hybrid `X25519MLKEM768` and `SecP384r1MLKEM1024` key exchanges before the classical `CurveP521` and `CurveP384`, so traffic recorded today cannot be decrypted later with a quantum computer ("harvest now, decrypt later"). Clients without ML-KEM support fall back to the classical curves. An explicit `curvePreferences` replaces Go's default list, so every TLS option that sets one must include a hybrid; `tests/traefik/config.bats` enforces this.
 - **Docker provider**: Auto-discovers services from Docker labels via socket proxy
 - **Per-service networks**: Each service gets its own frontend network — containers can only talk to Traefik, not to each other
 - **Header alias filtering**: The global default `global.aliasHeadersStrategy: delete` covers every entrypoint, including the implicit `traefik` entrypoint and any added later. It removes request headers whose names contain a character other than a letter, digit or dash before routing. Backends that normalize header names therefore cannot read a client-supplied alias of a header that middlewares set or strip (such as the forward-auth identity headers). An entrypoint that sets its own `http.aliasHeadersStrategy` overrides the default, so do not set one to `keep`.
@@ -53,6 +54,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 | `config/rules/middlewares.yml` | Middlewares (rate limiting, headers, IP allowlists, forward-auth, encoded characters) |
 | `config/rules/middlewares-chains.yml` | Middleware chains (`chain-auth`, `chain-no-auth` and per-service variants) |
 | `config/rules/routers-internal.yml` | File-provider router for Prometheus `/metrics` on the `metrics` entrypoint (`manualRouting: true`) |
+| `config/rules/tls-options.yml` | Default TLS options: TLS 1.3 only, strict SNI and key exchange curves |
 | `data/acme/acme.json` | Let's Encrypt certificate store (runtime, `600` permissions) |
 
 The `https` entrypoint raises `readTimeout` to `600s` so large uploads (Immich videos) are not cut off at Traefik's 60s default, and keeps `writeTimeout` at `0s` (no limit) for long downloads and streams. See [Entrypoint Timeouts](../ARCHITECTURE.md#entrypoint-timeouts).
