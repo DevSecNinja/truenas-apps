@@ -1,0 +1,15 @@
+// agents.entries.karakeep.tools: search and single-bookmark reads only.
+{
+  allow: ["karakeep__search-bookmarks", "karakeep__get-bookmark"],
+  deny: [
+    "group:web",
+    "group:ui",
+    "group:runtime",
+    "group:fs",
+    "group:automation",
+    "group:nodes",
+    "group:sessions",
+    "group:messaging",
+    "group:media",
+  ],
+}

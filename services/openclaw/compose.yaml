@@ -127,6 +127,49 @@ services:
       - ./trek-mcp:/src/trek-mcp:ro
       - ./mcp:/mcp
 
+  # Validates ./data/openclaw.json with the gateway's image and environment
+  # before Compose starts the gateway: the agent and MCP includes from ./config
+  # must be wired in completely (none at all only before the one-time
+  # migration), every MCP server must have its secrets, and the config must
+  # validate. OpenClaw skips its startup migration when a config uses
+  # $include, so an image bump that needs one fails here too. A non-zero exit
+  # fails the deploy: an unchanged gateway keeps running, a recreated one stays
+  # stopped. Only openclaw.json is copied into a scratch HOME on /tmp: the
+  # running gateway owns ./data and refuses a second process there.
+  openclaw-config-check:
+    image: ghcr.io/openclaw/openclaw:2026.12.10@sha256:83932ec7d86b351263a7670bc2bb15614afbbefcfde7d77dc8189e481ab73e22
+    container_name: openclaw-config-check
+    depends_on:
+      openclaw-init:
+        condition: service_completed_successfully
+    restart: "no"
+    user: "3127:3127" # svc-app-openclaw
+    entrypoint:
+      - "node"
+      - "/opt/openclaw-config-check/check.mjs"
+    env_file:
+      - path: .env # Decrypted from secret.sops.env; the ${VAR} references need the same values as the gateway
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - HOME=/tmp/openclaw-check
+      - XDG_CACHE_HOME=/tmp/.cache
+      - OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config
+    network_mode: none
+    mem_limit: 1024m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data:/opt/openclaw-data:ro
+      - ./config:/opt/openclaw-config:ro
+      - ./config-check:/opt/openclaw-config-check:ro
+
   openclaw:
     image: ghcr.io/openclaw/openclaw:2026.12.10@sha256:83932ec7d86b351263a7670bc2bb15614afbbefcfde7d77dc8189e481ab73e22
     container_name: openclaw
@@ -139,6 +182,9 @@ services:
       openclaw-mcp-install:
         condition: service_completed_successfully
         required: false
+      # Required: the gateway never starts on a config that failed the check.
+      openclaw-config-check:
+        condition: service_completed_successfully
     # --allow-unconfigured lets the gateway start before onboarding has written
     # the rest of ./data/openclaw.json. It does not bypass auth: with --bind lan
     # the gateway still refuses to start until the trusted-proxy settings exist,
@@ -177,16 +223,21 @@ services:
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
       - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT:-}
       # Long-lived token of a dedicated non-admin Home Assistant user, referenced from
-      # ./data/openclaw.json (mcp.servers.homeassistant.headers). Read-only access first.
+      # ./config/mcp-servers.json5 (homeassistant.headers). Read-only access first.
       - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
       # Read-only (bookmarks:read) Karakeep API key, passed only to the stdio MCP server
-      # through ./data/openclaw.json (mcp.servers.karakeep.env).
+      # through ./config/mcp-servers.json5 (karakeep.env).
       - KARAKEEP_API_KEY=${KARAKEEP_API_KEY:-}
       # TREK OAuth 2.1 machine client limited to read scopes (trips:read,
       # reservations:read, geo:read), passed only to the stdio TREK MCP bridge
-      # through ./data/openclaw.json (mcp.servers.trek.env).
+      # through ./config/mcp-servers.json5 (trek.env).
       - TREK_CLIENT_ID=${TREK_CLIENT_ID:-}
       - TREK_CLIENT_SECRET=${TREK_CLIENT_SECRET:-}
+      # Lets ./data/openclaw.json $include the tracked agent and MCP files in
+      # /opt/openclaw-config. OpenClaw never writes includes outside its config
+      # directory, so edits to those paths are refused (README "Agent and MCP
+      # Configuration as Code").
+      - OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config
     deploy:
       update_config:
         order: start-first
@@ -224,6 +275,8 @@ services:
       # Locked MCP server installs from openclaw-mcp-install. Read-only, and the
       # parent is mounted so a reinstall is visible without recreating the gateway.
       - ./mcp:/opt/openclaw-mcp:ro
+      # Tracked agent and MCP configuration, included from ./data/openclaw.json.
+      - ./config:/opt/openclaw-config:ro
     extra_hosts:
       - host.docker.internal:host-gateway
     healthcheck:
@@ -237,9 +290,10 @@ services:
       retries: 5
       start_period: 20s
     labels:
-      # Recreate the gateway when the locked MCP packages change, so new stdio
-      # children start from the reinstalled ./mcp (dccd.sh hashes these paths).
-      - "config.watch=karakeep-mcp,trek-mcp"
+      # Recreate the gateway when the tracked agent and MCP config, its check or
+      # the locked MCP packages change, so the gateway reloads the includes and
+      # new stdio children start from the reinstalled ./mcp (dccd.sh hashes these paths).
+      - "config.watch=config,config-check,karakeep-mcp,trek-mcp"
       - "config.sha256=${CONFIG_HASH:-}"
       # Homepage
       - homepage.group=Productivity

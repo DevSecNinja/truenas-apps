@@ -410,7 +410,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3107 | `svc-app-metube` | metube, metube-init | No |
 | 3122 | `svc-app-mosquitto` | mosquitto, mosquitto-init | Yes (`./config`) |
 | 3132 | `svc-app-open-archiver` | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes |
-| 3127 | `svc-app-openclaw` | openclaw, openclaw-init, openclaw-mcp-install | No |
+| 3127 | `svc-app-openclaw` | openclaw, openclaw-init, openclaw-mcp-install, openclaw-config-check | No |
 | 3120 | `svc-app-outline` | outline-db-backup† | No |
 | 3133 | `svc-app-pocket-id` | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned) | Read-only backup guard (`./config`) |
 | 3100 | `svc-app-traefik` | traefik, traefik-init | Yes (`./config`) |

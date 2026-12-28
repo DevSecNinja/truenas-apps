@@ -77,5 +77,5 @@ const SCOPES = ["trips:read", "reservations:read", "geo:read"];'
   assert_output 'TREK_CLIENT_ID=${TREK_CLIENT_ID:-}
 TREK_CLIENT_SECRET=${TREK_CLIENT_SECRET:-}'
   run yq -r '.services.openclaw.labels[] | select(test("^config\\.watch="))' "${OPENCLAW}"
-  assert_output 'config.watch=karakeep-mcp,trek-mcp'
+  assert_output 'config.watch=config,config-check,karakeep-mcp,trek-mcp'
 }
