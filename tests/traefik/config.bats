@@ -52,14 +52,15 @@ setup() {
 
 @test "every TLS option offers a post-quantum hybrid key exchange" {
     # An explicit curvePreferences replaces Go's default list, which includes
-    # the ML-KEM hybrids. Traefik 3.7 warns about options without one.
+    # the ML-KEM hybrids. Traefik 3.7 warns about options without one. Pure
+    # MLKEM1024 silences that warning but is not a hybrid, so it does not count.
     run yq -r '.tls.options | to_entries[] | select(.value.curvePreferences) | .key + " " + (.value.curvePreferences | join(","))' "${RULES}/tls-options.yml"
     assert_success
     assert_line "default X25519MLKEM768,SecP384r1MLKEM1024,CurveP521,CurveP384"
     local name curves
     while read -r name curves; do
-        [[ ",${curves}," =~ ,(X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024|MLKEM1024), ]] ||
-            fail "TLS option ${name} has no post-quantum key exchange: ${curves}"
+        [[ ",${curves}," =~ ,(X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024), ]] ||
+            fail "TLS option ${name} has no post-quantum hybrid key exchange: ${curves}"
     done <<<"${output}"
 }
 
