@@ -14,10 +14,10 @@
     "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
   ],
   schedule: ["at any time"],
-  // Replaces the shared base ignorePaths (Renovate doesn't merge arrays), so
-  // it repeats its SOPS entry. The image-security test fixtures use fake
-  // example.test images that no registry serves; looking them up fails the
-  // weekly Renovate health check (#1720).
+  // The shared base config also sets ignorePaths, and Renovate replaces this
+  // option instead of merging it, so its SOPS entry is repeated here. The
+  // image-security test fixtures use fake example.test images that no registry
+  // serves; looking them up fails the weekly Renovate health check (#1720).
   ignorePaths: [
     "**/*.sops.*",
     "tests/image-security/fixtures/**",
