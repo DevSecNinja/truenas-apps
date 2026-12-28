@@ -179,6 +179,123 @@ tests:
           ._TRANSPORT = "syslog"
           .timestamp = now()
 
+  - name: kernel veth and bridge-port churn is dropped
+    no_outputs_from:
+      - journal_filter
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "br-f99b47e3b911: port 5(vethc95d0f7) entered disabled state"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "br-0257cfa3ca65: port 6(veth830963c) entered blocking state"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "docker0: port 1(veth1234567) entered forwarding state"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "veth830963c: entered allmulticast mode"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "veth830963c: entered promiscuous mode"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "vethc95d0f7 (unregistering): left allmulticast mode"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "vethc95d0f7 (unregistering): left promiscuous mode"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "veth16530d0: renamed from eth0"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "eth0: renamed from veth5f7dadf"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+
+  - name: other kernel lines are kept
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "cgroup: fork rejected by pids controller in /docker/3f2a1b"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "kernel")
+              assert!(starts_with(string!(.message), "cgroup: fork rejected"))
+
+  - name: a veth line with extra text is kept
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "br-f99b47e3b911: port 5(vethc95d0f7) entered disabled state (link down, carrier lost)"
+          .SYSLOG_IDENTIFIER = "kernel"
+          ._TRANSPORT = "kernel"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "carrier lost"))
+
+  - name: churn-shaped text from another program is kept
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "veth830963c: entered promiscuous mode"
+          .SYSLOG_IDENTIFIER = "networkd-dispatcher"
+          ._TRANSPORT = "syslog"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "networkd-dispatcher")
+
   - name: entries older than 167 hours are dropped
     no_outputs_from:
       - journal_filter
