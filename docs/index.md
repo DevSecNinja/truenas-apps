@@ -35,6 +35,7 @@ The setup follows
 | - | - |
 | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html) | DNS filtering and ad blocking with Unbound resolver |
 | [AirTrail](services/airtrail.md) | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception** |
+| [Alerting](services/alerting.md) | Prometheus Alertmanager routing svlnas alerts to email and Home Assistant, with silences and inhibition |
 | [Alloy](https://grafana.com/oss/alloy/) | Telemetry collector — host metrics, container metrics, logs |
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/) | Self-hosted password manager (SQLite-backed, single container) |
 | [changedetection.io](https://changedetection.io/) | Website change monitoring with browser fetching and notifications |
@@ -162,6 +163,7 @@ vm-pool/apps          # root — holds the git repo
 vm-pool/apps/services      # parent for all app datasets
 vm-pool/apps/services/adguard
 vm-pool/apps/services/airtrail      # not provisioned yet (pending PR #1397)
+vm-pool/apps/services/alerting      # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/alloy
 vm-pool/apps/services/bitwarden
 vm-pool/apps/services/changedetection
