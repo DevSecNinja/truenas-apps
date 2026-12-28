@@ -64,10 +64,49 @@ json5() {
   local once="${output}"
   run jq -c -f "${MIGRATE}" <<<"${once}"
   assert_output "${once}"
-  run jq -c '[.meta, .gateway, .bindings, .tools.web, .agents.defaults.model, .agents.entries.main.model, .agents.entries."home-assistant".description, .agents.entries."home-assistant".identity, .agents.entries.karakeep.workspace]' <<<"${once}"
-  assert_output '[{"lastTouchedVersion":"2026.12.10"},{"mode":"local","trustedProxies":["172.30.100.30"]},[{"agentId":"home-assistant","match":{"channel":"x"}}],{"fetch":{"enabled":true}},{"primary":"a/b"},"m","Read-only home insights",{"name":"Home Assistant"},"~/.openclaw/workspace-karakeep"]'
-  run jq -c '[.mcp.servers, .agents.entries.trek, .agents.entries.main.tools, .agents.ownership]' <<<"${once}"
-  assert_output '[{"$include":"/opt/openclaw-config/mcp-servers.json5"},{"$include":"/opt/openclaw-config/agents/trek.json5"},{"$include":"/opt/openclaw-config/agents/main-tools.json5"},"explicit"]'
+  run jq -c '[.meta, .gateway, .bindings, .tools.web, .agents.defaults.model, .agents.entries.main.model]' <<<"${once}"
+  assert_output '[{"lastTouchedVersion":"2026.12.10"},{"mode":"local","trustedProxies":["172.30.100.30"]},[{"agentId":"home-assistant","match":{"channel":"x"}}],{"fetch":{"enabled":true}},{"primary":"a/b"},"m"]'
+  run jq -c '[.mcp.servers, .agents.entries."home-assistant", .agents.entries.karakeep, .agents.entries.trek, .agents.entries.main.tools, .agents.ownership]' <<<"${once}"
+  assert_output '[{"$include":"/opt/openclaw-config/mcp-servers.json5"},{"$include":"/opt/openclaw-config/agents/home-assistant.json5"},{"$include":"/opt/openclaw-config/agents/karakeep.json5"},{"$include":"/opt/openclaw-config/agents/trek.json5"},{"$include":"/opt/openclaw-config/agents/main-tools.json5"},"explicit"]'
+}
+
+@test "the home-assistant and karakeep agents include their unchanged tool policy files" {
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/home-assistant.json5' | jq -c '[.tools, .workspace, .agentDir]'; json5 '${CONFIG_DIR}/agents/karakeep.json5' | jq -c '[.tools, has(\"workspace\"), has(\"agentDir\")]'"
+  assert_output '[{"$include":"./home-assistant-tools.json5"},"~/.openclaw/workspace-ha","~/.openclaw/agents/home-assistant/agent"]
+[{"$include":"./karakeep-tools.json5"},false,false]'
+}
+
+@test "each integration agent has a profile within OpenClaw's limits" {
+  local agent
+  for agent in home-assistant karakeep trek; do
+    run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/${agent}.json5' | jq -e '(.identity | (.name | length) > 0 and (.name | length) <= 50 and (.emoji | length) > 0 and (.theme | length) > 0) and (.description | length) > 0 and (.recommendedPrompts | length) >= 2 and (.recommendedPrompts | length) <= 3 and all(.recommendedPrompts[]; length <= 128)'"
+    assert_success
+  done
+  run bash -c "$(declare -f json5); for a in home-assistant karakeep trek; do json5 '${CONFIG_DIR}/agents/'\$a.json5 | jq -r '.identity.name + \" | \" + .description'; done"
+  assert_output 'Home Assistant | Read-only home insights
+Karakeep | Read-only search of your saved bookmarks
+TREK | Read-only trips and flights'
+}
+
+@test "each avatar is the tracked logo file as a data URI" {
+  local agent file mime
+  for agent in karakeep trek; do
+    file="$(find "${CONFIG_DIR}/avatars" -name "${agent}.*")"
+    case "${file}" in
+    *.png) mime=image/png ;;
+    *.svg) mime=image/svg+xml ;;
+    *) fail "no avatar file for ${agent}" ;;
+    esac
+    run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/${agent}.json5' | jq -r '.identity.avatar'"
+    assert_output "data:${mime};base64,$(base64 -w0 "${file}")"
+  done
+}
+
+@test "the all-rights-reserved Home Assistant logo is not bundled; its avatar is a workspace file" {
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/home-assistant.json5' | jq -r '.identity.avatar'"
+  assert_output 'avatars/home-assistant.png'
+  run find "${CONFIG_DIR}" -iname '*home-assistant*' -a \( -iname '*.png' -o -iname '*.svg' \)
+  assert_output ''
 }
 
 @test "main denies every integration's tools and the tools that could read its environment" {
@@ -132,7 +171,7 @@ run_check() {
 }
 
 @test "the config check passes once every pointer is wired in" {
-  run_check "$(jq -n -c -f "${MIGRATE}" | jq -c '.agents.entries["home-assistant"].workspace = "w"')"
+  run_check "$(jq -n -c -f "${MIGRATE}" | jq -c '.gateway.mode = "local"')"
   assert_success
   assert_output --partial 'OK (8 of 8 managed includes'
 }
@@ -147,12 +186,24 @@ run_check() {
   assert_failure
   assert_output --partial 'tools.agentToAgent must be'
   assert_output --partial 'tools.sessions must be'
-  run_check "$(jq -c 'del(.agents.entries.karakeep.tools) | .agents.entries.karakeep.workspace = "w"' <<<"${migrated}")"
+  run_check "$(jq -c '.agents.entries.karakeep = {"workspace": "w", "tools": {"allow": ["karakeep__get-bookmark"]}}' <<<"${migrated}")"
   assert_failure
-  assert_output --partial 'agents.entries.karakeep.tools must be'
+  assert_output --partial 'agents.entries.karakeep must be exactly'
   run_check "$(jq -c '.mcp.servers = {}' <<<"${migrated}")"
   assert_failure
   assert_output --partial 'mcp.servers must be exactly'
+}
+
+@test "the config check only warns for the tools-only pointers of the first migration" {
+  local legacy
+  legacy="$(jq -n -c -f "${MIGRATE}" | jq -c '.agents.entries."home-assistant" = {"workspace": "w", "identity": {"name": "Home Assistant"}, "tools": {"$include": "/opt/openclaw-config/agents/home-assistant-tools.json5"}} | .agents.entries.karakeep = {"tools": {"$include": "/opt/openclaw-config/agents/karakeep-tools.json5"}}')"
+  run_check "${legacy}"
+  assert_success
+  assert_output --partial 'only the tools are included, rerun the migration (README) to apply the tracked agent profile: agents.entries.home-assistant, agents.entries.karakeep'
+  assert_output --partial 'OK (6 of 8 managed includes'
+  run_check "$(jq -c '.agents.entries.karakeep.tools."$include" = "/opt/openclaw-config/agents/main-tools.json5"' <<<"${legacy}")"
+  assert_failure
+  assert_output --partial 'agents.entries.karakeep must be exactly'
 }
 
 @test "the config check only warns for a tracked agent that does not exist yet" {
