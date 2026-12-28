@@ -109,6 +109,20 @@ TREK | Read-only trips and flights'
   assert_output --partial 'fill: #ffffff'
 }
 
+@test "every bundled logo ships with its upstream licence text" {
+  run grep -c 'Apache License' "${CONFIG_DIR}/avatars/LICENSE.home-assistant-frontend.txt"
+  [ "${output}" -ge 1 ] || fail "Apache-2.0 text missing for home-assistant.png"
+  local agent
+  for agent in karakeep trek; do
+    run grep -c 'GNU AFFERO GENERAL PUBLIC LICENSE' "${CONFIG_DIR}/avatars/LICENSE.${agent}.txt"
+    [ "${output}" -ge 1 ] || fail "AGPL-3.0 text missing for ${agent}"
+  done
+  run bash -c "find '${CONFIG_DIR}/avatars' -type f ! -name 'LICENSE.*' -printf '%f\n' | sort"
+  assert_output 'home-assistant.png
+karakeep.svg
+trek.svg'
+}
+
 @test "main denies every integration's tools and the tools that could read its environment" {
   run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/main-tools.json5' | jq -c '.deny | sort'"
   assert_output '["gateway","group:automation","group:fs","group:runtime","homeassistant__*","karakeep__*","secrets","terminal","trek__*"]'

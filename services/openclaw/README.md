@@ -748,7 +748,8 @@ All three logos are bundled: each `identity.avatar` is the file under
 - **Data URI, chosen**: the logo stays in the tracked repository, and nothing is fetched at runtime.
 
 The Home Assistant logo file comes from the Home Assistant frontend, licensed
-Apache-2.0. The logo itself is a trademark of the Open Home Foundation: the
+Apache-2.0; the licence text is bundled next to it as
+`config/avatars/LICENSE.home-assistant-frontend.txt`. The logo itself is a trademark of the Open Home Foundation: the
 [logo notice](https://github.com/home-assistant/assets/blob/8d4090f492d60841a0db4b3b26585184b29333ba/logo/README.md)
 says it "is not available for commercial use without express written
 permission". This repository uses it for personal, non-commercial use only.
@@ -770,9 +771,11 @@ Logo provenance, pinned to commit SHAs and checked on 2026-12-28:
 
 | File | Source | Format | sha256 | Licence |
 | - | - | - | - | - |
-| `config/avatars/home-assistant.png` | `https://raw.githubusercontent.com/home-assistant/frontend/f1f84dc71dc7c48007d7dda23eb4cc6f67f75eac/public/static/icons/favicon-192x192.png` | 192x192 PNG | `543f7c9d823e3899723a0a4aab472ab18e64436a2ba150e980be6995c7ae4d12` | Apache-2.0 (file); Open Home Foundation trademark, personal non-commercial use |
-| `config/avatars/karakeep.svg` | `https://raw.githubusercontent.com/karakeep-app/karakeep/7fb406c24d0febae30c328a0049f33084ceb3804/apps/web/public/favicon.svg` | SVG | `746aa07dbd3a4bbc6d5c2d7f6ee74cee71e12172503702ed8816527dc74cac83` | AGPL-3.0 |
-| `config/avatars/trek.svg` | `https://raw.githubusercontent.com/mauriceboe/TREK/3b5ff5b8261f376fbd7ac2bf0e0c8b3c1217338b/client/public/icons/icon.svg` | SVG | `0d65f15269f844d1608bdb31e016211b6f5c42cea775df995611b43fcdc2c714` | AGPL-3.0 |
+| `config/avatars/home-assistant.png` | `https://raw.githubusercontent.com/home-assistant/frontend/f1f84dc71dc7c48007d7dda23eb4cc6f67f75eac/public/static/icons/favicon-192x192.png` | 192x192 PNG | `543f7c9d823e3899723a0a4aab472ab18e64436a2ba150e980be6995c7ae4d12` | Apache-2.0 (file, text in `config/avatars/LICENSE.home-assistant-frontend.txt`); Open Home Foundation trademark, personal non-commercial use |
+| `config/avatars/karakeep.svg` | `https://raw.githubusercontent.com/karakeep-app/karakeep/7fb406c24d0febae30c328a0049f33084ceb3804/apps/web/public/favicon.svg` | SVG | `746aa07dbd3a4bbc6d5c2d7f6ee74cee71e12172503702ed8816527dc74cac83` | AGPL-3.0 (text in `config/avatars/LICENSE.karakeep.txt`) |
+| `config/avatars/trek.svg` | `https://raw.githubusercontent.com/mauriceboe/TREK/3b5ff5b8261f376fbd7ac2bf0e0c8b3c1217338b/client/public/icons/icon.svg` | SVG | `0d65f15269f844d1608bdb31e016211b6f5c42cea775df995611b43fcdc2c714` | AGPL-3.0 (text in `config/avatars/LICENSE.trek.txt`) |
+
+Each `LICENSE.*.txt` is the upstream licence file, byte-identical, from the same pinned commit as the logo (`LICENSE.md` of home-assistant/frontend, `LICENSE` of karakeep-app/karakeep and mauriceboe/TREK). The repository's own MIT licence does not cover these files. `tests/openclaw/config-as-code.bats` checks that every bundled logo has its licence file.
 
 - **Home Assistant**: from [home-assistant/frontend](https://github.com/home-assistant/frontend), licensed Apache-2.0. The 192 px favicon of the frontend. The logo is an Open Home Foundation trademark, used for personal, non-commercial use only (see above).
 - **Karakeep**: from [karakeep-app/karakeep](https://github.com/karakeep-app/karakeep), licensed AGPL-3.0. The web favicon, byte-identical to upstream, is the Karakeep glyph without a tile. A `prefers-color-scheme` media query in the SVG makes it white in dark mode and black in light mode, following the browser or operating system colour scheme, not a separate OpenClaw theme setting. Chosen on 2026-12-28 at the owner's request: "Lets use the non-black logo for karakeep as I often use dark mode." It is the only official variant legible in both modes. Rejected: `apps/web/app/apple-icon.png` (white glyph on a black tile, the previous avatar) and `apps/browser-extension/public/logo-128-darkmode.png` (white glyph on transparent, invisible on a light theme).
