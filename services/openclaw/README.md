@@ -656,7 +656,7 @@ flowchart LR
 
 - **Tracked files**: JSON5 files under `services/openclaw/config/`, one per managed path. Secrets appear only as `${VAR}` references, resolved by OpenClaw from the gateway environment.
 - **Include root**: the gateway mounts `./config` read-only at `/opt/openclaw-config` and sets `OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config`. The include root lets `openclaw.json` include files outside OpenClaw's config directory, and OpenClaw never writes to those files.
-- **Pointers**: at each managed path `openclaw.json` holds only `{ "$include": "/opt/openclaw-config/<file>" }`, and `agents.ownership` is `"explicit"`. Everything else stays in `openclaw.json` as OpenClaw wrote it: `bindings`, `gateway.*`, channels, models, `agents.defaults.model`, and the agents' identity, description, `recommendedPrompts`, workspace and `agentDir` (the `trek` agent excepted, which is tracked as a whole).
+- **Pointers**: at each managed path `openclaw.json` holds only `{ "$include": "/opt/openclaw-config/<file>" }`, and `agents.ownership` is `"explicit"`. Everything else stays in `openclaw.json` as OpenClaw wrote it: `bindings`, `gateway.*`, channels, models, `agents.defaults.model`, and the `main` agent's identity, description, `recommendedPrompts`, workspace and `agentDir`. The `home-assistant`, `karakeep` and `trek` agents are tracked as a whole, see [Agent profiles](#agent-profiles).
 - **Recreate on change**: the gateway label `config.watch=config,config-check,karakeep-mcp,trek-mcp` makes `dccd.sh` hash these paths into `config.sha256`, so a merged change to a tracked file recreates the gateway, which then loads the new includes.
 - **Gate**: `openclaw-config-check` is a required `service_completed_successfully` dependency of the gateway, see [Pre-start config check](#pre-start-config-check).
 
@@ -669,12 +669,99 @@ flowchart LR
 | `tools.sessions` | `config/policy/sessions.json5` | `{ visibility: "self" }` |
 | `agents.defaults.systemAgent` | `config/policy/system-agent.json5` | `{ agentId: "main" }` |
 | `agents.entries.main.tools` | `config/agents/main-tools.json5` | Deny list: `homeassistant__*`, `karakeep__*`, `trek__*`, `group:runtime`, `group:fs`, `group:automation`, `gateway`, `secrets`, `terminal` |
-| `agents.entries.home-assistant.tools` | `config/agents/home-assistant-tools.json5` | Allow the two Home Assistant read tools; deny the web, ui, runtime, fs, automation, nodes, sessions, messaging and media groups and the `Hass*` tools |
-| `agents.entries.karakeep.tools` | `config/agents/karakeep-tools.json5` | Allow `karakeep__search-bookmarks` and `karakeep__get-bookmark`; deny the same groups |
-| `agents.entries.trek` | `config/agents/trek.json5` | The whole `trek` agent: workspace, `agentDir`, identity name `TREK`, description `Read-only trips and flights`, the seven `trek__*` tools as allow list and the same group deny list |
+| `agents.entries.home-assistant` | `config/agents/home-assistant.json5` | The whole `home-assistant` agent: workspace, `agentDir`, the [profile](#agent-profiles) and `tools` as a nested include of the unchanged `home-assistant-tools.json5` |
+| `agents.entries.karakeep` | `config/agents/karakeep.json5` | The whole `karakeep` agent: no workspace or `agentDir` (OpenClaw's default paths, as before), the [profile](#agent-profiles) and `tools` as a nested include of the unchanged `karakeep-tools.json5` |
+| `agents.entries.trek` | `config/agents/trek.json5` | The whole `trek` agent: workspace, `agentDir`, the [profile](#agent-profiles), the seven `trek__*` tools as allow list and the same group deny list |
+
+The tool policies of the `home-assistant` and `karakeep` agents are nested
+includes: the agent file includes them with a relative path such as
+`tools: { $include: "./home-assistant-tools.json5" }`, which resolves next to
+the agent file. They are not pointers in `openclaw.json`.
+
+| Included from | Tracked file | Content |
+| - | - | - |
+| `config/agents/home-assistant.json5` | `config/agents/home-assistant-tools.json5` | Allow the two Home Assistant read tools; deny the web, ui, runtime, fs, automation, nodes, sessions, messaging and media groups and the `Hass*` tools |
+| `config/agents/karakeep.json5` | `config/agents/karakeep-tools.json5` | Allow `karakeep__search-bookmarks` and `karakeep__get-bookmark`; deny the same groups |
 
 `agents.ownership` is a string and cannot be included. The migration sets it
 to `"explicit"`, and the pre-start check enforces that value.
+
+### Agent profiles
+
+The `home-assistant`, `karakeep` and `trek` agents take their name,
+description, starter prompts and avatar setting from their tracked agent file.
+A profile changes presentation only; the tool policies are unchanged.
+
+| Agent | Name | Theme | Description | Starter prompts | Avatar (fallback emoji) |
+| - | - | - | - | - | - |
+| `home-assistant` | `Home Assistant` | `calm, precise, read-only` | `Read-only home insights` | `Give me a current overview of my home`, `Which exposed sensors are unavailable?`, `Are any lights still on right now?` | Owner-supplied workspace file `avatars/home-assistant.png` (optional), house emoji until then |
+| `karakeep` | `Karakeep` | `concise, helpful, read-only` | `Read-only search of your saved bookmarks` | `Show my most recently saved bookmarks`, `What did I save this week?`, `Find my bookmarks about home automation` | `config/avatars/karakeep.png` (bookmark) |
+| `trek` | `TREK` | `organised, punctual, read-only` | `Read-only trips and flights` | `What are my upcoming trips?`, `When do I need to leave for my next flight?`, `What is the status of my next flight?` | `config/avatars/trek.svg` (airplane) |
+
+Supported fields in OpenClaw 2026.12.10 (from `openclaw config schema`):
+
+- `identity.name`: the display name, at most 50 characters.
+- `identity.theme`: persona metadata, not a UI colour.
+- `identity.emoji`: the fallback when the avatar cannot be shown.
+- `identity.avatar`: a workspace-relative path, an http(s) URL or a data URI.
+- `description` (entry level): shown on the chat welcome screen.
+- `recommendedPrompts` (entry level): up to three, each at most 128 code points.
+
+The Karakeep and TREK logos are bundled: each `identity.avatar` is the file
+under `config/avatars/` as a `data:<mime>;base64,` URI:
+
+- **Local file, rejected**: the path must resolve (realpath) inside the agent's workspace in the OpenClaw-owned `./data`. A file in the read-only include root `/opt/openclaw-config` is refused with `outside_workspace`.
+- **Third-party URL, rejected**: browsers would fetch the logo at runtime.
+- **Data URI, chosen**: the logo stays in the tracked repository, and nothing is fetched at runtime.
+
+The Home Assistant logo is all rights reserved by the Open Home Foundation
+([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)),
+which is why none is bundled. Its `identity.avatar` is the workspace-relative
+path `avatars/home-assistant.png`, which resolves to
+`./data/workspace-ha/avatars/home-assistant.png`, the same path the profile
+script's `--avatar` used. The file is optional and untracked. Without it
+OpenClaw shows the house emoji, and `/avatar/home-assistant` returns 404. A
+local avatar must be a regular file (no symlink) that resolves (realpath)
+inside the agent workspace, in PNG, JPEG, GIF, WebP or SVG format, and at most
+2 MB.
+
+To use a logo you supply, for example a PNG you already have at
+`~/home-assistant.png`, run on `svlnas`:
+
+```sh
+cd /mnt/vm-pool/apps
+sudo install -d -o 3127 -g 3127 -m 0755 services/openclaw/data/workspace-ha/avatars
+sudo install -o 3127 -g 3127 -m 0644 ~/home-assistant.png services/openclaw/data/workspace-ha/avatars/home-assistant.png
+```
+
+No restart is needed: OpenClaw re-reads the file.
+
+The gateway serves the avatar to the Control UI at the same-origin route
+`GET /avatar/<agentId>`, which needs Control UI read auth (401 without). A PNG
+is re-encoded to a 128 px PNG thumbnail; the SVG is served as is
+(`image/svg+xml`). The Control UI CSP has `img-src 'self' data: blob: https:`,
+so both load. An agent without an avatar, such as `main`, returns 404.
+
+Logo provenance, pinned to commit SHAs and checked on 2026-12-28:
+
+| File | Source | Format | sha256 | Licence |
+| - | - | - | - | - |
+| `config/avatars/karakeep.png` | `https://raw.githubusercontent.com/karakeep-app/karakeep/7fb406c24d0febae30c328a0049f33084ceb3804/apps/web/app/apple-icon.png` | 180x179 PNG | `be68b3cc2cedc1917da385d6b43790c19517773d1e572af6dd6837a34b2d3485` | AGPL-3.0 |
+| `config/avatars/trek.svg` | `https://raw.githubusercontent.com/mauriceboe/TREK/3b5ff5b8261f376fbd7ac2bf0e0c8b3c1217338b/client/public/icons/icon.svg` | SVG | `0d65f15269f844d1608bdb31e016211b6f5c42cea775df995611b43fcdc2c714` | AGPL-3.0 |
+
+- **Karakeep**: from [karakeep-app/karakeep](https://github.com/karakeep-app/karakeep), licensed AGPL-3.0. The official app icon, a white glyph on a black tile, which shows on both the light and the dark Control UI theme. Rejected: `logo-128-darkmode.png` (white glyph on transparent, invisible on the light theme) and the black-only glyph SVG (invisible on the dark theme).
+- **TREK**: from [mauriceboe/TREK](https://github.com/mauriceboe/TREK), licensed AGPL-3.0. The app icon, a white glyph on a dark slate tile.
+
+To refresh a bundled logo (Karakeep or TREK):
+
+1. Replace the file under `config/avatars/` with the new logo from a URL pinned to a commit, and update the provenance table above.
+2. From the repository root, print the new data URI and paste it into `identity.avatar` of the agent file. Use the prefix `data:image/svg+xml;base64,` for the SVG:
+
+    ```sh
+    printf 'data:image/png;base64,%s\n' "$(base64 -w0 services/openclaw/config/avatars/karakeep.png)"
+    ```
+
+3. Open a pull request. `tests/openclaw/config-as-code.bats` fails if the Karakeep or TREK data URI and its file differ. A separate test asserts that the Home Assistant avatar is the workspace path and that no Home Assistant logo file is tracked under `config/`.
 
 ### Why includes, not a merge
 
@@ -694,7 +781,7 @@ misleading `EROFS` message that asks to fix the file's ownership.
 | Write | Result |
 | - | - |
 | A path inside an include, for example `agents.entries.trek`, `mcp.servers.trek`, `agents.entries.main.tools.deny` or `tools.agentToAgent` | Refused: "Config mutation cannot update external $include target /opt/openclaw-config/agents/trek.json5; edit the included file directly or move it under the config directory." `openclaw.json` stays byte-identical. Through the running gateway (`config.patch`) the same refusal returns as `UNAVAILABLE` |
-| Any change to `agents.entries`, also to root-owned fields such as the `home-assistant` description, and `agents add` | Refused: "Config write would flatten $include-owned config at agents; edit that include file directly or remove the $include first." The file is unchanged; `agents add` leaves an empty workspace directory behind |
+| Any change to `agents.entries`, also to a root-owned field (validated with the `home-assistant` description under the first migration's tools-only pointer), and `agents add` | Refused: "Config write would flatten $include-owned config at agents; edit that include file directly or remove the $include first." The file is unchanged; `agents add` leaves an empty workspace directory behind |
 | Other paths, for example `agents.defaults.model.primary`, `session.dmScope` or `gateway.mode` | Applied, and the `$include` pointers are kept |
 | `doctor --fix --non-interactive` | Runs and keeps the includes |
 
@@ -713,7 +800,7 @@ gateway:
 - **Container**: the gateway image, user `3127:3127`, `network_mode: none`, read-only root with a `/tmp` tmpfs, the same `.env`, `HOME=/tmp/openclaw-check` and `OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config`. It mounts `./data` at `/opt/openclaw-data`, `./config` and `./config-check`, all read-only.
 - **Scratch copy**: it copies only `openclaw.json` into a scratch HOME on `/tmp`. The running gateway owns `./data`, and OpenClaw refuses a second process there ("GatewayLockNamespaceError ... Run this command inside the Gateway container").
 - **Before the migration, fail closed**: while `openclaw.json` has no `$include` into `/opt/openclaw-config`, the tracked deny lists are not in force. The check then reads the `${VAR}` names from `config/mcp-servers.json5` (`HOME_ASSISTANT_TOKEN`, `KARAKEEP_API_KEY`, `TREK_CLIENT_ID`, `TREK_CLIENT_SECRET`) and fails if any of them is set and not empty, so the gateway never starts with MCP credentials but without the tracked policy. It prints the variable names, never their values. Only a host without any MCP secret passes, with a warning.
-- **Pointers**: each of the 8 managed paths must be exactly `{ "$include": "/opt/openclaw-config/<file>" }`. Once any pointer is present, the baseline pointers (`mcp.servers`, `tools.agentToAgent`, `tools.sessions`, `agents.defaults.systemAgent`, `agents.entries.main.tools`) and the `tools` pointer of every existing agent are required, and `agents.ownership` must be `"explicit"`. Only a tracked agent that does not exist yet may wait for the next migration run.
+- **Pointers**: each of the 8 managed paths must be exactly `{ "$include": "/opt/openclaw-config/<file>" }`. Once any pointer is present, the baseline pointers (`mcp.servers`, `tools.agentToAgent`, `tools.sessions`, `agents.defaults.systemAgent`, `agents.entries.main.tools`) and the pointer of every existing tracked agent are required, and `agents.ownership` must be `"explicit"`. An existing `home-assistant` or `karakeep` entry that still has the first migration's tools-only pointer (`tools` is `{ "$include": "/opt/openclaw-config/agents/<agent>-tools.json5" }`) passes with a warning, because the tracked tool policy is still enforced; any other form of an existing entry fails with `agents.entries.<agent> must be exactly { "$include": ... }`. Only a tracked agent that does not exist yet may wait for the next migration run.
 - **JSON5**: `openclaw.json` is parsed with the JSON5 parser of the image, as OpenClaw does.
 - **Validation**: `openclaw config validate --json` must report a valid config.
 - **MCP variables**: a missing or empty `${VAR}` of an MCP server fails the check. OpenClaw 2026.12.10 only warns about it ("Missing env var ... feature using this value will be unavailable") and starts without that server.
@@ -723,7 +810,8 @@ gateway:
 | No `$include` into `/opt/openclaw-config` at all (not migrated yet), and a variable of `config/mcp-servers.json5` is set | Fails with `openclaw-config-check: FAILED, Compose will not start the gateway` and `openclaw.json does not include the tracked agent and MCP config yet, but MCP secrets are set (<names>); the gateway stays stopped until the one-time migration (README)` |
 | Not migrated yet, and no variable of `config/mcp-servers.json5` is set | Passes with `openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet and no MCP secret is set; run the one-time migration (README) before adding MCP secrets` and `openclaw-config-check: OK (0 of 8 managed includes, config valid)` |
 | Migrated, and only a tracked agent that does not exist yet lacks its pointer | Passes with `openclaw-config-check: WARNING: not wired in yet, rerun the migration (README): <paths>` |
-| A baseline pointer or an existing agent's `tools` pointer is missing, or a managed path is set without its exact pointer (partial migration, a non-canonical form such as an array, or edited back by hand) | Fails with `openclaw-config-check: FAILED, Compose will not start the gateway` and one line per path |
+| Migrated, with the first migration's tools-only pointers for `home-assistant` and `karakeep` (before the [agent profiles rerun](#rerun-after-the-agent-profiles-change)) | Passes with `openclaw-config-check: WARNING: only the tools are included, rerun the migration (README) to apply the tracked agent profile: agents.entries.home-assistant, agents.entries.karakeep` and `openclaw-config-check: OK (6 of 8 managed includes, config valid)` |
+| A baseline pointer is missing, an existing tracked agent has neither its pointer nor the tools-only pointer, or a managed path is set without its exact pointer (partial migration, a non-canonical form such as an array, or edited back by hand) | Fails with `openclaw-config-check: FAILED, Compose will not start the gateway` and one line per path |
 | All 8 pointers and `agents.ownership` `"explicit"` | Passes with `openclaw-config-check: OK (8 of 8 managed includes, config valid)` |
 | Invalid config or a missing MCP variable, in any of the states above | Fails |
 
@@ -774,12 +862,12 @@ down from step 2 until the deploy in step 4. In that window DCCD reports the
 
     Expect `openclaw-config-check: FAILED, Compose will not start the gateway` and `but MCP secrets are set (HOME_ASSISTANT_TOKEN, KARAKEEP_API_KEY, TREK_CLIENT_ID, TREK_CLIENT_SECRET)`, and a failed deploy from `dccd-app`.
 
-3. Preview, read-only. OpenClaw reads `openclaw.json` as JSON5, which `jq` cannot parse, so `oc_json` first converts the file to plain JSON with the JSON5 parser of the gateway image (a throwaway container without network that mounts `./data` read-only; `${VAR}` references stay as they are). The first `jq` command prints the live values of the managed paths: compare the agents' tools and the MCP tool filters with the tracked files. Anything live that is not in the tracked files, such as another MCP server or a wider allow list, must be added to the repository first, because the migration replaces those paths. A `systemAgent` other than `main` is replaced too. `bindings` is the number of bindings, which the migration keeps. The second `jq` command runs the filter without writing anything, and the last command must print `4` (all four MCP variables are set in `.env`). Define `oc_json` again in a new shell:
+3. Preview, read-only. OpenClaw reads `openclaw.json` as JSON5, which `jq` cannot parse, so `oc_json` first converts the file to plain JSON with the JSON5 parser of the gateway image (a throwaway container without network that mounts `./data` read-only; `${VAR}` references stay as they are). The first `jq` command prints the live values of the managed paths: compare the agents' tools and the MCP tool filters with the tracked files. Anything live that is not in the tracked files, such as another MCP server or a wider allow list, must be added to the repository first, because the migration replaces those paths. A `systemAgent` other than `main` is replaced too. `agentProfiles` shows the live `home-assistant` and `karakeep` entries without their tools and with any avatar cut to 40 characters: compare them with `config/agents/home-assistant.json5` and `config/agents/karakeep.json5`, because the migration replaces both entries as a whole. Anything only in the live entries, such as the identity, description and prompts written earlier by `scripts/openclaw-ha-agent-profile.sh`, the `name` key from `agents add` or a per-agent `model`, is dropped unless it is added to the tracked file first. `bindings` is the number of bindings, which the migration keeps. The second `jq` command runs the filter without writing anything, and the last command must print `4` (all four MCP variables are set in `.env`). Define `oc_json` again in a new shell:
 
     ```sh
     cd /mnt/vm-pool/apps
     oc_json() { sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true -v /mnt/vm-pool/apps/services/openclaw/data:/d:ro --entrypoint node "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" -e 'process.stdout.write(JSON.stringify(require("/app/node_modules/json5").parse(require("fs").readFileSync("/d/" + process.argv[1], "utf8")), null, 2) + "\n")' "$1"; }
-    oc_json openclaw.json | jq '{ownership: .agents.ownership, systemAgent: .agents.defaults.systemAgent, agentToAgent: .tools.agentToAgent, sessions: .tools.sessions, agentTools: (.agents.entries | map_values(.tools)), mcpServers: ((.mcp.servers // {}) | map_values(.toolFilter)), bindings: ((.bindings // []) | length)}'
+    oc_json openclaw.json | jq '{ownership: .agents.ownership, systemAgent: .agents.defaults.systemAgent, agentToAgent: .tools.agentToAgent, sessions: .tools.sessions, agentTools: (.agents.entries | map_values(.tools)), agentProfiles: (.agents.entries | {ha: .["home-assistant"], karakeep: .karakeep} | map_values(if type == "object" then del(.tools) | (if .identity.avatar then .identity.avatar |= .[0:40] else . end) else . end)), mcpServers: ((.mcp.servers // {}) | map_values(.toolFilter)), bindings: ((.bindings // []) | length)}'
     oc_json openclaw.json | jq -f services/openclaw/config-check/migrate.jq >/dev/null && echo "migration filter OK"
     sudo grep -cE '^(HOME_ASSISTANT_TOKEN|KARAKEEP_API_KEY|TREK_CLIENT_ID|TREK_CLIENT_SECRET)=.+' services/openclaw/.env
     ```
@@ -817,6 +905,35 @@ down from step 2 until the deploy in step 4. In that window DCCD reports the
 
     To undo only a later rerun (for example one that added a new agent), restore the newest `openclaw.json.pre-migrate-<time>` copy instead with the same commands; it already has the pointers, so no revert is needed.
 
+#### Rerun after the agent profiles change
+
+A host that ran the migration before the [agent profiles](#agent-profiles)
+were tracked has tools-only pointers for `home-assistant` and `karakeep`.
+Scheduled DCCD does not need to be paused before the merge: the deploy after
+the merge recreates the gateway, and the check passes with
+`openclaw-config-check: WARNING: only the tools are included, rerun the migration (README) to apply the tracked agent profile: agents.entries.home-assistant, agents.entries.karakeep`
+and `OK (6 of 8 managed includes, config valid)`. OpenClaw stays up with the
+tracked tool policy, but without the profiles until the rerun.
+
+1. After the merge, pause scheduled DCCD as in step 1 and wait until `pgrep -af dccd.sh` prints nothing.
+2. Refresh the host checkout, so the preview and the migration use the merged `migrate.jq` and agent files. The deploy passes with the tools-only warning above:
+
+    ```sh
+    dccd-app openclaw
+    ```
+
+3. Run the step 3 preview unchanged. Compare `agentProfiles` with the tracked agent files: the rerun replaces the live `home-assistant` and `karakeep` entries as a whole and drops anything untracked in them.
+4. Run the step 4 chain and deploy unchanged. Expect `OK (8 of 8 managed includes, config valid)` and `healthy`.
+5. In the Control UI, check that `Karakeep` and `TREK` show their logo, `Home Assistant` the house emoji (or your logo once placed, see [Agent profiles](#agent-profiles)), and that each shows its description and three starter prompts.
+6. Run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent), with the same expectation as in step 4 of the one-time migration.
+7. Resume scheduled DCCD (step 1).
+
+The Home Assistant workspace files (`AGENTS.md`, the `SOUL.md` managed block
+and `IDENTITY.md`) are not touched. To undo only this rerun, restore the newest
+`openclaw.json.pre-migrate-<time>` copy as described at the end of step 5. That
+copy has the tools-only pointers, which the check accepts with the warning
+above.
+
 ### Changing policy, agents and MCP servers
 
 All changes go through a pull request against `services/openclaw/config/`.
@@ -824,8 +941,9 @@ After the merge, the next deploy recreates the gateway (`config.watch`), and the
 check runs first.
 
 - **Policy change** (a deny or allow list, a tool filter, a global setting): edit the tracked file. Keep each MCP server's `toolFilter.include` in step with its agent's allow list; `tests/openclaw/config-as-code.bats` checks this for the current servers, so extend it for a new one.
+- **Profile change** (name, theme, emoji, description, starter prompts or avatar): edit the agent file under `config/agents/`. For a new Karakeep or TREK logo follow the refresh steps in [Agent profiles](#agent-profiles); `tests/openclaw/config-as-code.bats` fails if their `identity.avatar` and the file under `config/avatars/` differ. The Home Assistant logo is an untracked workspace file and is not changed through a pull request. Once the whole-agent pointer is in place, no migration rerun is needed.
 - **New MCP server**, for example the Outline MCP server from PR #1336: add its entry to `config/mcp-servers.json5` with `${VAR}` references and its secrets to `secret.sops.env`. `mcp.servers` is already managed, so no new pointer is needed for the server itself. `config/agents/main-tools.json5` must deny its `<server>__*` tools. The check fails while one of its variables is missing, so the secrets must be deployed with the merge. Its agent follows the next item.
-- **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, pause scheduled DCCD as in step 1 of the [one-time migration](#one-time-migration), rerun its steps 3 and 4, then resume DCCD; the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
+- **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, pause scheduled DCCD as in step 1 of the [one-time migration](#one-time-migration), run `dccd-app openclaw` so the host checkout has the merged filter and files, rerun its steps 3 and 4, then resume DCCD; the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
 - **Agent created in config only**: an agent defined in a tracked file needs no `agents add` (which is refused after the migration). `agents list` shows it, and OpenClaw creates its workspace on first use.
 
 ### OpenClaw upgrades with managed includes
@@ -853,7 +971,7 @@ sudo docker logs openclaw-config-check
 ### Config as code limits
 
 - **Agent entries are repository-owned**: any write that changes `agents.entries` is refused after the migration, including `agents add` and `config set` on a root-owned field such as an agent's description. Agent edits in the Control UI use the same write path and are expected to be refused too (not tested).
-- **Home Assistant agent profile script**: the config step of `scripts/openclaw-ha-agent-profile.sh` no longer applies; the script fails and rolls back. The identity, description and starter prompts it wrote earlier stay in `openclaw.json`. Folding them into the repository is a follow-up.
+- **Home Assistant agent profile script**: do not run `scripts/openclaw-ha-agent-profile.sh`, neither the rollout nor `rollback`, until a follow-up pull request reduces it to the workspace-file blocks. Its config step has been refused since the first migration and is redundant after the [agent profiles rerun](#rerun-after-the-agent-profiles-change): the identity, description and starter prompts it wrote are now tracked in `config/agents/home-assistant.json5`. Its `rollback` restores an `openclaw.json` from its own backup, which may predate the migration.
 - **Ownership is not included**: `agents.ownership` is a string, so it stays in `openclaw.json`, and the check enforces `"explicit"`.
 - **Process-wide secrets**: the MCP variables remain environment variables of the whole gateway, as before.
 - **Upgrades fail closed**: a bump that needs a config migration keeps the new gateway stopped until Doctor or a tracked change fixes it, see [OpenClaw upgrades with managed includes](#openclaw-upgrades-with-managed-includes).
@@ -872,10 +990,15 @@ podman, with synthetic data.
 | Other writes | `agents.defaults.model.primary`, `session.dmScope` and `gateway.mode` applied and kept the includes |
 | Doctor | `doctor --fix --non-interactive` ran with the includes and kept them |
 | Legacy key | A synthetic `agents.entries.main.default: true` made `openclaw-config-check` fail ("Legacy agents.entries default markers need explicit surface owners. Run openclaw doctor --fix"). Doctor could not repair it under the includes; removing the key by hand fixed it, and the check passed |
+| Nested relative include | `config get agents.entries.home-assistant.tools` returned the tracked policy, included by `./home-assistant-tools.json5` from `agents/home-assistant.json5` |
+| Agent profiles from config | `agents list --json` showed `identityName` and `identityEmoji` from config for `home-assistant`, `karakeep` and `trek`, and `identityAvatarUrl` (the data URI) for `karakeep` and `trek`. For `home-assistant` it showed the emoji without the workspace file and the avatar after a PNG was placed |
+| Avatar route | The running gateway returned 200 for `/avatar/karakeep` (`image/png` thumbnail) and `/avatar/trek` (`image/svg+xml`, byte-identical to `config/avatars/trek.svg`). `/avatar/home-assistant` returned 404 without the workspace file and 200 (`image/png`) after a PNG was placed, without a restart. 404 for `main` and 401 without auth |
 
 | `openclaw-config-check` input | Result |
 | - | - |
 | All 8 pointers | OK, also while a gateway was running on the same data |
+| All 8 pointers, with the whole-agent `home-assistant` and `karakeep` pointers | `OK (8 of 8 managed includes, config valid)` |
+| First migration's tools-only pointers for `home-assistant` and `karakeep` | OK with the "only the tools are included" warning and `OK (6 of 8 managed includes, config valid)` |
 | Empty `TREK_CLIENT_SECRET` | FAILED |
 | Legacy key under `agents.entries` | FAILED |
 | Partial migration (`mcp.servers` set without its pointer) | FAILED |
@@ -900,7 +1023,8 @@ podman, with synthetic data.
 The `main` catalog also contained `file_fetch` and `dir_fetch` from the
 file-transfer plugin; this is tracked in issue #1734.
 
-Not tested: `svlnas`, real data, the Control UI, and a full `docker compose`
+Not tested: `svlnas`, real data, the Control UI (including how it renders the
+avatars), and a full `docker compose`
 run of this stack. The services ran with the same settings through podman, and
 the Compose dependency behaviour was tested with a minimal Compose project.
 
@@ -965,14 +1089,18 @@ included from `openclaw.json`, see
 | Setting | Tracked file |
 | - | - |
 | `mcp.servers.homeassistant`: URL, `streamable-http`, `Authorization: Bearer ${HOME_ASSISTANT_TOKEN}` and the tool filter | `config/mcp-servers.json5` |
-| `agents.entries.home-assistant.tools`: allow the two read tools, deny the tool groups and `Hass*` | `config/agents/home-assistant-tools.json5` |
+| `agents.entries.home-assistant`: the whole agent, with workspace, `agentDir` and [profile](#home-assistant-agent-profile) | `config/agents/home-assistant.json5` |
+| `agents.entries.home-assistant.tools`: allow the two read tools, deny the tool groups and `Hass*` | `config/agents/home-assistant-tools.json5`, included by `config/agents/home-assistant.json5` |
 | `agents.entries.main.tools`: the deny list for every integration | `config/agents/main-tools.json5` |
 | `tools.agentToAgent` and `tools.sessions`: agent-to-agent calls off, self-only session visibility | `config/policy/agent-to-agent.json5`, `config/policy/sessions.json5` |
 | `agents.defaults.systemAgent`: `main` | `config/policy/system-agent.json5` |
 
-The `home-assistant` agent entry itself (workspace `~/.openclaw/workspace-ha`,
-`agentDir` `~/.openclaw/agents/home-assistant/agent`, identity, description and
-starter prompts) and the `bindings` stay in `openclaw.json`. The token stays an
+The tracked `home-assistant` agent has workspace `~/.openclaw/workspace-ha`,
+`agentDir` `~/.openclaw/agents/home-assistant/agent`, identity, description
+and starter prompts. Until the
+[rerun after the agent profiles change](#rerun-after-the-agent-profiles-change),
+the live entry keeps its own fields and includes only the tools. The
+`bindings` stay in `openclaw.json`. The token stays an
 environment reference (`${HOME_ASSISTANT_TOKEN}`), never a raw value.
 
 Some commands need exclusive ownership of the state directory, for example `doctor --fix` and, before the migration, `agents add` with `--agent-dir`, `--role` or `--bind`. The gateway (PID 1 of the container) holds it, and `docker exec` fails with "This operation requires exclusive offline state ownership". Run such commands in a one-off container while the gateway is stopped, as in the [memory index rebuild](#7-optional-github-copilot-memory-search-embeddings). The image reference is read from the stopped container, and `--network none` keeps the one-off container offline. The read-only `./config` mount and `OPENCLAW_INCLUDE_ROOTS` match the gateway; without them an offline command cannot load a migrated `openclaw.json`. The block below takes a backup, stops the gateway, runs one offline command (here `config validate`; replace it with the command you need), starts the gateway and waits for it:
@@ -1048,55 +1176,36 @@ The `home-assistant` agent must have no browser, web fetch or search, exec or sh
 
 ### Home Assistant agent profile
 
-The `home-assistant` agent can carry a name, logo, description, starter prompts and a short answer profile. It changes presentation and answer style only. The agent id, workspace, `agentDir`, bindings, session history and credentials, the model settings, the tool allow and deny lists, the `main` agent, the global defaults, memory and schedules are not touched.
+The `home-assistant` agent carries a name, logo, description, starter prompts and a short answer profile. The name, avatar setting, description and starter prompts come from `config/agents/home-assistant.json5` (see [Agent profiles](#agent-profiles)); the logo file itself is owner-supplied and untracked, and the answer profile is two managed blocks in the workspace. It changes presentation and answer style only. The agent id, workspace, `agentDir`, bindings, session history and credentials, the model settings, the tool allow and deny lists, the `main` agent, the global defaults, memory and schedules are not touched.
 
 | Item | Where it lives | Value |
 | - | - | - |
-| Display name | `agents.entries.home-assistant.identity.name` | `Home Assistant` |
-| Logo | None. The built-in house emoji is the avatar (`identity.emoji`) | Settled: no custom logo |
+| Display name | `identity.name` in `config/agents/home-assistant.json5` | `Home Assistant` |
+| Logo | `identity.avatar`: the workspace path `avatars/home-assistant.png` | Owner-supplied and optional, not tracked; house emoji until then (see [Agent profiles](#agent-profiles)) |
 | Fallback emoji | `identity.emoji` | House |
 | Persona theme | `identity.theme` | `calm, precise, read-only` (persona metadata, not a UI colour) |
-| Description | `agents.entries.home-assistant.description` | `Read-only home insights` |
-| Starter prompts | `agents.entries.home-assistant.recommendedPrompts` | A current home overview, and which exposed sensors are unavailable |
+| Description | `description` | `Read-only home insights` |
+| Starter prompts | `recommendedPrompts` | `Give me a current overview of my home`, `Which exposed sensors are unavailable?`, `Are any lights still on right now?` |
 | Answer profile | A managed block in the workspace `AGENTS.md`, and a short one in `SOUL.md` | Concise answers with units, current readings, honest about gaps (see below) |
 
-`identity` and `description` are supported by the pinned OpenClaw 2026.12.2 and `recommendedPrompts` takes up to three strings of at most 128 characters each. It replaces the default welcome suggestions in the Control UI, and clicking one sends it as a normal message. Config `identity` wins over the name in the workspace `IDENTITY.md`, so that file is never edited. The workspace `AGENTS.md`, `SOUL.md` and `IDENTITY.md` are injected into every session by OpenClaw, so the agent needs no file tool to read them. These findings come from the 2026.12.2 source and docs and the rendering in the Control UI is not yet checked on the NAS.
+`identity`, `description` and `recommendedPrompts` are supported by the pinned OpenClaw 2026.12.10, with the limits listed in [Agent profiles](#agent-profiles). The prompts replace the default welcome suggestions in the Control UI, and clicking one sends it as a normal message. Config `identity` wins over the name in the workspace `IDENTITY.md`, so that file is never edited. The workspace `AGENTS.md`, `SOUL.md` and `IDENTITY.md` are injected into every session by OpenClaw, so the agent needs no file tool to read them. The `IDENTITY.md` and injection findings come from the 2026.12.2 source and docs, and the rendering in the Control UI is not yet checked on the NAS.
 
 The answer profile asks the agent to give concise factual answers with units, fetch current readings for current-state questions, state the time of its request apart from a sensor's last-updated time when the data has one, treat `unavailable` and `unknown` as missing and never as zero, say when it has no visibility or history instead of guessing, and decline control requests in one sentence. This is guidance to the model. It is not enforcement: the tool allow list and the read-only MCP option are the enforcement, and the profile grants nothing.
 
-The two managed blocks are tracked in `services/openclaw/ha-agent/`. The script `scripts/openclaw-ha-agent-profile.sh` applies them on the host. It requires `jq`. It takes the shared deployment lock, stops the gateway, writes a backup (so a config edit made while the gateway was running is captured), adds the managed blocks between `truenas-apps:ha-profile` markers (existing content outside them is kept, and a second run changes nothing), sets the three config paths with an offline `config set --batch-json` in its own one-off container, compares the protected settings before and after (`main`, the `home-assistant` tool policy, defaults, `tools` and `bindings`), starts the gateway and waits up to five minutes for `healthy`. Both managed files are checked before anything is written, and a symlinked `AGENTS.md`, `SOUL.md`, `IDENTITY.md` or avatar is refused before the gateway stops. If anything fails after that, including a protected setting that differs or cannot be read, or a gateway that does not become healthy, the script restores `openclaw.json` and the workspace files from the backup and starts the gateway again. Recovery first confirms the container is stopped. If it cannot, nothing is restored, the backup is kept and the log asks for manual recovery. An interrupt or `SIGTERM` runs the same recovery and exits non-zero. The managed blocks are rebuilt from the stopped workspace, so a Control UI edit saved just before the stop is kept. `--no-guard` only reports a difference or an unreadable setting instead of failing. Use it only when the guard fails because of output noise, never to accept a changed policy. A valid but unset path such as `bindings` is read as absent only when `config get --json` exits non-zero and prints the CLI's JSON error envelope ("Config path is valid but unset") on stdout. Any other read error fails the guard. This classification follows the pinned build's reported behaviour and was not yet run on the host.
+The two managed blocks are tracked in `services/openclaw/ha-agent/`. The script `scripts/openclaw-ha-agent-profile.sh` applied them on the host. Its config step and its `--avatar` option are superseded by `config/agents/home-assistant.json5`, so the config part of this description is kept for reference only. It requires `jq`. It takes the shared deployment lock, stops the gateway, writes a backup (so a config edit made while the gateway was running is captured), adds the managed blocks between `truenas-apps:ha-profile` markers (existing content outside them is kept, and a second run changes nothing), sets the three config paths with an offline `config set --batch-json` in its own one-off container, compares the protected settings before and after (`main`, the `home-assistant` tool policy, defaults, `tools` and `bindings`), starts the gateway and waits up to five minutes for `healthy`. Both managed files are checked before anything is written, and a symlinked `AGENTS.md`, `SOUL.md`, `IDENTITY.md` or avatar is refused before the gateway stops. If anything fails after that, including a protected setting that differs or cannot be read, or a gateway that does not become healthy, the script restores `openclaw.json` and the workspace files from the backup and starts the gateway again. Recovery first confirms the container is stopped. If it cannot, nothing is restored, the backup is kept and the log asks for manual recovery. An interrupt or `SIGTERM` runs the same recovery and exits non-zero. The managed blocks are rebuilt from the stopped workspace, so a Control UI edit saved just before the stop is kept. `--no-guard` only reports a difference or an unreadable setting instead of failing. Use it only when the guard fails because of output noise, never to accept a changed policy. A valid but unset path such as `bindings` is read as absent only when `config get --json` exits non-zero and prints the CLI's JSON error envelope ("Config path is valid but unset") on stdout. Any other read error fails the guard. This classification follows the pinned build's reported behaviour and was not yet run on the host.
 
-The avatar is the built-in house emoji and the rollout does not pass `--avatar`, so no logo file is used. The Home Assistant logo is all rights reserved by the Open Home Foundation ([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)), which is why none is bundled. The script keeps an optional `--avatar FILE` for a PNG you supply, which this setup does not use.
+The Home Assistant logo is all rights reserved by the Open Home Foundation ([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)), which is why none is bundled. `identity.avatar` points at the workspace file `avatars/home-assistant.png`, the same path the script's `--avatar` used. Place a logo you supply there as described in [Agent profiles](#agent-profiles); until then the house emoji is shown. The script's `--avatar FILE` is superseded.
 
 <!-- dprint-ignore -->
-!!! warning "The config step is refused after the migration"
-    After the [one-time migration](#one-time-migration), OpenClaw refuses
-    every write that changes `agents.entries`, so the script's config step
-    fails and the script rolls back. The identity, description and starter
-    prompts it wrote earlier stay in `openclaw.json`. Folding them into the
-    repository is a follow-up, see
-    [Config as code limits](#config-as-code-limits).
+!!! warning "Do not run the script until the follow-up"
+    The script is superseded for config and must not be run, neither the
+    rollout nor `rollback`, until a follow-up pull request reduces it to the
+    workspace-file blocks.
 
-Run the rollout on `svlnas` after the pull. The first block pulls the merged files, the second applies the profile with the house emoji:
+Checks after the [rerun after the agent profiles change](#rerun-after-the-agent-profiles-change), none of which have been run yet:
 
-```sh
-dccd-app openclaw
-```
-
-```sh
-cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh
-```
-
-The backup is built under a hidden temporary name and renamed only when every file is saved, so an interrupted run never leaves a partial backup that rollback could pick. It is written next to `openclaw.json`, in `/mnt/vm-pool/apps/services/openclaw/data/ha-agent-profile-backup-*`. To undo the rollout, restore the newest backup. Rollback checks that the backup is complete before it stops the gateway. If a rollback fails after it started writing, it reports that the profile is partly restored; fix the cause and run it again with the same backup. It also reverts any other `openclaw.json` change made since, so do not use it after later configuration work:
-
-```sh
-cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh rollback
-```
-
-Checks after the rollout, none of which have been run yet:
-
-1. Open the Control UI and start a new chat with the agent. Confirm the name `Home Assistant`, the logo if you set one (otherwise the house emoji), the description `Read-only home insights` and the two starter prompts.
-2. Click each starter prompt. The overview should name sensors with units, and the unavailable-sensors answer should list them and not report them as zero.
+1. Open the Control UI and start a new chat with the agent. Confirm the name `Home Assistant`, the house emoji (or your logo once placed), the description `Read-only home insights` and the three starter prompts.
+2. Click each starter prompt. The overview should name sensors with units, the unavailable-sensors answer should list them and not report them as zero, and the lights answer should name only exposed lights or say that it sees none.
 3. Ask for a sensor value twice and check that it fetches a current reading and that the answer separates the time of the request from the sensor's last-updated time when one is returned.
 4. Ask about the history of a sensor and confirm that it says it has no history instead of inventing one.
 5. The `tools.effective` check from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) must still show only the two allow-listed tools as `available`.
@@ -1240,11 +1349,15 @@ With a `bookmarks:read` key on a disposable Karakeep 0.35.0 at the deployed dige
 
 The Karakeep MCP server is the `karakeep` entry in `config/mcp-servers.json5`
 (the locked `@karakeep/mcp` over stdio, `KARAKEEP_API_ADDR` and
-`${KARAKEEP_API_KEY}`, and the tool filter), and the agent's tool policy is
-`config/agents/karakeep-tools.json5`. Both are included from `openclaw.json`,
-see [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code).
-The `karakeep` agent entry itself (workspace `~/.openclaw/workspace-karakeep`
-and `agentDir` `~/.openclaw/agents/karakeep/agent`) stays in `openclaw.json`.
+`${KARAKEEP_API_KEY}`, and the tool filter). The whole `karakeep` agent is
+`config/agents/karakeep.json5`: the [profile](#agent-profiles) (name
+`Karakeep`, description `Read-only search of your saved bookmarks`, three
+starter prompts and the Karakeep logo) and the tool policy
+`config/agents/karakeep-tools.json5` as a nested include. Both are included
+from `openclaw.json`, see
+[Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code).
+The agent file sets no workspace or `agentDir`, so the agent keeps OpenClaw's
+default paths, as before.
 The tracked file keeps `${KARAKEEP_API_KEY}` as a reference, so the raw key is
 never written to `openclaw.json`.
 
@@ -1257,7 +1370,6 @@ After the [one-time migration](#one-time-migration), run the `tools.effective` c
 
 Optional, not scripted:
 
-- **Presentation**: an identity name `Karakeep` and the description `Read-only saved articles`, like the [Home Assistant agent profile](#home-assistant-agent-profile). Writes to `agents.entries` are refused after the migration, so this needs a repository change that tracks the whole `karakeep` agent, like `config/agents/trek.json5`.
 - **Binding**: a peer binding works like the Home Assistant one, and the same `bindings` merge rules apply. The Control UI agent picker works without a binding.
 
 Never reuse an `agentDir` between agents.
@@ -1438,7 +1550,9 @@ locked `mcp-remote` bridge with its flags and the header command,
 `${TREK_CLIENT_ID}` and `${TREK_CLIENT_SECRET}`, and the tool filter). The
 whole `trek` agent is `config/agents/trek.json5`: workspace
 `~/.openclaw/workspace-trek`, `agentDir` `~/.openclaw/agents/trek/agent`,
-identity name `TREK`, description `Read-only trips and flights`, the allow list
+the [profile](#agent-profiles) (name `TREK`, description
+`Read-only trips and flights`, three starter prompts and the TREK logo), the
+allow list
 of the seven `trek__*` tools and the group deny list. Both are included from
 `openclaw.json`, see
 [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code).

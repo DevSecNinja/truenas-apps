@@ -31,9 +31,16 @@ const INCLUDES = {
     "tools.sessions": "policy/sessions.json5",
     "agents.defaults.systemAgent": "policy/system-agent.json5",
     "agents.entries.main.tools": "agents/main-tools.json5",
-    "agents.entries.home-assistant.tools": "agents/home-assistant-tools.json5",
-    "agents.entries.karakeep.tools": "agents/karakeep-tools.json5",
+    "agents.entries.home-assistant": "agents/home-assistant.json5",
+    "agents.entries.karakeep": "agents/karakeep.json5",
     "agents.entries.trek": "agents/trek.json5",
+};
+// The first migration included only the tools of these agents. That form still
+// enforces the tracked tool policy, so it passes with a warning until the
+// migration is rerun and the whole tracked agent replaces it.
+const LEGACY_TOOLS = {
+    "agents.entries.home-assistant": "agents/home-assistant-tools.json5",
+    "agents.entries.karakeep": "agents/karakeep-tools.json5",
 };
 
 const problems = [];
@@ -50,9 +57,9 @@ try {
 }
 
 // Baseline paths hold the isolation policy and must be wired in once any
-// pointer is. An agent's tools pointer is required whenever that agent exists.
-// Only a tracked agent that does not exist yet (a whole-entry include, or the
-// tools of an absent agent) may wait for the next migration run.
+// pointer is. A tracked agent that exists must be its pointer (or, for the
+// agents in LEGACY_TOOLS, the older tools pointer). Only a tracked agent that
+// does not exist yet may wait for the next migration run.
 const BASELINE = new Set([
     "mcp.servers",
     "tools.agentToAgent",
@@ -61,18 +68,23 @@ const BASELINE = new Set([
     "agents.entries.main.tools",
 ]);
 const get = (path) => path.split(".").reduce((value, key) => value?.[key], config);
+const isPointer = (node, file) => node?.$include === `${ROOT}/${file}` && Object.keys(node).length === 1;
 const wired = [];
+const legacy = [];
 const pending = [];
 const missing = [];
 for (const [path, file] of Object.entries(INCLUDES)) {
     const node = get(path);
     const want = `${ROOT}/${file}`;
-    if (node && node.$include === want && Object.keys(node).length === 1) {
+    if (isPointer(node, file)) {
         wired.push(path);
         continue;
     }
-    const agentExists = path.endsWith(".tools") && get(path.slice(0, -".tools".length)) !== undefined;
-    if (node === undefined && !BASELINE.has(path) && !agentExists) {
+    if (LEGACY_TOOLS[path] && isPointer(node?.tools, LEGACY_TOOLS[path])) {
+        legacy.push(path);
+        continue;
+    }
+    if (node === undefined && !BASELINE.has(path)) {
         pending.push(path);
     } else if (node === undefined) {
         missing.push(`${path} must be { "$include": "${want}" }`);
@@ -140,6 +152,11 @@ if (!migrated) {
     if (pending.length > 0) {
         console.warn(
             `openclaw-config-check: WARNING: not wired in yet, rerun the migration (README): ${pending.join(", ")}`,
+        );
+    }
+    if (legacy.length > 0) {
+        console.warn(
+            `openclaw-config-check: WARNING: only the tools are included, rerun the migration (README) to apply the tracked agent profile: ${legacy.join(", ")}`,
         );
     }
     if (config.agents?.ownership !== "explicit") {

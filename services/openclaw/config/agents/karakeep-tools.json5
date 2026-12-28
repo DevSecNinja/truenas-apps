@@ -1,4 +1,5 @@
-// agents.entries.karakeep.tools: search and single-bookmark reads only.
+// The karakeep agent's tool policy, included by karakeep.json5: search and
+// single-bookmark reads only.
 {
   allow: ["karakeep__search-bookmarks", "karakeep__get-bookmark"],
   deny: [
