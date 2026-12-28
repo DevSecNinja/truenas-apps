@@ -52,6 +52,11 @@ main application:
       reviewed exception meets the policy's narrow scope, evidence, approval,
       and expiry requirements. Do not substitute a global zero-CVE demand or
       runtime-test success for this assessment.
+- [ ] Write any proposed exception with the template in
+      [Exception Risk Statements](../../../docs/ARCHITECTURE.md#exception-risk-statements),
+      including Impact, Exposure, Reachability, Exploitation, Likelihood and
+      Risk. Fill in the approval fields only from the owner's explicit chat
+      decision, quoted verbatim with its date; otherwise leave them empty.
 - [ ] Keep remediation upstream; do not maintain patched dependency locks or
       forks. Retain a blocked candidate pending upstream fixes rather than
       presenting a deploy-now handoff.
@@ -66,13 +71,13 @@ Create `services/<app>/compose.yaml` following all compose conventions:
 
 - **Image**: Explicit registry prefix (`docker.io/library/...`, `ghcr.io/...`), digest-pinned (`@sha256:...`). No bare image names.
   - **Adoption gate**: Complete the upstream-maintenance prerequisite above. Registry, variant, and tag-only bootstrap conventions do not waive exact-artifact security review.
-  - **Prefer Docker Hardened Images (DHI)** when available at `dhi.io/<image>` — check the catalog at <https://hub.docker.com/hardened-images/catalog>. DHI provides hardened base images with signed SBOMs and SLSA Level 3 provenance; still review the exact artifact's vulnerabilities. Confirm the DHI tag declares `LINUX/AMD64` **and** `LINUX/ARM64` on the catalog page before adopting it (svlnas is x86_64; svlazext is arm64).
+  - **Prefer Docker Hardened Images (DHI)** when available at `dhi.io/<image>` — check the catalog at <https://hub.docker.com/hardened-images/catalog>. DHI provides hardened base images with signed SBOMs and SLSA Level 3 provenance; still review the exact artifact's vulnerabilities. Confirm the DHI tag declares `LINUX/AMD64` **and** `LINUX/ARM64` on the catalog page before adopting it (svlnas is x86_64; svlazext is arm64). Use the upstream image instead only under the rule in [Docker Hardened Images](../../../docs/ARCHITECTURE.md#image-selection-docker-hardened-images).
   - **Initial commit: tag only, no digest.** Add the image with just the version tag (e.g. `dhi.io/redis:8.6.2-debian13`) and let Renovate add the `@sha256:...` pin in the next run. Renovate's HEAD request to dhi.io receives the multi-arch manifest-list digest only after the image has been republished as multi-arch; if you pin manually from a snapshot that was still single-platform, you'll lock the repo to amd64 and break arm64 hosts. Letting Renovate pin avoids this race.
 - **Security**: `read_only: true`, `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]`, `mem_limit`, `pids_limit: 100`. Add `cap_add` only when provably required — include a comment explaining why.
 - **Health check**: Mandatory on every service (required for `--wait` deploys).
 - **Init container**: Required when a service uses `user: "UID:GID"` with writable volumes. Use the busybox init pattern from ARCHITECTURE.md. Must only `chown ./data` paths — never `./config` directories.
 - **Config volumes**: `./config` directories mounted `:ro`. If runtime writes are needed, copy to `./data` in an init container.
-- **Networks**: Create an `<app>-frontend` network. Define it as `external: true` in the compose file. Every network the stack defines sets `enable_ipv6: false` (IPv4-only; `tests/traefik/networks.bats`).
+- **Networks**: Create an `<app>-frontend` network. Define it as `external: true` in the compose file. Every network the stack defines sets `enable_ipv6: false` (IPv4-only; `tests/traefik/networks.bats`). A pinned IPAM subnet must come from a block no other compose file or open PR claims ([Fixed Subnets](../../../docs/ARCHITECTURE.md#fixed-subnets); the same test fails on overlaps).
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: Reference `../shared/env/tz.env` for timezone.
 - **Traefik labels**: Use the appropriate middleware chain (`chain-auth@file`, `chain-no-auth@file`, etc.). Add a no-auth router only when the app cannot support OAuth/SSO (e.g. mobile-only apps). Do **not** add Gatus bypass routers — Gatus uses its own monitoring configuration.

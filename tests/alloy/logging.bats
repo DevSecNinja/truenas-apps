@@ -40,3 +40,34 @@ setup() {
     assert_line --partial 'regex         = "false"'
     assert_line --partial 'action        = "drop"'
 }
+
+@test "Alloy drops every svlnas Docker target after setting the host label" {
+    local config="${REPO_ROOT}/services/alloy/config/config.alloy" block host_line drop_line
+    block="$(awk '/^discovery\.relabel "containers" \{/,/^\}/' "${config}")"
+    host_line="$(grep -n 'replacement  = sys.env("HOSTNAME_OVERRIDE")' <<<"${block}" | cut -d: -f1)"
+    drop_line="$(grep -n -A2 'source_labels = \["host"\]' <<<"${block}" | grep -E 'regex +=' | cut -d- -f1)"
+    [[ -n "${host_line}" && -n "${drop_line}" ]] || fail "host label or svlnas drop missing: ${block}"
+    ((drop_line > host_line)) || fail "the svlnas drop must follow the host label rule"
+    grep -A3 'source_labels = \["host"\]' <<<"${block}" | grep -q 'regex         = "svlnas"'
+    grep -A3 'source_labels = \["host"\]' <<<"${block}" | grep -q 'action        = "drop"'
+}
+
+@test "only svlazext loads journal.alloy and mounts the journal" {
+    local base="${REPO_ROOT}/services/alloy/compose.yaml" ext="${REPO_ROOT}/services/alloy/compose.svlazext.yaml"
+    # svlnas ships its journal through vector-journal (services/vector).
+    [ "$(yq -r '.services.alloy.command[-1]' "${base}")" = "/etc/alloy/config.alloy" ]
+    [ "$(yq -r '.services.alloy.group_add' "${base}")" = "null" ]
+    run yq -r '.services.alloy.volumes[]' "${base}"
+    refute_output --partial 'journal'
+    # svlazext runs the directory, so journal.alloy joins config.alloy.
+    [ "$(yq -r '.services.alloy.command[-1]' "${ext}")" = "/etc/alloy" ]
+    [ "$(yq -r '.services.alloy.group_add | join(",")' "${ext}")" = "999" ]
+    run yq -r '.services.alloy.volumes[]' "${ext}"
+    assert_line '/var/log/journal:/var/log/journal:ro'
+    assert_line '/run/log/journal:/run/log/journal:ro'
+    assert_line '/etc/machine-id:/etc/machine-id:ro'
+    run grep -c '^loki\.source\.journal ' "${REPO_ROOT}/services/alloy/config/config.alloy"
+    assert_output '0'
+    run grep -c '^loki\.source\.journal "host"' "${REPO_ROOT}/services/alloy/config/journal.alloy"
+    assert_output '1'
+}

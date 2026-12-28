@@ -1,0 +1,4 @@
+{"catalogVersion": "2026.12.16", "vulnerabilities": [
+  {"cveID": "CVE-2026-0001", "dateAdded": "2026-12-01", "knownRansomwareCampaignUse": "Known"},
+  {"cveID": "CVE-2026-0004", "dateAdded": "2026-11-02", "knownRansomwareCampaignUse": "Unknown"}
+]}

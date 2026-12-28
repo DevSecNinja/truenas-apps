@@ -18,7 +18,7 @@ setup() {
     load '../libs/bats-support/load'
     load '../libs/bats-assert/load'
 
-    CONFIG="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/services/alloy/config/config.alloy"
+    CONFIG="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/services/alloy/config/journal.alloy"
 }
 
 # Emulate the journal pipeline's stage.replace (every capture group of every

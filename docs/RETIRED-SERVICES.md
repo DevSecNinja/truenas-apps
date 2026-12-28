@@ -18,18 +18,18 @@ roll back the whole repository.
     destroys local `./backups`. The Arr stack below deliberately retains its
     datasets and identities, so do not purge those apps.
 
-| Service       | Retired Date | Reason                                                   | Last Active Commit                                                                                       | Issue/PR                                                       |
-| ------------- | ------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| bazarr        | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |
-| hadiscover    | 2026-05-17   | Upstream hadiscover app no longer requires a backend API | [`6efe7d3`](https://github.com/DevSecNinja/truenas-apps/commit/6efe7d3)                                  | —                                                              |
-| lidarr        | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |
-| openspeedtest | 2026-04-11   | Upstream unmaintained; image >365 days stale             | [`d9e67be`](https://github.com/DevSecNinja/truenas-apps/commit/d9e67be)                                  | [#149](https://github.com/DevSecNinja/truenas-apps/issues/149) |
-| prowlarr      | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |
-| qbittorrent   | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |
-| radarr        | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |
-| sabnzbd       | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |
-| sonarr        | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |
-| spottarr      | 2026-10-25   | Unused; datasets and identities retained                 | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | —                                                              |
+| Service | Retired Date | Reason | Last Active Commit | Issue/PR |
+| - | - | - | - | - |
+| bazarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+| hadiscover | 2026-05-17 | Upstream hadiscover app no longer requires a backend API | [`6efe7d3`](https://github.com/DevSecNinja/truenas-apps/commit/6efe7d3) | — |
+| lidarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+| openspeedtest | 2026-04-11 | Upstream unmaintained; image >365 days stale | [`d9e67be`](https://github.com/DevSecNinja/truenas-apps/commit/d9e67be) | [#149](https://github.com/DevSecNinja/truenas-apps/issues/149) |
+| prowlarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+| qbittorrent | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+| radarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+| sabnzbd | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+| sonarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+| spottarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
 
 ## Arr Stack Retirement
 
@@ -37,15 +37,15 @@ roll back the whole repository.
 Sonarr, and Spottarr together because they are unused. **Plex remains active.**
 The date above records repository retirement, not a completed production teardown.
 
-| Resource                                           | Retirement policy                                                                                                                                                                                                                                                   |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Eight app stacks and their live integrations       | Remove from deployment, routing, discovery, monitoring, and active provisioning                                                                                                                                                                                     |
-| Shared `_bootstrap`                                | Retain `content-init`, `arr-egress-init`, its SOPS/DDNS/egress configuration, and all nine networks: `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-export`, `arr-egress`, `arr-stack-backend`, `dawarich-backend`, `iot-backend`, `openclaw-home-assistant` |
-| `vm-pool/apps/services/<app>` for each retired app | Retain the dataset, all runtime data, configuration, and backups                                                                                                                                                                                                    |
-| `archive-pool/content`                             | Retain all `media/` and `downloads/` data and the single-filesystem layout                                                                                                                                                                                          |
-| Plex                                               | Keep its stack, dataset, media access, routing, and monitoring                                                                                                                                                                                                      |
-| Accounts, groups, and ownership IDs                | Retain existing identities and memberships; never reallocate them                                                                                                                                                                                                   |
-| Existing Docker volumes                            | Retain; no volume cleanup is part of this retirement                                                                                                                                                                                                                |
+| Resource | Retirement policy |
+| - | - |
+| Eight app stacks and their live integrations | Remove from deployment, routing, discovery, monitoring, and active provisioning |
+| Shared `_bootstrap` | Retain `content-init`, `arr-egress-init`, its SOPS/DDNS/egress configuration, and all nine networks: `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-export`, `arr-egress`, `arr-stack-backend`, `dawarich-backend`, `iot-backend`, `openclaw-home-assistant` |
+| `vm-pool/apps/services/<app>` for each retired app | Retain the dataset, all runtime data, configuration, and backups |
+| `archive-pool/content` | Retain all `media/` and `downloads/` data and the single-filesystem layout |
+| Plex | Keep its stack, dataset, media access, routing, and monitoring |
+| Accounts, groups, and ownership IDs | Retain existing identities and memberships; never reallocate them |
+| Existing Docker volumes | Retain; no volume cleanup is part of this retirement |
 
 See [retained datasets](INFRASTRUCTURE.md#retained-arr-datasets),
 [account reservations](INFRASTRUCTURE.md#retained-arr-account-reservations),

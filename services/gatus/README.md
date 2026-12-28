@@ -12,8 +12,8 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 ## Access
 
-| URL                            | Description                           |
-| ------------------------------ | ------------------------------------- |
+| URL | Description |
+| - | - |
 | `https://status.${DOMAINNAME}` | Status page (no auth — public-facing) |
 
 ## Architecture
@@ -27,7 +27,56 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 Gatus checks services through Traefik's dedicated monitoring entrypoint (port 8444), which uses `chain-no-auth@file` to bypass forward-auth. An IP allowlist restricts this entrypoint to the `gatus-frontend` subnet only. Each monitor router serves only the exact path the Gatus check requests, so a new check must use a dedicated health path and a matching `Path(...) && Method(GET)` rule. See [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint) for the full security model.
 
-The `gatus-sidecar` reads Docker labels (`gatus.*`) from running containers via the socket proxy and auto-generates monitoring endpoints in `data/sidecar-config/gatus-sidecar.yaml`. This means adding monitoring to a new service only requires Traefik labels — no manual Gatus config changes.
+The `gatus-sidecar` reads Docker labels (`gatus.*`) from running containers via the socket proxy and auto-generates monitoring endpoints in `data/sidecar-config/gatus-sidecar.yaml`. This means adding monitoring to a new service only requires a `-monitor` router and `gatus.*` labels, with no manual Gatus config changes. Include `gatus.alerts`, otherwise the endpoint never notifies anyone (see [Alerting](#alerting)).
+
+### Alerting
+
+`config/config.yaml` defines two alert providers: `email` (SMTP, `NOTIFICATIONS_EMAIL_*`) and `custom` (a Home Assistant webhook). Both share the same `default-alert` behaviour:
+
+| Setting | Value | Effect |
+| - | - | - |
+| `failure-threshold` | `5` | An alert fires after 5 consecutive failed checks |
+| `success-threshold` | `5` | The alert resolves after 5 consecutive successful checks |
+| `send-on-resolved` | `true` | A message is also sent on resolution |
+| `minimum-reminder-interval` | Not set | No reminders: a long incident sends one alert at the start and one on resolution |
+
+At the 1-minute interval used by the static endpoints, an outage must last about five minutes before it alerts. Shorter outages show on the status page but send nothing.
+
+| Endpoint source | Alerts |
+| - | - |
+| `config.yaml` endpoints that merge `endpoint-defaults` or `tcp-udp-defaults` | Email and custom |
+| `config.yaml` endpoints without either anchor (the DNS and ICMP checks) | None |
+| `docker-compose-cd` external endpoint | Email only |
+| Sidecar-discovered containers | Only with a `gatus.alerts` label, for example `gatus.alerts=[{"type": "email"}, {"type": "custom"}]` |
+
+A sidecar endpoint without `gatus.alerts` still appears on the status page but never notifies anyone. For routed services, the coverage check in `tests/monitoring/routers.bats` fails CI when the label is missing; see [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint) for the exact rule and the allowlist.
+
+#### Internal-Only Hostnames
+
+Gatus resolves hostnames through Docker's embedded DNS (`127.0.0.11`), which forwards to the UniFi gateway. Names that exist only in the NAS Unbound records (`services/adguard/config/unbound/conf.d/a-records.conf`) fail with `no such host`. Sidecar endpoints avoid this by setting `gatus.url` to Traefik's monitoring IP with a `Host` header. Without a `gatus.url` label, the sidecar falls back to probing `https://<host>` and hits the same lookup failure.
+
+The `traefik-ext - HTTP` and `adguard-ext - HTTP` endpoints need the real hostname for TLS SNI and the certificate-expiry condition. They set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"`, which resolves through NAS AdGuard and Unbound.
+
+- Both checks also fail while NAS AdGuard is down. AdGuard has its own check; when all three are red, start with AdGuard.
+- There is no container-wide `dns:` override, so SMTP and webhook delivery never depend on AdGuard.
+
+#### Checking Email Delivery
+
+If an outage reached the threshold but no email arrived, look for alert send errors in the Gatus container logs. On the NAS:
+
+```sh
+sudo docker logs --since 72h gatus 2>&1 | grep -iE 'alert|email|smtp' | sed -E 's#/api/webhook/[^" ]+#/api/webhook/REDACTED#g'
+```
+
+The `sed` step masks the Home Assistant webhook token, which can appear in custom-alert errors. Don't run `docker inspect gatus`, print `.env`, or share unfiltered logs: they can expose the SMTP credentials and the webhook token.
+
+Vector ships these logs to the local VictoriaLogs. In the VictoriaLogs UI, run the query below. It shows the lines unmasked, so apply the same care before sharing results.
+
+```text
+{host="svlnas", container="gatus"} ~"(?i)alert|email|smtp"
+```
+
+No alert lines during an outage usually means the endpoint never reached 5 consecutive failures, or it has no alerts configured.
 
 ### Sidecar Build
 
@@ -42,15 +91,15 @@ Keep the Renovate comment directly above `build:` when editing the compose file,
 
 ### Services
 
-| Container            | Role                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| `gatus-init`         | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
-| `gatus`              | Uptime monitor and status page                                                             |
-| `gatus-db-upgrade`   | One-shot: pgautoupgrade for automatic Postgres major version upgrades                      |
-| `gatus-db`           | PostgreSQL database for historical uptime data                                             |
-| `gatus-db-backup`    | One-shot nightly backup sidecar (restarted by `dccd.sh`)                                   |
-| `gatus-sidecar`      | Auto-generates monitoring config from Docker labels via socket proxy                       |
-| `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access                                     |
+| Container | Role |
+| - | - |
+| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
+| `gatus` | Uptime monitor and status page |
+| `gatus-db-upgrade` | One-shot: pgautoupgrade for automatic Postgres major version upgrades |
+| `gatus-db` | PostgreSQL database for historical uptime data |
+| `gatus-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`) |
+| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy |
+| `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access |
 
 ### Config Management
 

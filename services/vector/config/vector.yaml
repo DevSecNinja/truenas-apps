@@ -1,0 +1,118 @@
+---
+# Vector: ships this host's Docker container logs to the local VictoriaLogs
+# (issue #1523). Replaces Alloy's loki.source.docker pipeline on svlnas with the
+# same labels and filters. Docker is reached only through the read-only
+# vector-docker-proxy; VictoriaLogs over the internal victoria-backend network.
+data_dir: /var/lib/vector
+
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
+sources:
+  docker:
+    type: docker_logs
+    docker_host: http://vector-docker-proxy:2375
+    # Wait before re-tailing a container after a stream error. Errors come
+    # from proxy restarts, HAProxy's idle timeout and, on Podman, containers
+    # with the logging driver `none` (Docker answers those once with 501 and
+    # Vector stops). After any such error Vector 0.64 re-reads the container
+    # from its own start time, not from the last line it shipped, so
+    # docker_filter and docker_dedupe remove that replay. The default
+    # 2-second retry made a re-read every 2 seconds per failing container.
+    retry_backoff_secs: 60
+
+transforms:
+  # Labels as Alloy's discovery.relabel "containers" set them.
+  docker_shape:
+    type: remap
+    inputs:
+      - docker
+    source: |
+      .host = get_env_var("HOSTNAME_OVERRIDE") ?? "unknown"
+      .job = "docker"
+      .container = .container_name
+      .compose_project = .label."com.docker.compose.project"
+      .compose_service = .label."com.docker.compose.service"
+      .opt_out = .label."alloy.logs"
+      # One line of one container: Docker timestamps have nanoseconds.
+      .dedupe_key = encode_base64(sha2(join([
+        string(.container_id) ?? "",
+        to_string(.timestamp) ?? "",
+        string(.stream) ?? "",
+        string(.message) ?? ""
+      ], "\n"), variant: "SHA-512/256"))
+      del(.label)
+      del(.container_name)
+      del(.source_type)
+
+  # Drops, in this order:
+  # - containers labelled alloy.logs=false (they log with Docker's driver
+  #   `none`; tests/alloy/logging.bats requires the label);
+  # - the personal data warehouse Compose project: PostgreSQL can quote row
+  #   values, and agents read VictoriaLogs (owner decision 2026-12-21);
+  # - lines more than 15 minutes old: docker_logs reads only from Vector's
+  #   start, so an older line is a replay after a stream error (see the
+  #   source). Normal lines arrive within seconds, and lines from the 60 s
+  #   retry gap are younger than this. Stalls longer than 15 minutes (the
+  #   disk buffer full during a long VictoriaLogs outage) lose lines;
+  # - Vector's own error for those `none`-driver containers: Docker's
+  #   "does not support reading" (once per container start) and Podman's
+  #   "'none' log driver" (once a minute each).
+  docker_filter:
+    type: filter
+    inputs:
+      - docker_shape
+    condition: |
+      project = string(.compose_project) ?? ""
+      ts = timestamp(.timestamp) ?? now()
+      (string(.opt_out) ?? "") != "false" &&
+        !match(project, r'^(ix-warehouse|warehouse)$') &&
+        to_unix_timestamp(now()) - to_unix_timestamp(ts) <= 900 &&
+        !(.container == "vector" && match(string(.message) ?? "",
+          r'configured logging driver does not support reading|using the .none. log driver'))
+
+  # The rest of a replay: lines up to 15 minutes old that were already
+  # shipped. The cache keeps each key for 20 minutes, longer than the age
+  # window plus the retry wait; 200,000 keys hold 20 minutes at about
+  # 165 lines a second, above the 2 GB/day upper estimate (about 115).
+  docker_dedupe:
+    type: dedupe
+    inputs:
+      - docker_filter
+    fields:
+      match:
+        - dedupe_key
+    cache:
+      num_events: 200000
+    time_settings:
+      max_age_ms: 1200000
+
+  docker_out:
+    type: remap
+    inputs:
+      - docker_dedupe
+    source: |
+      del(.opt_out)
+      del(.dedupe_key)
+
+sinks:
+  victorialogs:
+    type: elasticsearch
+    inputs:
+      - docker_out
+    endpoints:
+      - http://victoria-logs:9428/insert/elasticsearch/
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    query:
+      _msg_field: message
+      _time_field: timestamp
+      _stream_fields: host,job,container,compose_project,compose_service
+    # Survives VictoriaLogs restarts and short outages (256 MiB is the minimum).
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: block

@@ -1,0 +1,3 @@
+// tools.agentToAgent: agents cannot call each other, so a read-only agent cannot
+// be used as a proxy by the browsing agent.
+{ enabled: false }

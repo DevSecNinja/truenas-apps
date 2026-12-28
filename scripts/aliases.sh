@@ -435,20 +435,22 @@ alias dccd-graceful='dccd_graceful'
 
 # Force-deploy one or more apps: dccd-app <app1> <app2> ... or dccd-app app1,app2,...
 # Example: dccd-app traefik   or   dccd-app dozzle drawio traefik   or   dccd-app dozzle,drawio,traefik
-# Apps deploy in argument order; stop on the first failure and return its status.
+# All apps deploy in one dccd run (one pull, decrypt and login, one summary),
+# in the normal dccd order. dccd fails before decrypting anything if any name
+# is not a deployable app.
 dccd_app() {
     if [ -z "${APPS_DIR:-}" ]; then
         echo "ERROR: APPS_DIR is not set." >&2
         return 1
     fi
 
-    local -a apps=()
+    local -a app_args=()
     local arg rest app rc
     for arg in "$@"; do
         rest="${arg//[[:space:]]/,}"
         while :; do
             app="${rest%%,*}"
-            [ -z "${app}" ] || apps+=("${app}")
+            [ -z "${app}" ] || app_args+=(-a "${app}")
             case "${rest}" in
             *,*) rest="${rest#*,}" ;;
             *) break ;;
@@ -456,23 +458,21 @@ dccd_app() {
         done
     done
 
-    if [ "${#apps[@]}" -eq 0 ]; then
+    if [ "${#app_args[@]}" -eq 0 ]; then
         echo "Usage: dccd-app <app1> [app2 ...] or dccd-app app1,app2,..." >&2
         return 1
     fi
 
-    for app in "${apps[@]}"; do
-        if bash "${APPS_DIR}/scripts/dccd.sh" \
-            -d "${APPS_DIR}" \
-            -k "${APPS_DIR}/age.key" \
-            -x shared "${DCCD_MODE[@]}" -f -a "${app}"; then
-            continue
-        else
-            rc=$?
-            echo "ERROR: dccd-app failed for '${app}' (exit ${rc})." >&2
-            return "${rc}"
-        fi
-    done
+    if bash "${APPS_DIR}/scripts/dccd.sh" \
+        -d "${APPS_DIR}" \
+        -k "${APPS_DIR}/age.key" \
+        -x shared "${DCCD_MODE[@]}" -f "${app_args[@]}"; then
+        return 0
+    else
+        rc=$?
+        echo "ERROR: dccd-app failed (exit ${rc})." >&2
+        return "${rc}"
+    fi
 }
 alias dccd-app='dccd_app'
 
@@ -500,6 +500,17 @@ alias destroy-app='destroy_app'
 
 # View recent dccd cron job logs from the system journal (syslog tag set by logger -t dccd)
 alias dccd-logs='sudo journalctl -t dccd -n 200 --no-pager'
+
+########################################
+# DNS
+########################################
+
+# Read-only AdGuard/Unbound/Redis diagnostics; paste the output when DNS misbehaves.
+# Extra names are looked up through every resolver: dns-diag plex example.com
+dns_diag() {
+    bash "${APPS_DIR}/scripts/dns-diagnostics.sh" -d "${APPS_DIR}" "$@"
+}
+alias dns-diag='dns_diag'
 
 ########################################
 # SOPS
@@ -546,12 +557,15 @@ Docker:
 DCCD:
   dccd-all          Force-deploy all apps
   dccd-graceful     Graceful deploy (only restart changed)
-  dccd-app <apps>   Force-deploy one or more apps (space or comma separated)
+  dccd-app <apps>   Force-deploy one or more apps in one run (space or comma separated)
   dccd-decrypt      Decrypt all SOPS env files (no deploy)
   dccd-logs         View recent dccd cron job logs
 
 Destroy (TrueNAS, per-item confirmation):
   destroy-app [--dry-run] [--purge] <app>   Wipe an app's data; --purge also removes dataset/account
+
+DNS:
+  dns-diag [names]  Read-only AdGuard/Unbound/Redis diagnostics (paste the output)
 
 SOPS:
   sops-rekey [dir]  Regenerate .sops.yaml and re-encrypt all secrets

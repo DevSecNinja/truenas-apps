@@ -1,0 +1,226 @@
+---
+# Vector unit tests for services/vector/config/vector.yaml, run by
+# tests/vector/e2e/pipeline.bats with `vector test`. Each input is a docker_logs
+# event built in VRL: container_name, the container's labels under .label, a
+# message and a timestamp.
+tests:
+  - name: a Compose container gets Alloy's labels and loses the raw label map
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "GET /healthcheck 200"
+          .container_name = "dozzle"
+          .container_id = "0123456789ab"
+          .image = "docker.io/amir20/dozzle:v8"
+          .stream = "stdout"
+          .source_type = "docker_logs"
+          .timestamp = now()
+          .label = {
+            "com.docker.compose.project": "ix-dozzle",
+            "com.docker.compose.service": "dozzle",
+            "homepage.name": "Dozzle"
+          }
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.host, "svlnas")
+              assert_eq!(.job, "docker")
+              assert_eq!(.container, "dozzle")
+              assert_eq!(.compose_project, "ix-dozzle")
+              assert_eq!(.compose_service, "dozzle")
+              assert_eq!(.message, "GET /healthcheck 200")
+              assert_eq!(.image, "docker.io/amir20/dozzle:v8")
+              assert!(!exists(.label))
+              assert!(!exists(.container_name))
+              assert!(!exists(.source_type))
+              assert!(!exists(.opt_out))
+              assert!(!exists(.dedupe_key))
+
+  - name: a container without Compose labels is kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "plain docker run"
+          .container_name = "adhoc"
+          .timestamp = now()
+          .label = {}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.container, "adhoc")
+              assert!(is_null(.compose_project))
+
+  - name: alloy.logs=false opts a container out
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "GET /api/auth/invite/secret-token"
+          .container_name = "trek"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-trek", "alloy.logs": "false"}
+
+  - name: alloy.logs=true does not opt a container out
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "kept"
+          .container_name = "opted-in"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-opted-in", "alloy.logs": "true"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.message, "kept")
+
+  - name: warehouse containers on TrueNAS never reach the store
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "DETAIL:  Key (id)=(42) already exists."
+          .container_name = "warehouse-db"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-warehouse", "com.docker.compose.service": "warehouse-db"}
+
+  - name: warehouse containers elsewhere never reach the store
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "loader row 7"
+          .container_name = "warehouse-loader"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "warehouse"}
+
+  - name: a project that only contains the word warehouse is kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "kept"
+          .container_name = "warehouse-docs"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-warehouse-docs"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.compose_project, "ix-warehouse-docs")
+
+  - name: lines more than 15 minutes old are a replay and are dropped
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "replayed after a stream error"
+          .container_name = "immich-db-backup"
+          .timestamp = from_unix_timestamp!(to_unix_timestamp(now()) - 16 * 60)
+          .label = {"com.docker.compose.project": "ix-immich"}
+
+  - name: lines from the retry gap are kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "written while the stream was down"
+          .container_name = "immich-db-backup"
+          .timestamp = from_unix_timestamp!(to_unix_timestamp(now()) - 14 * 60)
+          .label = {"com.docker.compose.project": "ix-immich"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.message, "written while the stream was down")
+
+  - name: the dedupe key covers container, nanosecond timestamp, stream and line
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "GET / 200"
+          .container_name = "dozzle"
+          .container_id = "0123456789ab"
+          .stream = "stdout"
+          .timestamp = t'2026-12-21T18:00:00.123456789Z'
+          .label = {"com.docker.compose.project": "ix-dozzle"}
+    outputs:
+      - extract_from: docker_shape
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.dedupe_key, encode_base64(sha2(
+                "0123456789ab\n2026-12-21T18:00:00.123456789Z\nstdout\nGET / 200",
+                variant: "SHA-512/256")))
+
+  - name: Vector's own error for a none-driver container on Docker is dropped
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          # Built from Vector 0.64 DockerLogsLoggingDriverUnsupportedError and
+          # Docker's ErrReadLogsNotSupported (HTTP 501).
+          .message = "2026-12-21T18:16:17.207085Z ERROR source{component_kind=\"source\" component_id=docker component_type=docker_logs}: vector::internal_events::docker_logs: Docker engine is not using either the `jsonfile` or `journald` logging driver. Please enable one of these logging drivers to get logs from the Docker daemon. error=DockerResponseServerError { status_code: 501, message: \"configured logging driver does not support reading\" } error_type=\"configuration_failed\" stage=\"receiving\" container_id=\"5b66b745b4c4\""
+          .container_name = "vector"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-vector", "com.docker.compose.service": "vector"}
+
+  - name: Vector's own error for a none-driver container on Podman is dropped
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          # Captured from Vector 0.64 against Podman 5 (2026-12-21).
+          .message = "2026-12-21T18:16:17.207085Z ERROR source{component_kind=\"source\" component_id=docker component_type=docker_logs}: vector::internal_events::docker_logs: Error in communication with Docker daemon. error=DockerResponseServerError { status_code: 500, message: \"failed to obtain logs for Container '5b66b745b4c4': this container is using the 'none' log driver, cannot read logs: this container is not logging output\" } error_type=\"connection_failed\" stage=\"receiving\" container_id=Some(\"5b66b745b4c4\")"
+          .container_name = "vector"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-vector", "com.docker.compose.service": "vector"}
+
+  - name: the none-driver wording from another container is kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "configured logging driver does not support reading"
+          .container_name = "dozzle"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-dozzle"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.container, "dozzle")
+  - name: other Vector errors are kept
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "ERROR sink{component_id=victorialogs}: Service call failed."
+          .container_name = "vector"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-vector", "com.docker.compose.service": "vector"}
+    outputs:
+      - extract_from: docker_out
+        conditions:
+          - type: vrl
+            source: assert_eq!(.container, "vector")

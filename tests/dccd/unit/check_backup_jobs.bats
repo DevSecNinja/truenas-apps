@@ -371,6 +371,32 @@ mock_project_scoped_backups() {
   assert_output --partial "is encrypted to 'age1other', expected 'age1test'"
 }
 
+@test "check_backup_jobs: accepts 5.2.0 v5 artifacts encrypted to two post-quantum recipients" {
+  # Primary and break-glass hybrid recipients are 1959 characters each; the
+  # file order differs from the helper's sorted output.
+  local primary breakglass logs
+  primary="age1pq1$(printf 'q%.0s' {1..1952})"
+  breakglass="age1pq1$(printf 'z%.0s' {1..1952})"
+  printf 'DB_BACKUP_AGE_RECIPIENT=%s\nDB_BACKUP_AGE_RECIPIENT_BREAKGLASS=%s\n' "${breakglass}" "${primary}" \
+    >"${BASE_DIR}/services/shared/env/db-backup.env"
+  export MOCK_V5_DETAIL="${primary},${breakglass}"
+  # nfrastack/db-backup 5.2.0 records from a non-root run with DBBACKUP_HOME set.
+  logs='2026-12-20 11:25:37 [INFO] session=cfabc1 run_id=a695a33f action=backup job=db01 type=backup status=started strategy=full msg="job starting"
+2026-12-20 11:25:37 [INFO] session=cfabc1 run_id=a695a33f action=backup job=db01 type=backup status=starting encryption=age msg="encrypting backup"
+2026-12-20 11:25:38 [INFO] session=cfabc1 run_id=a695a33f action=backup job=db01 type=backup status=complete strategy=full file=/backup/postgres-restore_test-backup_v5_pg_source-full-20261220-112537.sql.zst.age size=3012 timing="dump=555ms comp=8ms encrypt=3ms upload=576ms total=585ms" msg="backup complete"
+2026-12-20 11:25:38 [INFO] session=cfabc1 run_id=a695a33f action=backup job=db01 type=backup status=finished timing="prune=0s backup=637ms total=637ms" msg="job finished"
+2026-12-20 11:25:38 [INFO] session=cfabc1 action=scheduler msg="all jobs complete"'
+  mock_backup_container 'exited|0|2026-09-06T18:59:00Z|2026-09-06T19:00:00Z' 0 "${logs}" 0 01
+  mock_fixed_date 1000000 996400
+
+  run check_backup_jobs
+
+  assert_success
+  refute_output --partial "is encrypted to"
+  run get_mock_call_args docker
+  assert_output --partial "verify /backup/postgres-restore_test-backup_v5_pg_source-full-20261220-112537.sql.zst.age"
+}
+
 @test "check_backup_jobs: fails v5 artifact checks without the expected recipients file" {
   rm "${BASE_DIR}/services/shared/env/db-backup.env"
   mock_backup_container 'exited|0|2026-09-06T18:59:00Z|2026-09-06T19:00:00Z' 0 "${BACKUP01_V5_COMPLETE}"

@@ -117,7 +117,7 @@ services:
       - ./data/redis:/redis
 
   dawarich:
-    image: docker.io/freikin/dawarich:1.24.0@sha256:5634307e9c9a50abf86112dbda896ea20fc4116c51cf90e391b9c8633b563cf1
+    image: docker.io/freikin/dawarich:1.25.0@sha256:fdab10079b4cb8f2eacbcf1f929e0b5070d7a2ee9f8e03c1e1465fcc4be2dd85
     container_name: dawarich
     entrypoint:
       - "web-entrypoint.sh"
@@ -285,7 +285,7 @@ services:
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
 
   dawarich-sidekiq:
-    image: docker.io/freikin/dawarich:1.24.0@sha256:5634307e9c9a50abf86112dbda896ea20fc4116c51cf90e391b9c8633b563cf1
+    image: docker.io/freikin/dawarich:1.25.0@sha256:fdab10079b4cb8f2eacbcf1f929e0b5070d7a2ee9f8e03c1e1465fcc4be2dd85
     container_name: dawarich-sidekiq
     entrypoint:
       - "sidekiq-entrypoint.sh"
@@ -492,7 +492,7 @@ services:
     volumes:
       - ./backups/db-backup:/backup
 
-  # Exposes PostgreSQL metrics only on the isolated backend network for Alloy.
+  # Exposes PostgreSQL metrics only on the isolated backend network for vmagent.
   dawarich-db-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     container_name: dawarich-db-exporter
@@ -525,7 +525,7 @@ services:
       - ALL
     read_only: true
     healthcheck:
-      # The scratch image has no shell or probe binary. Alloy detects exporter
+      # The scratch image has no shell or probe binary. vmagent detects exporter
       # failure through the PostgreSQL scrape target's `up` metric.
       disable: true
 
@@ -536,7 +536,7 @@ networks:
     driver: bridge
   dawarich-backend:
     name: dawarich-backend
-    external: true # Created by _bootstrap before Alloy and Dawarich deploy
+    external: true # Created by _bootstrap before vmagent and Dawarich deploy
   api-dawarich:
     name: api-dawarich
     external: true # Created by _bootstrap; Internal API gateway consumer network

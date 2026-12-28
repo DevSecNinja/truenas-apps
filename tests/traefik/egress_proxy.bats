@@ -68,3 +68,28 @@ mem_mib() {
     # Non-vacuous: AirTrail, Immich (2), Karakeep and Changedetection.
     [ "${checked}" -ge 5 ] || fail "only ${checked} squid-gnutls services checked"
 }
+
+@test "every squid-gnutls service has a writable netdb directory owned by its user" {
+    # The root filesystem is read-only; without this tmpfs Squid logs
+    # "netdbSaveState ... (30) Read-only file system" an hour after start.
+    local file name user tmpfs uid gid checked=0
+    local -a offenders=()
+    for file in "${REPO_ROOT}"/services/*/compose*.yaml; do
+        while IFS=$'\t' read -r name user tmpfs; do
+            [ -n "${name}" ] || continue
+            checked=$((checked + 1))
+            uid="${user%%:*}" gid="${user##*:}"
+            if [[ ! "${tmpfs}" =~ (^|\|)/var/spool/squid:([^|]*)(\||$) ]]; then
+                offenders+=("${file#"${REPO_ROOT}"/}: ${name} (no /var/spool/squid tmpfs)")
+            elif [[ ",${BASH_REMATCH[2]}," != *",uid=${uid},"* || ",${BASH_REMATCH[2]}," != *",gid=${gid},"* ]]; then
+                offenders+=("${file#"${REPO_ROOT}"/}: ${name} (/var/spool/squid not owned by ${user})")
+            fi
+        done < <(yq -r '(.services // {}) | to_entries[] |
+            select([.value.entrypoint // []] | flatten | map(tostring) | join(" ") | test("squid-gnutls")) |
+            [.key, (.value.user // ""), ((.value.tmpfs // []) | map(tostring) | join("|"))] | @tsv' "${file}")
+    done
+    if [ "${#offenders[@]}" -gt 0 ]; then
+        fail "Squid proxies without a writable netdb directory:$(printf '\n  %s' "${offenders[@]}")"
+    fi
+    [ "${checked}" -ge 5 ] || fail "only ${checked} squid-gnutls services checked"
+}

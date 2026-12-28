@@ -1,0 +1,11 @@
+{
+  "Results": [
+    {
+      "Target": "example.test/new:1 (debian 13)",
+      "Class": "os-pkgs",
+      "Vulnerabilities": [
+        {"VulnerabilityID": "CVE-2026-0005", "PkgName": "libnew", "InstalledVersion": "5.0", "FixedVersion": "5.1", "Status": "fixed", "Severity": "CRITICAL"}
+      ]
+    }
+  ]
+}
