@@ -82,6 +82,9 @@ transforms:
   # - SQL client invocations and every docker/podman exec or run (warehouse
   #   privacy, as Alloy's cloud_filter; owner decision 2026-12-21);
   # - PAM session open/close noise from cron and logind;
+  # - the kernel's veth and bridge-port lines for every container start and
+  #   stop (about 30% of the journal; owner request 2026-12-28). Only the
+  #   exact message shapes below, from identifier "kernel";
   # - lines older than 167 hours, as Alloy did.
   journal_filter:
     type: filter
@@ -97,6 +100,7 @@ transforms:
         !match(msg, r'(?i)(psql|pg_dump|pg_dumpall|pg_restore)\b') &&
         !match(msg, r'(?i)(docker|podman)\b.*(exec|run)\b') &&
         !(match(ident, r'^(CRON|systemd-logind)$') && match(msg, r'pam_unix.*session (opened|closed)')) &&
+        !(ident == "kernel" && match(msg, r'^(?:(?:br-[0-9a-f]+|docker0): port \d+\(veth[0-9a-f]+\) entered (?:blocking|disabled|forwarding|learning|listening) state|veth[0-9a-f]+(?: \(unregistering\))?: (?:entered|left) (?:allmulticast|promiscuous) mode|veth[0-9a-f]+: renamed from eth\d+|eth\d+: renamed from veth[0-9a-f]+)$')) &&
         to_unix_timestamp(now()) - to_unix_timestamp(ts) <= 601200
 
 sinks:

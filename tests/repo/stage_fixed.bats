@@ -1,7 +1,9 @@
 #!/usr/bin/env bats
 # Lefthook stage_fixed commands re-stage their fixes, so their scope and guards
 # must hold in the staged configuration. Every config is read from the Git index
-# (`git show :<path>`) so the result reflects what will be committed.
+# (`git show :<path>`) so the result reflects what will be committed. The shared
+# formatter hooks live in the synced .lefthook/shared.toml and are tested in
+# DevSecNinja/.github.
 
 setup() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
@@ -19,22 +21,6 @@ lefthook_command() {
         found && /^\[/ { exit }
         found { print }
     '
-}
-
-@test "dprint hook globs cover root-level and nested Markdown" {
-    local glob
-    glob="$(lefthook_command dprint | grep -E '^glob[[:space:]]*=')"
-    # Lefthook's default matcher needs a directory for "**/", so root files need "*.md".
-    [[ "${glob}" == *'"*.md"'* ]]
-    [[ "${glob}" == *'"**/*.md"'* ]]
-}
-
-@test "dprint hook re-stages fixes and tolerates excluded-only commits" {
-    local command
-    command="$(lefthook_command dprint)"
-    grep -qE '^stage_fixed[[:space:]]*=[[:space:]]*true' <<<"${command}"
-    # A commit staging only dprint.json-excluded files makes dprint exit 14 without --allow-no-files.
-    grep -qE '^run[[:space:]]*=.*dprint fmt --allow-no-files -- \{staged_files\}' <<<"${command}"
 }
 
 @test "docs dprint config excludes the docs/services symlinks" {
