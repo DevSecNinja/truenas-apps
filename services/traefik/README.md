@@ -43,7 +43,7 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 | - | - |
 | `traefik-init` | One-shot init: creates `acme.json`, chowns `./data/acme` to `3100:3100`, sets `600` permissions |
 | `traefik` | Reverse proxy — routes traffic to all services, manages TLS certificates |
-| `traefik-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`) |
+| `traefik-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `LOG_LEVEL=warning`) |
 
 ### Config Structure
 

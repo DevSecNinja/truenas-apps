@@ -28,7 +28,7 @@ With 20+ services running, you need a single entry point that shows what's avail
 | Container | Role |
 | - | - |
 | `homepage` | Dashboard web UI — reads config from `./config` (`:ro`) and discovers services via Docker labels |
-| `homepage-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `POST=0`) |
+| `homepage-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `POST=0`, `LOG_LEVEL=warning`) |
 
 ### Config Management
 

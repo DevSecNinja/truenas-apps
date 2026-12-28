@@ -144,6 +144,7 @@ filesystem with a `/run` tmpfs, a memory limit and `pids_limit: 100`. It mounts
 | `CONTAINERS` | `1` | List and inspect containers |
 | `EVENTS` | `1` | Follow container start and stop events |
 | `INFO` | `1` | Docker engine info at source start-up |
+| `LOG_LEVEL` | `warning` | Drops HAProxy's per-request access lines, including 403 denials; set `info` temporarily to debug |
 | `PING` | `1` | The proxy's own health check |
 | `POST` | `0` | No write operations |
 | `VERSION` | `1` | Docker API version negotiation |
