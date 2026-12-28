@@ -76,7 +76,16 @@ Vector ships these logs to the local VictoriaLogs. In the VictoriaLogs UI, run t
 {host="svlnas", container="gatus"} ~"(?i)alert|email|smtp"
 ```
 
-No alert lines during an outage usually means the endpoint never reached 5 consecutive failures, or it has no alerts configured.
+The log shows only send problems at `GATUS_LOG_LEVEL=WARN` (see [Logging](#logging)), so missing alert lines do not prove that nothing was sent. With `INFO` set, no alert lines during an outage usually means the endpoint never reached 5 consecutive failures, or it has no alerts configured.
+
+### Logging
+
+The `gatus` service sets `GATUS_LOG_LEVEL=WARN`. Upstream accepts `DEBUG`, `INFO`, `WARN`, `ERROR` and `FATAL`, with `INFO` as the default. At `INFO` Gatus writes one `[watchdog.executeEndpoint] Monitored ... success=...` line per check run, about 76k lines a day.
+
+- **Dropped**: the per-check lines, including failed checks (`success=false`, about 1,040 in 7 days), and the "Sending ... alert because ... has been TRIGGERED/RESOLVED" lines, which are also `INFO`.
+- **Kept**: `WARN` and `ERROR` lines, such as "Canceling current execution" on config reloads, "Not sending alert ... because the provider wasn't configured properly", "Failed to send an alert" and storage errors.
+
+Check results remain in the Gatus UI, the PostgreSQL storage and the `/metrics` endpoint (`metrics: true` in `config/config.yaml`), and alerts are still delivered. A vmagent scrape job for `/metrics` is planned separately. To debug, set `GATUS_LOG_LEVEL=INFO` or `DEBUG` temporarily and redeploy.
 
 ### Sidecar Build
 
