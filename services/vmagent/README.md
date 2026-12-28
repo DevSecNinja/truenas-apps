@@ -480,7 +480,9 @@ AirTrail Custom App must be running, as it had to be for Alloy.
     - In the VictoriaMetrics UI, `up{host="svlnas"}` returns `1` for
         `integrations/node_exporter`, `traefik`, `postgres_airtrail`,
         `postgres_dawarich`, `postgres_immich`, `postgres_outline`,
-        `postgres_warehouse`, `victoria-logs`, `vector-syslog` and `vmagent`.
+        `victoria-logs`, `vector-syslog` and `vmagent`. There is no
+        `postgres_warehouse` job until the warehouse's
+        [first deployment](warehouse.md#rollout-after-merge).
     - `count by (job) ({host="svlnas"})` returns series for each of those
         jobs.
 

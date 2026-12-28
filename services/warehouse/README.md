@@ -1558,7 +1558,7 @@ On `svlnas`, the aliases must already be sourced from
     - `warehouse-load` exited `0`; the backup starts only after it.
     - `warehouse-db-backup` exited `0` and the `dccd-all` backup check confirms
         job `01`.
-    - `up{job="postgres_warehouse"}` is `1` in Grafana Cloud.
+    - `up{job="postgres_warehouse"}` is `1` in the VictoriaMetrics UI.
 
 ### Loader Rollout
 
