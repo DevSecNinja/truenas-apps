@@ -1,0 +1,14 @@
+---
+# Always-firing heartbeat (issue #1655). Alertmanager routes it away from
+# email; the Gatus bridge (#1658) turns it into a dead man's switch for the
+# whole vmalert to Alertmanager path.
+groups:
+  - name: meta
+    interval: 1m
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: Alerting pipeline heartbeat; this alert always fires.

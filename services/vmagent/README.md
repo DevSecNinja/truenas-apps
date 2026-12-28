@@ -124,6 +124,7 @@ when `./config` changes; see
 | `vmagent-frontend` | `vmagent` (reserved `172.30.100.146`), Traefik | IPv4-only bridge owned by this stack, pinned to `172.30.100.144/29`. vmagent scrapes Traefik's `:8082` metrics entrypoint; Traefik serves the monitor router |
 | `vmagent-backend` | `vmagent`, `node-exporter` | Internal IPv4-only bridge owned by this stack; the only path to node_exporter |
 | `victoria-backend` | `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal network owned by the [Victoria](victoria.md) stack; vmagent's write path and its scrape path to VictoriaLogs and `vector-syslog` |
+| `alerting-backend` | `vmagent`, `alertmanager`, `vmalert-metrics`, `vmalert-logs` | Internal network owned by the [Alerting](alerting.md) stack; vmagent's scrape path to vmalert and Alertmanager |
 | `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each app's `<app>-db-exporter` | External internal networks next to each database; vmagent scrapes the exporter on `:9187` |
 | None | `vmagent-init` | `network_mode: none` |
 
@@ -139,8 +140,9 @@ database port, but it holds no database credentials: each exporter carries
 its own.
 
 `_bootstrap` creates `dawarich-backend` and `warehouse-backend`. The
-AirTrail, Immich and Outline stacks create their own backend networks, and the
-Victoria stack creates `victoria-backend`. dccd retries vmagent after the
+AirTrail, Immich and Outline stacks create their own backend networks, the
+Victoria stack creates `victoria-backend`, and the Alerting stack creates
+`alerting-backend`. dccd retries vmagent after the
 other apps when an external network does not exist yet. Traefik joining the
 new `vmagent-frontend` needs no DCCD pause: only a change to an existing
 network does (see
@@ -157,8 +159,8 @@ write samples into VictoriaMetrics through vmagent's remote write. vmagent
 therefore listens only on `127.0.0.1:8429`, for its own `vmagent` scrape
 job, and on `172.30.100.146:8429`, an address reserved for it on
 `vmagent-frontend`, where Traefik's monitor router forwards Gatus's
-`GET /health`. It does not listen on `victoria-backend` or the five app
-backend networks, so the databases, apps and exporters there cannot reach
+`GET /health`. It does not listen on `victoria-backend`, `alerting-backend`
+or the five app backend networks, so the databases, apps and exporters there cannot reach
 it. `config.bats` pins the bind and the reserved address. A runtime check on
 2026-12-22 confirmed it: a push from `warehouse-backend` and from
 `victoria-backend` got "Connection refused", `/health` answered on
@@ -196,6 +198,8 @@ outage does not lose samples until the queue is full.
 | `postgres_warehouse` | `warehouse-db-exporter:9187` | `warehouse-db` | `warehouse-backend` |
 | `victoria-logs` | `victoria-logs:9428` | `victoria-logs` | `victoria-backend` |
 | `vector-syslog` | `vector-syslog:9598` | `vector-syslog` | `victoria-backend` |
+| `vmalert` | `vmalert-metrics:8880`, `vmalert-logs:8880` | `vmalert-metrics`, `vmalert-logs` | `alerting-backend` |
+| `alertmanager` | `alertmanager:9093` | `alertmanager` | `alerting-backend` |
 | `vmagent` | `localhost:8429` | `vmagent` | None (self) |
 
 `vector-syslog` serves one counter, `truenas_syslog_received_lines_total`,

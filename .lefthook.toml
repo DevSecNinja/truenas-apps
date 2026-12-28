@@ -167,7 +167,7 @@ glob = ["services/vmagent/**", "services/alloy/config/metrics.alloy", "services/
 [pre-commit.commands.alerting-tests]
 # Fast offline guard: Alertmanager hardening, networks, routing and the config renderer.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/alerting"
-glob = ["services/alerting/**", "services/traefik/compose.yaml", "services/adguard/config/unbound/conf.d/a-records.conf", "truenas-apps.json", "tests/alerting/**", "tests/setup_libs.sh"]
+glob = ["services/alerting/**", "services/vmagent/compose.yaml", "services/vmagent/config/scrape.yml", "services/traefik/compose.yaml", "services/adguard/config/unbound/conf.d/a-records.conf", "truenas-apps.json", "tests/alerting/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
