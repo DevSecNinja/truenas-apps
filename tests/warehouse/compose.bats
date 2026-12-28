@@ -150,11 +150,16 @@ q() {
     [ "$(q '.services."warehouse-init".volumes | join(",")')" = "./data:/data" ]
 }
 
-@test "vmagent scrapes the exporter on svlnas only" {
+@test "vmagent joins the network but scrapes nothing until the first deployment" {
     local vmagent="${REPO_ROOT}/services/vmagent"
     grep -qx 'warehouse-backend' < <(yq -r '.services.vmagent.networks | keys | .[]' "${vmagent}/compose.yaml")
     [ "$(yq -r '.networks."warehouse-backend".external' "${vmagent}/compose.yaml")" = "true" ]
-    [ "$(yq -r '.scrape_configs[] | select(.job_name == "postgres_warehouse") | .static_configs[0].targets[0]' "${vmagent}/config/scrape.yml")" = "warehouse-db-exporter:9187" ]
+    # Re-add postgres_warehouse (warehouse-db-exporter:9187) with the first
+    # deployment and flip this check; see the README's rollout. A failed query
+    # prints nothing, so require success and an explicit count of zero.
+    run yq -r '[.scrape_configs[] | select(.job_name == "postgres_warehouse")] | length' "${vmagent}/config/scrape.yml"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "0" ]
     # Alloy no longer joins the warehouse network on any host.
     if grep -qx 'warehouse-backend' < <(yq -r '.services.alloy.networks[]' "${REPO_ROOT}/services/alloy/compose.yaml"); then
         echo "Alloy must not join warehouse-backend"
