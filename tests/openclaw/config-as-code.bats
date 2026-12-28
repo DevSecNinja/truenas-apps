@@ -153,3 +153,10 @@ run_check() {
   assert_output --partial 'mcp.servers must be exactly'
   assert_output --partial 'agents.entries.main.tools must be'
 }
+
+@test "a relative include of the tracked config does not get the pre-migration exemption" {
+  run_check '{ mcp: { servers: { $include: "../../../opt/openclaw-config/mcp-servers.json5" } } }'
+  assert_failure
+  assert_output --partial 'mcp.servers must be exactly'
+  assert_output --partial 'agents.entries.main.tools must be'
+}

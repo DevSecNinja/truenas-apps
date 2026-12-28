@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 
 // The image's app directory; tests point these at a stub.
 const APP_DIR = process.env.OPENCLAW_CHECK_APP_DIR ?? "/app";
@@ -20,6 +21,8 @@ const SOURCE = process.env.OPENCLAW_CHECK_SOURCE ?? "/opt/openclaw-data/openclaw
 const STATE_DIR = `${process.env.HOME}/.openclaw`;
 const CONFIG = `${STATE_DIR}/openclaw.json`;
 const ROOT = "/opt/openclaw-config";
+// Where the gateway itself reads openclaw.json (compose.yaml).
+const GATEWAY_CONFIG_DIR = "/home/node/.openclaw";
 // Every config path the repository owns, and the tracked file it must include.
 const INCLUDES = {
     "mcp.servers": "mcp-servers.json5",
@@ -91,7 +94,8 @@ const includesTracked = (value) => {
     }
     const target = value.$include;
     const targets = Array.isArray(target) ? target : [target];
-    if (targets.some((entry) => typeof entry === "string" && entry.startsWith(`${ROOT}/`))) {
+    // Relative targets resolve against the gateway's config directory, as in OpenClaw.
+    if (targets.some((entry) => typeof entry === "string" && resolve(GATEWAY_CONFIG_DIR, entry).startsWith(`${ROOT}/`))) {
         return true;
     }
     return Object.values(value).some(includesTracked);

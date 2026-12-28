@@ -731,6 +731,18 @@ fails the deploy (Docker Compose 5.8.1):
 - **Gateway definition unchanged**: the running gateway is left alone.
 - **Gateway definition changed** (new image or `config.sha256`): Compose has already replaced the container, and the new one is not started (it stays `created`). After an image bump or a tracked config change the gateway is therefore down until the cause is fixed. Without the check, the gateway would have crash-looped or started without the integration in the same situation.
 
+The check is a startup gate, not the policy review. OpenClaw watches the
+included files, so a merged change that DCCD pulls (also during a deployment
+of another app) can reach the running gateway by hot reload before the next
+OpenClaw deploy runs the check. OpenClaw rejects an invalid edit and keeps the
+last good runtime ("Invalid edits leave the last good runtime active", hot
+reload docs). The policy content itself (the `main` deny list, the allow lists
+against the tool filters, the `${VAR}` references) is enforced by
+`tests/openclaw/config-as-code.bats` in CI before the merge, and the pointers
+live in `openclaw.json`, which a pull does not change. Turning hot reload off
+(`gateway.reload.mode`) would close the window but also defer every Control UI
+change to a restart, so it is not set.
+
 ### One-time migration
 
 The migration replaces the managed paths in the live `openclaw.json` with the
