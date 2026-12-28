@@ -3,8 +3,11 @@
 # Applied automatically by dccd.sh -S svlazext on top of compose.yaml.
 #
 # Overrides:
-# - command: run the config directory so journal.alloy (the host journal
-#   pipeline) loads here; svlnas runs config.alloy alone.
+# - command: run the config directory so metrics.alloy (host, Traefik and
+#   Alloy metrics) and journal.alloy (the host journal pipeline) load here;
+#   svlnas runs config.alloy alone.
+# - volumes and group_add: the host journal and the host filesystem for
+#   those two pipelines.
 # - HOSTNAME_OVERRIDE so metrics/logs from this host get the correct
 #   `host="svlazext"` label in Grafana Cloud.
 # - Labels: route Traefik via the svlazext-only DNS name (alloy-ext.*) and
@@ -18,8 +21,8 @@ services:
       - METRICS_WRITE_URL=${GRAFANA_PROM_URL:-}
       - METRICS_WRITE_USERNAME=${GRAFANA_PROM_USERNAME:-}
       - METRICS_WRITE_PASSWORD=${GRAFANA_PROM_PASSWORD:-}
-    # Run the whole config directory: config.alloy plus journal.alloy, the
-    # host journal pipeline. svlnas runs config.alloy alone (compose.yaml).
+    # Run the whole config directory: config.alloy plus metrics.alloy and
+    # journal.alloy. svlnas runs config.alloy alone (compose.yaml).
     command: !override
       - "run"
       - "--server.http.listen-addr=0.0.0.0:12345"
@@ -37,14 +40,10 @@ services:
       - /var/log/journal:/var/log/journal:ro
       - /run/log/journal:/run/log/journal:ro
       - /etc/machine-id:/etc/machine-id:ro
-    # airtrail, dawarich, immich, outline, warehouse and victoria are not deployed on svlazext, so their *-backend
-    # networks (declared external in compose.yaml) do not exist on this host.
-    # Override the list to drop them; the unused external declarations in the
-    # top-level `networks:` map are silently ignored as long as no service
-    # references them.
-    networks: !override
-      - alloy-frontend
-      - alloy-backend
+      # Host filesystem for prometheus.exporter.unix (metrics.alloy).
+      - /:/host/rootfs:ro,rslave
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
     labels: !override
       # Homepage
       - homepage.group=Infrastructure

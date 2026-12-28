@@ -21,5 +21,5 @@
     ".specify/**",
     ".venv*/**"
   ],
-  "plugins": ["https://plugins.dprint.dev/markdown-0.31.0.wasm"]
+  "plugins": ["https://plugins.dprint.dev/markdown-0.31.1.wasm"]
 }

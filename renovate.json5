@@ -14,6 +14,14 @@
     "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
   ],
   schedule: ["at any time"],
+  // The shared base config also sets ignorePaths, and Renovate replaces this
+  // option instead of merging it, so its SOPS entry is repeated here. The
+  // image-security test fixtures use fake example.test images that no registry
+  // serves; looking them up fails the weekly Renovate health check (#1720).
+  ignorePaths: [
+    "**/*.sops.*",
+    "tests/image-security/fixtures/**",
+  ],
   // Make room for updates alongside long-lived cooldown branches.
   // branchConcurrentLimit inherits this cap; the hourly limit is unchanged.
   prConcurrentLimit: 20,
@@ -171,9 +179,15 @@
       versioning: "regex:^release-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
     },
     {
-      description: "Freeze Traefik update candidates while they complete the cooldown",
+      // DHI re-pushes exact tags often (dhi.io/playwright 1.66.1 got five new
+      // digests in four days). Under the shared rebaseWhen "conflicted", each
+      // re-push rewrote the open docker-gated- branch and restarted its 14-day
+      // pr-cooldown, so candidates such as #1030 (alloy) and #1035 (playwright)
+      // never finished their soak. "never" keeps a candidate's HEAD until it
+      // merges; the next run then proposes the newest version.
+      description: "Freeze dhi.io update candidates while they complete the cooldown",
       matchDatasources: ["docker"],
-      matchPackageNames: ["dhi.io/traefik"],
+      matchPackageNames: ["dhi.io/**"],
       rebaseWhen: "never",
     },
     {
@@ -213,6 +227,9 @@
         "ghcr.io/bitwarden/lite",
         "ghcr.io/devsecninja/excalidraw",
         "ghcr.io/devsecninja/config-sidecar",
+        "ghcr.io/devsecninja/jwt-gate",
+        "ghcr.io/victoriametrics/mcp-victoriametrics",
+        "ghcr.io/victoriametrics/mcp-victorialogs",
       ],
       overrideDatasource: "custom.first-seen",
       // Custom datasources have no default versioning.
@@ -259,12 +276,48 @@
       addLabels: ["merge: manual"],
     },
     {
+      // Self-built edge gate (services/jwt-gate/README.md): it decides who
+      // reaches the gated APIs, so every new tag needs owner review after
+      // its soak. Name only, so it still matches after the ledger rule's
+      // datasource override.
+      description: "Require owner review for the self-built jwt-gate image",
+      matchPackageNames: ["ghcr.io/devsecninja/jwt-gate"],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // Agents read host metrics and logs through these MCP servers. Every new
+      // digest needs a fresh artifact review after its soak: tool list,
+      // read-only flags, and the BusyBox exception, which is pinned to the
+      // reviewed package versions (services/victoria/README.md). Name only,
+      // so it still matches after the ledger rule's datasource override.
+      description: "Require owner review for the Victoria MCP server images",
+      matchPackageNames: [
+        "ghcr.io/victoriametrics/mcp-victoriametrics",
+        "ghcr.io/victoriametrics/mcp-victorialogs",
+      ],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
       // OpenClaw runs this MCP server with a Karakeep API key. Review every
       // bump (release notes, tool list, toolFilter names) before merging, and
       // keep it on the same version as the deployed Karakeep server image.
       description: "Require owner review for the OpenClaw Karakeep MCP server package",
       matchManagers: ["npm"],
       matchFileNames: ["services/openclaw/karakeep-mcp/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // OpenClaw runs mcp-remote with the TREK machine client secret, and its
+      // --header-command, --no-oauth and --allow-http flags are part of the
+      // read-only setup. Review every bump (release notes, those flags, the
+      // bundled dependencies) before merging (services/openclaw/README.md).
+      description: "Require owner review for the OpenClaw TREK MCP bridge package",
+      matchManagers: ["npm"],
+      matchFileNames: ["services/openclaw/trek-mcp/package.json"],
       automerge: false,
       groupName: null,
       addLabels: ["merge: manual"],

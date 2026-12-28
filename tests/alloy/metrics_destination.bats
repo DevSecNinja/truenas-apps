@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
-# Metrics destination per host: svlnas writes to the local VictoriaMetrics
-# over the internal victoria-backend network, without credentials. svlazext
-# keeps Grafana Cloud until it has its own store (issue #1523). Offline: reads
-# tracked files only.
+# Alloy's metrics pipeline (metrics.alloy) runs on svlazext only and writes to
+# Grafana Cloud until svlazext has its own store (issue #1523). svlnas metrics
+# come from vmagent (tests/vmagent). Offline: reads tracked files only.
 
 setup_file() {
     command -v yq >/dev/null || {
@@ -16,7 +15,7 @@ setup() {
     load '../libs/bats-assert/load'
 
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-    CONFIG="${REPO_ROOT}/services/alloy/config/config.alloy"
+    CONFIG="${REPO_ROOT}/services/alloy/config/metrics.alloy"
     COMPOSE="${REPO_ROOT}/services/alloy/compose.yaml"
     OVERRIDE="${REPO_ROOT}/services/alloy/compose.svlazext.yaml"
 }
@@ -35,26 +34,36 @@ setup() {
     assert_output --partial 'url = sys.env("METRICS_WRITE_URL")'
 }
 
-@test "svlnas writes to the local VictoriaMetrics without credentials" {
+@test "svlnas Alloy has no metrics pipeline, host access or scrape networks" {
+    local base="${REPO_ROOT}/services/alloy/config/config.alloy"
+    [ "$(yq -r '.services.alloy.command[-1]' "${COMPOSE}")" = "/etc/alloy/config.alloy" ]
+    run grep -cE '^prometheus\.' "${base}"
+    assert_output "0"
     run yq -r '.services.alloy.environment[]' "${COMPOSE}"
-    assert_line 'METRICS_WRITE_URL=http://victoria-metrics:8428/api/v1/write'
-    assert_line 'METRICS_WRITE_USERNAME='
-    assert_line 'METRICS_WRITE_PASSWORD='
-    run yq -r '.services.alloy.networks[]' "${COMPOSE}"
-    assert_line 'victoria-backend'
-    [ "$(yq -r '.networks."victoria-backend".external' "${COMPOSE}")" = "true" ]
-    local victoria="${REPO_ROOT}/services/victoria/compose.yaml"
-    [ "$(yq -r '.networks."victoria-backend".internal' "${victoria}")" = "true" ]
-    [ "$(yq -r '.networks."victoria-backend".enable_ipv6' "${victoria}")" = "false" ]
-    run yq -r '.services."victoria-metrics".networks[]' "${victoria}"
-    assert_line 'victoria-backend'
+    refute_line --regexp '^METRICS_WRITE_'
+    run yq -r '.services.alloy.volumes[]' "${COMPOSE}"
+    refute_line --regexp '^/(proc|sys)?:'
+    run yq -r '.services.alloy.networks | join(",")' "${COMPOSE}"
+    assert_output 'alloy-frontend,alloy-backend'
+    run yq -r '.networks | keys | join(",")' "${COMPOSE}"
+    assert_output 'alloy-frontend,alloy-backend'
 }
 
-@test "svlazext keeps Grafana Cloud and does not join victoria-backend" {
+@test "svlazext runs metrics.alloy to Grafana Cloud with the host mounts" {
+    [ "$(yq -r '.services.alloy.command[-1]' "${OVERRIDE}")" = "/etc/alloy" ]
     run yq -r '.services.alloy.environment[]' "${OVERRIDE}"
     assert_line 'METRICS_WRITE_URL=${GRAFANA_PROM_URL:-}'
     assert_line 'METRICS_WRITE_USERNAME=${GRAFANA_PROM_USERNAME:-}'
     assert_line 'METRICS_WRITE_PASSWORD=${GRAFANA_PROM_PASSWORD:-}'
-    run yq -r '.services.alloy.networks[]' "${OVERRIDE}"
-    refute_line 'victoria-backend'
+    run yq -r '.services.alloy.volumes[]' "${OVERRIDE}"
+    assert_line '/:/host/rootfs:ro,rslave'
+    assert_line '/proc:/host/proc:ro'
+    assert_line '/sys:/host/sys:ro'
+    run yq -r '.services.alloy.networks // [] | .[]' "${OVERRIDE}"
+    refute_output --partial 'victoria-backend'
+}
+
+@test "Postgres and GitHub scrapes are gone from Alloy" {
+    run grep -lE 'postgres_|prometheus\.exporter\.github|GITHUB_API_TOKEN' "${REPO_ROOT}"/services/alloy/config/*.alloy
+    assert_output ""
 }

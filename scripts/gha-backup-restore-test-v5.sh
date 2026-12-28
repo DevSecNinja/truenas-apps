@@ -20,10 +20,11 @@
 #                nfrastack/db-backup#608).
 #
 # Every backup scenario checks: exit code 0, exactly one job start and one
-# completion in the log (no second run: `backup-now` must not be passed), exactly
-# one *.age artifact, no plaintext dump left behind, the AGE header,
-# mode 600, the expected owner, the SHA1 in the JSON sidecar, decryption with
-# the identity, and a restore into a fresh database with sentinel checks.
+# completion in the log (no second run: `backup-now` must not be passed), no
+# error or execution-journal warning, exactly one *.age artifact, no plaintext
+# dump left behind, the AGE header, mode 600, the expected owner, the SHA1 and
+# the post-quantum recipient in the JSON sidecar, decryption with the identity,
+# and a restore into a fresh database with sentinel checks.
 #
 # Container logs are written to ${V5_LOG_DIR:-/tmp/db-backup-v5-logs} so the
 # workflow can upload them as evidence for the dccd.sh v5 log patterns.
@@ -47,7 +48,15 @@ set -euo pipefail
 # renovate: datasource=docker depName=docker.io/library/postgres
 POSTGRES_IMAGE="docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b"
 # renovate: datasource=docker depName=docker.io/nfrastack/db-backup
-DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.1.0@sha256:ba22f39d350e84a0f68cb7395b4ac813c0d1c1fbbb92dd5937050e45b84d7942"
+DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.2.0@sha256:947ca860df6379ea85863985c0e3c10b66ac37fb08d81b37cd47244f782c8c54"
+# 5.2.0 opens an execution journal in its state directory: the config value,
+# then DBBACKUP_HOME, then /var/lib/dbb if writable, else $HOME/.local/state/dbb.
+# DBBACKUP_USER keeps HOME=/root, so a non-root run fails with "mkdir
+# /root/.local: permission denied", and journal.enabled: false panics instead
+# (nfrastack/db-backup#616, #617). Point the state directory at a path every
+# backup identity can write.
+# https://github.com/nfrastack/db-backup/blob/5.2.0/src/internal/config/config.go
+DBBACKUP_HOME_DIR="/tmp/dbb"
 
 # Used only when age is not on PATH (the TrueNAS host). Renovate bumps the
 # version; update AGE_SHA256 from the release's linux-amd64 asset digest.
@@ -213,7 +222,7 @@ run_backup() {
     shift 4
     BACKUP_RC=0
     docker run --rm --name "${PREFIX}-${name}" "${LABELS[@]}" \
-        -e MODE=MANUAL -e MANUAL_RUN_FOREVER=FALSE -e SETUP_TYPE=MANUAL \
+        -e MODE=MANUAL -e MANUAL_RUN_FOREVER=FALSE -e SETUP_TYPE=MANUAL -e DBBACKUP_HOME="${DBBACKUP_HOME_DIR}" \
         -e DB_BACKUP_AGE_RECIPIENT="${AGE_RECIPIENT}" -e DB_PASS="${pass}" \
         -v "${config}:/config/db-backup.yml:ro" -v "${backup_dir}:/backup" \
         "$@" "${DB_BACKUP_V5_IMAGE}" >"${LOG_DIR}/${name}.log" 2>&1 || BACKUP_RC=$?
@@ -221,17 +230,19 @@ run_backup() {
 
 # expect_one_successful_run <name> — exit 0, one start, one completion.
 expect_one_successful_run() {
-    local log="${LOG_DIR}/${1}.log" started completed failed
+    local log="${LOG_DIR}/${1}.log" started completed failed journal
     if [ "${BACKUP_RC}" -ne 0 ]; then
         cat "${log}" >&2
         die "${1}: backup container exited ${BACKUP_RC}"
     fi
     started="$(grep -c 'job=db01 type=backup status=started' "${log}" || true)"
     completed="$(grep -c 'job=db01 type=backup status=complete ' "${log}" || true)"
-    failed="$(grep -c 'status=fail' "${log}" || true)"
-    if [ "${started}" != 1 ] || [ "${completed}" != 1 ] || [ "${failed}" != 0 ]; then
+    failed="$(grep -c -e 'status=fail' -e '\[ERROR\] session=' "${log}" || true)"
+    # Logged when the journal can't open (non-root without DBBACKUP_HOME) or is disabled.
+    journal="$(grep -c 'execution journal' "${log}" || true)"
+    if [ "${started}" != 1 ] || [ "${completed}" != 1 ] || [ "${failed}" != 0 ] || [ "${journal}" != 0 ]; then
         cat "${log}" >&2
-        die "${1}: expected one start and one completion, got started=${started} completed=${completed} failed=${failed}"
+        die "${1}: expected one start and one completion, got started=${started} completed=${completed} failed=${failed} journal=${journal}"
     fi
 }
 
@@ -273,6 +284,9 @@ check_artifact() {
     sum="$(sha1sum "${DUMP_FILE}")"
     want="$(jq -r '.checksums.uncompressed_sha1' "${artifact}.json")"
     [ "${sum%% *}" = "${want}" ] || die "uncompressed_sha1 ${want} != ${sum%% *}"
+    # The same recipients check dccd.sh -B runs on the host.
+    want="$(jq -r '.encryption.recipients | sort | join(",")' "${artifact}.json")"
+    [ "${want}" = "${AGE_RECIPIENT}" ] || die "the JSON sidecar does not list exactly the test recipient"
 }
 
 seed_postgres() {
@@ -426,14 +440,13 @@ SQL
 mkdir -p "${LOG_DIR}"
 [[ "${BACKUP_IDS}" =~ ^[0-9]+:[0-9]+$ ]] || die "V5_BACKUP_UID must be <uid>:<gid> with numeric values, got '${BACKUP_IDS}'"
 ensure_age
-# db-backup 5.1.0 encrypts with an age library that rejects post-quantum
-# (age1pq1) recipients, which age-keygen 1.4+ generates by default. Fall back
-# for age-keygen before 1.3, which has no -pq flag and only makes X25519 keys.
-age-keygen -pq=false -o "${WORK_DIR}/identity.txt" 2>/dev/null ||
-    age-keygen -o "${WORK_DIR}/identity.txt" 2>/dev/null
+# Production recipients are post-quantum (hybrid ML-KEM-768 + X25519,
+# age1pq1...), which db-backup 5.2.0+ accepts. age-keygen before 1.3 has no -pq.
+age-keygen -pq -o "${WORK_DIR}/identity.txt" 2>/dev/null ||
+    die "age-keygen can't make a post-quantum key; it needs age 1.3 or later"
 AGE_RECIPIENT="$(age-keygen -y "${WORK_DIR}/identity.txt")"
-[[ "${AGE_RECIPIENT}" == age1* && "${AGE_RECIPIENT}" != age1pq1* ]] ||
-    die "expected an X25519 age recipient, got '${AGE_RECIPIENT:0:12}...'"
+[[ "${AGE_RECIPIENT}" == age1pq1* ]] ||
+    die "expected a post-quantum age recipient, got '${AGE_RECIPIENT:0:12}...'"
 for name in "${PG_SOURCE}" "${PG_RESTORE}"; do
     if docker container inspect "${name}" >/dev/null 2>&1; then
         die "container ${name} already exists (another run?); set V5_PREFIX to a unique value"

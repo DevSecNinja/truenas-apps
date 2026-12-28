@@ -34,8 +34,8 @@ _No services currently tunneled. The `hadiscover` API was retired on 2026-05-17.
 
 ### Services
 
-| Container     | Role                                                        |
-| ------------- | ----------------------------------------------------------- |
+| Container | Role |
+| - | - |
 | `cloudflared` | Cloudflare Tunnel agent — maintains outbound tunnel to edge |
 
 ## Secrets

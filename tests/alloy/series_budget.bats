@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # Series trimmed for Grafana Cloud Free's 10k active-series budget are dropped
-# only on svlazext, which still writes to Grafana Cloud. svlnas writes to its
-# local VictoriaMetrics and keeps them (issue #1523). The simulator applies
+# only on svlazext, which still writes to Grafana Cloud. metrics.alloy runs on
+# svlazext alone; the svlnas rows prove each drop is scoped to svlazext
+# (svlnas metrics come from vmagent, issue #1612). The simulator applies
 # every `action = "drop"` rule of each prometheus.relabel block in order, with
 # the `host` label the block sets first.
 #
@@ -19,7 +20,7 @@ setup() {
     load '../libs/bats-support/load'
     load '../libs/bats-assert/load'
 
-    CONFIG="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/services/alloy/config/config.alloy"
+    CONFIG="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/services/alloy/config/metrics.alloy"
 }
 
 # Prints "<block> <host> <series> DROPPED|KEPT" for each
@@ -79,14 +80,11 @@ EOF
     done
 }
 
-@test "core series and Postgres per-table statistics are kept on both hosts" {
+@test "core series are kept on both hosts" {
     run _relabel <<'EOF'
 host node_cpu_seconds_total
 alloy_self up
 traefik traefik_router_request_duration_seconds_count
-postgres_warehouse pg_stat_user_tables_n_live_tup
-postgres_immich pg_statio_user_tables_heap_blks_hit
-postgres_airtrail pg_stat_user_indexes_idx_scan
 EOF
     assert_success
     refute_output --partial DROPPED

@@ -1,6 +1,6 @@
 ---
 services:
-  # jgraph/drawio is a stateless Jetty-based web application. It has no
+  # jgraph/drawio is a stateless Tomcat-based web application. It has no
   # persistent volumes and requires no init container — all writable paths are
   # covered by tmpfs mounts. The image does not support PUID/PGID env vars;
   # the process is launched under the hardcoded user: directive instead.
@@ -30,8 +30,14 @@ services:
       - ALL
     read_only: true
     tmpfs:
-      # Java / Jetty write temp and work files to /tmp at runtime
+      # Java writes temp files to /tmp at runtime
       - /tmp
+      # Tomcat writes its file logs (including a daily access log), compiled
+      # work files and per-host deployment directory here. Without them it
+      # logs SEVERE Read-only file system errors and NullPointerExceptions.
+      - /usr/local/tomcat/logs:size=64m,uid=3119,gid=3119,mode=0700
+      - /usr/local/tomcat/work:size=64m,uid=3119,gid=3119,mode=0700
+      - /usr/local/tomcat/conf/Catalina:size=1m,uid=3119,gid=3119,mode=0700
     healthcheck:
       test:
         - "CMD"

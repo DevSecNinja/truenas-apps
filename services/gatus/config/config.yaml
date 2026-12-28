@@ -186,6 +186,22 @@ endpoints:
       - "[STATUS] == 200"
       - "[RESPONSE_TIME] < 1000"
 
+  # Fails when TrueNAS sent no syslog line to vector-syslog for 30 minutes,
+  # or when the counter is missing (issue #1638). The query is
+  # sum(increase(truenas_syslog_received_lines_total[30m])), URL-encoded,
+  # through the victoria-metrics-query-monitor router.
+  - name: TrueNAS syslog - freshness
+    <<: *defaults
+    interval: 5m
+    url: "http://172.30.100.6:8444/api/v1/query?query=sum%28increase%28truenas_syslog_received_lines_total%5B30m%5D%29%29"
+    headers:
+      Host: "victoria-metrics.${DOMAINNAME}"
+    client:
+      ignore-redirect: true
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].data.result[0].value[1] > 0"
+
   - name: UniFi - Inform (TCP)
     <<: *tcp-udp-defaults
     url: "tcp://${IP_SVLNAS}:8080"

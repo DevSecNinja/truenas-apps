@@ -110,6 +110,11 @@
       "account_id": 3146,
       "admin_group_member": false
     },
+    "vmagent": {
+      "account_name": "svc-app-vmagent",
+      "account_id": 3149,
+      "admin_group_member": false
+    },
     "victoria": {
       "account_name": "svc-app-victoria",
       "account_id": 3142,

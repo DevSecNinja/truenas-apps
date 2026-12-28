@@ -41,6 +41,7 @@ teardown() {
     "unifi|3108|false"
     "vector|3146|false"
     "victoria|3142|false"
+    "vmagent|3149|false"
     "warehouse|3139|false"
     "wmbusmeters|3123|false"
   )

@@ -36,7 +36,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html)                             | DNS filtering and ad blocking with Unbound resolver                                                                   |
 | [AirTrail](services/airtrail/README.md)                                                       | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception**       |
-| [Alloy](https://grafana.com/oss/alloy/)                                                       | Telemetry collector — host metrics, container metrics, logs                                                           |
+| [Alloy](https://grafana.com/oss/alloy/)                                                       | Telemetry collector on svlazext only: host and Traefik metrics, container logs and the host journal to Grafana Cloud  |
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/)                         | Self-hosted password manager (SQLite-backed, single container)                                                        |
 | [changedetection.io](https://changedetection.io/)                                             | Website change monitoring with browser fetching and notifications                                                     |
 | [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network                                                        |
@@ -51,6 +51,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Home Assistant](https://www.home-assistant.io/)                                              | Open source home automation platform                                                                                  |
 | [Homepage](https://gethomepage.dev/)                                                          | Customizable dashboard for home lab services                                                                          |
 | [Immich](https://immich.app/)                                                                 | Self-hosted photo and video management                                                                                |
+| [jwt-gate](services/jwt-gate/README.md)                                                       | Pocket ID access-token gate (ForwardAuth) for machine clients such as MCP                                             |
 | [Karakeep](https://karakeep.app/)                                                             | Bookmark manager for links, notes, images, and full-text search                                                       |
 | [Matter Server](https://github.com/home-assistant-libs/python-matter-server)                  | Matter/Thread smart home device bridge                                                                                |
 | [Memos](https://usememos.com/)                                                                | Private note-taking and knowledge service                                                                             |
@@ -70,7 +71,8 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Unifi](https://ui.com/)                                                                      | Ubiquiti network controller with MongoDB backend                                                                      |
 | [Vector](services/vector/README.md)                                                           | Log collector shipping svlnas Docker container logs to the local VictoriaLogs                                         |
 | [Victoria](services/victoria/README.md)                                                       | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs                                                    |
-| [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18, one schema per export source; **foundation only, first deployment pending** |
+| [vmagent](services/vmagent/README.md)                                                         | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics                     |
+| [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
 
 ---
@@ -164,7 +166,6 @@ vm-pool/apps          # root — holds the git repo
 vm-pool/apps/services      # parent for all app datasets
 vm-pool/apps/services/adguard
 vm-pool/apps/services/airtrail      # not provisioned yet (pending PR #1397)
-vm-pool/apps/services/alloy
 vm-pool/apps/services/bitwarden
 vm-pool/apps/services/changedetection
 vm-pool/apps/services/dawarich
@@ -196,6 +197,7 @@ vm-pool/apps/services/tubesync
 vm-pool/apps/services/unifi
 vm-pool/apps/services/vector        # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh after merge)
+vm-pool/apps/services/vmagent       # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
 # ... one dataset per app
@@ -275,6 +277,7 @@ The [dccd.sh](scripts/dccd.sh) script (based on [loganmarchione/dccd](https://gi
 3. Pulls changes if they differ
 4. Decrypts SOPS secrets with Age
 5. Redeploys each TrueNAS app via `docker compose`
+6. Removes images it built locally (`build:`) that no container uses any more, and prunes build cache unused for 7 days (see [Local Build Cleanup](docs/INFRASTRUCTURE.md#local-build-cleanup))
 
 Run it as a TrueNAS cron job:
 

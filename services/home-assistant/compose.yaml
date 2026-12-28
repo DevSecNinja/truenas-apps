@@ -114,6 +114,14 @@ services:
       ## HTTP Services
       - "traefik.http.routers.home-assistant-rtr.service=home-assistant"
       - "traefik.http.services.home-assistant.loadbalancer.server.port=8123"
+      ## Webhooks: the webhook ID in the path is the credential (Companion app,
+      ## Gatus alerts), so this router writes no access log. Otherwise the same
+      ## as home-assistant-rtr.
+      - "traefik.http.routers.home-assistant-webhook-rtr.rule=Host(`home-assistant.${DOMAINNAME}`) && PathPrefix(`/api/webhook/`)"
+      - "traefik.http.routers.home-assistant-webhook-rtr.entrypoints=https"
+      - "traefik.http.routers.home-assistant-webhook-rtr.middlewares=chain-no-auth-home-assistant@file"
+      - "traefik.http.routers.home-assistant-webhook-rtr.service=home-assistant"
+      - "traefik.http.routers.home-assistant-webhook-rtr.observability.accesslogs=false"
       ## Monitoring (Gatus — internal entrypoint only)
       - "traefik.http.routers.home-assistant-monitor.rule=Host(`home-assistant.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.home-assistant-monitor.entrypoints=monitoring"

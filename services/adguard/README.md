@@ -19,9 +19,9 @@ configuration reproducible and auditable.
 
 ## Access
 
-| URL                                 | Description                                             |
-| ----------------------------------- | ------------------------------------------------------- |
-| `https://adguard.${DOMAINNAME}`     | Web UI (Traefik forward-auth)                           |
+| URL | Description |
+| - | - |
+| `https://adguard.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 | `https://adguard-ext.${DOMAINNAME}` | Retained cloud Web UI definition; currently unavailable |
 
 ## Architecture
@@ -67,26 +67,26 @@ The included Unbound config files contain `${VAR}` placeholders for secrets and 
 
 Template files and their purpose:
 
-| Template                                      | Content                                                                                                          |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `config/unbound/conf.d/a-records.conf`        | Local DNS A records for internal hosts (split-horizon)                                                           |
-| `config/unbound/conf.d/server-overrides.conf` | Logging, access control, cache sizing, prefetch, serve-expired, private-domain, split-horizon zone               |
-| `config/unbound/zones.d/forward-zones.conf`   | Forward zones — empty by default (full recursive resolution from root); reserved for special-case zone overrides |
-| `config/unbound/conf.d/remote-control.conf`   | Unbound remote-control settings (mounted directly, no substitution)                                              |
-| `config/unbound/conf.d/cachedb.conf`          | `cachedb:` clause pointing to Redis; the password is substituted at deploy time                                  |
+| Template | Content |
+| - | - |
+| `config/unbound/conf.d/a-records.conf` | Local DNS A records for internal hosts (split-horizon) |
+| `config/unbound/conf.d/server-overrides.conf` | Logging, access control, cache sizing, prefetch, serve-expired, private-domain, split-horizon zone |
+| `config/unbound/zones.d/forward-zones.conf` | Forward zones — empty by default (full recursive resolution from root); reserved for special-case zone overrides |
+| `config/unbound/conf.d/remote-control.conf` | Unbound remote-control settings (mounted directly, no substitution) |
+| `config/unbound/conf.d/cachedb.conf` | `cachedb:` clause pointing to Redis; the password is substituted at deploy time |
 
 The `envsubst.sh` script verifies that no unresolved `${VAR}` placeholders remain after substitution — missing variables in `secret.sops.env` cause the init container to fail loudly rather than starting Unbound with a broken config.
 
 ### Services
 
-| Container               | Role                                                                                                                                                            |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `adguard-unbound-init`  | One-shot init: substitutes `${VAR}` placeholders in Unbound config templates and chowns output to the service identity                                          |
-| `adguard-redis`         | Ephemeral Redis cache backend for Unbound's `cachedb` module, capped at 96 MB with LRU eviction; cache survives Unbound restarts but is lost on Redis restart   |
-| `adguard-unbound`       | Recursive DNS resolver; patches and validates the image's ephemeral include directives before executing the upstream entrypoint                                 |
+| Container | Role |
+| - | - |
+| `adguard-unbound-init` | One-shot init: substitutes `${VAR}` placeholders in Unbound config templates and chowns output to the service identity |
+| `adguard-redis` | Ephemeral Redis cache backend for Unbound's `cachedb` module, capped at 96 MB with LRU eviction; cache survives Unbound restarts but is lost on Redis restart |
+| `adguard-unbound` | Recursive DNS resolver; patches and validates the image's ephemeral include directives before executing the upstream entrypoint |
 | `adguard-unbound-flush` | One-shot sidecar: flushes Unbound's cache for `${DOMAINNAME}` via `unbound-control` — clears stale internal entries without wiping the Redis external DNS cache |
-| `adguard-init`          | One-shot init: copies `AdGuardHome.yaml` from repo config into `data/conf/` and chowns `data/work` and `data/conf` to the service identity                      |
-| `adguard`               | AdGuard Home DNS filter — listens on port 53, forwards to Unbound on the frontend network                                                                       |
+| `adguard-init` | One-shot init: copies `AdGuardHome.yaml` from repo config into `data/conf/` and chowns `data/work` and `data/conf` to the service identity |
+| `adguard` | AdGuard Home DNS filter — listens on port 53, forwards to Unbound on the frontend network |
 
 ### Startup Order
 
@@ -174,25 +174,25 @@ dns-diag plex example.com
 
 Without the aliases, run `bash /mnt/vm-pool/apps/scripts/dns-diagnostics.sh`. Each extra name is looked up through AdGuard (A and AAAA), Unbound and the public resolver, together with AdGuard's filtering verdict. A name without a dot gets `.<DOMAINNAME>` appended.
 
-| Option   | Purpose                                                                                                                              |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `-d DIR` | Repository checkout (default: the checkout holding the script)                                                                       |
-| `-i IP`  | Address AdGuard listens on (default: source address of the default route, then the first global interface outside container bridges) |
-| `-p IP`  | Public resolver for the outside view (default: `1.1.1.1`)                                                                            |
-| `-S`     | Show the real domain instead of `<DOMAINNAME>`                                                                                       |
-| `-h`     | Show help                                                                                                                            |
+| Option | Purpose |
+| - | - |
+| `-d DIR` | Repository checkout (default: the checkout holding the script) |
+| `-i IP` | Address AdGuard listens on (default: source address of the default route, then the first global interface outside container bridges) |
+| `-p IP` | Public resolver for the outside view (default: `1.1.1.1`) |
+| `-S` | Show the real domain instead of `<DOMAINNAME>` |
+| `-h` | Show help |
 
-| Section                       | Checks                                                                                                                                                                                                                                                                                              |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Header                        | Host, time, checkout and Git revision, NAS IP and how it was detected, domain source, public resolver                                                                                                                                                                                               |
-| 1. Containers and images      | `adguard`, `adguard-unbound` and `adguard-redis` healthy; restarts and OOM kills; running image against `compose.yaml` (WARN `deploy pending?` when they differ); one-shot init and flush containers completed                                                                                      |
-| 2. Resolution through AdGuard | `example.com` resolves; `doubleclick.net` blocked (hint only); a `plex.direct` name keeps its private answer; `dnssec-failed.org` is SERVFAIL; Unbound on `172.30.53.2:5335` refuses clients other than AdGuard; host reaches the public resolver                                                   |
-| 3. Unbound                    | Version and uptime; live prefetch, serve-expired and cache sizes against `server-overrides.conf`; root servers over UDP and TCP; DNSSEC (`ad` flag for `example.com`, SERVFAIL for `dnssec-failed.org`); cache hits increase; hit rate and selected stats                                           |
-| 4. Redis cache                | `maxmemory` and `maxmemory-policy` against the `compose.yaml` command; used and peak memory, keys, evictions, hits and misses                                                                                                                                                                       |
-| 5. Local domain               | Every `a-records.conf` record through Unbound against its `IP_*` value in `.env`; one sample per `IP_*` through AdGuard; healthcheck canary; NXDOMAIN for an unknown name; HTTPS (type 65) is NOERROR, not SERVFAIL; public view of internal names, with a WARN for a private address in public DNS |
-| 6. AdGuard API                | Version, protection enabled, statistics, answers per upstream (WARN when a fallback answered), last 500 query-log entries: SERVFAIL count, queries slower than 1 s, top SERVFAIL names, recently blocked names. Needs `jq` on the host (TrueNAS ships `/usr/bin/jq`)                                |
-| 7. Container logs             | Lines matching error, fail or warn from the last hour                                                                                                                                                                                                                                               |
-| 8. Lookups                    | Only when names are given                                                                                                                                                                                                                                                                           |
+| Section | Checks |
+| - | - |
+| Header | Host, time, checkout and Git revision, NAS IP and how it was detected, domain source, public resolver |
+| 1. Containers and images | `adguard`, `adguard-unbound` and `adguard-redis` healthy; restarts and OOM kills; running image against `compose.yaml` (WARN `deploy pending?` when they differ); one-shot init and flush containers completed |
+| 2. Resolution through AdGuard | `example.com` resolves; `doubleclick.net` blocked (hint only); a `plex.direct` name keeps its private answer; `dnssec-failed.org` is SERVFAIL; Unbound on `172.30.53.2:5335` refuses clients other than AdGuard; host reaches the public resolver |
+| 3. Unbound | Version and uptime; live prefetch, serve-expired and cache sizes against `server-overrides.conf`; root servers over UDP and TCP; DNSSEC (`ad` flag for `example.com`, SERVFAIL for `dnssec-failed.org`); cache hits increase; hit rate and selected stats |
+| 4. Redis cache | `maxmemory` and `maxmemory-policy` against the `compose.yaml` command; used and peak memory, keys, evictions, hits and misses |
+| 5. Local domain | Every `a-records.conf` record through Unbound against its `IP_*` value in `.env`; one sample per `IP_*` through AdGuard; healthcheck canary; NXDOMAIN for an unknown name; HTTPS (type 65) is NOERROR, not SERVFAIL; public view of internal names, with a WARN for a private address in public DNS |
+| 6. AdGuard API | Version, protection enabled, statistics, answers per upstream (WARN when a fallback answered), last 500 query-log entries: SERVFAIL count, queries slower than 1 s, top SERVFAIL names, recently blocked names. Needs `jq` on the host (TrueNAS ships `/usr/bin/jq`) |
+| 7. Container logs | Lines matching error, fail or warn from the last hour |
+| 8. Lookups | Only when names are given |
 
 Every line starts with `PASS`, `FAIL`, `WARN` or `INFO`, and the report ends with `Result: X passed, Y failed, Z warnings`. A `FAIL` is a check that did not get the expected result; start with the first one, because a stopped or unhealthy container also fails later checks that depend on it. A `WARN` needs a look but is not necessarily broken, for example a pending deploy or a fallback upstream that answered. The exit code is `0` with no `FAIL`, `1` with at least one, and `2` on a usage error.
 
