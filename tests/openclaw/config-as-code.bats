@@ -101,3 +101,48 @@ json5() {
   run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/policy/agent-to-agent.json5'; json5 '${CONFIG_DIR}/policy/sessions.json5'; json5 '${CONFIG_DIR}/policy/system-agent.json5'"
   assert_output '{"enabled":false}{"visibility":"self"}{"agentId":"main"}'
 }
+
+# Runs check.mjs against a stub OpenClaw app dir: a JSON5 stand-in that also
+# accepts comments and a `config validate --json` stub that reports valid.
+run_check() {
+  local app="${BATS_TEST_TMPDIR}/app"
+  mkdir -p "${app}/node_modules/json5" "${app}/dist"
+  printf '%s\n' 'module.exports = { parse: (t) => new Function(`return (\n${t}\n)`)() };' >"${app}/node_modules/json5/index.js"
+  printf '%s\n' 'console.log(JSON.stringify({ valid: true, warnings: [] }));' >"${app}/dist/index.js"
+  printf '%s\n' "$1" >"${BATS_TEST_TMPDIR}/openclaw.json"
+  run env HOME="${BATS_TEST_TMPDIR}/home" OPENCLAW_CHECK_APP_DIR="${app}" \
+    OPENCLAW_CHECK_SOURCE="${BATS_TEST_TMPDIR}/openclaw.json" node "${CHECK}"
+}
+
+@test "the config check passes before the migration and once every pointer is wired in" {
+  run_check '{ agents: { entries: { main: { tools: { deny: [] } } } } } // not migrated, JSON5'
+  assert_success
+  assert_output --partial 'does not include the tracked agent and MCP config yet'
+  run_check "$(jq -n -c -f "${MIGRATE}" | jq -c '.agents.entries["home-assistant"].workspace = "w"')"
+  assert_success
+  assert_output --partial 'OK (8 of 8 managed includes'
+}
+
+@test "the config check fails when a baseline or existing-agent pointer is missing after the migration" {
+  local migrated
+  migrated="$(jq -n -c -f "${MIGRATE}")"
+  run_check "$(jq -c 'del(.agents.entries.main.tools)' <<<"${migrated}")"
+  assert_failure
+  assert_output --partial 'agents.entries.main.tools must be'
+  run_check "$(jq -c 'del(.tools.agentToAgent) | del(.tools.sessions)' <<<"${migrated}")"
+  assert_failure
+  assert_output --partial 'tools.agentToAgent must be'
+  assert_output --partial 'tools.sessions must be'
+  run_check "$(jq -c 'del(.agents.entries.karakeep.tools) | .agents.entries.karakeep.workspace = "w"' <<<"${migrated}")"
+  assert_failure
+  assert_output --partial 'agents.entries.karakeep.tools must be'
+  run_check "$(jq -c '.mcp.servers = {}' <<<"${migrated}")"
+  assert_failure
+  assert_output --partial 'mcp.servers must be exactly'
+}
+
+@test "the config check only warns for a tracked agent that does not exist yet" {
+  run_check "$(jq -n -c -f "${MIGRATE}" | jq -c 'del(.agents.entries.trek)')"
+  assert_success
+  assert_output --partial 'not wired in yet, rerun the migration (README): agents.entries.trek'
+}

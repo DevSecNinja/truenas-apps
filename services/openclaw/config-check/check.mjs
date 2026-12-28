@@ -6,11 +6,17 @@
 // Configuration as Code").
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+// The image's app directory; tests point these at a stub.
+const APP_DIR = process.env.OPENCLAW_CHECK_APP_DIR ?? "/app";
+// OpenClaw reads openclaw.json as JSON5; use the parser the image ships.
+const JSON5 = createRequire(`${APP_DIR}/`)("json5");
 
 // ./data is mounted read-only here. The running gateway owns the state
 // directory, and OpenClaw refuses to load it from another container, so only
 // openclaw.json is copied into a private scratch HOME on the /tmp tmpfs.
-const SOURCE = "/opt/openclaw-data/openclaw.json";
+const SOURCE = process.env.OPENCLAW_CHECK_SOURCE ?? "/opt/openclaw-data/openclaw.json";
 const STATE_DIR = `${process.env.HOME}/.openclaw`;
 const CONFIG = `${STATE_DIR}/openclaw.json`;
 const ROOT = "/opt/openclaw-config";
@@ -31,32 +37,50 @@ const problems = [];
 let config;
 try {
     const raw = readFileSync(SOURCE, "utf8");
-    config = JSON.parse(raw);
+    config = JSON5.parse(raw);
     mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(CONFIG, raw, { mode: 0o600 });
 } catch (error) {
-    console.error(`openclaw-config-check: cannot read ${SOURCE} as JSON: ${error.message}`);
+    console.error(`openclaw-config-check: cannot read ${SOURCE} as JSON5: ${error.message}`);
     process.exit(1);
 }
 
+// Baseline paths hold the isolation policy and must be wired in once any
+// pointer is. An agent's tools pointer is required whenever that agent exists.
+// Only a tracked agent that does not exist yet (a whole-entry include, or the
+// tools of an absent agent) may wait for the next migration run.
+const BASELINE = new Set([
+    "mcp.servers",
+    "tools.agentToAgent",
+    "tools.sessions",
+    "agents.defaults.systemAgent",
+    "agents.entries.main.tools",
+]);
+const get = (path) => path.split(".").reduce((value, key) => value?.[key], config);
 const wired = [];
 const pending = [];
+const missing = [];
 for (const [path, file] of Object.entries(INCLUDES)) {
-    const node = path.split(".").reduce((value, key) => value?.[key], config);
+    const node = get(path);
     const want = `${ROOT}/${file}`;
     if (node && node.$include === want && Object.keys(node).length === 1) {
         wired.push(path);
-    } else if (node === undefined) {
+        continue;
+    }
+    const agentExists = path.endsWith(".tools") && get(path.slice(0, -".tools".length)) !== undefined;
+    if (node === undefined && !BASELINE.has(path) && !agentExists) {
         pending.push(path);
+    } else if (node === undefined) {
+        missing.push(`${path} must be { "$include": "${want}" }`);
     } else {
         problems.push(`${path} must be exactly { "$include": "${want}" }`);
     }
 }
 // Before the one-time migration openclaw.json has none of the pointers. That
 // state passes with a warning, so the first deploy after the merge can start
-// the gateway with the new mounts. A path that does not exist yet (a newly
-// tracked agent) also only warns until the migration runs again; a managed
-// path that is set without its pointer fails.
+// the gateway with the new mounts. Afterwards a managed path without its
+// pointer fails, except a tracked agent that does not exist yet.
+problems.push(...missing);
 const migrated = wired.length > 0;
 if (!migrated) {
     problems.length = 0;
@@ -77,6 +101,7 @@ if (!migrated) {
 let result;
 try {
     const out = execFileSync("node", ["dist/index.js", "config", "validate", "--json"], {
+        cwd: APP_DIR,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
     });
