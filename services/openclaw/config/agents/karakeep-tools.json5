@@ -12,5 +12,9 @@
     "group:sessions",
     "group:messaging",
     "group:media",
+    // The other MCP servers: OpenClaw does not start a server whose tools
+    // the agent denies as "<server>__*", so a turn never waits on them.
+    "homeassistant__*",
+    "trek__*",
   ],
 }
