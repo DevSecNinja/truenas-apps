@@ -153,10 +153,20 @@ Alloy no longer runs on svlnas. svlnas Traefik no longer joins `alloy-frontend`,
     destroy-app --dry-run --purge --allow-protected alloy
     ```
 
-3. Purge the app. This deletes the TrueNAS Custom App `alloy`, the dataset `vm-pool/apps/services/alloy` and the `svc-app-alloy` user and group (UID/GID `3125`):
+    The recursive vm-pool snapshot tasks usually leave snapshots of `vm-pool/apps/services/alloy`. The helper then lists them and stops without a plan. They hold only Alloy's WAL and queue. After reviewing the list, repeat the dry run with `--recursive`:
+
+    ```sh
+    destroy-app --dry-run --purge --recursive --allow-protected alloy
+    ```
+
+3. Purge the app. This deletes the TrueNAS Custom App `alloy`, the dataset `vm-pool/apps/services/alloy` and the `svc-app-alloy` user and group (UID/GID `3125`). Add `--recursive` only if step 2 needed it, which also destroys the listed snapshots:
 
     ```sh
     destroy-app --purge --accept-data-loss --allow-protected alloy
+    ```
+
+    ```sh
+    destroy-app --purge --accept-data-loss --recursive --allow-protected alloy
     ```
 
 `truenas-apps.json` keeps the `alloy` entry, because `destroy-app` refuses apps that are missing from it. UID/GID `3125` stays reserved and is never reused. svlazext is unaffected and keeps shipping its telemetry to Grafana Cloud.
