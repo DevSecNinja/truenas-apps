@@ -20,6 +20,9 @@
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#   - api-trek-airport-buffers: internal network shared only by the TREK airport
+#     buffers job and Traefik's internal-api entrypoint (Internal API gateway
+#     consumer network)
 #   - warehouse-backend: internal network shared by the warehouse stack and Alloy
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
@@ -138,6 +141,7 @@ services:
       # containers take both of its usable addresses (.58 and .59).
       api-dawarich:
         ipv4_address: 172.30.100.61
+      api-trek-airport-buffers:
       warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
@@ -236,6 +240,20 @@ networks:
       config:
         - subnet: 172.30.100.56/29
           ip_range: 172.30.100.56/30
+  # Internal API gateway consumer network for the TREK airport buffers job:
+  # it reaches only TREK's OAuth token endpoint and MCP endpoint through
+  # Traefik's internal-api entrypoint (router trek-api-trek-airport-buffers).
+  # The 172.30.100.32/27 consumer block is full, so consumer blocks continue
+  # at 172.30.100.160/29. Traefik takes 172.30.100.166.
+  api-trek-airport-buffers:
+    name: api-trek-airport-buffers
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.160/29
+          ip_range: 172.30.100.160/30
   warehouse-backend:
     name: warehouse-backend
     enable_ipv6: false

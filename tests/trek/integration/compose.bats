@@ -496,14 +496,15 @@ ${TREK_REPO_ROOT}/services/trek/compose.yaml"
 		"${config}/traefik.yml"
 	assert_output http,https,monitoring,metrics
 	# The allowlist is the union of every _bootstrap api-<consumer> subnet,
-	# each inside the reserved 172.30.100.32/27 block.
+	# each inside the reserved 172.30.100.32/27 block or, once that block
+	# filled up, at 172.30.100.160/29.
 	run yq -r '.http.middlewares."internal-api-ipallowlist".ipAllowList.sourceRange | sort | join(",")' \
 		"${config}/rules/middlewares.yml"
 	local allowlist="${output}"
 	run yq -r '.networks | to_entries | map(select(.key | test("^api-")) | .value.ipam.config[0].subnet) | sort | join(",")' \
 		"${TREK_REPO_ROOT}/services/_bootstrap/compose.yaml"
 	assert_output "${allowlist}"
-	assert_output --regexp '^172\.30\.100\.(32|40|48|56)/29(,172\.30\.100\.(32|40|48|56)/29)*$'
+	assert_output --regexp '^172\.30\.100\.(32|40|48|56|160)/29(,172\.30\.100\.(32|40|48|56|160)/29)*$'
 	run yq -r '.services.traefik.ports[] | select(test("8446"))' \
 		"${TREK_REPO_ROOT}/services/traefik/compose.yaml"
 	assert_output ""

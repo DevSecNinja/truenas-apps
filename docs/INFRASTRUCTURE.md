@@ -1398,6 +1398,24 @@ or DNS changes are involved. See
 [Architecture](ARCHITECTURE.md#internal-api-gateway) and the
 [Dawarich guide](services/dawarich.md#trek-integration-internal-api-consumer).
 
+### Internal API Gateway Consumer Network (api-trek-airport-buffers)
+
+The internal `api-trek-airport-buffers` network is the consumer network of the
+TREK airport buffers job for the Internal API gateway. It is owned by
+`_bootstrap` (attached to `arr-egress-init` so Docker creates it) and
+referenced as external by `traefik` today and by the job once it is deployed;
+TREK does not join it. It has the fixed subnet `172.30.100.160/29` (dynamic
+range `172.30.100.160/30`), IPv4-only (`enable_ipv6: false`), the first block
+after the full `172.30.100.32/27` consumer block, listed in
+`internal-api-ipallowlist`. Traefik takes the static address `172.30.100.166`
+with alias `trek.internal-api`. Router `trek-api-trek-airport-buffers` admits
+only `POST` on `/oauth/token` and `POST` and `DELETE` on `/mcp` from this
+subnet. It is a new network, so no DCCD pause is needed: run
+`dccd-app _bootstrap` before `dccd-all` so the network exists before Traefik
+redeploys. No dataset, UID, GID, secret, or DNS changes are involved. See
+[Architecture](ARCHITECTURE.md#internal-api-gateway) and the
+[TREK guide](services/trek.md#trek-airport-buffers-internal-api-provider).
+
 ### Karakeep Dataset
 
 `vm-pool/apps/services/karakeep` is the child dataset containing the

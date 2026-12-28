@@ -139,6 +139,10 @@ run = "TERM=${TERM:-dumb} mise exec -- bats tests/repo"
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/trek-export"
 glob = ["services/trek-export/**", "tests/trek-export/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.trek-airport-buffers-tests]
+run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/trek-airport-buffers"
+glob = ["services/trek-airport-buffers/**", "services/trek/compose.yaml", "services/traefik/compose.yaml", "services/traefik/config/rules/middlewares.yml", "services/_bootstrap/compose.yaml", "tests/trek-airport-buffers/**", "tests/setup_libs.sh"]
+
 [pre-commit.commands.monitoring-router-tests]
 # Monitoring-entrypoint routers serve only their Gatus health path. Offline once tests/libs exists.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/monitoring"
