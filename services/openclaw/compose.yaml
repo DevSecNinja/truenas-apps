@@ -26,7 +26,7 @@ services:
       - "sh"
       - "-c"
       - |-
-        chown -Rv 3127:3127 /data /backups && chown -v 3127:3127 /mcp
+        chown -R 3127:3127 /data /backups && chown 3127:3127 /mcp
     volumes:
       - ./data:/data
       - ./backups:/backups
