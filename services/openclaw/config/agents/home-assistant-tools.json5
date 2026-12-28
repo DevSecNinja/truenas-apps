@@ -1,0 +1,19 @@
+// agents.entries.home-assistant.tools: only the two read-only Home Assistant
+// MCP tools; identity, description and prompts stay in openclaw.json
+// (scripts/openclaw-ha-agent-profile.sh writes them).
+{
+  allow: ["homeassistant__homeassistant__GetLiveContext", "homeassistant__llm__GetDateTime"],
+  deny: [
+    "group:web",
+    "group:ui",
+    "group:runtime",
+    "group:fs",
+    "group:automation",
+    "group:nodes",
+    "group:sessions",
+    "group:messaging",
+    "group:media",
+    "homeassistant__homeassistant__Hass*",
+    "homeassistant__Hass*",
+  ],
+}

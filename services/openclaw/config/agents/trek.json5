@@ -1,0 +1,29 @@
+// agents.entries.trek: the whole read-only TREK agent (README "TREK Access").
+{
+  workspace: "~/.openclaw/workspace-trek",
+  agentDir: "~/.openclaw/agents/trek/agent",
+  identity: { name: "TREK" },
+  description: "Read-only trips and flights",
+  tools: {
+    allow: [
+      "trek__list_trips",
+      "trek__get_trip_summary",
+      "trek__list_reservations",
+      "trek__list_upcoming_reservations",
+      "trek__get_trip_flight_status",
+      "trek__get_airport",
+      "trek__search_airports",
+    ],
+    deny: [
+      "group:web",
+      "group:ui",
+      "group:runtime",
+      "group:fs",
+      "group:automation",
+      "group:nodes",
+      "group:sessions",
+      "group:messaging",
+      "group:media",
+    ],
+  },
+}

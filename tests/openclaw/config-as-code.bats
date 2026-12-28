@@ -1,0 +1,103 @@
+#!/usr/bin/env bats
+# Agent and MCP configuration as code for OpenClaw (services/openclaw/README.md,
+# "Agent and MCP Configuration as Code"): compose wiring, the one-time
+# migration filter, the pre-start check and the tracked security policy.
+# Tracked files only; the end-to-end run is described in that README.
+# shellcheck disable=SC2016
+
+setup() {
+  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+  if [ ! -f "${REPO_ROOT}/tests/libs/bats-support/load.bash" ]; then
+    bash "${REPO_ROOT}/tests/setup_libs.sh"
+  fi
+  load "${REPO_ROOT}/tests/libs/bats-support/load"
+  load "${REPO_ROOT}/tests/libs/bats-assert/load"
+  OPENCLAW="${REPO_ROOT}/services/openclaw/compose.yaml"
+  CONFIG_DIR="${REPO_ROOT}/services/openclaw/config"
+  CHECK="${REPO_ROOT}/services/openclaw/config-check/check.mjs"
+  MIGRATE="${REPO_ROOT}/services/openclaw/config-check/migrate.jq"
+}
+
+# Prints a tracked JSON5 file as JSON. The files are object literals, so Node
+# evaluates them directly; they are repository content, not input.
+json5() {
+  node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");process.stdout.write(JSON.stringify(new Function(`return (${t})`)()))' "$1"
+}
+
+@test "the gateway includes the read-only config and depends on a required config check" {
+  run yq -r '.services.openclaw.volumes[] | select(test("openclaw-config"))' "${OPENCLAW}"
+  assert_output './config:/opt/openclaw-config:ro'
+  run yq -r '.services.openclaw.environment[] | select(test("^OPENCLAW_INCLUDE_ROOTS="))' "${OPENCLAW}"
+  assert_output 'OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config'
+  run yq -o=json -I=0 '.services.openclaw.depends_on."openclaw-config-check"' "${OPENCLAW}"
+  assert_output '{"condition":"service_completed_successfully"}'
+  run yq -r '.services.openclaw.labels[] | select(test("^config\\.watch="))' "${OPENCLAW}"
+  assert_output 'config.watch=config,config-check,karakeep-mcp,trek-mcp'
+}
+
+@test "the config check runs offline with the gateway image and a read-only ./data" {
+  run yq -r '.services."openclaw-config-check".image == .services.openclaw.image' "${OPENCLAW}"
+  assert_output true
+  run yq -o=json -I=0 '.services."openclaw-config-check" | [.user, .network_mode, .read_only, .restart, .entrypoint, .volumes, .tmpfs]' "${OPENCLAW}"
+  assert_output '["3127:3127","none",true,"no",["node","/opt/openclaw-config-check/check.mjs"],["./data:/opt/openclaw-data:ro","./config:/opt/openclaw-config:ro","./config-check:/opt/openclaw-config-check:ro"],["/tmp"]]'
+  run yq -r '.services."openclaw-config-check".environment | join(",")' "${OPENCLAW}"
+  assert_output 'HOME=/tmp/openclaw-check,XDG_CACHE_HOME=/tmp/.cache,OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config'
+}
+
+@test "the migration filter and the check manage the same paths, and every target exists" {
+  local migrate
+  migrate="$(jq -n -r -f "${MIGRATE}" | jq -r '. as $c | paths(type == "object" and has("$include")) as $p | "\($p | join(".")) \($c | getpath($p) | ."$include" | sub("^/opt/openclaw-config/"; ""))"' | sort)"
+  [ "$(wc -l <<<"${migrate}")" -eq 8 ] || fail "expected 8 includes, got: ${migrate}"
+  run node -e 'const s=require("fs").readFileSync(process.argv[1],"utf8");const m=s.match(/const INCLUDES = (\{[\s\S]*?\});/);const o=new Function(`return (${m[1]})`)();for(const[k,v]of Object.entries(o))console.log(`${k} ${v}`)' "${CHECK}"
+  assert_success
+  assert_equal "$(sort <<<"${output}")" "${migrate}"
+  local target
+  while read -r _ target; do
+    [ -f "${CONFIG_DIR}/${target}" ] || fail "missing ${CONFIG_DIR}/${target}"
+  done <<<"${migrate}"
+}
+
+@test "the migration filter replaces only the managed paths and is idempotent" {
+  local fixture='{"meta":{"lastTouchedVersion":"2026.12.10"},"gateway":{"mode":"local","trustedProxies":["172.30.100.30"]},"bindings":[{"agentId":"home-assistant","match":{"channel":"x"}}],"tools":{"agentToAgent":{"enabled":true},"web":{"fetch":{"enabled":true}}},"agents":{"ownership":"explicit","defaults":{"model":{"primary":"a/b"},"systemAgent":{"agentId":"other"}},"entries":{"main":{"model":"m","tools":{"deny":[]}},"home-assistant":{"description":"Read-only home insights","identity":{"name":"Home Assistant"},"tools":{"allow":["x"]}},"karakeep":{"workspace":"~/.openclaw/workspace-karakeep","tools":{}}}},"mcp":{"servers":{"homeassistant":{"url":"http://home-assistant:8123/api/mcp"}}}}'
+  run jq -c -f "${MIGRATE}" <<<"${fixture}"
+  assert_success
+  local once="${output}"
+  run jq -c -f "${MIGRATE}" <<<"${once}"
+  assert_output "${once}"
+  run jq -c '[.meta, .gateway, .bindings, .tools.web, .agents.defaults.model, .agents.entries.main.model, .agents.entries."home-assistant".description, .agents.entries."home-assistant".identity, .agents.entries.karakeep.workspace]' <<<"${once}"
+  assert_output '[{"lastTouchedVersion":"2026.12.10"},{"mode":"local","trustedProxies":["172.30.100.30"]},[{"agentId":"home-assistant","match":{"channel":"x"}}],{"fetch":{"enabled":true}},{"primary":"a/b"},"m","Read-only home insights",{"name":"Home Assistant"},"~/.openclaw/workspace-karakeep"]'
+  run jq -c '[.mcp.servers, .agents.entries.trek, .agents.entries.main.tools, .agents.ownership]' <<<"${once}"
+  assert_output '[{"$include":"/opt/openclaw-config/mcp-servers.json5"},{"$include":"/opt/openclaw-config/agents/trek.json5"},{"$include":"/opt/openclaw-config/agents/main-tools.json5"},"explicit"]'
+}
+
+@test "main denies every integration's tools and the tools that could read its environment" {
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/main-tools.json5' | jq -c '.deny | sort'"
+  assert_output '["gateway","group:automation","group:fs","group:runtime","homeassistant__*","karakeep__*","secrets","terminal","trek__*"]'
+}
+
+@test "each MCP server's toolFilter matches its agent's allow list" {
+  local servers
+  servers="$(json5 "${CONFIG_DIR}/mcp-servers.json5")"
+  run jq -r 'keys | join(",")' <<<"${servers}"
+  assert_output 'homeassistant,karakeep,trek'
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/trek.json5' | jq -c '[.identity.name, .description, (.tools.allow | sort)]'"
+  assert_output "$(jq -c '["TREK", "Read-only trips and flights", (.trek.toolFilter.include | map("trek__" + .) | sort)]' <<<"${servers}")"
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/karakeep-tools.json5' | jq -c '.allow | sort'"
+  assert_output "$(jq -c '.karakeep.toolFilter.include | map("karakeep__" + .) | sort' <<<"${servers}")"
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/home-assistant-tools.json5' | jq -c '.allow | sort'"
+  assert_output "$(jq -c '.homeassistant.toolFilter.include | map("homeassistant__" + .) | sort' <<<"${servers}")"
+}
+
+@test "secrets stay environment references and the integration agents deny web, exec and file tools" {
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/mcp-servers.json5' | jq -c '[.homeassistant.headers.Authorization, .karakeep.env.KARAKEEP_API_KEY, .trek.env.TREK_CLIENT_ID, .trek.env.TREK_CLIENT_SECRET]'"
+  assert_output '["Bearer ${HOME_ASSISTANT_TOKEN}","${KARAKEEP_API_KEY}","${TREK_CLIENT_ID}","${TREK_CLIENT_SECRET}"]'
+  local file
+  for file in agents/home-assistant-tools.json5 agents/karakeep-tools.json5; do
+    run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/${file}' | jq -r '[\"group:web\",\"group:ui\",\"group:runtime\",\"group:fs\",\"group:automation\",\"group:messaging\"] - .deny | length'"
+    assert_output 0
+  done
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/trek.json5' | jq -r '[\"group:web\",\"group:ui\",\"group:runtime\",\"group:fs\",\"group:automation\",\"group:messaging\"] - .tools.deny | length'"
+  assert_output 0
+  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/policy/agent-to-agent.json5'; json5 '${CONFIG_DIR}/policy/sessions.json5'; json5 '${CONFIG_DIR}/policy/system-agent.json5'"
+  assert_output '{"enabled":false}{"visibility":"self"}{"agentId":"main"}'
+}

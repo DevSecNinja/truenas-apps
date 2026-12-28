@@ -1,0 +1,112 @@
+// Pre-start check for the OpenClaw gateway (openclaw-config-check in compose.yaml).
+// Runs with the gateway's image, environment and a read-only ./data before
+// Compose starts the gateway. A non-zero exit fails the deploy: an unchanged
+// gateway keeps running, and a recreated one (new image or config hash) stays
+// stopped instead of starting on a bad config (README "Agent and MCP
+// Configuration as Code").
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+// ./data is mounted read-only here. The running gateway owns the state
+// directory, and OpenClaw refuses to load it from another container, so only
+// openclaw.json is copied into a private scratch HOME on the /tmp tmpfs.
+const SOURCE = "/opt/openclaw-data/openclaw.json";
+const STATE_DIR = `${process.env.HOME}/.openclaw`;
+const CONFIG = `${STATE_DIR}/openclaw.json`;
+const ROOT = "/opt/openclaw-config";
+// Every config path the repository owns, and the tracked file it must include.
+const INCLUDES = {
+    "mcp.servers": "mcp-servers.json5",
+    "tools.agentToAgent": "policy/agent-to-agent.json5",
+    "tools.sessions": "policy/sessions.json5",
+    "agents.defaults.systemAgent": "policy/system-agent.json5",
+    "agents.entries.main.tools": "agents/main-tools.json5",
+    "agents.entries.home-assistant.tools": "agents/home-assistant-tools.json5",
+    "agents.entries.karakeep.tools": "agents/karakeep-tools.json5",
+    "agents.entries.trek": "agents/trek.json5",
+};
+
+const problems = [];
+
+let config;
+try {
+    const raw = readFileSync(SOURCE, "utf8");
+    config = JSON.parse(raw);
+    mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(CONFIG, raw, { mode: 0o600 });
+} catch (error) {
+    console.error(`openclaw-config-check: cannot read ${SOURCE} as JSON: ${error.message}`);
+    process.exit(1);
+}
+
+const wired = [];
+const pending = [];
+for (const [path, file] of Object.entries(INCLUDES)) {
+    const node = path.split(".").reduce((value, key) => value?.[key], config);
+    const want = `${ROOT}/${file}`;
+    if (node && node.$include === want && Object.keys(node).length === 1) {
+        wired.push(path);
+    } else if (node === undefined) {
+        pending.push(path);
+    } else {
+        problems.push(`${path} must be exactly { "$include": "${want}" }`);
+    }
+}
+// Before the one-time migration openclaw.json has none of the pointers. That
+// state passes with a warning, so the first deploy after the merge can start
+// the gateway with the new mounts. A path that does not exist yet (a newly
+// tracked agent) also only warns until the migration runs again; a managed
+// path that is set without its pointer fails.
+const migrated = wired.length > 0;
+if (!migrated) {
+    problems.length = 0;
+    console.warn(
+        "openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet; run the one-time migration (README)",
+    );
+} else {
+    if (pending.length > 0) {
+        console.warn(
+            `openclaw-config-check: WARNING: not wired in yet, rerun the migration (README): ${pending.join(", ")}`,
+        );
+    }
+    if (config.agents?.ownership !== "explicit") {
+        problems.push('agents.ownership must be "explicit"');
+    }
+}
+
+let result;
+try {
+    const out = execFileSync("node", ["dist/index.js", "config", "validate", "--json"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+    });
+    result = JSON.parse(out.slice(out.indexOf("{")));
+} catch (error) {
+    const out = String(error.stdout ?? "");
+    try {
+        result = JSON.parse(out.slice(out.indexOf("{")));
+    } catch {
+        problems.push(`openclaw config validate failed: ${out.trim().split("\n")[0] || error.message}`);
+    }
+}
+if (result && result.valid !== true) {
+    for (const issue of result.issues ?? result.errors ?? [{ path: "<root>", message: "invalid" }]) {
+        problems.push(`invalid: ${issue.path ?? "<root>"}: ${issue.message ?? JSON.stringify(issue)}`);
+    }
+}
+// OpenClaw only warns about a missing or empty ${VAR}; for a managed MCP server
+// that would silently drop the integration, so it fails the check instead.
+for (const warning of result?.warnings ?? []) {
+    if (/^mcp\.servers\./.test(warning.path ?? "") && /env var/i.test(warning.message ?? "")) {
+        problems.push(`${warning.path}: ${warning.message}`);
+    }
+}
+
+if (problems.length > 0) {
+    console.error("openclaw-config-check: FAILED, Compose will not start the gateway");
+    for (const problem of problems) {
+        console.error(`  - ${problem}`);
+    }
+    process.exit(1);
+}
+console.log(`openclaw-config-check: OK (${wired.length} of ${Object.keys(INCLUDES).length} managed includes, config valid)`);

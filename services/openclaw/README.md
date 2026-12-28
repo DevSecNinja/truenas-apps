@@ -10,6 +10,8 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 
 - [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/compose.yaml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/secret.sops.env)
+- [config/](https://github.com/DevSecNinja/truenas-apps/tree/main/services/openclaw/config) (tracked agent and MCP configuration, see [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code))
+- [config-check/](https://github.com/DevSecNinja/truenas-apps/tree/main/services/openclaw/config-check) (`check.mjs` pre-start check and `migrate.jq` one-time migration filter)
 
 ## Access
 
@@ -49,6 +51,7 @@ device pairing approval instead.
 - **Reverse proxy**: Traefik with `chain-auth-openclaw@file` middleware on the main router (`chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%2F` in Control UI plugin deep links and `middlewares-openclaw-secure-headers`, whose [Permissions-Policy](../ARCHITECTURE.md#permissions-policy) allows camera and microphone; forward-auth provider chooser: Entra ID or Pocket ID), and the strict `chain-no-auth-mobile@file` (encoded-characters check, `mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 
 - **State**: `./data` is mounted at `/home/node/.openclaw`
+- **Agent and MCP config**: `./config` is mounted read-only at `/opt/openclaw-config`, and `OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config` lets `openclaw.json` include it. `openclaw-config-check` must pass before the gateway starts. See [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code)
 - **Root filesystem**: read-only. Writable scratch space is provided by two tmpfs mounts:
     - `/tmp`, also used for SQLite snapshot staging via `XDG_CACHE_HOME=/tmp/.cache`
     - `/home/node` (owner `3127:3127`, mode `0700`). It is the traversable parent for the `./data` bind mount at `/home/node/.openclaw`, because the image's own `/home/node` is not reachable for UID `3127`. It also holds the ephemeral `~/.config` (legacy auth-profile secret key directory), which is intentionally not persisted because the Copilot token lives in the `./data` store.
@@ -60,13 +63,16 @@ device pairing approval instead.
 | - | - |
 | `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup, and hands the top `./mcp` directory (non-recursive) to `3127:3127`. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
 | `openclaw-mcp-install` | One-shot: installs the locked Karakeep MCP server from `./karakeep-mcp` into `./mcp/karakeep` and the locked TREK MCP bridge from `./trek-mcp` into `./mcp/trek` as `3127:3127`. Each install is skipped while its tracked files are unchanged; a failed install fails the deploy and keeps the previous install of that server, and does not stop the other one. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) and [TREK Access (Read-Only)](#trek-access-read-only) |
+| `openclaw-config-check` | One-shot, required dependency of the gateway: runs `config-check/check.mjs` with the gateway image as `3127:3127`, without a network and with a read-only root. Checks the `$include` pointers, validates `openclaw.json` and fails on a missing MCP server variable. A failure fails the deploy and the gateway does not start on that config. See [Pre-start config check](#pre-start-config-check) |
 | `openclaw` | OpenClaw gateway process with persistent state under `/home/node/.openclaw` |
 
 ### Volumes
 
 | Host path | Container path | Purpose |
 | - | - | - |
-| `./data` | `/home/node/.openclaw` | OpenClaw gateway config, conversation history, and workspace data |
+| `./data` | `/home/node/.openclaw`; `/opt/openclaw-data` (`:ro`) in `openclaw-config-check` | OpenClaw gateway config, conversation history, and workspace data |
+| `./config` | `/opt/openclaw-config` (`:ro`) in `openclaw` and `openclaw-config-check` | Tracked agent and MCP configuration, included from `openclaw.json` |
+| `./config-check` | `/opt/openclaw-config-check` (`:ro`) in `openclaw-config-check` | Tracked pre-start check (`check.mjs`) and migration filter (`migrate.jq`) |
 | `./mcp` | `/opt/openclaw-mcp` (`:ro`) | Locked MCP server installs, written by `openclaw-mcp-install` (mounted read-write at `/mcp` there). Regenerated from the tracked lockfile and gitignored |
 
 ## Secrets
@@ -79,11 +85,17 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 | `AZURE_OPENAI_API_KEY` | Optional. Azure OpenAI / Foundry API key, referenced from `openclaw.json` |
 | `AZURE_OPENAI_ENDPOINT` | Optional. Azure OpenAI / Foundry endpoint URL, referenced from `openclaw.json` |
 | `COPILOT_GITHUB_TOKEN` | Optional headless Copilot fallback; not set by default |
-| `HOME_ASSISTANT_TOKEN` | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `openclaw.json`. Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
-| `KARAKEEP_API_KEY` | Optional. `bookmarks:read`-only Karakeep API key of the owner's account, referenced from `openclaw.json` (`mcp.servers.karakeep.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY`, never committed in plaintext. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) |
+| `HOME_ASSISTANT_TOKEN` | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `config/mcp-servers.json5` (`mcp.servers.homeassistant.headers`). Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
+| `KARAKEEP_API_KEY` | Optional. `bookmarks:read`-only Karakeep API key of the owner's account, referenced from `config/mcp-servers.json5` (`mcp.servers.karakeep.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY`, never committed in plaintext. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) |
 | `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup) |
-| `TREK_CLIENT_ID` | Optional. Client ID of the TREK OAuth 2.1 machine client limited to read scopes, referenced from `openclaw.json` (`mcp.servers.trek.env`). See [TREK Access (Read-Only)](#trek-access-read-only) |
-| `TREK_CLIENT_SECRET` | Optional. Client secret of the same read-scopes machine client, referenced from `openclaw.json` (`mcp.servers.trek.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_SECRET`, never committed in plaintext. See [TREK Access (Read-Only)](#trek-access-read-only) |
+| `TREK_CLIENT_ID` | Optional. Client ID of the TREK OAuth 2.1 machine client limited to read scopes, referenced from `config/mcp-servers.json5` (`mcp.servers.trek.env`). See [TREK Access (Read-Only)](#trek-access-read-only) |
+| `TREK_CLIENT_SECRET` | Optional. Client secret of the same read-scopes machine client, referenced from `config/mcp-servers.json5` (`mcp.servers.trek.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_SECRET`, never committed in plaintext. See [TREK Access (Read-Only)](#trek-access-read-only) |
+
+The four MCP variables (`HOME_ASSISTANT_TOKEN`, `KARAKEEP_API_KEY`,
+`TREK_CLIENT_ID` and `TREK_CLIENT_SECRET`) are required once `openclaw.json`
+includes `config/mcp-servers.json5`: `openclaw-config-check` fails the deploy
+while one of them is missing or empty. See
+[Pre-start config check](#pre-start-config-check).
 
 GitHub Copilot needs no secret in `secret.sops.env`. The device login stores its
 token in the protected SQLite store under `./data`. OpenClaw ignores the generic
@@ -209,6 +221,8 @@ openclaw_offline() {
         --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 \
         -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache --env-file .env \
         -v "${PWD}/data:/home/node/.openclaw" \
+        -v /mnt/vm-pool/apps/services/openclaw/config:/opt/openclaw-config:ro \
+        -e OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config \
         "${OPENCLAW_IMAGE}" node dist/index.js "$@"
 }
 openclaw_offline config patch --stdin <<'EOF'
@@ -509,7 +523,7 @@ key is needed, and `COPILOT_GITHUB_TOKEN` is not required here.
 
     ```sh
     sudo docker stop openclaw
-    sudo docker run --rm --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js memory index --force --agent main --verbose
+    sudo docker run --rm --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw -v /mnt/vm-pool/apps/services/openclaw/config:/opt/openclaw-config:ro -e OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js memory index --force --agent main --verbose
     sudo docker start openclaw
     ```
 
@@ -518,6 +532,9 @@ key is needed, and `COPILOT_GITHUB_TOKEN` is not required here.
     - The bind mount and tmpfs mounts mirror `compose.yaml`. The `/home/node`
         tmpfs is required, see the
         [`EACCES` troubleshooting entry](#eacces-on-openclawjson-or-chown-data-permission-denied).
+        The read-only `./config` mount and `OPENCLAW_INCLUDE_ROOTS` let the
+        one-off container load the included agent and MCP config, see
+        [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code).
     - Success is exit code `0` and verbose output that names provider
         `github-copilot`. The `Model:` line shows the provider-level label
         `github-copilot`, not the `text-embedding-3-small` name, so confirm the
@@ -609,6 +626,251 @@ rebuild printed `Provider: github-copilot`, `Model: github-copilot` and
 - Take a dataset snapshot of `vm-pool/apps/services/openclaw` once the setup is
     complete
 
+## Agent and MCP Configuration as Code
+
+The agents' tool policies, the global isolation settings and the MCP servers
+of the [Home Assistant](#home-assistant-access-read-only),
+[Karakeep](#karakeep-access-read-only) and [TREK](#trek-access-read-only)
+integrations are tracked in `services/openclaw/config/`. `openclaw.json`
+includes them with OpenClaw's `$include` directive, so a pull request is the
+way to change them.
+
+<!-- dprint-ignore -->
+!!! warning "Validated with synthetic data only"
+    The includes, the write refusals and the pre-start check were tested with
+    the pinned OpenClaw 2026.12.10 on rootless podman with synthetic data (see
+    [Config as code validation](#config-as-code-validation)). They have not
+    been run on `svlnas`, against the real `openclaw.json`, or through the
+    Control UI.
+
+### Include design
+
+```mermaid
+flowchart LR
+    REPO["services/openclaw/config"] -->|"read-only mount"| ROOT["/opt/openclaw-config"]
+    JSON["./data/openclaw.json"] -->|"$include pointers"| ROOT
+    JSON --> CHK["openclaw-config-check"]
+    CHK -->|"exit 0 required"| GW["openclaw gateway"]
+    JSON -->|"load"| GW
+```
+
+- **Tracked files**: JSON5 files under `services/openclaw/config/`, one per managed path. Secrets appear only as `${VAR}` references, resolved by OpenClaw from the gateway environment.
+- **Include root**: the gateway mounts `./config` read-only at `/opt/openclaw-config` and sets `OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config`. The include root lets `openclaw.json` include files outside OpenClaw's config directory, and OpenClaw never writes to those files.
+- **Pointers**: at each managed path `openclaw.json` holds only `{ "$include": "/opt/openclaw-config/<file>" }`, and `agents.ownership` is `"explicit"`. Everything else stays in `openclaw.json` as OpenClaw wrote it: `bindings`, `gateway.*`, channels, models, `agents.defaults.model`, and the agents' identity, description, `recommendedPrompts`, workspace and `agentDir` (the `trek` agent excepted, which is tracked as a whole).
+- **Recreate on change**: the gateway label `config.watch=config,config-check,karakeep-mcp,trek-mcp` makes `dccd.sh` hash these paths into `config.sha256`, so a merged change to a tracked file recreates the gateway, which then loads the new includes.
+- **Gate**: `openclaw-config-check` is a required `service_completed_successfully` dependency of the gateway, see [Pre-start config check](#pre-start-config-check).
+
+### Managed paths
+
+| Path in `openclaw.json` | Tracked file | Content |
+| - | - | - |
+| `mcp.servers` | `config/mcp-servers.json5` | The `homeassistant`, `karakeep` and `trek` MCP servers with their tool filters; secrets as `${VAR}` references |
+| `tools.agentToAgent` | `config/policy/agent-to-agent.json5` | `{ enabled: false }` |
+| `tools.sessions` | `config/policy/sessions.json5` | `{ visibility: "self" }` |
+| `agents.defaults.systemAgent` | `config/policy/system-agent.json5` | `{ agentId: "main" }` |
+| `agents.entries.main.tools` | `config/agents/main-tools.json5` | Deny list: `homeassistant__*`, `karakeep__*`, `trek__*`, `group:runtime`, `group:fs`, `group:automation`, `gateway`, `secrets`, `terminal` |
+| `agents.entries.home-assistant.tools` | `config/agents/home-assistant-tools.json5` | Allow the two Home Assistant read tools; deny the web, ui, runtime, fs, automation, nodes, sessions, messaging and media groups and the `Hass*` tools |
+| `agents.entries.karakeep.tools` | `config/agents/karakeep-tools.json5` | Allow `karakeep__search-bookmarks` and `karakeep__get-bookmark`; deny the same groups |
+| `agents.entries.trek` | `config/agents/trek.json5` | The whole `trek` agent: workspace, `agentDir`, identity name `TREK`, description `Read-only trips and flights`, the seven `trek__*` tools as allow list and the same group deny list |
+
+`agents.ownership` is a string and cannot be included. The migration sets it
+to `"explicit"`, and the pre-start check enforces that value.
+
+### Why includes, not a merge
+
+Chosen: `$include` with an external, read-only include root. A deploy-time
+merge of the tracked files into `openclaw.json` was rejected.
+
+- The repository files are authoritative at runtime. The gateway reads them on every load, and `openclaw.json` holds no copy that can drift.
+- OpenClaw refuses every write to an included path instead of flattening it into `openclaw.json`, so a CLI or Control UI change cannot silently override the repository (see [Write behaviour](#write-behaviour)).
+- A merge script would rewrite `openclaw.json`, a file OpenClaw owns, while the gateway may be running. OpenClaw watches that file and keeps last-known-good copies of it.
+
+Variant rejected: a read-only bind mount of the tracked files inside `./data`.
+The includes work there too, but a write to an included path then fails with a
+misleading `EROFS` message that asks to fix the file's ownership.
+
+### Write behaviour
+
+| Write | Result |
+| - | - |
+| A path inside an include, for example `agents.entries.trek`, `mcp.servers.trek`, `agents.entries.main.tools.deny` or `tools.agentToAgent` | Refused: "Config mutation cannot update external $include target /opt/openclaw-config/agents/trek.json5; edit the included file directly or move it under the config directory." `openclaw.json` stays byte-identical. Through the running gateway (`config.patch`) the same refusal returns as `UNAVAILABLE` |
+| Any change to `agents.entries`, also to root-owned fields such as the `home-assistant` description, and `agents add` | Refused: "Config write would flatten $include-owned config at agents; edit that include file directly or remove the $include first." The file is unchanged; `agents add` leaves an empty workspace directory behind |
+| Other paths, for example `agents.defaults.model.primary`, `session.dmScope` or `gateway.mode` | Applied, and the `$include` pointers are kept |
+| `doctor --fix --non-interactive` | Runs and keeps the includes |
+
+New agents and changes to existing agents therefore go through the
+repository. Agent edits in the Control UI write `agents.entries` too and are
+expected to be refused in the same way (not tested through the Control UI).
+The config step of `scripts/openclaw-ha-agent-profile.sh` fails after the
+migration and the script rolls back, see
+[Config as code limits](#config-as-code-limits).
+
+### Pre-start config check
+
+`openclaw-config-check` runs `config-check/check.mjs` before Compose starts the
+gateway:
+
+- **Container**: the gateway image, user `3127:3127`, `network_mode: none`, read-only root with a `/tmp` tmpfs, the same `.env`, `HOME=/tmp/openclaw-check` and `OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config`. It mounts `./data` at `/opt/openclaw-data`, `./config` and `./config-check`, all read-only.
+- **Scratch copy**: it copies only `openclaw.json` into a scratch HOME on `/tmp`. The running gateway owns `./data`, and OpenClaw refuses a second process there ("GatewayLockNamespaceError ... Run this command inside the Gateway container").
+- **Pointers**: each of the 8 managed paths must be exactly `{ "$include": "/opt/openclaw-config/<file>" }`, and with any pointer present `agents.ownership` must be `"explicit"`.
+- **Validation**: `openclaw config validate --json` must report a valid config.
+- **MCP variables**: a missing or empty `${VAR}` of an MCP server fails the check. OpenClaw 2026.12.10 only warns about it ("Missing env var ... feature using this value will be unavailable") and starts without that server.
+
+| `openclaw.json` state | Result |
+| - | - |
+| None of the 8 pointers (not migrated yet) | Passes with `openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet; run the one-time migration (README)` and `openclaw-config-check: OK (0 of 8 managed includes, config valid)` |
+| Some pointers, and every other managed path is absent (for example a newly tracked agent) | Passes with `openclaw-config-check: WARNING: not wired in yet, rerun the migration (README): <paths>` |
+| A managed path is set in `openclaw.json` without its pointer (partial migration, or edited back by hand) | Fails with `openclaw-config-check: FAILED, Compose will not start the gateway` and one line per path |
+| All 8 pointers and `agents.ownership` `"explicit"` | Passes with `openclaw-config-check: OK (8 of 8 managed includes, config valid)` |
+| Invalid config or a missing MCP variable, in any of the states above | Fails |
+
+Read the result with `sudo docker logs openclaw-config-check`. A failed check
+fails the deploy (Docker Compose 5.8.1):
+
+- **Gateway definition unchanged**: the running gateway is left alone.
+- **Gateway definition changed** (new image or `config.sha256`): Compose has already replaced the container, and the new one is not started (it stays `created`). After an image bump or a tracked config change the gateway is therefore down until the cause is fixed. Without the check, the gateway would have crash-looped or started without the integration in the same situation.
+
+### One-time migration
+
+The migration replaces the managed paths in the live `openclaw.json` with the
+pointers, using `config-check/migrate.jq`. The filter changes only the 8
+managed paths and `agents.ownership`, and is idempotent. Run all steps on
+`svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced.
+The live config has the `home-assistant` and `karakeep` agents and servers but
+no `trek` agent or server; the migration adds both. `TREK_CLIENT_ID` and
+`TREK_CLIENT_SECRET` are already deployed.
+
+1. After the merge, deploy once. The check passes with a warning because nothing is migrated yet, and the gateway is recreated with the new mount:
+
+    ```sh
+    dccd-app openclaw
+    sudo docker logs openclaw-config-check
+    ```
+
+    Expect the `WARNING` line and `OK (0 of 8 managed includes, config valid)`.
+
+2. Preview, read-only. The first `jq` command prints the live values of the managed paths: compare the agents' tools and the MCP tool filters with the tracked files. Anything live that is not in the tracked files, such as another MCP server or a wider allow list, must be added to the repository first, because the migration replaces those paths. A `systemAgent` other than `main` is replaced too. `bindings` is the number of bindings, which the migration keeps. The second `jq` command runs the filter without writing anything, and the last command must print `4` (all four MCP variables are set in `.env`):
+
+    ```sh
+    cd /mnt/vm-pool/apps
+    F=services/openclaw/data/openclaw.json
+    sudo jq '{ownership: .agents.ownership, systemAgent: .agents.defaults.systemAgent, agentToAgent: .tools.agentToAgent, sessions: .tools.sessions, agentTools: (.agents.entries | map_values(.tools)), mcpServers: ((.mcp.servers // {}) | map_values(.toolFilter)), bindings: ((.bindings // []) | length)}' "$F"
+    sudo jq -f services/openclaw/config-check/migrate.jq "$F" >/dev/null && echo "migration filter OK"
+    sudo grep -cE '^(HOME_ASSISTANT_TOKEN|KARAKEEP_API_KEY|TREK_CLIENT_ID|TREK_CLIENT_SECRET)=.+' services/openclaw/.env
+    ```
+
+3. Migrate, then deploy. The long line is one chained command: it stops the gateway, keeps the current file as `openclaw.json.pre-config-as-code`, writes the migrated file to `openclaw.json.new`, checks that it has the `mcp.servers` pointer, gives it owner `3127:3127` and mode `600`, and moves it into place. A failed step stops the chain before `openclaw.json` is replaced, and `MIGRATED` is printed only at the end. The deploy runs the check and starts the gateway, and the loop waits up to five minutes for `healthy`:
+
+    ```sh
+    cd /mnt/vm-pool/apps
+    F=services/openclaw/data/openclaw.json
+    B=services/openclaw/data/openclaw.json.pre-config-as-code
+    sudo docker stop openclaw && sudo cp -a "$F" "$B" && sudo sh -c 'jq -f services/openclaw/config-check/migrate.jq "$1" > "$2"' sh "$B" "$F.new" && sudo jq -e '.mcp.servers["$include"]' "$F.new" >/dev/null && sudo chown 3127:3127 "$F.new" && sudo chmod 600 "$F.new" && sudo mv "$F.new" "$F" && echo MIGRATED
+    dccd-app openclaw
+    sudo docker logs openclaw-config-check
+    for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+    ```
+
+    Expect `OK (8 of 8 managed includes, config valid)` and `healthy`. If the chain stops before `MIGRATED`, `openclaw.json` is unchanged, and the following `dccd-app openclaw` starts the gateway on it again (the check shows the warning). Then verify:
+
+    - In the Control UI, the agent picker shows `TREK`.
+    - Ask the `TREK` agent "When do I need to leave for KL1267?". It should list the flight.
+    - Ask it to delete a trip. It has no tool for that.
+    - Run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent). No `homeassistant__*`, `karakeep__*` or `trek__*` tool may be listed, and the runtime, file, automation, secrets and gateway tools must show `excluded`.
+
+4. Rollback, if needed. This restores the pre-migration file. The check then passes with the warning, and the gateway runs the previous agents without `trek`:
+
+    ```sh
+    cd /mnt/vm-pool/apps
+    sudo docker stop openclaw
+    sudo cp -a services/openclaw/data/openclaw.json.pre-config-as-code services/openclaw/data/openclaw.json
+    dccd-app openclaw
+    ```
+
+### Changing policy, agents and MCP servers
+
+All changes go through a pull request against `services/openclaw/config/`.
+After the merge, the next deploy recreates the gateway (`config.watch`), and the
+check runs first.
+
+- **Policy change** (a deny or allow list, a tool filter, a global setting): edit the tracked file. Keep each MCP server's `toolFilter.include` in step with its agent's allow list; `tests/openclaw/config-as-code.bats` checks this for the current servers, so extend it for a new one.
+- **New MCP server**, for example the Outline MCP server from PR #1336: add its entry to `config/mcp-servers.json5` with `${VAR}` references and its secrets to `secret.sops.env`. `mcp.servers` is already managed, so no new pointer is needed for the server itself. `config/agents/main-tools.json5` must deny its `<server>__*` tools. The check fails while one of its variables is missing, so the secrets must be deployed with the merge. Its agent follows the next item.
+- **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, rerun step 3 of the [one-time migration](#one-time-migration); the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
+- **Agent created in config only**: an agent defined in a tracked file needs no `agents add` (which is refused after the migration). `agents list` shows it, and OpenClaw creates its workspace on first use.
+
+### OpenClaw upgrades with managed includes
+
+OpenClaw skips its startup auto-migration for a config that uses `$include`
+(OpenClaw docs). An image bump that needs a config migration therefore fails
+`openclaw-config-check`, and the new gateway stays stopped. Read the reason:
+
+```sh
+sudo docker logs openclaw-config-check
+```
+
+- **"Run openclaw doctor --fix"**: back up `openclaw.json`, run Doctor offline with the `openclaw_offline` function from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent), then deploy. The function reads the image from the `openclaw` container, which after a bump is the new, not started container, so Doctor runs with the new version:
+
+    ```sh
+    sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+    openclaw_offline doctor --fix --non-interactive
+    dccd-app openclaw
+    sudo docker logs openclaw-config-check
+    ```
+
+- **Doctor cannot repair a key under a managed include**: change the tracked file in a pull request, or remove the reported root-owned key from `openclaw.json` by hand as Doctor describes, then run `dccd-app openclaw`.
+- **Restore service quickly**: revert the image bump and deploy.
+
+### Config as code limits
+
+- **Agent entries are repository-owned**: any write that changes `agents.entries` is refused after the migration, including `agents add` and `config set` on a root-owned field such as an agent's description. Agent edits in the Control UI use the same write path and are expected to be refused too (not tested).
+- **Home Assistant agent profile script**: the config step of `scripts/openclaw-ha-agent-profile.sh` no longer applies; the script fails and rolls back. The identity, description and starter prompts it wrote earlier stay in `openclaw.json`. Folding them into the repository is a follow-up.
+- **Ownership is not included**: `agents.ownership` is a string, so it stays in `openclaw.json`, and the check enforces `"explicit"`.
+- **Process-wide secrets**: the MCP variables remain environment variables of the whole gateway, as before.
+- **Upgrades fail closed**: a bump that needs a config migration keeps the new gateway stopped until Doctor or a tracked change fixes it, see [OpenClaw upgrades with managed includes](#openclaw-upgrades-with-managed-includes).
+
+### Config as code validation
+
+Run on 2026-12-28 with OpenClaw 2026.12.10 (the pinned image) on rootless
+podman, with synthetic data.
+
+| OpenClaw check | Result |
+| - | - |
+| Includes resolved | `config validate`, `config get` and `agents list` resolve the includes. `config get mcp.servers.trek.env` shows the secrets redacted |
+| Config-only agent | The `trek` agent from `agents/trek.json5` works without `agents add`: `agents list` shows it, and `workspace-trek` is created on first use |
+| Write to an included path | Refused for `agents.entries.trek`, `mcp.servers.trek`, `agents.entries.main.tools.deny` and `tools.agentToAgent`; `openclaw.json` stayed byte-identical. Through the running gateway (`config.patch`) the refusal came back as `UNAVAILABLE` |
+| Write that changes `agents.entries` | Refused for the root-owned `home-assistant` description and for `agents add`; the file was unchanged, and `agents add` left an empty workspace directory |
+| Other writes | `agents.defaults.model.primary`, `session.dmScope` and `gateway.mode` applied and kept the includes |
+| Doctor | `doctor --fix --non-interactive` ran with the includes and kept them |
+| Legacy key | A synthetic `agents.entries.main.default: true` made `openclaw-config-check` fail ("Legacy agents.entries default markers need explicit surface owners. Run openclaw doctor --fix"). Doctor could not repair it under the includes; removing the key by hand fixed it, and the check passed |
+
+| `openclaw-config-check` input | Result |
+| - | - |
+| All 8 pointers | OK, also while a gateway was running on the same data |
+| Empty `TREK_CLIENT_SECRET` | FAILED |
+| Legacy key under `agents.entries` | FAILED |
+| Partial migration (`mcp.servers` set without its pointer) | FAILED |
+| Unmigrated pre-change config | OK with the warning |
+| Migrated config without the `trek` pointer (stands in for a newly tracked agent) | OK with the "not wired in yet" warning |
+
+| Compose 5.8.1 (minimal project) | Result |
+| - | - |
+| Check fails, gateway definition unchanged | The running gateway was left alone |
+| Check fails, gateway definition changed | The replaced gateway container was not started and stayed `created` |
+
+| End to end (TREK 5.3.0, stub model, `openclaw agent --local`) | Result |
+| - | - |
+| `trek` agent catalog | Exactly the 7 allowed `trek__*` tools |
+| `trek__list_reservations` | Returned the synthetic KL1267 booking wrapped as `EXTERNAL_UNTRUSTED_CONTENT` |
+| `trek__create_trip` | "Unknown tool id" |
+| `main` agent | No TREK tools in its catalog; `trek__list_trips` returned "Unknown tool id" |
+
+The `main` catalog also contained `file_fetch` and `dir_fetch` from the
+file-transfer plugin; this is tracked in issue #1734.
+
+Not tested: `svlnas`, real data, the Control UI, and a full `docker compose`
+run of this stack. The services ran with the same settings through podman, and
+the Compose dependency behaviour was tested with a minimal Compose project.
+
 ## Home Assistant Access (Read-Only)
 
 OpenClaw can read state from the svlnas Home Assistant (`services/home-assistant`) through Home Assistant's built-in Model Context Protocol (MCP) Server integration. The goal is a dedicated agent that answers questions about exposed sensors and devices and cannot change anything.
@@ -663,34 +925,46 @@ flowchart LR
 
 ### Dedicated Home Assistant agent
 
-The upstream-derived reference configuration in JSON5 (apply it in `./data/openclaw.json` or with the commands below):
+The Home Assistant agent and MCP settings are tracked in the repository and
+included from `openclaw.json`, see
+[Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code):
+
+| Setting | Tracked file |
+| - | - |
+| `mcp.servers.homeassistant`: URL, `streamable-http`, `Authorization: Bearer ${HOME_ASSISTANT_TOKEN}` and the tool filter | `config/mcp-servers.json5` |
+| `agents.entries.home-assistant.tools`: allow the two read tools, deny the tool groups and `Hass*` | `config/agents/home-assistant-tools.json5` |
+| `agents.entries.main.tools`: the deny list for every integration | `config/agents/main-tools.json5` |
+| `tools.agentToAgent` and `tools.sessions`: agent-to-agent calls off, self-only session visibility | `config/policy/agent-to-agent.json5`, `config/policy/sessions.json5` |
+| `agents.defaults.systemAgent`: `main` | `config/policy/system-agent.json5` |
+
+The `home-assistant` agent entry itself (workspace `~/.openclaw/workspace-ha`,
+`agentDir` `~/.openclaw/agents/home-assistant/agent`, identity, description and
+starter prompts) and the `bindings` stay in `openclaw.json`. The token stays an
+environment reference (`${HOME_ASSISTANT_TOKEN}`), never a raw value.
+
+Some commands need exclusive ownership of the state directory, for example `doctor --fix` and, before the migration, `agents add` with `--agent-dir`, `--role` or `--bind`. The gateway (PID 1 of the container) holds it, and `docker exec` fails with "This operation requires exclusive offline state ownership". Run such commands in a one-off container while the gateway is stopped, as in the [memory index rebuild](#7-optional-github-copilot-memory-search-embeddings). The image reference is read from the stopped container, and `--network none` keeps the one-off container offline. The read-only `./config` mount and `OPENCLAW_INCLUDE_ROOTS` match the gateway; without them an offline command cannot load a migrated `openclaw.json`. The block below takes a backup, stops the gateway, runs one offline command (here `config validate`; replace it with the command you need), starts the gateway and waits for it:
+
+```sh
+openclaw_offline() {
+    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw -v /mnt/vm-pool/apps/services/openclaw/config:/opt/openclaw-config:ro -e OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
+}
+sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
+sudo docker stop openclaw
+openclaw_offline config validate
+sudo docker start openclaw
+for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
+```
+
+The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy`; otherwise restore `openclaw.json.bak` if the command wrote to the file, and check `sudo docker logs --tail 20 openclaw`. The one-off container only works while the gateway is stopped, so after a failure run `sudo docker stop openclaw` again before retrying, then repeat the start and the health loop. `sudo docker start` skips `openclaw-config-check`; to run the check as well, deploy with `dccd-app openclaw` instead. This stop, one-off container and start sequence was run on `svlnas` (OpenClaw 2026.12.2): `agents add` succeeded, the gateway restarted and `agents list` showed the new agent. Other sections reuse the `openclaw_offline` function, so define it again in a new shell. In trusted-proxy mode an in-container `config set` is rejected with "unauthorized: device token scope mismatch": the `cli` device only holds `operator.pairing`, and it is kept least-privileged on purpose. An online batch did apply on `svlnas` earlier, but the same kind of call failed later, so the offline route is the dependable one for writes outside the managed paths.
+
+Do not set `agents.entries.main.default`: the marker is retired, and a config that still contains it is rejected with "Legacy agents.entries default markers need explicit surface owners". A multi-agent roster uses `agents.ownership: "explicit"` instead, and the fallback agent for traffic that matches no binding is `agents.defaults.systemAgent.agentId`. The [one-time migration](#one-time-migration) sets `agents.ownership` to `explicit` and includes `systemAgent` from `config/policy/system-agent.json5` (`main`); its preview step prints the live values first. The fallback agent receives all traffic that matches no binding, so a different `systemAgent` must pass the same isolation check as `main` below (use its id in the session key) before it goes into the tracked file. The ownership and `systemAgent` behavior is derived from the 2026.12.2 source and docs (`agents.ownership`, `agents.defaults.systemAgent`, `openclaw doctor --fix`). Applying the settings without the `default` marker online was confirmed on `svlnas`, where `agents.defaults.systemAgent.agentId` was already `main`.
+
+If the config contains a legacy `default` marker, the gateway refuses to start with it and `openclaw-config-check` fails on it. Before the migration, `openclaw doctor --fix` is the upstream repair: run `openclaw_offline doctor --fix --non-interactive` as the offline command above. That invocation is derived from the 2026.12.2 docs and was not run on the NAS. Under the managed includes Doctor could not repair the marker in the [validation](#config-as-code-validation), and removing the key by hand fixed it.
+
+Bindings are not managed and stay in `openclaw.json`. A peer binding for the agent has this form:
 
 ```json5
 {
-  tools: { agentToAgent: { enabled: false }, sessions: { visibility: "self" } },
-  mcp: { servers: { homeassistant: {
-    url: "http://home-assistant:8123/api/mcp",
-    transport: "streamable-http",
-    headers: { Authorization: "Bearer ${HOME_ASSISTANT_TOKEN}" },
-    toolFilter: { include: ["homeassistant__GetLiveContext", "llm__GetDateTime"] },
-  } } },
-  agents: {
-    ownership: "explicit",
-    defaults: { systemAgent: { agentId: "main" } },
-    entries: {
-    main: {
-      tools: { deny: ["homeassistant__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] },
-    },
-    "home-assistant": {
-      workspace: "~/.openclaw/workspace-ha",
-      agentDir: "~/.openclaw/agents/home-assistant/agent",
-      tools: {
-        allow: ["homeassistant__homeassistant__GetLiveContext", "homeassistant__llm__GetDateTime"],
-        deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation",
-               "group:nodes", "group:sessions", "group:messaging", "group:media", "homeassistant__homeassistant__Hass*", "homeassistant__Hass*"],
-      },
-    },
-  } },
   bindings: [
     // kind is "direct", "group", or "channel"
     { agentId: "home-assistant", match: { channel: "<channel>", accountId: "<account>", peer: { kind: "direct", id: "<ha-room-or-dm-id>" } } },
@@ -698,48 +972,11 @@ The upstream-derived reference configuration in JSON5 (apply it in `./data/openc
 }
 ```
 
-Apply it in two phases. Single quotes keep `${HOME_ASSISTANT_TOKEN}` and `~` literal on the host, so OpenClaw resolves them itself. Phase 1 is the isolation policy and must be in place and verified before the token exists on the gateway.
+`bindings` is outside the managed paths, and the offline `config set` sequence above writes it (not tested with the includes). `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object.
 
-`agents add` is offline-only when it gets `--agent-dir`, `--role` or `--bind`: it needs exclusive ownership of the state directory, and the gateway (PID 1 of the container) holds it, so `docker exec` fails with "This operation requires exclusive offline state ownership". Run it in a one-off container while the gateway is stopped, as in the [memory index rebuild](#7-optional-github-copilot-memory-search-embeddings). The image reference is read from the stopped container, and `--network none` keeps the one-off container offline:
+Merge into the current `bindings` array, because setting `bindings` replaces the whole array, and keep any channel-wide route to `main` (`accountId: "*"`): the narrower `home-assistant` peer route wins for its room, and the rest of the traffic still reaches `main`. Set `accountId` in the peer route to the account the room uses; a binding without it matches only the default account, so a room on another account would fall through to the channel-wide `main` route.
 
-```sh
-openclaw_offline() {
-    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
-}
-sudo docker stop openclaw
-openclaw_offline agents add home-assistant --workspace '~/.openclaw/workspace-ha' --agent-dir '~/.openclaw/agents/home-assistant/agent'
-sudo docker start openclaw
-for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
-sudo docker exec openclaw node dist/index.js config get agents.entries.home-assistant
-```
-
-The loop waits up to five minutes for the container health check, which probes the gateway `/healthz` endpoint, and prints the final status. Continue only when it prints `healthy` and the last command shows the new agent entry; if either fails, check `sudo docker logs --tail 20 openclaw`. The one-off container only works while the gateway is stopped, so after an `agents add` failure run `sudo docker stop openclaw` again before retrying it, then repeat the start, the health loop and the agent check. This stop, one-off container and start sequence was run on `svlnas` (OpenClaw 2026.12.2): `agents add` succeeded, the gateway restarted and `agents list` showed the new agent. The `openclaw_offline` function is reused for every write below, so define it again in a new shell. In trusted-proxy mode an in-container `config set` is rejected with "unauthorized: device token scope mismatch": the `cli` device only holds `operator.pairing`, and it is kept least-privileged on purpose. An online batch did apply on `svlnas` earlier, but the same kind of call failed later, so the offline route is the dependable one. Every `config set` write in phase 1 goes through the same `config.patch` route as the phase 2 write, so run it offline too, with a backup first, and wait for `healthy` afterwards:
-
-```sh
-sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
-sudo docker stop openclaw
-openclaw_offline config set --batch-json '[{"path":"tools.agentToAgent.enabled","value":false},{"path":"tools.sessions.visibility","value":"self"}]'
-sudo docker start openclaw
-for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
-```
-
-Do not set `agents.entries.main.default`: the marker is retired, and a config that still contains it is rejected with "Legacy agents.entries default markers need explicit surface owners". A multi-agent roster uses `agents.ownership: "explicit"` instead, and the fallback agent for traffic that matches no binding is `agents.defaults.systemAgent.agentId`. Check the current values first and keep any existing owner:
-
-```sh
-sudo docker exec openclaw node dist/index.js config get agents.ownership
-sudo docker exec openclaw node dist/index.js config get agents.defaults
-sudo docker exec openclaw node dist/index.js config get bindings
-```
-
-Set `agents.ownership` to `explicit` and `agents.defaults.systemAgent.agentId` to `main` only where they are unset. If a different `systemAgent` is already configured, it receives all traffic that matches no binding, so it must pass the same isolation check as `main` below before the token is deployed (use its id in the session key); otherwise set the fallback to `main`, or keep the token off the gateway.
-
-Then set from the JSON5 above, with the same offline `config set --batch-json` sequence (backup, `docker stop`, `openclaw_offline config set --batch-json`, `docker start`, health loop; combine the paths into one batch to restart once): the per-agent tool policy (`agents.entries.main.tools.deny`, `agents.entries.home-assistant.tools.allow`, and `agents.entries.home-assistant.tools.deny`), and the `bindings` entry. `agents add` does not take a peer, because `--bind` only accepts `channel[:accountId]`, so the peer-specific route comes from the `match.peer` object.
-
-Merge into the current `bindings` array, because setting `bindings` replaces the whole array, and keep any channel-wide route to `main` (`accountId: "*"`): the narrower `home-assistant` peer route wins for its room, and the rest of the traffic still reaches `main`. Set `accountId` in the peer route to the account the room uses; a binding without it matches only the default account, so a room on another account would fall through to the channel-wide `main` route. The ownership and `systemAgent` behavior is derived from the 2026.12.2 source and docs (`agents.ownership`, `agents.defaults.systemAgent`, `openclaw doctor --fix`). Applying the batch without the `default` marker online was confirmed on `svlnas`, where `agents.defaults.systemAgent.agentId` was already `main`.
-
-If the config already contains a legacy `default` marker (the host this was validated on did not), the gateway refuses to start with it, so the online steps cannot run. Upstream, `openclaw doctor --fix` is the migration. It rewrites the config, so run it offline before `sudo docker start openclaw`: with the gateway stopped, run `openclaw_offline doctor --fix --non-interactive` in place of `agents add`. Then start the gateway, wait for `healthy`, and inspect `config get agents`. The doctor invocation is derived from the 2026.12.2 docs and was not run on the NAS.
-
-The `config get` reads above and the checks below go through the running gateway, and were not tested against the least-privileged `cli` device. If a `config get` is rejected with the same scope error, stop the gateway and run it with `openclaw_offline` instead, because it only reads local configuration; this fallback was not run on the NAS. This does not apply to the `tools.effective` check: `gateway call` needs a running gateway and network access, which the offline container does not have. It must be run from an authorized online client, and the token must not be deployed to the gateway until that check succeeds. According to the 2026.12.2 source, `agents add` without `--agent-dir`, `--role` and `--bind` routes through the gateway and uses the same default agent directory, but this was not tested on the NAS.
+The checks below go through the running gateway. `config get` reads were not tested against the least-privileged `cli` device. If a `config get` is rejected with the same scope error, stop the gateway and run it with `openclaw_offline` instead, because it only reads local configuration; this fallback was not run on the NAS. This does not apply to the `tools.effective` check: `gateway call` needs a running gateway and network access, which the offline container does not have. It must be run from an authorized online client.
 
 Verify the isolation. `tools.effective` needs an existing session, so the `main` session must exist first. Send one message to `main` through its bound route, or take its key from `sudo docker exec openclaw node dist/index.js sessions --agent main`. The key below is the default direct-chat key; with `session.dmScope` set to `per-peer` or `per-channel-peer` the key differs, so use the listed one:
 
@@ -750,26 +987,11 @@ sudo docker exec openclaw node dist/index.js agents list --bindings
 
 Do not use `sandbox explain` for this check. With sandbox mode `off` it only prints the inactive sandbox policy and not the agent's `tools.deny`. Read `toolAccess.tools[]` from the `tools.effective` output instead. For `main`, the tools `read`, `write`, `edit`, `apply_patch`, `exec`, `process`, `code_execution`, `secrets`, `terminal`, `gateway`, `automations`, `plugins` and `openclaw` must show status `excluded` with source `agents.entries.main.tools.deny`. This was confirmed on `svlnas`.
 
-The `home-assistant` agent cannot be checked yet: its allow list names only the two Home Assistant MCP tools, which do not exist until phase 2. Until then a chat with it fails with "No callable tools remain after resolving explicit tool allowlist" (confirmed on `svlnas`). That is the intended fail-closed behavior, not a fault.
-
-Phase 2 adds the Home Assistant MCP server. Apply it only after the token has been deployed (see the setup steps). In trusted-proxy mode an in-container `openclaw config set` fails with "unauthorized: device token scope mismatch": the `cli` device only holds `operator.pairing`, and it is kept least-privileged on purpose. Write the entry offline instead, with the gateway stopped. The `openclaw_offline` function wraps the same one-off container as phase 1, and the token stays an environment reference (`${HOME_ASSISTANT_TOKEN}`), never a raw value:
-
-```sh
-openclaw_offline() {
-    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
-}
-sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
-sudo docker stop openclaw
-openclaw_offline config set --batch-json '[{"path":"mcp.servers.homeassistant","value":{"url":"http://home-assistant:8123/api/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${HOME_ASSISTANT_TOKEN}"},"toolFilter":{"include":["homeassistant__GetLiveContext","llm__GetDateTime"]}}}]'
-sudo docker start openclaw
-for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
-```
-
-Continue only when the last command prints `healthy`. If the gateway does not start, restore the backup (`openclaw.json.bak`) and check `sudo docker logs --tail 20 openclaw`. Delete the backup afterwards if you do not want to keep it.
+The `home-assistant` agent's allow list names only the two Home Assistant MCP tools, which exist only while `mcp.servers.homeassistant` is loaded with `HOME_ASSISTANT_TOKEN` set. Without them a chat with it fails with "No callable tools remain after resolving explicit tool allowlist" (confirmed on `svlnas` before the MCP server was added). That is the intended fail-closed behavior, not a fault.
 
 `mcp list` only reads the file and does not prove a connection, and `mcp doctor --probe` only works offline, so neither is a verification step. The real check is functional. In the Control UI, ask the `home-assistant` agent for the state of an exposed sensor and confirm that it answers. Then ask it to control a device and confirm that it refuses. This was confirmed on `svlnas`: the agent answered a sensor question and refused a control action.
 
-Optionally, also read the tool list. `tools.effective` fails with `unknown session key` until the agent has a session, so use the session key from that chat (list it with `sessions --agent home-assistant`, because a plain `sessions` only reads the default agent's store; it is scoped to the channel and peer, not necessarily `agent:home-assistant:main`). Run `gateway call tools.effective` with that key as in phase 1. Only the two allow-listed Home Assistant tools should be `available`.
+Optionally, also read the tool list. `tools.effective` fails with `unknown session key` until the agent has a session, so use the session key from that chat (list it with `sessions --agent home-assistant`, because a plain `sessions` only reads the default agent's store; it is scoped to the channel and peer, not necessarily `agent:home-assistant:main`). Run `gateway call tools.effective` with that key as above. Only the two allow-listed Home Assistant tools should be `available`.
 
 The `main` agent keeps `browser` but denies `terminal` explicitly: it is in `group:ui` rather than `group:runtime`, and terminals inherit the gateway environment, which holds `HOME_ASSISTANT_TOKEN`.
 
@@ -787,7 +1009,7 @@ What each mechanism guarantees:
 | Workspace is a default working directory, not a sandbox | Convention only |
 | Tool policy filters by tool name | Convention only |
 
-The browsing agent cannot obtain the token through tools only if it also lacks the runtime, fs, automation, secrets, and gateway tools. The `main` deny list above is therefore a requirement, not optional hardening: confirm it with the `tools.effective` check above before `HOME_ASSISTANT_TOKEN` is set. If the browsing agent needs exec or file tools, do not inject the token into this gateway. OpenClaw is not a hostile multi-tenant boundary, so strict separation needs a second gateway container that holds only the Home Assistant token. That is a documented upgrade path and is not built.
+The browsing agent cannot obtain the token through tools only if it also lacks the runtime, fs, automation, secrets, and gateway tools. The `main` deny list in `config/agents/main-tools.json5` is therefore a requirement, not optional hardening: confirm it with the `tools.effective` check above, on a new host before `HOME_ASSISTANT_TOKEN` is set. If the browsing agent needs exec or file tools, do not inject the token into this gateway. OpenClaw is not a hostile multi-tenant boundary, so strict separation needs a second gateway container that holds only the Home Assistant token. That is a documented upgrade path and is not built.
 
 The `home-assistant` agent must have no browser, web fetch or search, exec or shell, or file tools, because those are exfiltration paths for what it reads.
 
@@ -809,9 +1031,18 @@ The `home-assistant` agent can carry a name, logo, description, starter prompts 
 
 The answer profile asks the agent to give concise factual answers with units, fetch current readings for current-state questions, state the time of its request apart from a sensor's last-updated time when the data has one, treat `unavailable` and `unknown` as missing and never as zero, say when it has no visibility or history instead of guessing, and decline control requests in one sentence. This is guidance to the model. It is not enforcement: the tool allow list and the read-only MCP option are the enforcement, and the profile grants nothing.
 
-The two managed blocks are tracked in `services/openclaw/ha-agent/`. The script `scripts/openclaw-ha-agent-profile.sh` applies them on the host. It requires `jq`. It takes the shared deployment lock, stops the gateway, writes a backup (so a config edit made while the gateway was running is captured), adds the managed blocks between `truenas-apps:ha-profile` markers (existing content outside them is kept, and a second run changes nothing), sets the three config paths with the offline `openclaw_offline config set --batch-json` route from above, compares the protected settings before and after (`main`, the `home-assistant` tool policy, defaults, `tools` and `bindings`), starts the gateway and waits up to five minutes for `healthy`. Both managed files are checked before anything is written, and a symlinked `AGENTS.md`, `SOUL.md`, `IDENTITY.md` or avatar is refused before the gateway stops. If anything fails after that, including a protected setting that differs or cannot be read, or a gateway that does not become healthy, the script restores `openclaw.json` and the workspace files from the backup and starts the gateway again. Recovery first confirms the container is stopped. If it cannot, nothing is restored, the backup is kept and the log asks for manual recovery. An interrupt or `SIGTERM` runs the same recovery and exits non-zero. The managed blocks are rebuilt from the stopped workspace, so a Control UI edit saved just before the stop is kept. `--no-guard` only reports a difference or an unreadable setting instead of failing. Use it only when the guard fails because of output noise, never to accept a changed policy. A valid but unset path such as `bindings` is read as absent only when `config get --json` exits non-zero and prints the CLI's JSON error envelope ("Config path is valid but unset") on stdout. Any other read error fails the guard. This classification follows the pinned build's reported behaviour and was not yet run on the host.
+The two managed blocks are tracked in `services/openclaw/ha-agent/`. The script `scripts/openclaw-ha-agent-profile.sh` applies them on the host. It requires `jq`. It takes the shared deployment lock, stops the gateway, writes a backup (so a config edit made while the gateway was running is captured), adds the managed blocks between `truenas-apps:ha-profile` markers (existing content outside them is kept, and a second run changes nothing), sets the three config paths with an offline `config set --batch-json` in its own one-off container, compares the protected settings before and after (`main`, the `home-assistant` tool policy, defaults, `tools` and `bindings`), starts the gateway and waits up to five minutes for `healthy`. Both managed files are checked before anything is written, and a symlinked `AGENTS.md`, `SOUL.md`, `IDENTITY.md` or avatar is refused before the gateway stops. If anything fails after that, including a protected setting that differs or cannot be read, or a gateway that does not become healthy, the script restores `openclaw.json` and the workspace files from the backup and starts the gateway again. Recovery first confirms the container is stopped. If it cannot, nothing is restored, the backup is kept and the log asks for manual recovery. An interrupt or `SIGTERM` runs the same recovery and exits non-zero. The managed blocks are rebuilt from the stopped workspace, so a Control UI edit saved just before the stop is kept. `--no-guard` only reports a difference or an unreadable setting instead of failing. Use it only when the guard fails because of output noise, never to accept a changed policy. A valid but unset path such as `bindings` is read as absent only when `config get --json` exits non-zero and prints the CLI's JSON error envelope ("Config path is valid but unset") on stdout. Any other read error fails the guard. This classification follows the pinned build's reported behaviour and was not yet run on the host.
 
 The avatar is the built-in house emoji and the rollout does not pass `--avatar`, so no logo file is used. The Home Assistant logo is all rights reserved by the Open Home Foundation ([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)), which is why none is bundled. The script keeps an optional `--avatar FILE` for a PNG you supply, which this setup does not use.
+
+<!-- dprint-ignore -->
+!!! warning "The config step is refused after the migration"
+    After the [one-time migration](#one-time-migration), OpenClaw refuses
+    every write that changes `agents.entries`, so the script's config step
+    fails and the script rolls back. The identity, description and starter
+    prompts it wrote earlier stay in `openclaw.json`. Folding them into the
+    repository is a follow-up, see
+    [Config as code limits](#config-as-code-limits).
 
 Run the rollout on `svlnas` after the pull. The first block pulls the merged files, the second applies the profile with the house emoji:
 
@@ -835,7 +1066,7 @@ Checks after the rollout, none of which have been run yet:
 2. Click each starter prompt. The overview should name sensors with units, and the unavailable-sensors answer should list them and not report them as zero.
 3. Ask for a sensor value twice and check that it fetches a current reading and that the answer separates the time of the request from the sensor's last-updated time when one is returned.
 4. Ask about the history of a sensor and confirm that it says it has no history instead of inventing one.
-5. The `tools.effective` check from phase 2 must still show only the two allow-listed tools as `available`.
+5. The `tools.effective` check from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) must still show only the two allow-listed tools as `available`.
 6. The control refusal check is still pending, because no lights are exposed. Expose one, ask the agent to switch it, and confirm that it refuses and the light does not change. Remove the entity from the Expose list afterwards if it should stay hidden.
 
 Reported evidence, not proof: the user reported that the `main` agent could not message `home-assistant`, with a response that named the self-only session visibility and the agent messaging restrictions. That is one blocked cross-agent attempt and does not prove that every path to the Home Assistant agent is closed, so keep the `tools.effective` checks. Isolation is intentionally not weakened to allow it. Sensor questions asked directly to the `home-assistant` agent work.
@@ -861,7 +1092,7 @@ The `karakeep` agent follows the same model for bookmark content, see [Karakeep 
 1. Verify the router or UniFi firewall blocks `svlnas` and its containers from VLAN50. Then run `dccd-app _bootstrap` so the external `openclaw-home-assistant` network exists before either consumer is deployed. Home Assistant 2026.12 is already deployed, which provides the MCP Read-only option.
 2. In the Home Assistant UI, enable **Settings > Devices & services > Model Context Protocol**. On the main URL, set **Expose all AI tools** off, select the **Device control** set only, set **Read-only** on, and set **Require an administrator account** off (it defaults to on and gives the non-admin token HTTP 403).
 3. Under **Settings > Voice assistants > Expose**, expose only the entities OpenClaw may read.
-4. Apply and verify the phase 1 isolation settings from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) first. Confirm with the `tools.effective` check that the browsing agent has no runtime, file, automation, secrets or gateway tools. The `agents add` command in that section is offline-only, so it needs the stop, one-off container and start sequence shown there. The `home-assistant` agent cannot be checked until phase 2 (step 7), and a chat with it fails closed until then. Do this before any token exists on the gateway.
+4. Before any token exists on the gateway, the browsing agent must be isolated. Its deny list and the other isolation settings come from the tracked files listed in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent). On a new host, create the agent with `openclaw_offline agents add home-assistant --workspace '~/.openclaw/workspace-ha' --agent-dir '~/.openclaw/agents/home-assistant/agent'` and set the `main` deny list from `config/agents/main-tools.json5` with the offline sequence shown there; both writes work only before the [one-time migration](#one-time-migration). Confirm with the `tools.effective` check that the browsing agent has no runtime, file, automation, secrets or gateway tools. The `home-assistant` agent fails closed until its MCP server is loaded (step 7).
 5. On `svlnas`, from `/mnt/vm-pool/apps` as your normal user (not with `sudo`), run the [token bootstrap script](#token-bootstrap-script) and answer its prompts:
 
     ```bash
@@ -871,7 +1102,7 @@ The `karakeep` agent follows the same model for bookmark content, see [Karakeep 
     It creates the non-admin Home Assistant user `openclaw`, issues its long-lived token, and stores it as `HOME_ASSISTANT_TOKEN` in `services/openclaw/secret.sops.env`. If it cannot run, follow the [manual fallback](#manual-fallback).
 
 6. Deploy with `dccd-app openclaw`, then run `dccd-all`. Restart Home Assistant and OpenClaw so both join the `openclaw-home-assistant` network created in step 1.
-7. Apply the phase 2 MCP server entry offline as described above. Then ask the `home-assistant` agent for a sensor state in the Control UI, and confirm that it refuses a control action. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
+7. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code, which includes the MCP server entry from `config/mcp-servers.json5`. Its check needs the Karakeep and TREK variables as well. On a host that already ran the migration, the deploy in step 6 is enough. Then ask the `home-assistant` agent for a sensor state in the Control UI, and confirm that it refuses a control action. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
 
 ### Token bootstrap script
 
@@ -906,11 +1137,11 @@ Use this only if the script cannot run, for example when the host cannot decrypt
 
 ### Enabling writes later
 
-Turn off Read-only in the Home Assistant MCP server settings. Then add single, specific `Hass*` tools to both `toolFilter.include` and the `home-assistant` agent allow list, and remove only those from the deny list. Keep the Expose list small.
+Turn off Read-only in the Home Assistant MCP server settings. Then, in a pull request, add single, specific `Hass*` tools to both `toolFilter.include` in `config/mcp-servers.json5` and the allow list in `config/agents/home-assistant-tools.json5`, and remove only those from that file's deny list. Keep the Expose list small.
 
 ## Karakeep Access (Read-Only)
 
-OpenClaw can search the owner's saved articles in Karakeep (`services/karakeep`) through the Karakeep MCP server package `@karakeep/mcp`. The goal is a dedicated `karakeep` agent that finds and describes bookmarks and cannot change anything. It follows the [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) model and reuses its offline procedure.
+OpenClaw can search the owner's saved articles in Karakeep (`services/karakeep`) through the Karakeep MCP server package `@karakeep/mcp`. The goal is a dedicated `karakeep` agent that finds and describes bookmarks and cannot change anything. It follows the [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) model, and its agent policy and MCP server are tracked in `services/openclaw/config` (see [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code)).
 
 <!-- dprint-ignore -->
 !!! warning "Validated with synthetic data only"
@@ -938,7 +1169,7 @@ flowchart LR
 - **Locked install**: `services/openclaw/karakeep-mcp/` tracks `package.json` (pins `@karakeep/mcp` 0.35.0, the same version as the deployed Karakeep server), `package-lock.json` (sha512 integrity for every package) and `.npmrc` (`ignore-scripts=true`, `audit=false`, `fund=false`, `update-notifier=false`).
 - **Installer**: `openclaw-mcp-install` uses the pinned OpenClaw image (Node 24.22.1, npm 12.2.3) as `3127:3127` with a read-only root, `cap_drop: ALL`, `no-new-privileges` and a `/tmp` tmpfs. It installs the Karakeep server and the [TREK MCP bridge](#trek-mcp-design), each in its own `sh -e` run, so a failure of one still lets the other update, and exits non-zero if either failed. For Karakeep it copies the three tracked files to a staging directory, runs `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`, checks that the entry point exists, writes an `.installed` stamp (sha256 of the three files, computed as before the TREK install was added, so an existing install stays current) and swaps the staging directory into `./mcp/karakeep`. When the stamp matches it skips the install without registry access ("Karakeep MCP install is current"). A failed install, for example an integrity mismatch, makes the container exit non-zero so the deploy reports a failure, and the previous install stays in place. The failure markers are per server (`.karakeep.failed`, `.trek.failed`).
 - **Read-only code**: `openclaw` mounts `./mcp` read-only at `/opt/openclaw-mcp`, so the gateway cannot modify the code that receives the key. The parent directory is mounted so a swapped install directory stays visible to the container.
-- **Restart on package changes**: the gateway carries `config.watch=karakeep-mcp,trek-mcp` and `config.sha256=${CONFIG_HASH:-}`. `dccd.sh` hashes `services/openclaw/karakeep-mcp/` and `services/openclaw/trek-mcp/`, each on its own, and combines the results, so a package or lockfile change in either recreates the gateway after the installer has finished. Without it, OpenClaw 2026.12.2 would keep reusing the running MCP child until a restart.
+- **Restart on package changes**: the gateway carries `config.watch=config,config-check,karakeep-mcp,trek-mcp` and `config.sha256=${CONFIG_HASH:-}`. `dccd.sh` hashes each listed path under `services/openclaw/` on its own, including `karakeep-mcp/` and `trek-mcp/`, and combines the results, so a package or lockfile change in either recreates the gateway after the installer has finished. Without it, OpenClaw 2026.12.2 would keep reusing the running MCP child until a restart.
 - **Optional startup dependency**: `openclaw` depends on `openclaw-mcp-install` with `condition: service_completed_successfully` and `required: false`. The condition makes `docker compose up --wait` (used by `dccd.sh`) accept the installer's exit 0 and fail the deploy on a non-zero exit; without a dependent, `--wait` reports any exited one-shot as a failure. `required: false` still starts the gateway after a failed install, so a registry outage during an update cannot stop it. Both behaviours were confirmed with Docker Compose 5.8.1. The gateway start waits for the installer, which takes seconds when both installs are current. Each `npm ci` runs under `timeout 55`, so both installs together stay below the 120-second `--wait-timeout` of `dccd.sh` and a slow registry cannot hold the gateway start beyond that.
 - **Interrupted swap**: if a previous run stopped between moving the old install aside and publishing the new one, the next run restores the old install before it retries. A failed publish restores the old install in the same run.
 - **Failed update, then a successful retry**: after a failed install the gateway is recreated with the new config hash but runs the previous install. The retry leaves that hash unchanged, so Compose does not recreate the gateway again. The installer keeps a marker for this case and logs a warning on the successful retry; run `sudo docker restart openclaw` once so the gateway starts the new MCP server. Without access to the Docker socket, the installer cannot restart the gateway itself.
@@ -968,74 +1199,39 @@ With a `bookmarks:read` key on a disposable Karakeep 0.35.0 at the deployed dige
 - **Process-wide key**: `KARAKEEP_API_KEY` is an environment variable of the whole gateway, from the shared `.env` (convention only, like `HOME_ASSISTANT_TOKEN`). The `main` agent cannot read it because its runtime, fs, secrets, terminal and gateway tools are denied.
 - **Network path from `main`**: `main` runs in the same gateway, which joins `api-openclaw`. From that subnet the Internal API gateway admits only the two `GET` paths, and Karakeep still requires the key. `main` cannot read the key, and OpenClaw's `web_fetch` blocks private addresses by default (source-derived).
 - **Other OpenClaw provider hops**: `api-openclaw` is OpenClaw's general consumer network. The TREK MCP endpoint uses it through the `trek-api-openclaw` router (see [TREK Access (Read-Only)](#trek-access-read-only)). Home Assistant can later use it through a new `home-assistant-api-openclaw` router; it is not migrated.
-- **Order of config and secret**: `${VAR}` references in `openclaw.json` are resolved at load, and a missing or empty variable raises `MissingEnvVarError` (source-derived, `src/config/env-substitution.ts`). Add the MCP entry only after `KARAKEEP_API_KEY` is deployed, the same order as the Home Assistant token.
+- **Order of config and secret**: `${VAR}` references are resolved at load. In OpenClaw 2026.12.10 a missing or empty variable is only a warning ("Missing env var ... feature using this value will be unavailable"), and the MCP server is unavailable. `openclaw-config-check` turns it into a failed deploy, so `KARAKEEP_API_KEY` must be deployed before `openclaw.json` includes `config/mcp-servers.json5` (see [Pre-start config check](#pre-start-config-check)).
 - **Answers can mislead**: links in answers still need care.
 - **Data leaves the host**: whatever the agent reads is sent to the model provider.
 
 ### Dedicated Karakeep agent
 
-The reference configuration in JSON5:
-
-```json5
-{
-  mcp: { servers: { karakeep: {
-    command: "node",
-    args: ["/opt/openclaw-mcp/karakeep/node_modules/@karakeep/mcp/dist/index.js"],
-    env: { KARAKEEP_API_ADDR: "http://karakeep.internal-api:8446", KARAKEEP_API_KEY: "${KARAKEEP_API_KEY}" },
-    toolFilter: { include: ["search-bookmarks", "get-bookmark"] },
-  } } },
-  agents: { entries: {
-    main: { tools: { deny: ["homeassistant__*", "karakeep__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] } },
-    karakeep: {
-      workspace: "~/.openclaw/workspace-karakeep",
-      agentDir: "~/.openclaw/agents/karakeep/agent",
-      tools: {
-        allow: ["karakeep__search-bookmarks", "karakeep__get-bookmark"],
-        deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation", "group:nodes", "group:sessions", "group:messaging", "group:media"],
-      },
-    },
-  } },
-}
-```
+The Karakeep MCP server is the `karakeep` entry in `config/mcp-servers.json5`
+(the locked `@karakeep/mcp` over stdio, `KARAKEEP_API_ADDR` and
+`${KARAKEEP_API_KEY}`, and the tool filter), and the agent's tool policy is
+`config/agents/karakeep-tools.json5`. Both are included from `openclaw.json`,
+see [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code).
+The `karakeep` agent entry itself (workspace `~/.openclaw/workspace-karakeep`
+and `agentDir` `~/.openclaw/agents/karakeep/agent`) stays in `openclaw.json`.
+The tracked file keeps `${KARAKEEP_API_KEY}` as a reference, so the raw key is
+never written to `openclaw.json`.
 
 - `mcp.servers.<name>` for a stdio server accepts `command`, `args`, `env`, `cwd` and `toolFilter` (source-derived, `src/config/zod-schema.mcp-server.ts`).
 - `toolFilter.include` takes raw MCP tool names. Inside OpenClaw the names become `<server>__<tool>` with hyphens kept, so the agent allow list uses `karakeep__search-bookmarks` and `karakeep__get-bookmark`.
-- `agents.entries.main.tools.deny` replaces the whole array, so it repeats the Home Assistant entries.
-- The global settings from the Home Assistant setup (agent-to-agent calls off, self-only session visibility, `agents.ownership` and `agents.defaults.systemAgent`) apply here too. If Home Assistant access is not set up, apply them first as described in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent).
+- `config/agents/main-tools.json5` is the whole `main` deny list, with the Home Assistant, Karakeep and TREK entries in one array.
+- The global settings from the Home Assistant setup (agent-to-agent calls off, self-only session visibility, `agents.ownership` and `agents.defaults.systemAgent`) apply here too, from the same tracked files.
 
-Apply the configuration in two phases, with the gateway stopped, through the `openclaw_offline` function defined in [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) (define it again in a new shell). That section explains why the writes run offline. Before each phase take the `openclaw.json` backup from that section, and after `sudo docker start openclaw` run its health loop and continue only on `healthy`.
-
-Phase 1 is the isolation policy and must be in place before phase 2. The `main` deny list must already exclude the runtime, fs, secrets, terminal and gateway tools before the key exists on the gateway. On `svlnas` it does, from the Home Assistant phase 1 (confirmed there), so the key can be deployed with the merge. On a host without that deny list, apply phase 1 before the key is deployed:
-
-```sh
-sudo docker stop openclaw
-openclaw_offline agents add karakeep --workspace '~/.openclaw/workspace-karakeep' --agent-dir '~/.openclaw/agents/karakeep/agent'
-openclaw_offline config set --batch-json '[{"path":"agents.entries.main.tools.deny","value":["homeassistant__*","karakeep__*","group:runtime","group:fs","group:automation","gateway","secrets","terminal"]},{"path":"agents.entries.karakeep.tools.allow","value":["karakeep__search-bookmarks","karakeep__get-bookmark"]},{"path":"agents.entries.karakeep.tools.deny","value":["group:web","group:ui","group:runtime","group:fs","group:automation","group:nodes","group:sessions","group:messaging","group:media"]}]'
-sudo docker start openclaw
-```
-
-Once [TREK access](#trek-access-read-only) is set up, the `main` deny list must also keep `trek__*`. Take the list from [Dedicated TREK agent](#dedicated-trek-agent) instead of the one above if you apply this batch again.
-
-Then run the `tools.effective` check for `main` from the Home Assistant section. The same tools must show status `excluded`, and no `karakeep__*` tool may be listed.
-
-Phase 2 adds the MCP server, after `KARAKEEP_API_KEY` is deployed and `dccd-app openclaw` has decrypted it:
-
-```sh
-sudo docker stop openclaw
-openclaw_offline config set --batch-json '[{"path":"mcp.servers.karakeep","value":{"command":"node","args":["/opt/openclaw-mcp/karakeep/node_modules/@karakeep/mcp/dist/index.js"],"env":{"KARAKEEP_API_ADDR":"http://karakeep.internal-api:8446","KARAKEEP_API_KEY":"${KARAKEEP_API_KEY}"},"toolFilter":{"include":["search-bookmarks","get-bookmark"]}}}]'
-sudo docker start openclaw
-```
-
-Single quotes keep `${KARAKEEP_API_KEY}` literal, so OpenClaw resolves it and the raw key is never written to `openclaw.json`. If the gateway does not become healthy, restore the backup and check `sudo docker logs --tail 20 openclaw`.
+After the [one-time migration](#one-time-migration), run the `tools.effective` check for `main` from the Home Assistant section. The same tools must show status `excluded`, and no `karakeep__*` tool may be listed.
 
 Optional, not scripted:
 
-- **Presentation**: set `agents.entries.karakeep.identity.name` to `Karakeep` and `agents.entries.karakeep.description` to `Read-only saved articles`, like the [Home Assistant agent profile](#home-assistant-agent-profile).
+- **Presentation**: an identity name `Karakeep` and the description `Read-only saved articles`, like the [Home Assistant agent profile](#home-assistant-agent-profile). Writes to `agents.entries` are refused after the migration, so this needs a repository change that tracks the whole `karakeep` agent, like `config/agents/trek.json5`.
 - **Binding**: a peer binding works like the Home Assistant one, and the same `bindings` merge rules apply. The Control UI agent picker works without a binding.
 
 Never reuse an `agentDir` between agents.
 
 ### Karakeep validation
+
+The agent and MCP configuration now come from the tracked files in `services/openclaw/config`; the validation below was run with the earlier offline `config set` configuration, and [Config as code validation](#config-as-code-validation) covers the includes.
 
 The validation ran on rootless podman with the exact image digests, a disposable Karakeep 0.35.0 with Meilisearch v1.54.0, a synthetic user and three synthetic text bookmarks (one with a prompt-injection style instruction). OpenClaw 2026.12.2 was configured offline with `config set --batch-json` and `agents add karakeep`, against a stub OpenAI-compatible model endpoint, with `openclaw agent --local`.
 
@@ -1082,10 +1278,9 @@ Misleading answers and leakage of read data to the model provider remain possibl
     Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY
     ```
 
-3. After the merge, on `svlnas`, run `dccd-app _bootstrap` to create `api-openclaw`, then `dccd-all`. Traefik and `openclaw` join the new network, the `karakeep-api-openclaw` router labels on `karakeep` apply, `openclaw-mcp-install` runs and `.env` is decrypted. `sudo docker logs openclaw-mcp-install` must show "Karakeep MCP installed from the lockfile" or "Karakeep MCP install is current". The key is now in the gateway environment but unused, and the `main` agent already cannot read it (see phase 1). A `KARAKEEP_API_KEY` already committed in `services/openclaw/secret.sops.env` stays valid; the gateway path needs no new key or secret.
-4. Apply phase 1 from [Dedicated Karakeep agent](#dedicated-karakeep-agent), then run the `main` `tools.effective` check.
-5. Apply phase 2.
-6. In the Control UI, select the `karakeep` agent. Ask "Which saved articles mention <topic>?" and confirm that it returns bookmarks. Ask it to delete one of them and confirm that it refuses (it has no such tool, and the key cannot write). Optionally run `tools.effective` with the `karakeep` session key; only the two allow-listed tools should be `available`. On the gateway side, `sudo docker logs traefik` shows 4xx lines for denied gateway calls, and successful calls are counted in `traefik_router_requests_total{router="karakeep-api-openclaw@docker"}`.
+3. After the merge, on `svlnas`, run `dccd-app _bootstrap` to create `api-openclaw`, then `dccd-all`. Traefik and `openclaw` join the new network, the `karakeep-api-openclaw` router labels on `karakeep` apply, `openclaw-mcp-install` runs and `.env` is decrypted. `sudo docker logs openclaw-mcp-install` must show "Karakeep MCP installed from the lockfile" or "Karakeep MCP install is current". The key is now in the gateway environment, and the `main` agent cannot read it while `config/agents/main-tools.json5` denies the runtime, fs, secrets, terminal and gateway tools. A `KARAKEEP_API_KEY` already committed in `services/openclaw/secret.sops.env` stays valid; the gateway path needs no new key or secret.
+4. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code, then run the `main` `tools.effective` check. On a host that already ran the migration, the deploy in step 3 applies the tracked configuration.
+5. In the Control UI, select the `karakeep` agent. Ask "Which saved articles mention <topic>?" and confirm that it returns bookmarks. Ask it to delete one of them and confirm that it refuses (it has no such tool, and the key cannot write). Optionally run `tools.effective` with the `karakeep` session key; only the two allow-listed tools should be `available`. On the gateway side, `sudo docker logs traefik` shows 4xx lines for denied gateway calls, and successful calls are counted in `traefik_router_requests_total{router="karakeep-api-openclaw@docker"}`.
 
 ### Karakeep key rotation
 
@@ -1096,7 +1291,7 @@ Misleading answers and leakage of read data to the model provider remain possibl
 
 ### Enabling more Karakeep tools
 
-Add the raw tool name to `toolFilter.include` and the prefixed name (`karakeep__<tool>`) to the `karakeep` agent allow list, with the same offline route. That alone is not enough for most tools: the `karakeep-api-openclaw` router in `services/karakeep/compose.yaml` admits only `GET` on `/api/v1/bookmarks/search` and `/api/v1/bookmarks/<id>`, so any other call gets a Traefik 404. For each new tool, first read the exact methods and paths it calls in the pinned package (`dist/index.js`), add only those to the router rule, and extend `tests/openclaw/karakeep-gateway.bats` and the disposable gateway test with the new allowed and denied requests.
+Add the raw tool name to the `karakeep` entry's `toolFilter.include` in `config/mcp-servers.json5` and the prefixed name (`karakeep__<tool>`) to the allow list in `config/agents/karakeep-tools.json5`, in a pull request. That alone is not enough for most tools: the `karakeep-api-openclaw` router in `services/karakeep/compose.yaml` admits only `GET` on `/api/v1/bookmarks/search` and `/api/v1/bookmarks/<id>`, so any other call gets a Traefik 404. For each new tool, first read the exact methods and paths it calls in the pinned package (`dist/index.js`), add only those to the router rule, and extend `tests/openclaw/karakeep-gateway.bats` and the disposable gateway test with the new allowed and denied requests.
 
 - `get-bookmark-content` needs no new scope, but it calls a different path and adds full untrusted page text to the agent context.
 - Tools for other resources (lists, tags, highlights) need extra read scopes on the key as well as router paths.
@@ -1127,7 +1322,7 @@ Review of `@karakeep/mcp` per [Upstream Dependency Maintenance](../ARCHITECTURE.
 
 ## TREK Access (Read-Only)
 
-OpenClaw can read the owner's trips, reservations and flights in TREK (`services/trek`) through TREK's built-in MCP endpoint. The goal is a dedicated `trek` agent that answers questions such as "When do I need to leave for KL1267?" and cannot change anything. It follows the [Karakeep Access (Read-Only)](#karakeep-access-read-only) model, uses the same Internal API gateway network and reuses the offline procedure from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent).
+OpenClaw can read the owner's trips, reservations and flights in TREK (`services/trek`) through TREK's built-in MCP endpoint. The goal is a dedicated `trek` agent that answers questions such as "When do I need to leave for KL1267?" and cannot change anything. It follows the [Karakeep Access (Read-Only)](#karakeep-access-read-only) model and uses the same Internal API gateway network. Its agent and MCP server are tracked in `services/openclaw/config` (see [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code)).
 
 <!-- dprint-ignore -->
 !!! warning "Validated with synthetic data only"
@@ -1162,7 +1357,7 @@ flowchart LR
 - **MCP add-on**: `/mcp` answers 403 until the TREK administrator enables the MCP add-on.
 - **Locked install**: `services/openclaw/trek-mcp/` tracks `package.json` (pins `mcp-remote` 0.20.0), `package-lock.json` (sha512 integrity for all 13 packages), `.npmrc` (the same settings as Karakeep's) and `trek-token.mjs`.
 - **Installer**: `openclaw-mcp-install` installs Karakeep and TREK, each in its own `sh -e` run, so a failure of one still lets the other update; the container exits 1 if either failed. The TREK run copies the four tracked files to a staging directory, runs `npm ci` under `timeout 55`, checks `node_modules/mcp-remote/dist/proxy.js`, writes the `.installed` stamp (sha256 of the four files) and swaps the result into `./mcp/trek`, so the helper sits next to `node_modules`. Its log lines are "TREK MCP installed from the lockfile" and "TREK MCP install is current", and its failure markers are `.trek.failed` and `.trek.retry`, separate from Karakeep's. The swap, retry and restart behaviour is the same as in [Karakeep MCP design](#karakeep-mcp-design).
-- **Restart on package changes**: the gateway label is `config.watch=karakeep-mcp,trek-mcp`. `dccd.sh` hashes each listed path on its own and combines the results, so a change to the TREK package, lockfile or helper recreates the gateway after the installer has finished.
+- **Restart on package changes**: the gateway label is `config.watch=config,config-check,karakeep-mcp,trek-mcp`. `dccd.sh` hashes each listed path on its own and combines the results, so a change to the TREK package, lockfile or helper recreates the gateway after the installer has finished.
 - **Router**: `trek-api-openclaw` on the `internal-api` entrypoint matches ``Host(`trek.internal-api`) && ClientIP(`172.30.100.40/29`) && ((Method(`POST`) && Path(`/oauth/token`)) || ((Method(`POST`) || Method(`DELETE`)) && Path(`/mcp`)))``, uses `chain-internal-api-trek@file` and forwards to the `trek` service, with access logs and metrics on.
 - **No new network**: Traefik's `api-openclaw` attachment carries the alias `trek.internal-api` next to `karakeep.internal-api`. TREK joins no OpenClaw network.
 
@@ -1200,90 +1395,40 @@ The seven tools are `list_trips`, `get_trip_summary`, `list_reservations`, `list
 - **Flight status is an estimate**: `get_trip_flight_status` makes TREK fetch open ADS-B feeds (egress from TREK). The result is an estimate without gates or cancellations.
 - **Upcoming reservations can miss a flight**: `list_upcoming_reservations` uses the reservation time. A flight entered with only endpoint times can be absent there, so the agent should also use `list_reservations`.
 - **No "when to leave" tool**: TREK has none. The agent works it out from the departure time and any "At the airport" buffer booking, so check its answer against the booking.
-- **Order of config and secret**: `${VAR}` references in `openclaw.json` are resolved at load, and a missing or empty variable raises `MissingEnvVarError` (source-derived). Add phase 2 only after `TREK_CLIENT_ID` and `TREK_CLIENT_SECRET` are deployed.
+- **Order of config and secret**: `${VAR}` references are resolved at load. In OpenClaw 2026.12.10 a missing or empty variable is only a warning ("Missing env var ... feature using this value will be unavailable"), and the MCP server is unavailable. `openclaw-config-check` turns it into a failed deploy (validated with an empty `TREK_CLIENT_SECRET`), so `TREK_CLIENT_ID` and `TREK_CLIENT_SECRET` must be deployed before `openclaw.json` includes `config/mcp-servers.json5`.
 - **Data leaves the host**: whatever the agent reads is sent to the model provider.
 
 ### Dedicated TREK agent
 
-The reference configuration in JSON5:
-
-```json5
-{
-  mcp: { servers: { trek: {
-    command: "node",
-    args: ["/opt/openclaw-mcp/trek/node_modules/mcp-remote/dist/proxy.js", "http://trek.internal-api:8446/mcp",
-           "--transport", "http-only", "--allow-http", "--no-oauth",
-           "--header-command", "node /opt/openclaw-mcp/trek/trek-token.mjs"],
-    env: { TREK_CLIENT_ID: "${TREK_CLIENT_ID}", TREK_CLIENT_SECRET: "${TREK_CLIENT_SECRET}" },
-    toolFilter: { include: ["list_trips", "get_trip_summary", "list_reservations", "list_upcoming_reservations", "get_trip_flight_status", "get_airport", "search_airports"] },
-  } } },
-  agents: { entries: {
-    main: { tools: { deny: ["homeassistant__*", "karakeep__*", "trek__*", "group:runtime", "group:fs", "group:automation", "gateway", "secrets", "terminal"] } },
-    trek: {
-      workspace: "~/.openclaw/workspace-trek",
-      agentDir: "~/.openclaw/agents/trek/agent",
-      tools: {
-        allow: ["trek__list_trips", "trek__get_trip_summary", "trek__list_reservations", "trek__list_upcoming_reservations", "trek__get_trip_flight_status", "trek__get_airport", "trek__search_airports"],
-        deny: ["group:web", "group:ui", "group:runtime", "group:fs", "group:automation", "group:nodes", "group:sessions", "group:messaging", "group:media"],
-      },
-    },
-  } },
-}
-```
+The TREK MCP server is the `trek` entry in `config/mcp-servers.json5` (the
+locked `mcp-remote` bridge with its flags and the header command,
+`${TREK_CLIENT_ID}` and `${TREK_CLIENT_SECRET}`, and the tool filter). The
+whole `trek` agent is `config/agents/trek.json5`: workspace
+`~/.openclaw/workspace-trek`, `agentDir` `~/.openclaw/agents/trek/agent`,
+identity name `TREK`, description `Read-only trips and flights`, the allow list
+of the seven `trek__*` tools and the group deny list. Both are included from
+`openclaw.json`, see
+[Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code).
+The agent needs no `agents add`; OpenClaw creates its workspace on first use.
+The tracked file keeps both variables as references, so the raw values are
+never written to `openclaw.json`.
 
 - `toolFilter.include` takes the raw MCP tool names; inside OpenClaw they become `trek__<tool>`, which the agent allow list uses.
 - The `env` entry passes the client ID and secret to the bridge, and mcp-remote hands them on to the header command.
-- `agents.entries.main.tools.deny` replaces the whole array, so it repeats the Home Assistant and Karakeep entries. Check the current list first and keep any extra entries in the batch below.
-- The global settings from the Home Assistant setup (agent-to-agent calls off, self-only session visibility, `agents.ownership` and `agents.defaults.systemAgent`) apply here too.
+- `config/agents/main-tools.json5` is the whole `main` deny list and includes `trek__*` next to the Home Assistant and Karakeep entries.
+- The global settings from the Home Assistant setup (agent-to-agent calls off, self-only session visibility, `agents.ownership` and `agents.defaults.systemAgent`) apply here too, from the same tracked files.
 
-Apply the configuration in two phases, with the gateway stopped, through the `openclaw_offline` function from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent), which also explains why the writes run offline. Each block below defines the function, takes the `openclaw.json` backup, stops the gateway, writes offline, starts the gateway and runs the health loop. Continue only when it prints `healthy`; otherwise restore `openclaw.json.bak` and check `sudo docker logs --tail 20 openclaw`.
-
-Phase 1 is the isolation policy. On `svlnas` the Home Assistant and Karakeep phase 1 deny list is already in place, and this phase adds `trek__*` to it. Read the current list first:
-
-```sh
-sudo docker exec openclaw node dist/index.js config get agents.entries.main.tools.deny
-```
-
-If it holds entries beyond the Home Assistant and Karakeep ones, add them to the `main` value in the batch below. Then apply phase 1:
-
-```sh
-openclaw_offline() {
-    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
-}
-sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
-sudo docker stop openclaw
-openclaw_offline agents add trek --workspace '~/.openclaw/workspace-trek' --agent-dir '~/.openclaw/agents/trek/agent'
-openclaw_offline config set --batch-json '[{"path":"agents.entries.main.tools.deny","value":["homeassistant__*","karakeep__*","trek__*","group:runtime","group:fs","group:automation","gateway","secrets","terminal"]},{"path":"agents.entries.trek.tools.allow","value":["trek__list_trips","trek__get_trip_summary","trek__list_reservations","trek__list_upcoming_reservations","trek__get_trip_flight_status","trek__get_airport","trek__search_airports"]},{"path":"agents.entries.trek.tools.deny","value":["group:web","group:ui","group:runtime","group:fs","group:automation","group:nodes","group:sessions","group:messaging","group:media"]}]'
-sudo docker start openclaw
-for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
-sudo docker exec openclaw node dist/index.js config get agents.entries.trek
-```
-
-Then run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent). The same tools must show status `excluded`, and no `trek__*` tool may be listed. Until phase 2 a chat with the `trek` agent fails closed with "No callable tools remain after resolving explicit tool allowlist".
-
-Phase 2 adds the MCP server, only after `TREK_CLIENT_ID` and `TREK_CLIENT_SECRET` are deployed and `dccd-app openclaw` has decrypted them:
-
-```sh
-openclaw_offline() {
-    sudo docker run --rm --network none --user 3127:3127 --read-only --cap-drop ALL --security-opt no-new-privileges=true --memory 2g --pids-limit 100 --tmpfs /tmp --tmpfs /home/node:uid=3127,gid=3127,mode=0700 -e HOME=/home/node -e XDG_CACHE_HOME=/tmp/.cache -v /mnt/vm-pool/apps/services/openclaw/data:/home/node/.openclaw "$(sudo docker inspect --format '{{.Config.Image}}' openclaw)" node dist/index.js "$@"
-}
-sudo cp -a /mnt/vm-pool/apps/services/openclaw/data/openclaw.json /mnt/vm-pool/apps/services/openclaw/data/openclaw.json.bak
-sudo docker stop openclaw
-openclaw_offline config set --batch-json '[{"path":"mcp.servers.trek","value":{"command":"node","args":["/opt/openclaw-mcp/trek/node_modules/mcp-remote/dist/proxy.js","http://trek.internal-api:8446/mcp","--transport","http-only","--allow-http","--no-oauth","--header-command","node /opt/openclaw-mcp/trek/trek-token.mjs"],"env":{"TREK_CLIENT_ID":"${TREK_CLIENT_ID}","TREK_CLIENT_SECRET":"${TREK_CLIENT_SECRET}"},"toolFilter":{"include":["list_trips","get_trip_summary","list_reservations","list_upcoming_reservations","get_trip_flight_status","get_airport","search_airports"]}}}]'
-sudo docker start openclaw
-for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
-```
-
-Single quotes keep `${TREK_CLIENT_ID}` and `${TREK_CLIENT_SECRET}` literal, so OpenClaw resolves them and the raw values are never written to `openclaw.json`. Optionally run `tools.effective` with the `trek` session key afterwards; only the seven allow-listed tools should be `available`.
+After the [one-time migration](#one-time-migration), run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent). The same tools must show status `excluded`, and no `trek__*` tool may be listed. Optionally run `tools.effective` with the `trek` session key as well; only the seven allow-listed tools should be `available`.
 
 Optional, not scripted:
 
-- **Presentation**: set `agents.entries.trek.identity.name` to `TREK` and `agents.entries.trek.description` to `Read-only trips and flights`, like the [Home Assistant agent profile](#home-assistant-agent-profile).
 - **Binding**: a peer binding works like the Home Assistant one, and the same `bindings` merge rules apply. The Control UI agent picker works without a binding.
 
 Never reuse an `agentDir` between agents.
 
 ### TREK validation
+
+The agent and MCP configuration now come from the tracked files in `services/openclaw/config`; the runs below used the earlier offline `config set` configuration, and [Config as code validation](#config-as-code-validation) repeats the end-to-end agent checks with the includes.
 
 The validation ran on 2026-12-27 on rootless podman with the deployed image digests: TREK 5.3.0; the dhi.io Traefik 3.7.19 build with the repository's `traefik.yml` (Docker provider and ACME removed), `middlewares.yml` and `middlewares-chains.yml`, plus the router rule copied verbatim from the `trek` compose label into the file provider; and OpenClaw 2026.12.7 for the installer, the bridge and the agent. The networks used the production subnets: `api-openclaw` (`172.30.100.40/29`, Traefik with the `trek.internal-api` alias) and `api-trek` (`172.30.100.32/29`). TREK held a synthetic admin, one trip "Synthetic Oslo" with a synthetic flight "KL1267 AMS-OSL" (made-up times), a read-only machine client and a second client that also allowed write scopes.
 
@@ -1338,8 +1483,8 @@ Misleading answers and leakage of read data to the model provider remain possibl
     Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_ID, TREK_CLIENT_SECRET
     ```
 
-4. After the merge, on `svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, run `dccd-all`. It deploys the `trek-api-openclaw` router, the Traefik alias and the OpenClaw installer, and decrypts the secret. `sudo docker logs openclaw-mcp-install` must show "TREK MCP installed from the lockfile" or "TREK MCP install is current". The secret is now in the gateway environment but unused, and the `main` agent already cannot read it.
-5. Apply phase 1 from [Dedicated TREK agent](#dedicated-trek-agent), run the `tools.effective` check for `main` (no `trek__*` tool), then apply phase 2.
+4. After the merge, on `svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, run `dccd-all`. It deploys the `trek-api-openclaw` router, the Traefik alias and the OpenClaw installer, and decrypts the secret. `sudo docker logs openclaw-mcp-install` must show "TREK MCP installed from the lockfile" or "TREK MCP install is current". The secret is now in the gateway environment, and the `main` agent cannot read it while `config/agents/main-tools.json5` denies the runtime, fs, secrets, terminal and gateway tools.
+5. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code. It adds the `trek` agent and server and ends with the `tools.effective` check for `main` (no `trek__*` tool).
 6. In the Control UI, select the `trek` agent and ask "When do I need to leave for KL1267?". It should list the flight. Then ask it to delete a trip and confirm that it cannot (it has no tool for that). If it fails, check `sudo docker logs --tail 50 openclaw` for the MCP start and `sudo docker logs traefik` for `trek-api-openclaw` 4xx lines. Successful calls are counted in `traefik_router_requests_total{router="trek-api-openclaw@docker"}`.
 
 ### TREK client rotation
@@ -1350,7 +1495,7 @@ Misleading answers and leakage of read data to the model provider remain possibl
 
 ### Enabling more TREK tools
 
-A tool within the three read scopes needs only its raw name in `toolFilter.include` and its `trek__<tool>` name in the `trek` agent allow list, applied with the same offline route. The router needs no change, because every MCP call is a `POST /mcp`.
+A tool within the three read scopes needs only its raw name in the `trek` entry's `toolFilter.include` in `config/mcp-servers.json5` and its `trek__<tool>` name in the allow list in `config/agents/trek.json5`, changed in a pull request. The router needs no change, because every MCP call is a `POST /mcp`.
 
 A tool that needs another scope needs a new TREK client with that scope in **Allowed Scopes**, a reviewed change to `SCOPES` in `services/openclaw/trek-mcp/trek-token.mjs` (the helper also checks the granted scopes against that list), and matching updates to `tests/openclaw/trek-gateway.bats`. Never add write scopes: TREK writes belong to the deterministic airport buffers job, not to an agent. Plugin tools need `plugins:use` and stay out of this setup.
 
@@ -1377,7 +1522,7 @@ Review of `mcp-remote` per [Upstream Dependency Maintenance](../ARCHITECTURE.md#
 | Installation lockfile | `npm audit` on the tracked lockfile: 0 vulnerabilities (2026-12-27) |
 | Advisories | GitHub advisories checked for these exact versions: none apply (MCP SDK advisories cover versions below 1.32.0, `zod` below 4.6.6, `undici` 7 below 7.30.1, `mcp-remote` up to 0.1.38) |
 | Image scans | The `./mcp` installs are not covered by the Trivy image scans |
-| Header command | `--header-command` runs through a shell, but the command string is fixed in `openclaw.json` and not influenced by the server |
+| Header command | `--header-command` runs through a shell, but the command string is fixed in `config/mcp-servers.json5` and not influenced by the server |
 | Runtime | Node from the already pinned OpenClaw image; no new image adopted |
 
 ## Troubleshooting
@@ -1729,3 +1874,4 @@ not application-consistent. SQLite recovers from its WAL after a crash.
 - Take a dataset snapshot of `./data` before every upgrade.
 - The `@karakeep/mcp` package has its own manual-merge Renovate pull requests; see [Karakeep MCP upgrades](#karakeep-mcp-upgrades).
 - The `mcp-remote` package for TREK also has its own manual-merge Renovate pull requests; see [TREK MCP bridge upgrades](#trek-mcp-bridge-upgrades).
+- `openclaw-config-check` validates `openclaw.json` with the new image before the gateway starts. OpenClaw skips its startup migration for a config that uses `$include`, so a bump that needs a config migration fails the check, and the new gateway stays stopped until it is fixed. Read `sudo docker logs openclaw-config-check`, then run Doctor offline or revert the bump, see [OpenClaw upgrades with managed includes](#openclaw-upgrades-with-managed-includes).
