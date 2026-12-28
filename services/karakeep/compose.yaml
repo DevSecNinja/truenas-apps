@@ -392,6 +392,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Squid saves netdb.state here hourly; the root filesystem is read-only.
+      - /var/spool/squid:size=8m,uid=65534,gid=65534,mode=0700
     volumes:
       - ../shared/config/browser/squid.conf:/etc/squid/squid.conf:ro
     healthcheck:

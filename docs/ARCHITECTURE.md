@@ -404,6 +404,13 @@ approved.
 
 DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
 
+**When to use the upstream image instead.** DHI stays the default for every app whose upstream the catalog lists. Use the upstream image for an app only when, at adoption or review time, one of these holds:
+
+1. **DHI trails upstream by more than 14 days.** At adoption or review time, the newest upstream release has been out for more than 14 days and DHI has not yet published that version or a later one. The condition clears as soon as DHI publishes it. DHI normally publishes within hours to about two days, and 14 days matches the Renovate soak.
+2. **DHI has fixable HIGH or CRITICAL findings that upstream does not.** Compare the exact DHI artifact with the upstream candidate using the same Trivy version and settings, including a scan of the application binary, not only OS packages.
+
+The switch never waives the exact-artifact review in [Upstream Dependency Maintenance](#image-selection-upstream-dependency-maintenance): both images go through it, and the upstream image must not bring its own unreviewed fixable HIGH or CRITICAL findings. Record the switch in the service README with the evidence (dates, versions, findings) and a revisit trigger. Switch back to DHI once it has published the upstream version in use or a later one and has no fixable HIGH or CRITICAL finding that upstream lacks. For example, #1661 proposes `docker.io/victoriametrics/vmalert` for the alerting stack because the only DHI build (1.156.0 on go1.27.3) has six fixable HIGH findings while upstream ships 1.159.0. How DHI candidates soak is described in [Enforcing the soak without a trusted timestamp](CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp).
+
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
 1. **Verify multi-arch before adoption.** This homelab runs both `svlnas` (x86_64) and `svlazext` (arm64). Confirm the catalog page lists `LINUX/AMD64` **and** `LINUX/ARM64`. DHI has previously republished tags as amd64-only manifest digests for short windows, breaking arm64 hosts (see commits `b3cfb8c`, `dbd9f59`, `d3660cb`).
@@ -547,7 +554,7 @@ The init container runs as root, chowns the volume paths to the service's UID:GI
 
 For services that only chown runtime-only paths (named Docker volumes, `./data/`), the `chmod 775/664` step and `FOWNER`/`DAC_OVERRIDE` capabilities can be omitted — only `CHOWN` is needed. Docker creates named volumes and `./data/` directories as `root:root 755`, so UID 0 is always the owner and can traverse them without `DAC_OVERRIDE`.
 
-**Exception — external bind-mount paths with non-root ownership:** If the bind-mount source is a host directory owned by a non-root user (e.g., a TrueNAS dataset with `truenas_admin:truenas_admin 770`), UID 0 inside the container matches neither owner nor group and has no permissions. Busybox `chown -Rv` opens the directory before chowning it, which fails without `DAC_OVERRIDE`. Add `DAC_OVERRIDE` to any init container that chowns such a path.
+**Exception — external bind-mount paths with non-root ownership:** If the bind-mount source is a host directory owned by a non-root user (e.g., a TrueNAS dataset with `truenas_admin:truenas_admin 770`), UID 0 inside the container matches neither owner nor group and has no permissions. Busybox `chown -Rv` opens the directory before chowning it, which fails without `DAC_OVERRIDE`. Add `DAC_OVERRIDE` to any init container that chowns such a path. When the init only needs to traverse a directory it cannot read, as `alloy-init` does for the mode `0700` `./data/data` that Alloy creates, `DAC_READ_SEARCH` is enough; `DAC_OVERRIDE` is needed when the init must also write there.
 
 **Exceptions — images that manage their own permissions:**
 
@@ -568,7 +575,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard | `adguard-init` | `./data/work`, `./data/conf` |
 | adguard | `adguard-unbound-init` | `./data/unbound` (generated template output) |
 | airtrail | `airtrail-init` | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config` |
-| alloy | `alloy-init` | `./data` (WAL + queue) |
+| alloy | `alloy-init` | `./data` (WAL + queue, + `DAC_READ_SEARCH` because Alloy creates `./data/data` mode 0700) |
 | changedetection | `changedetection-init` | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=` |
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |
@@ -581,7 +588,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | matter-server | `matter-server-init` | `./data` |
 | memos | `memos-init` | `./data` → PUID/PGID `3129:3129` |
 | metube | `metube-init` | `./data/state` |
-| mosquitto | `mosquitto-init` | `./data/data`, `./data/log` |
+| mosquitto | `mosquitto-init` | `docker.io/library/busybox:1.38.0`; rejects empty, `GENERATE`, `CHANGE_ME` or non-alphanumeric MQTT passwords; copies `mosquitto.conf`, `acl.conf` and writes plaintext `passwd` (mode `0600`) to `./data/config`; chowns `./data` → `3122:3122`; never `./config` |
 | open-archiver | `open-archiver-init` | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
 | openclaw | `openclaw-init` | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install` |
 | outline | `outline-init` | `./data/data` (chown to UID 1000 — image-internal `node` user) |
@@ -626,6 +633,14 @@ passphrase before assigning `./data/karakeep`, `./data/meilisearch`, and the
 newly created `./backups/db-backup` child to `3130:3130`. It mounts
 `./backups` at `/backups` so it can prepare the child without changing the
 parent mount root. It never changes ownership under `./config`.
+
+`mosquitto-init` exits 1 when `MOSQUITTO_HOMEASSISTANT_PASSWORD` or
+`MOSQUITTO_ZIGBEE2MQTT_PASSWORD` is invalid, so the broker does not start. It
+runs without a network, retains only `CHOWN` and `DAC_OVERRIDE`, and mounts
+`./config` read-only as the template source. The separate `mosquitto-passwd`
+one-shot then hashes `./data/config/passwd` in place as `3122:3122`, and the
+broker starts only after it exits successfully. See the
+[Mosquitto README](services/mosquitto.md#authentication-and-acl).
 
 `open-archiver-init` validates `DOMAINNAME` and the eight generated secret
 variables before changing permissions, rejecting empty values, `GENERATE`,
@@ -1081,7 +1096,7 @@ does not cover Dawarich; see the [v4 compatibility constraint](BACKUP.md#v4-comp
 
 ### Exception: iot-backend
 
-The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication. ESPHome's Device Builder requires its own login (`ESPHOME_USERNAME`/`ESPHOME_PASSWORD`), so `iot-backend` peers cannot use it unauthenticated.
+The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication. ESPHome's Device Builder requires its own login (`ESPHOME_USERNAME`/`ESPHOME_PASSWORD`), so `iot-backend` peers cannot use it unauthenticated. Mosquitto likewise requires per-client credentials and an ACL entry on port 1883; see the [Mosquitto README](services/mosquitto.md#authentication-and-acl).
 
 ### Exception: openclaw-home-assistant
 
@@ -1222,9 +1237,11 @@ TREK's browser router.
 - **Headers:** `accessLog.fields.headers` keeps only `User-Agent` and
     `Content-Type` and drops `Authorization`. Traefik drops all unlisted headers
     by default, so API keys sent as headers are never logged.
-- **Query strings:** the logged path includes the query string, so consumers
-    must send keys in headers. TREK sends `Authorization: Bearer` to Dawarich
-    and `x-api-key` to Immich.
+- **Query strings:** the access log drops them
+    (`accessLog.fields.queryParameters.defaultMode: drop`). Consumers must
+    still send keys in headers, because query strings can reach backend logs
+    and other proxies. TREK sends `Authorization: Bearer` to Dawarich and
+    `x-api-key` to Immich.
 
 Where to look: Traefik container logs (`docker logs traefik`; on svlnas also
 forwarded by Vector to the local VictoriaLogs, on svlazext by Alloy to Grafana
@@ -1389,7 +1406,7 @@ Basic HTTP paths or optional AI calls.
 | Destinations | Eligible public IPv4/native IPv6, excluding configured private, loopback, link-local, reserved/special-use, and transition ranges |
 | IPv6 transitions | IPv4-mapped addresses checked against IPv4 policy; NAT64 and 6to4 excluded by eligibility/deny rules |
 | Request checks | `host_verify_strict on`; cache-manager access denied |
-| Proxy runtime | Explicit `65534:65534`, read-only root, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, `/tmp` tmpfs only |
+| Proxy runtime | Explicit `65534:65534`, read-only root, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, `/tmp` and `/var/spool/squid` tmpfs only |
 | State and logs | No disk cache or persistent state; access/store logs disabled; diagnostics to stderr; pinger disabled |
 | Readiness | Bundled Perl sends a loopback-destination HTTP request and requires `403`, not just an open socket |
 
@@ -1647,7 +1664,10 @@ and the browser loads map tiles directly.
 Both proxies run as `65534:65534` with a read-only root, `/tmp` tmpfs,
 `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, and
 `${PROXY_MEM_LIMIT:-256m}`, and use the same `403` readiness probe as the
-browser proxies. Access logging and caching are disabled. Configs live in
+browser proxies. Access logging and caching are disabled. Squid still saves
+`netdb.state` hourly, so each Squid proxy in the repository mounts an 8 MB
+tmpfs at `/var/spool/squid` owned by its `user`;
+`tests/traefik/egress_proxy.bats` enforces this. Configs live in
 `services/immich/config/squid/`, so the
 [config hash](#config-change-container-recreation) recreates the proxies on
 change.
@@ -1977,9 +1997,10 @@ exact `/api/health/ready` path and `GET`, using `chain-no-auth@file`. Gatus targ
 unchanged; this is not a general UI/API bypass.
 
 Public `trek-rtr` disables only its own access logs with
-`observability.accesslogs=false`: shared Traefik's `400-599` access logs retain
-query strings, and Alloy forwards them without redaction. App redaction cannot
-protect rejected OIDC `code` or invitation `token` values at the proxy.
+`observability.accesslogs=false`. Shared Traefik's `400-599` access logs drop
+query strings, but a rejected invitation `token` sits in the path
+(`/api/auth/invite/:token`), and Alloy forwards log lines without redaction.
+App redaction cannot protect that path at the proxy.
 TREK therefore loses public-router access diagnostics, not app `LOG_LEVEL=info`,
 health checks, metrics, or backup receipts; other routers are unchanged.
 The monitoring entrypoint already disables access logs. The
@@ -2066,8 +2087,8 @@ provider.
 ### Warehouse Network and Access Model
 
 [Warehouse](services/warehouse.md) has a foundation layer and a loader with
-TripIt and Untappd sources, pending their first deployment through the
-[rollout after merge](services/warehouse.md#rollout-after-merge).
+TripIt, Untappd, and certifications sources, pending their first deployment
+through the [rollout after merge](services/warehouse.md#rollout-after-merge).
 It has no web UI, Traefik router, published port, DNS record, or Homepage tile.
 All database traffic stays on the internal `warehouse-backend` network.
 
@@ -2285,8 +2306,9 @@ Behind Forward Auth, Dawarich signs users in with native Pocket ID OIDC (see
 `/users/auth/openid_connect/callback` and `/auth/account_link`, uses the same
 `chain-auth-dawarich@file`, and sets `observability.accesslogs=false`. Their
 query strings carry one-time credentials (`code` and `state`, or the emailed
-account-link `token`), and Traefik logs 4xx and 5xx requests with the query,
-which would record them.
+account-link `token`). Traefik now drops query strings from its access log
+globally, and the router keeps `observability.accesslogs=false` as defense in
+depth.
 
 All other requests use the main router unless one of two higher-priority,
 `chain-no-auth@file` routers matches:
@@ -2332,9 +2354,10 @@ token also fall through to Forward Auth. This prevents the known seeded
 API key without first passing SSO; the credentials must still be changed
 immediately after first login.
 
-Third-party clients may send API keys in query strings. Because query strings
-can be recorded in proxy access logs, access to those logs must be restricted
-and exposed keys must be rotated.
+Third-party clients may send API keys in query strings. Traefik's access log no
+longer records query strings, but other logs (such as app logs) may still
+record them, so access to those logs must be restricted and exposed keys
+must be rotated.
 
 A separate `dawarich-api-trek` router serves TREK's read-only add-on on the
 internal `internal-api` entrypoint only, so it does not affect the routing
@@ -2936,13 +2959,14 @@ is enough for a deny-all and a redirect. The implicit `traefik` entrypoint
 (`:8080`, ping only, unpublished) is not configured.
 
 **Diagnosing a 400.** The access log keeps status `400-599` in Common Log Format
-and includes the router name:
+and includes the router name. Logged paths omit the query string:
 
 ```sh
 docker logs --since 1h traefik 2>&1 | grep '" 400 '
 ```
 
-`trek-rtr` and `pocket-id-rtr` disable their access logs, and the `monitoring`
+`trek-rtr`, `pocket-id-rtr`, `dawarich-auth-rtr` and
+`home-assistant-webhook-rtr` disable their access logs, and the `monitoring`
 and `metrics` entrypoints have none, so 400s there do not appear.
 
 **Adding an exemption:**

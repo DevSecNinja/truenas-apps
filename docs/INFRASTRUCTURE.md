@@ -408,7 +408,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3124 | `svc-app-matter` | matter-server, matter-server-init | No |
 | 3129 | `svc-app-memos` | memos, memos-init | No |
 | 3107 | `svc-app-metube` | metube, metube-init | No |
-| 3122 | `svc-app-mosquitto` | mosquitto, mosquitto-init | Yes (`./config`) |
+| 3122 | `svc-app-mosquitto` | mosquitto, mosquitto-init, mosquitto-passwd | Yes (`./config`) |
 | 3132 | `svc-app-open-archiver` | open-archiver, open-archiver-migrate, open-archiver-meilisearch, open-archiver-db-backup; open-archiver-init ownership target | Read-only SQL init hook (`./config`); no runtime writes |
 | 3127 | `svc-app-openclaw` | openclaw, openclaw-init, openclaw-mcp-install, openclaw-config-check | No |
 | 3120 | `svc-app-outline` | outline-db-backup† | No |
@@ -599,7 +599,7 @@ changedetection.io and Karakeep each use a dedicated Canonical Squid
 `services/shared/config/browser/squid.conf`. Both browser and proxy services
 are active by default in Compose, without profiles. Neither proxy needs a
 dataset, host service account, ownership init, new secret, or database backup.
-Each uses only `/tmp` scratch, a read-only root filesystem, dropped
+Each uses only `/tmp` and `/var/spool/squid` tmpfs scratch, a read-only root filesystem, dropped
 capabilities, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, and a 100-PID limit.
 
 Only each proxy joins its app's browser-egress bridge. Chrome is attached
@@ -1617,7 +1617,7 @@ traversal rights on the parents.
 | Dataset ACL | `truenas_admin` Full Control; personal SMB user Modify; `svc-app-warehouse` Read; all inherited |
 | Share | `warehouse-inbox`, Default Share, guest off; share ACL CHANGE for the personal user only; LAN or VPN |
 | Loader mount | `/inbox`, read-only, `create_host_path: false`; a missing dataset fails the deployment |
-| Intake | Regular files matching the source glob (`*.json` for TripIt and Untappd), up to 32 MiB; symbolic links rejected; temporary names skipped; files newer than 30 s deferred |
+| Intake | Regular files matching the source glob (`*.json` for all loader sources), up to 32 MiB; symbolic links rejected; temporary names skipped; files newer than 30 s deferred |
 
 The dataset is not provisioned by `truenas-prep-app.sh`; the owner creates it
 before the first full deployment. Follow

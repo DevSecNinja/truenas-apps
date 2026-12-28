@@ -104,7 +104,26 @@ tests:
               assert!(!contains(stored, "WorkstationName"))
               assert!(!contains(stored, "unix_token"))
 
-  - name: audit records that do not parse or validate are dropped
+  # One case per allowlist check, each changing one field of the same base
+  # record, so removing any single check fails its own case (issue #1667).
+  - name: the base record of the audit rejection cases is accepted
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+    outputs:
+      - extract_from: truenas_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "METHOD_CALL user.update by unknown (success)")
+
+  - name: audit rejection, a truncated record
     no_outputs_from:
       - truenas_filter
     inputs:
@@ -115,52 +134,211 @@ tests:
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
+
+  - name: audit rejection, no cee prefix
+    no_outputs_from:
+      - truenas_filter
+    inputs:
       - insert_at: truenas_shape
         type: vrl
         source: |
-          .message = "audit: user.update password=hunter2"
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          .message = "@CEE:" + encode_json({"TNAUDIT": r})
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
+
+  - name: audit rejection, svc_data that is not JSON
+    no_outputs_from:
+      - truenas_filter
+    inputs:
       - insert_at: truenas_shape
         type: vrl
         source: |
-          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\", \"params\": [", "success": true}})
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"svc_data": "{"})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
+
+  - name: audit rejection, svc_data that is not an object
+    no_outputs_from:
+      - truenas_filter
+    inputs:
       - insert_at: truenas_shape
         type: vrl
         source: |
-          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "[]", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}})
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"svc_data": "[]"})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
+
+  - name: audit rejection, event_data that is not JSON
+    no_outputs_from:
+      - truenas_filter
+    inputs:
       - insert_at: truenas_shape
         type: vrl
         source: |
-          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{}", "success": true}})
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"event_data": "{\"method\": \"user.update\", \"params\": ["})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: audit rejection, event_data that is not an object
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"event": "AUTHENTICATION", "event_data": "[]"})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: audit rejection, a svc that does not match the program
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
           .appname = "TNAUDIT_SMB"
           .severity = "notice"
           .timestamp = now()
+
+  - name: audit rejection, an event name with other characters
+    no_outputs_from:
+      - truenas_filter
+    inputs:
       - insert_at: truenas_shape
         type: vrl
         source: |
-          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": encode_json({"method": "user.update {\"password\": \"hunter2\"}"}), "success": true}})
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"event": "METHOD CALL"})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
+
+  - name: audit rejection, a non-boolean success
+    no_outputs_from:
+      - truenas_filter
+    inputs:
       - insert_at: truenas_shape
         type: vrl
         source: |
-          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": encode_json({"credentials": {"credentials": "hunter2-not-a-type"}}), "event": "METHOD_CALL", "event_data": encode_json({"method": "user.update"}), "success": true}})
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"success": "yes"})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()
+
+  - name: audit rejection, a method name with other characters
+    no_outputs_from:
+      - truenas_filter
+    inputs:
       - insert_at: truenas_shape
         type: vrl
-        source: |-
-          .message = "@cee:" + encode_json({"TNAUDIT": {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": encode_json({"method": "user.update"}), "success": "yes", "user": {"name": "x"}}})
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"event_data": encode_json({"method": "user.update(1)"})})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: audit rejection, a credential type with other characters
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"svc_data": encode_json({"credentials": {"credentials": "hunter2-not-a-type"}})})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: audit rejection, a protocol with other characters
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"svc_data": encode_json({"protocol": "websocket"})})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: audit rejection, an object as user
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"user": {"name": "x"}})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: audit rejection, an object as address
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"addr": {"ip": "192.0.2.1"}})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: audit rejection, a number as session
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"sess": 42})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
+          .appname = "TNAUDIT_MIDDLEWARE"
+          .severity = "notice"
+          .timestamp = now()
+
+  - name: audit rejection, an object as time
+    no_outputs_from:
+      - truenas_filter
+    inputs:
+      - insert_at: truenas_shape
+        type: vrl
+        source: |
+          r = {"svc": "MIDDLEWARE", "svc_data": "{}", "event": "METHOD_CALL", "event_data": "{\"method\": \"user.update\"}", "success": true}
+          r = merge(r, {"time": {"t": 1}})
+          .message = "@cee:" + encode_json({"TNAUDIT": r})
           .appname = "TNAUDIT_MIDDLEWARE"
           .severity = "notice"
           .timestamp = now()

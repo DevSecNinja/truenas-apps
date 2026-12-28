@@ -4,15 +4,19 @@
 # TripIt fixture (ported, unchanged, from the owner's earlier TripIt-to-TREK
 # importer, which this loader replaces). The Untappd tests use three
 # synthetic fixtures of the same five check-ins: the legacy Insiders export,
-# a newer ISO-8601 Insiders export, and the fallback exporter's shape. Needs a
+# a newer ISO-8601 Insiders export, and the fallback exporter's shape. The
+# certifications tests use a synthetic data.json in the certification-records
+# shape, with marked evidence paths that must never land. Needs a
 # Compose provider with a Docker-compatible engine. Tests run in order and
 # share one database.
 #
 # Optional: WAREHOUSE_TRIPIT_EXPORT=<path to a real TripIt export.json> with
 # WAREHOUSE_TRIPIT_TRIPS and WAREHOUSE_TRIPIT_ITEMS (the expected counts) runs
 # the acceptance check locally. WAREHOUSE_UNTAPPD_EXPORT with
-# WAREHOUSE_UNTAPPD_CHECKINS does the same for Untappd. Both print counts
-# only; never commit or copy an export into the repository.
+# WAREHOUSE_UNTAPPD_CHECKINS does the same for Untappd, and
+# WAREHOUSE_CERTIFICATIONS_DATA with WAREHOUSE_CERTIFICATIONS_COUNT for a
+# certification-records data.json. All print counts only; never commit or copy
+# an export into the repository.
 
 setup_file() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
@@ -679,6 +683,171 @@ EOF
     [ "$(sql "SELECT count(DISTINCT venue_key) FROM untappd.checkin WHERE venue_name = 'Test Taproom'")" = "2" ]
 }
 
+CERT_FIXTURE="${BATS_TEST_DIRNAME}/../fixtures/certifications-synthetic-data.json"
+# Fingerprint of the stored credential fields; status and days_until_expiry
+# follow the clock, so a run across midnight must not change it.
+CERT_TYPED="SELECT md5(string_agg(row(c.kind, c.credential_key, c.name, c.organization, c.achieved_on,
+    c.expires, c.expires_on, c.description, c.badge_url)::text, '|' ORDER BY c.credential_key))
+    FROM certifications.credential AS c"
+
+# The synthetic data.json with its two near-expiry dates moved relative to today.
+cert_fixture() {
+    jq --arg soon "$(date -d '+60 days' +%F)" --arg later "$(date -d '+150 days' +%F)" \
+        '.certifications[0].expirationDate = $soon | .trainings[1].expirationDate = $later' "${CERT_FIXTURE}"
+}
+
+# Writes a data.json into the inbox with a fixed modification time.
+put_cert() {
+    local name=$1 mtime=$2
+    cat >"${INBOX}/certifications/${name}"
+    chmod 0644 "${INBOX}/certifications/${name}"
+    touch -d "${mtime}" "${INBOX}/certifications/${name}"
+}
+
+@test "a certification data.json lands typed credentials and the expiring_soon view" {
+    mkdir -p "${INBOX}/certifications"
+    chmod 0755 "${INBOX}/certifications"
+    cert_fixture | put_cert data.json '2026-01-01 12:00:00'
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    [ "$(completions)" -eq 1 ]
+    grep -q 'certifications: file [0-9a-f]\{12\} loaded run=[0-9]* records=1 new=1 changed=0 unchanged=0 deleted=0' <<<"${output}"
+    grep -q 'certifications: certifications=5 exams=3 trainings=2 courses=1 expiring_soon=2 expired=1' <<<"${output}"
+
+    [ "$(sql "SELECT string_agg(kind || ':' || name, ',' ORDER BY days_until_expiry)
+        FROM certifications.expiring_soon")" = \
+        "certification:Example Cloud Architect Expert,training:Example First Aid Refresher" ]
+    [ "$(sql "SELECT days_until_expiry BETWEEN 59 AND 61 FROM certifications.expiring_soon
+        WHERE kind = 'certification'")" = "t" ]
+    [ "$(sql "SELECT string_agg(status, ',' ORDER BY issued_on) FROM certifications.certification")" = \
+        "no_expiry,expired,no_expiry,active,expiring_soon" ]
+    [ "$(sql "SELECT expires_on || '|' || days_until_expiry FROM certifications.certification
+        WHERE name = 'Example Network Associate'")" = "2019-05-20|$(sql "SELECT DATE '2019-05-20' - current_date")" ]
+    [ "$(sql "SELECT exam_code || '|' || taken_on || '|' || certification_name FROM certifications.exam
+        WHERE exam_code = 'EX-101'")" = "EX-101|2021-03-10|Example Cloud Architect Expert" ]
+    [ "$(sql "SELECT start_date || '|' || end_date || '|' || city || '|' || country || '|' || status
+        FROM certifications.training WHERE name = 'Example Security Bootcamp'")" = \
+        "2019-04-01|2019-04-05|Exampletown|Exampleland|no_expiry" ]
+    [ "$(sql "SELECT completed_on || '|' || badge_url FROM certifications.course")" = \
+        "2022-08-08|https://learn.example.com/certificates/example-infrastructure-as-code" ]
+    [ "$(sql "SELECT kind || ':' || achieved_on || ':' || expires FROM certifications.credential
+        WHERE name = 'Example First Aid Refresher'")" = "training:2024-01-15:true" ]
+}
+
+@test "certification evidence paths never land and the MCP reads typed views only" {
+    [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE source = 'certifications'
+        AND (record::text LIKE '%evidenceFilePath%' OR record::text LIKE '%EVIDENCE-MARKER%')")" = "0" ]
+    [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE source = 'certifications'
+        AND record ? 'certifications' AND record ? '\$schema'")" = "1" ]
+    local view
+    for view in credential certification exam training course expiring_soon; do
+        [ "$(sql "SELECT count(*) FROM certifications.${view} AS v WHERE row_to_json(v)::text ~* 'evidence'")" = "0" ]
+        [ "$(sql_role dw_mcp "SELECT count(*) >= 0 FROM certifications.${view}")" = "t" ]
+    done
+    [ "$(sql_role dw_mcp "SELECT count(*) FROM certifications.expiring_soon")" = "2" ]
+    run sql_role dw_mcp "SELECT count(*) FROM certifications.raw_entry"
+    [ "${status}" -ne 0 ]
+    grep -q 'permission denied' <<<"${output}"
+    run sql_role dw_bi "SELECT count(*) FROM certifications.credential"
+    [ "${status}" -ne 0 ]
+
+    run_loader
+    [ "${status}" -eq 0 ]
+    grep -q 'certifications: file [0-9a-f]\{12\} skipped (already loaded)' <<<"${output}"
+    absent 'EVIDENCE-MARKER' "${output}"
+    absent 'EVIDENCE-MARKER' "$(compose logs warehouse-db 2>&1)"
+}
+
+@test "a newer data.json keeps the old version and strips nested evidence paths" {
+    before="$(sql "SELECT count(*) FROM meta.raw_record WHERE source = 'certifications'")"
+    cert_fixture | jq 'del(.certifications[4])
+        | .courses += [{name: "Example Observability Basics", description: "Synthetic.", organization: "Example Learning Platform",
+            date: "2025-02-02", expires: false,
+            extra: {note: "kept", evidenceFilePath: "deep/EVIDENCE-MARKER-deep.pdf", parts: [{evidenceFilePath: "x"}]}}]' |
+        put_cert data-v2.json '2026-02-01 12:00:00'
+    run_loader
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    grep -q 'certifications: file [0-9a-f]\{12\} loaded run=[0-9]* records=1 new=0 changed=1 unchanged=0 deleted=0' <<<"${output}"
+    grep -q 'certifications: certifications=4 exams=3 trainings=2 courses=2 expiring_soon=2 expired=1' <<<"${output}"
+    [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE source = 'certifications'")" = "$((before + 1))" ]
+    [ "$(sql "SELECT record #>> '{courses,1,extra,note}' || '|' || jsonb_array_length(record #> '{courses,1,extra,parts}')
+        FROM meta.raw_current WHERE source = 'certifications'")" = "kept|1" ]
+    [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE source = 'certifications'
+        AND record::text LIKE '%evidenceFilePath%'")" = "0" ]
+}
+
+@test "files that are not a valid data.json never become current" {
+    local state filter expected
+    state="SELECT (SELECT count(*) FROM meta.raw_file WHERE source = 'certifications') || '/'
+        || (SELECT count(*) FROM meta.raw_record WHERE source = 'certifications') || '/' || (${CERT_TYPED})"
+    before="$(sql "${state}")"
+    while IFS='|' read -r filter expected; do
+        cert_fixture | jq "${filter}" | put_cert invalid.json '2026-03-01 12:00:00'
+        run_loader
+        rm -f "${INBOX}/certifications/invalid.json"
+        [ "${status}" -ne 0 ] || {
+            echo "loaded: ${filter}"
+            return 1
+        }
+        grep -q -- "${expected}" <<<"${output}" || {
+            echo "${output}"
+            echo "expected '${expected}' for ${filter}"
+            return 1
+        }
+        [ "$(sql "${state}")" = "${before}" ]
+    done <<'EOF'
+{type: "object", properties: {certifications: {type: "array"}}}|no records at
+del(.courses)|no records at
+.exams = {}|no records at
+.certifications[0].name = ""|without a name or organization
+.exams[2].organization = null|without a name or organization
+.certifications[1].date = "01-06-2019"|without a valid YYYY-MM-DD date
+.trainings[0].startDate = null|without a valid YYYY-MM-DD date
+.courses[0].expires = "no"|without a boolean expires
+.certifications[1].expirationDate = ""|without a valid expirationDate
+.exams += [.exams[0]]|duplicate certification entries
+EOF
+}
+
+@test "DROP_KEYS_ANY_DEPTH is validated and never hides keys that already landed" {
+    conf="${APP}/config/loader/sources/tripit/source.conf"
+    cp "${conf}" "${BATS_TEST_TMPDIR}/source.conf"
+    before="$(sql "SELECT drop_keys_any_depth::text || config_sha256 FROM meta.sources WHERE source = 'tripit'")"
+    # extraKey landed in a TripIt trip in the DROP_KEYS test above.
+    printf 'DROP_KEYS_ANY_DEPTH=extraKey\n' >>"${conf}"
+    run_loader
+    cp "${BATS_TEST_TMPDIR}/source.conf" "${conf}"
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'tripit: DROP_KEYS_ANY_DEPTH lists keys stored in 1 landed records' <<<"${output}"
+    printf 'DROP_KEYS_ANY_DEPTH=a,,b\n' >>"${conf}"
+    run_loader
+    cp "${BATS_TEST_TMPDIR}/source.conf" "${conf}"
+    [ "${status}" -ne 0 ]
+    grep -q 'tripit: DROP_KEYS_ANY_DEPTH must be comma-separated key names' <<<"${output}"
+    [ "$(sql "SELECT drop_keys_any_depth::text || config_sha256 FROM meta.sources WHERE source = 'tripit'")" = "${before}" ]
+
+    # A dropped key that reaches meta some other way stops the next run before
+    # it changes anything, and fails the generic check too.
+    sql "UPDATE meta.raw_record SET record = jsonb_set(record, '{courses,0,evidenceFilePath}', '\"x\"')
+        WHERE source = 'certifications'" >/dev/null
+    run_loader
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'certifications: DROP_KEYS_ANY_DEPTH lists keys stored in 2 landed records' <<<"${output}"
+    run compose exec -T warehouse-db psql -X -q -U postgres -d warehouse -v ON_ERROR_STOP=1 \
+        <"${APP}/config/loader/sql/assert.sql"
+    sql "UPDATE meta.raw_record SET record = record #- '{courses,0,evidenceFilePath}'
+        WHERE source = 'certifications'" >/dev/null
+    echo "${output}"
+    [ "${status}" -ne 0 ]
+    grep -q 'keys dropped at any depth landed for certifications' <<<"${output}"
+    run_loader
+    [ "${status}" -eq 0 ]
+}
+
 @test "the backup runs only after a successful load and waits for a running loader" {
     run compose up -d --wait --wait-timeout 300
     echo "${output}"
@@ -737,4 +906,23 @@ EOF
     grep -E '^warehouse-load: untappd: (checkins|file)' <<<"${output}" | sed 's/run=[0-9]*//'
     [ "${status}" -eq 0 ]
     grep -q "untappd: checkins=${WAREHOUSE_UNTAPPD_CHECKINS} deleted=" <<<"${output}"
+}
+
+@test "a real certification data.json loads the expected certifications (local only)" {
+    [ -n "${WAREHOUSE_CERTIFICATIONS_DATA:-}" ] || skip "set WAREHOUSE_CERTIFICATIONS_DATA to run the acceptance count"
+    if [ -z "${WAREHOUSE_CERTIFICATIONS_COUNT:-}" ]; then
+        echo "set WAREHOUSE_CERTIFICATIONS_COUNT to the expected certification count"
+        return 1
+    fi
+    mkdir -p "${INBOX}/certifications"
+    chmod 0755 "${INBOX}/certifications"
+    put_cert real-data.json '2026-12-01 12:00:00' <"${WAREHOUSE_CERTIFICATIONS_DATA}"
+    run_loader
+    rm -f "${INBOX}/certifications/real-data.json"
+    grep -E '^warehouse-load: certifications: (certifications|file)' <<<"${output}" | sed 's/run=[0-9]*//'
+    grep -E 'assertion failed|ERROR' <<<"${output}" || true
+    [ "${status}" -eq 0 ]
+    grep -q "certifications: certifications=${WAREHOUSE_CERTIFICATIONS_COUNT} exams=" <<<"${output}"
+    [ "$(sql "SELECT count(*) FROM meta.raw_record WHERE source = 'certifications'
+        AND record::text LIKE '%evidenceFilePath%'")" = "0" ]
 }

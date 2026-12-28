@@ -26,6 +26,18 @@ BEGIN
         RAISE EXCEPTION 'assertion failed: dropped keys landed for %', v_bad;
     END IF;
 
+    -- Keys a source drops at any depth (such as certification evidence paths)
+    -- never land either; stripping a stored record must change nothing.
+    SELECT string_agg(DISTINCT r.source, ', ') INTO v_bad
+    FROM meta.raw_record AS r
+    INNER JOIN meta.sources AS s ON r.source = s.source
+    WHERE
+        cardinality(s.drop_keys_any_depth) > 0
+        AND meta.strip_keys(r.record, s.drop_keys_any_depth) <> r.record;
+    IF v_bad IS NOT NULL THEN
+        RAISE EXCEPTION 'assertion failed: keys dropped at any depth landed for %', v_bad;
+    END IF;
+
     -- Readers never reach the landing tables.
     IF has_schema_privilege('dw_read_typed', 'meta', 'USAGE')
         OR has_schema_privilege('dw_read_mart', 'meta', 'USAGE')

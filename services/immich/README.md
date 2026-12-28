@@ -150,7 +150,7 @@ Server features that would otherwise need general egress are covered as follows:
 
 #### Proxy Hardening
 
-Both proxies use the digest-pinned `docker.io/ubuntu/squid` image with the same runtime hardening as the Karakeep and changedetection.io browser proxies: user `65534:65534`, read-only root, `/tmp` tmpfs, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, and `${PROXY_MEM_LIMIT:-256m}`. The health check requires a `403` from a loopback-destination request, so it proves the deny policy is loaded rather than only that the port is open. Access logging and caching are disabled.
+Both proxies use the digest-pinned `docker.io/ubuntu/squid` image with the same runtime hardening as the Karakeep and changedetection.io browser proxies: user `65534:65534`, read-only root, `/tmp` tmpfs, a `/var/spool/squid` tmpfs where Squid saves `netdb.state` hourly, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, and `${PROXY_MEM_LIMIT:-256m}`. The health check requires a `403` from a loopback-destination request, so it proves the deny policy is loaded rather than only that the port is open. Access logging and caching are disabled.
 
 The proxies are deliberately per-service and not shared, so each allowlist stays minimal. Configs live in `config/squid/` (`server.conf`, `ml.conf`); because they sit under `./config`, the [config hash](../ARCHITECTURE.md#config-change-container-recreation) recreates the proxies on the next deploy after a change.
 

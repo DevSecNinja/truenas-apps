@@ -67,6 +67,37 @@ FROM picked AS p
 INNER JOIN meta.raw_record AS rec USING (source, source_key, record_sha256)
 LEFT JOIN latest_full AS lf ON p.source = lf.source;
 
+-- Removes the given keys from every object at any depth of a JSON value, for
+-- DROP_KEYS_ANY_DEPTH. Without keys it returns the value unchanged. PL/pgSQL,
+-- because a SQL-language body cannot call itself when first created.
+CREATE OR REPLACE FUNCTION meta.strip_keys(p_value jsonb, p_keys text[])
+RETURNS jsonb
+LANGUAGE plpgsql
+IMMUTABLE PARALLEL SAFE
+SET search_path = pg_catalog
+AS $fn$
+BEGIN
+    IF coalesce(cardinality(p_keys), 0) = 0 THEN
+        RETURN p_value;
+    END IF;
+    CASE jsonb_typeof(p_value)
+        WHEN 'object' THEN
+            RETURN (
+                SELECT coalesce(jsonb_object_agg(e.key, meta.strip_keys(e.value, p_keys)), '{}'::jsonb)
+                FROM jsonb_each(p_value) AS e
+                WHERE e.key <> ALL (p_keys)
+            );
+        WHEN 'array' THEN
+            RETURN (
+                SELECT coalesce(jsonb_agg(meta.strip_keys(a.value, p_keys) ORDER BY a.ord), '[]'::jsonb)
+                FROM jsonb_array_elements(p_value) WITH ORDINALITY AS a (value, ord)
+            );
+        ELSE
+            RETURN p_value;
+    END CASE;
+END;
+$fn$;
+
 CREATE OR REPLACE FUNCTION meta.load_file(
     p_source text,
     p_file_sha256 text,
@@ -155,6 +186,16 @@ BEGIN
             $q$,
             v_source.key_expr
         ) USING v_doc, v_source.records_path, v_source.drop_keys;
+
+        -- drop_keys_any_depth are removed from nested objects too, also
+        -- before hashing. Sources without them keep their record hashes.
+        IF cardinality(v_source.drop_keys_any_depth) > 0 THEN
+            v_stage := 'dropping keys at any depth';
+            UPDATE pg_temp.load_records AS l
+            SET record = meta.strip_keys(l.record, v_source.drop_keys_any_depth);
+            UPDATE pg_temp.load_records AS l
+            SET record_sha256 = encode(sha256(convert_to(l.record::text, 'UTF8')), 'hex');
+        END IF;
 
         v_stage := 'validating records';
         SELECT count(*) INTO v_total FROM pg_temp.load_records;
