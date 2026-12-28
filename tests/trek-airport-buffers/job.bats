@@ -407,22 +407,6 @@ assert len(mine) == 6 == len({r["notes"] for r in mine}), mine
     assert_success
 }
 
-@test "trek_airport_buffers: a write rejected by the rate limiter is retried" {
-    mutate '
-strip_buffers(s)
-s["write_429_once"] = True
-'
-    live_run
-    assert_success
-    assert_line --partial 'event=retry request=POST:/mcp'
-    assert_line 'cycle=ok dry_run=false trips=2 writes=6 deletes=0'
-    run check '
-assert len(writes(s)) == 7, writes(s)
-assert sum(r["type"] == "transport_other" for t in s["trips"].values() for r in t["reservations"]) == 6
-'
-    assert_success
-}
-
 @test "trek_airport_buffers: a route with an airport missing its code is skipped, not guessed" {
     mutate '
 f = flight(360, 302, [("AMS", "2027-01-26", "10:00"), ("FRA", "2027-01-26", "11:30"), ("CPH", "2027-01-26", "14:00")])
@@ -542,6 +526,68 @@ class FastClient:
         return trip
 assert job.still_planned(FastClient(), 54, update, airports, lambda: clock["now"]) is True
 PY
+    assert_success
+}
+
+@test "trek_airport_buffers: a write is never retried; the next cycle re-plans and makes it" {
+    mutate '
+strip_buffers(s)
+s["write_429_once"] = True
+'
+    live_run
+    assert_failure
+    assert_line --partial 'cycle=failed reason="POST /mcp: http_429 on a write; not retried'
+    refute_output --partial 'event=retry'
+    run check 'assert len(writes(s)) == 1 and sum(r["type"] == "transport_other" for t in s["trips"].values() for r in t["reservations"]) == 0'
+    assert_success
+    live_run
+    assert_success
+    assert_line 'cycle=ok dry_run=false trips=2 writes=6 deletes=0'
+}
+
+@test "trek_airport_buffers: a reply that trickles bytes cannot outlast the cycle deadline" {
+    mutate 's["trickle_tool"] = "list_trips"'
+    SECONDS=0
+    CYCLE_DEADLINE_SECONDS=1 HTTP_TIMEOUT_SECONDS=0.5 live_run
+    assert_failure
+    assert_line --regexp '^cycle=failed reason="POST /mcp: (cycle deadline exceeded|TimeoutError after 1 attempt\(s\))"$'
+    [ "${SECONDS}" -le 3 ]
+}
+
+@test "trek_airport_buffers: a booking without a departure time still marks a connection with its arrival" {
+    mutate '
+f = flight(390, 302, [("AMS", "2027-01-26", "08:00"), ("FRA", "2027-01-26", "10:00")])
+f["endpoints"][0]["local_time"] = None
+f["reservation_time"] = "2027-01-26"
+s["trips"]["53"]["reservations"] += [f, flight(391, 302, [("FRA", "2027-01-26", "12:00"), ("HAN", "2027-01-27", "06:00")])]
+'
+    live_run
+    assert_success
+    assert_line 'action=skip trip=53 flight=390 reason=no_departure_time'
+    refute_output --partial 'flight=391'
+}
+
+@test "trek_airport_buffers: an unset day id is not planned as a change" {
+    mutate '
+for r in s["trips"]["54"]["reservations"]:
+    if r["id"] == 207:
+        r["day_id"] = r["end_day_id"] = None
+s["trips"]["54"]["days"] = [d for d in s["trips"]["54"]["days"] if d["date"] != "2026-12-24"]
+'
+    live_run
+    assert_success
+    refute_output --partial 'flight=207'
+    assert_line 'cycle=ok dry_run=false trips=2 writes=0 deletes=0'
+}
+
+@test "trek_airport_buffers: only exactly DRY_RUN=false enables writes" {
+    mutate 'strip_buffers(s)'
+    for value in FALSE False " false" "false " no 0; do
+        DRY_RUN="${value}" run_job
+        assert_success
+        assert_line 'cycle=ok dry_run=true trips=2 writes=6 deletes=0'
+    done
+    run check 'assert writes(s) == []'
     assert_success
 }
 

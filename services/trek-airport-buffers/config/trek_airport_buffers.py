@@ -101,47 +101,42 @@ class Client:
     def _request(self, method, path, body=None, headers=None, idempotent=True):
         """Send one request with retries.
 
-        A non-idempotent request (a write tool call) is retried only when it
-        certainly never reached TREK's handler: Traefik's plain-text 404, a
-        429 from TREK's rate limiter, or a refused connection. Any other
-        failure is ambiguous: the cycle stops and the next one reconciles by
-        marker instead of risking a second booking.
+        A non-idempotent request (a write tool call) is never retried: the
+        cycle stops and the next one reconciles by marker and re-plans, so a
+        lost response cannot create a second booking and a delayed resend
+        cannot skip the pre-write re-check.
         """
         attempt = 0
         while True:
-            left = self.deadline - time.monotonic()
-            if left <= 0:
-                raise CycleError(f"{method} {path}: cycle deadline exceeded")
+            self._remaining(method, path)
             wait = self.last_request + self.interval - time.monotonic()
             if wait > 0:
-                time.sleep(min(wait, left))
+                time.sleep(min(wait, self._remaining(method, path)))
             self.last_request = time.monotonic()
             request = urllib.request.Request(self.base_url + path, data=body, method=method)
             for key, value in (headers or {}).items():
                 request.add_header(key, value)
             request.add_header("User-Agent", "trek-airport-buffers/1")
             retry_after = None
-            unsent = False
             try:
+                left = self._remaining(method, path)
                 with urllib.request.urlopen(request, timeout=min(self.timeout, left)) as response:
-                    return response.headers, response.read()
+                    return response.headers, self._read(response, method, path)
             except urllib.error.HTTPError as err:
                 content_type = err.headers.get("Content-Type", "") if err.headers else ""
                 if err.code == 404 and "application/json" not in content_type:
                     # Traefik's plain-text 404 while TREK or its router redeploys.
-                    reason, unsent = "gateway_404", True
+                    reason = "gateway_404"
                 elif err.code in (400, 401, 403):
                     raise CycleError(f"{method} {path}: HTTP {err.code} (check the machine client and its scopes)") from err
                 elif err.code not in RETRY_STATUSES:
                     raise CycleError(f"{method} {path}: HTTP {err.code}") from err
                 else:
-                    reason, unsent = f"http_{err.code}", err.code == 429
+                    reason = f"http_{err.code}"
                 retry_after = err.headers.get("Retry-After") if err.headers else None
             except (urllib.error.URLError, OSError) as err:
-                cause = getattr(err, "reason", err)
-                reason = type(cause).__name__
-                unsent = isinstance(cause, ConnectionRefusedError)
-            if not idempotent and not unsent:
+                reason = type(getattr(err, "reason", err)).__name__
+            if not idempotent:
                 raise CycleError(f"{method} {path}: {reason} on a write; not retried, the next cycle reconciles")
             attempt += 1
             delay = min(2**attempt, 30)
@@ -151,6 +146,27 @@ class Client:
                 raise CycleError(f"{method} {path}: {reason} after {attempt} attempt(s)")
             log(event="retry", request=f"{method}:{path}", delay=delay, reason=reason)
             time.sleep(delay)
+
+    def _remaining(self, method, path):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise CycleError(f"{method} {path}: cycle deadline exceeded")
+        return left
+
+    def _read(self, response, method, path):
+        """Read the body in chunks, so a server that trickles bytes cannot outlast the deadline."""
+        sock = getattr(getattr(response.fp, "raw", None), "_sock", None)
+        chunks = []
+        while True:
+            left = self._remaining(method, path)
+            if sock is not None and sock.fileno() != -1:
+                sock.settimeout(min(self.timeout, left))
+            chunk = response.read1(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        self._remaining(method, path)
+        return b"".join(chunks)
 
     def authenticate(self):
         body = urllib.parse.urlencode(
@@ -335,26 +351,26 @@ def city_label(code, airport):
 
 
 def describe_flight(reservation, airports, day_dates=None):
-    """Return (info, None) for a usable flight booking or (None, reason).
+    """Return (info, None, None) for a usable flight booking or (None, reason, partial).
 
-    day_dates maps trip day ids to ISO dates, for time-only booking times.
+    partial holds a skipped booking's route and arrival when they are known,
+    so its landing still marks a connection. day_dates maps trip day ids to
+    ISO dates, for time-only booking times.
     """
     day_dates = day_dates or {}
     endpoints = sorted(reservation.get("endpoints") or [], key=lambda e: e.get("sequence", 0))
     if len(endpoints) < 2:
-        return None, "no_airports"
+        return None, "no_airports", None
     if any(not str(e.get("code") or "").strip() for e in endpoints):
-        return None, "incomplete_route"  # A stop without a code could be outside Schengen.
+        return None, "incomplete_route", None  # A stop without a code could be outside Schengen.
     codes = [str(e["code"]).strip().upper() for e in endpoints]
     if any(airports.get(code) is None for code in codes):
-        return None, "unknown_airport"
+        return None, "unknown_airport", None
     start_date = day_dates.get(reservation.get("day_id"))
     end_date = day_dates.get(reservation.get("end_day_id")) or start_date
     departure = endpoint_moment(endpoints[0], reservation.get("reservation_time"), start_date, airports[codes[0]])
     arrival = endpoint_moment(endpoints[-1], reservation.get("reservation_end_time"), end_date, airports[codes[-1]])
-    if departure is None:
-        return None, "no_departure_time"
-    return {
+    info = {
         "id": reservation["id"],
         "title": reservation.get("title") or "",
         "codes": codes,
@@ -363,7 +379,10 @@ def describe_flight(reservation, airports, day_dates=None):
         "schengen": all(airports[code].get("country") in SCHENGEN for code in codes),
         "label": city_label(codes[0], airports[codes[0]]),
         "day_id": reservation.get("day_id"),
-    }, None
+    }
+    if departure is None:
+        return None, "no_departure_time", info  # Its arrival still marks connections.
+    return info, None, None
 
 
 def is_connection(flight, flights):
@@ -459,20 +478,23 @@ def plan_trip(summary, airports, now):
         if match:
             buffers.setdefault((int(match.group(2)), match.group(1)), []).append(r)
 
-    flights, skipped = {}, []
+    flights, skipped, landings = {}, [], []
     for r in reservations:
         if r.get("type") != "flight" or r.get("status") == "cancelled":
             continue
-        info, reason = describe_flight(r, airports, day_dates)
+        info, reason, partial = describe_flight(r, airports, day_dates)
         if info is None:
             skipped.append((r["id"], reason))
+            if partial is not None:
+                landings.append(partial)
         else:
             flights[r["id"]] = info
+    landings += flights.values()
     unreadable = {flight_id for flight_id, _ in skipped}
     wanted_by_flight = {
         flight_id: desired_buffers(flight, day_ids)
         for flight_id, flight in flights.items()
-        if flight["departure"] > now and not is_connection(flight, flights.values())
+        if flight["departure"] > now and not is_connection(flight, landings)
     }
 
     def delete(buffer, flight_id, kind, reason):
@@ -506,9 +528,10 @@ def plan_trip(summary, airports, now):
         if not in_future(keep, tz, now) or wanted["start"] <= now:
             continue  # The buffer has started: leave it as it is.
         changes = {f: wanted[f] for f in ("reservation_time", "reservation_end_time", "notes") if (keep.get(f) or "") != wanted[f]}
-        if keep.get("day_id") != wanted["start_day_id"]:
+        # Unset day ids are never sent (TREK's ids are not nullable), so they are not a change.
+        if wanted["start_day_id"] is not None and keep.get("day_id") != wanted["start_day_id"]:
             changes["start_day_id"] = wanted["start_day_id"]
-        if keep.get("end_day_id") != wanted["end_day_id"]:
+        if wanted["end_day_id"] is not None and keep.get("end_day_id") != wanted["end_day_id"]:
             changes["end_day_id"] = wanted["end_day_id"]
         if changes:
             actions.append({"op": "update", "trip": trip_id, "flight": flight_id, "kind": kind, "buffer": keep["id"], "changes": changes})
@@ -659,7 +682,7 @@ def load_settings():
         "url": env("TREK_URL", "http://trek.internal-api:8446"),
         "client_id": client_id,
         "client_secret": client_secret,
-        "dry_run": env("DRY_RUN", "true").lower() != "false",
+        "dry_run": os.environ.get("DRY_RUN", "true") != "false",  # Only exactly "false" writes.
         "interval_seconds": float(env("INTERVAL_SECONDS", "3600")),
         "retry_seconds": float(env("RETRY_SECONDS", "300")),
         "heartbeat": env("HEARTBEAT_FILE", "/tmp/trek-airport-buffers.heartbeat"),

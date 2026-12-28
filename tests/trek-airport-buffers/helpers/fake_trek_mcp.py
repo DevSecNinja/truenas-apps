@@ -13,7 +13,8 @@ Test controls in the state file: "hook" ({"at": n, "code": python}) mutates
 the state on the n-th get_trip_summary call; "write_failure" ({"tool",
 "status"}) commits one write and then loses its response; "write_429_once"
 rejects the next write with 429 before handling it; "airport_http_status"
-fails every get_airport call at the HTTP level.
+fails every get_airport call at the HTTP level; "trickle_tool" sends that
+tool's reply one byte every 50 ms.
 
 Usage: fake_trek_mcp.py STATE_FILE PORT_FILE
 """
@@ -22,6 +23,7 @@ import json
 import os
 import sys
 import threading
+import time
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -188,6 +190,17 @@ class Handler(BaseHTTPRequestHandler):
                 save(state)
                 event = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result})
                 body = f": keepalive\n\nevent: message\ndata: {event}\n\n".encode()
+                if state.get("trickle_tool") == name:
+                    # Keep the connection busy: one byte every 50 ms.
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    for byte in body:
+                        self.wfile.write(bytes([byte]))
+                        self.wfile.flush()
+                        time.sleep(0.05)
+                    return None
                 return self.reply(200, body, "text/event-stream", headers)
             else:
                 result = {}

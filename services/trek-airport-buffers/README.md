@@ -87,13 +87,13 @@ The healthcheck passes while the heartbeat in `/tmp` is younger than 2 h 15 min
 `400`, `401` and `403` fail the cycle at once, without retries.
 
 A write tool call (`create_transport`, `update_transport`,
-`delete_transport`) is retried only when it certainly never reached TREK's
-handler: Traefik's plain-text `404`, a `429` from TREK's rate limiter, or a
-refused connection. A timeout, `502`, `503`, `504` or connection reset on a
-write stops the cycle with
+`delete_transport`) is never retried. Any failure on a write stops the cycle
+with
 `cycle=failed reason="POST /mcp: <reason> on a write; not retried, the next cycle reconciles"`.
-If the write was committed after all, the next cycle finds it by its marker, so
-no duplicate booking is created.
+The next cycle re-plans from a fresh read: if the write was committed after
+all, it finds the booking by its marker, so no duplicate is created, and a
+resend can never skip the pre-write re-check. Every request, including
+reading its response body, ends at the cycle deadline.
 
 ## Rules
 
@@ -121,7 +121,8 @@ no duplicate booking is created.
     booking time (`07:40`) takes the date of the booking's trip day. A
     date-only time (for example an imported flight without a clock) is not a
     time: the flight is skipped as `no_departure_time`, and a date-only
-    arrival never makes another flight a connection.
+    arrival never makes another flight a connection. A skipped booking whose
+    arrival time is known still marks the next flight as a connection.
 - **Days:** a block that crosses midnight starts on the previous trip day, or
     on the departure day if the previous day is not in the trip. When neither
     is a trip day, the buffer is created without day ids.
@@ -287,7 +288,7 @@ dropped actions are not counted. Read the log in Dozzle
 | `machine client lacks scopes: ...` | A required scope is unticked | Recreate the client with the three scopes |
 | `event=retry ... reason=gateway_404` lines, then `cycle=failed` | Router not loaded yet (TREK redeploying), or the gateway network and router are not deployed | Wait for the next retry; check that `_bootstrap`, Traefik and TREK are deployed |
 | `circuit breaker: ...` | Many changes at once, for example an imported trip or many cancelled flights | Check TREK first, then raise `MAX_WRITES` or `MAX_DELETES` in `compose.yaml` for one deployment |
-| `cycle=failed reason="POST /mcp: ... on a write; not retried, the next cycle reconciles"` | TREK or the gateway timed out or failed mid-write | Nothing: the next cycle, 5 minutes later, reconciles by marker. Check TREK if it repeats |
+| `cycle=failed reason="POST /mcp: ... on a write; not retried, the next cycle reconciles"` | A write failed: TREK or the gateway timed out, failed or rate-limited it | Nothing: the next cycle, 5 minutes later, re-plans and reconciles by marker. Check TREK if it repeats |
 | `action=drop ... reason=changed_since_plan` | The trip changed between planning and the write | None needed |
 | `action=skip ... reason=unknown_airport` | TREK's airport data lacks the IATA code | Fix the flight's airport in TREK |
 | `action=skip ... reason=incomplete_route` | An endpoint of the flight's route has no airport code | Add the missing airport to the flight in TREK |
@@ -356,7 +357,7 @@ command (300-second timeout).
 
 | File | Covers |
 | - | - |
-| `job.bats` | The rules, drift handling, pre-write re-plan, circuit breaker, ambiguous write failures, rate-limit retries, incomplete routes, the DST connection window, lookup outages, scope and credential checks and log privacy, against an in-memory fake of TREK's token and MCP endpoints (`helpers/`) with synthetic data |
+| `job.bats` | The rules, drift handling, pre-write re-plan, circuit breaker, write failures, the cycle deadline, incomplete routes, the DST connection window, lookup outages, scope and credential checks and log privacy, against an in-memory fake of TREK's token and MCP endpoints (`helpers/`) with synthetic data |
 | `compose.bats` | Hardening, dry-run default, healthcheck heartbeat age and the registry entry for UID 3147 |
 | `gateway.bats` | The consumer network, Traefik's address and alias, and the router's paths, methods and `ClientIP` pin |
 
