@@ -245,10 +245,22 @@ setup() {
 @test "per-app Permissions-Policy copies match the shared headers otherwise" {
     local app
     for app in home-assistant openclaw frigate esphome memos; do
-        run yq -o=json -I=0 ".http.middlewares[\"middlewares-${app}-secure-headers\"].headers | del(.permissionsPolicy)" "${RULES}/middlewares.yml"
+        run yq -o=json -I=0 ".http.middlewares[\"middlewares-${app}-secure-headers\"].headers | del(.permissionsPolicy) | del(.customResponseHeaders.\"Content-Security-Policy\")" "${RULES}/middlewares.yml"
         assert_success
-        assert_output "$(yq -o=json -I=0 '.http.middlewares["middlewares-secure-headers"].headers | del(.permissionsPolicy)' "${RULES}/middlewares.yml")"
+        assert_output "$(yq -o=json -I=0 '.http.middlewares["middlewares-secure-headers"].headers | del(.permissionsPolicy) | del(.customResponseHeaders."Content-Security-Policy")' "${RULES}/middlewares.yml")"
     done
+    for app in home-assistant frigate esphome memos; do
+        run yq -r ".http.middlewares[\"middlewares-${app}-secure-headers\"].headers.customResponseHeaders.\"Content-Security-Policy\"" "${RULES}/middlewares.yml"
+        assert_output "$(yq -r '.http.middlewares["middlewares-secure-headers"].headers.customResponseHeaders."Content-Security-Policy"' "${RULES}/middlewares.yml")"
+    done
+}
+
+@test "the OpenClaw CSP differs from the shared one only by img-src blob: for the agent avatars" {
+    local shared old="img-src 'self' data: https:;" new="img-src 'self' data: blob: https:;"
+    shared="$(yq -r '.http.middlewares["middlewares-secure-headers"].headers.customResponseHeaders."Content-Security-Policy"' "${RULES}/middlewares.yml")"
+    [[ "${shared}" == *"${old}"* ]] || fail "the shared CSP no longer has: ${old}"
+    run yq -r '.http.middlewares["middlewares-openclaw-secure-headers"].headers.customResponseHeaders."Content-Security-Policy"' "${RULES}/middlewares.yml"
+    assert_output "${shared/"${old}"/"${new}"}"
 }
 
 @test "only their own routers use the Permissions-Policy chains" {

@@ -30,8 +30,17 @@
 # also gets that image's own VEX document, because Trivy names the image
 # repository_url=dhi.io/<name> while the repository index uses dhi.io, so the
 # repository alone misses image-level statements. A failed VEX download fails
-# the dhi.io scans. Every suppressed finding is listed in the job summary
-# ($GITHUB_STEP_SUMMARY), or on stdout outside GitHub Actions.
+# the dhi.io scans. Trivy downloads the repository through the GitHub API, so
+# the workflow passes DHI_VEX_GITHUB_TOKEN: unauthenticated requests from a
+# shared runner IP hit the API rate limit. The script gives that token to the
+# download only, as GITHUB_TOKEN. Every suppressed finding is listed in the
+# job summary ($GITHUB_STEP_SUMMARY), or on stdout outside GitHub Actions.
+#
+# A registry rate limit (TOOMANYREQUESTS or HTTP 429) is transient, so a
+# rate-limited Trivy scan is retried up to TRIVY_RATE_LIMIT_RETRIES times
+# (default 3), waiting TRIVY_RATE_LIMIT_BACKOFF seconds (default 30) and
+# doubling the wait each time. Any other error, or a rate limit that outlasts
+# the retries, still fails that scan.
 #
 # The SARIF scan above is the gate and stays CRITICAL and fixable only. After
 # the gate loop, each image that passed it gets a non-blocking JSON scan
@@ -64,6 +73,34 @@ export TRIVY_CACHE_DIR="${TRIVY_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/tri
 DHI_VEX_REPO_NAME="dhi"
 DHI_VEX_REPO_URL="https://github.com/docker-hardened-images/advisories"
 
+# Kept unexported, so only the VEX download sees the token.
+dhi_vex_github_token="${DHI_VEX_GITHUB_TOKEN:-}"
+unset DHI_VEX_GITHUB_TOKEN
+
+TRIVY_RATE_LIMIT_RETRIES="${TRIVY_RATE_LIMIT_RETRIES:-3}"
+TRIVY_RATE_LIMIT_BACKOFF="${TRIVY_RATE_LIMIT_BACKOFF:-30}"
+
+# Runs a Trivy command, and retries it with backoff while it fails on a
+# registry rate limit. Returns the status of the last attempt.
+retry_rate_limited() {
+    local attempt=1 delay="${TRIVY_RATE_LIMIT_BACKOFF}" errlog status
+    errlog="$(mktemp)"
+    while true; do
+        status=0
+        "$@" 2>"${errlog}" || status=$?
+        cat "${errlog}" >&2
+        if [[ "${status}" -eq 0 || "${attempt}" -gt "${TRIVY_RATE_LIMIT_RETRIES}" ]] ||
+            ! grep -qiE 'toomanyrequests|429 Too Many Requests' "${errlog}"; then
+            rm -f "${errlog}"
+            return "${status}"
+        fi
+        log_warn "Registry rate limit for ${*: -1}; retry ${attempt} of ${TRIVY_RATE_LIMIT_RETRIES} in ${delay}s"
+        sleep "${delay}"
+        attempt=$((attempt + 1))
+        delay=$((delay * 2))
+    done
+}
+
 have_dhi_credentials=false
 if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
     have_dhi_credentials=true
@@ -95,7 +132,10 @@ prepare_dhi_vex() {
     printf 'repositories:\n  - name: %s\n    url: %s\n    enabled: true\n' \
         "${DHI_VEX_REPO_NAME}" "${DHI_VEX_REPO_URL}" >"${dhi_vex_home}/.trivy/vex/repository.yaml"
     log_state "Downloading the DHI VEX repository"
-    if ! trivy_with_dhi_vex vex repo download; then
+    if ! (
+        [[ -z "${dhi_vex_github_token}" ]] || export GITHUB_TOKEN="${dhi_vex_github_token}"
+        trivy_with_dhi_vex vex repo download
+    ); then
         echo "::error::DHI VEX repository download failed; dhi.io images are not scanned"
         return 1
     fi
@@ -184,7 +224,7 @@ for full_image in "${images[@]}"; do
     slug=$(echo "${full_image}" | tr '/:@' '_' | tr -cd '[:alnum:]_-')
     outfile="sarif-tmp/${slug}.sarif"
     log_state "Scanning ${full_image}"
-    if "${scanner[@]}" image \
+    if retry_rate_limited "${scanner[@]}" image \
         "${scan_args[@]}" \
         "${vex_args[@]}" \
         --format sarif \
@@ -219,7 +259,7 @@ for full_image in "${images[@]}"; do
     # SARIF would carry them as results and open alerts for them.
     if [[ "${#vex_args[@]}" -gt 0 ]]; then
         report="sarif-tmp/${slug}.suppressed.json"
-        if "${scanner[@]}" image \
+        if retry_rate_limited "${scanner[@]}" image \
             "${scan_args[@]}" \
             "${vex_args[@]}" \
             --show-suppressed \
@@ -289,7 +329,7 @@ run_risk_report() {
         slug=$(echo "${image}" | tr '/:@' '_' | tr -cd '[:alnum:]_-')
         report="sarif-tmp/${slug}.risk.json"
         log_state "Risk scan ${image}"
-        if "${scanner[@]}" image "${risk_scan_args[@]}" "${vex_args[@]}" \
+        if retry_rate_limited "${scanner[@]}" image "${risk_scan_args[@]}" "${vex_args[@]}" \
             --format json --output "${report}" "${image}" &&
             jq -e '.Results | type == "array" or . == null' "${report}" >/dev/null 2>&1; then
             risk_reports+=("${image}" "${report}")
