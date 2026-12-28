@@ -12,8 +12,8 @@ When troubleshooting reverse proxy issues — wrong headers, broken middleware c
 
 ## Access
 
-| URL                          | Description                          |
-| ---------------------------- | ------------------------------------ |
+| URL | Description |
+| - | - |
 | `https://echo.${DOMAINNAME}` | Echo endpoint (Traefik forward-auth) |
 
 ## Architecture

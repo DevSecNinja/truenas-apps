@@ -72,6 +72,11 @@ mise)
     case "$*" in
     *' --pkg-types library --detection-priority comprehensive --format sarif '*)
       [[ "${DISCOVERY_DHI_LIB_FAIL:-0}" == 0 ]] || exit 1
+      # The first DISCOVERY_DHI_LIB_RATE_LIMITS binary passes hit a registry rate limit.
+      if (($(grep -cF -- '--pkg-types library --detection-priority comprehensive --format sarif' "${MOCK_LOG}/trivy-vex.calls") <= ${DISCOVERY_DHI_LIB_RATE_LIMITS:-0})); then
+        echo "remote error: GET https://dhi.io/v2/redis/manifests/sha256:0: TOOMANYREQUESTS: retry-after: 1ms" >&2
+        exit 1
+      fi
       cp "${DISCOVERY_DHI_LIB_SARIF}" "${*: -2:1}"
       ;;
     *' --pkg-types library --detection-priority comprehensive --format json '*) cp "${DISCOVERY_DHI_LIB_JSON}" "${*: -2:1}" ;;

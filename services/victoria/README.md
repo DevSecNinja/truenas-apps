@@ -13,21 +13,23 @@ first change of a series; see [Roadmap](#roadmap).
     own store and keeps only its own telemetry. This stack holds svlnas data
     only. svlazext gets its own small stack in a later change. Nothing crosses
     between environments.
-- **Privacy.** Once Alloy writes here, svlnas logs stay on the host. That
-    includes the warehouse logs that Alloy's
-    [off-site filter](alloy.md#off-site-filter-for-warehouse-data) keeps out of
-    Grafana Cloud.
+- **Privacy.** svlnas logs stay on the host. Vector still drops the
+    warehouse project's logs before they reach VictoriaLogs, because agents
+    read VictoriaLogs (see
+    [Vector § Pipeline and Filters](vector.md#pipeline-and-filters)).
 - **Agent access.** The main consumer later is the owner's desktop agent,
     through read-only MCP servers added in a later change.
-- **Metrics are local on svlnas.** Since the metrics cut-over, svlnas Alloy
-    writes its metrics only here. Logs still go to Grafana Cloud until a later
-    change, and svlazext keeps Grafana Cloud until it has its own stack.
+- **Metrics and logs are local on svlnas.** Since the cut-overs, svlnas sends
+    no metrics or logs to Grafana Cloud. svlazext keeps Grafana Cloud until it
+    has its own stack.
 
 [vmagent](vmagent.md) writes svlnas metrics to `victoria-metrics` over the
 internal `victoria-backend` network and scrapes `victoria-logs`' `/metrics`
-over the same network. [Vector](vector.md) writes svlnas Docker container
-logs to `victoria-logs` over the same network. VictoriaMetrics scrapes itself
-every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
+over the same network. [Vector](vector.md) writes the svlnas Docker container
+logs (`vector`), the host journal (`vector-journal`) and the TrueNAS
+middleware and audit syslog (`vector-syslog`) to `victoria-logs` over the same
+network. VictoriaMetrics scrapes itself every 60 seconds
+(`-selfScrapeInterval=60s`), so vmagent does not.
 
 ## Compose Files
 
@@ -42,23 +44,26 @@ every 60 seconds (`-selfScrapeInterval=60s`), so vmagent does not.
 
 ## Access
 
-| Surface                   | Configuration                                                                                                                                                                                                                                                                                |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VictoriaMetrics UI (VMUI) | `https://victoria-metrics.${DOMAINNAME}/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                                                                                                                   |
-| VictoriaLogs UI           | `https://victoria-logs.${DOMAINNAME}/select/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint                                                                                                                                                                               |
-| Ports                     | None published; Traefik reaches both stores over `victoria-frontend`                                                                                                                                                                                                                         |
-| Homepage                  | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group                                                                                                                                                                      |
-| Gatus                     | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`. The `TrueNAS syslog - freshness` endpoint runs one instant query through `victoria-metrics-query-monitor`; see [Monitoring Query Router](#monitoring-query-router) |
+| Surface | Configuration |
+| - | - |
+| VictoriaMetrics UI (VMUI) | `https://victoria-metrics.${DOMAINNAME}/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint |
+| VictoriaLogs UI | `https://victoria-logs.${DOMAINNAME}/select/vmui/`; Forward Auth (`chain-auth@file`) on the `https` entrypoint |
+| Ports | None published; Traefik reaches both stores over `victoria-frontend` |
+| Homepage | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group |
+| Gatus | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`. The `TrueNAS syslog - freshness` endpoint runs one instant query through `victoria-metrics-query-monitor`; see [Monitoring Query Router](#monitoring-query-router) |
+
+[Queries](../QUERIES.md) collects the LogsQL and PromQL queries for both UIs,
+grouped by pipeline.
 
 ### Read-Only Path Allowlist
 
 The UI routers match read paths only. Any other path has no router, and
 Traefik answers `404`.
 
-| Router                 | Allowed paths                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Router | Allowed paths |
+| - | - |
 | `victoria-metrics-rtr` | `/`, `/vmui`, `/vmui/*`; under `/api/v1/`: `query`, `query_range`, `query_exemplars`, `series`, `labels`, `label/<name>/values`, `metadata`, `export`, `export/csv`, `status/tsdb`, `status/top_queries`, `status/active_queries`, `status/buildinfo`, `status/metric_names_stats`; VMUI helpers `/prettify-query`, `/expand-with-exprs`, `/metric-relabel-debug`, `/downsampling-filters-debug`, `/retention-filters-debug`. Every path except `/` and the two enterprise-only helpers `/downsampling-filters-debug` and `/retention-filters-debug` is also allowed under a `/prometheus` prefix, because VMUI opened at `/vmui/` uses `<origin>/prometheus` as its server URL |
-| `victoria-logs-rtr`    | `/`, `/select/*`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `victoria-logs-rtr` | `/`, `/select/*` |
 
 The API and helper paths are exact matches (`PathRegexp` anchored with `^`
 and `$`), so `/api/v1/export/native` is not routed. These are never routed,
@@ -115,11 +120,11 @@ flowchart TD
 
 All image references are digest-pinned in `compose.yaml`.
 
-| Container          | Image                                                         | Role                                                                                                                                                                      |
-| ------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `victoria-init`    | `docker.io/library/busybox:1.38.0`                            | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/metrics` and `./data/logs` as `3142:3142` |
-| `victoria-logs`    | `docker.io/victoriametrics/victoria-logs:v1.56.0`             | VictoriaLogs on `:9428`; distroless Debian 13; runs as `3142:3142`; storage `./data/logs:/vlogs`                                                                          |
-| `victoria-metrics` | `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | VictoriaMetrics single-node on `:8428`; scratch image with the binary only; runs as `3142:3142`; storage `./data/metrics:/storage`                                        |
+| Container | Image | Role |
+| - | - | - |
+| `victoria-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/metrics` and `./data/logs` as `3142:3142` |
+| `victoria-logs` | `docker.io/victoriametrics/victoria-logs:v1.56.0` | VictoriaLogs on `:9428`; distroless Debian 13; runs as `3142:3142`; storage `./data/logs:/vlogs` |
+| `victoria-metrics` | `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | VictoriaMetrics single-node on `:8428`; scratch image with the binary only; runs as `3142:3142`; storage `./data/metrics:/storage` |
 
 Every container sets `no-new-privileges`, `cap_drop: ALL`, a read-only root
 filesystem, a memory limit and `pids_limit: 100`. Both stores add a `/tmp`
@@ -129,45 +134,107 @@ Health checks are disabled on both stores. The scratch image has no shell, and
 the distroless image has no probe tool. dccd treats a running container
 without a health check as healthy. Gatus probes `/health` on both instead.
 
-| Container          | Memory limit            |
-| ------------------ | ----------------------- |
-| `victoria-init`    | `64m`                   |
-| `victoria-logs`    | `${VL_MEM_LIMIT:-512m}` |
+| Container | Memory limit |
+| - | - |
+| `victoria-init` | `64m` |
+| `victoria-logs` | `${VL_MEM_LIMIT:-512m}` |
 | `victoria-metrics` | `${VM_MEM_LIMIT:-512m}` |
 
 ### Networks
 
-| Network             | Members                                            | Access                                                                         |
-| ------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik       | IPv4-only bridge owned by this stack; Traefik joins it as external             |
-| `victoria-backend`  | `victoria-metrics`, `victoria-logs`, Alloy, Vector | Internal IPv4-only bridge owned by this stack; Alloy's and Vector's write path |
-| None                | `victoria-init`                                    | `network_mode: none`                                                           |
+| Network | Members | Access |
+| - | - | - |
+| `victoria-frontend` | `victoria-metrics`, `victoria-logs`, Traefik | IPv4-only bridge owned by this stack; Traefik joins it as external |
+| `victoria-backend` | `victoria-metrics`, `victoria-logs`, vmagent, `vector`, `vector-journal`, `vector-syslog` | Internal IPv4-only bridge owned by this stack; vmagent's and Vector's write path |
+| None | `victoria-init` | `network_mode: none` |
 
-Alloy joins `victoria-backend` as an external network. dccd retries Alloy
-after this stack when the network does not exist yet.
+vmagent and Vector join `victoria-backend` as an external network. Alloy
+left it when vmagent took over the svlnas metrics.
 
 ### Volumes
 
-| Host path        | Container path                   | Owner       |
-| ---------------- | -------------------------------- | ----------- |
-| `./data`         | `/data` in `victoria-init`       | Root        |
-| `./data/logs`    | `/vlogs` in `victoria-logs`      | `3142:3142` |
+| Host path | Container path | Owner |
+| - | - | - |
+| `./data` | `/data` in `victoria-init` | Root |
+| `./data/logs` | `/vlogs` in `victoria-logs` | `3142:3142` |
 | `./data/metrics` | `/storage` in `victoria-metrics` | `3142:3142` |
 
 ## Retention
 
-| Store           | Flag                                                      | Default   | Note                                                                    |
-| --------------- | --------------------------------------------------------- | --------- | ----------------------------------------------------------------------- |
-| VictoriaLogs    | `-retentionPeriod=${VL_RETENTION:-30d}`                   | 30 days   |                                                                         |
-| VictoriaLogs    | `-retention.maxDiskSpaceUsageBytes=${VL_MAX_DISK:-20GiB}` | 20 GiB    | The oldest per-day partitions are dropped first once the cap is reached |
-| VictoriaMetrics | `-retentionPeriod=${VM_RETENTION:-13}`                    | 13 months | A bare number is months                                                 |
+| Store | Flag | Default | Note |
+| - | - | - | - |
+| VictoriaLogs | `-retentionPeriod=${VL_RETENTION:-30d}` | 30 days | |
+| VictoriaLogs | `-retention.maxDiskSpaceUsageBytes=${VL_MAX_DISK:-20GiB}` | 20 GiB | The oldest per-day partitions are dropped first once the cap is reached |
+| VictoriaMetrics | `-retentionPeriod=${VM_RETENTION:-13}` | 13 months | A bare number is months |
+
+### Free Disk Space
+
+Both stores keep their data on `vm-pool`, the single 2 TB SSD (about 1.8 TiB
+usable) that every app on svlnas shares. Each store turns read-only when the
+free space at its data path drops below the threshold:
+
+| Store | Flag | Default |
+| - | - | - |
+| VictoriaMetrics | `-storage.minFreeDiskSpaceBytes=${VM_MIN_FREE_DISK:-50GiB}` | 50 GiB |
+| VictoriaLogs | `-storage.minFreeDiskSpaceBytes=${VL_MIN_FREE_DISK:-50GiB}` | 50 GiB |
+
+**Why 50 GiB.** The upstream defaults (100 MB for VictoriaMetrics, 10 MB for
+VictoriaLogs) only keep the stores from crashing on a full disk; by then the
+databases on the same pool have already failed. 50 GiB is about 2.7% of the
+usable pool, on top of the slop space ZFS already keeps out of the free space
+it reports. The stores freeze at roughly 97% use, which leaves the other apps
+room to keep writing and the owner time to free space. A higher value would
+stop monitoring earlier, including the node_exporter filesystem metrics
+that show the pool filling up.
+
+**What read-only means.** Measured on 2026-12-22 with the pinned images
+and a threshold above the available space:
+
+- `/health` still returns `200`, so the Gatus health checks stay green.
+- VictoriaMetrics answers writes with `503` and sets
+    `vm_storage_is_read_only 1`; VictoriaLogs answers with `429` and sets
+    `vl_storage_is_read_only 1`. Queries keep working.
+- vmagent queues refused samples on disk up to 1 GiB
+    (`-remoteWrite.maxDiskUsagePerURL`), then drops the oldest ones. A long
+    read-only period therefore leaves permanent gaps in the metrics.
+- The Vector sinks buffer at most 256 MiB each and then block instead of
+    dropping: the sources stop reading, `vector-syslog` stops reading the TCP
+    stream so syslog-ng queues, and `vector-journal` keeps its journal
+    checkpoint. See [Vector § Restarts and Gaps](vector.md#restarts-and-gaps).
+- Neither writer can fill the remaining space.
+
+**Alerting.** No check alerts on read-only directly:
+
+- A read-only VictoriaMetrics stores no new samples, so the Gatus check
+    `TrueNAS syslog - freshness` (see
+    [Vector](vector.md#truenas-syslog-pipeline)) fails once its 30-minute
+    window has no increase. With Gatus's default threshold of 5 failed
+    5-minute checks, the alert follows about an hour after the switch.
+- A read-only VictoriaLogs raises no timely alert. `vector-syslog` counts
+    lines before they reach VictoriaLogs, so the freshness counter keeps
+    rising until the 256 MiB buffer fills.
+
+To check both stores by hand, read their own `/metrics` on svlnas. VMUI can
+show a stale value: with the same threshold on the same pool, VictoriaMetrics
+may stop storing samples at the same moment, including its own self-scrape
+and vmagent's scrape of VictoriaLogs. `vector-journal` sits on
+`victoria-backend` and has bash; `1` means read-only:
+
+```sh
+sudo docker exec vector-journal bash -c 'for t in victoria-logs:9428 victoria-metrics:8428; do exec 3<>/dev/tcp/${t%:*}/${t#*:} && printf "GET /metrics HTTP/1.0\r\n\r\n" >&3 && grep -E "^v[ml]_storage_is_read_only" <&3; done'
+```
+
+The stores leave read-only mode on their own once enough space is free: in
+the same test, both switched to read-only within 5 seconds of a 300 MB
+volume dropping below a 200 MB threshold, and back within 5 seconds of the
+space being freed.
 
 ## Secrets
 
 dccd decrypts `secret.sops.env` to the ignored `.env`. It holds one value.
 
-| Variable     | Source        | Purpose                                                                                                                                    |
-| ------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Variable | Source | Purpose |
+| - | - | - |
 | `DOMAINNAME` | User-supplied | Host names in the router rules, Homepage links and Gatus `Host` headers. `victoria-init` fails when it is empty, `GENERATE` or `CHANGE_ME` |
 
 The owner set the value on 2026-12-21; it is committed encrypted. To change it
@@ -183,9 +250,9 @@ Never commit the value in plaintext.
 
 ## Persistent State
 
-| Host path        | Container path                   | Classification                      | Coverage                                   |
-| ---------------- | -------------------------------- | ----------------------------------- | ------------------------------------------ |
-| `./data/logs`    | `/vlogs` in `victoria-logs`      | **Database** (VictoriaLogs storage) | vm-pool 3-layer; host verification pending |
+| Host path | Container path | Classification | Coverage |
+| - | - | - | - |
+| `./data/logs` | `/vlogs` in `victoria-logs` | **Database** (VictoriaLogs storage) | vm-pool 3-layer; host verification pending |
 | `./data/metrics` | `/storage` in `victoria-metrics` | **Database** (VictoriaMetrics TSDB) | vm-pool 3-layer; host verification pending |
 
 Both paths hold telemetry history only. The stack has no `./config` and no
@@ -199,15 +266,15 @@ as an exception too". The same reasoning covers the logs store. The exception
 is also recorded in the
 [Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
 
-| Aspect      | Decision                                                                                                                                                                                                  |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scope       | `./data/metrics` and `./data/logs`                                                                                                                                                                        |
-| Data value  | Telemetry history only. Since the metrics cut-over this is the only copy of svlnas metrics; logs still reach Grafana Cloud. Loss is acceptable but not ideal                                              |
-| Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point                                                                                                                         |
-| Coverage    | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A)                                 |
-| Off-site    | **Accepted gap** (owner, 2026-12-20). Task A copies live files without a snapshot, so the Azure copy may be torn and is not a consistent recovery point. It may be unusable after losing both local pools |
-| Restore     | Stop the app, then roll the child dataset back to a snapshot; see [Layer 1](../BACKUP.md#layer-1-zfs-periodic-snapshots)                                                                                  |
-| Alternative | A `vmbackup` one-shot, if metrics history becomes important                                                                                                                                               |
+| Aspect | Decision |
+| - | - |
+| Scope | `./data/metrics` and `./data/logs` |
+| Data value | Telemetry history only. Since the metrics cut-over this is the only copy of svlnas metrics; logs still reach Grafana Cloud. Loss is acceptable but not ideal |
+| Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point |
+| Coverage | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A) |
+| Off-site | **Accepted gap** (owner, 2026-12-20). Task A copies live files without a snapshot, so the Azure copy may be torn and is not a consistent recovery point. It may be unusable after losing both local pools |
+| Restore | Stop the app, then roll the child dataset back to a snapshot; see [Layer 1](../BACKUP.md#layer-1-zfs-periodic-snapshots) |
+| Alternative | A `vmbackup` one-shot, if metrics history becomes important |
 
 A rollback restores both stores to the same point. Storage-layer coverage of
 the child dataset is not yet verified on the host.
@@ -231,11 +298,11 @@ was scanned and VictoriaLogs was re-scanned. Counts are
 raw Trivy entries. The vulnerability database timestamp is not recorded in
 this review.
 
-| Image                                                         | Flag            | Confidence | HIGH/CRITICAL in the exact artifact | Decision                                                                   |
-| ------------------------------------------------------------- | --------------- | ---------- | ----------------------------------- | -------------------------------------------------------------------------- |
-| `docker.io/library/busybox:1.38.0`                            | n/a             | n/a        | n/a                                 | Reused; shared pin, see [BusyBox init](#busybox-init)                      |
-| `docker.io/victoriametrics/victoria-logs:v1.56.0`             | well maintained | high       | None                                | Approved artifact; re-scanned 2026-12-21; soak waived for initial adoption |
-| `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | well maintained | high       | None                                | Approved; soak waived for initial adoption                                 |
+| Image | Flag | Confidence | HIGH/CRITICAL in the exact artifact | Decision |
+| - | - | - | - | - |
+| `docker.io/library/busybox:1.38.0` | n/a | n/a | n/a | Reused; shared pin, see [BusyBox init](#busybox-init) |
+| `docker.io/victoriametrics/victoria-logs:v1.56.0` | well maintained | high | None | Approved artifact; re-scanned 2026-12-21; soak waived for initial adoption |
+| `docker.io/victoriametrics/victoria-metrics:v1.159.0-scratch` | well maintained | high | None | Approved; soak waived for initial adoption |
 
 ### DHI Catalog
 
@@ -372,9 +439,9 @@ On `svlnas`, the aliases must already be sourced from
         `https://victoria-metrics.${DOMAINNAME}/vmui/` and
         `https://victoria-logs.${DOMAINNAME}/select/vmui/`.
     - In VMUI, query `vm_app_version`. The self-scrape series is present.
-    - The VictoriaLogs UI loads. It stays empty until Alloy writes logs here.
-    - After the Alloy redeploy, `up{host="svlnas"}` returns Alloy's scrape
-        targets.
+    - The VictoriaLogs UI shows svlnas logs once the Vector containers write
+        here, for example `{host="svlnas", job="docker"} _time:15m`.
+    - `up{host="svlnas"}` returns vmagent's scrape targets.
     - Gatus shows both monitors healthy.
 
 See the

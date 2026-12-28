@@ -28,18 +28,18 @@ If lefthook is not installed in git hooks, run `mise exec -- lefthook install` f
 
 ### Individual Checks (CI runs all of these on PRs)
 
-| Check              | Command                                                                                       | Scope                     |
-| ------------------ | --------------------------------------------------------------------------------------------- | ------------------------- |
-| Markdown format    | `mise exec -- dprint check`                                                                   | `**/*.md`                 |
-| YAML format        | `find . \( -name '*.yaml' -o -name '*.yml' \) -print0 \| xargs -0 mise exec -- yamlfmt -lint` | `**/*.yaml`, `**/*.yml`   |
-| YAML lint          | `mise exec -- yamllint FILE`                                                                  | `**/*.yaml`, `**/*.yml`   |
-| Compose validation | `docker compose -f services/<app>/compose.yaml config --quiet`                                | each compose file         |
-| Shell lint         | `find . -name '*.sh' -print0 \| xargs -0 mise exec -- shellcheck`                             | `**/*.sh`                 |
-| Shell format       | `find . -name '*.sh' -print0 \| xargs -0 mise exec -- shfmt --diff`                           | `**/*.sh`                 |
-| Actions lint       | `mise exec -- actionlint`                                                                     | `.github/workflows/*.yml` |
-| Actions security   | `mise exec -- zizmor .github/workflows/*.yml`                                                 | `.github/workflows/*.yml` |
-| Secrets scan       | `mise exec -- gitleaks detect --redact`                                                       | entire repo               |
-| Security scan      | `mise exec -- checkov --skip-download -d .`                                                   | entire repo               |
+| Check | Command | Scope |
+| - | - | - |
+| Markdown format | `mise exec -- dprint check` | `**/*.md` |
+| YAML format | `find . \( -name '*.yaml' -o -name '*.yml' \) -print0 \| xargs -0 mise exec -- yamlfmt -lint` | `**/*.yaml`, `**/*.yml` |
+| YAML lint | `mise exec -- yamllint FILE` | `**/*.yaml`, `**/*.yml` |
+| Compose validation | `docker compose -f services/<app>/compose.yaml config --quiet` | each compose file |
+| Shell lint | `find . -name '*.sh' -print0 \| xargs -0 mise exec -- shellcheck` | `**/*.sh` |
+| Shell format | `find . -name '*.sh' -print0 \| xargs -0 mise exec -- shfmt --diff` | `**/*.sh` |
+| Actions lint | `mise exec -- actionlint` | `.github/workflows/*.yml` |
+| Actions security | `mise exec -- zizmor .github/workflows/*.yml` | `.github/workflows/*.yml` |
+| Secrets scan | `mise exec -- gitleaks detect --redact` | entire repo |
+| Security scan | `mise exec -- checkov --skip-download -d .` | entire repo |
 
 To auto-fix formatting, replace `--diff` / `check` / `-lint` with the write variant:
 

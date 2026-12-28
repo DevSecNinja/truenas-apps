@@ -14,6 +14,14 @@
     "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
   ],
   schedule: ["at any time"],
+  // The shared base config also sets ignorePaths, and Renovate replaces this
+  // option instead of merging it, so its SOPS entry is repeated here. The
+  // image-security test fixtures use fake example.test images that no registry
+  // serves; looking them up fails the weekly Renovate health check (#1720).
+  ignorePaths: [
+    "**/*.sops.*",
+    "tests/image-security/fixtures/**",
+  ],
   // Make room for updates alongside long-lived cooldown branches.
   // branchConcurrentLimit inherits this cap; the hourly limit is unchanged.
   prConcurrentLimit: 20,
@@ -171,9 +179,15 @@
       versioning: "regex:^release-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
     },
     {
-      description: "Freeze Traefik update candidates while they complete the cooldown",
+      // DHI re-pushes exact tags often (dhi.io/playwright 1.66.1 got five new
+      // digests in four days). Under the shared rebaseWhen "conflicted", each
+      // re-push rewrote the open docker-gated- branch and restarted its 14-day
+      // pr-cooldown, so candidates such as #1030 (alloy) and #1035 (playwright)
+      // never finished their soak. "never" keeps a candidate's HEAD until it
+      // merges; the next run then proposes the newest version.
+      description: "Freeze dhi.io update candidates while they complete the cooldown",
       matchDatasources: ["docker"],
-      matchPackageNames: ["dhi.io/traefik"],
+      matchPackageNames: ["dhi.io/**"],
       rebaseWhen: "never",
     },
     {
@@ -254,6 +268,18 @@
       description: "Require owner review for the OpenClaw Karakeep MCP server package",
       matchManagers: ["npm"],
       matchFileNames: ["services/openclaw/karakeep-mcp/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // OpenClaw runs mcp-remote with the TREK machine client secret, and its
+      // --header-command, --no-oauth and --allow-http flags are part of the
+      // read-only setup. Review every bump (release notes, those flags, the
+      // bundled dependencies) before merging (services/openclaw/README.md).
+      description: "Require owner review for the OpenClaw TREK MCP bridge package",
+      matchManagers: ["npm"],
+      matchFileNames: ["services/openclaw/trek-mcp/package.json"],
       automerge: false,
       groupName: null,
       addLabels: ["merge: manual"],

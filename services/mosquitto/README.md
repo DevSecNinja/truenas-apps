@@ -12,9 +12,9 @@ MQTT is the standard messaging protocol for IoT devices. Mosquitto provides a re
 
 ## Access
 
-| Port | Protocol | Description                                   |
-| ---- | -------- | --------------------------------------------- |
-| 1883 | MQTT     | Published to LAN for direct IoT device access |
+| Port | Protocol | Description |
+| - | - | - |
+| 1883 | MQTT | Published to LAN for direct IoT device access |
 
 Mosquitto has no web UI. It is accessible via MQTT clients on the LAN (port 1883) and by containers on the `iot-backend` network.
 

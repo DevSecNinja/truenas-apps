@@ -339,6 +339,58 @@ _assert_is_sha256() {
 }
 
 # ---------------------------------------------------------------------------
+# Comma-separated watch list: a change in any listed path changes the hash,
+# a change outside the list does not, and missing entries are skipped.
+# ---------------------------------------------------------------------------
+@test "compute_config_hash: a comma-separated list follows every listed path" {
+    local app_dir
+    app_dir=$(_make_app_dir "listed")
+    mkdir -p "${app_dir}/first-mcp" "${app_dir}/second-mcp" "${app_dir}/config"
+    echo "a=1" >"${app_dir}/first-mcp/package.json"
+    echo "b=1" >"${app_dir}/second-mcp/package.json"
+    echo "c=1" >"${app_dir}/config/other.yml"
+
+    run compute_config_hash "${app_dir}" "first-mcp,second-mcp"
+    assert_success
+    local hash_before="${output}"
+    _assert_is_sha256 "${hash_before}"
+
+    echo "c=2" >"${app_dir}/config/other.yml"
+    run compute_config_hash "${app_dir}" "first-mcp,second-mcp"
+    assert_output "${hash_before}"
+
+    echo "b=2" >"${app_dir}/second-mcp/package.json"
+    run compute_config_hash "${app_dir}" "first-mcp,second-mcp"
+    assert_success
+    _assert_is_sha256 "${output}"
+    [ "${output}" != "${hash_before}" ]
+    local hash_second="${output}"
+
+    echo "a=2" >"${app_dir}/first-mcp/package.json"
+    run compute_config_hash "${app_dir}" "first-mcp,second-mcp"
+    [ "${output}" != "${hash_second}" ]
+
+    run compute_config_hash "${app_dir}" "first-mcp,missing,"
+    assert_success
+    _assert_is_sha256 "${output}"
+
+    run compute_config_hash "${app_dir}" "missing,also-missing"
+    assert_success
+    assert_output ""
+}
+
+@test "compute_config_hash: a single watch path keeps the hash it had before lists" {
+    local app_dir
+    app_dir=$(_make_app_dir "single")
+    mkdir -p "${app_dir}/first-mcp"
+    echo "a=1" >"${app_dir}/first-mcp/package.json"
+
+    run compute_config_hash "${app_dir}" "first-mcp"
+    assert_success
+    assert_output "$(find "${app_dir}/first-mcp" -type f | sort | xargs -r sha256sum | sha256sum | cut -d' ' -f1)"
+}
+
+# ---------------------------------------------------------------------------
 # get_config_watch_path tests
 # ---------------------------------------------------------------------------
 

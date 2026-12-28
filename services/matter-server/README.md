@@ -12,8 +12,8 @@ Matter is the emerging open standard for smart home device interoperability. The
 
 ## Access
 
-| Endpoint                 | Protocol  | Description                                        |
-| ------------------------ | --------- | -------------------------------------------------- |
+| Endpoint | Protocol | Description |
+| - | - | - |
 | `ws://localhost:5580/ws` | WebSocket | Home Assistant connects via the Matter integration |
 
 Matter Server has no web UI. Home Assistant connects to it via WebSocket on port 5580. Configure the URL in HA's Matter integration settings.
@@ -37,10 +37,10 @@ Matter Server has no web UI. Home Assistant connects to it via WebSocket on port
 
 ### Services
 
-| Container            | Role                                              |
-| -------------------- | ------------------------------------------------- |
-| `matter-server-init` | One-shot init: chowns `./data` to `3124:3124`     |
-| `matter-server`      | Matter/Thread bridge — WebSocket API on port 5580 |
+| Container | Role |
+| - | - |
+| `matter-server-init` | One-shot init: chowns `./data` to `3124:3124` |
+| `matter-server` | Matter/Thread bridge — WebSocket API on port 5580 |
 
 ## Secrets
 

@@ -656,13 +656,14 @@ check_dhi_login() {
 # Compute a SHA256 hash of a path (file or directory) relative to <app_dir>.
 # Arguments:
 #   $1  app_dir   — absolute path to the app's service directory
-#   $2  watch     — optional: path relative to app_dir to hash, or "none" to
-#                   disable hashing. Defaults to "config" (the full config dir).
+#   $2  watch     — optional: path relative to app_dir to hash, a
+#                   comma-separated list of such paths, or "none" to disable
+#                   hashing. Defaults to "config" (the full config dir).
 # This hash is exported as CONFIG_HASH so compose.yaml labels can reference it
 # via ${CONFIG_HASH:-}, causing Docker Compose to recreate containers when the
 # watched path changes.
 # Returns the hash on stdout, or an empty string when hashing is disabled or
-# the target path does not exist.
+# the target path does not exist (for a list: when none of the paths exist).
 compute_config_hash() {
     local app_dir="$1"
     local watch="${2:-config}"
@@ -670,6 +671,26 @@ compute_config_hash() {
     # "none" explicitly disables config-change detection for this service
     if [ "${watch}" = "none" ]; then
         echo ""
+        return 0
+    fi
+
+    # A list hashes each path on its own and then the "path hash" lines, so a
+    # single path keeps exactly the hash it had before lists were supported.
+    if [[ "${watch}" == *,* ]]; then
+        local part part_hash combined=""
+        local -a parts
+        IFS=',' read -r -a parts <<<"${watch}"
+        for part in "${parts[@]}"; do
+            [ -n "${part}" ] || continue
+            part_hash=$(compute_config_hash "${app_dir}" "${part}")
+            [ -n "${part_hash}" ] || continue
+            combined+="${part} ${part_hash}"$'\n'
+        done
+        if [ -n "${combined}" ]; then
+            printf '%s' "${combined}" | sha256sum | cut -d' ' -f1
+        else
+            echo ""
+        fi
         return 0
     fi
 

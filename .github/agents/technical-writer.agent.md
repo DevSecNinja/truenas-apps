@@ -44,7 +44,7 @@ You do NOT write application source code, Docker Compose files, or shell scripts
 - Line endings: LF, trailing newline required
 - Language tag on every fenced code block (`` ```sh ``, `` ```yaml ``, `` ```text ``, etc.)
 - Links to other docs: relative paths (`[Architecture](ARCHITECTURE.md)`), never absolute URLs
-- Table formatting: do not hand-align — just write the table; `dprint` formats it
+- Table formatting: do not align columns; write one space on each side of every cell and let `dprint` format it (`table.cellPadding: "space"`), so a new row changes one line
 
 ### Diagrams
 

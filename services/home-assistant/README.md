@@ -12,8 +12,8 @@ Home Assistant consolidates control of all your smart home devices — lights, s
 
 ## Access
 
-| URL                                    | Description                                                          |
-| -------------------------------------- | -------------------------------------------------------------------- |
+| URL | Description |
+| - | - |
 | `https://home-assistant.${DOMAINNAME}` | Web UI and API (no forward-auth — HA handles its own authentication) |
 
 ## Architecture

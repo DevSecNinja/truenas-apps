@@ -34,10 +34,10 @@ wmbusmeters has no web UI. It runs as a background service that reads meter tele
 
 ### Services
 
-| Container          | Role                                                       |
-| ------------------ | ---------------------------------------------------------- |
-| `wmbusmeters-init` | One-shot init: chowns `./data` to `3123:3123`              |
-| `wmbusmeters`      | Reads wM-Bus telegrams and publishes readings to Mosquitto |
+| Container | Role |
+| - | - |
+| `wmbusmeters-init` | One-shot init: chowns `./data` to `3123:3123` |
+| `wmbusmeters` | Reads wM-Bus telegrams and publishes readings to Mosquitto |
 
 ### Configuration
 

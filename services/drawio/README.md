@@ -12,8 +12,8 @@ Having a self-hosted diagramming tool means your diagrams never leave your netwo
 
 ## Access
 
-| URL                          | Description                   |
-| ---------------------------- | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://draw.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
 ## Architecture

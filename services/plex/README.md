@@ -12,8 +12,8 @@ Streaming services fragment your library across subscriptions and can remove con
 
 ## Access
 
-| URL                          | Description                      |
-| ---------------------------- | -------------------------------- |
+| URL | Description |
+| - | - |
 | `https://plex.${DOMAINNAME}` | Web UI (proxied through Traefik) |
 
 ## Access Model
@@ -46,14 +46,14 @@ This container uses LinuxServer's s6-overlay init system, which requires deviati
 - **`/run` is mounted as tmpfs with `exec`**: s6-overlay stores its service files here and needs to execute them.
 - **`cap_drop: ALL` is still applied**; only the capabilities s6-overlay needs are re-added:
 
-    | Capability     | Reason                                                                                                                  |
-    | -------------- | ----------------------------------------------------------------------------------------------------------------------- |
-    | `CHOWN`        | s6-overlay chowns `/config` to PUID:PGID at startup                                                                     |
+    | Capability | Reason |
+    | - | - |
+    | `CHOWN` | s6-overlay chowns `/config` to PUID:PGID at startup |
     | `DAC_OVERRIDE` | s6-overlay runs as root before dropping privileges; needed to write into `/config` even when already owned by PUID:PGID |
-    | `KILL`         | `init-plex-claim` (root) signals the temporary Plex process (UID 911) during server claiming                            |
-    | `SETGID`       | s6-overlay drops from root GID to PGID                                                                                  |
-    | `SETUID`       | s6-overlay drops from root UID to PUID                                                                                  |
-    | `SETPCAP`      | s6-overlay clears the bounding capability set before exec-ing Plex                                                      |
+    | `KILL` | `init-plex-claim` (root) signals the temporary Plex process (UID 911) during server claiming |
+    | `SETGID` | s6-overlay drops from root GID to PGID |
+    | `SETUID` | s6-overlay drops from root UID to PUID |
+    | `SETPCAP` | s6-overlay clears the bounding capability set before exec-ing Plex |
 
 ### Init Container
 
@@ -86,12 +86,12 @@ The relay feature (disabled above) routes streams through Plex's internet server
 
 ## Volumes
 
-| Container Path    | Host Path                         | Mode | Purpose                         |
-| ----------------- | --------------------------------- | ---- | ------------------------------- |
-| `/config`         | `./data/config`                   | rw   | Plex configuration and database |
-| `/data/transcode` | `/dev/shm`                        | rw   | Transcode temp (RAM-backed)     |
-| `/backups`        | `./backups`                       | rw   | Scheduled backup output         |
-| `/media`          | `/mnt/archive-pool/content/media` | ro   | Media library                   |
+| Container Path | Host Path | Mode | Purpose |
+| - | - | - | - |
+| `/config` | `./data/config` | rw | Plex configuration and database |
+| `/data/transcode` | `/dev/shm` | rw | Transcode temp (RAM-backed) |
+| `/backups` | `./backups` | rw | Scheduled backup output |
+| `/media` | `/mnt/archive-pool/content/media` | ro | Media library |
 
 ## Secrets
 

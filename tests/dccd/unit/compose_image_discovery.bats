@@ -285,6 +285,24 @@ trivy image ${gate} --show-suppressed --pkg-types library --detection-priority c
   done
 }
 
+@test "gha_trivy_image_scan: a rate-limited dhi.io binary pass is retried on its own" {
+  discovery_mock_monitors
+  export DOCKERHUB_USERNAME=fixture-user DOCKERHUB_TOKEN=fixture-token DISCOVERY_DHI_USER=fixture-user
+  export DISCOVERY_DHI_SARIF="${DISCOVERY_FIXTURES}/scan-dhi.sarif" DISCOVERY_DHI_JSON="${DISCOVERY_FIXTURES}/scan-dhi.json"
+  export DISCOVERY_DHI_LIB_RATE_LIMITS=1 TRIVY_RATE_LIMIT_BACKOFF=0
+  mkdir -p services/dhi-fixture
+  printf 'services:\n  app:\n    image: dhi.io/redis:8-debian13\n' >services/dhi-fixture/compose.yaml
+  run bash "${REPO_ROOT}/scripts/gha-trivy-image-scan.sh"
+  assert_success
+  assert_output --partial "Registry rate limit for dhi.io/redis:8-debian13; retry 1 of 3"
+  run grep -cF -- '--pkg-types os --format sarif' "${MOCK_LOG}/trivy-vex.calls"
+  assert_output 1
+  run grep -cF -- '--pkg-types library --detection-priority comprehensive --format sarif' "${MOCK_LOG}/trivy-vex.calls"
+  assert_output 2
+  run jq -c '[.runs[0].results[].ruleId]' "${DISCOVERY_TMPDIR}/sarif-output/trivy-images-dhi.sarif"
+  assert_output '["fixture-dhi","fixture-dhi-binary"]'
+}
+
 @test "gha_trivy_image_scan: a failed DHI VEX download fails the dhi.io scans without writing SARIF" {
   discovery_mock_monitors
   export DOCKERHUB_USERNAME=fixture-user DOCKERHUB_TOKEN=fixture-token DISCOVERY_DHI_USER=fixture-user

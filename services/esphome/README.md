@@ -12,8 +12,8 @@ ESPHome provides a web-based dashboard for managing, compiling, and flashing fir
 
 ## Access
 
-| URL                             | Description                                              |
-| ------------------------------- | -------------------------------------------------------- |
+| URL | Description |
+| - | - |
 | `https://esphome.${DOMAINNAME}` | Web UI (Traefik forward-auth, then Device Builder login) |
 
 ## Architecture

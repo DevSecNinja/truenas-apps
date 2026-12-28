@@ -38,14 +38,14 @@ listed under [Roadmap](#roadmap).
 
 ## Access
 
-| Surface       | Configuration                                                                        |
-| ------------- | ------------------------------------------------------------------------------------ |
-| Web UI        | None; the stack has no web interface                                                 |
+| Surface | Configuration |
+| - | - |
+| Web UI | None; the stack has no web interface |
 | Database port | Not published; `warehouse-db:5432` is reachable only on internal `warehouse-backend` |
-| Traefik       | No router; no DNS record, Homepage tile, or Gatus endpoint                           |
-| Metrics       | vmagent scrapes `warehouse-db-exporter:9187` as job `postgres_warehouse`             |
-| SMB inbox     | Share `warehouse-inbox`; `warehouse-load` mounts it read-only at `/inbox`            |
-| Reader roles  | `dw_mcp` and `dw_bi` exist as `NOLOGIN`; later layers enable their logins            |
+| Traefik | No router; no DNS record, Homepage tile, or Gatus endpoint |
+| Metrics | vmagent scrapes `warehouse-db-exporter:9187` as job `postgres_warehouse` |
+| SMB inbox | Share `warehouse-inbox`; `warehouse-load` mounts it read-only at `/inbox` |
+| Reader roles | `dw_mcp` and `dw_bi` exist as `NOLOGIN`; later layers enable their logins |
 
 [vmagent](vmagent.md) joins `warehouse-backend` to scrape the exporter, with
 the same job and `instance=warehouse-db` label Alloy used. It can therefore reach
@@ -73,13 +73,13 @@ shows only its later dependency on the loader.
 
 All image references are digest-pinned in `compose.yaml`.
 
-| Container               | Image                                                   | Role                                                                                                                                 |
-| ----------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `warehouse-db`          | `docker.io/library/postgres:18.7-alpine3.25`            | PostgreSQL database `warehouse`; runs as `70:70`, read-only root, `--data-checksums --auth-host=scram-sha-256`                       |
-| `warehouse-db-backup`   | `docker.io/nfrastack/db-backup:4.9.2`                   | One-shot `backup01-now now` after a successful load; GPG-encrypted, ZSTD-compressed `pg_dump` of `warehouse` as role `warehouse`     |
-| `warehouse-db-exporter` | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | `postgres_exporter` as `65534:65534` (nobody), connecting as `dw_exporter`; `--web.disable-exporter-metrics`                         |
-| `warehouse-init`        | `docker.io/library/busybox:1.38.0`                      | One-shot, `network_mode: none`; rejects empty, `GENERATE`, or `CHANGE_ME` secrets, then creates `./data/postgres` as `70:70`, `0700` |
-| `warehouse-load`        | `docker.io/library/postgres:18.7-alpine3.25`            | One-shot `/loader/load.sh` as `3139:3139`, read-only root; migrations, views, roles, inbox load, assertions; `dccd.backup=oneshot`   |
+| Container | Image | Role |
+| - | - | - |
+| `warehouse-db` | `docker.io/library/postgres:18.7-alpine3.25` | PostgreSQL database `warehouse`; runs as `70:70`, read-only root, `--data-checksums --auth-host=scram-sha-256` |
+| `warehouse-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot `backup01-now now` after a successful load; GPG-encrypted, ZSTD-compressed `pg_dump` of `warehouse` as role `warehouse` |
+| `warehouse-db-exporter` | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | `postgres_exporter` as `65534:65534` (nobody), connecting as `dw_exporter`; `--web.disable-exporter-metrics` |
+| `warehouse-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`; rejects empty, `GENERATE`, or `CHANGE_ME` secrets, then creates `./data/postgres` as `70:70`, `0700` |
+| `warehouse-load` | `docker.io/library/postgres:18.7-alpine3.25` | One-shot `/loader/load.sh` as `3139:3139`, read-only root; migrations, views, roles, inbox load, assertions; `dccd.backup=oneshot` |
 
 `warehouse-init` validates the five secrets before it touches any path, so a
 deployment fails closed until the owner generates them. It mounts only
@@ -100,10 +100,10 @@ Compose health check is disabled; liveness is monitored through vmagent's
 
 ### Networks
 
-| Network             | Members                                         | Access                                    |
-| ------------------- | ----------------------------------------------- | ----------------------------------------- |
+| Network | Members | Access |
+| - | - | - |
 | `warehouse-backend` | Database, loader, backup, exporter, and vmagent | `internal: true`; created by `_bootstrap` |
-| None                | `warehouse-init`                                | `network_mode: none`                      |
+| None | `warehouse-init` | `network_mode: none` |
 
 `_bootstrap` creates `warehouse-backend` as an internal network, the same as
 `dawarich-backend`, and both this stack and vmagent declare it
@@ -119,11 +119,11 @@ reads the role passwords from the container environment; no shell wrapper is
 used. The hook runs only when `./data/postgres` is empty, so changing the file
 or a password later does not modify existing roles.
 
-| Role          | Attributes                                                                                            | Purpose                                                                       |
-| ------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `dw_exporter` | `LOGIN`, non-superuser, member of `pg_monitor`, connection limit 3, read-only transactions            | Metrics for `warehouse-db-exporter`                                           |
-| `postgres`    | Superuser; password `POSTGRES_ADMIN_PASSWORD`                                                         | Local administration over the container's Unix socket only; rejected over TCP |
-| `warehouse`   | `LOGIN`, non-superuser, `CREATEROLE`, `NOCREATEDB`, `NOREPLICATION`, `NOBYPASSRLS`; owns the database | Schema owner, backup source, health check                                     |
+| Role | Attributes | Purpose |
+| - | - | - |
+| `dw_exporter` | `LOGIN`, non-superuser, member of `pg_monitor`, connection limit 3, read-only transactions | Metrics for `warehouse-db-exporter` |
+| `postgres` | Superuser; password `POSTGRES_ADMIN_PASSWORD` | Local administration over the container's Unix socket only; rejected over TCP |
+| `warehouse` | `LOGIN`, non-superuser, `CREATEROLE`, `NOCREATEDB`, `NOREPLICATION`, `NOBYPASSRLS`; owns the database | Schema owner, backup source, health check |
 
 `CREATEROLE` lets `warehouse` create the loader and reader roles without the
 superuser. PostgreSQL 16 and later limit a `CREATEROLE` role to managing the
@@ -138,14 +138,14 @@ restore, which carries no roles and, without `--create`, no database grants,
 is repaired by the next run. `config/loader/sql/grants.sql` grants the rebuilt
 views and load functions inside the rebuild transaction.
 
-| Role              | Attributes                                                                                     | Purpose                                    |
-| ----------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `dw_bi`           | Created `NOLOGIN` if missing; member of `dw_read_mart`; `CONNECT`                              | Dashboards; `mart` views only              |
-| `dw_loader`       | `LOGIN` (`DW_LOADER_PASSWORD`); limit 2; member of `dw_read_typed`; 15min statement, 1min lock | File loads and their checks                |
-| `dw_mcp`          | Created `NOLOGIN` if missing; member of `dw_read_typed`; `CONNECT`                             | MCP server; typed source views plus `mart` |
-| `dw_read_mart`    | Group role, `NOLOGIN`                                                                          | `SELECT` on `mart` views                   |
-| `dw_read_private` | Group role, `NOLOGIN`; granted to no login role by default                                     | `SELECT` on `*_private` views              |
-| `dw_read_typed`   | Group role, `NOLOGIN`; member of `dw_read_mart`                                                | `SELECT` on typed source views             |
+| Role | Attributes | Purpose |
+| - | - | - |
+| `dw_bi` | Created `NOLOGIN` if missing; member of `dw_read_mart`; `CONNECT` | Dashboards; `mart` views only |
+| `dw_loader` | `LOGIN` (`DW_LOADER_PASSWORD`); limit 2; member of `dw_read_typed`; 15min statement, 1min lock | File loads and their checks |
+| `dw_mcp` | Created `NOLOGIN` if missing; member of `dw_read_typed`; `CONNECT` | MCP server; typed source views plus `mart` |
+| `dw_read_mart` | Group role, `NOLOGIN` | `SELECT` on `mart` views |
+| `dw_read_private` | Group role, `NOLOGIN`; granted to no login role by default | `SELECT` on `*_private` views |
+| `dw_read_typed` | Group role, `NOLOGIN`; member of `dw_read_mart` | `SELECT` on typed source views |
 
 The loader owns `dw_loader` and the three group roles, and sets their
 attributes on every run. `dw_loader` gets `CONNECT` and `TEMPORARY` on the
@@ -179,11 +179,11 @@ points at the read-only `config/postgres/pg_hba.conf`. The image's generated
 `pg_hba.conf` in the data directory, which allows every role from any address,
 is therefore never used.
 
-| Rule                             | Effect                                                                 |
-| -------------------------------- | ---------------------------------------------------------------------- |
-| `local all all trust`            | Unix socket inside the container, reachable only through `docker exec` |
-| `host all postgres all reject`   | The superuser cannot log in over TCP, including loopback               |
-| `host all all all scram-sha-256` | Every other role needs its SCRAM password                              |
+| Rule | Effect |
+| - | - |
+| `local all all trust` | Unix socket inside the container, reachable only through `docker exec` |
+| `host all postgres all reject` | The superuser cannot log in over TCP, including loopback |
+| `host all all all scram-sha-256` | Every other role needs its SCRAM password |
 
 No rule names the `replication` database, so replication connections are
 refused.
@@ -195,13 +195,13 @@ DCCD recreates the container whenever `config/postgres` changes; see
 
 ### Identity and Hardening
 
-| Component               | UID:GID       | Mechanism                                                                                             |
-| ----------------------- | ------------- | ----------------------------------------------------------------------------------------------------- |
-| `./data/postgres`       | `70:70`       | Created and owned by `warehouse-init`; PostgreSQL image identity                                      |
-| `warehouse-db`          | `70:70`       | Direct `user:`                                                                                        |
-| `warehouse-db-backup`   | `3139:3139`   | Pre-init creates and checks image-local `warehousebackup`; `DBBACKUP_USER`/`DBBACKUP_GROUP` select it |
-| `warehouse-db-exporter` | `65534:65534` | Direct `user:` (nobody)                                                                               |
-| `warehouse-load`        | `3139:3139`   | Direct `user:`; the inbox ACL names `svc-app-warehouse` as a reader                                   |
+| Component | UID:GID | Mechanism |
+| - | - | - |
+| `./data/postgres` | `70:70` | Created and owned by `warehouse-init`; PostgreSQL image identity |
+| `warehouse-db` | `70:70` | Direct `user:` |
+| `warehouse-db-backup` | `3139:3139` | Pre-init creates and checks image-local `warehousebackup`; `DBBACKUP_USER`/`DBBACKUP_GROUP` select it |
+| `warehouse-db-exporter` | `65534:65534` | Direct `user:` (nobody) |
+| `warehouse-load` | `3139:3139` | Direct `user:`; the inbox ACL names `svc-app-warehouse` as a reader |
 
 `3139` is the registry account `svc-app-warehouse`; see
 [Warehouse Identity](../INFRASTRUCTURE.md#warehouse-identity). PostgreSQL uses
@@ -220,13 +220,13 @@ rewrites system configuration, plus `CHOWN`, `DAC_OVERRIDE`, `FOWNER`,
 `SETUID`, and `SETGID` for path setup and privilege dropping. It runs once per
 deployment and exits.
 
-| Setting         | Default                                        |
-| --------------- | ---------------------------------------------- |
-| Backup memory   | `${BACKUP_MEM_LIMIT:-512m}`                    |
+| Setting | Default |
+| - | - |
+| Backup memory | `${BACKUP_MEM_LIMIT:-512m}` |
 | Database memory | `${DB_MEM_LIMIT:-512m}`; shared memory `128mb` |
-| Exporter memory | `${DB_EXPORTER_MEM_LIMIT:-128m}`               |
-| Init memory     | `64m`                                          |
-| Loader memory   | `${LOADER_MEM_LIMIT:-256m}`                    |
+| Exporter memory | `${DB_EXPORTER_MEM_LIMIT:-128m}` |
+| Init memory | `64m` |
+| Loader memory | `${LOADER_MEM_LIMIT:-256m}` |
 
 ### Image Review
 
@@ -238,12 +238,12 @@ Each image was scanned at its exact pinned index digest for `linux/amd64`
 raw Trivy entries, not deduplicated findings. Reuse in other stacks is not
 treated as clearance.
 
-| Image                                                   | Maintenance flag (confidence) | HIGH/CRITICAL in the exact artifact                                                                                | Decision                                                              |
-| ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `docker.io/library/busybox:1.38.0`                      | well maintained (high)        | None                                                                                                               | Adopt                                                                 |
-| `docker.io/library/postgres:18.7-alpine3.25`            | well maintained (high)        | Alpine 3.25.0 packages: none. Bundled `gosu` Go binary (stdlib 1.24.6): 1 CRITICAL, 25 HIGH                        | Adopt; `gosu` is not executed (below)                                 |
-| `docker.io/nfrastack/db-backup:4.9.2`                   | unmaintained tag (high)       | Alpine 3.24.1 packages: 4 CRITICAL, 182 HIGH. Bundled `age`, `influx`, `influxd` Go binaries: 4 CRITICAL, 103 HIGH | **Blocked** pending the [owner exception](#proposed-backup-exception) |
-| `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | well maintained (high)        | None (9 UNKNOWN in the Go binary)                                                                                  | Adopt                                                                 |
+| Image | Maintenance flag (confidence) | HIGH/CRITICAL in the exact artifact | Decision |
+| - | - | - | - |
+| `docker.io/library/busybox:1.38.0` | well maintained (high) | None | Adopt |
+| `docker.io/library/postgres:18.7-alpine3.25` | well maintained (high) | Alpine 3.25.0 packages: none. Bundled `gosu` Go binary (stdlib 1.24.6): 1 CRITICAL, 25 HIGH | Adopt; `gosu` is not executed (below) |
+| `docker.io/nfrastack/db-backup:4.9.2` | unmaintained tag (high) | Alpine 3.24.1 packages: 4 CRITICAL, 182 HIGH. Bundled `age`, `influx`, `influxd` Go binaries: 4 CRITICAL, 103 HIGH | **Blocked** pending the [owner exception](#proposed-backup-exception) |
+| `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | well maintained (high) | None (9 UNKNOWN in the Go binary) | Adopt |
 
 Evidence:
 
@@ -360,15 +360,15 @@ flowchart LR
 
 ### Landing Schema
 
-| Relation                 | Contents                                                                                                         |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `meta.import_runs`       | One row per load attempt: status `loaded` or `failed`, loader version, record counts, fixed error message        |
-| `meta.raw_current`       | View: latest version per key, with a `deleted` flag                                                              |
-| `meta.raw_file`          | One row per loaded file: SHA-256, name, modification time, import time, record count, full-snapshot flag         |
-| `meta.raw_file_record`   | Which record versions each file contained                                                                        |
-| `meta.raw_record`        | One row per distinct version of a record, keyed by source, natural key, and the SHA-256 of the canonical `jsonb` |
-| `meta.schema_migrations` | Applied migrations with their SHA-256                                                                            |
-| `meta.sources`           | One row per registered source: snapshot mode, records path, key expression, dropped keys, `source.conf` hash     |
+| Relation | Contents |
+| - | - |
+| `meta.import_runs` | One row per load attempt: status `loaded` or `failed`, loader version, record counts, fixed error message |
+| `meta.raw_current` | View: latest version per key, with a `deleted` flag |
+| `meta.raw_file` | One row per loaded file: SHA-256, name, modification time, import time, record count, full-snapshot flag |
+| `meta.raw_file_record` | Which record versions each file contained |
+| `meta.raw_record` | One row per distinct version of a record, keyed by source, natural key, and the SHA-256 of the canonical `jsonb` |
+| `meta.schema_migrations` | Applied migrations with their SHA-256 |
+| `meta.sources` | One row per registered source: snapshot mode, records path, key expression, dropped keys, `source.conf` hash |
 
 An unchanged record only moves `last_seen_at`; a changed record adds a
 version. History therefore survives the 48-hour dump rotation inside the
@@ -388,22 +388,22 @@ full-snapshot source, a key missing from the newest snapshot is flagged
 
 ### TripIt Schema
 
-| View                    | Grain                                                   | Main columns                                                                                                                     |
-| ----------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `tripit.flight_segment` | One row per segment of the owner's own flights          | Airports, cities, countries, coordinates, schedule, airline, flight number, class, seat, `distance_km`, `duration_min`           |
-| `tripit.item`           | One row per travel item                                 | `category` (flights, trains, transport, stays, bookings, notes), `kind`, `type`, `title`, dates, times, from and to, `leg_count` |
-| `tripit.stay`           | One row per own lodging reservation                     | Name, address, city, country, coordinates, check-in and check-out, `nights`, room type, guests                                   |
-| `tripit.trip`           | One row per current trip, including skipped and deleted | TripIt dates, `planned_start_date`, `planned_end_date`, `purpose` (leisure or business), `is_skipped`, `item_count`              |
+| View | Grain | Main columns |
+| - | - | - |
+| `tripit.flight_segment` | One row per segment of the owner's own flights | Airports, cities, countries, coordinates, schedule, airline, flight number, class, seat, `distance_km`, `duration_min` |
+| `tripit.item` | One row per travel item | `category` (flights, trains, transport, stays, bookings, notes), `kind`, `type`, `title`, dates, times, from and to, `leg_count` |
+| `tripit.stay` | One row per own lodging reservation | Name, address, city, country, coordinates, check-in and check-out, `nights`, room type, guests |
+| `tripit.trip` | One row per current trip, including skipped and deleted | TripIt dates, `planned_start_date`, `planned_end_date`, `purpose` (leisure or business), `is_skipped`, `item_count` |
 
 Every TripIt view has an `is_deleted` flag. Private views, readable only by
 `dw_read_private`:
 
-| View                               | Contents                                                                 |
-| ---------------------------------- | ------------------------------------------------------------------------ |
-| `tripit.booking_reference_private` | Confirmation numbers, booking site, booking date, total cost, notes      |
-| `tripit.note_private`              | Note text and URL                                                        |
-| `tripit.traveler_private`          | Traveler and Guest names, ticket numbers, loyalty programmes and numbers |
-| `tripit.trip_private`              | Description and primary location address                                 |
+| View | Contents |
+| - | - |
+| `tripit.booking_reference_private` | Confirmation numbers, booking site, booking date, total cost, notes |
+| `tripit.note_private` | Note text and URL |
+| `tripit.traveler_private` | Traveler and Guest names, ticket numbers, loyalty programmes and numbers |
+| `tripit.trip_private` | Description and primary location address |
 
 Helper SQL functions in `tripit` parse the export: `as_array`, `str`,
 `iso_date`, `hhmm`, `instant`, `num`, `is_own`, `connects_within_24h`,
@@ -452,12 +452,12 @@ none is needed: nothing was deployed before the exclusion.
 
 ### Untappd Schema
 
-| View              | Grain                                           | Main columns                                                                                                                                                             |
-| ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `untappd.beer`    | One row per beer                                | `beer_key`, `beer_id`, name, style, ABV, IBU, brewery, global ratings, `checkin_count`, `rating_count`, `avg_rating`, first and last check-in                            |
-| `untappd.brewery` | One row per brewery                             | `brewery_key`, `brewery_id`, name, city, state, country, `checkin_count`, `beer_count`, `rating_count`, `avg_rating`, first and last check-in                            |
+| View | Grain | Main columns |
+| - | - | - |
+| `untappd.beer` | One row per beer | `beer_key`, `beer_id`, name, style, ABV, IBU, brewery, global ratings, `checkin_count`, `rating_count`, `avg_rating`, first and last check-in |
+| `untappd.brewery` | One row per brewery | `brewery_key`, `brewery_id`, name, city, state, country, `checkin_count`, `beer_count`, `rating_count`, `avg_rating`, first and last check-in |
 | `untappd.checkin` | One row per current check-in, including deleted | `checkin_id`, `checked_in_at`, `checkin_date`, beer, brewery, and venue attributes, `rating_score`, `flavor_profiles`, `tagged_friend_count`, `has_comment`, `has_photo` |
-| `untappd.venue`   | One row per venue                               | `venue_key`, name, city, state, country, coordinates, `checkin_count`, `beer_count`, first and last check-in                                                             |
+| `untappd.venue` | One row per venue | `venue_key`, name, city, state, country, coordinates, `checkin_count`, `beer_count`, first and last check-in |
 
 `untappd.checkin` has an `is_deleted` flag. `untappd.beer`,
 `untappd.brewery`, and `untappd.venue` count non-deleted check-ins only and
@@ -480,8 +480,8 @@ beers and breweries over time.
 
 Private view, readable only by `dw_read_private`:
 
-| View                      | Contents                                       |
-| ------------------------- | ---------------------------------------------- |
+| View | Contents |
+| - | - |
 | `untappd.checkin_private` | `checkin_id`, comment, photo URL, `is_deleted` |
 
 Helper SQL functions in `untappd` parse the export: `str`, `num`, `id`,
@@ -550,11 +550,11 @@ Rules:
 `source.conf` sets no `DROP_KEYS`, so all three land unchanged in
 `meta.raw_record` and the history stays complete.
 
-| Field            | Typed views and marts | Private view              | `meta.raw_record` |
-| ---------------- | --------------------- | ------------------------- | ----------------- |
-| `comment`        | `has_comment`         | `untappd.checkin_private` | Unchanged         |
-| `photo_url`      | `has_photo`           | `untappd.checkin_private` | Unchanged         |
-| `tagged_friends` | `tagged_friend_count` | None                      | Unchanged         |
+| Field | Typed views and marts | Private view | `meta.raw_record` |
+| - | - | - | - |
+| `comment` | `has_comment` | `untappd.checkin_private` | Unchanged |
+| `photo_url` | `has_photo` | `untappd.checkin_private` | Unchanged |
+| `tagged_friends` | `tagged_friend_count` | None | Unchanged |
 
 `untappd.checkin_private` is granted to `dw_read_private` only, which no login
 role holds by default. Friend names appear in no view, only in
@@ -572,14 +572,14 @@ role holds by default. Friend names appear in no view, only in
 
 ### Mart Schema
 
-| View                              | Grain                                               | Use                                                                              |
-| --------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `mart.trip_checkins`              | One row per planned trip with check-ins on its days | Check-ins, unique beers, and average rating, joined on the UTC check-in day      |
-| `mart.trip_days`                  | One row per day of each planned, non-deleted trip   | Joins on `day`, such as `mart.trip_checkins`                                     |
-| `mart.untappd_checkins_per_month` | One row per UTC month with check-ins                | Check-ins, unique beers, new beers, average rating                               |
-| `mart.untappd_ratings_vs_global`  | One row per rated beer with a global rating         | Own average, Untappd's weighted global rating, `rating_delta` (own minus global) |
-| `mart.untappd_top_breweries`      | One row per brewery                                 | Check-ins, unique beers, average rating, `checkin_rank`                          |
-| `mart.untappd_top_styles`         | One row per beer style; `Unknown` when missing      | Check-ins, unique beers, average rating, `checkin_rank`                          |
+| View | Grain | Use |
+| - | - | - |
+| `mart.trip_checkins` | One row per planned trip with check-ins on its days | Check-ins, unique beers, and average rating, joined on the UTC check-in day |
+| `mart.trip_days` | One row per day of each planned, non-deleted trip | Joins on `day`, such as `mart.trip_checkins` |
+| `mart.untappd_checkins_per_month` | One row per UTC month with check-ins | Check-ins, unique beers, new beers, average rating |
+| `mart.untappd_ratings_vs_global` | One row per rated beer with a global rating | Own average, Untappd's weighted global rating, `rating_delta` (own minus global) |
+| `mart.untappd_top_breweries` | One row per brewery | Check-ins, unique beers, average rating, `checkin_rank` |
+| `mart.untappd_top_styles` | One row per beer style; `Unknown` when missing | Check-ins, unique beers, average rating, `checkin_rank` |
 
 The Untappd marts and `mart.trip_checkins` count non-deleted check-ins only.
 Months and days are UTC calendar periods. The top views are unordered; sort
@@ -679,21 +679,21 @@ also the schema name and the inbox subfolder. It must start with a lowercase
 letter, use only lowercase letters, digits, and underscores, and must not be
 `meta`, `mart`, `public`, or `pg_*`.
 
-| File          | Contents                                                                  |
-| ------------- | ------------------------------------------------------------------------- |
-| `assert.sql`  | Optional checks, run inside each load transaction and after all files     |
+| File | Contents |
+| - | - |
+| `assert.sql` | Optional checks, run inside each load transaction and after all files |
 | `source.conf` | Plain `KEY=VALUE` lines; the loader reads them without executing anything |
-| `summary.sql` | Optional query that returns the count line for the log                    |
-| `views/*.sql` | Functions and views of the source schema, applied in file-name order      |
+| `summary.sql` | Optional query that returns the count line for the log |
+| `views/*.sql` | Functions and views of the source schema, applied in file-name order |
 
-| Key            | Meaning                                                                                      | TripIt             | Untappd                  |
-| -------------- | -------------------------------------------------------------------------------------------- | ------------------ | ------------------------ |
-| `DROP_KEYS`    | Optional comma-separated top-level record keys removed before hashing and landing            | `additionalData`   | None                     |
-| `FILE_GLOB`    | File pattern within `inbox/<name>/`; case-sensitive                                          | `*.json`           | `*.json`                 |
-| `FORMAT`       | Input format; only `json` is supported                                                       | `json`             | `json`                   |
-| `KEY_EXPR`     | SQL expression over `q.rec` that yields the natural key                                      | `q.rec ->> 'uuid'` | `q.rec ->> 'checkin_id'` |
-| `RECORDS_PATH` | SQL/JSON path to the records; lax mode unless it starts with `strict`                        | `$.trips[*]`       | `strict $[*]`            |
-| `SNAPSHOT`     | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full`             | `full`                   |
+| Key | Meaning | TripIt | Untappd |
+| - | - | - | - |
+| `DROP_KEYS` | Optional comma-separated top-level record keys removed before hashing and landing | `additionalData` | None |
+| `FILE_GLOB` | File pattern within `inbox/<name>/`; case-sensitive | `*.json` | `*.json` |
+| `FORMAT` | Input format; only `json` is supported | `json` | `json` |
+| `KEY_EXPR` | SQL expression over `q.rec` that yields the natural key | `q.rec ->> 'uuid'` | `q.rec ->> 'checkin_id'` |
+| `RECORDS_PATH` | SQL/JSON path to the records; lax mode unless it starts with `strict` | `$.trips[*]` | `strict $[*]` |
+| `SNAPSHOT` | `full`: each file is the complete set, so missing keys are flagged deleted; or `incremental` | `full` | `full` |
 
 Inside a load transaction, assertions run as `dw_loader`. They can read only
 the `meta` tables granted to it, the typed views, and `mart`, so a source
@@ -713,15 +713,15 @@ no `raw_*` view to readers, and grants every other view to `dw_read_typed`.
 
 ### Inbox Intake Rules
 
-| Inbox entry                                              | Result                           |
-| -------------------------------------------------------- | -------------------------------- |
-| Hidden name, `~$` Office lock file, `*.tmp`, `*.partial` | Skipped                          |
-| Modified less than `SETTLE_SECONDS` (30) ago             | Deferred to the next run         |
-| Size or modification time changes while it is read       | Deferred to the next run         |
-| Larger than `MAX_FILE_BYTES` (32 MiB)                    | Rejected                         |
-| Symbolic link, or not a regular file                     | Rejected                         |
-| Source folder such as `tripit/` is a symbolic link       | Rejected                         |
-| Source folder the loader account cannot list             | Rejected; never treated as empty |
+| Inbox entry | Result |
+| - | - |
+| Hidden name, `~$` Office lock file, `*.tmp`, `*.partial` | Skipped |
+| Modified less than `SETTLE_SECONDS` (30) ago | Deferred to the next run |
+| Size or modification time changes while it is read | Deferred to the next run |
+| Larger than `MAX_FILE_BYTES` (32 MiB) | Rejected |
+| Symbolic link, or not a regular file | Rejected |
+| Source folder such as `tripit/` is a symbolic link | Rejected |
+| Source folder the loader account cannot list | Rejected; never treated as empty |
 
 `meta.load_file` enforces the same 32 MiB ceiling on the server. Windows
 Explorer sets the final modification time when a copy completes, so a
@@ -774,10 +774,10 @@ after the loader has finished its schema rebuild and loads. A failed load
 skips that deployment's backup, and DCCD's `-B` backup check reports the
 backup as missing or stale. This is intended: fix the inbox and redeploy.
 
-| Case                                                                | Guard                                                                                          |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Case | Guard |
+| - | - |
 | Backup started on its own (`docker start`, `compose run --no-deps`) | `CONTAINER_INIT_PRE_COMMAND` waits up to 15 minutes while lock `727500101` is held, then fails |
-| Loader starts while a dump runs                                     | The loader waits for any `pg_dump` session before it rebuilds the views                        |
+| Loader starts while a dump runs | The loader waits for any `pg_dump` session before it rebuilds the views |
 
 A race remains between the loader's dump gate and a `pg_dump` that starts at
 the same moment. It can only make a backup fail loudly, not produce an
@@ -823,14 +823,14 @@ over SMB.
 
 In **Datasets → vm-pool → Add Dataset**:
 
-| Setting                      | Value                                                               |
-| ---------------------------- | ------------------------------------------------------------------- |
-| Name / mount path            | `warehouse-inbox` / `/mnt/vm-pool/warehouse-inbox`                  |
-| Preset / ACL Type / ACL Mode | SMB / NFSv4 / Restricted                                            |
-| Automatic share creation     | Off, if offered                                                     |
-| Case Sensitivity             | Preset default (insensitive)                                        |
-| Encryption                   | Inherit from `vm-pool` only after verifying it; otherwise enable it |
-| Exec                         | Off                                                                 |
+| Setting | Value |
+| - | - |
+| Name / mount path | `warehouse-inbox` / `/mnt/vm-pool/warehouse-inbox` |
+| Preset / ACL Type / ACL Mode | SMB / NFSv4 / Restricted |
+| Automatic share creation | Off, if offered |
+| Case Sensitivity | Preset default (insensitive) |
+| Encryption | Inherit from `vm-pool` only after verifying it; otherwise enable it |
+| Exec | Off |
 
 Name files in lowercase with a `.json` extension. The dataset is
 case-insensitive, but the loader glob `*.json` is case-sensitive, so a file
@@ -841,11 +841,11 @@ named `EXPORT.JSON` is ignored.
 In **Datasets → warehouse-inbox → Permissions → Edit ACL**, define the ACL on
 the new, empty dataset before uploading anything:
 
-| Entry                                    | Permission   | Inheritance        |
-| ---------------------------------------- | ------------ | ------------------ |
-| `truenas_admin` (owner and admin)        | Full Control | File and directory |
-| Personal non-admin SMB user              | Modify       | File and directory |
-| `svc-app-warehouse` (named user, `3139`) | Read         | File and directory |
+| Entry | Permission | Inheritance |
+| - | - | - |
+| `truenas_admin` (owner and admin) | Full Control | File and directory |
+| Personal non-admin SMB user | Modify | File and directory |
+| `svc-app-warehouse` (named user, `3139`) | Read | File and directory |
 
 Remove `everyone@`, `builtin_users`, and broad `group@` grants. Leave
 recursive application off.
@@ -994,13 +994,13 @@ below are for a fresh setup or a rotation; both helpers keep existing values.
 `warehouse-init` fails the deployment if any value is empty, `GENERATE`, or
 `CHANGE_ME`.
 
-| Variable                  | Purpose                                          | Passed to                                    |
-| ------------------------- | ------------------------------------------------ | -------------------------------------------- |
-| `DB_ENC_PASSPHRASE`       | GPG backup encryption                            | Init (validation), backup                    |
-| `DW_EXPORTER_PASSWORD`    | `dw_exporter` role; embedded in the exporter DSN | Init (validation), database (hook), exporter |
-| `DW_LOADER_PASSWORD`      | `dw_loader` role; applied on every loader run    | Init (validation), loader                    |
-| `POSTGRES_ADMIN_PASSWORD` | `postgres` superuser                             | Init (validation), database                  |
-| `WAREHOUSE_DB_PASSWORD`   | `warehouse` owner role                           | Init (validation), database, backup, loader  |
+| Variable | Purpose | Passed to |
+| - | - | - |
+| `DB_ENC_PASSPHRASE` | GPG backup encryption | Init (validation), backup |
+| `DW_EXPORTER_PASSWORD` | `dw_exporter` role; embedded in the exporter DSN | Init (validation), database (hook), exporter |
+| `DW_LOADER_PASSWORD` | `dw_loader` role; applied on every loader run | Init (validation), loader |
+| `POSTGRES_ADMIN_PASSWORD` | `postgres` superuser | Init (validation), database |
+| `WAREHOUSE_DB_PASSWORD` | `warehouse` owner role | Init (validation), database, backup, loader |
 
 `warehouse-load` receives `WAREHOUSE_DB_PASSWORD` because migrations, views,
 roles, and assertions run as the owner. It never receives the superuser
@@ -1057,13 +1057,13 @@ independently of the NAS.
 
 ## Persistent State
 
-| Host path                                | Container path                                | Classification and recovery                                                                                   |
-| ---------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `./backups/db-backup`                    | `/backup` in `warehouse-db-backup`            | GPG-encrypted dumps with SHA1 sidecars; 48-hour local retention                                               |
-| `./config/initdb/10-warehouse-roles.sql` | `/docker-entrypoint-initdb.d/...` (read-only) | Git-tracked role bootstrap; never chowned                                                                     |
-| `./config/loader`                        | `/loader` in `warehouse-load` (read-only)     | Git-tracked loader script, SQL, and source definitions; never chowned                                         |
-| `./data/postgres`                        | `/var/lib/postgresql`                         | **Database**; covered by `warehouse-db-backup` and the vm-pool ZFS snapshot, replication, and off-site layers |
-| `/mnt/vm-pool/warehouse-inbox`           | `/inbox` in `warehouse-load` (read-only)      | Export files; critical only until loaded, then redundant; snapshot coverage not verified                      |
+| Host path | Container path | Classification and recovery |
+| - | - | - |
+| `./backups/db-backup` | `/backup` in `warehouse-db-backup` | GPG-encrypted dumps with SHA1 sidecars; 48-hour local retention |
+| `./config/initdb/10-warehouse-roles.sql` | `/docker-entrypoint-initdb.d/...` (read-only) | Git-tracked role bootstrap; never chowned |
+| `./config/loader` | `/loader` in `warehouse-load` (read-only) | Git-tracked loader script, SQL, and source definitions; never chowned |
+| `./data/postgres` | `/var/lib/postgresql` | **Database**; covered by `warehouse-db-backup` and the vm-pool ZFS snapshot, replication, and off-site layers |
+| `/mnt/vm-pool/warehouse-inbox` | `/inbox` in `warehouse-load` (read-only) | Export files; critical only until loaded, then redundant; snapshot coverage not verified |
 
 The database is the source of truth for history: `meta.raw_record` holds
 every loaded record version, so the database must be backed up regardless.
@@ -1072,19 +1072,19 @@ Storage-layer coverage of the child dataset is not yet verified on the host.
 
 ## Database Backup
 
-| Property               | Configuration                                                                                                              |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Image                  | Digest-pinned `docker.io/nfrastack/db-backup:4.9.2`                                                                        |
-| Execution              | `backup01-now now`; `MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`; internal scheduling, monitoring, and notifications disabled |
-| Cadence                | Every DCCD deployment that starts the stack and whose loader succeeds; no in-container timer                               |
-| Source                 | Database `warehouse` via `pg_dump` as role `warehouse` over `warehouse-backend`                                            |
-| Compression / checksum | ZSTD / SHA1 sidecar                                                                                                        |
-| Encryption             | GPG using `${DB_ENC_PASSPHRASE}`                                                                                           |
-| Retention              | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours)                                                                             |
-| Output                 | `./backups/db-backup`                                                                                                      |
-| Dependency             | Healthy `warehouse-db` and successfully completed `warehouse-load`; started alone, waits for the loader lock               |
-| Health check           | `test -d /backup`, probed every second while starting, so `up --wait` sees it healthy before the one-shot exits            |
-| Acceptance             | `dccd.backup-jobs=01`; the default `dccd-all` freshness check requires exactly one successful job `01`                     |
+| Property | Configuration |
+| - | - |
+| Image | Digest-pinned `docker.io/nfrastack/db-backup:4.9.2` |
+| Execution | `backup01-now now`; `MODE=MANUAL`, `MANUAL_RUN_FOREVER=FALSE`; internal scheduling, monitoring, and notifications disabled |
+| Cadence | Every DCCD deployment that starts the stack and whose loader succeeds; no in-container timer |
+| Source | Database `warehouse` via `pg_dump` as role `warehouse` over `warehouse-backend` |
+| Compression / checksum | ZSTD / SHA1 sidecar |
+| Encryption | GPG using `${DB_ENC_PASSPHRASE}` |
+| Retention | `DEFAULT_CLEANUP_TIME=2880` minutes (48 hours) |
+| Output | `./backups/db-backup` |
+| Dependency | Healthy `warehouse-db` and successfully completed `warehouse-load`; started alone, waits for the loader lock |
+| Health check | `test -d /backup`, probed every second while starting, so `up --wait` sees it healthy before the one-shot exits |
+| Acceptance | `dccd.backup-jobs=01`; the default `dccd-all` freshness check requires exactly one successful job `01` |
 
 A failed load skips that deployment's backup, and the `-B` check reports it
 as missing or stale until the inbox is fixed and the stack redeployed. See
@@ -1111,16 +1111,16 @@ On **2026-12-13**, a disposable rootless Podman stack (docker-compose v5.4.0
 against the Podman socket) ran this Compose file with synthetic secrets. No
 production credentials or data were used.
 
-| Check          | Verified outcome                                                                                                                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Fail closed    | `warehouse-init` refused a `GENERATE` sentinel                                                                                                                                                                     |
-| Client auth    | `postgres` was rejected over the network and over loopback TCP by `pg_hba.conf` and worked over the local socket; `warehouse` authenticated with SCRAM over the network and a wrong password was rejected          |
+| Check | Verified outcome |
+| - | - |
+| Fail closed | `warehouse-init` refused a `GENERATE` sentinel |
+| Client auth | `postgres` was rejected over the network and over loopback TCP by `pg_hba.conf` and worked over the local socket; `warehouse` authenticated with SCRAM over the network and a wrong password was rejected |
 | Role bootstrap | `warehouse-db` (`postgres:18.7-alpine3.25`, digest `160c9d77…`) initialised; `warehouse` is a non-superuser with `CREATEROLE` that owns the database, and `dw_exporter` is a `pg_monitor` member that cannot write |
-| Owner workflow | As `warehouse`, without superuser, created a synthetic `tripit` schema, raw JSONB table, typed view, and reader role                                                                                               |
-| Metrics        | `warehouse-db-exporter` reported `pg_up 1` as `dw_exporter`                                                                                                                                                        |
-| Backup         | `warehouse-db-backup` exited `0` and wrote `pgsql_warehouse_warehouse-db_<timestamp>.sql.zst.gpg` plus `.sha1`, owned `3139:3139`, mode `0600`                                                                     |
-| Artifact       | SHA1 sidecar matched; the dump decrypted with `DB_ENC_PASSPHRASE` and decompressed with ZSTD                                                                                                                       |
-| Restore        | Restored as `warehouse` into a freshly initialised data directory; rows, the view, and the table and schema grants were reproduced                                                                                 |
+| Owner workflow | As `warehouse`, without superuser, created a synthetic `tripit` schema, raw JSONB table, typed view, and reader role |
+| Metrics | `warehouse-db-exporter` reported `pg_up 1` as `dw_exporter` |
+| Backup | `warehouse-db-backup` exited `0` and wrote `pgsql_warehouse_warehouse-db_<timestamp>.sql.zst.gpg` plus `.sha1`, owned `3139:3139`, mode `0600` |
+| Artifact | SHA1 sidecar matched; the dump decrypted with `DB_ENC_PASSPHRASE` and decompressed with ZSTD |
+| Restore | Restored as `warehouse` into a freshly initialised data directory; rows, the view, and the table and schema grants were reproduced |
 
 **Finding:** a single-database dump does not carry cluster-wide roles or
 database-level grants (`GRANT CONNECT ON DATABASE`). The init hook recreates

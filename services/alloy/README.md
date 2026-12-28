@@ -28,11 +28,11 @@ See [issue #15](https://github.com/DevSecNinja/truenas-apps/issues/15) for the f
 
 Several series were trimmed in [#297](https://github.com/DevSecNinja/truenas-apps/issues/297) to stay under Grafana Cloud Free's 10k active-series budget. svlnas now collects its metrics with vmagent into VictoriaMetrics, which has no series cap, and keeps all of them. svlazext still writes to Grafana Cloud Free, and each affected `prometheus.relabel` block in `config/metrics.alloy` carries a drop rule with `source_labels = ["host", "__name__"]` and a regex starting with `svlazext;`. The first rule of each block sets `host`, which limits the drop to `host="svlazext"`. Remove the `svlazext;` rules once svlazext has its own store ([#1523](https://github.com/DevSecNinja/truenas-apps/issues/1523)). `tests/alloy/series_budget.bats` simulates the rules for both hosts, which proves each drop stays scoped to svlazext.
 
-| Relabel block | Dropped on svlazext only                                                                                                    |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `alloy_self`  | `go_.*`, `process_.*`                                                                                                       |
-| `host`        | `node_*` series from `conntrack`, `edac`, `filefd`, `netstat`, `nvme`, `os`, `pressure`, `softnet`, `thermal_zone`, `timex` |
-| `traefik`     | `traefik_router_request_duration_seconds_bucket` and the `service` and `entrypoint` equivalents                             |
+| Relabel block | Dropped on svlazext only |
+| - | - |
+| `alloy_self` | `go_.*`, `process_.*` |
+| `host` | `node_*` series from `conntrack`, `edac`, `filefd`, `netstat`, `nvme`, `os`, `pressure`, `softnet`, `thermal_zone`, `timex` |
+| `traefik` | `traefik_router_request_duration_seconds_bucket` and the `service` and `entrypoint` equivalents |
 
 ## Compose File
 
@@ -41,10 +41,10 @@ Several series were trimmed in [#297](https://github.com/DevSecNinja/truenas-app
 
 ## Access
 
-| URL                               | Description                                                    |
-| --------------------------------- | -------------------------------------------------------------- |
-| `https://alloy.${DOMAINNAME}`     | Alloy debug UI (component graph, scrape state) — SSO-protected |
-| `https://alloy-ext.${DOMAINNAME}` | Same UI on svlazext                                            |
+| URL | Description |
+| - | - |
+| `https://alloy.${DOMAINNAME}` | Alloy debug UI (component graph, scrape state) — SSO-protected |
+| `https://alloy-ext.${DOMAINNAME}` | Same UI on svlazext |
 
 ## Architecture
 
@@ -55,10 +55,10 @@ Several series were trimmed in [#297](https://github.com/DevSecNinja/truenas-app
 
 ### Services
 
-| Container            | Role                                                                                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `alloy-init`         | One-shot init: chowns `./data` to `3125:3125` so the Alloy WAL + queue path is writable                                                                      |
-| `alloy`              | Telemetry collector. On svlazext: host, Traefik and self metrics from the host `/proc`/`/sys`/rootfs, container logs and the host journal. On svlnas: idle   |
+| Container | Role |
+| - | - |
+| `alloy-init` | One-shot init: chowns `./data` to `3125:3125` so the Alloy WAL + queue path is writable |
+| `alloy` | Telemetry collector. On svlazext: host, Traefik and self metrics from the host `/proc`/`/sys`/rootfs, container logs and the host journal. On svlnas: idle |
 | `alloy-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `PING=1`, `VERSION=1`, `ALLOW_LOGS=1`, `POST=0`) |
 
 ### Volumes
@@ -76,15 +76,15 @@ Target on a host with ~30 containers: **<200 MB RAM, <2% sustained CPU**. Adjust
 
 Managed via `secret.sops.env` (decrypted to `.env` at deploy time):
 
-| Variable                | Source                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------- |
-| `GRAFANA_PROM_URL`      | Grafana Cloud → stack details → Prometheus push URL (used on svlazext only)     |
-| `GRAFANA_PROM_USERNAME` | Numeric instance ID shown next to the push URL                                  |
-| `GRAFANA_PROM_PASSWORD` | Access Policy token with `metrics:write` scope                                  |
-| `GRAFANA_LOKI_URL`      | Grafana Cloud → stack details → Loki push URL                                   |
-| `GRAFANA_LOKI_USERNAME` | Numeric instance ID shown next to the Loki URL                                  |
-| `GRAFANA_LOKI_PASSWORD` | Same Access Policy token (or a separate one with `logs:write` scope)            |
-| `GITHUB_API_TOKEN`      | Unused since the GitHub exporter was removed; goes away with Alloy's retirement |
+| Variable | Source |
+| - | - |
+| `GRAFANA_PROM_URL` | Grafana Cloud → stack details → Prometheus push URL (used on svlazext only) |
+| `GRAFANA_PROM_USERNAME` | Numeric instance ID shown next to the push URL |
+| `GRAFANA_PROM_PASSWORD` | Access Policy token with `metrics:write` scope |
+| `GRAFANA_LOKI_URL` | Grafana Cloud → stack details → Loki push URL |
+| `GRAFANA_LOKI_USERNAME` | Numeric instance ID shown next to the Loki URL |
+| `GRAFANA_LOKI_PASSWORD` | Same Access Policy token (or a separate one with `logs:write` scope) |
+| `GITHUB_API_TOKEN` | Unused since the GitHub exporter was removed; goes away with Alloy's retirement |
 
 `METRICS_WRITE_URL`, `METRICS_WRITE_USERNAME` and `METRICS_WRITE_PASSWORD` need no SOPS entries of their own. Only `compose.svlazext.yaml` sets them; the base `compose.yaml` no longer does, because svlnas loads no metrics pipeline. On svlazext they are interpolated from the `GRAFANA_PROM_*` secrets, so the resolved values there, including the access token in `METRICS_WRITE_PASSWORD`, are secrets: never print or share the resolved compose config. `tests/alloy/metrics_destination.bats` guards both hosts.
 
