@@ -90,7 +90,7 @@ TREK | Read-only trips and flights'
 
 @test "each avatar is the tracked logo file as a data URI" {
   local agent file mime
-  for agent in karakeep trek; do
+  for agent in home-assistant karakeep trek; do
     file="$(find "${CONFIG_DIR}/avatars" -name "${agent}.*")"
     case "${file}" in
     *.png) mime=image/png ;;
@@ -102,11 +102,11 @@ TREK | Read-only trips and flights'
   done
 }
 
-@test "the all-rights-reserved Home Assistant logo is not bundled; its avatar is a workspace file" {
-  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/home-assistant.json5' | jq -r '.identity.avatar'"
-  assert_output 'avatars/home-assistant.png'
-  run find "${CONFIG_DIR}" -iname '*home-assistant*' -a \( -iname '*.png' -o -iname '*.svg' \)
-  assert_output ''
+@test "the Karakeep avatar is the colour-scheme aware glyph, white in dark mode" {
+  run grep -c 'prefers-color-scheme: dark' "${CONFIG_DIR}/avatars/karakeep.svg"
+  assert_output "1"
+  run grep -A2 'prefers-color-scheme: dark' "${CONFIG_DIR}/avatars/karakeep.svg"
+  assert_output --partial 'fill: #ffffff'
 }
 
 @test "main denies every integration's tools and the tools that could read its environment" {
