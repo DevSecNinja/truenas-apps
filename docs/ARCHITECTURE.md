@@ -2222,6 +2222,7 @@ flowchart LR
     Node["node-exporter :9100"] -->|"vmagent-backend"| Agent["vmagent :8429"]
     Traefik["Traefik :8082 metrics"] -->|"vmagent-frontend"| Agent
     Exporters["app db-exporters :9187"] -->|"app backend networks"| Agent
+    GatusMetrics["Gatus :8080 /metrics"] -->|"gatus-metrics"| Agent
     Agent -->|"victoria-backend"| VM["victoria-metrics :8428"]
     Gatus["Gatus"] --> Mon["Traefik monitoring: GET /health"]
     Mon -->|"vmagent-frontend"| Agent
@@ -2232,16 +2233,19 @@ flowchart LR
 | `vmagent-frontend` | `vmagent`, Traefik | IPv4-only, pinned `172.30.100.144/29`; vmagent's scrape of the [metrics entrypoint](#metrics-scrape-entrypoint) and the `vmagent-monitor` router only |
 | `vmagent-backend` | `vmagent`, `node-exporter` | Internal; the only path to node_exporter |
 | `victoria-backend` | `vmagent`, `victoria-metrics`, `victoria-logs`, Vector | Internal, owned by the Victoria stack; vmagent's write path |
+| `gatus-metrics` | `vmagent`, `gatus` | Internal, owned by the Gatus stack; vmagent's scrape of Gatus's `/metrics` only |
 | `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each `<app>-db-exporter` | Internal, external to this stack; the PostgreSQL exporter scrapes |
 
 node_exporter mounts the host `/`, `/proc` and `/sys` read-only and joins
 only `vmagent-backend`. vmagent joins the same five app backend networks that
 Alloy joined on svlnas before it left them, so the set of
 collectors that can reach the database networks does not grow. vmagent holds
-no database credentials. Its HTTP server, which also accepts unauthenticated
+no database credentials. vmagent reaches Gatus only over `gatus-metrics`,
+never `gatus-backend`, which holds `gatus-db` and the Docker socket proxy.
+Its HTTP server, which also accepts unauthenticated
 pushed samples, listens only on `127.0.0.1:8429` and its reserved
 `vmagent-frontend` address `172.30.100.146:8429`, so nothing on the app
-backend networks or `victoria-backend` can write through it (see
+backend networks, `gatus-metrics` or `victoria-backend` can write through it (see
 [vmagent § Listener](services/vmagent.md#listener)). `vmagent-init` runs with `network_mode: none`. Gatus
 reaches `vmagent-monitor` (``Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) && Method(`GET`)``,
 `chain-no-auth@file`) through Traefik's monitoring IP with a

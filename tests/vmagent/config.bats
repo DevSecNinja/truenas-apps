@@ -122,7 +122,7 @@ s() { yq -r "$1" "${SCRAPE}"; }
 
 @test "the scrape jobs and labels keep the series names Alloy used on svlnas" {
     run s '.scrape_configs[].job_name'
-    assert_output "$(printf '%s\n' integrations/node_exporter traefik \
+    assert_output "$(printf '%s\n' integrations/node_exporter traefik gatus \
         postgres_airtrail postgres_dawarich postgres_immich postgres_outline postgres_warehouse \
         victoria-logs vector-syslog vmagent)"
     [ "$(s '.global.external_labels.host')" = "svlnas" ]
@@ -151,6 +151,25 @@ s() { yq -r "$1" "${SCRAPE}"; }
         yq -r ".services.\"${app}-db-exporter\".networks[]" "${services_dir}/${app}/compose.yaml" | grep -qx "${app}-backend" ||
             fail "${app}-db-exporter is not on ${app}-backend"
     done
+}
+
+@test "Gatus is scraped over an internal network that only Gatus and vmagent join" {
+    local gatus="${REPO_ROOT}/services/gatus"
+    [ "$(yq -r '.metrics' "${gatus}/config/config.yaml")" = "true" ]
+    run s '.scrape_configs[] | select(.job_name == "gatus") | [.static_configs[0].targets[0], .static_configs[0].labels.instance] | join(" ")'
+    assert_output 'gatus:8080 gatus'
+    run q '.services.vmagent.networks | keys | .[]'
+    assert_line 'gatus-metrics'
+    [ "$(q '.networks."gatus-metrics".external')" = "true" ]
+    # Owned by the Gatus stack: internal and IPv4-only.
+    run yq -r '.networks."gatus-metrics" | [.name, .internal, .enable_ipv6] | join(" ")' "${gatus}/compose.yaml"
+    assert_output 'gatus-metrics true false'
+    # Gatus is the only member there; vmagent does not join gatus-backend,
+    # where the database and the Docker socket proxy sit.
+    run yq -r '.services | to_entries[] | select((.value.networks // []) | map(. == "gatus-metrics") | any) | .key' "${gatus}/compose.yaml"
+    assert_output 'gatus'
+    run q '.services.vmagent.networks | keys | .[]'
+    refute_line 'gatus-backend'
 }
 
 @test "vmagent listens only on loopback and its reserved frontend address" {

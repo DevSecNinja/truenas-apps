@@ -106,6 +106,19 @@ q() { yq -r "$1" "${COMPOSE}"; }
     [ "$(yq -r '.sinks.victorialogs.acknowledgements.enabled' "${REPO_ROOT}/services/vector/config/journal.yaml")" = "true" ]
 }
 
+@test "journal_filter drops only exact kernel veth churn and keeps its security drops" {
+    run yq -r '.transforms.journal_filter.condition' "${REPO_ROOT}/services/vector/config/journal.yaml"
+    assert_line --partial 'ident != "sudo" &&'
+    assert_line --partial '"(?:runenv|submitenv)"\s*:\s*[^"\s]'
+    assert_line --partial '(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)'
+    assert_line --partial '(psql|pg_dump|pg_dumpall|pg_restore)'
+    assert_line --partial '(docker|podman)'
+    # Kernel lines only, and whole-message matches: other kernel lines stay.
+    local kernel
+    kernel="$(grep -F '!(ident == "kernel" && match(msg, ' <<<"${output}")"
+    [[ "${kernel}" == *"r'^(?:"* && "${kernel}" == *")\$')) &&" ]] || fail "the kernel drop must be anchored: ${kernel}"
+}
+
 @test "vector-syslog sees only its config and buffer, and keeps only TrueNAS's own programs" {
     local id syslog
     id="$(yq -r '.apps.vector.account_id' "${REPO_ROOT}/truenas-apps.json")"
