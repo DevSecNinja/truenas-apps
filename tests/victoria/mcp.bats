@@ -101,6 +101,14 @@ _wrapper() {
     [ "$(q '[.services[] | select(.env_file != null) | .env_file[].path | select(. == ".env")] | length')" = "0" ]
 }
 
+@test "#1761: both servers run stateless, so a request without Mcp-Session-Id is served" {
+    [ "$(q '.services."victoria-metrics-mcp".environment.MCP_STATELESS')" = "true" ]
+    [ "$(q '.services."victoria-logs-mcp".environment.MCP_STATELESS')" = "true" ]
+    # Traefik reaches them over victoria-mcp, not loopback, so the guard stays on.
+    [ "$(q '.services."victoria-metrics-mcp".environment.MCP_DISABLE_LOCALHOST_PROTECTION')" = "null" ]
+    [ "$(q '.services."victoria-logs-mcp".environment.MCP_DISABLE_LOCALHOST_PROTECTION')" = "null" ]
+}
+
 @test "raw export, flags, debug helpers and test_rules stay disabled" {
     local tools tool
     tools=",$(q '.services."victoria-metrics-mcp".environment.MCP_DISABLED_TOOLS'),"
