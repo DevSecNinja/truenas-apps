@@ -127,6 +127,22 @@ TREK | Read-only trips and flights'
   assert_output "$(jq -c '.homeassistant.toolFilter.include | map("homeassistant__" + .) | sort' <<<"${servers}")"
 }
 
+@test "each integration agent denies the other MCP servers, so OpenClaw starts only its own" {
+  local servers agent server file filter other
+  servers="$(json5 "${CONFIG_DIR}/mcp-servers.json5" | jq -r 'keys[]')"
+  for agent in home-assistant:homeassistant:agents/home-assistant-tools.json5:.deny karakeep:karakeep:agents/karakeep-tools.json5:.deny trek:trek:agents/trek.json5:.tools.deny; do
+    IFS=: read -r _ server file filter <<<"${agent}"
+    run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/${file}' | jq -r '${filter}[]'"
+    assert_success
+    for other in ${servers}; do
+      if [[ "${other}" == "${server}" ]]; then
+        refute_line "${other}__*"
+      else
+        assert_line "${other}__*"
+      fi
+    done
+  done
+}
 @test "secrets stay environment references and the integration agents deny web, exec and file tools" {
   run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/mcp-servers.json5' | jq -c '[.homeassistant.headers.Authorization, .karakeep.env.KARAKEEP_API_KEY, .trek.env.TREK_CLIENT_ID, .trek.env.TREK_CLIENT_SECRET]'"
   assert_output '["Bearer ${HOME_ASSISTANT_TOKEN}","${KARAKEEP_API_KEY}","${TREK_CLIENT_ID}","${TREK_CLIENT_SECRET}"]'

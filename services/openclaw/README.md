@@ -671,7 +671,7 @@ flowchart LR
 | `agents.entries.main.tools` | `config/agents/main-tools.json5` | Deny list: `homeassistant__*`, `karakeep__*`, `trek__*`, `group:runtime`, `group:fs`, `group:automation`, `gateway`, `secrets`, `terminal` |
 | `agents.entries.home-assistant` | `config/agents/home-assistant.json5` | The whole `home-assistant` agent: workspace, `agentDir`, the [profile](#agent-profiles) and `tools` as a nested include of the unchanged `home-assistant-tools.json5` |
 | `agents.entries.karakeep` | `config/agents/karakeep.json5` | The whole `karakeep` agent: no workspace or `agentDir` (OpenClaw's default paths, as before), the [profile](#agent-profiles) and `tools` as a nested include of the unchanged `karakeep-tools.json5` |
-| `agents.entries.trek` | `config/agents/trek.json5` | The whole `trek` agent: workspace, `agentDir`, the [profile](#agent-profiles), the seven `trek__*` tools as allow list and the same group deny list |
+| `agents.entries.trek` | `config/agents/trek.json5` | The whole `trek` agent: workspace, `agentDir`, the [profile](#agent-profiles), the seven `trek__*` tools as allow list and a deny list of the same groups plus `homeassistant__*` and `karakeep__*` ([MCP servers per agent](#mcp-servers-per-agent)) |
 
 The tool policies of the `home-assistant` and `karakeep` agents are nested
 includes: the agent file includes them with a relative path such as
@@ -680,11 +680,43 @@ the agent file. They are not pointers in `openclaw.json`.
 
 | Included from | Tracked file | Content |
 | - | - | - |
-| `config/agents/home-assistant.json5` | `config/agents/home-assistant-tools.json5` | Allow the two Home Assistant read tools; deny the web, ui, runtime, fs, automation, nodes, sessions, messaging and media groups and the `Hass*` tools |
-| `config/agents/karakeep.json5` | `config/agents/karakeep-tools.json5` | Allow `karakeep__search-bookmarks` and `karakeep__get-bookmark`; deny the same groups |
+| `config/agents/home-assistant.json5` | `config/agents/home-assistant-tools.json5` | Allow the two Home Assistant read tools; deny the web, ui, runtime, fs, automation, nodes, sessions, messaging and media groups, the `Hass*` tools, and the other integrations' `karakeep__*` and `trek__*` |
+| `config/agents/karakeep.json5` | `config/agents/karakeep-tools.json5` | Allow `karakeep__search-bookmarks` and `karakeep__get-bookmark`; deny the same groups and the other integrations' `homeassistant__*` and `trek__*` |
 
 `agents.ownership` is a string and cannot be included. The migration sets it
 to `"explicit"`, and the pre-start check enforces that value.
+
+### MCP servers per agent
+
+Before each agent turn, OpenClaw 2026.12.10 starts every MCP server in
+`mcp.servers` for that session and waits for it to initialize, up to its
+default MCP connect timeout of 30 s. It skips only a server whose tools the
+agent denies with a `<server>__*` glob in `tools.deny`. An allow list does not
+prevent the start; it only filters the tools afterwards (source-derived,
+`loadSessionMcpConfig` and `createMcpServerToolDenyMatcher`).
+
+`main` already denied all three servers. The integration agents only
+allow-listed their own tools, so every new chat of each of them started all
+three servers and waited for the slowest. A Karakeep question took about 35 s
+while the Karakeep API answered in 182 ms, see
+[A chat waits about 30 s before the first answer](#a-chat-waits-about-30-s-before-the-first-answer).
+Each integration agent now also denies the other two servers. The allow lists
+are unchanged, and the newly denied tools were never allowed.
+
+| Agent | Deny list in | MCP server started per turn |
+| - | - | - |
+| `main` | `config/agents/main-tools.json5` | None |
+| `home-assistant` | `config/agents/home-assistant-tools.json5` | `homeassistant` |
+| `karakeep` | `config/agents/karakeep-tools.json5` | `karakeep` |
+| `trek` | `config/agents/trek.json5` | `trek` |
+
+A new MCP server must be denied as `<server>__*` in
+`config/agents/main-tools.json5` and in the deny list of every integration
+agent other than its own; otherwise every turn of those agents starts it.
+`tests/openclaw/config-as-code.bats` checks that every integration agent
+denies every other server in `config/mcp-servers.json5` as `<server>__*`, and
+not its own. The [validation](#config-as-code-validation) has the before and
+after measurement.
 
 ### Agent profiles
 
@@ -942,7 +974,7 @@ check runs first.
 
 - **Policy change** (a deny or allow list, a tool filter, a global setting): edit the tracked file. Keep each MCP server's `toolFilter.include` in step with its agent's allow list; `tests/openclaw/config-as-code.bats` checks this for the current servers, so extend it for a new one.
 - **Profile change** (name, theme, emoji, description, starter prompts or avatar): edit the agent file under `config/agents/`. For a new Karakeep or TREK logo follow the refresh steps in [Agent profiles](#agent-profiles); `tests/openclaw/config-as-code.bats` fails if their `identity.avatar` and the file under `config/avatars/` differ. The Home Assistant logo is an untracked workspace file and is not changed through a pull request. Once the whole-agent pointer is in place, no migration rerun is needed.
-- **New MCP server**, for example the Outline MCP server from PR #1336: add its entry to `config/mcp-servers.json5` with `${VAR}` references and its secrets to `secret.sops.env`. `mcp.servers` is already managed, so no new pointer is needed for the server itself. `config/agents/main-tools.json5` must deny its `<server>__*` tools. The check fails while one of its variables is missing, so the secrets must be deployed with the merge. Its agent follows the next item.
+- **New MCP server**, for example the Outline MCP server from PR #1336: add its entry to `config/mcp-servers.json5` with `${VAR}` references and its secrets to `secret.sops.env`. `mcp.servers` is already managed, so no new pointer is needed for the server itself. `config/agents/main-tools.json5` and the deny list of every other integration agent must deny its `<server>__*` tools, or every turn of those agents starts the server; its own agent denies the other servers the same way (see [MCP servers per agent](#mcp-servers-per-agent)). The check fails while one of its variables is missing, so the secrets must be deployed with the merge. Its agent follows the next item.
 - **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, pause scheduled DCCD as in step 1 of the [one-time migration](#one-time-migration), run `dccd-app openclaw` so the host checkout has the merged filter and files, rerun its steps 3 and 4, then resume DCCD; the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
 - **Agent created in config only**: an agent defined in a tracked file needs no `agents add` (which is refused after the migration). `agents list` shows it, and OpenClaw creates its workspace on first use.
 
@@ -1023,6 +1055,18 @@ podman, with synthetic data.
 The `main` catalog also contained `file_fetch` and `dir_fetch` from the
 file-transfer plugin; this is tracked in issue #1734.
 
+The [per-agent MCP deny globs](#mcp-servers-per-agent) were measured with
+three fake stdio MCP servers that log their start (the fake `trek` takes 20 s
+to initialize), a stub model and one `openclaw agent --local` turn per agent
+with the tracked agent files.
+
+| Turn | Before the deny globs | After |
+| - | - | - |
+| `home-assistant` | Started all three servers; 28 to 30 s | Started only `homeassistant`; 9 s (stub overhead) |
+| `karakeep` | Started all three servers; 28 to 30 s | Started only `karakeep`; 9 s (stub overhead) |
+| `trek` | Started all three servers | Started only `trek`; 28 s (its own slow fake server) |
+| Tools offered to the model | Same as after | Same as before |
+
 Not tested: `svlnas`, real data, the Control UI (including how it renders the
 avatars), and a full `docker compose`
 run of this stack. The services ran with the same settings through podman, and
@@ -1090,7 +1134,7 @@ included from `openclaw.json`, see
 | - | - |
 | `mcp.servers.homeassistant`: URL, `streamable-http`, `Authorization: Bearer ${HOME_ASSISTANT_TOKEN}` and the tool filter | `config/mcp-servers.json5` |
 | `agents.entries.home-assistant`: the whole agent, with workspace, `agentDir` and [profile](#home-assistant-agent-profile) | `config/agents/home-assistant.json5` |
-| `agents.entries.home-assistant.tools`: allow the two read tools, deny the tool groups and `Hass*` | `config/agents/home-assistant-tools.json5`, included by `config/agents/home-assistant.json5` |
+| `agents.entries.home-assistant.tools`: allow the two read tools, deny the tool groups, `Hass*` and the other integrations' tools, so only its own MCP server starts ([MCP servers per agent](#mcp-servers-per-agent)) | `config/agents/home-assistant-tools.json5`, included by `config/agents/home-assistant.json5` |
 | `agents.entries.main.tools`: the deny list for every integration | `config/agents/main-tools.json5` |
 | `tools.agentToAgent` and `tools.sessions`: agent-to-agent calls off, self-only session visibility | `config/policy/agent-to-agent.json5`, `config/policy/sessions.json5` |
 | `agents.defaults.systemAgent`: `main` | `config/policy/system-agent.json5` |
@@ -1353,7 +1397,9 @@ The Karakeep MCP server is the `karakeep` entry in `config/mcp-servers.json5`
 `config/agents/karakeep.json5`: the [profile](#agent-profiles) (name
 `Karakeep`, description `Read-only search of your saved bookmarks`, three
 starter prompts and the Karakeep logo) and the tool policy
-`config/agents/karakeep-tools.json5` as a nested include. Both are included
+`config/agents/karakeep-tools.json5` as a nested include. Its deny list also
+covers the other integrations' tools, so only its own MCP server starts (see
+[MCP servers per agent](#mcp-servers-per-agent)). Both are included
 from `openclaw.json`, see
 [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code).
 The agent file sets no workspace or `agentDir`, so the agent keeps OpenClaw's
@@ -1553,7 +1599,9 @@ whole `trek` agent is `config/agents/trek.json5`: workspace
 the [profile](#agent-profiles) (name `TREK`, description
 `Read-only trips and flights`, three starter prompts and the TREK logo), the
 allow list
-of the seven `trek__*` tools and the group deny list. Both are included from
+of the seven `trek__*` tools and the group deny list, which also denies the
+other integrations' tools, so only its own MCP server starts (see
+[MCP servers per agent](#mcp-servers-per-agent)). Both are included from
 `openclaw.json`, see
 [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code).
 The agent needs no `agents add`; OpenClaw creates its workspace on first use.
@@ -1677,6 +1725,46 @@ Review of `mcp-remote` per [Upstream Dependency Maintenance](../ARCHITECTURE.md#
 ### Expected startup messages
 
 On every start in Docker the gateway logs `Agent exec isolation unavailable: ... requires Delegate=yes and DelegateSubgroup=gateway (systemd 254+). Continuing with shared sampled memory protection`. It is an info-level message upstream ([openclaw/openclaw#215292](https://github.com/openclaw/openclaw/issues/215292)); Dozzle shows it as an error only because the text contains `Error:`. The container has no systemd delegation and a read-only cgroupfs, and it has no impact here because every agent denies `group:runtime`, so no agent can run exec.
+
+### A chat waits about 30 s before the first answer
+
+The first answer of a new chat takes about 30 s or more, and the gateway log
+has lines such as:
+
+```text
+[bundle-mcp] failed to start server "trek" ... did not complete initialize within 30s
+slow chat send 34520ms ... detail.attempt.bundle-tools.mcp-materialize=31103ms
+```
+
+`mcp-materialize` is the time spent starting MCP servers before the turn, and
+the session key in the line (`agent:<agent>:...`) names the agent. OpenClaw
+starts every MCP server that the agent does not deny as `<server>__*` and
+waits up to 30 s for each. The deny globs in
+[MCP servers per agent](#mcp-servers-per-agent) prevent this for `main` and
+for every integration agent other than the server's own, so a slow `trek`
+start delays only `trek` agent chats. If another agent's session shows a
+server start, its deny list lacks that server's glob.
+
+TREK facts that affect the `trek` start:
+
+- **Session cap**: the TREK MCP server caps MCP sessions per user (`MCP_MAX_SESSION_PER_USER`). At the cap it evicts that user's coldest session.
+- **Token limit**: `/oauth/token` allows 30 requests per minute per IP and client, and answers 429 quickly above that.
+- **One session per chat**: every OpenClaw chat that starts the `trek` server opens its own TREK MCP session through `mcp-remote` and fetches a new token. With the deny globs only `trek` agent chats do that.
+
+If the `trek` agent itself still times out, run these read-only checks on
+`svlnas`. They print no token or secret:
+
+```sh
+sudo docker exec openclaw node -e 'const t=Date.now();try{require("child_process").execFileSync("node",["/opt/openclaw-mcp/trek/trek-token.mjs"],{stdio:["ignore","ignore","inherit"]});console.log("token ok ms",Date.now()-t)}catch(e){console.log("token failed ms",Date.now()-t)}'
+sudo docker exec -w /app openclaw sh -c 'a=$(date +%s%3N); node dist/index.js mcp probe trek >/dev/null 2>&1; echo "probe rc=$? ms=$(( $(date +%s%3N) - a ))"'
+sudo docker logs --since 30m openclaw 2>&1 | grep -E 'bundle-mcp|slow chat send' | tail -20
+```
+
+| Check | Expected |
+| - | - |
+| Token helper | `token ok ms` with a few hundred ms. `token failed ms` means the helper could not get a token; its error is on stderr |
+| MCP probe | `probe rc=0` within a few seconds |
+| Gateway log | The recent `bundle-mcp` and `slow chat send` lines; a `trek` start should appear only for `agent:trek:...` sessions |
 
 ### `openclaw qr` fails with `Gateway is only bound to loopback`
 
