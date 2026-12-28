@@ -364,6 +364,7 @@ All servers and workstations follow a structured naming scheme:
 | `svlnas` | Server · Linux · NAS (the TrueNAS host) |
 | `svlazdev` | Server · Linux · Azure · development VM |
 | `svlazext` | Server · Linux · Azure · external-facing |
+| `svlazorca` | Server · Linux · Azure · Orca agent server |
 | `wsldev` | Workstation · Linux · development workstation |
 
 ### ID Ranges
