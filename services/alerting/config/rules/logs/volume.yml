@@ -1,0 +1,18 @@
+---
+# Log volume per Compose project (issue #1772). A project that writes more
+# than 100k lines an hour fills VictoriaLogs and buries real lines. In the
+# week to 2026-12-28 every project except openclaw (per-file chown output in
+# openclaw-init) stayed below 40k lines an hour.
+groups:
+  - name: log-volume
+    type: vlogs
+    interval: 15m
+    rules:
+      - alert: LogFlood
+        expr: '_time:1h {job="docker"} | stats by (compose_project) count() as lines | filter lines:>100000'
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.compose_project }} wrote {{ $value }} log lines in the last hour"
+          description: "More than 100k lines an hour. Find the noisy service (per-file chown output, debug logging, access
+            logs) and quiet it."

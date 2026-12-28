@@ -205,10 +205,11 @@ so no secret is read. The `alerting-tests` lefthook pre-commit command runs the 
 mise exec -- bats tests/alerting
 ```
 
-`rules.bats` contains 5 offline tests for the vmalert rule files: every alert has a routable severity
+`rules.bats` contains 8 offline tests for the vmalert rule files: every alert has a routable severity
 and a summary, no rule sets `host` itself, LogsQL groups declare `type: vlogs` and live under
-`rules/logs`, every metrics group has a `vmalert-tool` unit test, and the VictoriaLogs cap matches
-the Compose default.
+`rules/logs`, every LogsQL rule starts with an explicit `_time` filter, every metrics group has a
+`vmalert-tool` unit test, `DbBackupErrors` runs every minute over 5 minutes, and the VictoriaMetrics
+read-only threshold and the VictoriaLogs cap match the Compose defaults.
 
 ### E2E tests (`tests/dccd/e2e/`)
 

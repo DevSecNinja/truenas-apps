@@ -1,0 +1,42 @@
+---
+# Host events from the journal in VictoriaLogs (issue #1772): core dumps,
+# failed dccd deployments and kernel OOM kills. Like backups.yml, each group
+# runs every minute over an explicit _time:5m, so a line Vector delivers
+# late is still counted. An alert resolves 5 minutes after its last line.
+groups:
+  - name: journal
+    type: vlogs
+    interval: 1m
+    rules:
+      - alert: ProcessCoreDumped
+        expr: '_time:5m {job="journal"} identifier:"systemd-coredump" "dumped core" | extract "Process <pid> (<process>) of
+          user <uid> " | stats by (process, uid) count() as dumps | filter dumps:>0'
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.process }} (UID {{ $labels.uid }}) dumped core"
+          description: "{{ $value }} core dumps in 5 minutes. The UID maps to an app in docs/INFRASTRUCTURE.md; run coredumpctl
+            list on the host."
+      # dccd logs this line once per app whose Compose deploy failed, also in
+      # scheduled runs (not only for -a). The ERROR prefix is part of the
+      # message dccd sends to the journal.
+      - alert: DccdDeployFailed
+        expr: '_time:5m {job="journal"} identifier:"dccd" level:"err" "deployment failed - see" | extract "ERROR <app> deployment
+          failed" | stats by (app) count() as failures | filter failures:>0'
+        labels:
+          severity: warning
+        annotations:
+          summary: "dccd failed to deploy {{ $labels.app }}"
+          description: "See the Compose error and container diagnostics that dccd logged just before (journalctl -t dccd)."
+      # The kernel logs one oom-kill:constraint=... line per kill, for the
+      # whole host and for a container hitting its mem_limit alike.
+      # "invoked oom-killer" and oom_kill_process do not match the phrase.
+      - alert: KernelOomKill
+        expr: '_time:5m {job="journal"} identifier:"kernel" i("oom-kill") | extract "task=<task>," | stats by (task) count()
+          as kills | filter kills:>0'
+        labels:
+          severity: warning
+        annotations:
+          summary: "The kernel OOM killer killed {{ $labels.task }}"
+          description: "{{ $value }} OOM kills in 5 minutes. A container hit its mem_limit or the host ran out of memory;
+            check dmesg and the container's mem_limit."

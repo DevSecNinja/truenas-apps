@@ -1,0 +1,58 @@
+---
+# node_exporter collectors, ZFS pool state, pressure stall information and
+# temperatures (issue #1772). Thresholds checked against 7 days of svlnas data
+# on 2026-12-28.
+groups:
+  - name: node
+    interval: 1m
+    rules:
+      # A failing collector leaves its metrics stale, so the alerts built on
+      # them (ZpoolNotOnline needs the zfs collector) go quiet. max, not min:
+      # only every scrape in 30 minutes failing counts. The zfs collector
+      # fails a single scrape now and then, which is not worth a page.
+      - alert: NodeCollectorFailing
+        expr: max_over_time(node_scrape_collector_success[30m]) == 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "The node_exporter {{ $labels.collector }} collector failed for 30 minutes"
+          description: "Its metrics are stale, and alerts that read them cannot fire. Check the node-exporter container log."
+      - alert: ZpoolNotOnline
+        expr: node_zfs_zpool_state{state!="online"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ZFS pool {{ $labels.zpool }} is {{ $labels.state }}"
+          description: "Run zpool status {{ $labels.zpool }} on the host and replace or reattach the missing device."
+      # PSI, not MemAvailable: the ZFS ARC holds about half of the RAM and
+      # MemAvailable does not count it as free, so "memory used" looks high
+      # while nothing waits for memory.
+      - alert: HostMemoryPressure
+        expr: rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tasks on {{ $labels.instance }} stall on memory {{ $value | humanizePercentage }} of the time"
+          description: "Memory pressure (PSI some) above 10% for 15 minutes. Look for a container near its mem_limit, or the
+            ARC not shrinking."
+      - alert: HostCpuPressure
+        expr: rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.5
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tasks on {{ $labels.instance }} wait for CPU {{ $value | humanizePercentage }} of the time"
+          description: "CPU pressure (PSI some) above 50% for 30 minutes; services slow down. Find the busy container."
+      # Per sensor rather than max(), so the alert names the chip. The
+      # driver-reported crit and max limits are not usable here (0 on some
+      # sensors, 65261 on the NVMe), so one fixed threshold applies.
+      - alert: HostTemperatureHigh
+        expr: node_hwmon_temp_celsius > 75
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.chip }} {{ $labels.sensor }} is at {{ $value }} °C"
+          description: "Above 75 °C for 15 minutes. Check the fans, airflow and dust."
