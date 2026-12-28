@@ -146,3 +146,10 @@ run_check() {
   assert_success
   assert_output --partial 'not wired in yet, rerun the migration (README): agents.entries.trek'
 }
+
+@test "a non-canonical include of the tracked config does not get the pre-migration exemption" {
+  run_check '{ mcp: { servers: { $include: ["/opt/openclaw-config/mcp-servers.json5"] } }, agents: { entries: { main: {} } } }'
+  assert_failure
+  assert_output --partial 'mcp.servers must be exactly'
+  assert_output --partial 'agents.entries.main.tools must be'
+}

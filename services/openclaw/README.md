@@ -719,9 +719,9 @@ gateway:
 
 | `openclaw.json` state | Result |
 | - | - |
-| None of the 8 pointers (not migrated yet) | Passes with `openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet; run the one-time migration (README)` and `openclaw-config-check: OK (0 of 8 managed includes, config valid)` |
+| No `$include` into `/opt/openclaw-config` at all (not migrated yet) | Passes with `openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet; run the one-time migration (README)` and `openclaw-config-check: OK (0 of 8 managed includes, config valid)` |
 | Migrated, and only a tracked agent that does not exist yet lacks its pointer | Passes with `openclaw-config-check: WARNING: not wired in yet, rerun the migration (README): <paths>` |
-| A baseline pointer or an existing agent's `tools` pointer is missing, or a managed path is set without its pointer (partial migration, or edited back by hand) | Fails with `openclaw-config-check: FAILED, Compose will not start the gateway` and one line per path |
+| A baseline pointer or an existing agent's `tools` pointer is missing, or a managed path is set without its exact pointer (partial migration, a non-canonical form such as an array, or edited back by hand) | Fails with `openclaw-config-check: FAILED, Compose will not start the gateway` and one line per path |
 | All 8 pointers and `agents.ownership` `"explicit"` | Passes with `openclaw-config-check: OK (8 of 8 managed includes, config valid)` |
 | Invalid config or a missing MCP variable, in any of the states above | Fails |
 
@@ -1533,6 +1533,10 @@ Review of `mcp-remote` per [Upstream Dependency Maintenance](../ARCHITECTURE.md#
 | Runtime | Node from the already pinned OpenClaw image; no new image adopted |
 
 ## Troubleshooting
+
+### Expected startup messages
+
+On every start in Docker the gateway logs `Agent exec isolation unavailable: ... requires Delegate=yes and DelegateSubgroup=gateway (systemd 254+). Continuing with shared sampled memory protection`. It is an info-level message upstream ([openclaw/openclaw#215292](https://github.com/openclaw/openclaw/issues/215292)); Dozzle shows it as an error only because the text contains `Error:`. The container has no systemd delegation and a read-only cgroupfs, and it has no impact here because every agent denies `group:runtime`, so no agent can run exec.
 
 ### `openclaw qr` fails with `Gateway is only bound to loopback`
 

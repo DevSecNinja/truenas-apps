@@ -79,9 +79,25 @@ for (const [path, file] of Object.entries(INCLUDES)) {
 // Before the one-time migration openclaw.json has none of the pointers. That
 // state passes with a warning, so the first deploy after the merge can start
 // the gateway with the new mounts. Afterwards a managed path without its
-// pointer fails, except a tracked agent that does not exist yet.
+// pointer fails, except a tracked agent that does not exist yet. Any $include
+// into the tracked directory counts as migrated, whatever its form, so a
+// non-canonical pointer cannot claim the pre-migration exemption.
+const includesTracked = (value) => {
+    if (Array.isArray(value)) {
+        return value.some(includesTracked);
+    }
+    if (!value || typeof value !== "object") {
+        return false;
+    }
+    const target = value.$include;
+    const targets = Array.isArray(target) ? target : [target];
+    if (targets.some((entry) => typeof entry === "string" && entry.startsWith(`${ROOT}/`))) {
+        return true;
+    }
+    return Object.values(value).some(includesTracked);
+};
 problems.push(...missing);
-const migrated = wired.length > 0;
+const migrated = wired.length > 0 || includesTracked(config);
 if (!migrated) {
     problems.length = 0;
     console.warn(
