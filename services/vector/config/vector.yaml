@@ -22,6 +22,16 @@ sources:
     # 2-second retry made a re-read every 2 seconds per failing container.
     retry_backoff_secs: 60
 
+  # Vector's own metrics: events received, sent, discarded and failed per
+  # component, buffer fill and source errors. prometheus_exporter serves them.
+  self_metrics:
+    type: internal_metrics
+    scrape_interval_secs: 15
+    tags:
+      # No `host` tag (the container hostname): vmagent's external label
+      # host=svlnas names the host.
+      host_key: ""
+
 transforms:
   # Labels as Alloy's discovery.relabel "containers" set them.
   docker_shape:
@@ -115,6 +125,14 @@ transforms:
       del(.dedupe_key)
 
 sinks:
+  # Only Vector's own metrics. vmagent scrapes them (job `vector`) over
+  # victoria-backend; the port is not published.
+  self_metrics_exporter:
+    type: prometheus_exporter
+    inputs:
+      - self_metrics
+    address: 0.0.0.0:9598
+
   victorialogs:
     type: elasticsearch
     inputs:

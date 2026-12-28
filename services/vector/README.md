@@ -107,6 +107,8 @@ flowchart TD
     Traefik -->|"GET /health"| Journal
     Traefik -->|"GET /health"| Syslog
     VMA["vmagent"] -->|"scrape :9598"| Syslog
+    VMA -->|"scrape :9598"| Vector
+    VMA -->|"scrape :9598"| Journal
     Vector -->|"Elasticsearch bulk API"| VL["victoria-logs :9428"]
     Journal -->|"Elasticsearch bulk API"| VL
     Syslog -->|"Elasticsearch bulk API"| VL
@@ -118,10 +120,10 @@ All image references are digest-pinned in `compose.yaml`.
 
 | Container | Image | Role |
 | - | - | - |
-| `vector` | `dhi.io/vector:0.64.0-debian13` | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428` |
+| `vector` | `dhi.io/vector:0.64.0-debian13` | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428`; serves its [pipeline metrics](#pipeline-metrics) on `:9598` (not published) |
 | `vector-docker-proxy` | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | Read-only Docker API on the internal `vector-backend` network; same digest as `alloy-docker-proxy` |
 | `vector-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` as `3146:3146` |
-| `vector-journal` | `docker.io/timberio/vector:0.64.0-debian` | Upstream Debian image (multi-arch index) with `journalctl`; runs as `3146:3146` with the supplementary group `102` (`systemd-journal` on svlnas); reads the host journal read-only and pushes it to `victoria-logs:9428` |
+| `vector-journal` | `docker.io/timberio/vector:0.64.0-debian` | Upstream Debian image (multi-arch index) with `journalctl`; runs as `3146:3146` with the supplementary group `102` (`systemd-journal` on svlnas); reads the host journal read-only and pushes it to `victoria-logs:9428`; serves its [pipeline metrics](#pipeline-metrics) on `:9598` (not published) |
 | `vector-syslog` | `dhi.io/vector:0.64.0-debian13` | Same image and digest as `vector`; runs as `3146:3146`; receives TrueNAS remote syslog on `127.0.0.1:5514/tcp` and pushes the kept lines to `victoria-logs:9428`; serves the freshness counter on `:9598` (not published) |
 
 `vector`, `vector-journal`, `vector-syslog` and `vector-init` set
@@ -172,7 +174,7 @@ but no curl or wget, so the check opens a connection to the API on
 | - | - | - |
 | `vector-backend` | `vector`, `vector-docker-proxy` | Internal IPv4-only bridge owned by this stack; the only path to the Docker API |
 | `vector-frontend` | `vector`, `vector-journal`, `vector-syslog`, Traefik | IPv4-only bridge owned by this stack; monitoring only, no UI router |
-| `victoria-backend` | `victoria-metrics`, `victoria-logs`, `vmagent`, `vector`, `vector-journal`, `vector-syslog` | Internal network owned by the [Victoria](victoria.md) stack; Vector's push path and vmagent's scrape path to `vector-syslog:9598` |
+| `victoria-backend` | `victoria-metrics`, `victoria-logs`, `vmagent`, `vector`, `vector-journal`, `vector-syslog` | Internal network owned by the [Victoria](victoria.md) stack; Vector's push path and vmagent's scrape path to `vector:9598`, `vector-journal:9598` and `vector-syslog:9598` |
 | None | `vector-init` | `network_mode: none` |
 
 `vector`, `vector-journal` and `vector-syslog` join `victoria-backend` as an
@@ -183,7 +185,10 @@ publishes `127.0.0.1:5514/tcp`, the only published port in the app, on
 loopback only. `scripts/image-exposure.sh` ignores loopback ports, so the
 exposure tier is unchanged. Its freshness exporter on `:9598` is not
 published: only members of `victoria-backend` and `vector-frontend` can reach
-it, and it serves one tagless counter. See the
+it, and it serves two tagless counters. The
+[pipeline metrics](#pipeline-metrics) exporters of `vector` and
+`vector-journal` on `:9598` are not published either; vmagent reaches them
+over `victoria-backend`. See the
 [Vector network and access model](../ARCHITECTURE.md#vector-network-and-access-model).
 
 ### Volumes
@@ -585,6 +590,57 @@ after the window empties. A TCP check on `5514` is not possible: the port is
 published on `127.0.0.1` only, and Gatus has no network path to
 `vector-syslog`. The freshness check covers the listener end to end.
 
+### Pipeline Metrics
+
+`vector` and `vector-journal` export Vector's own metrics, so dropped and
+failed events, buffer fill, sink HTTP errors and source errors show up in
+VictoriaMetrics. `config/vector.yaml` and `config/journal.yaml` each add:
+
+| Component | Type | What it does |
+| - | - | - |
+| `self_metrics` | `internal_metrics` | Vector's own metrics, every 15 seconds (`scrape_interval_secs: 15`). `tags.host_key: ""` adds no `host` tag; vmagent's external label `host=svlnas` names the host |
+| `self_metrics_exporter` | `prometheus_exporter` | Serves only `self_metrics` on `0.0.0.0:9598`. Not published; vmagent scrapes it as job `vector` or `vector-journal` over `victoria-backend` (see [vmagent](vmagent.md#scrape-jobs)) |
+
+The VictoriaLogs sink does not take `self_metrics`. Every series carries
+`component_id`, `component_kind` and `component_type`. Useful series:
+
+| Series | Shows |
+| - | - |
+| `vector_component_received_events_total`, `vector_component_sent_events_total` | Events in and out per `component_id` |
+| `vector_component_discarded_events_total` | Dropped events; `intentional="true"` counts the drops of the filter transforms |
+| `vector_component_errors_total` | Component errors, such as source errors |
+| `vector_http_client_errors_total` | Sink HTTP errors |
+| `vector_buffer_size_events`, `vector_buffer_size_bytes` | Disk buffer fill |
+| `vector_utilization` | How busy each component is |
+
+The `docker` source adds a `container_name` label to
+`vector_component_received_events_total` and
+`vector_component_received_event_bytes_total`, which gives the log volume per
+container. The label holds container names only, no log content.
+
+Example MetricsQL queries in VMUI:
+
+```text
+sum by (component_id) (rate(vector_component_discarded_events_total{job="vector"}[5m]))
+vector_buffer_size_bytes{job=~"vector|vector-journal"}
+sum by (container_name) (rate(vector_component_received_events_total{job="vector", component_id="docker"}[1h]))
+```
+
+A runtime check on 2026-12-28 in rootless podman used
+`timberio/vector:0.64.0-distroless-libc`, the same release as the deployed
+DHI image. `vector validate --no-environment` passed for `config/vector.yaml`
+and, with the `0.64.0-debian` image, for `config/journal.yaml`. A live run of
+`config/vector.yaml` against 16 local containers served about 1,160 series on
+`:9598`, about 990 of them histogram buckets, with no `host` label.
+`container_name` appeared only on the two received-events metrics.
+
+`vector-syslog` has no `self_metrics`. It keeps its own `freshness` exporter
+with two tagless counters; see
+[TrueNAS Syslog Pipeline](#truenas-syslog-pipeline).
+
+The change needs no network change and no new image. The config hash
+recreates `vector` and `vector-journal`.
+
 ### Restarts and Gaps
 
 The three pipelines behave differently across restarts.
@@ -864,7 +920,7 @@ for the normal 14 days.
 
 | Test | What it checks |
 | - | - |
-| `tests/vector/config.bats` | Offline static checks, 12 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `journal_filter` (the sudo, `runenv`/`submitenv`, secret-assignment, SQL-client and `docker`/`podman` drops are still in the condition, and the kernel churn drop is limited to `identifier=kernel` and anchored to the whole message), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), the audit allowlist (only `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` parsed with `parse_json`, nothing merged wholesale, rejected records dropped, passed through the `truenas_audit_rejects` filter and counted by a tagless `truenas_audit_rejected` counter that the exporter also serves), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitors of `vector`, `vector-journal` and `vector-syslog` |
+| `tests/vector/config.bats` | Offline static checks, 13 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `journal_filter` (the sudo, `runenv`/`submitenv`, secret-assignment, SQL-client and `docker`/`podman` drops are still in the condition, and the kernel churn drop is limited to `identifier=kernel` and anchored to the whole message), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), the audit allowlist (only `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` parsed with `parse_json`, nothing merged wholesale, rejected records dropped, passed through the `truenas_audit_rejects` filter and counted by a tagless `truenas_audit_rejected` counter that the exporter also serves), the pipeline metrics of `vector` and `vector-journal` (an `internal_metrics` source with an empty `host_key`, an exporter on `0.0.0.0:9598` with `self_metrics` as its input, a VictoriaLogs sink that does not take `self_metrics`, no published port, `victoria-backend` membership and the vmagent jobs `vector` and `vector-journal`), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitors of `vector`, `vector-journal` and `vector-syslog` |
 | `tests/vector/e2e/helpers.bash` | Shared by the E2E tests: the pinned test image `VECTOR_TEST_IMAGE` and the opt-in check |
 | `tests/vector/e2e/pipeline.bats` | Opt-in E2E: runs `vector test` with the unit tests below against all three pipelines and expects every case to pass: 14 for `config/vector.yaml`, 15 for `config/journal.yaml` and 45 for `config/syslog.yaml` |
 | `tests/vector/e2e/replay.bats` | Opt-in E2E: runs the real pipeline (sink swapped for stdout) against the real socket proxy image, restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut, checks that Vector re-watched the streams after the restart and the quiet container again after the idle cut, then checks that every line is shipped exactly once with no gaps. Fails on duplicated lines when `docker_dedupe` is bypassed |

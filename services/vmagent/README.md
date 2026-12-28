@@ -124,7 +124,7 @@ when `./config` changes; see
 | - | - | - |
 | `vmagent-frontend` | `vmagent` (reserved `172.30.100.146`), Traefik | IPv4-only bridge owned by this stack, pinned to `172.30.100.144/29` with Docker's dynamic range limited to `172.30.100.148/30`, so no other container can take `.146`. vmagent scrapes Traefik's `:8082` metrics entrypoint; Traefik serves the monitor router |
 | `vmagent-backend` | `vmagent`, `node-exporter` | Internal IPv4-only bridge owned by this stack; the only path to node_exporter |
-| `victoria-backend` | `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal network owned by the [Victoria](victoria.md) stack; vmagent's write path and its scrape path to VictoriaLogs and `vector-syslog` |
+| `victoria-backend` | `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal network owned by the [Victoria](victoria.md) stack; vmagent's write path and its scrape path to VictoriaLogs, `vector`, `vector-journal` and `vector-syslog` |
 | `gatus-metrics` | `vmagent`, `gatus` | Internal IPv4-only bridge owned by the [Gatus](gatus.md) stack; vmagent's scrape path to Gatus's `/metrics` on `:8080`. Only Gatus and vmagent join it |
 | `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each app's `<app>-db-exporter` | External internal networks next to each database; vmagent scrapes the exporter on `:9187` |
 | None | `vmagent-init` | `network_mode: none` |
@@ -202,6 +202,8 @@ outage does not lose samples until the queue is full.
 | `postgres_warehouse` | `warehouse-db-exporter:9187` | `warehouse-db` | `warehouse-backend` |
 | `victoria-logs` | `victoria-logs:9428` | `victoria-logs` | `victoria-backend` |
 | `vector-syslog` | `vector-syslog:9598` | `vector-syslog` | `victoria-backend` |
+| `vector` | `vector:9598` | `vector` | `victoria-backend` |
+| `vector-journal` | `vector-journal:9598` | `vector-journal` | `victoria-backend` |
 | `vmagent` | `localhost:8429` | `vmagent` | None (self) |
 
 `gatus` keeps a history of each Gatus endpoint's success, duration and
@@ -209,6 +211,9 @@ certificate expiry (`gatus_results_*`, labelled by endpoint `key`, `group`,
 `name` and `type`). vmagent does not join `gatus-backend`, because that
 network holds `gatus-db` and `gatus-docker-proxy`, whose Docker API returns
 container environment variables.
+
+`vector` and `vector-journal` serve Vector's own pipeline metrics; see
+[Vector](vector.md#pipeline-metrics).
 
 `vector-syslog` serves one counter, `truenas_syslog_received_lines_total`,
 for the Gatus TrueNAS syslog freshness check; see

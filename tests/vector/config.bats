@@ -167,6 +167,26 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_line 'victoria-backend'
 }
 
+@test "vector and vector-journal serve their own pipeline metrics, unpublished, to vmagent" {
+    local pair service config scrape="${REPO_ROOT}/services/vmagent/config/scrape.yml"
+    for pair in vector:vector.yaml vector-journal:journal.yaml; do
+        service="${pair%%:*}"
+        config="${REPO_ROOT}/services/vector/config/${pair#*:}"
+        run yq -r '.sources.self_metrics | [.type, .tags.host_key] | join(",")' "${config}"
+        assert_output 'internal_metrics,'
+        run yq -r '.sinks.self_metrics_exporter | [.type, .address, (.inputs | join(","))] | join(" ")' "${config}"
+        assert_output 'prometheus_exporter 0.0.0.0:9598 self_metrics'
+        # Only the logs pipeline feeds the VictoriaLogs sink.
+        run yq -r '.sinks.victorialogs.inputs[]' "${config}"
+        refute_line 'self_metrics'
+        [ "$(q ".services.\"${service}\".ports")" = "null" ] || fail "${service}: published ports"
+        run q ".services.\"${service}\".networks[]"
+        assert_line 'victoria-backend'
+        run yq -r ".scrape_configs[] | select(.job_name == \"${service}\") | [.static_configs[0].targets[0], .static_configs[0].labels.instance] | join(\" \")" "${scrape}"
+        assert_output "${service}:9598 ${service}"
+    done
+}
+
 @test "vector-syslog stores audit records as allowlisted fields only, and counts rejects" {
     local syslog="${REPO_ROOT}/services/vector/config/syslog.yaml"
     run yq -r '.transforms.truenas_shape.source' "${syslog}"
