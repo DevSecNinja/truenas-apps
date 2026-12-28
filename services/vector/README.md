@@ -144,7 +144,6 @@ filesystem with a `/run` tmpfs, a memory limit and `pids_limit: 100`. It mounts
 | `CONTAINERS` | `1` | List and inspect containers |
 | `EVENTS` | `1` | Follow container start and stop events |
 | `INFO` | `1` | Docker engine info at source start-up |
-| `LOG_LEVEL` | `warning` | Drops HAProxy's per-request access lines, including 403 denials; set `info` temporarily to debug |
 | `PING` | `1` | The proxy's own health check |
 | `POST` | `0` | No write operations |
 | `VERSION` | `1` | Docker API version negotiation |
@@ -217,7 +216,8 @@ flowchart LR
     Proxy["vector-docker-proxy"] --> Src["docker (docker_logs)"]
     Src --> Shape["docker_shape (remap)"]
     Shape --> Filter["docker_filter"]
-    Filter --> Dedupe["docker_dedupe (dedupe)"]
+    Filter --> ProxyAccess["docker_proxy_access"]
+    ProxyAccess --> Dedupe["docker_dedupe (dedupe)"]
     Dedupe --> Out["docker_out (remap)"]
     Out --> Sink["victorialogs (elasticsearch)"]
     Sink --> VL["victoria-logs :9428"]
@@ -227,7 +227,8 @@ flowchart LR
 | - | - | - |
 | `docker` | `docker_logs` | Reads container logs from `http://vector-docker-proxy:2375`; `retry_backoff_secs: 60` (see below) |
 | `docker_shape` | `remap` | Sets `host` from `HOSTNAME_OVERRIDE` (`svlnas`), `job=docker`, `container`, `compose_project` and `compose_service`; adds the internal `dedupe_key`; removes the raw label map, `container_name` and `source_type` |
-| `docker_filter` | `filter` | Applies the drops in the next table |
+| `docker_filter` | `filter` | Applies the other drops in the next table |
+| `docker_proxy_access` | `filter` | Applies the socket-proxy drop in the next table; keeps any line its pattern does not match |
 | `docker_dedupe` | `dedupe` | Drops a line whose `dedupe_key` was seen in the last 20 minutes; cache of 200,000 keys (see [Replays After Stream Errors](#replays-after-stream-errors)) |
 | `docker_out` | `remap` | Removes the internal `opt_out` and `dedupe_key` fields, so neither is shipped |
 | `victorialogs` | `elasticsearch` | Bulk API v8 to `http://victoria-logs:9428/insert/elasticsearch/`; stream fields `host,job,container,compose_project,compose_service`; gzip; 256 MiB disk buffer that blocks when full |
@@ -241,6 +242,7 @@ on each record as regular fields.
 | Compose project `ix-warehouse` or `warehouse` | PostgreSQL can quote row values, and agents read VictoriaLogs (owner decision 2026-12-21). `ix-warehouse-docs` and similar names are kept |
 | Lines more than 15 minutes old | A replay after a log stream error; see [Replays After Stream Errors](#replays-after-stream-errors) |
 | Vector's own error for a `none`-driver container | Docker's "does not support reading" (once per container start) and Podman's "'none' log driver" (once a minute per such container; see below). Only lines from the `vector` container; other Vector errors are kept |
+| Successful requests through the `traefik`, `dozzle`, `vector`, `gatus` and `homepage` socket proxies: HAProxy lines for `proxy docker/socket` with a 2xx status and the normal `----` termination state | About 99.9% of their lines in the 24 h to 2026-12-28, mostly `_ping` health checks every 5 s and Traefik's container inspects. Kept: 403 denials (`proxy/<NOSRV>`), other non-2xx answers, 2xx answers that ended abnormally (`sD--`, `CD--`: cut log and event streams) and lines the pattern does not match. The proxies still log every request at `info`, so Dozzle and `docker logs` show the full stream. `alloy-docker-proxy` is out of scope while Alloy is being retired |
 
 The sink's own health check is disabled. The disk buffer keeps events that
 Vector has already collected across a VictoriaLogs outage or a Vector

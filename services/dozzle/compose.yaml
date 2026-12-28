@@ -200,9 +200,6 @@ services:
       # denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
       - ALLOW_LOGS=1
       - POST=0 # Disallow any POST operations (effectively read-only)
-      # HAProxy logs every request, including 403 denials, at info. warning
-      # keeps only the proxy's own warnings and errors. Set info to debug.
-      - LOG_LEVEL=warning
     security_opt:
       - no-new-privileges=true
     mem_limit: ${SOCKET_PROXY_MEM_LIMIT:-50m}

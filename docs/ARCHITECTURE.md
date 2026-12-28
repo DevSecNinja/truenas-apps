@@ -3007,8 +3007,8 @@ Services never mount `/var/run/docker.sock` directly. Instead, each gets its own
 - `POST=0` — read-only, no mutations (Homepage)
 - `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Alloy, Dozzle, Vector).
 - The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
-- `LOG_LEVEL=warning` silences the access log. The image's HAProxy config sets `option httplog` and logs every request at `info`, including 403 denials and 4xx/5xx answers. At `warning` no access line is written, while HAProxy's own warnings and errors and the startup NOTICE lines still print. Before the change the proxies wrote about 242k lines a day, mostly `_ping` health checks every 5 s and Traefik's container inspects. To debug a 403, for example after a socket-proxy upgrade, set `LOG_LEVEL=info` on that proxy temporarily and redeploy. The Alloy proxy keeps the default because Alloy is being retired (#1766).
 - Separate proxy per service to prevent lateral movement
+- Logging: the proxies log every request at the image default `info`, so Dozzle and `docker logs` keep the full stream. Vector drops only successful request lines (2xx, normal termination) before VictoriaLogs, so denials and errors stay searchable there; see [Vector § Pipeline and Filters](services/vector.md#pipeline-and-filters).
 
 **Why one proxy per service instead of sharing?**
 

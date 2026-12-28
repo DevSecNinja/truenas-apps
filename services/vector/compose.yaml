@@ -278,9 +278,6 @@ services:
       # re-read every 10 minutes.
       - TIMEOUT_CLIENT=1440
       - TIMEOUT_SERVER=1440
-      # HAProxy logs every request, including 403 denials, at info. warning
-      # keeps only the proxy's own warnings and errors. Set info to debug.
-      - LOG_LEVEL=warning
     security_opt:
       - no-new-privileges=true
     mem_limit: ${SOCKET_PROXY_MEM_LIMIT:-50m}

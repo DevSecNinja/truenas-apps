@@ -30,7 +30,7 @@ When debugging container issues, tailing logs via `docker logs` on the CLI is sl
 | - | - |
 | `dozzle-init` | One-shot init: with `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets (see [Secrets](#secrets)), then chowns `./data` to `3109:3109` |
 | `dozzle` | Log viewer web UI with Pocket ID OIDC login and read-only MCP server; connects to Docker via socket proxy |
-| `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `ALLOW_LOGS=1`, `POST=0`, `LOG_LEVEL=warning`) |
+| `dozzle-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `ALLOW_LOGS=1`, `POST=0`) |
 
 ### Docker Socket Proxy
 
@@ -40,7 +40,7 @@ Dozzle streams container logs through `/containers/{id}/logs`. Since socket-prox
 
 The proxy also sets `NETWORKS=1`. Dozzle v11.6.0's network panel calls Docker NetworkInspect (`GET /networks/{name}`), and without the flag the proxy answers 403 (seen for `adguard-backend` and `adguard-frontend`). Upstream's minimal socket-proxy example lists only `CONTAINERS`, `INFO` and `EVENTS`. Access stays read-only because `POST=0` blocks every network change.
 
-The proxy sets `LOG_LEVEL=warning`. HAProxy logs every request at `info`, including 403 denials, so the proxy writes no access lines; its own warnings and errors still appear. See [Docker Socket Proxy](../ARCHITECTURE.md#docker-socket-proxy).
+The proxy logs every request at `info`, so `docker logs dozzle-docker-proxy` and Dozzle show the full stream. Vector ships only its non-2xx and abnormally ended request lines, such as 403 denials, to VictoriaLogs; see [Vector § Pipeline and Filters](vector.md#pipeline-and-filters).
 
 ## Secrets
 
@@ -62,7 +62,7 @@ With `DOZZLE_AUTH_PROVIDER=oidc`, `dozzle-init` fails if `DOMAINNAME`, either OI
 4. Deploy — Dozzle auto-discovers all running containers via the socket proxy
 5. Verify log streaming (also after any socket-proxy upgrade):
     - Open `https://logs.${DOMAINNAME}`, pick a running container, and confirm log lines stream.
-    - Set `LOG_LEVEL=info` on `dozzle-docker-proxy` temporarily and redeploy, open a container's logs again, and confirm `docker logs dozzle-docker-proxy` shows no `403` responses for `/containers/<id>/logs` requests. Set `LOG_LEVEL` back to `warning` and redeploy. At `warning` the proxy does not log 403 denials, so this check needs `info`.
+    - `docker logs dozzle-docker-proxy` shows no `403` responses for `/containers/<id>/logs` requests.
 
 ## Authentication and Authorization
 

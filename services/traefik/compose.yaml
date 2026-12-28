@@ -236,9 +236,6 @@ services:
       - path: ../shared/env/tz.env
     environment:
       - CONTAINERS=1
-      # HAProxy logs every request, including 403 denials, at info. warning
-      # keeps only the proxy's own warnings and errors. Set info to debug.
-      - LOG_LEVEL=warning
     security_opt:
       - no-new-privileges=true
     mem_limit: ${SOCKET_PROXY_MEM_LIMIT:-50m}
