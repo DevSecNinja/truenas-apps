@@ -27,6 +27,8 @@ Traditional NVRs record continuously and leave you to scrub through hours of foo
 - **Networks**: `frigate-frontend` (Traefik-facing), `iot-backend` (internal IoT communication — connects to Mosquitto for MQTT events)
 - **Reverse proxy**: Traefik with `chain-auth-frigate@file` middleware (`chain-auth` with `middlewares-frigate-secure-headers`, whose Permissions-Policy allows `microphone=(self)` for two-way talk in the WebRTC live view, see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy))
 
+Mosquitto requires a username and password, and Frigate has no MQTT user yet, so the broker refuses its connection until one is added in [#1565](https://github.com/DevSecNinja/truenas-apps/issues/1565).
+
 ### Root Container Exception
 
 Frigate runs as root because it requires direct access to hardware devices (GPU for detection, optional Coral TPU) and manages its own internal processes (nginx, go2rtc, detector workers). `read_only` and `user:` are therefore omitted. `cap_drop: ALL` and `no-new-privileges` are still applied.

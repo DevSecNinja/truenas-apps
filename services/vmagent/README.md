@@ -121,7 +121,7 @@ when `./config` changes; see
 
 | Network | Members | Access |
 | - | - | - |
-| `vmagent-frontend` | `vmagent` (reserved `172.30.100.146`), Traefik | IPv4-only bridge owned by this stack, pinned to `172.30.100.144/29`. vmagent scrapes Traefik's `:8082` metrics entrypoint; Traefik serves the monitor router |
+| `vmagent-frontend` | `vmagent` (reserved `172.30.100.146`), Traefik | IPv4-only bridge owned by this stack, pinned to `172.30.100.144/29` with Docker's dynamic range limited to `172.30.100.148/30`, so no other container can take `.146`. vmagent scrapes Traefik's `:8082` metrics entrypoint; Traefik serves the monitor router |
 | `vmagent-backend` | `vmagent`, `node-exporter` | Internal IPv4-only bridge owned by this stack; the only path to node_exporter |
 | `victoria-backend` | `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal network owned by the [Victoria](victoria.md) stack; vmagent's write path and its scrape path to VictoriaLogs and `vector-syslog` |
 | `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each app's `<app>-db-exporter` | External internal networks next to each database; vmagent scrapes the exporter on `:9187` |
@@ -156,7 +156,8 @@ ingestion paths, without authentication. Anything that can reach it could
 write samples into VictoriaMetrics through vmagent's remote write. vmagent
 therefore listens only on `127.0.0.1:8429`, for its own `vmagent` scrape
 job, and on `172.30.100.146:8429`, an address reserved for it on
-`vmagent-frontend`, where Traefik's monitor router forwards Gatus's
+`vmagent-frontend` outside the network's dynamic range (`ip_range`
+`172.30.100.148/30`), where Traefik's monitor router forwards Gatus's
 `GET /health`. It does not listen on `victoria-backend` or the five app
 backend networks, so the databases, apps and exporters there cannot reach
 it. `config.bats` pins the bind and the reserved address. A runtime check on

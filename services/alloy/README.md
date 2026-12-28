@@ -57,7 +57,7 @@ Several series were trimmed in [#297](https://github.com/DevSecNinja/truenas-app
 
 | Container | Role |
 | - | - |
-| `alloy-init` | One-shot init: chowns `./data` to `3125:3125` so the Alloy WAL + queue path is writable |
+| `alloy-init` | One-shot init: chowns `./data` to `3125:3125` so the Alloy WAL + queue path is writable. Adds `DAC_READ_SEARCH` to `CHOWN` because Alloy creates `./data/data` mode 0700, which root cannot traverse on repeat deployments without it; this grants read and search bypass only, narrower than `DAC_OVERRIDE` |
 | `alloy` | Telemetry collector. On svlazext: host, Traefik and self metrics from the host `/proc`/`/sys`/rootfs, container logs and the host journal. On svlnas: idle |
 | `alloy-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`, `EVENTS=1`, `INFO=1`, `NETWORKS=1`, `PING=1`, `VERSION=1`, `ALLOW_LOGS=1`, `POST=0`) |
 

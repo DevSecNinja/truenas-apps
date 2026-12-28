@@ -1,0 +1,24 @@
+// agents.entries.home-assistant: the whole read-only Home Assistant agent
+// (README "Home Assistant Access"). The tool policy is the nested include of
+// home-assistant-tools.json5. The Home Assistant logo is all rights reserved,
+// so it is not in this repository: the avatar is a file the owner places in
+// the agent workspace (README "Agent profiles"). Until it exists, OpenClaw
+// shows the emoji.
+{
+  workspace: "~/.openclaw/workspace-ha",
+  agentDir: "~/.openclaw/agents/home-assistant/agent",
+  identity: {
+    name: "Home Assistant",
+    theme: "calm, precise, read-only",
+    // House emoji, the fallback when the avatar cannot be shown.
+    emoji: "\uD83C\uDFE0",
+    avatar: "avatars/home-assistant.png",
+  },
+  description: "Read-only home insights",
+  recommendedPrompts: [
+    "Give me a current overview of my home",
+    "Which exposed sensors are unavailable?",
+    "Are any lights still on right now?",
+  ],
+  tools: { $include: "./home-assistant-tools.json5" },
+}

@@ -133,9 +133,10 @@ the Dawarich add-on has a dedicated [integration path](#dawarich-integration).
     The existing entrypoint-level `monitoring-ipallowlist@file` restricts sources
     to `172.30.100.0/29`; port `8444` remains unpublished.
 - Public `trek-rtr` sets `observability.accesslogs=false`. Shared Traefik logs
-    `400-599` responses with query strings, and Alloy forwards those logs without
-    redaction. Rejected OIDC callbacks or invitations could otherwise expose
-    `code` or `token`; app-level redaction cannot protect proxy logs.
+    `400-599` responses and drops their query strings, but a rejected invitation
+    keeps its `token` in the path (`/api/auth/invite/:token`), and the access
+    log is shipped off the host without redaction. App-level redaction cannot
+    protect proxy logs.
 - Only TREK's public router loses those proxy access diagnostics; other routers
     and shared logging are unchanged. The monitoring entrypoint already disables
     access logs.
@@ -357,6 +358,30 @@ Valkey, DHI Traefik `3.7.19` and TREK `5.3.0` images with the repository's
 
 Not covered: TrueNAS host networking and a live TREK UI session. Setup is in
 [Immich integration setup](#immich-integration-setup).
+
+### OpenClaw MCP (Internal API Provider)
+
+OpenClaw reads trips, reservations and flights through TREK's MCP endpoint.
+Its stdio MCP bridge calls `http://trek.internal-api:8446` from OpenClaw's
+`api-openclaw` network; TREK joins no new network. Router `trek-api-openclaw`
+on this service matches ``Host(`trek.internal-api`)``,
+``ClientIP(`172.30.100.40/29`)`` and only the calls below, on the
+`internal-api` entrypoint only, with the same `chain-internal-api-trek@file`
+as the exporter. Access logs and metrics are on.
+
+| Path | Method | Use |
+| - | - | - |
+| `/oauth/token` | `POST` | Exchanges the machine client credentials (`client_credentials`) for a 1-hour access token |
+| `/mcp` | `POST` | MCP calls, with the scoped Bearer token |
+| `/mcp` | `DELETE` | Closes the MCP session, with the scoped Bearer token |
+
+The token request sends no `resource`, so the audience is `APP_URL/mcp`. TREK
+checks that audience, not `Host`, so no Host rewrite is needed. The router
+cannot see which tool a `POST /mcp` calls; read-only comes from the machine
+client's Allowed Scopes (`trips:read`, `reservations:read`, `geo:read`), and
+TREK registers only the tools those scopes allow. The MCP add-on must be
+enabled. Owner steps, the agent configuration and the validation are in
+[OpenClaw: TREK Access (Read-Only)](openclaw.md#trek-access-read-only).
 
 ### TREK Exporter (Internal API Provider)
 
@@ -1086,7 +1111,7 @@ checks under the [adoption policy](../ARCHITECTURE.md#adoption-gate-and-remediat
     so the app's container logs are now disabled like Pocket's
     ([log privacy](#proxy-health-and-log-privacy)). Do not debug real OIDC flows until reviewed.
     Error stacks may vary: this is not blanket log safety or privacy/ingress acceptance. App
-    redaction does not cover Traefik's query-bearing error access logs; the router-specific
-    control disables those for TREK.
+    redaction does not cover Traefik's error access logs, which drop query strings but keep
+    path tokens; the router-specific control disables those for TREK.
 
 [history]: https://github.com/DevSecNinja/truenas-apps/blob/e37798bde88184534ec54d171e27f0ab1a25792b/services/trek/README.md

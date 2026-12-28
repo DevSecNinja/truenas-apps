@@ -184,9 +184,14 @@ networks:
     # Pinned subnet so Traefik's metrics-ipallowlist middleware (in
     # services/traefik/config/rules/middlewares.yml) can restrict :8082, the
     # Prometheus metrics entrypoint, to vmagent.
+    # ip_range restricts Docker's dynamic IPAM to .148/30 (.148-.150) so
+    # vmagent's static .146 cannot be handed to Traefik or another container
+    # that joins without a fixed IP; otherwise vmagent fails to start with
+    # "address already in use". Same pattern as gatus-frontend.
     ipam:
       config:
         - subnet: 172.30.100.144/29
+          ip_range: 172.30.100.148/30
   vmagent-backend:
     name: vmagent-backend
     enable_ipv6: false

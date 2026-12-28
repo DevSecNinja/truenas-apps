@@ -26,18 +26,19 @@ services:
       - "sh"
       - "-c"
       - |-
-        chown -Rv 3127:3127 /data /backups && chown -v 3127:3127 /mcp
+        chown -R 3127:3127 /data /backups && chown 3127:3127 /mcp
     volumes:
       - ./data:/data
       - ./backups:/backups
       - ./mcp:/mcp
 
-  # Installs the locked MCP servers from ./karakeep-mcp into ./mcp/karakeep with
-  # `npm ci --ignore-scripts`. npm verifies every tarball against the lockfile
-  # integrity hashes. The install is skipped (no registry access) while the
-  # lockfile is unchanged, and a failed update keeps the previous install.
-  # OpenClaw mounts ./mcp read-only and runs the server over stdio, so the
-  # gateway cannot modify the code that receives the Karakeep API key.
+  # Installs the locked MCP servers from ./karakeep-mcp and ./trek-mcp into
+  # ./mcp/karakeep and ./mcp/trek with `npm ci --ignore-scripts`. npm verifies
+  # every tarball against the lockfile integrity hashes. Each install is
+  # skipped (no registry access) while its tracked files are unchanged, and a
+  # failed update keeps the previous install. OpenClaw mounts ./mcp read-only
+  # and runs the servers over stdio, so the gateway cannot modify the code that
+  # receives the Karakeep API key or the TREK machine client secret.
   openclaw-mcp-install:
     image: ghcr.io/openclaw/openclaw:2026.12.10@sha256:83932ec7d86b351263a7670bc2bb15614afbbefcfde7d77dc8189e481ab73e22
     container_name: openclaw-mcp-install
@@ -51,36 +52,44 @@ services:
       - "-ec"
     command:
       - |-
-        src=/src/karakeep-mcp
-        dest=/mcp/karakeep
-        stage=/mcp/.karakeep.new
-        old=/mcp/.karakeep.old
-        want="$$(cat "$${src}/package.json" "$${src}/package-lock.json" "$${src}/.npmrc" | sha256sum | cut -d' ' -f1)"
-        entry="node_modules/@karakeep/mcp/dist/index.js"
+        # One install per server, each in its own `sh -e` so a failure of one
+        # still lets the other update. Arguments: name, label, entry point,
+        # then extra tracked files that are copied next to node_modules.
+        install='
+        name="$$1"; label="$$2"; entry="$$3"; shift 3
+        src="/src/$${name}-mcp"
+        dest="/mcp/$${name}"
+        stage="/mcp/.$${name}.new"
+        old="/mcp/.$${name}.old"
+        failed="/mcp/.$${name}.failed"
+        retry="/mcp/.$${name}.retry"
+        files="package.json package-lock.json .npmrc $$*"
+        want="$$(cd "$${src}" && cat $${files} | sha256sum | cut -d" " -f1)"
         if [ ! -d "$${dest}" ] && [ -d "$${old}" ]; then
           mv "$${old}" "$${dest}" # Recover from an interrupted swap
         fi
         if [ -f "$${dest}/$${entry}" ] && [ "$$(cat "$${dest}/.installed" 2>/dev/null)" = "$${want}" ]; then
-          if [ -f /mcp/.karakeep.failed ] || [ -f /mcp/.karakeep.retry ]; then
-            echo "WARNING: an earlier Karakeep MCP install failed. Run 'sudo docker restart openclaw' once so the gateway starts the current Karakeep MCP server." >&2
+          if [ -f "$${failed}" ] || [ -f "$${retry}" ]; then
+            echo "WARNING: an earlier $${label} MCP install failed. Run sudo docker restart openclaw once so the gateway starts the current $${label} MCP server." >&2
           fi
-          rm -f /mcp/.karakeep.failed /mcp/.karakeep.retry
-          echo "Karakeep MCP install is current"
+          rm -f "$${failed}" "$${retry}"
+          echo "$${label} MCP install is current"
           exit 0
         fi
         rm -rf "$${stage}" "$${old}"
         # Cleared only after a successful install. A failed install still starts the
         # gateway on the previous install with the new config hash, so the gateway is
         # not recreated by a later successful retry and needs one manual restart.
-        if [ -f /mcp/.karakeep.failed ]; then mv /mcp/.karakeep.failed /mcp/.karakeep.retry; fi
-        touch /mcp/.karakeep.failed
+        if [ -f "$${failed}" ]; then mv "$${failed}" "$${retry}"; fi
+        touch "$${failed}"
         mkdir -p "$${stage}"
-        cp "$${src}/package.json" "$${src}/package-lock.json" "$${src}/.npmrc" "$${stage}/"
+        for file in $${files}; do cp "$${src}/$${file}" "$${stage}/"; done
         cd "$${stage}"
-        # Bounded below dccd's 120s --wait-timeout: the gateway start waits for this.
-        timeout 90 npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        # Bounded so both installs together stay below dccd 120s --wait-timeout:
+        # the gateway start waits for this.
+        timeout 55 npm ci --omit=dev --ignore-scripts --no-audit --no-fund
         test -f "$${stage}/$${entry}"
-        printf '%s\n' "$${want}" >"$${stage}/.installed"
+        printf "%s\n" "$${want}" >"$${stage}/.installed"
         cd /
         if [ -d "$${dest}" ]; then mv "$${dest}" "$${old}"; fi
         if ! mv "$${stage}" "$${dest}"; then
@@ -88,11 +97,16 @@ services:
           exit 1
         fi
         rm -rf "$${old}"
-        echo "Karakeep MCP installed from the lockfile"
-        if [ -f /mcp/.karakeep.retry ]; then
-          echo "WARNING: this install follows a failed one. Run 'sudo docker restart openclaw' once so the gateway starts the new Karakeep MCP server." >&2
+        echo "$${label} MCP installed from the lockfile"
+        if [ -f "$${retry}" ]; then
+          echo "WARNING: this install follows a failed one. Run sudo docker restart openclaw once so the gateway starts the new $${label} MCP server." >&2
         fi
-        rm -f /mcp/.karakeep.failed /mcp/.karakeep.retry
+        rm -f "$${failed}" "$${retry}"
+        '
+        rc=0
+        sh -ec "$${install}" install karakeep Karakeep node_modules/@karakeep/mcp/dist/index.js || rc=1
+        sh -ec "$${install}" install trek TREK node_modules/mcp-remote/dist/proxy.js trek-token.mjs || rc=1
+        exit "$${rc}"
     environment:
       - HOME=/tmp
       - npm_config_cache=/tmp/.npm
@@ -110,7 +124,51 @@ services:
       - /tmp
     volumes:
       - ./karakeep-mcp:/src/karakeep-mcp:ro
+      - ./trek-mcp:/src/trek-mcp:ro
       - ./mcp:/mcp
+
+  # Validates ./data/openclaw.json with the gateway's image and environment
+  # before Compose starts the gateway: the agent and MCP includes from ./config
+  # must be wired in completely (none at all only before the one-time
+  # migration), every MCP server must have its secrets, and the config must
+  # validate. OpenClaw skips its startup migration when a config uses
+  # $include, so an image bump that needs one fails here too. A non-zero exit
+  # fails the deploy: an unchanged gateway keeps running, a recreated one stays
+  # stopped. Only openclaw.json is copied into a scratch HOME on /tmp: the
+  # running gateway owns ./data and refuses a second process there.
+  openclaw-config-check:
+    image: ghcr.io/openclaw/openclaw:2026.12.10@sha256:83932ec7d86b351263a7670bc2bb15614afbbefcfde7d77dc8189e481ab73e22
+    container_name: openclaw-config-check
+    depends_on:
+      openclaw-init:
+        condition: service_completed_successfully
+    restart: "no"
+    user: "3127:3127" # svc-app-openclaw
+    entrypoint:
+      - "node"
+      - "/opt/openclaw-config-check/check.mjs"
+    env_file:
+      - path: .env # Decrypted from secret.sops.env; the ${VAR} references need the same values as the gateway
+        required: false
+      - path: ../shared/env/tz.env
+    environment:
+      - HOME=/tmp/openclaw-check
+      - XDG_CACHE_HOME=/tmp/.cache
+      - OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config
+    network_mode: none
+    mem_limit: 1024m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data:/opt/openclaw-data:ro
+      - ./config:/opt/openclaw-config:ro
+      - ./config-check:/opt/openclaw-config-check:ro
 
   openclaw:
     image: ghcr.io/openclaw/openclaw:2026.12.10@sha256:83932ec7d86b351263a7670bc2bb15614afbbefcfde7d77dc8189e481ab73e22
@@ -124,6 +182,9 @@ services:
       openclaw-mcp-install:
         condition: service_completed_successfully
         required: false
+      # Required: the gateway never starts on a config that failed the check.
+      openclaw-config-check:
+        condition: service_completed_successfully
     # --allow-unconfigured lets the gateway start before onboarding has written
     # the rest of ./data/openclaw.json. It does not bypass auth: with --bind lan
     # the gateway still refuses to start until the trusted-proxy settings exist,
@@ -162,11 +223,21 @@ services:
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
       - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT:-}
       # Long-lived token of a dedicated non-admin Home Assistant user, referenced from
-      # ./data/openclaw.json (mcp.servers.homeassistant.headers). Read-only access first.
+      # ./config/mcp-servers.json5 (homeassistant.headers). Read-only access first.
       - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
       # Read-only (bookmarks:read) Karakeep API key, passed only to the stdio MCP server
-      # through ./data/openclaw.json (mcp.servers.karakeep.env).
+      # through ./config/mcp-servers.json5 (karakeep.env).
       - KARAKEEP_API_KEY=${KARAKEEP_API_KEY:-}
+      # TREK OAuth 2.1 machine client limited to read scopes (trips:read,
+      # reservations:read, geo:read), passed only to the stdio TREK MCP bridge
+      # through ./config/mcp-servers.json5 (trek.env).
+      - TREK_CLIENT_ID=${TREK_CLIENT_ID:-}
+      - TREK_CLIENT_SECRET=${TREK_CLIENT_SECRET:-}
+      # Lets ./data/openclaw.json $include the tracked agent and MCP files in
+      # /opt/openclaw-config. OpenClaw never writes includes outside its config
+      # directory, so edits to those paths are refused (README "Agent and MCP
+      # Configuration as Code").
+      - OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config
     deploy:
       update_config:
         order: start-first
@@ -204,6 +275,8 @@ services:
       # Locked MCP server installs from openclaw-mcp-install. Read-only, and the
       # parent is mounted so a reinstall is visible without recreating the gateway.
       - ./mcp:/opt/openclaw-mcp:ro
+      # Tracked agent and MCP configuration, included from ./data/openclaw.json.
+      - ./config:/opt/openclaw-config:ro
     extra_hosts:
       - host.docker.internal:host-gateway
     healthcheck:
@@ -217,9 +290,10 @@ services:
       retries: 5
       start_period: 20s
     labels:
-      # Recreate the gateway when the locked MCP packages change, so new stdio
-      # children start from the reinstalled ./mcp (dccd.sh hashes this path).
-      - "config.watch=karakeep-mcp"
+      # Recreate the gateway when the tracked agent and MCP config, its check or
+      # the locked MCP packages change, so the gateway reloads the includes and
+      # new stdio children start from the reinstalled ./mcp (dccd.sh hashes these paths).
+      - "config.watch=config,config-check,karakeep-mcp,trek-mcp"
       - "config.sha256=${CONFIG_HASH:-}"
       # Homepage
       - homepage.group=Productivity

@@ -50,6 +50,7 @@ The setup follows
 | [Home Assistant](https://www.home-assistant.io/) | Open source home automation platform |
 | [Homepage](https://gethomepage.dev/) | Customizable dashboard for home lab services |
 | [Immich](https://immich.app/) | Self-hosted photo and video management |
+| [jwt-gate](services/jwt-gate.md) | Pocket ID access-token gate (ForwardAuth) for machine clients such as MCP |
 | [Karakeep](https://karakeep.app/) | Bookmark manager for links, notes, images, and full-text search |
 | [Matter Server](https://github.com/home-assistant-libs/python-matter-server) | Matter/Thread smart home device bridge |
 | [Memos](https://usememos.com/) | Private note-taking and knowledge service |
@@ -70,7 +71,7 @@ The setup follows
 | [Vector](services/vector.md) | Log collector shipping svlnas Docker container logs to the local VictoriaLogs |
 | [Victoria](services/victoria.md) | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs |
 | [vmagent](services/vmagent.md) | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics |
-| [Warehouse](services/warehouse.md) | Personal data warehouse on PostgreSQL 18, one schema per source; **TripIt and Untappd loaders; first deploy pending** |
+| [Warehouse](services/warehouse.md) | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters) | Wireless M-Bus smart meter reader (water/gas/heat) |
 
 Open Archiver is listed as a candidate, not a running service. Do not provision

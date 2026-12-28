@@ -404,6 +404,13 @@ approved.
 
 DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
 
+**When to use the upstream image instead.** DHI stays the default for every app whose upstream the catalog lists. Use the upstream image for an app only when, at adoption or review time, one of these holds:
+
+1. **DHI trails upstream by more than 14 days.** At adoption or review time, the newest upstream release has been out for more than 14 days and DHI has not yet published that version or a later one. The condition clears as soon as DHI publishes it. DHI normally publishes within hours to about two days, and 14 days matches the Renovate soak.
+2. **DHI has fixable HIGH or CRITICAL findings that upstream does not.** Compare the exact DHI artifact with the upstream candidate using the same Trivy version and settings, including a scan of the application binary, not only OS packages.
+
+The switch never waives the exact-artifact review in [Upstream Dependency Maintenance](#image-selection-upstream-dependency-maintenance): both images go through it, and the upstream image must not bring its own unreviewed fixable HIGH or CRITICAL findings. Record the switch in the service README with the evidence (dates, versions, findings) and a revisit trigger. Switch back to DHI once it has published the upstream version in use or a later one and has no fixable HIGH or CRITICAL finding that upstream lacks. For example, #1661 proposes `docker.io/victoriametrics/vmalert` for the alerting stack because the only DHI build (1.156.0 on go1.27.3) has six fixable HIGH findings while upstream ships 1.159.0. How DHI candidates soak is described in [Enforcing the soak without a trusted timestamp](CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp).
+
 Two caveats apply when adopting a DHI (or any new) image — the full procedure lives in the `new-docker-app` skill at `.github/skills/new-docker-app/SKILL.md`:
 
 1. **Verify multi-arch before adoption.** This homelab runs both `svlnas` (x86_64) and `svlazext` (arm64). Confirm the catalog page lists `LINUX/AMD64` **and** `LINUX/ARM64`. DHI has previously republished tags as amd64-only manifest digests for short windows, breaking arm64 hosts (see commits `b3cfb8c`, `dbd9f59`, `d3660cb`).
@@ -413,13 +420,14 @@ Two caveats apply when adopting a DHI (or any new) image — the full procedure 
 
 A VEX (Vulnerability Exploitability eXchange) statement is a vendor's machine-readable assessment of whether a known vulnerability affects its product. The weekly Trivy image scan ([`scripts/gha-trivy-image-scan.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/gha-trivy-image-scan.sh)) applies the VEX statements Docker publishes for DHI, as recommended in Docker's [DHI scanning guide](https://docs.docker.com/dhi/how-to/scan/#trivy). All `dhi.io` images in use are `-debian13` variants, which do not use the DHI advisory feed, and Trivy cannot read that feed, which leaves VEX as the supported route.
 
-- **Scope.** Only `dhi.io` images get VEX. The script writes a temporary Trivy VEX repository config listing only the [DHI advisories repository](https://github.com/docker-hardened-images/advisories) and downloads it once per run with `trivy vex repo download` into the Trivy cache (`$TRIVY_CACHE_DIR`, default `~/.cache/trivy`). Non-DHI images are scanned exactly as before, because the repository also carries broad package-level statements, some with a versionless product ID, that would suppress findings in images that are not DHI.
+- **Scope.** Only `dhi.io` images get VEX. The script writes a temporary Trivy VEX repository config listing only the [DHI advisories repository](https://github.com/docker-hardened-images/advisories) and downloads it once per run with `trivy vex repo download` into the Trivy cache (`$TRIVY_CACHE_DIR`, default `~/.cache/trivy`). Non-DHI images are scanned exactly as before, because the repository also carries broad package-level statements, some with a versionless product ID, that would suppress findings in images that are not DHI. The download goes through the GitHub contents API, which rate-limits anonymous requests from shared runner IPs, so the workflow passes the job's `github.token` as `DHI_VEX_GITHUB_TOKEN`. The script unsets that variable and exports its value as `GITHUB_TOKEN` only in a subshell around `trivy vex repo download`; the image scans and other tools in the step never receive it.
 - **Image-level document.** Each `dhi.io` scan passes `--vex repo --skip-vex-repo-update` plus the image's own VEX document as a local file, located through the repository's `index.json`. Trivy identifies the image as `pkg:oci/<name>?repository_url=dhi.io/<name>`, while the DHI index keys it as `repository_url=dhi.io`, so `--vex repo` alone misses image-level statements that have no package-level entry. An image without an image-level document logs a warning and still gets the repository statements.
-- **Fail closed.** If the download fails or the index is missing, the `dhi.io` images count as failed scans. The script exits non-zero without writing the merged SARIF, no code scanning alert closes on a partial or unfiltered scan, and the scheduled run pages Grafana IRM as for any other scan failure.
+- **Fail closed.** If the download fails or the index is missing, the `dhi.io` images count as failed scans. The script exits non-zero without writing the merged SARIF, no code scanning alert closes on a partial or unfiltered scan, and the scheduled run pages Grafana IRM as for any other scan failure. Every Trivy image scan (the gate scan, the `dhi.io` suppressed-findings scan and the risk report scan) retries a registry rate limit (`TOOMANYREQUESTS`, case-insensitive, or `429 Too Many Requests` in stderr) up to `TRIVY_RATE_LIMIT_RETRIES` times (default 3), waiting `TRIVY_RATE_LIMIT_BACKOFF` seconds (default 30) and doubling the wait each time. Any other error, or a rate limit that outlasts the retries, still fails the scan.
+- **Application binaries.** DHI installs each application from its own `.deb` packages, for example the Go binary `/usr/bin/traefik` in `dhi.io/traefik`. In its default `precise` detection mode, Trivy drops every language package found in a file that an OS package installed, so a single scan reports only `os-pkgs/debian` and never the application binary. Every `dhi.io` scan therefore runs in two passes through the script's `scan_image` helper: `--pkg-types os` in precise mode, then `--pkg-types library --detection-priority comprehensive`, which keeps those files and matches the binary's modules against upstream advisories such as the Go vulnerability database and GitHub advisories. Each pass retries a registry rate limit on its own. Both passes use the same `.trivyignore.yaml` and VEX arguments, and their results merge into the image's single SARIF or JSON file. A failure in either pass counts as a failed scan, with the fail-closed result above. The gate thresholds do not change, so DHI binaries get the coverage upstream images already have, without a HIGH gate.
 
-DHI `not_affected` statements are Docker's assessment, not this repository's. For each `dhi.io` image the script repeats the scan as JSON with `--show-suppressed` (SARIF would turn suppressed findings into alerts) and appends a **Suppressed image findings** table to the job summary of the "Trivy image vulnerability scan" job: image, package, installed version, vulnerability, severity, status, statement (the VEX justification) and source (VEX repository, VEX file or `.trivyignore.yaml`). The table only covers findings the scan would otherwise report (CRITICAL and fixable). Reviewing it is how to catch a statement you disagree with. `.trivyignore.yaml` is not the place to undo VEX: report a wrong statement upstream to `docker-hardened-images/advisories` and track it in an issue.
+DHI `not_affected` statements are Docker's assessment, not this repository's. For each `dhi.io` image the script repeats both scan passes as JSON with `--show-suppressed` (SARIF would turn suppressed findings into alerts) and appends a **Suppressed image findings** table to the job summary of the "Trivy image vulnerability scan" job: image, package, installed version, vulnerability, severity, status, statement (the VEX justification) and source (VEX repository, VEX file or `.trivyignore.yaml`). The table only covers findings the scan would otherwise report (CRITICAL and fixable). Reviewing it is how to catch a statement you disagree with. `.trivyignore.yaml` is not the place to undo VEX: report a wrong statement upstream to `docker-hardened-images/advisories` and track it in an issue.
 
-To audit one image locally, run `docker login dhi.io` with Docker Hub credentials first, as for `scripts/dccd.sh`. `XDG_DATA_HOME` is set for Trivy only, inside `mise exec -- env`, because mise also derives its data directory from it. The download needs roughly 1 to 2 GB and takes a few minutes. On WSL, `/tmp` is a small tmpfs, so set `TMPDIR` to a directory on disk.
+To audit one image locally, run `docker login dhi.io` with Docker Hub credentials first, as for `scripts/dccd.sh`. `XDG_DATA_HOME` is set for Trivy only, inside `mise exec -- env`, because mise also derives its data directory from it. The download needs roughly 1 to 2 GB and takes a few minutes. Setting `GITHUB_TOKEN` (for example from `gh auth token`) avoids the anonymous GitHub API rate limit for `trivy vex repo download`. On WSL, `/tmp` is a small tmpfs, so set `TMPDIR` to a directory on disk.
 
 ```sh
 vex_home="$(mktemp -d)"
@@ -443,12 +451,12 @@ Drop the image-level `--vex <file>` for an image without its own document (check
 
 The scan gate uses `--ignore-unfixed`, so a CRITICAL finding without a fixed version never opens an alert, even in a reachable image. The image risk report (`scripts/gha-image-risk-report.sh`) lists those findings, so a workaround such as a WAF rule, a config switch or disabling the affected feature can be applied until a patch ships. It ranks findings by exploitation evidence from CISA KEV and FIRST EPSS, not by CVSS severity alone.
 
-- **Input.** One extra JSON scan per image with `--severity HIGH,CRITICAL` and no `--ignore-unfixed`, using the same `.trivyignore.yaml`, the same DHI VEX arguments for `dhi.io` images, and `--show-suppressed`. These scans run after the gate loop, only for images whose gate scan succeeded, so their extra registry pulls cannot rate-limit a gate scan. Exposure comes from `scripts/image-exposure.sh`, derived once per run after the gate loop.
+- **Input.** One extra JSON scan per image with `--severity HIGH,CRITICAL` and no `--ignore-unfixed`, using the same `.trivyignore.yaml`, the same DHI VEX arguments and two passes for `dhi.io` images, and `--show-suppressed`. These scans run after the gate loop, only for images whose gate scan succeeded, so their extra registry pulls cannot rate-limit a gate scan. They retry a registry rate limit like the gate scan does. Exposure comes from `scripts/image-exposure.sh`, derived once per run after the gate loop.
 - **Rows.** Every CRITICAL finding, fixed or not, plus HIGH findings that are in CISA KEV or have an EPSS score at or above `EPSS_THRESHOLD` (default 0.1). One row per image and vulnerability; sibling packages collapse into one row. Columns: Likelihood, Tier, Image, Vulnerability, Severity, Fix (or `none (<status>)`), KEV (date added, known ransomware use), EPSS (score and percentile), Package and Containers.
 - **Ranking.** The tier is the image's highest tier across its containers and hosts. An image missing from the exposure data shows `unknown` and ranks as `public-open`. Likelihood follows the [matrix](#exposure-tiers-and-likelihood). Rows sort by likelihood, then KEV listings first, then tier, then EPSS score. The report does not assess whether the vulnerable code is reachable; that stays a human analysis.
 - **Feeds.** The [CISA KEV catalog](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json) and the [FIRST EPSS API](https://api.first.org/data/v1/epss), queried in batches of 100 CVEs. A feed failure raises a warning, and the summary marks KEV `unavailable` or EPSS `incomplete`. Without that evidence a HIGH finding no longer qualifies, so with both feeds down the report lists CRITICAL findings only.
 - **Exception exposure check.** A second section lists each `.trivyignore.yaml` suppression with the image's derived tier and the entry's declared `likelihood.exposure`. Only live entries count: an entry past its `expired_at` is skipped, `paths` match the package path or the result target, and `purls` match the package URL, as Trivy matches them. The result is `ok`, `under-declared`, `missing exposure`, or `statement only` for an entry that states impact and likelihood in its statement text and so has no tier to compare. `under-declared` and `missing exposure` raise a warning. One more warning summarises the High likelihood rows.
-- **Non-blocking.** The gate is unchanged: the SARIF scan still runs `--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml`. A failed exposure derivation, risk scan or report only raises a warning; it never fails the job or changes which code scanning alerts open or close. Without exposure data, every image ranks as `unknown`.
+- **Non-blocking.** The gate is unchanged: the SARIF scan still runs `--scanners vuln --ignore-unfixed --severity CRITICAL --ignorefile .trivyignore.yaml`, split into the two passes described in [DHI VEX in the Image Scan](#dhi-vex-in-the-image-scan) for `dhi.io` images. A failed exposure derivation, risk scan or report only raises a warning; it never fails the job or changes which code scanning alerts open or close. Without exposure data, every image ranks as `unknown`.
 
 The report is in the job summary of the "Trivy image vulnerability scan" job in the Image Security workflow (`.github/workflows/image-security.yml`). The workflow enables it with `IMAGE_RISK_REPORT=true`; without it, the scan script runs the gate only. Locally, `bash scripts/gha-image-risk-report.sh EXPOSURE_JSON [IMAGE TRIVY_JSON]...` prints it to stdout.
 
@@ -547,7 +555,7 @@ The init container runs as root, chowns the volume paths to the service's UID:GI
 
 For services that only chown runtime-only paths (named Docker volumes, `./data/`), the `chmod 775/664` step and `FOWNER`/`DAC_OVERRIDE` capabilities can be omitted — only `CHOWN` is needed. Docker creates named volumes and `./data/` directories as `root:root 755`, so UID 0 is always the owner and can traverse them without `DAC_OVERRIDE`.
 
-**Exception — external bind-mount paths with non-root ownership:** If the bind-mount source is a host directory owned by a non-root user (e.g., a TrueNAS dataset with `truenas_admin:truenas_admin 770`), UID 0 inside the container matches neither owner nor group and has no permissions. Busybox `chown -Rv` opens the directory before chowning it, which fails without `DAC_OVERRIDE`. Add `DAC_OVERRIDE` to any init container that chowns such a path.
+**Exception — external bind-mount paths with non-root ownership:** If the bind-mount source is a host directory owned by a non-root user (e.g., a TrueNAS dataset with `truenas_admin:truenas_admin 770`), UID 0 inside the container matches neither owner nor group and has no permissions. Busybox `chown -Rv` opens the directory before chowning it, which fails without `DAC_OVERRIDE`. Add `DAC_OVERRIDE` to any init container that chowns such a path. When the init only needs to traverse a directory it cannot read, as `alloy-init` does for the mode `0700` `./data/data` that Alloy creates, `DAC_READ_SEARCH` is enough; `DAC_OVERRIDE` is needed when the init must also write there.
 
 **Exceptions — images that manage their own permissions:**
 
@@ -568,7 +576,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard | `adguard-init` | `./data/work`, `./data/conf` |
 | adguard | `adguard-unbound-init` | `./data/unbound` (generated template output) |
 | airtrail | `airtrail-init` | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config` |
-| alloy | `alloy-init` | `./data` (WAL + queue) |
+| alloy | `alloy-init` | `./data` (WAL + queue, + `DAC_READ_SEARCH` because Alloy creates `./data/data` mode 0700) |
 | changedetection | `changedetection-init` | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=` |
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |
@@ -581,7 +589,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | matter-server | `matter-server-init` | `./data` |
 | memos | `memos-init` | `./data` → PUID/PGID `3129:3129` |
 | metube | `metube-init` | `./data/state` |
-| mosquitto | `mosquitto-init` | `./data/data`, `./data/log` |
+| mosquitto | `mosquitto-init` | `docker.io/library/busybox:1.38.0`; rejects empty, `GENERATE`, `CHANGE_ME` or non-alphanumeric MQTT passwords; copies `mosquitto.conf`, `acl.conf` and writes plaintext `passwd` (mode `0600`) to `./data/config`; chowns `./data` → `3122:3122`; never `./config` |
 | open-archiver | `open-archiver-init` | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
 | openclaw | `openclaw-init` | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install` |
 | outline | `outline-init` | `./data/data` (chown to UID 1000 — image-internal `node` user) |
@@ -626,6 +634,14 @@ passphrase before assigning `./data/karakeep`, `./data/meilisearch`, and the
 newly created `./backups/db-backup` child to `3130:3130`. It mounts
 `./backups` at `/backups` so it can prepare the child without changing the
 parent mount root. It never changes ownership under `./config`.
+
+`mosquitto-init` exits 1 when `MOSQUITTO_HOMEASSISTANT_PASSWORD` or
+`MOSQUITTO_ZIGBEE2MQTT_PASSWORD` is invalid, so the broker does not start. It
+runs without a network, retains only `CHOWN` and `DAC_OVERRIDE`, and mounts
+`./config` read-only as the template source. The separate `mosquitto-passwd`
+one-shot then hashes `./data/config/passwd` in place as `3122:3122`, and the
+broker starts only after it exits successfully. See the
+[Mosquitto README](services/mosquitto.md#authentication-and-acl).
 
 `open-archiver-init` validates `DOMAINNAME` and the eight generated secret
 variables before changing permissions, rejecting empty values, `GENERATE`,
@@ -1081,7 +1097,7 @@ does not cover Dawarich; see the [v4 compatibility constraint](BACKUP.md#v4-comp
 
 ### Exception: iot-backend
 
-The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication. ESPHome's Device Builder requires its own login (`ESPHOME_USERNAME`/`ESPHOME_PASSWORD`), so `iot-backend` peers cannot use it unauthenticated.
+The IoT stack (Home Assistant, Mosquitto, ESPHome, Frigate, wmbusmeters) shares a single `iot-backend` internal bridge network so the services can communicate directly. For example, wmbusmeters publishes MQTT messages to Mosquitto, Home Assistant subscribes to MQTT topics, and Frigate sends events via MQTT. This network is created by the `_bootstrap` service and referenced as `external: true` by each IoT app. The backend bridge is `internal: true` and carries no internet route. Matter Server is excluded — it uses `network_mode: host` for mDNS device discovery and Thread border router communication. ESPHome's Device Builder requires its own login (`ESPHOME_USERNAME`/`ESPHOME_PASSWORD`), so `iot-backend` peers cannot use it unauthenticated. Mosquitto likewise requires per-client credentials and an ACL entry on port 1883; see the [Mosquitto README](services/mosquitto.md#authentication-and-acl).
 
 ### Exception: openclaw-home-assistant
 
@@ -1135,6 +1151,12 @@ Immich is a second provider for TREK: router `immich-api-trek` and chain
 Containers cannot resolve the public `photos.${DOMAINNAME}` name, and that
 route is behind Forward Auth. Immich does not check `Host`, so no Host rewrite
 is needed. See [TREK: Immich integration](services/trek.md#immich-integration).
+
+OpenClaw is also a consumer with TREK as provider: router `trek-api-openclaw`
+on `chain-internal-api-trek`, for OpenClaw's read-only TREK MCP access. It
+allows `POST` on `/oauth/token` and `POST` and `DELETE` on `/mcp`, because
+TREK scopes every MCP call by the machine client's read-only token. See
+[OpenClaw: TREK Access (Read-Only)](services/openclaw.md#trek-access-read-only).
 
 ```mermaid
 flowchart LR
@@ -1216,9 +1238,11 @@ TREK's browser router.
 - **Headers:** `accessLog.fields.headers` keeps only `User-Agent` and
     `Content-Type` and drops `Authorization`. Traefik drops all unlisted headers
     by default, so API keys sent as headers are never logged.
-- **Query strings:** the logged path includes the query string, so consumers
-    must send keys in headers. TREK sends `Authorization: Bearer` to Dawarich
-    and `x-api-key` to Immich.
+- **Query strings:** the access log drops them
+    (`accessLog.fields.queryParameters.defaultMode: drop`). Consumers must
+    still send keys in headers, because query strings can reach backend logs
+    and other proxies. TREK sends `Authorization: Bearer` to Dawarich and
+    `x-api-key` to Immich.
 
 Where to look: Traefik container logs (`docker logs traefik`; on svlnas also
 forwarded by Vector to the local VictoriaLogs, on svlazext by Alloy to Grafana
@@ -1272,6 +1296,7 @@ in CI once the outer-gate check from pull request #1280
 | - | - | - | - | - | - |
 | Dawarich | TREK | `trek-api-dawarich` | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446` | Read-only trip import |
 | OpenClaw | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only)) | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
+| OpenClaw | TREK | `trek-api-openclaw` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` ([OpenClaw: TREK Access](services/openclaw.md#trek-access-read-only)) | `http://trek.internal-api:8446` | Read-only trips and flights (machine client with read scopes, stdio MCP bridge inside OpenClaw) |
 | TREK | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key) |
 | TREK | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
 | TREK | Immich | `immich-api-trek` | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration)) | `http://immich.internal-api:8446` | Read-only photo library |
@@ -1291,7 +1316,6 @@ Not migrated yet; each needs its own review:
     `api-openclaw` network.
 - Karakeep API access for internal clients other than OpenClaw, which
     already uses `karakeep-api-openclaw`.
-- TREK's MCP endpoint for OpenClaw's machine client.
 
 ### Exception: immich-ingress
 
@@ -1383,7 +1407,7 @@ Basic HTTP paths or optional AI calls.
 | Destinations | Eligible public IPv4/native IPv6, excluding configured private, loopback, link-local, reserved/special-use, and transition ranges |
 | IPv6 transitions | IPv4-mapped addresses checked against IPv4 policy; NAT64 and 6to4 excluded by eligibility/deny rules |
 | Request checks | `host_verify_strict on`; cache-manager access denied |
-| Proxy runtime | Explicit `65534:65534`, read-only root, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, `/tmp` tmpfs only |
+| Proxy runtime | Explicit `65534:65534`, read-only root, `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, `${BROWSER_PROXY_MEM_LIMIT:-256m}`, `/tmp` and `/var/spool/squid` tmpfs only |
 | State and logs | No disk cache or persistent state; access/store logs disabled; diagnostics to stderr; pinger disabled |
 | Readiness | Bundled Perl sends a loopback-destination HTTP request and requires `403`, not just an open socket |
 
@@ -1641,7 +1665,10 @@ and the browser loads map tiles directly.
 Both proxies run as `65534:65534` with a read-only root, `/tmp` tmpfs,
 `cap_drop: ALL`, `no-new-privileges`, 100 PIDs, and
 `${PROXY_MEM_LIMIT:-256m}`, and use the same `403` readiness probe as the
-browser proxies. Access logging and caching are disabled. Configs live in
+browser proxies. Access logging and caching are disabled. Squid still saves
+`netdb.state` hourly, so each Squid proxy in the repository mounts an 8 MB
+tmpfs at `/var/spool/squid` owned by its `user`;
+`tests/traefik/egress_proxy.bats` enforces this. Configs live in
 `services/immich/config/squid/`, so the
 [config hash](#config-change-container-recreation) recreates the proxies on
 change.
@@ -1971,9 +1998,10 @@ exact `/api/health/ready` path and `GET`, using `chain-no-auth@file`. Gatus targ
 unchanged; this is not a general UI/API bypass.
 
 Public `trek-rtr` disables only its own access logs with
-`observability.accesslogs=false`: shared Traefik's `400-599` access logs retain
-query strings, and Alloy forwards them without redaction. App redaction cannot
-protect rejected OIDC `code` or invitation `token` values at the proxy.
+`observability.accesslogs=false`. Shared Traefik's `400-599` access logs drop
+query strings, but a rejected invitation `token` sits in the path
+(`/api/auth/invite/:token`), and Alloy forwards log lines without redaction.
+App redaction cannot protect that path at the proxy.
 TREK therefore loses public-router access diagnostics, not app `LOG_LEVEL=info`,
 health checks, metrics, or backup receipts; other routers are unchanged.
 The monitoring entrypoint already disables access logs. The
@@ -2060,8 +2088,8 @@ provider.
 ### Warehouse Network and Access Model
 
 [Warehouse](services/warehouse.md) has a foundation layer and a loader with
-TripIt and Untappd sources, pending their first deployment through the
-[rollout after merge](services/warehouse.md#rollout-after-merge).
+TripIt, Untappd, and certifications sources, pending their first deployment
+through the [rollout after merge](services/warehouse.md#rollout-after-merge).
 It has no web UI, Traefik router, published port, DNS record, or Homepage tile.
 All database traffic stays on the internal `warehouse-backend` network.
 
@@ -2279,8 +2307,9 @@ Behind Forward Auth, Dawarich signs users in with native Pocket ID OIDC (see
 `/users/auth/openid_connect/callback` and `/auth/account_link`, uses the same
 `chain-auth-dawarich@file`, and sets `observability.accesslogs=false`. Their
 query strings carry one-time credentials (`code` and `state`, or the emailed
-account-link `token`), and Traefik logs 4xx and 5xx requests with the query,
-which would record them.
+account-link `token`). Traefik now drops query strings from its access log
+globally, and the router keeps `observability.accesslogs=false` as defense in
+depth.
 
 All other requests use the main router unless one of two higher-priority,
 `chain-no-auth@file` routers matches:
@@ -2326,9 +2355,10 @@ token also fall through to Forward Auth. This prevents the known seeded
 API key without first passing SSO; the credentials must still be changed
 immediately after first login.
 
-Third-party clients may send API keys in query strings. Because query strings
-can be recorded in proxy access logs, access to those logs must be restricted
-and exposed keys must be rotated.
+Third-party clients may send API keys in query strings. Traefik's access log no
+longer records query strings, but other logs (such as app logs) may still
+record them, so access to those logs must be restricted and exposed keys
+must be rotated.
 
 A separate `dawarich-api-trek` router serves TREK's read-only add-on on the
 internal `internal-api` entrypoint only, so it does not affect the routing
@@ -2395,6 +2425,80 @@ Paperclip or other automated agents. The TREK router `airtrail-api-trek`
 still returns 404 for `/api/mcp`. The
 [AirTrail MCP server documentation](services/airtrail.md#mcp-server) covers
 the scopes, data exposure, client setup and validation.
+
+### Edge-Validated Bearer Tokens (jwt-gate)
+
+Machine clients that cannot pass Forward Auth, such as the GitHub Copilot app's
+MCP client, sign in to Pocket ID once and send short-lived Pocket ID API
+access tokens. The first-party [jwt-gate](services/jwt-gate.md) validates them
+at the edge as a ForwardAuth server, out of Traefik's process:
+
+- **Outer gate.** A route uses the `jwt-gate-<route>@docker` ForwardAuth
+    middleware together with `chain-no-auth-mobile@file` (LAN and VPN). The
+    gate accepts only RFC 9068 access tokens signed with `RS256` by Pocket ID's
+    JWKS keys. It checks `iss`, `aud` (the route's resource URL), the time
+    claims and a 10-minute lifetime cap, requires `sub` and `jti`, requires
+    `client_id` to be on the route's `allowed_clients`, and requires the
+    route's scope in the `scope` claim. A token for one API is refused on
+    every other route.
+- **Upstream credential.** Every route has one: the gate returns the
+    service's static bearer in `Authorization` through `authResponseHeaders`,
+    which replaces the client's JWT, so the client's token is never passed
+    through. The static token lives only in the
+    `jwt-gate` stack's environment, not in Traefik's environment or in labels.
+- **Discovery.** The gate's 401 carries
+    `WWW-Authenticate: Bearer resource_metadata=...`, and a LAN/VPN-only,
+    `GET`-only metadata router per host serves the RFC 9728 document at
+    `/.well-known/oauth-protected-resource/<path>`. That router has no outer
+    gate by design (clients read it before they hold a token); the owner
+    approved it as an [exception](services/jwt-gate.md#metadata-routes) on
+    2026-12-21.
+- **Clients.** Pocket ID has one public client per consuming app (PKCE,
+    loopback redirects, the owner's group, 5-minute access tokens, 7-day
+    refresh tokens), and each API is granted per service.
+- **Only Traefik asks.** The gate answers `/verify` only for its
+    `trusted_proxies` (Traefik's static address on `jwt-gate-frontend`) and
+    only with Traefik's `X-Forwarded-Host` and `X-Forwarded-Proto`; anything
+    else gets 403. A caller that reached the gate directly could otherwise
+    trade a valid token for the upstream token.
+
+Traefik reaches the gate over the internal `jwt-gate-frontend` network
+(`172.30.100.152/29`, Traefik at `.158`), which also carries Traefik's
+`id.${DOMAINNAME}` alias, so the gate reaches Pocket ID without an internet
+route. Until the signing keys load, or when they are
+older than an hour because Pocket ID is unreachable, the gate answers 503;
+there is no fallback credential. The design follows #1387 and the owner's
+decision of 2026-12-21 for an out-of-process gate.
+
+### Victoria MCP Routers
+
+The `victoria-metrics-mcp-rtr` and `victoria-logs-mcp-rtr` routers (priority
+110, `https`) let Copilot app agents reach the two read-only Victoria MCP
+servers on svlnas, but only on exactly `/mcp` with `POST`, `GET` or `DELETE`
+(the SSE stream and session teardown). The middlewares are
+`chain-no-auth-mobile@file` (the `mobile-ipallowlist` LAN/VPN allowlist and
+identity header stripping) and the [jwt-gate](services/jwt-gate.md)
+ForwardAuth `jwt-gate-victoria-metrics@docker` or
+`jwt-gate-victoria-logs@docker`. jwt-gate validates the client's Pocket ID
+access token (signature, issuer, the route's `/mcp` audience and the
+`read:metrics` or `read:logs` scope) and, on success, replaces
+`Authorization` with the SOPS-encrypted bearer of that server
+(`VICTORIA_METRICS_MCP_TOKEN` or `VICTORIA_LOGS_MCP_TOKEN`). Each server checks
+that bearer as its inner gate, and its entrypoint wrapper refuses to start
+without a valid one. The bearers live only in the jwt-gate and MCP container
+environments, never in labels. If a `jwt-gate-*` middleware is missing,
+Traefik drops the router and the route is unavailable, not open.
+
+No Forward Auth router matches `/mcp` on these hosts, so a request that does
+not match gets Traefik's 404 rather than a Forward Auth fallback. The
+`victoria-metrics-mcp-monitor` and `victoria-logs-mcp-monitor` routers serve
+only `GET /health/readiness` on the monitoring entrypoint; nothing else on the
+MCP listener is routed. The jwt-gate stack serves the RFC 9728 metadata at
+`/.well-known/oauth-protected-resource/mcp` on both hosts. Access is for the
+owner's desktop Copilot app only, never for OpenClaw, Hermes, Paperclip or
+other automated agents. The
+[Victoria MCP server documentation](services/victoria.md#mcp-servers) covers
+the tools, data exposure, client setup and the adoption gate.
 
 ### Cloudflare Tunnel through Traefik
 
@@ -2628,6 +2732,7 @@ On svlazext, Alloy tails the host journal via `loki.source.journal` in `services
 | `services/_bootstrap/compose.yaml` | `api-openclaw` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-openclaw` `ipv4_address` (`172.30.100.46`) |
 | `services/karakeep/compose.yaml` | `karakeep-api-openclaw` router `ClientIP` matcher |
+| `services/trek/compose.yaml` | `trek-api-openclaw` router `ClientIP` matcher |
 | `services/_bootstrap/compose.yaml` | `api-dawarich` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`) |
 | `services/trek/compose.yaml` | `trek-api-dawarich` router `ClientIP` matcher |
@@ -2855,13 +2960,14 @@ is enough for a deny-all and a redirect. The implicit `traefik` entrypoint
 (`:8080`, ping only, unpublished) is not configured.
 
 **Diagnosing a 400.** The access log keeps status `400-599` in Common Log Format
-and includes the router name:
+and includes the router name. Logged paths omit the query string:
 
 ```sh
 docker logs --since 1h traefik 2>&1 | grep '" 400 '
 ```
 
-`trek-rtr` and `pocket-id-rtr` disable their access logs, and the `monitoring`
+`trek-rtr`, `pocket-id-rtr`, `dawarich-auth-rtr` and
+`home-assistant-webhook-rtr` disable their access logs, and the `monitoring`
 and `metrics` entrypoints have none, so 400s there do not appear.
 
 **Adding an exemption:**
@@ -2998,6 +3104,7 @@ prove that old containers or their monitoring labels have disappeared.
     - Omit or set `config.watch=config` (default) — hash the entire `./config` directory
     - Set `config.watch=none` — disable config-change detection (no hashing)
     - Set `config.watch=config/subdir` — hash only a specific config path (relative to service directory)
+    - Set `config.watch=first,second` to hash several comma-separated paths (for example OpenClaw's `karakeep-mcp,trek-mcp`). Each existing path is hashed on its own and the results are combined; a single path keeps the same hash as before
 
 2. On all services that should recreate when config changes, add a label with the `config.sha256` key:
     ```yaml
