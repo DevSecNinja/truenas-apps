@@ -83,7 +83,7 @@ The sidecar (`tiredofit/db-backup` 4.1.100 with s6-overlay) snapshots `vault.db`
     - **Risk**: low. The impact is high, but the likelihood is low and the data is recoverable from snapshots while a clean copy is within retention.
     - **Accepted** by the owner for [#1639](https://github.com/DevSecNinja/truenas-apps/pull/1639) on 2026-12-22 at 12:56, verbatim: "1639 risk for now is accepted as I believe I merged that PR."
 - **Storage**: Backups are written to `./backups/db-backup/` (gitignored). Old backups are cleaned up after 48 hours (`DEFAULT_CLEANUP_TIME=2880`).
-- **Network**: `network_mode: none`. `./data` is mounted read-only.
+- **Network**: `network_mode: none`. The `./data` mount is read-write; see **Source mount** above.
 
 ### What the Sidecar Does Not Cover
 
@@ -185,23 +185,24 @@ live vault running.
     zstd -d <dump>.sqlite3.zst
     ```
 
-5. Replace the database. Remove the stale `vault.db-wal` and `vault.db-shm`
+5. Replace the database. Run this from the step 4 scratch directory; the live
+    data path is absolute. Remove the stale `vault.db-wal` and `vault.db-shm`
     files, which belong to the old database. `vault.db.bak` alone lacks the
     removed WAL contents, so the step 2 snapshot remains the real rollback
     point:
 
     ```sh
-    sudo mv services/bitwarden/data/vault.db{,.bak}
-    sudo rm -f services/bitwarden/data/vault.db-wal \
-      services/bitwarden/data/vault.db-shm
-    sudo cp <dump>.sqlite3 services/bitwarden/data/vault.db
+    BW_DATA=/mnt/vm-pool/apps/services/bitwarden/data
+    sudo mv "$BW_DATA/vault.db" "$BW_DATA/vault.db.bak"
+    sudo rm -f "$BW_DATA/vault.db-wal" "$BW_DATA/vault.db-shm"
+    sudo cp <dump>.sqlite3 "$BW_DATA/vault.db"
 
     # Verify integrity before starting.
-    sudo sqlite3 services/bitwarden/data/vault.db "PRAGMA integrity_check;"
+    sudo sqlite3 "$BW_DATA/vault.db" "PRAGMA integrity_check;"
 
     # bitwarden-init re-applies this on start; the rootless entrypoint
     # refuses to start if any file is owned by another UID/GID.
-    sudo chown -R 3126:3126 services/bitwarden/data
+    sudo chown -R 3126:3126 "$BW_DATA"
     ```
 
 6. Start the app after `integrity_check` returns `ok`:
@@ -326,7 +327,7 @@ Both paths were exercised in the synthetic test below.
 
 ### Synthetic validation
 
-Run on **2026-12-13** with rootless Podman 5.8.6 and the exact pinned images (`bitwarden/lite` 2026.11.0, `tiredofit/db-backup` 4.1.100, `busybox` 1.38.0), using the container settings from `compose.yaml` and synthetic data only. A throwaway TLS proxy stood in for Traefik, and the official Bitwarden CLI 2026.11.2 did the logins and item reads, which decrypt the user key and every item.
+Run on **2026-12-13** with rootless Podman 5.8.6 and the images pinned at the time (`bitwarden/lite` 2026.11.0, `tiredofit/db-backup` 4.1.100, `busybox` 1.38.0), using the container settings from `compose.yaml` on that date and synthetic data only. It is evidence for `bitwarden/lite` 2026.11.0, not for the 2026.11.3 digest `compose.yaml` pins now, and it predates the read-write sidecar mount from [#1420](https://github.com/DevSecNinja/truenas-apps/issues/1420): the sidecar ran with `./data` mounted `:ro`. A throwaway TLS proxy stood in for Traefik, and the official Bitwarden CLI 2026.11.2 did the logins and item reads, which decrypt the user key and every item.
 
 | Step | Result |
 | - | - |
