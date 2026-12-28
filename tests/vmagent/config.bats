@@ -123,8 +123,8 @@ s() { yq -r "$1" "${SCRAPE}"; }
 @test "the scrape jobs and labels keep the series names Alloy used on svlnas" {
     run s '.scrape_configs[].job_name'
     assert_output "$(printf '%s\n' integrations/node_exporter traefik gatus \
-        postgres_airtrail postgres_dawarich postgres_immich postgres_outline postgres_warehouse \
-        victoria-logs vector-syslog vmagent)"
+        postgres_airtrail postgres_dawarich postgres_immich postgres_outline \
+        victoria-logs vector-syslog vector vector-journal vmagent)"
     [ "$(s '.global.external_labels.host')" = "svlnas" ]
     [ "$(s '.global.scrape_interval')" = "60s" ]
     local job
@@ -141,7 +141,7 @@ s() { yq -r "$1" "${SCRAPE}"; }
 
 @test "each Postgres job scrapes its app's exporter over a network both containers join" {
     local app services_dir="${REPO_ROOT}/services"
-    for app in airtrail dawarich immich outline warehouse; do
+    for app in airtrail dawarich immich outline; do
         [ "$(s ".scrape_configs[] | select(.job_name == \"postgres_${app}\") | .static_configs[0].targets | join(\",\")")" = "${app}-db-exporter:9187" ] ||
             fail "postgres_${app}: target"
         [ "$(s ".scrape_configs[] | select(.job_name == \"postgres_${app}\") | .static_configs[0].labels.instance")" = "${app}-db" ] ||

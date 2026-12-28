@@ -40,6 +40,8 @@ Dozzle streams container logs through `/containers/{id}/logs`. Since socket-prox
 
 The proxy also sets `NETWORKS=1`. Dozzle v11.6.0's network panel calls Docker NetworkInspect (`GET /networks/{name}`), and without the flag the proxy answers 403 (seen for `adguard-backend` and `adguard-frontend`). Upstream's minimal socket-proxy example lists only `CONTAINERS`, `INFO` and `EVENTS`. Access stays read-only because `POST=0` blocks every network change.
 
+The proxy logs every request at `info`, so `docker logs dozzle-docker-proxy` and Dozzle show the full stream. Vector ships only its non-2xx and abnormally ended request lines, such as 403 denials, to VictoriaLogs; see [Vector § Pipeline and Filters](vector.md#pipeline-and-filters).
+
 ## Secrets
 
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):

@@ -182,6 +182,18 @@ together for recreation on deployment. No custom image publication is needed.
     native-code compromise containment or protection against browser zero-days.
     Complete DNS-rebinding protection has not been established.
 
+### Logging
+
+The app sets `LOGGER_LEVEL: INFO`. changedetection.io defaults to `DEBUG`
+and applies the level to the standard library loggers as well. At `DEBUG` it
+wrote about 28.3k lines a day, mostly `browser_config` `is_visual_capable` and
+`list_visual_browser_choices` lines on every page load, including the health
+check, plus per-fetch steps.
+
+`INFO`, `SUCCESS`, `WARNING` and `ERROR` lines stay. The HTTP access lines on
+stderr (about 4.3k a day) are unchanged. To debug a watch, set
+`LOGGER_LEVEL: DEBUG` (or `TRACE`) temporarily and redeploy.
+
 ## Secrets
 
 | Variable | Classification | Handling |

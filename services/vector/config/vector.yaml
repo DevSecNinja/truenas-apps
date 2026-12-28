@@ -22,6 +22,16 @@ sources:
     # 2-second retry made a re-read every 2 seconds per failing container.
     retry_backoff_secs: 60
 
+  # Vector's own metrics: events received, sent, discarded and failed per
+  # component, buffer fill and source errors. prometheus_exporter serves them.
+  self_metrics:
+    type: internal_metrics
+    scrape_interval_secs: 15
+    tags:
+      # No `host` tag (the container hostname): vmagent's external label
+      # host=svlnas names the host.
+      host_key: ""
+
 transforms:
   # Labels as Alloy's discovery.relabel "containers" set them.
   docker_shape:
@@ -72,6 +82,23 @@ transforms:
         !(.container == "vector" && match(string(.message) ?? "",
           r'configured logging driver does not support reading|using the .none. log driver'))
 
+  # Successful requests through five read-only socket proxies: the _ping
+  # health check every 5 s and Traefik's container inspects, about 99.9% of
+  # their lines. The proxies still log at info, so Dozzle and `docker logs`
+  # keep the full stream. Only an HAProxy httplog line with a 2xx status and
+  # the normal "----" termination state is dropped. Denials (403), other
+  # non-2xx answers, 2xx answers that ended abnormally (sD, CD: cut log and
+  # event streams) and any line this pattern does not match are kept.
+  docker_proxy_access:
+    type: filter
+    inputs:
+      - docker_filter
+    condition: |
+      !(match(string(.compose_service) ?? "",
+          r'^(traefik|dozzle|vector|gatus|homepage)-docker-proxy$') &&
+        match(string(.message) ?? "",
+          r'^\S+ \[[^\]]+\] proxy docker/socket -?\d+/-?\d+/-?\d+/-?\d+/\+?\d+ 2\d\d \+?\d+ \S+ \S+ ---- '))
+
   # The rest of a replay: lines up to 15 minutes old that were already
   # shipped. The cache keeps each key for 20 minutes, longer than the age
   # window plus the retry wait; 200,000 keys hold 20 minutes at about
@@ -79,7 +106,7 @@ transforms:
   docker_dedupe:
     type: dedupe
     inputs:
-      - docker_filter
+      - docker_proxy_access
     fields:
       match:
         - dedupe_key
@@ -97,6 +124,14 @@ transforms:
       del(.dedupe_key)
 
 sinks:
+  # Only Vector's own metrics. vmagent scrapes them (job `vector`) over
+  # victoria-backend; the port is not published.
+  self_metrics_exporter:
+    type: prometheus_exporter
+    inputs:
+      - self_metrics
+    address: 0.0.0.0:9598
+
   victorialogs:
     type: elasticsearch
     inputs:

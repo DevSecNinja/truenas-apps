@@ -548,10 +548,14 @@ The init container runs as root, chowns the volume paths to the service's UID:GI
     - "sh"
     - "-c"
     - |-
-      chown -Rv <UID>:<GID> /data
+      set -eo pipefail
+      mismatched=$$(find /data \( ! -user <UID> -o ! -group <GID> \) -exec chown -h <UID>:<GID> {} + -print | wc -l)
+      echo "<app>-init: $$mismatched paths under /data had another owner"
   volumes:
     - ./data:/data
 ```
+
+The `find` form chowns only paths whose owner differs and logs a single count line. `chown -Rv` logs one line per file on every deploy, which floods the log store and exposes file names in it, and plain `chown -R` still rewrites the ctime of every inode. `-h` changes a symlink itself, like busybox `chown -R`, instead of its target. `set -eo pipefail` keeps a failed chown fatal despite the pipe into `wc`. A count that stays above zero on every deploy means something keeps writing as another user.
 
 For services that only chown runtime-only paths (named Docker volumes, `./data/`), the `chmod 775/664` step and `FOWNER`/`DAC_OVERRIDE` capabilities can be omitted — only `CHOWN` is needed. Docker creates named volumes and `./data/` directories as `root:root 755`, so UID 0 is always the owner and can traverse them without `DAC_OVERRIDE`.
 
@@ -2693,6 +2697,8 @@ The `metrics.prometheus` block in `traefik.yml` enables `addRoutersLabels`, `add
 
 On svlnas, vmagent also scrapes the per-app **`postgres_exporter` sidecars** for AirTrail (`postgres_airtrail` job → `airtrail-db-exporter:9187`), Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), Outline (`postgres_outline` job → `outline-db-exporter:9187`), and Warehouse (`postgres_warehouse` job → `warehouse-db-exporter:9187`) at 60s intervals, with `instance=<app>-db`. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. vmagent keeps the per-table and per-index statistics (`pg_stat_user_tables_*`, `pg_stat_user_indexes_*`, `pg_statio_user_*`) from every exporter, including the warehouse (owner decision 2026-12-21). The exporters live in each app's own compose file. AirTrail, Dawarich, Immich, and Outline reuse that app's existing `*_DB_PASSWORD` secret; Warehouse's exporter connects as the dedicated `pg_monitor` role `dw_exporter` with `DW_EXPORTER_PASSWORD`. vmagent holds no DB credentials. Reachability is provided by joining vmagent to the five app backend networks (declared `external: true` in `services/vmagent/compose.yaml`), the same networks Alloy joined before; `_bootstrap` creates the internal `dawarich-backend` and `warehouse-backend` before vmagent and their apps. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; vmagent scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included: it uses MongoDB, not Postgres. The svlnas host metrics come from node_exporter with the same 23 collectors and `job=integrations/node_exporter` labels that Alloy's `prometheus.exporter.unix` used; `tests/vmagent/config.bats` pins the collector list. Alloy's GitHub repository statistics exporter (`prometheus.exporter.github`) was removed by owner decision and has no replacement.
 
+The warehouse job is the exception for now: `postgres_warehouse` is left out of `scrape.yml` until the warehouse's first deployment, because the undeployed exporter's name does not resolve and the target would only report `up == 0` (see [Warehouse rollout](services/warehouse.md#rollout-after-merge), [#1773](https://github.com/DevSecNinja/truenas-apps/issues/1773)). vmagent still joins `warehouse-backend`.
+
 Docker container logs are shipped on svlnas only. [Vector](services/vector.md) reads them, through its own read-only socket proxy, and writes them only to the local VictoriaLogs over `victoria-backend`. It sets the same labels Alloy used (`host`, `job=docker`, `container`, `compose_project`, `compose_service`) and applies the same drops: containers labelled `alloy.logs=false` and the warehouse Compose project. The label keeps its historical name; `tests/vector/config.bats` requires it on every service with `logging.driver: none`. Vector also drops replays after a log stream error: lines more than 15 minutes old, plus a 20-minute dedupe ([Vector § Replays After Stream Errors](services/vector.md#replays-after-stream-errors)). svlazext ships no container logs while the VM is offline. Query svlnas container logs in the VictoriaLogs UI, for example `{host="svlnas", job="docker", compose_service="dozzle"}`.
 
 The **host systemd journal** is shipped on svlnas only. `vector-journal` in the [Vector](services/vector.md) app reads it with the upstream `timberio/vector` Debian image's `journalctl` and writes it only to the local VictoriaLogs, with `job=journal`, `unit` (the systemd unit) and `identifier` (the syslog tag) as separate fields, stream fields `host,job,identifier`, sudo `runenv`/`submitenv` redaction and the same privacy drops as Alloy's former `cloud_filter`, plus a drop of `dccd` lines with secret-looking assignments ([Vector § Journal Pipeline](services/vector.md#journal-pipeline)). It runs as UID 3146 with the svlnas `systemd-journal` GID `102` via `group_add` and resumes from a cursor checkpoint in `./data/vector-journal`. Alloy could not do this on svlnas: the DHI Alloy image cannot read zstd-compressed journal entries. Query the svlnas journal in the VictoriaLogs UI, for example `{host="svlnas", job="journal", identifier="dccd"}`.
@@ -3005,6 +3011,7 @@ Services never mount `/var/run/docker.sock` directly. Instead, each gets its own
 - `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Dozzle, Vector).
 - The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
 - Separate proxy per service to prevent lateral movement
+- Logging: the proxies log every request at the image default `info`, so Dozzle and `docker logs` keep the full stream. Vector drops only successful request lines (2xx, normal termination) before VictoriaLogs, so denials and errors stay searchable there; see [Vector § Pipeline and Filters](services/vector.md#pipeline-and-filters).
 
 **Why one proxy per service instead of sharing?**
 
