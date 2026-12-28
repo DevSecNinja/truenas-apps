@@ -21,6 +21,16 @@ sources:
     # --since to extra_args: journalctl rejects it next to --after-cursor.
     since_now: true
 
+  # Vector's own metrics: events received, sent, discarded and failed per
+  # component, buffer fill and source errors. prometheus_exporter serves them.
+  self_metrics:
+    type: internal_metrics
+    scrape_interval_secs: 15
+    tags:
+      # No `host` tag (the container hostname): vmagent's external label
+      # host=svlnas names the host.
+      host_key: ""
+
 transforms:
   # Labels as Alloy's loki.relabel "journal" set them, plus the redaction of
   # sudo's runenv/submitenv arrays (stage.replace equivalent).
@@ -90,6 +100,14 @@ transforms:
         to_unix_timestamp(now()) - to_unix_timestamp(ts) <= 601200
 
 sinks:
+  # Only Vector's own metrics. vmagent scrapes them (job `vector-journal`)
+  # over victoria-backend; the port is not published.
+  self_metrics_exporter:
+    type: prometheus_exporter
+    inputs:
+      - self_metrics
+    address: 0.0.0.0:9598
+
   victorialogs:
     type: elasticsearch
     inputs:
