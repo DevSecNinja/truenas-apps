@@ -451,9 +451,12 @@ the Grafana Cloud plan:
 
 These streams still need care before the MCP servers roll out:
 
-- **Traefik access logs** (already shipped). Query strings can carry API
-    keys, for example from Dawarich third-party clients. Review this before
-    the rollout.
+- **Traefik access logs** (already shipped). Since #1700, Traefik drops
+    query strings and the `Authorization` header from the access log, and
+    routers with a credential in the path (Home Assistant webhooks, Pocket ID
+    recovery, TREK invites) disable their access logs. A new router with a
+    credential in its path must do the same; see
+    [Access Log](traefik.md#access-log).
 - **Any container log that prints tokens.**
 
 ### Logging and Metrics
