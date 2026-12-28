@@ -161,7 +161,7 @@ render_trek_compose() {
 	done
 }
 
-@test "compose: app container logs are discarded so path tokens never reach Alloy" {
+@test "compose: app container logs are discarded so path tokens never reach Vector" {
 	assert_compose_value '.services.trek.logging.driver' none
 }
 

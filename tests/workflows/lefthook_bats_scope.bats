@@ -125,14 +125,10 @@ assert_skips() {
     [ "${status}" -eq 0 ]
     assert_selects tests/airtrail/integration
     [ "${output}" != "${FULL_SUITE}" ]
-
-    run "${SCRIPT}" --print services/alloy/config/metrics.alloy
-    [ "${status}" -eq 0 ]
-    [ "${output}" != "${FULL_SUITE}" ]
 }
 
 @test "server compose overrides also select the dccd unit suite" {
-    run "${SCRIPT}" --print services/traefik-forward-auth/compose.svlazext.yaml services/alloy/compose.svlazext.yaml
+    run "${SCRIPT}" --print services/traefik-forward-auth/compose.svlazext.yaml services/traefik/compose.svlazext.yaml
     [ "${status}" -eq 0 ]
     assert_selects tests/dccd/unit tests/traefik-forward-auth
 }

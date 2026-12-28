@@ -402,7 +402,7 @@ approved.
 
 ## Image Selection: Docker Hardened Images
 
-DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/alloy/compose.yaml` (alloy), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
+DHI images at `dhi.io/<image>:<tag>` are preferred whenever the [catalog](https://hub.docker.com/hardened-images/catalog) lists the upstream: they provide hardened bases, signed SBOMs, and SLSA Build Level 3 provenance, and are free under the Community tier (Apache 2.0). This preference does not waive the exact-artifact maintenance and vulnerability review above. Pulls require `docker login dhi.io`; `scripts/dccd.sh` performs that login automatically when DHI credentials are present. The weekly Trivy image scan logs in with the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets and uploads the `dhi.io` results under their own code scanning category (`trivy-images-dhi`); without the secrets it reports those images as unscanned and leaves that category's alerts untouched. Current DHI consumers: `services/adguard/compose.yaml` (redis), `services/changedetection/compose.yaml` (playwright), `services/karakeep/compose.yaml` (playwright), `services/mosquitto/compose.yaml` (eclipse-mosquitto), `services/outline/compose.yaml` (redis), `services/traefik/compose.yaml` (traefik), `services/trek-export/compose.yaml` (python), `services/vector/compose.yaml` (vector), `services/vmagent/compose.yaml` (victoriametrics-vmagent, node-exporter).
 
 **When to use the upstream image instead.** DHI stays the default for every app whose upstream the catalog lists. Use the upstream image for an app only when, at adoption or review time, one of these holds:
 
@@ -488,7 +488,7 @@ For updates subject to the 14-day policy, the soak is enforced either way: image
 Hardened bases vary in how minimal they are:
 
 - **Debian-13 minimal** variants (e.g. `dhi.io/redis`, `dhi.io/traefik`) include `/bin/sh` (dash) but no `curl`, `wget`, `nc`, or `bash`.
-- **Binary-only** variants (e.g. `dhi.io/alloy`) ship _only_ the application binary — no shell, no probe utilities at all.
+- **Binary-only** variants (e.g. `dhi.io/alloy`, which the retired Alloy app used) ship _only_ the application binary — no shell, no probe utilities at all.
 
 For Debian-13-minimal images, when the application itself does not expose an HTTP probe binary, verify the listener via `/proc/net/tcp` (with `/proc/net/tcp6` as IPv6 fallback) using only `sh`:
 
@@ -507,7 +507,7 @@ healthcheck:
 
 The port is the listening port in **uppercase hex** (e.g. `12345` decimal → `3039`). Confirm `/bin/sh` is actually present (`docker run --rm --entrypoint sh <image> -c true`) before adopting this pattern.
 
-For binary-only images where no in-container probe is possible, set `healthcheck: { disable: true }` with a comment explaining why. `scripts/dccd.sh` (via `compose_up_wait_tolerant`) treats "no healthcheck" as successful once the container reaches `running`, so the deploy still completes. Pair this with external monitoring (Gatus + Traefik logs + the application's self-metrics) for actual liveness signal. The canonical example is `services/alloy/compose.yaml`.
+For binary-only images where no in-container probe is possible, set `healthcheck: { disable: true }` with a comment explaining why. `scripts/dccd.sh` (via `compose_up_wait_tolerant`) treats "no healthcheck" as successful once the container reaches `running`, so the deploy still completes. Pair this with external monitoring (Gatus + Traefik logs + the application's self-metrics) for actual liveness signal. The canonical example is `services/vmagent/compose.yaml`.
 
 ## Volume Permissions: Init Container Pattern
 
@@ -555,7 +555,7 @@ The init container runs as root, chowns the volume paths to the service's UID:GI
 
 For services that only chown runtime-only paths (named Docker volumes, `./data/`), the `chmod 775/664` step and `FOWNER`/`DAC_OVERRIDE` capabilities can be omitted — only `CHOWN` is needed. Docker creates named volumes and `./data/` directories as `root:root 755`, so UID 0 is always the owner and can traverse them without `DAC_OVERRIDE`.
 
-**Exception — external bind-mount paths with non-root ownership:** If the bind-mount source is a host directory owned by a non-root user (e.g., a TrueNAS dataset with `truenas_admin:truenas_admin 770`), UID 0 inside the container matches neither owner nor group and has no permissions. Busybox `chown -Rv` opens the directory before chowning it, which fails without `DAC_OVERRIDE`. Add `DAC_OVERRIDE` to any init container that chowns such a path. When the init only needs to traverse a directory it cannot read, as `alloy-init` does for the mode `0700` `./data/data` that Alloy creates, `DAC_READ_SEARCH` is enough; `DAC_OVERRIDE` is needed when the init must also write there.
+**Exception — external bind-mount paths with non-root ownership:** If the bind-mount source is a host directory owned by a non-root user (e.g., a TrueNAS dataset with `truenas_admin:truenas_admin 770`), UID 0 inside the container matches neither owner nor group and has no permissions. Busybox `chown -Rv` opens the directory before chowning it, which fails without `DAC_OVERRIDE`. Add `DAC_OVERRIDE` to any init container that chowns such a path. When the init only needs to traverse a directory it cannot read, `DAC_READ_SEARCH` is enough; `DAC_OVERRIDE` is needed when the init must also write there.
 
 **Exceptions — images that manage their own permissions:**
 
@@ -576,7 +576,6 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard | `adguard-init` | `./data/work`, `./data/conf` |
 | adguard | `adguard-unbound-init` | `./data/unbound` (generated template output) |
 | airtrail | `airtrail-init` | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config` |
-| alloy | `alloy-init` | `./data` (WAL + queue, + `DAC_READ_SEARCH` because Alloy creates `./data/data` mode 0700); svlazext only |
 | changedetection | `changedetection-init` | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=` |
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |
@@ -1021,7 +1020,7 @@ dps-bad -l
 deployment summary and both checks are clean.
 
 A change to a single network can limit `apps` to the projects with a container
-on that network, always including Traefik, Alloy and vmagent when they join it, and
+on that network, always including Traefik and vmagent when they join it, and
 `nets` to that network. Taking every app down is slower but cannot miss a
 consumer.
 
@@ -1045,8 +1044,7 @@ retirement.
 
 The egress check logs only `OK` or `FAIL` with a fixed reason. It never prints
 the DDNS hostname or either public IP, because container logs are shipped
-unredacted: on svlnas, Vector ships them only to the local VictoriaLogs; on
-svlazext, Alloy ships them to Grafana Cloud.
+unredacted: on svlnas, Vector ships them only to the local VictoriaLogs.
 It reads `DDNS_DOMAIN` from its environment at run
 time, so the hostname is not stored in the container's `Cmd` either. It counts
 only the A records in the answer. Before this, BusyBox `nslookup`'s own resolver
@@ -1245,8 +1243,7 @@ TREK's browser router.
     `x-api-key` to Immich.
 
 Where to look: Traefik container logs (`docker logs traefik`; on svlnas also
-forwarded by Vector to the local VictoriaLogs, on svlazext by Alloy to Grafana
-Cloud Loki) filtered on the pair's router (`dawarich-api-trek`
+forwarded by Vector to the local VictoriaLogs) filtered on the pair's router (`dawarich-api-trek`
 or `airtrail-api-trek`) or on sources from the `api-*` subnets, and the router's
 metrics in the VictoriaMetrics UI.
 
@@ -2000,7 +1997,7 @@ unchanged; this is not a general UI/API bypass.
 Public `trek-rtr` disables only its own access logs with
 `observability.accesslogs=false`. Shared Traefik's `400-599` access logs drop
 query strings, but a rejected invitation `token` sits in the path
-(`/api/auth/invite/:token`), and Alloy forwards log lines without redaction.
+(`/api/auth/invite/:token`), and Vector forwards log lines to VictoriaLogs without redaction.
 App redaction cannot protect that path at the proxy.
 TREK therefore loses public-router access diagnostics, not app `LOG_LEVEL=info`,
 health checks, metrics, or backup receipts; other routers are unchanged.
@@ -2174,8 +2171,7 @@ No router serves the write path.
 
 [Vector](services/vector.md) ships svlnas Docker container logs (`vector`),
 the svlnas systemd journal (`vector-journal`) and the TrueNAS middleware and
-audit logs (`vector-syslog`) to VictoriaLogs. Alloy no longer runs on
-svlnas. Vector has no UI, no Homepage tile and no DNS record. The only
+audit logs (`vector-syslog`) to VictoriaLogs. Vector has no UI, no Homepage tile and no DNS record. The only
 published port is `vector-syslog`'s `127.0.0.1:5514/tcp`, on loopback only,
 for TrueNAS's remote syslog; nothing on the LAN can reach it. Logs are read
 in the [VictoriaLogs UI](#victoria-network-and-access-model).
@@ -2216,7 +2212,7 @@ header, so no DNS record is needed.
 ### vmagent Network and Access Model
 
 [vmagent](services/vmagent.md) and node_exporter collect the svlnas metrics
-and write them to VictoriaMetrics. Alloy no longer runs on svlnas.
+and write them to VictoriaMetrics.
 vmagent has no UI, no Homepage tile and no DNS record, and no container
 publishes a host port. Metrics are read in the
 [VictoriaMetrics UI](#victoria-network-and-access-model).
@@ -2562,7 +2558,6 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | Router | Health path | Note |
 | - | - | - |
 | `adguard-monitor` | `/` | |
-| `alloy-monitor` | `/-/ready` | svlazext only, Host `alloy-ext` |
 | `bitwarden-monitor` | `/alive` | Gatus URL changed from `/`; matches the container healthcheck |
 | `changedetection-monitor` | `/static/favicons/favicon-32x32.png` | Bundled static asset; the main router uses `chain-auth@file` |
 | `dawarich-monitor` | `/api/v1/health` | |
@@ -2660,7 +2655,7 @@ Other container attempting to use monitoring entrypoint:
 
 ### Metrics Scrape Entrypoint
 
-The metrics collector on each host scrapes Traefik's Prometheus metrics over a second internal entrypoint, `metrics`, listening on port 8082: [vmagent](services/vmagent.md) on svlnas and Alloy on svlazext. The entrypoint is **not host-published**: only containers on a Docker network Traefik joins can reach it. An entrypoint-level `metrics-ipallowlist@file` middleware further restricts source IPs to the collectors' pinned subnets: `vmagent-frontend` (`172.30.100.144/29`, `services/vmagent/compose.yaml`) and `alloy-frontend` (`172.30.100.8/29`, `services/alloy/compose.yaml`). This mirrors the Gatus monitoring-entrypoint security model (unpublished port, Docker network isolation and an entrypoint-level `ipAllowList`).
+[vmagent](services/vmagent.md) on svlnas scrapes Traefik's Prometheus metrics over a second internal entrypoint, `metrics`, listening on port 8082. svlazext has the same entrypoint but no collector while the VM is offline; [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768) tracks one for when the VM returns. The entrypoint is **not host-published**: only containers on a Docker network Traefik joins can reach it. An entrypoint-level `metrics-ipallowlist@file` middleware further restricts source IPs to the collector's pinned subnet: `vmagent-frontend` (`172.30.100.144/29`, `services/vmagent/compose.yaml`). This mirrors the Gatus monitoring-entrypoint security model (unpublished port, Docker network isolation and an entrypoint-level `ipAllowList`).
 
 The `/metrics` router comes from the file provider, not the internal provider.
 `metrics.prometheus.manualRouting: true` stops Traefik from generating
@@ -2675,7 +2670,7 @@ could therefore be applied before the middleware existed. Traefik v3.7.19 then
 logged `middleware "metrics-ipallowlist@file" does not exist` and disabled the
 router until the file configuration loaded. A disposable test confirmed the
 window fails closed (404 for allowed and denied clients) and heals on its own
-(then 200 for Alloy, 403 for others). Now the router and the middleware arrive
+(then 200 for the collector, 403 for others). Now the router and the middleware arrive
 in the same file-provider configuration.
 
 - **Priority:** `2147483647`, because routers without explicit entrypoints also
@@ -2690,24 +2685,24 @@ in the same file-provider configuration.
     routers fail closed and recover the same way. No startup error has been
     observed for it.
 
-The `metrics.prometheus` block in `traefik.yml` enables `addRoutersLabels`, `addServicesLabels`, and `addEntryPointsLabels` so per-router, per-service, and per-entrypoint cardinality is exposed. Each host's collector scrapes the local Traefik instance: vmagent over `vmagent-frontend` on svlnas, and Alloy (`services/alloy/config/metrics.alloy`) over `alloy-frontend` on svlazext, which Traefik's `compose.svlazext.yaml` lists in its network list. Both use `job=traefik` and `instance` set to the host name. svlnas keeps the `traefik_(router|service|entrypoint)_request_duration_seconds_bucket` histograms for p95/p99 latency per router; svlazext drops the buckets, keeping `_count` and `_sum`, to stay inside Grafana Cloud Free's active-series budget (see [Grafana Alloy § Grafana Cloud Series Budget (svlazext)](services/alloy.md#grafana-cloud-series-budget-svlazext)).
+The `metrics.prometheus` block in `traefik.yml` enables `addRoutersLabels`, `addServicesLabels`, and `addEntryPointsLabels` so per-router, per-service, and per-entrypoint cardinality is exposed. vmagent scrapes the svlnas Traefik over `vmagent-frontend` with `job=traefik` and `instance` set to the host name. It keeps the `traefik_(router|service|entrypoint)_request_duration_seconds_bucket` histograms for p95/p99 latency per router.
 
-On svlnas, vmagent also scrapes the per-app **`postgres_exporter` sidecars** for AirTrail (`postgres_airtrail` job → `airtrail-db-exporter:9187`), Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), Outline (`postgres_outline` job → `outline-db-exporter:9187`), and Warehouse (`postgres_warehouse` job → `warehouse-db-exporter:9187`) at 60s intervals, with `instance=<app>-db`. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. vmagent keeps the per-table and per-index statistics (`pg_stat_user_tables_*`, `pg_stat_user_indexes_*`, `pg_statio_user_*`) from every exporter, including the warehouse (owner decision 2026-12-21). The exporters live in each app's own compose file. AirTrail, Dawarich, Immich, and Outline reuse that app's existing `*_DB_PASSWORD` secret; Warehouse's exporter connects as the dedicated `pg_monitor` role `dw_exporter` with `DW_EXPORTER_PASSWORD`. vmagent holds no DB credentials. Reachability is provided by joining vmagent to the five app backend networks (declared `external: true` in `services/vmagent/compose.yaml`), the same networks Alloy joined before; `_bootstrap` creates the internal `dawarich-backend` and `warehouse-backend` before vmagent and their apps. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; vmagent scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included: it uses MongoDB, not Postgres. The svlnas host metrics come from node_exporter with the same 23 collectors and `job=integrations/node_exporter` labels as Alloy's `prometheus.exporter.unix`, which now runs on svlazext only. Alloy's GitHub repository statistics exporter (`prometheus.exporter.github`) was removed by owner decision and has no replacement.
+On svlnas, vmagent also scrapes the per-app **`postgres_exporter` sidecars** for AirTrail (`postgres_airtrail` job → `airtrail-db-exporter:9187`), Dawarich (`postgres_dawarich` job → `dawarich-db-exporter:9187`), Immich (`postgres_immich` job → `immich-db-exporter:9187`), Outline (`postgres_outline` job → `outline-db-exporter:9187`), and Warehouse (`postgres_warehouse` job → `warehouse-db-exporter:9187`) at 60s intervals, with `instance=<app>-db`. Each sidecar runs with `--web.disable-exporter-metrics`, so it exports only PostgreSQL (`pg_*`) and scrape-status metrics, not the exporter's own Go runtime and process series. vmagent keeps the per-table and per-index statistics (`pg_stat_user_tables_*`, `pg_stat_user_indexes_*`, `pg_statio_user_*`) from every exporter, including the warehouse (owner decision 2026-12-21). The exporters live in each app's own compose file. AirTrail, Dawarich, Immich, and Outline reuse that app's existing `*_DB_PASSWORD` secret; Warehouse's exporter connects as the dedicated `pg_monitor` role `dw_exporter` with `DW_EXPORTER_PASSWORD`. vmagent holds no DB credentials. Reachability is provided by joining vmagent to the five app backend networks (declared `external: true` in `services/vmagent/compose.yaml`), the same networks Alloy joined before; `_bootstrap` creates the internal `dawarich-backend` and `warehouse-backend` before vmagent and their apps. Dawarich's Rails exporter is disabled with `PROMETHEUS_EXPORTER_ENABLED=false`; vmagent scrapes only `postgres_dawarich` from `dawarich-db-exporter`, not the application container. Unifi is intentionally **not** included: it uses MongoDB, not Postgres. The svlnas host metrics come from node_exporter with the same 23 collectors and `job=integrations/node_exporter` labels that Alloy's `prometheus.exporter.unix` used; `tests/vmagent/config.bats` pins the collector list. Alloy's GitHub repository statistics exporter (`prometheus.exporter.github`) was removed by owner decision and has no replacement.
 
-Docker container logs are shipped per host. On svlnas, [Vector](services/vector.md) reads them, through its own read-only socket proxy, and writes them only to the local VictoriaLogs over `victoria-backend`. It sets the same labels Alloy uses (`host`, `job=docker`, `container`, `compose_project`, `compose_service`) and applies the same drops: `alloy.logs=false` containers and the warehouse Compose project. Vector also drops replays after a log stream error: lines more than 15 minutes old, plus a 20-minute dedupe ([Vector § Replays After Stream Errors](services/vector.md#replays-after-stream-errors)). Alloy no longer runs on svlnas. On svlazext, Alloy's `loki.source.docker` ships container logs to Grafana Cloud with its own 167-hour limit, and its `discovery.relabel "containers"` still drops every svlnas target after setting the `host` label. Query svlnas container logs in the VictoriaLogs UI, for example `{host="svlnas", job="docker", compose_service="dozzle"}`.
+Docker container logs are shipped on svlnas only. [Vector](services/vector.md) reads them, through its own read-only socket proxy, and writes them only to the local VictoriaLogs over `victoria-backend`. It sets the same labels Alloy used (`host`, `job=docker`, `container`, `compose_project`, `compose_service`) and applies the same drops: containers labelled `alloy.logs=false` and the warehouse Compose project. The label keeps its historical name; `tests/vector/config.bats` requires it on every service with `logging.driver: none`. Vector also drops replays after a log stream error: lines more than 15 minutes old, plus a 20-minute dedupe ([Vector § Replays After Stream Errors](services/vector.md#replays-after-stream-errors)). svlazext ships no container logs while the VM is offline. Query svlnas container logs in the VictoriaLogs UI, for example `{host="svlnas", job="docker", compose_service="dozzle"}`.
 
-The **host systemd journal** is also shipped per host. On svlnas, `vector-journal` in the [Vector](services/vector.md) app reads it with the upstream `timberio/vector` Debian image's `journalctl` and writes it only to the local VictoriaLogs, with `job=journal`, `unit` (the systemd unit) and `identifier` (the syslog tag) as separate fields, stream fields `host,job,identifier`, sudo `runenv`/`submitenv` redaction and the same privacy drops as Alloy's `cloud_filter`, plus a drop of `dccd` lines with secret-looking assignments ([Vector § Journal Pipeline](services/vector.md#journal-pipeline)). It runs as UID 3146 with the svlnas `systemd-journal` GID `102` via `group_add` and resumes from a cursor checkpoint in `./data/vector-journal`. Alloy could not do this on svlnas: the DHI Alloy image cannot read zstd-compressed journal entries. Query the svlnas journal in the VictoriaLogs UI, for example `{host="svlnas", job="journal", identifier="dccd"}`.
+The **host systemd journal** is shipped on svlnas only. `vector-journal` in the [Vector](services/vector.md) app reads it with the upstream `timberio/vector` Debian image's `journalctl` and writes it only to the local VictoriaLogs, with `job=journal`, `unit` (the systemd unit) and `identifier` (the syslog tag) as separate fields, stream fields `host,job,identifier`, sudo `runenv`/`submitenv` redaction and the same privacy drops as Alloy's former `cloud_filter`, plus a drop of `dccd` lines with secret-looking assignments ([Vector § Journal Pipeline](services/vector.md#journal-pipeline)). It runs as UID 3146 with the svlnas `systemd-journal` GID `102` via `group_add` and resumes from a cursor checkpoint in `./data/vector-journal`. Alloy could not do this on svlnas: the DHI Alloy image cannot read zstd-compressed journal entries. Query the svlnas journal in the VictoriaLogs UI, for example `{host="svlnas", job="journal", identifier="dccd"}`.
 
 The **TrueNAS middleware and audit logs**, which syslog-ng writes past the journal, reach the local VictoriaLogs through `vector-syslog` in the [Vector](services/vector.md) app: TrueNAS's remote syslog sends them over loopback, and Vector keeps only TrueNAS's own programs, applies the same redaction and privacy drops as `vector-journal`, stores audit records as allowlisted `audit_*` fields only and labels them `job=truenas` ([Vector § TrueNAS Syslog Pipeline](services/vector.md#truenas-syslog-pipeline)).
 
-On svlazext, Alloy tails the host journal via `loki.source.journal` in `services/alloy/config/journal.alloy`, so `dccd.sh` deploy logs (already emitted to journald via `logger -t dccd`) and host-level signals not visible from container logs — sshd auth events, smartd disk warnings, kernel/OOM messages, ZFS events — land in Loki alongside container logs. Alloy no longer runs on svlnas. The base `compose.yaml` runs `config.alloy` alone; `compose.svlazext.yaml` overrides `command` to run the whole `/etc/alloy` directory, so `metrics.alloy` and `journal.alloy` load there, and `journal.alloy` forwards to `config.alloy`'s `cloud_filter`. The component reads `/var/log/journal` directly: `compose.svlazext.yaml` bind-mounts the persistent journal directory, `/run/log/journal`, and `/etc/machine-id` read-only into the container, and `group_add` adds the svlazext `systemd-journal` group GID (`999`) to UID 3125 so it can read mode-0640 journal files owned by `root:systemd-journal`. The GID is hardcoded in the per-host override, the same pattern as `HOSTNAME_OVERRIDE`, since `secret.sops.env` decrypts to the same plaintext on every host and so cannot carry per-host values. The pipeline promotes `__journal_syslog_identifier`, `__journal__transport`, and `__journal_priority_keyword` to indexed labels (`syslog_identifier`, `transport`, `level`) alongside the static `host`, `instance=$HOSTNAME_OVERRIDE`, and `job=integrations/node_exporter`. The `unit` label is populated transport-aware: when `transport=syslog` it takes `__journal_syslog_identifier`, otherwise it takes `__journal__systemd_unit`. This split exists because TrueNAS' cron spawns the user shell inside a transient `session-<N>.scope` unit, so `__journal__systemd_unit` is set to that scope rather than empty for `dccd.sh` lines; preferring the syslog identifier when transport is syslog makes `dccd` (and any other `logger -t …` producer) selectable from the Grafana Cloud "Linux Server / Logs" dashboard's `unit` dropdown, while real services (`sshd.service`, `smartd.service`, etc.) continue to use their proper unit names because they don't use the syslog transport — the same `job`/`instance` pair carried by the host metrics stream, so Grafana Cloud's "Linux Server" integration "Logs" dashboard works against this Alloy without modification. `__journal__boot_id` is intentionally **not** promoted (bounded but a fresh stream per reboot accumulates over months); every other journal field stays on the log line, keeping Loki stream cardinality flat. Four `loki.process` stages run on the stream, in order: a `stage.replace` replaces every complete `"runenv":[...]` and `"submitenv":[...]` array in sudo audit records with the string `"<redacted>"`; a fail-closed `stage.drop` discards any line where either key is still followed by anything other than a string, such as a truncated array (counted in `loki_process_dropped_lines_total{reason="sudo_env_unredacted"}`); a `match` stage suppresses high-volume, zero-signal `pam_unix .* session (opened|closed)` messages from `CRON` and `systemd-logind`; and a 167h stale-entry `drop` stage matches the docker pipeline's Cloud Free 168h ingest-window protection. `runargv` is shipped unredacted, so host scripts must never put secrets on argv (see [Infrastructure § Sudo Audit Logging and Secret Hygiene](INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)). Both the container and journal pipelines then pass through `loki.process "cloud_filter"`, the only component that forwards to `loki.write.grafana_cloud`. It drops warehouse container logs and journal audit records that could carry ad-hoc SQL (SQL clients and every `docker` or `podman` `exec` or `run`), which keeps personal warehouse data out of Grafana Cloud (see [Grafana Alloy § Off-Site Filter for Warehouse Data](services/alloy.md#off-site-filter-for-warehouse-data)). The source itself is capped with `max_age = "12h0m0s"` so a fresh tail (first start, or after losing its cursor) cannot read far enough back to produce rejected batches. The component's read cursor lives at `/var/lib/alloy/data/<component>/positions.yml` (already on the chowned `./data` mount), so restarts resume cleanly. Both hosts have persistent journaling enabled. svlazext routes its journal through Alloy to Grafana Cloud; the svlnas journal reaches only the local VictoriaLogs.
+svlazext ships no journal while the VM is offline. Alloy shipped it to Grafana Cloud until both were retired ([#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765)); [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768) tracks svlazext's own Vector, vmagent and Victoria stack for when the VM returns. Both hosts have persistent journaling enabled.
 
 **Subnets and entrypoints in use:**
 
 | Entrypoint | Port | Source range allowed | Purpose |
 | - | - | - | - |
 | `monitoring` | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks |
-| `metrics` | 8082 | `vmagent-frontend` (`172.30.100.144/29`) and `alloy-frontend` (`172.30.100.8/29`) | Prometheus scrape of Traefik: vmagent on svlnas, Alloy on svlazext |
+| `metrics` | 8082 | `vmagent-frontend` (`172.30.100.144/29`) | Prometheus scrape of Traefik by vmagent on svlnas |
 | `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`) | [Internal API gateway](#internal-api-gateway) |
 
 **Configuration locations (keep in sync when changing the subnet):**
@@ -2715,11 +2710,9 @@ On svlazext, Alloy tails the host journal via `loki.source.journal` in `services
 | File | What to update |
 | - | - |
 | `services/vmagent/compose.yaml` | `vmagent-frontend` network `ipam.config[0].subnet` |
-| `services/alloy/compose.yaml` | `alloy-frontend` network `ipam.config[0].subnet` |
 | `services/traefik/config/rules/middlewares.yml` | `metrics-ipallowlist.ipAllowList.sourceRange` |
 | `services/traefik/config/traefik.yml` | `metrics` entrypoint address + `metrics.prometheus` |
 | `services/vmagent/config/scrape.yml` | `traefik` job target host:port |
-| `services/alloy/config/metrics.alloy` | `prometheus.scrape "traefik"` target host:port |
 | `services/_bootstrap/compose.yaml` | `api-trek` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-trek` `ipv4_address` (`172.30.100.38`) |
 | `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange` |
@@ -2804,7 +2797,7 @@ Serial and Web Bluetooth (ESPHome) are separate features and not restricted.
 
 **Audited without a grant** (shared deny-all): changedetection.io, Dozzle,
 Gatus, AdGuard Home, Excalidraw, MeTube, sqlite-web, Open Archiver,
-traefik-forward-auth, Homepage, TubeSync, Alloy, the Traefik dashboard,
+traefik-forward-auth, Homepage, TubeSync, the Traefik dashboard,
 echo-server, Bitwarden Lite (QR codes are display-only, billing uses Stripe card
 elements rather than PaymentRequest, and WebAuthn is not `usb`), Pocket ID
 (WebAuthn, not WebUSB), Karakeep, Outline, Plex and UniFi.
@@ -2932,7 +2925,7 @@ by the listed router.
 **Audited without an exemption.** A source review found no need for any of the
 seven in normal use:
 
-- AdGuard, Alloy, changedetection.io, Dozzle, draw.io, echo-server, ESPHome,
+- AdGuard, changedetection.io, Dozzle, draw.io, echo-server, ESPHome,
     Excalidraw, Gatus, Homepage, Pocket ID, TubeSync and traefik-forward-auth.
 - Bitwarden: hash routing and GUIDs.
 - Dawarich: photo IDs are not encoded.
@@ -3005,7 +2998,7 @@ Services never mount `/var/run/docker.sock` directly. Instead, each gets its own
 
 - `CONTAINERS=1` — read container metadata only
 - `POST=0` — read-only, no mutations (Homepage)
-- `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Alloy, Dozzle, Vector).
+- `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Dozzle, Vector).
 - The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
 - Separate proxy per service to prevent lateral movement
 
@@ -3138,7 +3131,7 @@ prove that old containers or their monitoring labels have disappeared.
 
     `tests/dccd/unit/server_override_config_hash.bats` renders every `services/*/compose.*.yaml` override with its base (`docker compose -f compose.yaml -f compose.<server>.yaml config --format json`) and fails when a service that has `config.sha256` in the base loses it, or gets a different `config.watch`, in the merged model. The pre-commit bats hook runs this suite when any `services/*/compose.*.yaml` file changes.
 
-    Apps that do not watch their config files rely on this label for config changes to take effect. Alloy only reloads `config.alloy` on `SIGHUP` or a `POST` to `/-/reload` ([Grafana docs](https://grafana.com/docs/alloy/latest/reference/cli/run/#update-the-configuration-file)), so the `config.sha256` label is what applies config edits on each deploy.
+    Apps that do not watch their config files rely on this label for config changes to take effect: the `config.sha256` label is what applies config edits on each deploy.
 
 ## Directory Conventions
 

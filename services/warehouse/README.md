@@ -109,8 +109,8 @@ Compose health check is disabled; liveness is monitored through vmagent's
 `_bootstrap` creates `warehouse-backend` as an internal network, the same as
 `dawarich-backend`, and both this stack and vmagent declare it
 `external: true`. vmagent can therefore join it regardless of deploy order.
-vmagent runs on svlnas only, like the warehouse, and Alloy no longer joins the
-network on either host. See the [vmagent README](vmagent.md).
+vmagent runs on svlnas only, like the warehouse. See the
+[vmagent README](vmagent.md).
 
 ### Database Roles
 
@@ -1541,7 +1541,7 @@ On `svlnas`, the aliases must already be sourced from
     - `warehouse-load` exited `0`; the backup starts only after it.
     - `warehouse-db-backup` exited `0` and the `dccd-all` backup check confirms
         job `01`.
-    - `up{job="postgres_warehouse"}` is `1` in Grafana Cloud.
+    - `up{job="postgres_warehouse"}` is `1` in the VictoriaMetrics UI.
 
 ### Loader Rollout
 

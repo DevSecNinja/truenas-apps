@@ -224,3 +224,25 @@ q() { yq -r "$1" "${COMPOSE}"; }
         refute_line --regexp 'entrypoints=https'
     done
 }
+
+@test "every logging-disabled service opts out of Vector's Docker log tail" {
+    # Docker's none driver has no log reader, so a tail fails with HTTP 501
+    # and Vector retries it. docker_logs cannot see the driver; docker_filter
+    # drops on the alloy.logs=false label, named after the collector that
+    # introduced it.
+    run yq -r '.transforms.docker_shape.source' "${CONFIG}"
+    assert_output --partial '.opt_out = .label."alloy.logs"'
+    run yq -r '.transforms.docker_filter.condition' "${CONFIG}"
+    assert_output --partial '(string(.opt_out) ?? "") != "false"'
+    local file service count found=0 missing=()
+    local query='.services // {} | to_entries[] | select(.value.logging.driver == "none") | .key + " " + (((.value.labels // []) | map(select(. == "alloy.logs=false")) | length) | tostring)'
+    for file in "${REPO_ROOT}"/services/*/compose*.yaml; do
+        while read -r service count; do
+            [[ -n "${service}" ]] || continue
+            found=$((found + 1))
+            [[ "${count}" -gt 0 ]] || missing+=("${file#"${REPO_ROOT}"/}:${service}")
+        done < <(yq -r "${query}" "${file}")
+    done
+    [[ "${found}" -gt 0 ]] || fail "no logging.driver: none service found; the guard would be vacuous"
+    [[ ${#missing[@]} -eq 0 ]] || fail "missing alloy.logs=false: ${missing[*]}"
+}

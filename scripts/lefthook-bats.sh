@@ -93,9 +93,9 @@ for file in "$@"; do
     services/airtrail/* | tests/airtrail/*) pick "tests/airtrail/integration" ;;
     services/unifi/* | tests/unifi/*) pick "tests/unifi" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
-    services/adguard/compose*.yaml | services/alloy/compose*.yaml) pick "tests/dccd/unit" ;;
+    services/adguard/compose*.yaml) pick "tests/dccd/unit" ;;
     # Shared DNS records and the collector configs: only the tests that read them.
-    services/adguard/config/unbound/* | services/alloy/config/*.alloy | services/vmagent/config/*) ;;
+    services/adguard/config/unbound/* | services/vmagent/config/*) ;;
     services/*/compose*.yaml | services/*/compose*.yml | services/*/docker-compose*.yaml | services/*/docker-compose*.yml) ;; # readers and Compose-wide tests only
     *) full=true ;;
     esac

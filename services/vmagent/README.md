@@ -3,26 +3,28 @@
 [vmagent](https://docs.victoriametrics.com/victoriametrics/vmagent/) and
 [node_exporter](https://github.com/prometheus/node_exporter) collect the
 svlnas metrics and write them to the local [VictoriaMetrics](victoria.md).
-They replace Grafana Alloy's metrics pipeline on svlnas: host metrics,
+They replaced Grafana Alloy's metrics pipeline on svlnas: host metrics,
 Traefik, the five PostgreSQL exporters and the local stores. vmagent is the
 metrics counterpart of [Vector](vector.md), which took over the svlnas logs.
-svlazext keeps Alloy for its metrics; see [Alloy](alloy.md). Tracked in
+Alloy and Grafana Cloud are retired
+([#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765)); svlazext
+ships no metrics while the VM is offline. Tracked in
 [#1612](https://github.com/DevSecNinja/truenas-apps/issues/1612), part of
 [#1523](https://github.com/DevSecNinja/truenas-apps/issues/1523).
 
 ## Why
 
-- **One collector per signal.** Vector ships the svlnas logs. With vmagent
-    shipping the metrics, Alloy no longer runs on svlnas; see
-    [Alloy § Removal from svlnas](alloy.md#removal-from-svlnas).
+- **One collector per signal.** Vector ships the svlnas logs and vmagent
+    ships the metrics. Alloy was removed from svlnas in #1766 and retired in
+    #1765.
 - **Data stays at home.** svlnas metrics go only to the local
     VictoriaMetrics, over an internal network. The owner's agent queries them
     there through the read-only Victoria MCP servers planned in the
     [Victoria roadmap](victoria.md#roadmap).
 - **Same series.** node_exporter is the library that Alloy's
-    `prometheus.exporter.unix` embeds. vmagent scrapes the same targets with
-    the same `host`, `instance` and `job` labels, so existing queries and
-    dashboards keep working. See [Parity With Alloy](#parity-with-alloy).
+    `prometheus.exporter.unix` embedded. vmagent scrapes the same targets with
+    the same `host`, `instance` and `job` labels that Alloy used, so existing
+    queries keep working. See [Parity With Alloy](#parity-with-alloy).
 - **Owner decisions:**
     - Per-table and per-index PostgreSQL statistics stay (2026-12-21). No
         metric is dropped.
@@ -38,16 +40,11 @@ svlazext keeps Alloy for its metrics; see [Alloy](alloy.md). Tracked in
 - `services/vmagent/secret.sops.env`: encrypted `DOMAINNAME`.
 - `services/traefik/compose.yaml`: Traefik joins `vmagent-frontend`.
 - `services/traefik/config/rules/middlewares.yml`: `metrics-ipallowlist`
-    admits `vmagent-frontend` (`172.30.100.144/29`) next to `alloy-frontend`
-    (`172.30.100.8/29`).
-- `services/alloy/config/config.alloy`, `services/alloy/config/metrics.alloy`,
-    `services/alloy/compose.yaml` and `services/alloy/compose.svlazext.yaml`:
-    the Alloy metrics pipeline moves to `metrics.alloy` and loads on svlazext
-    only; see [Alloy](alloy.md).
+    admits only `vmagent-frontend` (`172.30.100.144/29`).
 - `truenas-apps.json`: registry key `vmagent` (account `svc-app-vmagent`,
     UID/GID 3149, `admin_group_member: false`).
-- `tests/vmagent/config.bats` and the updated Alloy, AirTrail, warehouse,
-    workflow and registry tests: see [Tests](#tests).
+- `tests/vmagent/config.bats` and the AirTrail, warehouse, workflow and
+    registry tests: see [Tests](#tests).
 
 ## Access
 
@@ -97,12 +94,13 @@ filesystem, a memory limit and `pids_limit: 100`. vmagent adds a `/tmp`
 tmpfs. `vmagent-init` mounts only `./data`.
 
 node_exporter starts with `--collector.disable-defaults` and enables exactly
-the 23 collectors of Alloy's `prometheus.exporter.unix`: `conntrack`, `cpu`,
+the 23 collectors that Alloy's `prometheus.exporter.unix` used: `conntrack`, `cpu`,
 `diskstats`, `edac`, `filefd`, `filesystem`, `hwmon`, `loadavg`, `meminfo`,
 `netdev`, `netstat`, `nvme`, `os`, `pressure`, `sockstat`, `softnet`, `stat`,
 `thermal_zone`, `time`, `timex`, `uname`, `vmstat` and `zfs`. The filesystem
-type, mount point and network device excludes are copied from
-`metrics.alloy`.
+type, mount point and network device excludes were copied from Alloy's
+former `metrics.alloy`. `tests/vmagent/config.bats` pins the collector list
+and the three filters.
 
 Both DHI images have no shell and no probe tool, so their Docker health
 checks are disabled. dccd treats a running container without a health check
@@ -128,13 +126,13 @@ when `./config` changes; see
 | None | `vmagent-init` | `network_mode: none` |
 
 The `vmagent-frontend` subnet is pinned so that Traefik's
-`metrics-ipallowlist` admits only the collectors to `:8082`; see
+`metrics-ipallowlist` admits only vmagent to `:8082`; see
 [Metrics Scrape Entrypoint](../ARCHITECTURE.md#metrics-scrape-entrypoint).
 
 **Parity with Alloy.** vmagent joins the same five app backend networks that
-Alloy joined on svlnas. Alloy left all five and `victoria-backend` and no
-longer runs on svlnas, so the set of collectors that can reach the database
-networks does not grow. At the network level vmagent can also reach each
+Alloy joined on svlnas. Alloy left all five and `victoria-backend` before its
+retirement, so the set of collectors that can reach the database
+networks did not grow. At the network level vmagent can also reach each
 database port, but it holds no database credentials: each exporter carries
 its own.
 
@@ -401,22 +399,21 @@ digests. Later Renovate updates soak for the normal 14 days.
 
 | Test | What it checks |
 | - | - |
-| `tests/vmagent/config.bats` | Offline static checks, 11 tests: hardening and no published ports, digest-pinned DHI images, the UID from `truenas-apps.json` with only the queue writable, node_exporter's read-only host mounts and `vmagent-backend` isolation, the collectors and filters equal to `metrics.alloy`, the write path to VictoriaMetrics, the pinned subnet in `metrics-ipallowlist`, the jobs and labels, the listener bound to loopback and the reserved frontend address, the Postgres networks, and the monitor router |
-| `tests/alloy/metrics_destination.bats`, `tests/alloy/series_budget.bats` | Updated for `metrics.alloy` loading on svlazext only |
-| `tests/airtrail/integration/compose.bats`, `tests/warehouse/compose.bats` | Updated: the exporter is scraped by vmagent instead of Alloy |
-| `tests/workflows/lefthook_bats_scope.bats` | Updated for the new `vmagent-tests` hook and the collector config globs |
+| `tests/vmagent/config.bats` | Offline static checks, 11 tests: hardening and no published ports, digest-pinned DHI images, the UID from `truenas-apps.json` with only the queue writable, node_exporter's read-only host mounts and `vmagent-backend` isolation, node_exporter enabling exactly the 23 reviewed collectors and the three filters, the write path to VictoriaMetrics, the pinned subnet in `metrics-ipallowlist`, the jobs and labels, the listener bound to loopback and the reserved frontend address, the Postgres networks, and the monitor router |
+| `tests/airtrail/integration/compose.bats`, `tests/warehouse/compose.bats` | The exporter is scraped by vmagent |
+| `tests/workflows/lefthook_bats_scope.bats` | Covers the `vmagent-tests` hook and its globs |
 | `tests/truenas-prep-app/integration/app_registry.bats` | Expects the `vmagent` registry entry (`3149`, not an admin group member) |
 
 The `vmagent-tests` pre-commit hook runs `tests/vmagent`. It also runs when
-`metrics.alloy`, the Victoria or Traefik Compose files, `middlewares.yml` or
-`truenas-apps.json` change.
+any `services/*/compose.yaml`, the Traefik Compose files, the Victoria
+Compose file, `middlewares.yml` or `truenas-apps.json` change.
 
 ## First-Run Rollout
 
 `DOMAINNAME` is already set (see [Secrets](#secrets)). On `svlnas`, the
 aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`.
 vmagent joins `airtrail-backend`, which the AirTrail stack creates, so the
-AirTrail Custom App must be running, as it had to be for Alloy.
+AirTrail Custom App must be running.
 
 1. Pull the merged changes and decrypt secrets for this app only:
 
@@ -450,10 +447,9 @@ AirTrail Custom App must be running, as it had to be for Alloy.
     ```
 
     The new Custom App created `vmagent-frontend`. `dccd-all` redeploys
-    Traefik so it joins that network, and redeploys Alloy without its svlnas
-    metrics pipeline. Deploying vmagent and the Alloy change in the same run
-    switches svlnas metrics over in one step. The only gap is the time
-    between Alloy's restart and vmagent's first scrape.
+    Traefik so it joins that network. In the original rollout the same run
+    redeployed Alloy without its svlnas metrics pipeline, which switched
+    svlnas metrics over in one step.
 5. Verify:
     - Gatus shows the vmagent monitor healthy.
     - In the VictoriaMetrics UI, `up{host="svlnas"}` returns `1` for
@@ -463,9 +459,10 @@ AirTrail Custom App must be running, as it had to be for Alloy.
     - `count by (job) ({host="svlnas"})` returns series for each of those
         jobs.
 
-After the rollout, Alloy on svlnas shipped no metrics and no logs. It no
-longer runs on svlnas; see
-[Alloy § Removal from svlnas](alloy.md#removal-from-svlnas).
+After the rollout, Alloy on svlnas shipped no metrics and no logs. It was
+removed from svlnas in #1766 and retired in
+[#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765); see
+[Retired Services](../RETIRED-SERVICES.md#grafana-alloy).
 
 See the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout)
@@ -478,9 +475,8 @@ and the [vmagent dataset](../INFRASTRUCTURE.md#vmagent-dataset).
     [soak waiver](#soak-waiver) covers only the two current digests. Trivy does not
     inventory the Go binaries in these images; run `govulncheck -mode=binary`
     on the extracted binaries as well.
-- **Collectors:** while svlazext runs Alloy's `metrics.alloy`, keep the
-    node_exporter collectors and filters equal to its
-    `prometheus.exporter.unix` block. `config.bats` enforces it.
+- **Collectors:** `config.bats` pins the 23 node_exporter collectors and the
+    three filters. Change the list there and in `compose.yaml` together.
 - **Subnet:** `vmagent-frontend` is now an existing network. Changing its
     subnet needs the matching `metrics-ipallowlist` change and the DCCD pause
     in [Changing an Existing Docker Network](../CONTRIBUTING.md#changing-an-existing-docker-network).

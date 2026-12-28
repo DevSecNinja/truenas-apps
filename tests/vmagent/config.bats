@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# vmagent stack (issue #1612): hardening, networks, Traefik access and scrape
-# parity with the Alloy pipeline it replaces on svlnas. Offline: reads tracked
+# vmagent stack (issue #1612): hardening, networks, Traefik access and the
+# scrape jobs that replaced Alloy's pipeline on svlnas. Offline: reads tracked
 # files only.
 
 setup_file() {
@@ -17,7 +17,6 @@ setup() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
     COMPOSE="${REPO_ROOT}/services/vmagent/compose.yaml"
     SCRAPE="${REPO_ROOT}/services/vmagent/config/scrape.yml"
-    ALLOY_METRICS="${REPO_ROOT}/services/alloy/config/metrics.alloy"
 }
 
 q() { yq -r "$1" "${COMPOSE}"; }
@@ -76,20 +75,20 @@ s() { yq -r "$1" "${SCRAPE}"; }
     [ "$(q '.networks."vmagent-backend".internal')" = "true" ]
 }
 
-@test "node_exporter enables exactly Alloy's collectors and filters" {
-    local alloy_collectors ours
-    alloy_collectors="$(awk '/set_collectors = \[/ { on = 1; next } on && /\]/ { exit } on { gsub(/[",\t ]/, ""); print }' "${ALLOY_METRICS}" | sort)"
+@test "node_exporter enables exactly the reviewed collectors and filters" {
+    # The 23 collectors Alloy's prometheus.exporter.unix ran before vmagent
+    # replaced it; the expensive ones (hugetlb, processes, perf, scheduler,
+    # cpufreq) stay off.
+    local expected ours
+    expected="$(printf '%s\n' conntrack cpu diskstats edac filefd filesystem hwmon loadavg meminfo netdev netstat \
+        nvme os pressure sockstat softnet stat thermal_zone time timex uname vmstat zfs)"
     ours="$(q '.services."node-exporter".command[]' | sed -n 's/^--collector\.\([a-z_]*\)$/\1/p' | sort)"
-    [ -n "${alloy_collectors}" ]
-    [ "${ours}" = "${alloy_collectors}" ] || fail "collectors differ: ours=[${ours//$'\n'/ }] alloy=[${alloy_collectors//$'\n'/ }]"
+    [ "${ours}" = "${expected}" ] || fail "collectors differ: ours=[${ours//$'\n'/ }] expected=[${expected//$'\n'/ }]"
     run q '.services."node-exporter".command[]'
     assert_line -- '--collector.disable-defaults'
-    local pair alloy_value
-    for pair in fs_types_exclude:filesystem.fs-types-exclude mount_points_exclude:filesystem.mount-points-exclude device_exclude:netdev.device-exclude; do
-        alloy_value="$(sed -n "s/^[[:space:]]*${pair%%:*}[[:space:]]*= \"\(.*\)\"$/\1/p" "${ALLOY_METRICS}")"
-        [ -n "${alloy_value}" ] || fail "no ${pair%%:*} in metrics.alloy"
-        assert_line -- "--collector.${pair#*:}=${alloy_value}"
-    done
+    assert_line -- '--collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$'
+    assert_line -- '--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|run/.+|host/(proc|sys))($|/)'
+    assert_line -- '--collector.netdev.device-exclude=^(veth.*|docker.*|br-.*|lo)$'
 }
 
 @test "vmagent writes to the local VictoriaMetrics over the internal victoria-backend" {
@@ -121,7 +120,7 @@ s() { yq -r "$1" "${SCRAPE}"; }
     assert_output 'traefik:8082'
 }
 
-@test "the scrape jobs and labels match Alloy's svlnas series" {
+@test "the scrape jobs and labels keep the series names Alloy used on svlnas" {
     run s '.scrape_configs[].job_name'
     assert_output "$(printf '%s\n' integrations/node_exporter traefik \
         postgres_airtrail postgres_dawarich postgres_immich postgres_outline postgres_warehouse \

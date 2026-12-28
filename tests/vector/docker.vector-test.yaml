@@ -4,7 +4,7 @@
 # event built in VRL: container_name, the container's labels under .label, a
 # message and a timestamp.
 tests:
-  - name: a Compose container gets Alloy's labels and loses the raw label map
+  - name: a Compose container gets the stream labels and loses the raw label map
     inputs:
       - insert_at: docker_shape
         type: vrl

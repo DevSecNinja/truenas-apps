@@ -10,11 +10,6 @@
       "account_id": 3140,
       "admin_group_member": false
     },
-    "alloy": {
-      "account_name": "svc-app-alloy",
-      "account_id": 3125,
-      "admin_group_member": false
-    },
     "bitwarden": {
       "account_name": "svc-app-bitwarden",
       "account_id": 3126,

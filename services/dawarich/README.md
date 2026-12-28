@@ -141,7 +141,7 @@ The router has access logs and metrics enabled. Failed calls it handles (for
 example `401` for a wrong key) appear in Traefik's logs under
 `dawarich-api-trek`, and off-list requests appear as `404` from the `api-trek`
 source address. Successful calls are counted in Traefik's Prometheus router
-metrics in Grafana Cloud. See
+metrics in VictoriaMetrics. See
 [Internal API observability](../ARCHITECTURE.md#internal-api-observability) and
 [TREK: Dawarich integration](trek.md#dawarich-integration).
 

@@ -20,6 +20,7 @@ roll back the whole repository.
 
 | Service | Retired Date | Reason | Last Active Commit | Issue/PR |
 | - | - | - | - | - |
+| alloy | 2026-12-28 | Grafana Cloud retired by owner decision; svlnas telemetry moved to Vector, vmagent and the local Victoria stack; svlazext offline. See [Grafana Alloy](#grafana-alloy) | [`bb46b4d`](https://github.com/DevSecNinja/truenas-apps/commit/bb46b4d776abc2ea311ceffde6ac4e9019e719ae) | [#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765) |
 | bazarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
 | hadiscover | 2026-05-17 | Upstream hadiscover app no longer requires a backend API | [`6efe7d3`](https://github.com/DevSecNinja/truenas-apps/commit/6efe7d3) | — |
 | lidarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
@@ -30,6 +31,27 @@ roll back the whole repository.
 | sabnzbd | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
 | sonarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
 | spottarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+
+## Grafana Alloy
+
+Grafana Alloy shipped host metrics, Traefik metrics, container logs and the
+host journal to Grafana Cloud. The owner retired Grafana Cloud; its dashboards
+and rules were not exported.
+
+| Item | State |
+| - | - |
+| svlnas logs | Moved to [Vector](services/vector.md) and the local VictoriaLogs ([#1606](https://github.com/DevSecNinja/truenas-apps/issues/1606), [#1610](https://github.com/DevSecNinja/truenas-apps/issues/1610)) |
+| svlnas metrics | Moved to [vmagent](services/vmagent.md) and node_exporter with the local VictoriaMetrics ([#1622](https://github.com/DevSecNinja/truenas-apps/issues/1622)) |
+| svlnas Alloy app | Removal documented in [#1766](https://github.com/DevSecNinja/truenas-apps/issues/1766) (`destroy-app --purge --allow-protected alloy`). The helper no longer knows `alloy` after this retirement, so any leftover cleanup is manual |
+| svlazext telemetry | None while the VM is offline; [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768) tracks its own Victoria stack with Vector and vmagent |
+| svlazext Alloy containers | Not removed by DCCD: its orphan cleanup runs only for the pull that deletes `services/alloy/`, and is skipped when that pull also updates `dccd.sh`. When the VM returns, run `docker compose -p alloy down` there before anything else, and revoke the Grafana Cloud access token so a restarted container cannot ship data |
+| GitHub repository statistics exporter | Dropped, no replacement |
+| UID/GID 3125 (`svc-app-alloy`) | Retained; never reuse it (see [account reservation](INFRASTRUCTURE.md#retained-alloy-account-reservation)) |
+| `alloy-frontend` subnet `172.30.100.8/29` | Free; `metrics-ipallowlist` admits only `vmagent-frontend` |
+| `alloy.logs=false` label | Kept under its historical name; Vector drops these containers and `tests/vector/config.bats` enforces the label |
+
+To inspect the old configuration, open `services/alloy/` at the last active
+commit on a new branch from current main. Do not roll back the repository.
 
 ## Arr Stack Retirement
 

@@ -148,7 +148,7 @@ write_compose() {
 @test "no two compose networks claim overlapping IPv4 subnets" {
     run subnet_claims "${REPO_ROOT}"
     assert_success
-    # Non-vacuous: gatus, alloy, changedetection, openclaw, AdGuard and the
+    # Non-vacuous: gatus, vmagent, changedetection, openclaw, AdGuard and the
     # api-* consumer networks pin their subnets.
     [ "$(grep -c . <<<"${output}")" -ge 10 ] || fail "only found:${output:+$'\n'}${output}"
     run subnet_overlaps "${REPO_ROOT}"

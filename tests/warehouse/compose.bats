@@ -53,7 +53,7 @@ q() {
 @test "the database is reachable only on the internal backend network" {
     [ "$(q '.networks | keys | join(",")')" = "warehouse-backend" ]
     [ "$(q '.networks."warehouse-backend".external')" = "true" ]
-    # _bootstrap owns the network so Alloy can deploy before the warehouse exists.
+    # _bootstrap owns the network so vmagent can deploy before the warehouse exists.
     [ "$(yq -r '.networks."warehouse-backend".internal' "${REPO_ROOT}/services/_bootstrap/compose.yaml")" = "true" ]
     [ "$(yq -r '.networks."warehouse-backend".enable_ipv6' "${REPO_ROOT}/services/_bootstrap/compose.yaml")" = "false" ]
     [ "$(q '[.services[] | select(.ports != null)] | length')" = "0" ]
@@ -155,11 +155,6 @@ q() {
     grep -qx 'warehouse-backend' < <(yq -r '.services.vmagent.networks | keys | .[]' "${vmagent}/compose.yaml")
     [ "$(yq -r '.networks."warehouse-backend".external' "${vmagent}/compose.yaml")" = "true" ]
     [ "$(yq -r '.scrape_configs[] | select(.job_name == "postgres_warehouse") | .static_configs[0].targets[0]' "${vmagent}/config/scrape.yml")" = "warehouse-db-exporter:9187" ]
-    # Alloy no longer joins the warehouse network on any host.
-    if grep -qx 'warehouse-backend' < <(yq -r '.services.alloy.networks[]' "${REPO_ROOT}/services/alloy/compose.yaml"); then
-        echo "Alloy must not join warehouse-backend"
-        return 1
-    fi
 }
 
 @test "the loader is a hardened one-shot on the backend network" {
