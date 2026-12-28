@@ -17,21 +17,21 @@
 #   "container:<member's container_name>" (any stack) shares that member's
 #   network namespace and address, so it is reported too.
 network_members() {
-    local root="$1" want="$2" dir base override
-    for dir in "${root}"/services/*/; do
-        base="${dir}compose.yaml"
-        if [ -e "${base}" ]; then
-            _network_members_variant "${want}" "${dir}" "${base}"
-        fi
-        for override in "${dir}"compose.*.yaml; do
-            [ -e "${override}" ] || continue
-            if [ -e "${base}" ]; then
-                _network_members_variant "${want}" "${dir}" "${base}" "${override}"
-            else
-                _network_members_variant "${want}" "${dir}" "${override}"
-            fi
-        done
-    done | awk '
+  local root="$1" want="$2" dir base override
+  for dir in "${root}"/services/*/; do
+    base="${dir}compose.yaml"
+    if [ -e "${base}" ]; then
+      _network_members_variant "${want}" "${dir}" "${base}"
+    fi
+    for override in "${dir}"compose.*.yaml; do
+      [ -e "${override}" ] || continue
+      if [ -e "${base}" ]; then
+        _network_members_variant "${want}" "${dir}" "${base}" "${override}"
+      else
+        _network_members_variant "${want}" "${dir}" "${override}"
+      fi
+    done
+  done | awk '
         $1 == "J" { member[$2] = 1 }
         $1 == "K" { cname[$3] = $2 }
         $1 == "P" { share[$2] = $3 }
@@ -51,26 +51,26 @@ network_members() {
 # _network_members_variant NETWORK STACK_DIR FILE... evaluates one host
 # variant made of FILE... in order.
 _network_members_variant() {
-    local want="$1" stack f
-    stack="$(basename "$2")"
-    shift 2
-    local names='(.networks // {}) | to_entries[] | .key + " " + (.value.name // .key)'
-    local services='(.services // {}) | keys | .[]'
-    local modes='(.services // {}) | to_entries[] | select(.value.network_mode != null) | .key + " " + .value.network_mode'
-    local cnames='(.services // {}) | to_entries[] | select(.value.container_name != null) | .key + " " + .value.container_name'
-    # $s is a yq variable, not a shell expansion.
-    # shellcheck disable=SC2016
-    local pairs='(.services // {}) | to_entries[] | .key as $s
+  local want="$1" stack f
+  stack="$(basename "$2")"
+  shift 2
+  local names='(.networks // {}) | to_entries[] | .key + " " + (.value.name // .key)'
+  local services='(.services // {}) | keys | .[]'
+  local modes='(.services // {}) | to_entries[] | select(.value.network_mode != null) | .key + " " + .value.network_mode'
+  local cnames='(.services // {}) | to_entries[] | select(.value.container_name != null) | .key + " " + .value.container_name'
+  # $s is a yq variable, not a shell expansion.
+  # shellcheck disable=SC2016
+  local pairs='(.services // {}) | to_entries[] | .key as $s
         | (.value.networks // [])
         | ((select(kind == "map") | keys | .[]), (select(kind == "seq") | .[]))
         | $s + " " + .'
-    for f in "$@"; do
-        yq -r "${names}" "${f}" | sed 's/^/N /'
-        yq -r "${services}" "${f}" | sed 's/^/D /'
-        yq -r "${modes}" "${f}" | sed 's/^/M /'
-        yq -r "${cnames}" "${f}" | sed 's/^/K /'
-        yq -r "${pairs}" "${f}" | sed 's/^/S /'
-    done | awk -v want="${want}" -v stack="${stack}" '
+  for f in "$@"; do
+    yq -r "${names}" "${f}" | sed 's/^/N /'
+    yq -r "${services}" "${f}" | sed 's/^/D /'
+    yq -r "${modes}" "${f}" | sed 's/^/M /'
+    yq -r "${cnames}" "${f}" | sed 's/^/K /'
+    yq -r "${pairs}" "${f}" | sed 's/^/S /'
+  done | awk -v want="${want}" -v stack="${stack}" '
         $1 == "N" { name[$2] = $3 }
         $1 == "D" { declared[$2] = 1 }
         $1 == "M" { moded[$2] = $3 }
