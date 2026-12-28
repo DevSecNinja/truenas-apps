@@ -4,6 +4,9 @@ services:
   # gateway config, conversation history, workspace data, and its encrypted backup
   # archives as the non-root svc user. ./mcp holds the locked MCP server installs
   # written by openclaw-mcp-install; only its top directory is handed over.
+  # find chowns only paths with another owner, so a deploy neither rewrites the
+  # ~70k state inodes nor logs their names. It prints one count instead: a
+  # non-zero count on every deploy means something keeps writing as another user.
   openclaw-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: openclaw-init
@@ -26,7 +29,10 @@ services:
       - "sh"
       - "-c"
       - |-
-        chown -R 3127:3127 /data /backups && chown 3127:3127 /mcp
+        set -eo pipefail
+        mismatched=$$(find /data /backups \( ! -user 3127 -o ! -group 3127 \) -exec chown -h 3127:3127 {} + -print | wc -l)
+        chown 3127:3127 /mcp
+        echo "openclaw-init: $$mismatched paths under /data and /backups had another owner"
     volumes:
       - ./data:/data
       - ./backups:/backups
