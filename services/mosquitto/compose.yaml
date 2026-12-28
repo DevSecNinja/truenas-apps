@@ -1,10 +1,17 @@
 ---
 services:
-  # Sets ownership on ./data so the non-root mosquitto container (UID 3122)
-  # can write persistent MQTT data. Runs once, then exits.
+  # Copies the git-tracked broker config and ACL into ./data/config, writes the
+  # MQTT password file from the decrypted secrets (plaintext, mode 0600; the
+  # mosquitto-passwd one-shot hashes it next) and sets ownership on ./data so
+  # the non-root mosquitto container (UID 3122) can read it and write
+  # persistent MQTT data. Runs once per deploy, then exits.
   mosquitto-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: mosquitto-init
+    # Validate exactly the interpolated values Compose passes to the stack.
+    environment:
+      MOSQUITTO_HOMEASSISTANT_PASSWORD: ${MOSQUITTO_HOMEASSISTANT_PASSWORD:-}
+      MOSQUITTO_ZIGBEE2MQTT_PASSWORD: ${MOSQUITTO_ZIGBEE2MQTT_PASSWORD:-}
     restart: "no"
     network_mode: none
     mem_limit: 64m
@@ -19,14 +26,62 @@ services:
     read_only: true
     command:
       - "sh"
-      - "-c"
+      - "-ec"
       - |-
-        mkdir -p /data/data /data/log /data/config &&
-        cp /templates/mosquitto.conf /data/config/mosquitto.conf &&
+        # Expand the variables directly: command substitution would strip a
+        # trailing newline before the character check.
+        check() {
+          case "$${2}" in
+            ""|GENERATE|CHANGE_ME|*[!A-Za-z0-9]*)
+              echo "ERROR: mosquitto requires a populated, alphanumeric $${1}" >&2
+              exit 1
+              ;;
+          esac
+        }
+        check MOSQUITTO_HOMEASSISTANT_PASSWORD "$${MOSQUITTO_HOMEASSISTANT_PASSWORD-}"
+        check MOSQUITTO_ZIGBEE2MQTT_PASSWORD "$${MOSQUITTO_ZIGBEE2MQTT_PASSWORD-}"
+        umask 077
+        mkdir -p /data/data /data/log /data/config
+        cp /templates/mosquitto.conf /data/config/mosquitto.conf
+        rm -f /data/config/acl.conf /data/config/passwd
+        cp /templates/acl.conf /data/config/acl.conf
+        printf 'homeassistant:%s\nzigbee2mqtt:%s\n' \
+          "$${MOSQUITTO_HOMEASSISTANT_PASSWORD}" "$${MOSQUITTO_ZIGBEE2MQTT_PASSWORD}" \
+          >/data/config/passwd
+        chmod 0600 /data/config/acl.conf /data/config/passwd
         chown -Rv 3122:3122 /data || true
     volumes:
       - ./config:/templates:ro
       - ./data:/data
+
+  # Hashes the plaintext password file written by mosquitto-init in place
+  # (mosquitto_passwd -U). Exec form only: the hardened image has no shell and
+  # no password appears on a command line. Runs once per deploy, then exits.
+  mosquitto-passwd:
+    image: dhi.io/eclipse-mosquitto:2.1.4-debian13@sha256:8040e32eb24bbe5417f89078577ffc59bd7ba9aa8b24bfa20b3a4b929da7010e
+    container_name: mosquitto-passwd
+    depends_on:
+      mosquitto-init:
+        condition: service_completed_successfully
+    user: "3122:3122" # svc-app-mosquitto
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp # mosquitto_passwd -U stages the file through mkstemp in /tmp
+    entrypoint:
+      - "/usr/bin/mosquitto_passwd"
+    command:
+      - "-U"
+      - "/mosquitto/config/passwd"
+    volumes:
+      - ./data/config:/mosquitto/config
 
   mosquitto:
     # Docker Hub Hardened Image — requires `docker login dhi.io` (free with Docker Hub account).
@@ -36,7 +91,7 @@ services:
     image: dhi.io/eclipse-mosquitto:2.1.4-debian13@sha256:8040e32eb24bbe5417f89078577ffc59bd7ba9aa8b24bfa20b3a4b929da7010e
     container_name: mosquitto
     depends_on:
-      mosquitto-init:
+      mosquitto-passwd:
         condition: service_completed_successfully
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -52,7 +107,7 @@ services:
       mosquitto-frontend:
       iot-backend:
     ports:
-      - "1883:1883" # MQTT — accessible from LAN for IoT devices
+      - "1883:1883" # MQTT, authenticated — accessible from LAN for IoT devices
     mem_limit: ${MEM_LIMIT:-256m}
     pids_limit: 100
     security_opt:
@@ -63,16 +118,23 @@ services:
     tmpfs:
       - /tmp
     volumes:
-      - ./data/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      # mosquitto.conf, acl.conf and the hashed passwd, written by the one-shots
+      - ./data/config:/mosquitto/config:ro
       - ./data/data:/mosquitto/data
       - ./data/log:/mosquitto/log
     healthcheck:
       # CMD format required — hardened image has no shell (no CMD-SHELL).
       # $$SYS becomes literal $SYS after Compose variable expansion, which is passed
       # directly to mosquitto_sub as the MQTT topic string ($SYS/broker/uptime).
+      # Port 1884 is the loopback-only anonymous listener; the ACL lets anonymous
+      # clients read only this topic. It is not published.
       test:
         - "CMD"
         - "/usr/bin/mosquitto_sub"
+        - "-h"
+        - "127.0.0.1"
+        - "-p"
+        - "1884"
         - "-t"
         - "$$SYS/broker/uptime"
         - "-C"
