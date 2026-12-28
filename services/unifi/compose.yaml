@@ -43,6 +43,15 @@ services:
     volumes:
       - ./data/db:/data/db
       - ./config/init-mongo.sh:/docker-entrypoint-initdb.d/init-mongo.sh:ro
+    # --quiet drops the connection accepted, ended and client metadata lines.
+    # mongod always enables WiredTiger checkpoint_progress, which logs several
+    # lines per 60 s checkpoint at Info, so logComponentVerbosity cannot hide
+    # them. This verbose list keeps recovery and compaction progress and omits
+    # checkpoint progress. Warnings and errors are unaffected.
+    command:
+      - "mongod"
+      - "--quiet"
+      - "--wiredTigerEngineConfigString=verbose=[recovery_progress:1,compact_progress:1]"
     healthcheck:
       test:
         - "CMD"

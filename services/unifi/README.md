@@ -51,6 +51,31 @@ The LinuxServer Unifi image uses s6-overlay. Both `read_only` and `user:` are om
 
 `unifi-db-backup` uses `tiredofit/db-backup` in `MODE=MANUAL` with `MANUAL_RUN_FOREVER=FALSE`. Backups are ZSTD-compressed, SHA1-checksummed, AES-encrypted with `DB_ENC_PASSPHRASE`, and retained for 48 hours. Unifi also writes its own auto-backups to `./backups/autobackup/`.
 
+### Database Logging
+
+`unifi-db` overrides the image command to cut routine log lines:
+
+```yaml
+command: ["mongod", "--quiet", "--wiredTigerEngineConfigString=verbose=[recovery_progress:1,compact_progress:1]"]
+```
+
+The official entrypoint still appends `--auth --bind_ip_all`, both on first init and on a restart with existing data (tested with MongoDB 8.3.17 in Podman). Measured over 24 h, the change takes `unifi-db` from about 83k to about 18k lines a day.
+
+| Flag | Drops | Lines a day |
+| - | - | - |
+| `--quiet` | NETWORK "Connection accepted" (id 22943), "Connection ended" (22944) and "client metadata" (51800) | About 43.9k |
+| `--wiredTigerEngineConfigString` | WTCHKPT checkpoint progress, several lines per 60 s checkpoint | About 20.9k |
+
+`logComponentVerbosity` cannot hide the WTCHKPT lines. mongod's `generateWTVerboseConfiguration` hardcodes `checkpoint_progress:1`, and WiredTiger reports checkpoint progress at Info; `checkpoint_progress:0` still logs them. The engine config string is appended after mongod's own and replaces its verbose list, so the new list keeps recovery and compaction progress and omits checkpoint progress.
+
+What stays:
+
+- Every warning (`"s":"W"`) and error line
+- Recovery progress at startup
+- ACCESS "Connection not authenticating" (id 10483900, about 14.1k a day), "Received first command on ingress connection" (about 3.3k a day) and the authentication lines; these are Info lines that `--quiet` does not cover
+
+To debug connections, remove `--quiet` from the command temporarily and redeploy.
+
 ## Temporary Workaround: iOS App 2FA Loop
 
 The UniFi iPhone app keeps asking for a 2FA code in a loop (about every 30 seconds) against this self-hosted Network Application. The browser UI is not affected.
