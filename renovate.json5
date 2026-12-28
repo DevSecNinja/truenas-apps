@@ -14,6 +14,14 @@
     "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
   ],
   schedule: ["at any time"],
+  // The shared base config also sets ignorePaths, and Renovate replaces this
+  // option instead of merging it, so its SOPS entry is repeated here. The
+  // image-security test fixtures use fake example.test images that no registry
+  // serves; looking them up fails the weekly Renovate health check (#1720).
+  ignorePaths: [
+    "**/*.sops.*",
+    "tests/image-security/fixtures/**",
+  ],
   // Make room for updates alongside long-lived cooldown branches.
   // branchConcurrentLimit inherits this cap; the hourly limit is unchanged.
   prConcurrentLimit: 20,
@@ -287,6 +295,18 @@
       description: "Require owner review for the OpenClaw Karakeep MCP server package",
       matchManagers: ["npm"],
       matchFileNames: ["services/openclaw/karakeep-mcp/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // OpenClaw runs mcp-remote with the TREK machine client secret, and its
+      // --header-command, --no-oauth and --allow-http flags are part of the
+      // read-only setup. Review every bump (release notes, those flags, the
+      // bundled dependencies) before merging (services/openclaw/README.md).
+      description: "Require owner review for the OpenClaw TREK MCP bridge package",
+      matchManagers: ["npm"],
+      matchFileNames: ["services/openclaw/trek-mcp/package.json"],
       automerge: false,
       groupName: null,
       addLabels: ["merge: manual"],

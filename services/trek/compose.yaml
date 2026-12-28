@@ -193,6 +193,22 @@ services:
       - "traefik.http.routers.trek-api-trek-export.service=trek"
       - "traefik.http.routers.trek-api-trek-export.observability.accesslogs=true"
       - "traefik.http.routers.trek-api-trek-export.observability.metrics=true"
+      # Internal API gateway: OpenClaw -> TREK MCP (read-only). OpenClaw's
+      # stdio bridge calls http://trek.internal-api:8446 over api-openclaw.
+      # It exchanges a TREK machine client limited to read scopes for a
+      # 1-hour token at /oauth/token and uses it on the MCP endpoint (POST for
+      # calls, DELETE to close the session). TREK registers only the tools
+      # those scopes allow; the token is still required on /mcp.
+      - >-
+        traefik.http.routers.trek-api-openclaw.rule=Host(`trek.internal-api`) &&
+        ClientIP(`172.30.100.40/29`) &&
+        ((Method(`POST`) && Path(`/oauth/token`)) ||
+        ((Method(`POST`) || Method(`DELETE`)) && Path(`/mcp`)))
+      - "traefik.http.routers.trek-api-openclaw.entrypoints=internal-api"
+      - "traefik.http.routers.trek-api-openclaw.middlewares=chain-internal-api-trek@file"
+      - "traefik.http.routers.trek-api-openclaw.service=trek"
+      - "traefik.http.routers.trek-api-openclaw.observability.accesslogs=true"
+      - "traefik.http.routers.trek-api-openclaw.observability.metrics=true"
       # Internal API gateway: Dawarich -> TREK. Dawarich's TREK integration
       # (web connection check and Sidekiq sync) calls
       # http://trek.internal-api:8446 over its api-dawarich network. GET only,

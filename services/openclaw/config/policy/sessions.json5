@@ -1,0 +1,2 @@
+// tools.sessions: an agent sees only its own sessions.
+{ visibility: "self" }

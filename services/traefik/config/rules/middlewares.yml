@@ -413,7 +413,9 @@ http:
     # OpenClaw (2026.12.2): the Control UI chat takes photos with the camera
     # and Talk mode records the microphone. The gateway's own
     # Permissions-Policy (camera=(self), microphone=*, geolocation=*) is
-    # replaced by this one; its location lookup is IP-based.
+    # replaced by this one; its location lookup is IP-based. The CSP adds
+    #   - img-src blob:: the Control UI (2026.12.10) fetches the agent avatars
+    #     from /avatar/<agentId> and shows them as blob: URLs
     middlewares-openclaw-secure-headers:
       headers:
         accessControlAllowMethods:
@@ -438,7 +440,8 @@ http:
           X-Robots-Tag: "none,noarchive,nosnippet,notranslate,noimageindex,"
           server: ""
           Content-Security-Policy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self'
-            'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+            'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors
+            'none'"
     # Frigate (0.18.3): two-way talk in the WebRTC live view captures the
     # microphone (web/src/components/player/WebRTCPlayer.tsx).
     middlewares-frigate-secure-headers:

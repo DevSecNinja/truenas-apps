@@ -413,13 +413,13 @@ Two caveats apply when adopting a DHI (or any new) image — the full procedure 
 
 A VEX (Vulnerability Exploitability eXchange) statement is a vendor's machine-readable assessment of whether a known vulnerability affects its product. The weekly Trivy image scan ([`scripts/gha-trivy-image-scan.sh`](https://github.com/DevSecNinja/truenas-apps/blob/main/scripts/gha-trivy-image-scan.sh)) applies the VEX statements Docker publishes for DHI, as recommended in Docker's [DHI scanning guide](https://docs.docker.com/dhi/how-to/scan/#trivy). All `dhi.io` images in use are `-debian13` variants, which do not use the DHI advisory feed, and Trivy cannot read that feed, which leaves VEX as the supported route.
 
-- **Scope.** Only `dhi.io` images get VEX. The script writes a temporary Trivy VEX repository config listing only the [DHI advisories repository](https://github.com/docker-hardened-images/advisories) and downloads it once per run with `trivy vex repo download` into the Trivy cache (`$TRIVY_CACHE_DIR`, default `~/.cache/trivy`). Non-DHI images are scanned exactly as before, because the repository also carries broad package-level statements, some with a versionless product ID, that would suppress findings in images that are not DHI.
+- **Scope.** Only `dhi.io` images get VEX. The script writes a temporary Trivy VEX repository config listing only the [DHI advisories repository](https://github.com/docker-hardened-images/advisories) and downloads it once per run with `trivy vex repo download` into the Trivy cache (`$TRIVY_CACHE_DIR`, default `~/.cache/trivy`). Non-DHI images are scanned exactly as before, because the repository also carries broad package-level statements, some with a versionless product ID, that would suppress findings in images that are not DHI. The download goes through the GitHub contents API, which rate-limits anonymous requests from shared runner IPs, so the workflow passes the job's `github.token` as `DHI_VEX_GITHUB_TOKEN`. The script unsets that variable and exports its value as `GITHUB_TOKEN` only in a subshell around `trivy vex repo download`; the image scans and other tools in the step never receive it.
 - **Image-level document.** Each `dhi.io` scan passes `--vex repo --skip-vex-repo-update` plus the image's own VEX document as a local file, located through the repository's `index.json`. Trivy identifies the image as `pkg:oci/<name>?repository_url=dhi.io/<name>`, while the DHI index keys it as `repository_url=dhi.io`, so `--vex repo` alone misses image-level statements that have no package-level entry. An image without an image-level document logs a warning and still gets the repository statements.
-- **Fail closed.** If the download fails or the index is missing, the `dhi.io` images count as failed scans. The script exits non-zero without writing the merged SARIF, no code scanning alert closes on a partial or unfiltered scan, and the scheduled run pages Grafana IRM as for any other scan failure.
+- **Fail closed.** If the download fails or the index is missing, the `dhi.io` images count as failed scans. The script exits non-zero without writing the merged SARIF, no code scanning alert closes on a partial or unfiltered scan, and the scheduled run pages Grafana IRM as for any other scan failure. Every Trivy image scan (the gate scan, the `dhi.io` suppressed-findings scan and the risk report scan) retries a registry rate limit (`TOOMANYREQUESTS`, case-insensitive, or `429 Too Many Requests` in stderr) up to `TRIVY_RATE_LIMIT_RETRIES` times (default 3), waiting `TRIVY_RATE_LIMIT_BACKOFF` seconds (default 30) and doubling the wait each time. Any other error, or a rate limit that outlasts the retries, still fails the scan.
 
 DHI `not_affected` statements are Docker's assessment, not this repository's. For each `dhi.io` image the script repeats the scan as JSON with `--show-suppressed` (SARIF would turn suppressed findings into alerts) and appends a **Suppressed image findings** table to the job summary of the "Trivy image vulnerability scan" job: image, package, installed version, vulnerability, severity, status, statement (the VEX justification) and source (VEX repository, VEX file or `.trivyignore.yaml`). The table only covers findings the scan would otherwise report (CRITICAL and fixable). Reviewing it is how to catch a statement you disagree with. `.trivyignore.yaml` is not the place to undo VEX: report a wrong statement upstream to `docker-hardened-images/advisories` and track it in an issue.
 
-To audit one image locally, run `docker login dhi.io` with Docker Hub credentials first, as for `scripts/dccd.sh`. `XDG_DATA_HOME` is set for Trivy only, inside `mise exec -- env`, because mise also derives its data directory from it. The download needs roughly 1 to 2 GB and takes a few minutes. On WSL, `/tmp` is a small tmpfs, so set `TMPDIR` to a directory on disk.
+To audit one image locally, run `docker login dhi.io` with Docker Hub credentials first, as for `scripts/dccd.sh`. `XDG_DATA_HOME` is set for Trivy only, inside `mise exec -- env`, because mise also derives its data directory from it. The download needs roughly 1 to 2 GB and takes a few minutes. Setting `GITHUB_TOKEN` (for example from `gh auth token`) avoids the anonymous GitHub API rate limit for `trivy vex repo download`. On WSL, `/tmp` is a small tmpfs, so set `TMPDIR` to a directory on disk.
 
 ```sh
 vex_home="$(mktemp -d)"
@@ -443,7 +443,7 @@ Drop the image-level `--vex <file>` for an image without its own document (check
 
 The scan gate uses `--ignore-unfixed`, so a CRITICAL finding without a fixed version never opens an alert, even in a reachable image. The image risk report (`scripts/gha-image-risk-report.sh`) lists those findings, so a workaround such as a WAF rule, a config switch or disabling the affected feature can be applied until a patch ships. It ranks findings by exploitation evidence from CISA KEV and FIRST EPSS, not by CVSS severity alone.
 
-- **Input.** One extra JSON scan per image with `--severity HIGH,CRITICAL` and no `--ignore-unfixed`, using the same `.trivyignore.yaml`, the same DHI VEX arguments for `dhi.io` images, and `--show-suppressed`. These scans run after the gate loop, only for images whose gate scan succeeded, so their extra registry pulls cannot rate-limit a gate scan. Exposure comes from `scripts/image-exposure.sh`, derived once per run after the gate loop.
+- **Input.** One extra JSON scan per image with `--severity HIGH,CRITICAL` and no `--ignore-unfixed`, using the same `.trivyignore.yaml`, the same DHI VEX arguments for `dhi.io` images, and `--show-suppressed`. These scans run after the gate loop, only for images whose gate scan succeeded, so their extra registry pulls cannot rate-limit a gate scan. They retry a registry rate limit like the gate scan does. Exposure comes from `scripts/image-exposure.sh`, derived once per run after the gate loop.
 - **Rows.** Every CRITICAL finding, fixed or not, plus HIGH findings that are in CISA KEV or have an EPSS score at or above `EPSS_THRESHOLD` (default 0.1). One row per image and vulnerability; sibling packages collapse into one row. Columns: Likelihood, Tier, Image, Vulnerability, Severity, Fix (or `none (<status>)`), KEV (date added, known ransomware use), EPSS (score and percentile), Package and Containers.
 - **Ranking.** The tier is the image's highest tier across its containers and hosts. An image missing from the exposure data shows `unknown` and ranks as `public-open`. Likelihood follows the [matrix](#exposure-tiers-and-likelihood). Rows sort by likelihood, then KEV listings first, then tier, then EPSS score. The report does not assess whether the vulnerable code is reachable; that stays a human analysis.
 - **Feeds.** The [CISA KEV catalog](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json) and the [FIRST EPSS API](https://api.first.org/data/v1/epss), queried in batches of 100 CVEs. A feed failure raises a warning, and the summary marks KEV `unavailable` or EPSS `incomplete`. Without that evidence a HIGH finding no longer qualifies, so with both feeds down the report lists CRITICAL findings only.
@@ -1136,6 +1136,12 @@ Containers cannot resolve the public `photos.${DOMAINNAME}` name, and that
 route is behind Forward Auth. Immich does not check `Host`, so no Host rewrite
 is needed. See [TREK: Immich integration](services/trek.md#immich-integration).
 
+OpenClaw is also a consumer with TREK as provider: router `trek-api-openclaw`
+on `chain-internal-api-trek`, for OpenClaw's read-only TREK MCP access. It
+allows `POST` on `/oauth/token` and `POST` and `DELETE` on `/mcp`, because
+TREK scopes every MCP call by the machine client's read-only token. See
+[OpenClaw: TREK Access (Read-Only)](services/openclaw.md#trek-access-read-only).
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
@@ -1272,6 +1278,7 @@ in CI once the outer-gate check from pull request #1280
 | - | - | - | - | - | - |
 | Dawarich | TREK | `trek-api-dawarich` | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446` | Read-only trip import |
 | OpenClaw | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only)) | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
+| OpenClaw | TREK | `trek-api-openclaw` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` ([OpenClaw: TREK Access](services/openclaw.md#trek-access-read-only)) | `http://trek.internal-api:8446` | Read-only trips and flights (machine client with read scopes, stdio MCP bridge inside OpenClaw) |
 | TREK | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key) |
 | TREK | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
 | TREK | Immich | `immich-api-trek` | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration)) | `http://immich.internal-api:8446` | Read-only photo library |
@@ -1291,7 +1298,6 @@ Not migrated yet; each needs its own review:
     `api-openclaw` network.
 - Karakeep API access for internal clients other than OpenClaw, which
     already uses `karakeep-api-openclaw`.
-- TREK's MCP endpoint for OpenClaw's machine client.
 
 ### Exception: immich-ingress
 
@@ -2702,6 +2708,7 @@ On svlazext, Alloy tails the host journal via `loki.source.journal` in `services
 | `services/_bootstrap/compose.yaml` | `api-openclaw` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-openclaw` `ipv4_address` (`172.30.100.46`) |
 | `services/karakeep/compose.yaml` | `karakeep-api-openclaw` router `ClientIP` matcher |
+| `services/trek/compose.yaml` | `trek-api-openclaw` router `ClientIP` matcher |
 | `services/_bootstrap/compose.yaml` | `api-dawarich` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`) |
 | `services/trek/compose.yaml` | `trek-api-dawarich` router `ClientIP` matcher |
@@ -3072,6 +3079,7 @@ prove that old containers or their monitoring labels have disappeared.
     - Omit or set `config.watch=config` (default) — hash the entire `./config` directory
     - Set `config.watch=none` — disable config-change detection (no hashing)
     - Set `config.watch=config/subdir` — hash only a specific config path (relative to service directory)
+    - Set `config.watch=first,second` to hash several comma-separated paths (for example OpenClaw's `karakeep-mcp,trek-mcp`). Each existing path is hashed on its own and the results are combined; a single path keeps the same hash as before
 
 2. On all services that should recreate when config changes, add a label with the `config.sha256` key:
     ```yaml
