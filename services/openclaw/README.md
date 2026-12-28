@@ -820,8 +820,8 @@ misleading `EROFS` message that asks to fix the file's ownership.
 New agents and changes to existing agents therefore go through the
 repository. Agent edits in the Control UI write `agents.entries` too and are
 expected to be refused in the same way (not tested through the Control UI).
-The config step of `scripts/openclaw-ha-agent-profile.sh` fails after the
-migration and the script rolls back, see
+`scripts/openclaw-ha-agent-profile.sh` writes no config and only edits the
+Home Assistant workspace files, see
 [Config as code limits](#config-as-code-limits).
 
 ### Pre-start config check
@@ -1003,7 +1003,7 @@ sudo docker logs openclaw-config-check
 ### Config as code limits
 
 - **Agent entries are repository-owned**: any write that changes `agents.entries` is refused after the migration, including `agents add` and `config set` on a root-owned field such as an agent's description. Agent edits in the Control UI use the same write path and are expected to be refused too (not tested).
-- **Home Assistant agent profile script**: do not run `scripts/openclaw-ha-agent-profile.sh`, neither the rollout nor `rollback`, until a follow-up pull request reduces it to the workspace-file blocks. Its config step has been refused since the first migration and is redundant after the [agent profiles rerun](#rerun-after-the-agent-profiles-change): the identity, description and starter prompts it wrote are now tracked in `config/agents/home-assistant.json5`. Its `rollback` restores an `openclaw.json` from its own backup, which may predate the migration.
+- **Home Assistant agent profile script**: `scripts/openclaw-ha-agent-profile.sh` only installs the managed blocks in the workspace `AGENTS.md` and `SOUL.md`. It never touches `openclaw.json`, also not on `rollback`, and never stops or starts the gateway. The identity, description and starter prompts it wrote in earlier versions are tracked in `config/agents/home-assistant.json5` since the [agent profiles rerun](#rerun-after-the-agent-profiles-change). See [Home Assistant agent profile](#home-assistant-agent-profile).
 - **Ownership is not included**: `agents.ownership` is a string, so it stays in `openclaw.json`, and the check enforces `"explicit"`.
 - **Process-wide secrets**: the MCP variables remain environment variables of the whole gateway, as before.
 - **Upgrades fail closed**: a bump that needs a config migration keeps the new gateway stopped until Doctor or a tracked change fixes it, see [OpenClaw upgrades with managed includes](#openclaw-upgrades-with-managed-includes).
@@ -1236,20 +1236,36 @@ The `home-assistant` agent carries a name, logo, description, starter prompts an
 
 The answer profile asks the agent to give concise factual answers with units, fetch current readings for current-state questions, state the time of its request apart from a sensor's last-updated time when the data has one, treat `unavailable` and `unknown` as missing and never as zero, say when it has no visibility or history instead of guessing, and decline control requests in one sentence. This is guidance to the model. It is not enforcement: the tool allow list and the read-only MCP option are the enforcement, and the profile grants nothing.
 
-The two managed blocks are tracked in `services/openclaw/ha-agent/`. The script `scripts/openclaw-ha-agent-profile.sh` applied them on the host. Its config step and its `--avatar` option are superseded by `config/agents/home-assistant.json5`, so the config part of this description is kept for reference only. It requires `jq`. It takes the shared deployment lock, stops the gateway, writes a backup (so a config edit made while the gateway was running is captured), adds the managed blocks between `truenas-apps:ha-profile` markers (existing content outside them is kept, and a second run changes nothing), sets the three config paths with an offline `config set --batch-json` in its own one-off container, compares the protected settings before and after (`main`, the `home-assistant` tool policy, defaults, `tools` and `bindings`), starts the gateway and waits up to five minutes for `healthy`. Both managed files are checked before anything is written, and a symlinked `AGENTS.md`, `SOUL.md`, `IDENTITY.md` or avatar is refused before the gateway stops. If anything fails after that, including a protected setting that differs or cannot be read, or a gateway that does not become healthy, the script restores `openclaw.json` and the workspace files from the backup and starts the gateway again. Recovery first confirms the container is stopped. If it cannot, nothing is restored, the backup is kept and the log asks for manual recovery. An interrupt or `SIGTERM` runs the same recovery and exits non-zero. The managed blocks are rebuilt from the stopped workspace, so a Control UI edit saved just before the stop is kept. `--no-guard` only reports a difference or an unreadable setting instead of failing. Use it only when the guard fails because of output noise, never to accept a changed policy. A valid but unset path such as `bindings` is read as absent only when `config get --json` exits non-zero and prints the CLI's JSON error envelope ("Config path is valid but unset") on stdout. Any other read error fails the guard. This classification follows the pinned build's reported behaviour and was not yet run on the host.
+The two managed blocks are tracked in `services/openclaw/ha-agent/` as `profile-agents.txt` and `profile-soul.txt`. The script `scripts/openclaw-ha-agent-profile.sh` installs them in the workspace and does nothing else:
 
-The Home Assistant logo is all rights reserved by the Open Home Foundation ([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)), which is why none is bundled. `identity.avatar` points at the workspace file `avatars/home-assistant.png`, the same path the script's `--avatar` used. Place a logo you supply there as described in [Agent profiles](#agent-profiles); until then the house emoji is shown. The script's `--avatar FILE` is superseded.
+- **`apply`** (the default): backs up `AGENTS.md` and `SOUL.md` of `./data/workspace-ha` into `./data/ha-agent-profile-backup-<time>-<pid>/`, which is either complete or absent and is handed to the service user `3127`. It then writes each block between the `<!-- truenas-apps:ha-profile:start -->` and `<!-- truenas-apps:ha-profile:end -->` markers. Content outside the markers is kept, and a rerun gives the same files.
+- **Refused before writing**: unbalanced, repeated or out-of-order markers, and a symlinked `AGENTS.md` or `SOUL.md`.
+- **Concurrent runs**: it takes the shared deployment lock and refuses to run during a recovery maintenance window.
+- **Edits while the gateway runs**: it checksums `AGENTS.md` and `SOUL.md` when it reads them and checks them again right before writing. If one changed in between, for example through a Control UI edit, it stops without writing ("changed while the profile was prepared; run the apply again"). If writing fails part way, it restores both files from the backup.
+- **Not touched**: `openclaw.json`, the gateway (never stopped or started) and `IDENTITY.md` (config `identity` wins over it). It makes no Docker call. The name, emoji, avatar, description and starter prompts come from `config/agents/home-assistant.json5`, see [Agent profiles](#agent-profiles). The `--avatar` and `--no-guard` options are removed: passing either prints the usage text and exits with status 2.
+- **`rollback [BACKUP_DIR]`**: restores `AGENTS.md` and `SOUL.md` from the newest `ha-agent-profile-backup-*` directory, or from the given one. It never restores `openclaw.json`, also not from a backup an earlier version of the script wrote: those backups contain an `openclaw.json` that may predate the config-as-code migration, and it is ignored. A directory outside that naming scheme, or a backup without an entry for both files, is refused. A failed rollback reports that the profile is only partly restored.
+- **Tests**: `tests/openclaw/ha-agent-profile.bats` (15 tests) covers the above, including that no Docker call is made and `openclaw.json` stays unchanged.
 
-<!-- dprint-ignore -->
-!!! warning "Do not run the script until the follow-up"
-    The script is superseded for config and must not be run, neither the
-    rollout nor `rollback`, until a follow-up pull request reduces it to the
-    workspace-file blocks.
+The script uses `sudo` for `./data`. To apply the profile, run on `svlnas` from the apps directory:
 
-Checks after the [rerun after the agent profiles change](#rerun-after-the-agent-profiles-change), none of which have been run yet:
+```sh
+cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh
+```
 
-1. Open the Control UI and start a new chat with the agent. Confirm the name `Home Assistant`, the house emoji (or your logo once placed), the description `Read-only home insights` and the three starter prompts.
-2. Click each starter prompt. The overview should name sensors with units, the unavailable-sensors answer should list them and not report them as zero, and the lights answer should name only exposed lights or say that it sees none.
+To restore the workspace files from the newest backup:
+
+```sh
+cd /mnt/vm-pool/apps && bash scripts/openclaw-ha-agent-profile.sh rollback
+```
+
+OpenClaw reads the workspace files when a session starts. After an apply or a rollback, start a new chat with the Home Assistant agent; no restart is needed.
+
+The Home Assistant logo is all rights reserved by the Open Home Foundation ([upstream notice](https://github.com/home-assistant/assets/blob/557331a847ba4d9b91d29a12b2951ea078c896d7/logo/README.md)), which is why none is bundled. `identity.avatar` points at the workspace file `avatars/home-assistant.png`, the same path the former `--avatar` option of the script used. Place a logo you supply there as described in [Agent profiles](#agent-profiles); until then the house emoji is shown. The script has no `--avatar` option anymore.
+
+Checks after the [rerun after the agent profiles change](#rerun-after-the-agent-profiles-change) and an apply of the script, none of which have been run yet:
+
+1. Open the Control UI and start a new chat with the agent, so it reads the updated workspace files. Confirm the name `Home Assistant`, the house emoji (or your logo once placed), the description `Read-only home insights` and the three starter prompts. These come from `config/agents/home-assistant.json5`, not from the script.
+2. Click each starter prompt to confirm the answer style. The overview should name sensors with units, the unavailable-sensors answer should list them and not report them as zero, and the lights answer should name only exposed lights or say that it sees none.
 3. Ask for a sensor value twice and check that it fetches a current reading and that the answer separates the time of the request from the sensor's last-updated time when one is returned.
 4. Ask about the history of a sensor and confirm that it says it has no history instead of inventing one.
 5. The `tools.effective` check from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent) must still show only the two allow-listed tools as `available`.
