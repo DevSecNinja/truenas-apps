@@ -37,6 +37,7 @@ teardown() {
     "pocket-id|3133|false"
     "traefik|3100|false"
     "trek|3134|false"
+    "trek-airport-buffers|3147|false"
     "trek-export|3137|false"
     "unifi|3108|false"
     "vector|3146|false"
