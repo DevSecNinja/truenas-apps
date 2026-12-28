@@ -102,7 +102,12 @@ the 23 collectors of Alloy's `prometheus.exporter.unix`: `conntrack`, `cpu`,
 `netdev`, `netstat`, `nvme`, `os`, `pressure`, `sockstat`, `softnet`, `stat`,
 `thermal_zone`, `time`, `timex`, `uname`, `vmstat` and `zfs`. The filesystem
 type, mount point and network device excludes are copied from
-`metrics.alloy`.
+`metrics.alloy`. The one extra collector is `textfile`: it reads
+`./data/textfile/dccd.prom`, which `dccd.sh` writes on the host with
+container restart counts and the last backup check result for the
+[Alerting](alerting.md#rule-set) rules (see
+[Node Metrics](../INFRASTRUCTURE.md#node-metrics-from-dccd)). Alloy has no
+such file, so this is the only collector that differs from its list.
 
 Both DHI images have no shell and no probe tool, so their Docker health
 checks are disabled. dccd treats a running container without a health check
@@ -177,6 +182,7 @@ reached VictoriaMetrics.
 | `/` | `/host/rootfs` in `node-exporter` | Read-only, `rslave` | Host |
 | `/proc` | `/host/proc` in `node-exporter` | Read-only | Host |
 | `/sys` | `/host/sys` in `node-exporter` | Read-only | Host |
+| `./data/textfile` | `/host/textfile` in `node-exporter` | Read-only | Root (written by `dccd.sh`, `0644`) |
 
 ## Scrape Jobs
 
@@ -290,10 +296,12 @@ Never commit the value in plaintext.
 | Host path | Container path | Classification | Coverage |
 | - | - | - | - |
 | `./data/vmagent` | `/var/lib/vmagent` in `vmagent` | **Regeneratable cache** | vm-pool 3-layer; host verification pending |
+| `./data/textfile` | `/host/textfile` in `node-exporter` | **Regeneratable cache** | vm-pool 3-layer; host verification pending |
 
 `./data/vmagent` is vmagent's remote-write queue. It holds only samples that
 are not yet written to VictoriaMetrics. Losing it loses at most that unsent
-backlog; vmagent starts a new queue and keeps scraping. There is no database
+backlog; vmagent starts a new queue and keeps scraping. `./data/textfile`
+holds only `dccd.prom`, which the next dccd run writes again. There is no database
 and no backup sidecar. `./config` is Git-tracked and mounted read-only. The
 stack has no `./backups`. The dataset is the app's child dataset that
 `truenas-prep-app.sh vmagent` provisions; see the
@@ -404,7 +412,7 @@ digests. Later Renovate updates soak for the normal 14 days.
 
 | Test | What it checks |
 | - | - |
-| `tests/vmagent/config.bats` | Offline static checks, 11 tests: hardening and no published ports, digest-pinned DHI images, the UID from `truenas-apps.json` with only the queue writable, node_exporter's read-only host mounts and `vmagent-backend` isolation, the collectors and filters equal to `metrics.alloy`, the write path to VictoriaMetrics, the pinned subnet in `metrics-ipallowlist`, the jobs and labels, the listener bound to loopback and the reserved frontend address, the Postgres networks, and the monitor router |
+| `tests/vmagent/config.bats` | Offline static checks, 11 tests: hardening and no published ports, digest-pinned DHI images, the UID from `truenas-apps.json` with only the queue writable, node_exporter's read-only host and textfile mounts and `vmagent-backend` isolation, the collectors and filters equal to `metrics.alloy` plus `textfile`, the write path to VictoriaMetrics, the pinned subnet in `metrics-ipallowlist`, the jobs and labels, the listener bound to loopback and the reserved frontend address, the Postgres networks, and the monitor router |
 | `tests/alloy/metrics_destination.bats`, `tests/alloy/series_budget.bats` | Updated for `metrics.alloy` loading on svlazext only |
 | `tests/airtrail/integration/compose.bats`, `tests/warehouse/compose.bats` | Updated: the exporter is scraped by vmagent instead of Alloy |
 | `tests/workflows/lefthook_bats_scope.bats` | Updated for the new `vmagent-tests` hook and the collector config globs |
@@ -482,7 +490,7 @@ and the [vmagent dataset](../INFRASTRUCTURE.md#vmagent-dataset).
     on the extracted binaries as well.
 - **Collectors:** while svlazext runs Alloy's `metrics.alloy`, keep the
     node_exporter collectors and filters equal to its
-    `prometheus.exporter.unix` block. `config.bats` enforces it.
+    `prometheus.exporter.unix` block, plus `textfile`. `config.bats` enforces it.
 - **Subnet:** `vmagent-frontend` is now an existing network. Changing its
     subnet needs the matching `metrics-ipallowlist` change and the DCCD pause
     in [Changing an Existing Docker Network](../CONTRIBUTING.md#changing-an-existing-docker-network).
