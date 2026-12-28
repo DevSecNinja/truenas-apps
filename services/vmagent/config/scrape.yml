@@ -29,6 +29,17 @@ scrape_configs:
       - target_label: instance
         replacement: svlnas
 
+  # Gatus's check results (`metrics: true` in services/gatus/config):
+  # success, duration, HTTP code and certificate expiry per endpoint. Served
+  # on the web port; vmagent reaches it over gatus-metrics, an internal
+  # network that only Gatus and vmagent join.
+  - job_name: gatus
+    static_configs:
+      - targets:
+          - "gatus:8080"
+        labels:
+          instance: gatus
+
   # postgres_exporter sidecars, one per database, on each app's backend
   # network. Per-table and per-index statistics are kept (owner decision
   # 2026-12-21); their labels carry schema, table and index names, never row
@@ -78,6 +89,20 @@ scrape_configs:
           - "vector-syslog:9598"
         labels:
           instance: vector-syslog
+  # Vector's own pipeline metrics (internal_metrics): events in and out,
+  # discarded and failed events, buffer fill and source errors, per component.
+  - job_name: vector
+    static_configs:
+      - targets:
+          - "vector:9598"
+        labels:
+          instance: vector
+  - job_name: vector-journal
+    static_configs:
+      - targets:
+          - "vector-journal:9598"
+        labels:
+          instance: vector-journal
   - job_name: vmagent
     static_configs:
       - targets:

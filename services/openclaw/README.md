@@ -61,7 +61,7 @@ device pairing approval instead.
 
 | Container | Role |
 | - | - |
-| `openclaw-init` | One-shot init: chowns `./data` to `3127:3127` before startup, and hands the top `./mcp` directory (non-recursive) to `3127:3127`. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
+| `openclaw-init` | One-shot init: chowns the paths in `./data` and `./backups` whose owner is not `3127:3127`, and hands the top `./mcp` directory (non-recursive) to `3127:3127`. Logs one `N paths under /data and /backups had another owner` line instead of every file name; a non-zero count on every deploy means something keeps writing as another user. Keeps `CHOWN` and `DAC_OVERRIDE`, and fails the deploy if the chown fails |
 | `openclaw-mcp-install` | One-shot: installs the locked Karakeep MCP server from `./karakeep-mcp` into `./mcp/karakeep` and the locked TREK MCP bridge from `./trek-mcp` into `./mcp/trek` as `3127:3127`. Each install is skipped while its tracked files are unchanged; a failed install fails the deploy and keeps the previous install of that server, and does not stop the other one. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) and [TREK Access (Read-Only)](#trek-access-read-only) |
 | `openclaw-config-check` | One-shot, required dependency of the gateway: runs `config-check/check.mjs` with the gateway image as `3127:3127`, without a network and with a read-only root. Checks the `$include` pointers, validates `openclaw.json` and fails on a missing MCP server variable. A failure fails the deploy and the gateway does not start on that config. See [Pre-start config check](#pre-start-config-check) |
 | `openclaw` | OpenClaw gateway process with persistent state under `/home/node/.openclaw` |
@@ -1819,7 +1819,7 @@ Check these causes in order:
 Symptoms:
 
 - The gateway crash-loops with `EACCES: permission denied, open '/home/node/.openclaw/openclaw.json'`
-- The `openclaw-init` log shows `chown: /data: Permission denied`
+- The `openclaw-init` log shows `chown: /data: Permission denied` or `find: /data: Permission denied`
 
 This error has two separate causes. Check both.
 
