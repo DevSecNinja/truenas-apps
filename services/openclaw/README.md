@@ -916,11 +916,17 @@ and `OK (6 of 8 managed includes, config valid)`. OpenClaw stays up with the
 tracked tool policy, but without the profiles until the rerun.
 
 1. After the merge, pause scheduled DCCD as in step 1 and wait until `pgrep -af dccd.sh` prints nothing.
-2. Run the step 3 preview unchanged. Compare `agentProfiles` with the tracked agent files: the rerun replaces the live `home-assistant` and `karakeep` entries as a whole and drops anything untracked in them.
-3. Run the step 4 chain and deploy unchanged. Expect `OK (8 of 8 managed includes, config valid)` and `healthy`.
-4. In the Control UI, check that `Karakeep` and `TREK` show their logo, `Home Assistant` the house emoji (or your logo once placed, see [Agent profiles](#agent-profiles)), and that each shows its description and three starter prompts.
-5. Run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent), with the same expectation as in step 4 of the one-time migration.
-6. Resume scheduled DCCD (step 1).
+2. Refresh the host checkout, so the preview and the migration use the merged `migrate.jq` and agent files. The deploy passes with the tools-only warning above:
+
+    ```sh
+    dccd-app openclaw
+    ```
+
+3. Run the step 3 preview unchanged. Compare `agentProfiles` with the tracked agent files: the rerun replaces the live `home-assistant` and `karakeep` entries as a whole and drops anything untracked in them.
+4. Run the step 4 chain and deploy unchanged. Expect `OK (8 of 8 managed includes, config valid)` and `healthy`.
+5. In the Control UI, check that `Karakeep` and `TREK` show their logo, `Home Assistant` the house emoji (or your logo once placed, see [Agent profiles](#agent-profiles)), and that each shows its description and three starter prompts.
+6. Run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent), with the same expectation as in step 4 of the one-time migration.
+7. Resume scheduled DCCD (step 1).
 
 The Home Assistant workspace files (`AGENTS.md`, the `SOUL.md` managed block
 and `IDENTITY.md`) are not touched. To undo only this rerun, restore the newest
@@ -937,7 +943,7 @@ check runs first.
 - **Policy change** (a deny or allow list, a tool filter, a global setting): edit the tracked file. Keep each MCP server's `toolFilter.include` in step with its agent's allow list; `tests/openclaw/config-as-code.bats` checks this for the current servers, so extend it for a new one.
 - **Profile change** (name, theme, emoji, description, starter prompts or avatar): edit the agent file under `config/agents/`. For a new Karakeep or TREK logo follow the refresh steps in [Agent profiles](#agent-profiles); `tests/openclaw/config-as-code.bats` fails if their `identity.avatar` and the file under `config/avatars/` differ. The Home Assistant logo is an untracked workspace file and is not changed through a pull request. Once the whole-agent pointer is in place, no migration rerun is needed.
 - **New MCP server**, for example the Outline MCP server from PR #1336: add its entry to `config/mcp-servers.json5` with `${VAR}` references and its secrets to `secret.sops.env`. `mcp.servers` is already managed, so no new pointer is needed for the server itself. `config/agents/main-tools.json5` must deny its `<server>__*` tools. The check fails while one of its variables is missing, so the secrets must be deployed with the merge. Its agent follows the next item.
-- **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, pause scheduled DCCD as in step 1 of the [one-time migration](#one-time-migration), rerun its steps 3 and 4, then resume DCCD; the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
+- **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, pause scheduled DCCD as in step 1 of the [one-time migration](#one-time-migration), run `dccd-app openclaw` so the host checkout has the merged filter and files, rerun its steps 3 and 4, then resume DCCD; the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
 - **Agent created in config only**: an agent defined in a tracked file needs no `agents add` (which is refused after the migration). `agents list` shows it, and OpenClaw creates its workspace on first use.
 
 ### OpenClaw upgrades with managed includes
