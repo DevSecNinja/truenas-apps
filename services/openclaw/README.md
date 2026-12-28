@@ -784,13 +784,14 @@ down from step 2 until the deploy in step 4. In that window DCCD reports the
     sudo grep -cE '^(HOME_ASSISTANT_TOKEN|KARAKEEP_API_KEY|TREK_CLIENT_ID|TREK_CLIENT_SECRET)=.+' services/openclaw/.env
     ```
 
-4. Migrate, then deploy. The long line is one chained command: it stops the gateway (a no-op while it is `created`), keeps the current file unchanged as `openclaw.json.pre-config-as-code`, converts that copy to JSON with `oc_json` (comments in the live file are dropped; the backup keeps them), applies the filter into `openclaw.json.new`, checks that the result has the `mcp.servers` pointer, gives it owner `3127:3127` and mode `600`, and moves it into place. A failed step stops the chain before `openclaw.json` is replaced (an empty or broken conversion fails the pointer check), and `MIGRATED` is printed only at the end. The deploy runs the check and starts the gateway, and the loop waits up to five minutes for `healthy`:
+4. Migrate, then deploy. The long line is one chained command: it stops the gateway (a no-op while it is `created`), keeps the original pre-migration file as `openclaw.json.pre-config-as-code` (only on the first run; an existing backup is never overwritten, so a later rerun for a new agent keeps the original for step 5), copies the current file unchanged to a timestamped `openclaw.json.pre-migrate-<time>`, converts that copy to JSON with `oc_json` (comments in the live file are dropped; the copies keep them), applies the filter into `openclaw.json.new`, checks that the result has the `mcp.servers` pointer, gives it owner `3127:3127` and mode `600`, and moves it into place. A failed step stops the chain before `openclaw.json` is replaced (an empty or broken conversion fails the pointer check), and `MIGRATED` is printed only at the end. The deploy runs the check and starts the gateway, and the loop waits up to five minutes for `healthy`:
 
     ```sh
     cd /mnt/vm-pool/apps
     F=services/openclaw/data/openclaw.json
     B=services/openclaw/data/openclaw.json.pre-config-as-code
-    sudo docker stop openclaw && sudo cp -a "$F" "$B" && oc_json openclaw.json.pre-config-as-code | jq -f services/openclaw/config-check/migrate.jq | sudo tee "$F.new" >/dev/null && sudo jq -e '.mcp.servers["$include"]' "$F.new" >/dev/null && sudo chown 3127:3127 "$F.new" && sudo chmod 600 "$F.new" && sudo mv "$F.new" "$F" && echo MIGRATED
+    S=openclaw.json.pre-migrate-$(date +%Y%m%d-%H%M%S)
+    sudo docker stop openclaw && { sudo test -e "$B" || sudo cp -a "$F" "$B"; } && sudo cp -a "$F" "services/openclaw/data/$S" && oc_json "$S" | jq -f services/openclaw/config-check/migrate.jq | sudo tee "$F.new" >/dev/null && sudo jq -e '.mcp.servers["$include"]' "$F.new" >/dev/null && sudo chown 3127:3127 "$F.new" && sudo chmod 600 "$F.new" && sudo mv "$F.new" "$F" && echo MIGRATED
     dccd-app openclaw
     sudo docker logs openclaw-config-check
     for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
@@ -813,6 +814,8 @@ down from step 2 until the deploy in step 4. In that window DCCD reports the
     sudo cp -a services/openclaw/data/openclaw.json.pre-config-as-code services/openclaw/data/openclaw.json
     dccd-app openclaw
     ```
+
+    To undo only a later rerun (for example one that added a new agent), restore the newest `openclaw.json.pre-migrate-<time>` copy instead with the same commands; it already has the pointers, so no revert is needed.
 
 ### Changing policy, agents and MCP servers
 
