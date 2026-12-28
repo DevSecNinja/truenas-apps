@@ -103,21 +103,35 @@ json5() {
 }
 
 # Runs check.mjs against a stub OpenClaw app dir: a JSON5 stand-in that also
-# accepts comments and a `config validate --json` stub that reports valid.
+# accepts comments and a `config validate --json` stub that reports valid. The
+# MCP variables are cleared; extra arguments are env assignments for the check.
 run_check() {
   local app="${BATS_TEST_TMPDIR}/app"
   mkdir -p "${app}/node_modules/json5" "${app}/dist"
   printf '%s\n' 'module.exports = { parse: (t) => new Function(`return (\n${t}\n)`)() };' >"${app}/node_modules/json5/index.js"
   printf '%s\n' 'console.log(JSON.stringify({ valid: true, warnings: [] }));' >"${app}/dist/index.js"
   printf '%s\n' "$1" >"${BATS_TEST_TMPDIR}/openclaw.json"
-  run env HOME="${BATS_TEST_TMPDIR}/home" OPENCLAW_CHECK_APP_DIR="${app}" \
-    OPENCLAW_CHECK_SOURCE="${BATS_TEST_TMPDIR}/openclaw.json" node "${CHECK}"
+  run env -u HOME_ASSISTANT_TOKEN -u KARAKEEP_API_KEY -u TREK_CLIENT_ID -u TREK_CLIENT_SECRET \
+    HOME="${BATS_TEST_TMPDIR}/home" OPENCLAW_CHECK_APP_DIR="${app}" \
+    OPENCLAW_CHECK_SOURCE="${BATS_TEST_TMPDIR}/openclaw.json" \
+    OPENCLAW_CHECK_TRACKED_SERVERS="${CONFIG_DIR}/mcp-servers.json5" "${@:2}" node "${CHECK}"
 }
 
-@test "the config check passes before the migration and once every pointer is wired in" {
-  run_check '{ agents: { entries: { main: { tools: { deny: [] } } } } } // not migrated, JSON5'
+@test "the config check only warns before the migration when no MCP secret is set" {
+  run_check '{ agents: { entries: { main: { tools: { deny: [] } } } } } // not migrated, JSON5' TREK_CLIENT_ID=
   assert_success
-  assert_output --partial 'does not include the tracked agent and MCP config yet'
+  assert_output --partial 'does not include the tracked agent and MCP config yet and no MCP secret is set'
+}
+
+@test "the config check fails closed before the migration when an MCP secret is set" {
+  run_check '{ agents: { entries: { main: { tools: { deny: [] } } } } }' TREK_CLIENT_SECRET=s3cr3t-value KARAKEEP_API_KEY=k
+  assert_failure
+  assert_output --partial 'FAILED, Compose will not start the gateway'
+  assert_output --partial 'but MCP secrets are set (KARAKEEP_API_KEY, TREK_CLIENT_SECRET)'
+  refute_output --partial 's3cr3t-value'
+}
+
+@test "the config check passes once every pointer is wired in" {
   run_check "$(jq -n -c -f "${MIGRATE}" | jq -c '.agents.entries["home-assistant"].workspace = "w"')"
   assert_success
   assert_output --partial 'OK (8 of 8 managed includes'

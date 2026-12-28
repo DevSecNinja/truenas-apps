@@ -712,6 +712,7 @@ gateway:
 
 - **Container**: the gateway image, user `3127:3127`, `network_mode: none`, read-only root with a `/tmp` tmpfs, the same `.env`, `HOME=/tmp/openclaw-check` and `OPENCLAW_INCLUDE_ROOTS=/opt/openclaw-config`. It mounts `./data` at `/opt/openclaw-data`, `./config` and `./config-check`, all read-only.
 - **Scratch copy**: it copies only `openclaw.json` into a scratch HOME on `/tmp`. The running gateway owns `./data`, and OpenClaw refuses a second process there ("GatewayLockNamespaceError ... Run this command inside the Gateway container").
+- **Before the migration, fail closed**: while `openclaw.json` has no `$include` into `/opt/openclaw-config`, the tracked deny lists are not in force. The check then reads the `${VAR}` names from `config/mcp-servers.json5` (`HOME_ASSISTANT_TOKEN`, `KARAKEEP_API_KEY`, `TREK_CLIENT_ID`, `TREK_CLIENT_SECRET`) and fails if any of them is set and not empty, so the gateway never starts with MCP credentials but without the tracked policy. It prints the variable names, never their values. Only a host without any MCP secret passes, with a warning.
 - **Pointers**: each of the 8 managed paths must be exactly `{ "$include": "/opt/openclaw-config/<file>" }`. Once any pointer is present, the baseline pointers (`mcp.servers`, `tools.agentToAgent`, `tools.sessions`, `agents.defaults.systemAgent`, `agents.entries.main.tools`) and the `tools` pointer of every existing agent are required, and `agents.ownership` must be `"explicit"`. Only a tracked agent that does not exist yet may wait for the next migration run.
 - **JSON5**: `openclaw.json` is parsed with the JSON5 parser of the image, as OpenClaw does.
 - **Validation**: `openclaw config validate --json` must report a valid config.
@@ -719,7 +720,8 @@ gateway:
 
 | `openclaw.json` state | Result |
 | - | - |
-| No `$include` into `/opt/openclaw-config` at all (not migrated yet) | Passes with `openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet; run the one-time migration (README)` and `openclaw-config-check: OK (0 of 8 managed includes, config valid)` |
+| No `$include` into `/opt/openclaw-config` at all (not migrated yet), and a variable of `config/mcp-servers.json5` is set | Fails with `openclaw-config-check: FAILED, Compose will not start the gateway` and `openclaw.json does not include the tracked agent and MCP config yet, but MCP secrets are set (<names>); the gateway stays stopped until the one-time migration (README)` |
+| Not migrated yet, and no variable of `config/mcp-servers.json5` is set | Passes with `openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet and no MCP secret is set; run the one-time migration (README) before adding MCP secrets` and `openclaw-config-check: OK (0 of 8 managed includes, config valid)` |
 | Migrated, and only a tracked agent that does not exist yet lacks its pointer | Passes with `openclaw-config-check: WARNING: not wired in yet, rerun the migration (README): <paths>` |
 | A baseline pointer or an existing agent's `tools` pointer is missing, or a managed path is set without its exact pointer (partial migration, a non-canonical form such as an array, or edited back by hand) | Fails with `openclaw-config-check: FAILED, Compose will not start the gateway` and one line per path |
 | All 8 pointers and `agents.ownership` `"explicit"` | Passes with `openclaw-config-check: OK (8 of 8 managed includes, config valid)` |
@@ -753,16 +755,26 @@ The live config has the `home-assistant` and `karakeep` agents and servers but
 no `trek` agent or server; the migration adds both. `TREK_CLIENT_ID` and
 `TREK_CLIENT_SECRET` are already deployed.
 
-1. After the merge, deploy once. The check passes with a warning because nothing is migrated yet, and the gateway is recreated with the new mount:
+Until the migration has run, every OpenClaw deploy fails on purpose. The
+deployed `.env` holds the MCP secrets, and the
+[pre-start config check](#pre-start-config-check) refuses to start a gateway
+with those secrets while `openclaw.json` lacks the pointers to the tracked deny
+lists. The first deploy after the merge recreates the gateway, so OpenClaw is
+down from step 2 until the deploy in step 4. In that window DCCD reports the
+`openclaw` deploy as failed and Gatus shows OpenClaw red.
+
+1. Before merging, pause scheduled DCCD, so a scheduled run cannot deploy the change before you are ready, or start the gateway while `openclaw.json` is being replaced: in the TrueNAS UI open **System → Advanced Settings → Cron Jobs**, edit the `dccd.sh` job and clear **Enabled**, then wait until `pgrep -af dccd.sh` prints nothing. Then merge. Keep DCCD paused until the verification in step 4 or a rollback (step 5).
+
+2. Pull, decrypt and deploy once. The check fails on purpose because nothing is migrated yet, and Compose leaves the recreated gateway `created` (not started):
 
     ```sh
     dccd-app openclaw
     sudo docker logs openclaw-config-check
     ```
 
-    Expect the `WARNING` line and `OK (0 of 8 managed includes, config valid)`.
+    Expect `openclaw-config-check: FAILED, Compose will not start the gateway` and `but MCP secrets are set (HOME_ASSISTANT_TOKEN, KARAKEEP_API_KEY, TREK_CLIENT_ID, TREK_CLIENT_SECRET)`, and a failed deploy from `dccd-app`.
 
-2. Preview, read-only. OpenClaw reads `openclaw.json` as JSON5, which `jq` cannot parse, so `oc_json` first converts the file to plain JSON with the JSON5 parser of the gateway image (a throwaway container without network that mounts `./data` read-only; `${VAR}` references stay as they are). The first `jq` command prints the live values of the managed paths: compare the agents' tools and the MCP tool filters with the tracked files. Anything live that is not in the tracked files, such as another MCP server or a wider allow list, must be added to the repository first, because the migration replaces those paths. A `systemAgent` other than `main` is replaced too. `bindings` is the number of bindings, which the migration keeps. The second `jq` command runs the filter without writing anything, and the last command must print `4` (all four MCP variables are set in `.env`). Define `oc_json` again in a new shell:
+3. Preview, read-only. OpenClaw reads `openclaw.json` as JSON5, which `jq` cannot parse, so `oc_json` first converts the file to plain JSON with the JSON5 parser of the gateway image (a throwaway container without network that mounts `./data` read-only; `${VAR}` references stay as they are). The first `jq` command prints the live values of the managed paths: compare the agents' tools and the MCP tool filters with the tracked files. Anything live that is not in the tracked files, such as another MCP server or a wider allow list, must be added to the repository first, because the migration replaces those paths. A `systemAgent` other than `main` is replaced too. `bindings` is the number of bindings, which the migration keeps. The second `jq` command runs the filter without writing anything, and the last command must print `4` (all four MCP variables are set in `.env`). Define `oc_json` again in a new shell:
 
     ```sh
     cd /mnt/vm-pool/apps
@@ -772,9 +784,7 @@ no `trek` agent or server; the migration adds both. `TREK_CLIENT_ID` and
     sudo grep -cE '^(HOME_ASSISTANT_TOKEN|KARAKEEP_API_KEY|TREK_CLIENT_ID|TREK_CLIENT_SECRET)=.+' services/openclaw/.env
     ```
 
-3. Pause scheduled DCCD for steps 3 and 4, so a scheduled run cannot start the gateway while `openclaw.json` is being replaced: in the TrueNAS UI open **System → Advanced Settings → Cron Jobs**, edit the `dccd.sh` job and clear **Enabled**, then wait until `pgrep -af dccd.sh` prints nothing. Resume it (set **Enabled** again) after the verification below or after a rollback.
-
-4. Migrate, then deploy. The long line is one chained command: it stops the gateway, keeps the current file unchanged as `openclaw.json.pre-config-as-code`, converts that copy to JSON with `oc_json` (comments in the live file are dropped; the backup keeps them), applies the filter into `openclaw.json.new`, checks that the result has the `mcp.servers` pointer, gives it owner `3127:3127` and mode `600`, and moves it into place. A failed step stops the chain before `openclaw.json` is replaced (an empty or broken conversion fails the pointer check), and `MIGRATED` is printed only at the end. The deploy runs the check and starts the gateway, and the loop waits up to five minutes for `healthy`:
+4. Migrate, then deploy. The long line is one chained command: it stops the gateway (a no-op while it is `created`), keeps the current file unchanged as `openclaw.json.pre-config-as-code`, converts that copy to JSON with `oc_json` (comments in the live file are dropped; the backup keeps them), applies the filter into `openclaw.json.new`, checks that the result has the `mcp.servers` pointer, gives it owner `3127:3127` and mode `600`, and moves it into place. A failed step stops the chain before `openclaw.json` is replaced (an empty or broken conversion fails the pointer check), and `MIGRATED` is printed only at the end. The deploy runs the check and starts the gateway, and the loop waits up to five minutes for `healthy`:
 
     ```sh
     cd /mnt/vm-pool/apps
@@ -786,16 +796,16 @@ no `trek` agent or server; the migration adds both. `TREK_CLIENT_ID` and
     for _ in $(seq 1 30); do [ "$(sudo docker inspect --format '{{.State.Health.Status}}' openclaw)" = healthy ] && break; sleep 10; done; sudo docker inspect --format '{{.State.Health.Status}}' openclaw
     ```
 
-    Expect `OK (8 of 8 managed includes, config valid)` and `healthy`. If the chain stops before `MIGRATED`, `openclaw.json` is unchanged, and the following `dccd-app openclaw` starts the gateway on it again (the check shows the warning). Then verify:
+    Expect `OK (8 of 8 managed includes, config valid)` and `healthy`. If the chain stops before `MIGRATED`, `openclaw.json` is unchanged, and the following `dccd-app openclaw` fails the check again, so the gateway stays stopped: fix the cause and rerun this step, or roll back (step 5). Then verify:
 
     - In the Control UI, the agent picker shows `TREK`.
     - Ask the `TREK` agent "When do I need to leave for KL1267?". It should list the flight.
     - Ask it to delete a trip. It has no tool for that.
     - Run the `tools.effective` check for `main` from [Dedicated Home Assistant agent](#dedicated-home-assistant-agent). No `homeassistant__*`, `karakeep__*` or `trek__*` tool may be listed, and the runtime, file, automation, secrets and gateway tools must show `excluded`.
 
-    Then resume scheduled DCCD (step 3).
+    Then resume scheduled DCCD: set **Enabled** on the `dccd.sh` cron job again (step 1). DCCD and Gatus turn green.
 
-5. Rollback, if needed, with scheduled DCCD still paused (step 3). This restores the pre-migration file. The check then passes with the warning, and the gateway runs the previous agents without `trek`. Resume scheduled DCCD afterwards:
+5. Rollback, if needed, with scheduled DCCD still paused (step 1). Restoring the pre-migration file alone does not start the gateway: the check refuses that file while the MCP secrets are set. Either fix forward with a pull request against the tracked files, or revert the config-as-code change on GitHub (**Revert** on its pull request) and merge the revert. After the revert is merged, restore the pre-migration file and deploy; the gateway then runs the previous agents without `trek`. Resume scheduled DCCD afterwards:
 
     ```sh
     cd /mnt/vm-pool/apps
@@ -812,7 +822,7 @@ check runs first.
 
 - **Policy change** (a deny or allow list, a tool filter, a global setting): edit the tracked file. Keep each MCP server's `toolFilter.include` in step with its agent's allow list; `tests/openclaw/config-as-code.bats` checks this for the current servers, so extend it for a new one.
 - **New MCP server**, for example the Outline MCP server from PR #1336: add its entry to `config/mcp-servers.json5` with `${VAR}` references and its secrets to `secret.sops.env`. `mcp.servers` is already managed, so no new pointer is needed for the server itself. `config/agents/main-tools.json5` must deny its `<server>__*` tools. The check fails while one of its variables is missing, so the secrets must be deployed with the merge. Its agent follows the next item.
-- **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, rerun steps 3 and 4 of the [one-time migration](#one-time-migration); the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
+- **New agent or another managed path**: add the tracked file, and add the pointer to both `config-check/migrate.jq` and `INCLUDES` in `config-check/check.mjs`. `tests/openclaw/config-as-code.bats` keeps the two in step. After the merge, pause scheduled DCCD as in step 1 of the [one-time migration](#one-time-migration), rerun its steps 3 and 4, then resume DCCD; the filter is idempotent. Until then the check passes with a "not wired in yet" warning and the gateway runs without the new agent.
 - **Agent created in config only**: an agent defined in a tracked file needs no `agents add` (which is refused after the migration). `agents list` shows it, and OpenClaw creates its workspace on first use.
 
 ### OpenClaw upgrades with managed includes
@@ -866,7 +876,8 @@ podman, with synthetic data.
 | Empty `TREK_CLIENT_SECRET` | FAILED |
 | Legacy key under `agents.entries` | FAILED |
 | Partial migration (`mcp.servers` set without its pointer) | FAILED |
-| Unmigrated pre-change config | OK with the warning |
+| Unmigrated pre-change config, no MCP variable set | OK with the warning |
+| Unmigrated pre-change config with `TREK_CLIENT_SECRET` set | FAILED with "but MCP secrets are set (TREK_CLIENT_SECRET)"; the value was not printed |
 | Migrated config without the `trek` pointer (stands in for a newly tracked agent) | OK with the "not wired in yet" warning |
 | Migrated config without the `main` tools pointer | FAILED |
 | Migrated config with a leading `//` comment (JSON5) | OK |
@@ -1121,7 +1132,7 @@ The `karakeep` agent follows the same model for bookmark content, see [Karakeep 
     It creates the non-admin Home Assistant user `openclaw`, issues its long-lived token, and stores it as `HOME_ASSISTANT_TOKEN` in `services/openclaw/secret.sops.env`. If it cannot run, follow the [manual fallback](#manual-fallback).
 
 6. Deploy with `dccd-app openclaw`, then run `dccd-all`. Restart Home Assistant and OpenClaw so both join the `openclaw-home-assistant` network created in step 1.
-7. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code, which includes the MCP server entry from `config/mcp-servers.json5`. Its check needs the Karakeep and TREK variables as well. On a host that already ran the migration, the deploy in step 6 is enough. Then ask the `home-assistant` agent for a sensor state in the Control UI, and confirm that it refuses a control action. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
+7. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code, which includes the MCP server entry from `config/mcp-servers.json5`. Its check needs the Karakeep and TREK variables as well. On a host that has not run the migration yet, the OpenClaw deploy in step 6 fails on purpose once the token is set, and the gateway stays stopped until the migration. On a host that already ran the migration, the deploy in step 6 is enough. Then ask the `home-assistant` agent for a sensor state in the Control UI, and confirm that it refuses a control action. Also confirm that the `main` agent cannot read the token or reach Home Assistant directly.
 
 ### Token bootstrap script
 
@@ -1298,7 +1309,7 @@ Misleading answers and leakage of read data to the model provider remain possibl
     ```
 
 3. After the merge, on `svlnas`, run `dccd-app _bootstrap` to create `api-openclaw`, then `dccd-all`. Traefik and `openclaw` join the new network, the `karakeep-api-openclaw` router labels on `karakeep` apply, `openclaw-mcp-install` runs and `.env` is decrypted. `sudo docker logs openclaw-mcp-install` must show "Karakeep MCP installed from the lockfile" or "Karakeep MCP install is current". The key is now in the gateway environment, and the `main` agent cannot read it while `config/agents/main-tools.json5` denies the runtime, fs, secrets, terminal and gateway tools. A `KARAKEEP_API_KEY` already committed in `services/openclaw/secret.sops.env` stays valid; the gateway path needs no new key or secret.
-4. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code, then run the `main` `tools.effective` check. On a host that already ran the migration, the deploy in step 3 applies the tracked configuration.
+4. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code, then run the `main` `tools.effective` check. On a host that has not run it yet, the OpenClaw deploy in step 3 fails on purpose and the gateway stays stopped until the migration. On a host that already ran the migration, the deploy in step 3 applies the tracked configuration.
 5. In the Control UI, select the `karakeep` agent. Ask "Which saved articles mention <topic>?" and confirm that it returns bookmarks. Ask it to delete one of them and confirm that it refuses (it has no such tool, and the key cannot write). Optionally run `tools.effective` with the `karakeep` session key; only the two allow-listed tools should be `available`. On the gateway side, `sudo docker logs traefik` shows 4xx lines for denied gateway calls, and successful calls are counted in `traefik_router_requests_total{router="karakeep-api-openclaw@docker"}`.
 
 ### Karakeep key rotation
@@ -1503,7 +1514,7 @@ Misleading answers and leakage of read data to the model provider remain possibl
     ```
 
 4. After the merge, on `svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh` sourced, run `dccd-all`. It deploys the `trek-api-openclaw` router, the Traefik alias and the OpenClaw installer, and decrypts the secret. `sudo docker logs openclaw-mcp-install` must show "TREK MCP installed from the lockfile" or "TREK MCP install is current". The secret is now in the gateway environment, and the `main` agent cannot read it while `config/agents/main-tools.json5` denies the runtime, fs, secrets, terminal and gateway tools.
-5. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code. It adds the `trek` agent and server and ends with the `tools.effective` check for `main` (no `trek__*` tool).
+5. Run the [one-time migration](#one-time-migration) in Agent and MCP Configuration as Code. It adds the `trek` agent and server and ends with the `tools.effective` check for `main` (no `trek__*` tool). Until the migration, the OpenClaw deploy in step 4 fails on purpose and the gateway stays stopped.
 6. In the Control UI, select the `trek` agent and ask "When do I need to leave for KL1267?". It should list the flight. Then ask it to delete a trip and confirm that it cannot (it has no tool for that). If it fails, check `sudo docker logs --tail 50 openclaw` for the MCP start and `sudo docker logs traefik` for `trek-api-openclaw` 4xx lines. Successful calls are counted in `traefik_router_requests_total{router="trek-api-openclaw@docker"}`.
 
 ### TREK client rotation

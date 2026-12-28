@@ -21,6 +21,7 @@ const SOURCE = process.env.OPENCLAW_CHECK_SOURCE ?? "/opt/openclaw-data/openclaw
 const STATE_DIR = `${process.env.HOME}/.openclaw`;
 const CONFIG = `${STATE_DIR}/openclaw.json`;
 const ROOT = "/opt/openclaw-config";
+const TRACKED_SERVERS = process.env.OPENCLAW_CHECK_TRACKED_SERVERS ?? `${ROOT}/mcp-servers.json5`;
 // Where the gateway itself reads openclaw.json (compose.yaml).
 const GATEWAY_CONFIG_DIR = "/home/node/.openclaw";
 // Every config path the repository owns, and the tracked file it must include.
@@ -79,9 +80,10 @@ for (const [path, file] of Object.entries(INCLUDES)) {
         problems.push(`${path} must be exactly { "$include": "${want}" }`);
     }
 }
-// Before the one-time migration openclaw.json has none of the pointers. That
-// state passes with a warning, so the first deploy after the merge can start
-// the gateway with the new mounts. Afterwards a managed path without its
+// Before the one-time migration openclaw.json has none of the pointers, so the
+// tracked deny lists are not in force. That state fails closed as soon as the
+// environment holds any secret of a tracked MCP server; it only passes with a
+// warning on a host without MCP secrets. Afterwards a managed path without its
 // pointer fails, except a tracked agent that does not exist yet. Any $include
 // into the tracked directory counts as migrated, whatever its form, so a
 // non-canonical pointer cannot claim the pre-migration exemption.
@@ -102,11 +104,38 @@ const includesTracked = (value) => {
 };
 problems.push(...missing);
 const migrated = wired.length > 0 || includesTracked(config);
+// The ${VAR} names in string values of the tracked MCP servers (not comments).
+const trackedSecretNames = () => {
+    const names = new Set();
+    const walk = (value) => {
+        if (typeof value === "string") {
+            for (const match of value.matchAll(/\$\{([A-Z_][A-Z0-9_]*)\}/g)) {
+                names.add(match[1]);
+            }
+        } else if (value && typeof value === "object") {
+            Object.values(value).forEach(walk);
+        }
+    };
+    walk(JSON5.parse(readFileSync(TRACKED_SERVERS, "utf8")));
+    return [...names].sort();
+};
 if (!migrated) {
     problems.length = 0;
-    console.warn(
-        "openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet; run the one-time migration (README)",
-    );
+    let setSecrets;
+    try {
+        setSecrets = trackedSecretNames().filter((name) => (process.env[name] ?? "") !== "");
+    } catch (error) {
+        problems.push(`cannot read the tracked MCP servers ${TRACKED_SERVERS}: ${error.message}`);
+    }
+    if (setSecrets?.length > 0) {
+        problems.push(
+            `openclaw.json does not include the tracked agent and MCP config yet, but MCP secrets are set (${setSecrets.join(", ")}); the gateway stays stopped until the one-time migration (README)`,
+        );
+    } else if (setSecrets) {
+        console.warn(
+            "openclaw-config-check: WARNING: openclaw.json does not include the tracked agent and MCP config yet and no MCP secret is set; run the one-time migration (README) before adding MCP secrets",
+        );
+    }
 } else {
     if (pending.length > 0) {
         console.warn(
