@@ -29,6 +29,17 @@ scrape_configs:
       - target_label: instance
         replacement: svlnas
 
+  # Gatus's check results (`metrics: true` in services/gatus/config):
+  # success, duration, HTTP code and certificate expiry per endpoint. Served
+  # on the web port; vmagent reaches it over gatus-metrics, an internal
+  # network that only Gatus and vmagent join.
+  - job_name: gatus
+    static_configs:
+      - targets:
+          - "gatus:8080"
+        labels:
+          instance: gatus
+
   # postgres_exporter sidecars, one per database, on each app's backend
   # network. Per-table and per-index statistics are kept (owner decision
   # 2026-12-21); their labels carry schema, table and index names, never row

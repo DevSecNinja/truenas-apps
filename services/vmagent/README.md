@@ -78,6 +78,7 @@ flowchart TD
     Agent -->|"vmagent-backend"| Node["node-exporter :9100"]
     Agent -->|"vmagent-frontend"| Traefik["traefik :8082 (metrics)"]
     Agent -->|"app backend networks"| PG["five db-exporters :9187"]
+    Agent -->|"gatus-metrics"| GatusMetrics["gatus :8080 (/metrics)"]
     Agent -->|"victoria-backend, remote write"| VM["victoria-metrics :8428"]
     Gatus["Gatus via Traefik monitoring"] -->|"GET /health"| Agent
 ```
@@ -124,6 +125,7 @@ when `./config` changes; see
 | `vmagent-frontend` | `vmagent` (reserved `172.30.100.146`), Traefik | IPv4-only bridge owned by this stack, pinned to `172.30.100.144/29` with Docker's dynamic range limited to `172.30.100.148/30`, so no other container can take `.146`. vmagent scrapes Traefik's `:8082` metrics entrypoint; Traefik serves the monitor router |
 | `vmagent-backend` | `vmagent`, `node-exporter` | Internal IPv4-only bridge owned by this stack; the only path to node_exporter |
 | `victoria-backend` | `victoria-metrics`, `victoria-logs`, vmagent, Vector | Internal network owned by the [Victoria](victoria.md) stack; vmagent's write path and its scrape path to VictoriaLogs and `vector-syslog` |
+| `gatus-metrics` | `vmagent`, `gatus` | Internal IPv4-only bridge owned by the [Gatus](gatus.md) stack; vmagent's scrape path to Gatus's `/metrics` on `:8080`. Only Gatus and vmagent join it |
 | `airtrail-backend`, `dawarich-backend`, `immich-backend`, `outline-backend`, `warehouse-backend` | `vmagent` and each app's `<app>-db-exporter` | External internal networks next to each database; vmagent scrapes the exporter on `:9187` |
 | None | `vmagent-init` | `network_mode: none` |
 
@@ -139,11 +141,13 @@ database port, but it holds no database credentials: each exporter carries
 its own.
 
 `_bootstrap` creates `dawarich-backend` and `warehouse-backend`. The
-AirTrail, Immich and Outline stacks create their own backend networks, and the
-Victoria stack creates `victoria-backend`. dccd retries vmagent after the
-other apps when an external network does not exist yet. Traefik joining the
-new `vmagent-frontend` needs no DCCD pause: only a change to an existing
-network does (see
+AirTrail, Immich and Outline stacks create their own backend networks, the
+Victoria stack creates `victoria-backend`, and the Gatus stack creates
+`gatus-metrics`. dccd retries vmagent after the other apps when an external
+network does not exist yet. Traefik joining the new `vmagent-frontend` and
+Gatus joining the new `gatus-metrics` need no DCCD pause; Gatus's container
+is recreated once to join it. Only a change to an existing network needs the
+pause (see
 [Changing an Existing Docker Network](../CONTRIBUTING.md#changing-an-existing-docker-network)).
 See the
 [vmagent network and access model](../ARCHITECTURE.md#vmagent-network-and-access-model).
@@ -158,8 +162,8 @@ therefore listens only on `127.0.0.1:8429`, for its own `vmagent` scrape
 job, and on `172.30.100.146:8429`, an address reserved for it on
 `vmagent-frontend` outside the network's dynamic range (`ip_range`
 `172.30.100.148/30`), where Traefik's monitor router forwards Gatus's
-`GET /health`. It does not listen on `victoria-backend` or the five app
-backend networks, so the databases, apps and exporters there cannot reach
+`GET /health`. It does not listen on `victoria-backend`, `gatus-metrics` or
+the five app backend networks, so the databases, apps and exporters there cannot reach
 it. `config.bats` pins the bind and the reserved address. A runtime check on
 2026-12-22 confirmed it: a push from `warehouse-backend` and from
 `victoria-backend` got "Connection refused", `/health` answered on
@@ -190,6 +194,7 @@ outage does not lose samples until the queue is full.
 | - | - | - | - |
 | `integrations/node_exporter` | `node-exporter:9100` | `svlnas` | `vmagent-backend` |
 | `traefik` | `traefik:8082` | `svlnas` | `vmagent-frontend` |
+| `gatus` | `gatus:8080` | `gatus` | `gatus-metrics` |
 | `postgres_airtrail` | `airtrail-db-exporter:9187` | `airtrail-db` | `airtrail-backend` |
 | `postgres_dawarich` | `dawarich-db-exporter:9187` | `dawarich-db` | `dawarich-backend` |
 | `postgres_immich` | `immich-db-exporter:9187` | `immich-db` | `immich-backend` |
@@ -198,6 +203,12 @@ outage does not lose samples until the queue is full.
 | `victoria-logs` | `victoria-logs:9428` | `victoria-logs` | `victoria-backend` |
 | `vector-syslog` | `vector-syslog:9598` | `vector-syslog` | `victoria-backend` |
 | `vmagent` | `localhost:8429` | `vmagent` | None (self) |
+
+`gatus` keeps a history of each Gatus endpoint's success, duration and
+certificate expiry (`gatus_results_*`, labelled by endpoint `key`, `group`,
+`name` and `type`). vmagent does not join `gatus-backend`, because that
+network holds `gatus-db` and `gatus-docker-proxy`, whose Docker API returns
+container environment variables.
 
 `vector-syslog` serves one counter, `truenas_syslog_received_lines_total`,
 for the Gatus TrueNAS syslog freshness check; see
@@ -401,7 +412,7 @@ digests. Later Renovate updates soak for the normal 14 days.
 
 | Test | What it checks |
 | - | - |
-| `tests/vmagent/config.bats` | Offline static checks, 11 tests: hardening and no published ports, digest-pinned DHI images, the UID from `truenas-apps.json` with only the queue writable, node_exporter's read-only host mounts and `vmagent-backend` isolation, the collectors and filters equal to `metrics.alloy`, the write path to VictoriaMetrics, the pinned subnet in `metrics-ipallowlist`, the jobs and labels, the listener bound to loopback and the reserved frontend address, the Postgres networks, and the monitor router |
+| `tests/vmagent/config.bats` | Offline static checks, 12 tests: hardening and no published ports, digest-pinned DHI images, the UID from `truenas-apps.json` with only the queue writable, node_exporter's read-only host mounts and `vmagent-backend` isolation, the collectors and filters equal to `metrics.alloy`, the write path to VictoriaMetrics, the pinned subnet in `metrics-ipallowlist`, the jobs and labels, the listener bound to loopback and the reserved frontend address, the Postgres networks, the `gatus-metrics` network that only Gatus and vmagent join, and the monitor router |
 | `tests/alloy/metrics_destination.bats`, `tests/alloy/series_budget.bats` | Updated for `metrics.alloy` loading on svlazext only |
 | `tests/airtrail/integration/compose.bats`, `tests/warehouse/compose.bats` | Updated: the exporter is scraped by vmagent instead of Alloy |
 | `tests/workflows/lefthook_bats_scope.bats` | Updated for the new `vmagent-tests` hook and the collector config globs |
