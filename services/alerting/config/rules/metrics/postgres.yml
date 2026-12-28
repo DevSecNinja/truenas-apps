@@ -1,0 +1,16 @@
+---
+# PostgreSQL behind the postgres_exporter sidecars (issue #1772). The
+# exporter answers the scrape but cannot reach its database, so up stays 1
+# and ScrapeTargetDown does not fire.
+groups:
+  - name: postgres
+    interval: 1m
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} cannot connect to {{ $labels.instance }}"
+          description: "The database is down or rejects the exporter login. Check the database container and its log."

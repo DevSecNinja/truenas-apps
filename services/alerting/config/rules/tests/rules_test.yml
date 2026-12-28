@@ -231,3 +231,213 @@ tests:
             exp_annotations:
               summary: The last dccd backup check failed
               description: dccd -B found a failed, stale or unfinished backup container; see the dccd log.
+  - name: a collector failing every scrape for 30 minutes fires, a single failed scrape does not
+    interval: 1m
+    input_series:
+      - series: 'node_scrape_collector_success{collector="zfs"}'
+        values: "1 0x40"
+      - series: 'node_scrape_collector_success{collector="hwmon"}'
+        values: "1 0 1x40"
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: node
+        alertname: NodeCollectorFailing
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: node
+        alertname: NodeCollectorFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              collector: zfs
+            exp_annotations:
+              summary: The node_exporter zfs collector failed for 30 minutes
+              description: Its metrics are stale, and alerts that read them cannot fire. Check the node-exporter container
+                log.
+  - name: a degraded pool fires after 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'node_zfs_zpool_state{zpool="vm-pool",state="online"}'
+        values: "0x10"
+      - series: 'node_zfs_zpool_state{zpool="vm-pool",state="degraded"}'
+        values: "1x10"
+      - series: 'node_zfs_zpool_state{zpool="boot-pool",state="online"}'
+        values: "1x10"
+      - series: 'node_zfs_zpool_state{zpool="boot-pool",state="degraded"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: node
+        alertname: ZpoolNotOnline
+        exp_alerts: []
+      - eval_time: 7m
+        groupname: node
+        alertname: ZpoolNotOnline
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              zpool: vm-pool
+              state: degraded
+            exp_annotations:
+              summary: ZFS pool vm-pool is degraded
+              description: Run zpool status vm-pool on the host and replace or reattach the missing device.
+  - name: memory pressure above 10% for 15 minutes
+    interval: 1m
+    input_series:
+      # 12 stalled seconds a minute is 20%; 1 a minute is under 2%.
+      - series: 'node_pressure_memory_waiting_seconds_total{instance="svlnas"}'
+        values: "0+12x30"
+      - series: 'node_pressure_memory_waiting_seconds_total{instance="quiet"}'
+        values: "0+1x30"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: node
+        alertname: HostMemoryPressure
+        exp_alerts: []
+      - eval_time: 20m
+        groupname: node
+        alertname: HostMemoryPressure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: svlnas
+            exp_annotations:
+              summary: Tasks on svlnas stall on memory 20% of the time
+              description: Memory pressure (PSI some) above 10% for 15 minutes. Look for a container near its mem_limit, or
+                the ARC not shrinking.
+  - name: CPU pressure above 50% for 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'node_pressure_cpu_waiting_seconds_total{instance="svlnas"}'
+        values: "0+36x50"
+      - series: 'node_pressure_cpu_waiting_seconds_total{instance="quiet"}'
+        values: "0+24x50"
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: node
+        alertname: HostCpuPressure
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: node
+        alertname: HostCpuPressure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: svlnas
+            exp_annotations:
+              summary: Tasks on svlnas wait for CPU 60% of the time
+              description: CPU pressure (PSI some) above 50% for 30 minutes; services slow down. Find the busy container.
+  - name: a sensor above 75 °C for 15 minutes
+    interval: 1m
+    input_series:
+      - series: 'node_hwmon_temp_celsius{chip="nvme_nvme0",sensor="temp3"}'
+        values: "80x20"
+      - series: 'node_hwmon_temp_celsius{chip="platform_coretemp_0",sensor="temp1"}'
+        values: "60x20"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: node
+        alertname: HostTemperatureHigh
+        exp_alerts: []
+      - eval_time: 17m
+        groupname: node
+        alertname: HostTemperatureHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              chip: nvme_nvme0
+              sensor: temp3
+            exp_annotations:
+              summary: nvme_nvme0 temp3 is at 80 °C
+              description: Above 75 °C for 15 minutes. Check the fans, airflow and dust.
+  - name: certificate expiry counts the newest certificate per name
+    interval: 1m
+    input_series:
+      # vmalert-tool starts its clock at 2000-01-01T00:00:00Z (946684800), so at
+      # 1m these leave exactly 10 and 60 days. The renewed wildcard still has
+      # its old copy loaded.
+      - series: 'traefik_tls_certs_not_after{cn="*.example.com",serial="1"}'
+        values: "947548860x5"
+      - series: 'traefik_tls_certs_not_after{cn="*.example.com",serial="2"}'
+        values: "951868860x5"
+      - series: 'traefik_tls_certs_not_after{cn="old.example.com",serial="3"}'
+        values: "947548860x5"
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: traefik
+        alertname: TraefikCertExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cn: old.example.com
+            exp_annotations:
+              summary: The TLS certificate for old.example.com expires in 10 days
+              description: ACME renewal should have happened 30 days before expiry. Check the Traefik log for ACME errors.
+  - name: a certificate with 2 days left raises both severities
+    interval: 1m
+    input_series:
+      - series: 'traefik_tls_certs_not_after{cn="dying.example.com",serial="4"}'
+        values: "946857660x5"
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: traefik
+        alertname: TraefikCertExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cn: dying.example.com
+            exp_annotations:
+              summary: The TLS certificate for dying.example.com expires in 2 days
+              description: ACME renewal should have happened 30 days before expiry. Check the Traefik log for ACME errors.
+          - exp_labels:
+              severity: critical
+              cn: dying.example.com
+            exp_annotations:
+              summary: The TLS certificate for dying.example.com expires in 2 days
+              description: ACME renewal should have happened 30 days before expiry. Check the Traefik log for ACME errors.
+  - name: 5xx above 5% for 10 minutes, idle services ignored
+    interval: 1m
+    input_series:
+      # app: 1 req/s 200 and 0.2 req/s 502. idle: only 500s, at 1 a minute.
+      - series: 'traefik_service_requests_total{service="app@docker",code="200"}'
+        values: "0+60x20"
+      - series: 'traefik_service_requests_total{service="app@docker",code="502"}'
+        values: "0+12x20"
+      - series: 'traefik_service_requests_total{service="idle@docker",code="500"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 8m
+        groupname: traefik
+        alertname: TraefikService5xx
+        exp_alerts: []
+      - eval_time: 16m
+        groupname: traefik
+        alertname: TraefikService5xx
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: app@docker
+            exp_annotations:
+              summary: app@docker answers 16.67% of requests with 5xx
+              description: More than 5% server errors for 10 minutes. Check the backend container and its health check.
+  - name: an exporter that cannot reach its database
+    interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres_app",instance="app-db"}'
+        values: "1 1 0x10"
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: postgres
+        alertname: PostgresDown
+        exp_alerts: []
+      - eval_time: 8m
+        groupname: postgres
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: postgres_app
+              instance: app-db
+            exp_annotations:
+              summary: postgres_app cannot connect to app-db
+              description: The database is down or rejects the exporter login. Check the database container and its log.

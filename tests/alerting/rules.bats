@@ -64,6 +64,15 @@ setup() {
     [[ "${output}" == "_time:5m "* ]] || fail "DbBackupErrors has no leading _time:5m filter: ${output}"
 }
 
+@test "rules: every LogsQL rule starts with an explicit _time filter" {
+    local file
+    for file in "${RULES}"/logs/*.yml; do
+        run yq -r '.groups[].rules[] | select(.expr | test("^_time:") | not) | .alert' "${file}"
+        assert_success
+        [ -z "${output}" ] || fail "${file##*/}: no leading _time filter, so late lines can miss every window: ${output}"
+    done
+}
+
 @test "rules: the VictoriaMetrics read-only threshold matches the compose default" {
     run yq -r '.services."victoria-metrics".command[]' "${REPO_ROOT}/services/victoria/compose.yaml"
     assert_line -- '-storage.minFreeDiskSpaceBytes=${VM_MIN_FREE_DISK:-50GiB}'

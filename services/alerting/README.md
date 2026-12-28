@@ -224,9 +224,11 @@ a dead man's switch for the whole vmalert to Alertmanager to Gatus path; see
 
 ### Rule Set
 
-Tracked in [#1654](https://github.com/DevSecNinja/truenas-apps/issues/1654).
-Groups `host`, `truenas`, `pipeline` and `backups` run every minute;
-`storage` and `dccd` every 5 minutes.
+Tracked in [#1654](https://github.com/DevSecNinja/truenas-apps/issues/1654)
+and [#1772](https://github.com/DevSecNinja/truenas-apps/issues/1772).
+Groups `host`, `node`, `traefik`, `postgres`, `truenas`, `pipeline`,
+`backups` and `journal` run every minute; `storage` and `dccd` every
+5 minutes; `log-volume` every 15 minutes.
 
 | Group | Alert | Fires when | For | Severity |
 | - | - | - | - | - |
@@ -245,6 +247,18 @@ Groups `host`, `truenas`, `pipeline` and `backups` run every minute;
 | `backups` | `DbBackupErrors` | A `*-db-backup` container logged a line with the word `error` or `failed` (any case) in the last 5 minutes | None | critical |
 | `dccd` | `ContainerRestarting` | `increase(dccd_container_restarts_total[1h]) > 2` for a container | None | warning |
 | `dccd` | `DbBackupCheckFailed` | `dccd_backup_check_success == 0` after the last full `dccd.sh -B` run | None | critical |
+| `node` | `NodeCollectorFailing` | Every scrape of a node_exporter collector failed for 30 minutes | None | warning |
+| `node` | `ZpoolNotOnline` | A ZFS pool is in any state but `online` | 5m | critical |
+| `node` | `HostMemoryPressure` | Memory PSI (some) above 10% | 15m | warning |
+| `node` | `HostCpuPressure` | CPU PSI (some) above 50% | 30m | warning |
+| `node` | `HostTemperatureHigh` | A hwmon sensor above 75 °C | 15m | warning |
+| `traefik` | `TraefikCertExpiring` | The newest certificate for a name expires within 14 days (warning) or 3 days (critical) | None | warning or critical |
+| `traefik` | `TraefikService5xx` | More than 5% of a service's requests return 5xx, at more than 0.05 requests a second | 10m | warning |
+| `postgres` | `PostgresDown` | `pg_up == 0`: the exporter answers but cannot reach its database | 5m | critical |
+| `journal` | `ProcessCoreDumped` | `systemd-coredump` logged `dumped core` in the last 5 minutes, per process and UID | None | warning |
+| `journal` | `DccdDeployFailed` | dccd logged `<app> deployment failed` at level `err` in the last 5 minutes, per app | None | warning |
+| `journal` | `KernelOomKill` | The kernel logged an `oom-kill` line in the last 5 minutes, per task | None | warning |
+| `log-volume` | `LogFlood` | A Compose project wrote more than 100,000 Docker log lines in the last hour | None | warning |
 
 - **`EdacUncorrectableErrors`** also fires on the spurious `ie31200_edac`
     bursts after a cold boot
@@ -288,6 +302,38 @@ Groups `host`, `truenas`, `pipeline` and `backups` run every minute;
     notification and the status in VictoriaMetrics. This route was chosen
     because there is no cAdvisor, and Docker engine metrics would need a
     `daemon.json` change that the TrueNAS middleware owns.
+- **`NodeCollectorFailing`** uses `max_over_time`, so it fires only when
+    every scrape in 30 minutes failed. The `zfs` collector fails a single
+    scrape now and then; that stays quiet. While the `zfs` collector fails,
+    `ZpoolNotOnline` reads stale data, which is why the collector alert
+    exists.
+- **`HostMemoryPressure`** uses pressure stall information, not
+    `MemAvailable`. The ZFS ARC holds about half the RAM and `MemAvailable`
+    does not count it as free, so "memory used" looks high while nothing
+    waits for memory.
+- **`HostTemperatureHigh`** uses one fixed threshold per sensor. The
+    driver-reported `crit` and `max` limits are unusable here (0 on some
+    sensors, 65261 on the NVMe). The hottest sensor in the week to
+    2026-12-28 was the NVMe at 72 °C for a moment; no sensor stayed above
+    60 °C for 15 minutes.
+- **`TraefikCertExpiring`** takes the newest certificate per common name,
+    so an old copy loaded next to a renewed one does not fire. ACME renews
+    30 days ahead, so the warning means renewal has failed for two weeks.
+- **`PostgresDown`** covers an exporter that answers while its database
+    does not. An exporter that does not answer at all fires
+    `ScrapeTargetDown` instead and has no `pg_up` series.
+- **`ProcessCoreDumped`**, **`DccdDeployFailed`** and **`KernelOomKill`**
+    read the journal in VictoriaLogs and follow the `DbBackupErrors` window:
+    every minute over `_time:5m`. `DccdDeployFailed` matches the line dccd
+    logs once per app whose Compose deploy failed, so a mistyped
+    `dccd-app` name does not fire it. `KernelOomKill` matches the
+    `oom-kill:constraint=` line the kernel logs once per kill, for the host
+    and for a container at its `mem_limit` alike.
+- **`LogFlood`** counts Docker lines per `compose_project` over the last
+    hour, every 15 minutes. In the week to 2026-12-28 it would have fired
+    6 times for `ix-openclaw` (70,000 per-file `chown` lines per
+    `openclaw-init` run); every other project stayed below 40,000 lines an
+    hour.
 
 Metric names were checked on 2026-12-22 against `/metrics` of VictoriaMetrics
 v1.159.0, VictoriaLogs v1.56.0, vmalert v1.159.0 and vmagent 1.158.0. The
@@ -295,9 +341,17 @@ LogsQL query was checked against VictoriaLogs v1.56.0 with synthetic lines:
 it matched an `ERROR` line from `gatus-db-backup` and ignored `0 errors` from
 `outline-db-backup` and lines from containers that are not backups.
 
+The `node`, `traefik`, `postgres`, `journal` and `log-volume` rules were
+evaluated on 2026-12-28 against the live svlnas VictoriaMetrics and
+VictoriaLogs, over the current values and 7 days of history. The LogsQL
+rules also ran in vmalert v1.159.0 against VictoriaLogs v1.56.0 with
+synthetic lines: each fired on its positive line and ignored
+`invoked oom-killer`, `oom_kill_process`, an unknown-app dccd error and a
+project with 99,999 lines.
+
 ### Rule Tests
 
-`config/rules/tests/rules_test.yml` holds 10 `vmalert-tool unittest` groups,
+`config/rules/tests/rules_test.yml` holds 21 `vmalert-tool unittest` groups,
 which pass. `vmalert -dryRun` validates every rule file. Run the unit tests
 from the repository root:
 
@@ -307,8 +361,9 @@ podman run --rm --tmpfs /tmp -v ./services/alerting/config/rules:/rules:ro -w /r
 
 CI does not run `vmalert-tool` yet; that needs a new pinned image in a
 workflow. `tests/alerting/rules.bats` runs offline in the `alerting-tests`
-hook and checks severities, summaries, the `vlogs` type, a unit test for
-every metrics group and the VictoriaLogs cap.
+hook and checks severities, summaries, the `vlogs` type, a leading `_time`
+filter on every LogsQL rule, a unit test for every metrics group and the
+VictoriaLogs cap.
 
 ## Routing
 

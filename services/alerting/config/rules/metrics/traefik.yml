@@ -1,0 +1,38 @@
+---
+# Traefik TLS certificates and per-service errors (issue #1772).
+groups:
+  - name: traefik
+    interval: 1m
+    rules:
+      # max by (cn): while a renewed certificate is loaded next to the old one,
+      # the newest expiry counts. ACME renews 30 days ahead, so 14 days left
+      # means renewal has failed for two weeks.
+      - alert: TraefikCertExpiring
+        expr: (max by (cn) (traefik_tls_certs_not_after) - time()) / 86400 < 14
+        labels:
+          severity: warning
+        annotations:
+          summary: "The TLS certificate for {{ $labels.cn }} expires in {{ $value | humanize }} days"
+          description: "ACME renewal should have happened 30 days before expiry. Check the Traefik log for ACME errors."
+      - alert: TraefikCertExpiring
+        expr: (max by (cn) (traefik_tls_certs_not_after) - time()) / 86400 < 3
+        labels:
+          severity: critical
+        annotations:
+          summary: "The TLS certificate for {{ $labels.cn }} expires in {{ $value | humanize }} days"
+          description: "ACME renewal should have happened 30 days before expiry. Check the Traefik log for ACME errors."
+      # The request-rate floor keeps a single failed request on an idle
+      # service from paging.
+      - alert: TraefikService5xx
+        expr: |
+          (
+            sum by (service) (rate(traefik_service_requests_total{code=~"5.."}[5m]))
+              / sum by (service) (rate(traefik_service_requests_total[5m]))
+          ) > 0.05
+            and sum by (service) (rate(traefik_service_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} answers {{ $value | humanizePercentage }} of requests with 5xx"
+          description: "More than 5% server errors for 10 minutes. Check the backend container and its health check."
