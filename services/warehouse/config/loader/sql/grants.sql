@@ -6,12 +6,14 @@
 
 SELECT set_config('warehouse.source_schemas', :'source_schemas', true) AS source_schemas_set \gset
 
--- Loader: the current-record view and the two load functions.
+-- Loader: the current-record view and the load functions. meta.strip_keys
+-- runs inside meta.load_file and the assertions, both as dw_loader.
 GRANT SELECT ON meta.raw_current TO dw_loader;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA meta FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION
     meta.load_file(text, text, text, timestamptz, text, text),
-    meta.record_failure(text, text, text, text)
+    meta.record_failure(text, text, text, text),
+    meta.strip_keys(jsonb, text[])
     TO dw_loader;
 
 -- Readers: views only. Source schemas and mart are rebuilt on every run, so

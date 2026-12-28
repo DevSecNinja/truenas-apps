@@ -107,7 +107,21 @@ setup() {
     assert_line "traefik.http.routers.openclaw-rtr.middlewares=chain-auth-openclaw@file"
     assert_line "traefik.http.routers.trek-rtr.middlewares=chain-no-auth-trek@file"
     assert_line "traefik.http.routers.home-assistant-rtr.middlewares=chain-no-auth-home-assistant@file"
-    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "4"
+    assert_line "traefik.http.routers.home-assistant-webhook-rtr.middlewares=chain-no-auth-home-assistant@file"
+    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "5"
+}
+
+@test "access logs drop query strings and Home Assistant webhook IDs" {
+    run yq -r '.accessLog.fields.queryParameters.defaultMode' "${TRAEFIK_YML}"
+    assert_output "drop"
+    local ha="${REPO_ROOT}/services/home-assistant/compose.yaml" label
+    label() { yq -r ".services[\"home-assistant\"].labels[] | select(test(\"^traefik.http.routers.$1.$2=\")) | sub(\"^[^=]+=\"; \"\")" "${ha}"; }
+    assert_equal "$(label home-assistant-webhook-rtr rule)" 'Host(`home-assistant.${DOMAINNAME}`) && PathPrefix(`/api/webhook/`)'
+    assert_equal "$(label home-assistant-webhook-rtr observability.accesslogs)" "false"
+    local key
+    for key in entrypoints middlewares service; do
+        assert_equal "$(label home-assistant-webhook-rtr "${key}")" "$(label home-assistant-rtr "${key}")"
+    done
 }
 
 @test "the Gatus monitor router serves only GET /ping, never the Traefik API" {
@@ -163,6 +177,13 @@ setup() {
         yq -r '.services[] | (.labels // []) | .[] | select(test("forwardauth.authResponseHeaders=")) | sub("^[^=]+="; "") | split(",")[] | downcase' "${REPO_ROOT}"/services/*/compose*.yaml
     } | grep -vxF -- '---')
     for header in "${required[@]}"; do
+        # jwt-gate's ForwardAuth returns Authorization to swap the client's
+        # bearer token for the service's own. It is not an identity header:
+        # the strip runs before the gate and must leave the client's token for
+        # it, and services with their own bearer auth need it too. Traefik
+        # replaces a header listed in authResponseHeaders, so the client's
+        # value never reaches a jwt-gate service.
+        [[ "${header}" == "authorization" ]] && continue
         grep -qxF "${header}" <<<"${stripped}" || fail "middlewares-strip-identity-headers does not strip ${header}"
     done
 }
@@ -238,10 +259,22 @@ setup() {
 @test "per-app Permissions-Policy copies match the shared headers otherwise" {
     local app
     for app in home-assistant openclaw frigate esphome memos; do
-        run yq -o=json -I=0 ".http.middlewares[\"middlewares-${app}-secure-headers\"].headers | del(.permissionsPolicy)" "${RULES}/middlewares.yml"
+        run yq -o=json -I=0 ".http.middlewares[\"middlewares-${app}-secure-headers\"].headers | del(.permissionsPolicy) | del(.customResponseHeaders.\"Content-Security-Policy\")" "${RULES}/middlewares.yml"
         assert_success
-        assert_output "$(yq -o=json -I=0 '.http.middlewares["middlewares-secure-headers"].headers | del(.permissionsPolicy)' "${RULES}/middlewares.yml")"
+        assert_output "$(yq -o=json -I=0 '.http.middlewares["middlewares-secure-headers"].headers | del(.permissionsPolicy) | del(.customResponseHeaders."Content-Security-Policy")' "${RULES}/middlewares.yml")"
     done
+    for app in home-assistant frigate esphome memos; do
+        run yq -r ".http.middlewares[\"middlewares-${app}-secure-headers\"].headers.customResponseHeaders.\"Content-Security-Policy\"" "${RULES}/middlewares.yml"
+        assert_output "$(yq -r '.http.middlewares["middlewares-secure-headers"].headers.customResponseHeaders."Content-Security-Policy"' "${RULES}/middlewares.yml")"
+    done
+}
+
+@test "the OpenClaw CSP differs from the shared one only by img-src blob: for the agent avatars" {
+    local shared old="img-src 'self' data: https:;" new="img-src 'self' data: blob: https:;"
+    shared="$(yq -r '.http.middlewares["middlewares-secure-headers"].headers.customResponseHeaders."Content-Security-Policy"' "${RULES}/middlewares.yml")"
+    [[ "${shared}" == *"${old}"* ]] || fail "the shared CSP no longer has: ${old}"
+    run yq -r '.http.middlewares["middlewares-openclaw-secure-headers"].headers.customResponseHeaders."Content-Security-Policy"' "${RULES}/middlewares.yml"
+    assert_output "${shared/"${old}"/"${new}"}"
 }
 
 @test "only their own routers use the Permissions-Policy chains" {
@@ -252,7 +285,8 @@ setup() {
     assert_line "traefik.http.routers.esphome-rtr.middlewares=chain-auth-esphome@file"
     assert_line "traefik.http.routers.memos-rtr.middlewares=chain-auth-memos@file"
     assert_line "traefik.http.routers.home-assistant-rtr.middlewares=chain-no-auth-home-assistant@file"
-    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "4"
+    assert_line "traefik.http.routers.home-assistant-webhook-rtr.middlewares=chain-no-auth-home-assistant@file"
+    assert_equal "$(grep -c 'middlewares=' <<<"${output}")" "5"
     run yq -r '.http.middlewares | to_entries[] | select(.value.chain) | .key + " " + (.value.chain.middlewares | join(","))' "${RULES}/middlewares-chains.yml"
     assert_line --regexp '^chain-auth-frigate .*,middlewares-frigate-secure-headers,middlewares-forward-auth$'
     assert_line --regexp '^chain-auth-esphome .*,middlewares-esphome-secure-headers,middlewares-forward-auth$'

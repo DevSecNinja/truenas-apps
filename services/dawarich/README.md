@@ -17,16 +17,16 @@ so each component can be isolated and operated independently.
 
 ## Access
 
-| Route                                                                | Authentication                                             | Description                                                      |
-| -------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
-| `https://dawarich.${DOMAINNAME}` and all unspecified routes          | Traefik Forward Auth, then Pocket ID or Dawarich password  | Web UI and default route                                         |
-| `/users/auth/openid_connect/callback` and `/auth/account_link`       | Traefik Forward Auth, then Pocket ID or account-link token | Pocket ID callback and emailed account-link URL; access logs off |
-| `/api/v1/health`                                                     | `X-Dawarich-Proxy-Token`                                   | iOS discovery; returns no user data                              |
-| Other allowlisted official mobile API routes                         | `X-Dawarich-Proxy-Token` and Dawarich API key              | Official iOS mobile data                                         |
-| `POST /api/v1/overland/batches`                                      | Dawarich API key                                           | Overland ingestion                                               |
-| `POST /api/v1/owntracks/points`                                      | Dawarich API key                                           | OwnTracks, GPSLogger, and PhoneTrack ingestion                   |
-| `POST /api/v1/traccar/points`                                        | Dawarich API key                                           | Traccar ingestion                                                |
-| `GET` on six read-only paths via `http://dawarich.internal-api:8446` | Dawarich API key                                           | TREK integration; internal entrypoint only                       |
+| Route | Authentication | Description |
+| - | - | - |
+| `https://dawarich.${DOMAINNAME}` and all unspecified routes | Traefik Forward Auth, then Pocket ID or Dawarich password | Web UI and default route |
+| `/users/auth/openid_connect/callback` and `/auth/account_link` | Traefik Forward Auth, then Pocket ID or account-link token | Pocket ID callback and emailed account-link URL; access logs off |
+| `/api/v1/health` | `X-Dawarich-Proxy-Token` | iOS discovery; returns no user data |
+| Other allowlisted official mobile API routes | `X-Dawarich-Proxy-Token` and Dawarich API key | Official iOS mobile data |
+| `POST /api/v1/overland/batches` | Dawarich API key | Overland ingestion |
+| `POST /api/v1/owntracks/points` | Dawarich API key | OwnTracks, GPSLogger, and PhoneTrack ingestion |
+| `POST /api/v1/traccar/points` | Dawarich API key | Traccar ingestion |
+| `GET` on six read-only paths via `http://dawarich.internal-api:8446` | Dawarich API key | TREK integration; internal entrypoint only |
 
 The main router uses `chain-auth-dawarich@file` as defense in depth because
 upstream seeds a demo administrator. The chain combines the loose rate limit,
@@ -86,11 +86,11 @@ missing or incorrect mobile proxy token, and every other route remain behind
 
 Dawarich iOS 2.5 and later supports custom reverse-proxy headers. Configure:
 
-| Setting             | Value                                                |
-| ------------------- | ---------------------------------------------------- |
-| Server URL          | `https://dawarich.${DOMAINNAME}`                     |
-| API key             | The user's API key from **Account** in Dawarich      |
-| Custom header name  | `X-Dawarich-Proxy-Token`                             |
+| Setting | Value |
+| - | - |
+| Server URL | `https://dawarich.${DOMAINNAME}` |
+| API key | The user's API key from **Account** in Dawarich |
+| Custom header name | `X-Dawarich-Proxy-Token` |
 | Custom header value | The decrypted value of `DAWARICH_MOBILE_PROXY_TOKEN` |
 
 The API key identifies and authorizes the Dawarich user for every mobile data
@@ -122,13 +122,13 @@ API-key authentication.
 [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway). It does not
 change the public routers above.
 
-| Setting     | Value                                                                                                                                                                                    |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TREK URL    | `http://dawarich.internal-api:8446` (TREK appends `/api/v1`)                                                                                                                             |
-| Match       | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)`` (the `api-trek` subnet) and `GET` only                                                                               |
-| Paths       | Exactly `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`, `/api/v1/points`, `/api/v1/countries/visited_cities`, `/api/v1/locations`                                                |
+| Setting | Value |
+| - | - |
+| TREK URL | `http://dawarich.internal-api:8446` (TREK appends `/api/v1`) |
+| Match | ``Host(`dawarich.internal-api`)``, ``ClientIP(`172.30.100.32/29`)`` (the `api-trek` subnet) and `GET` only |
+| Paths | Exactly `/api/v1/users/me`, `/api/v1/visits`, `/api/v1/tracks`, `/api/v1/points`, `/api/v1/countries/visited_cities`, `/api/v1/locations` |
 | Middlewares | `chain-internal-api-dawarich@file` (identity-header strip, rate limit and `middlewares-dawarich-secure-headers`, which sets `X-Forwarded-Proto: https`) and `dawarich-internal-api-host` |
-| Source      | Entrypoint-level `internal-api-ipallowlist@file`; only `trek` and `traefik` join the `api-trek` network                                                                                  |
+| Source | Entrypoint-level `internal-api-ipallowlist@file`; only `trek` and `traefik` join the `api-trek` network |
 
 `dawarich-internal-api-host` rewrites `Host` and `X-Forwarded-Host` to
 `dawarich.${DOMAINNAME}`, so Rails host authorization accepts the request and
@@ -160,14 +160,14 @@ through router `trek-api-dawarich` on the
 `dawarich-redis`, `dawarich-db`, `dawarich-db-backup` and
 `dawarich-db-exporter` do not join `api-dawarich`.
 
-| Setting        | Value                                                                                                                                                                                      |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TREK URL       | `http://trek.internal-api:8446`, without a path; Dawarich strips whitespace and a trailing slash                                                                                           |
-| Network        | Internal `api-dawarich`, owned by `_bootstrap`, subnet `172.30.100.56/29`; Traefik has static address `172.30.100.62` and alias `trek.internal-api`                                        |
-| Match          | ``Host(`trek.internal-api`)``, ``ClientIP(`172.30.100.56/29`)`` (the `api-dawarich` subnet) and `GET` only, on the `internal-api` entrypoint only                                          |
-| Paths          | Exactly `/api/v1/trips` and `/api/v1/trips/{id}` (numeric id)                                                                                                                              |
-| Middlewares    | `chain-internal-api-trek@file` (encoded-characters check, identity-header strip, rate limit and `middlewares-trek-secure-headers`, which sets `X-Forwarded-Proto: https`); no Host rewrite |
-| Authentication | The user's read-only TREK API key on every request                                                                                                                                         |
+| Setting | Value |
+| - | - |
+| TREK URL | `http://trek.internal-api:8446`, without a path; Dawarich strips whitespace and a trailing slash |
+| Network | Internal `api-dawarich`, owned by `_bootstrap`, subnet `172.30.100.56/29`; Traefik has static address `172.30.100.62` and alias `trek.internal-api` |
+| Match | ``Host(`trek.internal-api`)``, ``ClientIP(`172.30.100.56/29`)`` (the `api-dawarich` subnet) and `GET` only, on the `internal-api` entrypoint only |
+| Paths | Exactly `/api/v1/trips` and `/api/v1/trips/{id}` (numeric id) |
+| Middlewares | `chain-internal-api-trek@file` (encoded-characters check, identity-header strip, rate limit and `middlewares-trek-secure-headers`, which sets `X-Forwarded-Proto: https`); no Host rewrite |
+| Authentication | The user's read-only TREK API key on every request |
 
 Behaviour, checked against the Dawarich `1.24.0` source
 (`app/services/trek/client.rb` and `app/services/concerns/url_validatable.rb`):
@@ -275,16 +275,16 @@ Dawarich 1.24.0 signs users in with native Pocket ID OIDC. The settings live in
 the shared environment anchor, so the web application and Sidekiq use the same
 values.
 
-| Setting               | Value                                                                                     |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| Issuer                | `https://id.${DOMAINNAME}` (`OIDC_ISSUER`, used for discovery)                            |
-| Callback URL          | `https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback` (`OIDC_REDIRECT_URI`) |
-| Launch URL            | `https://dawarich.${DOMAINNAME}`                                                          |
-| Provider name         | `Pocket ID` (`OIDC_PROVIDER_NAME`, the sign-in button label)                              |
-| PKCE                  | On (`OIDC_PKCE_ENABLED=true`, S256)                                                       |
-| Auto-register         | Off (`OIDC_AUTO_REGISTER=false`)                                                          |
-| Password login        | On as break-glass (`ALLOW_EMAIL_PASSWORD_LOGIN=true`)                                     |
-| Password registration | Off (`ALLOW_EMAIL_PASSWORD_REGISTRATION=false`)                                           |
+| Setting | Value |
+| - | - |
+| Issuer | `https://id.${DOMAINNAME}` (`OIDC_ISSUER`, used for discovery) |
+| Callback URL | `https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback` (`OIDC_REDIRECT_URI`) |
+| Launch URL | `https://dawarich.${DOMAINNAME}` |
+| Provider name | `Pocket ID` (`OIDC_PROVIDER_NAME`, the sign-in button label) |
+| PKCE | On (`OIDC_PKCE_ENABLED=true`, S256) |
+| Auto-register | Off (`OIDC_AUTO_REGISTER=false`) |
+| Password login | On as break-glass (`ALLOW_EMAIL_PASSWORD_LOGIN=true`) |
+| Password registration | Off (`ALLOW_EMAIL_PASSWORD_REGISTRATION=false`) |
 
 Dawarich strips a pasted `/.well-known/openid-configuration` suffix from the
 issuer. Password login stays on while OIDC is new. A follow-up sets
@@ -425,15 +425,15 @@ factor at the next sign-in.
 
 ### Services
 
-| Container              | Role                                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------ |
-| `dawarich-init`        | Validates required decrypted values, creates temporary paths, and assigns ownership        |
-| `dawarich`             | Runs `web-entrypoint.sh` with `bin/rails server -p 3000 -b ::`; Rails metrics are disabled |
-| `dawarich-sidekiq`     | Runs `sidekiq-entrypoint.sh` for background GPS import and processing                      |
-| `dawarich-redis`       | Password-protected job queue and cache with persistent snapshots                           |
-| `dawarich-db`          | PostGIS database                                                                           |
-| `dawarich-db-backup`   | One-shot GPG-encrypted PostgreSQL backup after healthy Rails startup                       |
-| `dawarich-db-exporter` | Exposes PostgreSQL metrics on the backend network                                          |
+| Container | Role |
+| - | - |
+| `dawarich-init` | Validates required decrypted values, creates temporary paths, and assigns ownership |
+| `dawarich` | Runs `web-entrypoint.sh` with `bin/rails server -p 3000 -b ::`; Rails metrics are disabled |
+| `dawarich-sidekiq` | Runs `sidekiq-entrypoint.sh` for background GPS import and processing |
+| `dawarich-redis` | Password-protected job queue and cache with persistent snapshots |
+| `dawarich-db` | PostGIS database |
+| `dawarich-db-backup` | One-shot GPG-encrypted PostgreSQL backup after healthy Rails startup |
+| `dawarich-db-exporter` | Exposes PostgreSQL metrics on the backend network |
 
 The application health check sends `X-Forwarded-Proto: https` with its internal
 HTTP request. Because `APPLICATION_PROTOCOL=https` enables Rails `force_ssl`,
@@ -446,11 +446,11 @@ The Sidekiq health check uses the image's Ruby interpreter to inspect
 
 ### Networks
 
-| Network             | Members and purpose                                                                                                                                                                                         |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dawarich-frontend` | Traefik reaches the web application; the app and worker also use it for outbound requests                                                                                                                   |
-| `dawarich-backend`  | External internal network for the app, worker, PostGIS, Redis, DB backup, exporter, and vmagent scrape                                                                                                      |
-| `api-dawarich`      | External internal network for the app, worker, and Traefik only; reaches TREK only through router `trek-api-dawarich` ([TREK integration (internal API consumer)](#trek-integration-internal-api-consumer)) |
+| Network | Members and purpose |
+| - | - |
+| `dawarich-frontend` | Traefik reaches the web application; the app and worker also use it for outbound requests |
+| `dawarich-backend` | External internal network for the app, worker, PostGIS, Redis, DB backup, exporter, and vmagent scrape |
+| `api-dawarich` | External internal network for the app, worker, and Traefik only; reaches TREK only through router `trek-api-dawarich` ([TREK integration (internal API consumer)](#trek-integration-internal-api-consumer)) |
 
 `_bootstrap` creates `dawarich-backend` before vmagent and Dawarich deploy. This
 ordering lets both stacks reference the external network on a fresh deployment
@@ -467,42 +467,42 @@ disabled, so vmagent does not scrape the Dawarich application container.
 All persistent paths remain inside the
 `vm-pool/apps/services/dawarich` dataset.
 
-| Host path             | Container path                 | Used by        | Purpose                            |
-| --------------------- | ------------------------------ | -------------- | ---------------------------------- |
-| `./data/public`       | `/var/app/public`              | App, worker    | Generated public assets            |
-| `./data/storage`      | `/var/app/storage`             | App, worker    | Application storage                |
-| `./data/watched`      | `/var/app/tmp/imports/watched` | App, worker    | Watched GPS imports                |
-| `./data/app-tmp`      | `/var/app/tmp`                 | App            | PID, cache, socket, and home paths |
-| `./data/sidekiq-tmp`  | `/var/app/tmp`                 | Worker         | Worker cache and home paths        |
-| `./data/redis`        | `/data`                        | Redis          | Persistent Redis snapshots         |
-| `./data/db`           | `/var/lib/postgresql/data`     | PostGIS        | Database cluster                   |
-| `./backups/db-backup` | `/backup`                      | Backup sidecar | GPG-encrypted database backups     |
+| Host path | Container path | Used by | Purpose |
+| - | - | - | - |
+| `./data/public` | `/var/app/public` | App, worker | Generated public assets |
+| `./data/storage` | `/var/app/storage` | App, worker | Application storage |
+| `./data/watched` | `/var/app/tmp/imports/watched` | App, worker | Watched GPS imports |
+| `./data/app-tmp` | `/var/app/tmp` | App | PID, cache, socket, and home paths |
+| `./data/sidekiq-tmp` | `/var/app/tmp` | Worker | Worker cache and home paths |
+| `./data/redis` | `/data` | Redis | Persistent Redis snapshots |
+| `./data/db` | `/var/lib/postgresql/data` | PostGIS | Database cluster |
+| `./backups/db-backup` | `/backup` | Backup sidecar | GPG-encrypted database backups |
 
 ## Secrets
 
 Secrets are managed in `secret.sops.env`, committed SOPS-encrypted, and
 decrypted to `.env` during deployment.
 
-| Variable                           | Purpose                                                                                                             |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `DOMAINNAME`                       | Base domain for Traefik routing                                                                                     |
-| `DAWARICH_SECRET_KEY_BASE`         | Rails secret key base                                                                                               |
-| `DAWARICH_DB_PASSWORD`             | PostGIS password for the Dawarich database user                                                                     |
-| `DAWARICH_REDIS_PASSWORD`          | Redis authentication password                                                                                       |
-| `DAWARICH_OTP_PRIMARY_KEY`         | Primary key for encrypted OTP attributes                                                                            |
-| `DAWARICH_OTP_DETERMINISTIC_KEY`   | Deterministic key for encrypted OTP attributes                                                                      |
-| `DAWARICH_OTP_KEY_DERIVATION_SALT` | Key-derivation salt for encrypted OTP attributes                                                                    |
-| `DAWARICH_ARCHIVE_ENCRYPTION_KEY`  | Dawarich archive encryption key                                                                                     |
-| `DAWARICH_MOBILE_PROXY_TOKEN`      | Official mobile router header secret                                                                                |
-| `OIDC_CLIENT_ID`                   | Client ID of the dedicated confidential Pocket ID client **Dawarich**; do not reuse the Forward Auth or TREK client |
-| `OIDC_CLIENT_SECRET`               | Client secret of the same Pocket ID client **Dawarich**                                                             |
-| `NOTIFICATIONS_EMAIL_FROM`         | Sender address for Dawarich application email                                                                       |
-| `NOTIFICATIONS_EMAIL_HOST`         | SMTP server for Dawarich application email                                                                          |
-| `NOTIFICATIONS_EMAIL_DOMAIN`       | SMTP HELO domain for Dawarich application email                                                                     |
-| `NOTIFICATIONS_EMAIL_USERNAME`     | SMTP username for Dawarich application email                                                                        |
-| `NOTIFICATIONS_EMAIL_PASSWORD`     | SMTP password for Dawarich application email                                                                        |
-| `NOTIFICATIONS_EMAIL_PORT`         | SMTP port for Dawarich application email                                                                            |
-| `DB_ENC_PASSPHRASE`                | GPG passphrase for database backup files                                                                            |
+| Variable | Purpose |
+| - | - |
+| `DOMAINNAME` | Base domain for Traefik routing |
+| `DAWARICH_SECRET_KEY_BASE` | Rails secret key base |
+| `DAWARICH_DB_PASSWORD` | PostGIS password for the Dawarich database user |
+| `DAWARICH_REDIS_PASSWORD` | Redis authentication password |
+| `DAWARICH_OTP_PRIMARY_KEY` | Primary key for encrypted OTP attributes |
+| `DAWARICH_OTP_DETERMINISTIC_KEY` | Deterministic key for encrypted OTP attributes |
+| `DAWARICH_OTP_KEY_DERIVATION_SALT` | Key-derivation salt for encrypted OTP attributes |
+| `DAWARICH_ARCHIVE_ENCRYPTION_KEY` | Dawarich archive encryption key |
+| `DAWARICH_MOBILE_PROXY_TOKEN` | Official mobile router header secret |
+| `OIDC_CLIENT_ID` | Client ID of the dedicated confidential Pocket ID client **Dawarich**; do not reuse the Forward Auth or TREK client |
+| `OIDC_CLIENT_SECRET` | Client secret of the same Pocket ID client **Dawarich** |
+| `NOTIFICATIONS_EMAIL_FROM` | Sender address for Dawarich application email |
+| `NOTIFICATIONS_EMAIL_HOST` | SMTP server for Dawarich application email |
+| `NOTIFICATIONS_EMAIL_DOMAIN` | SMTP HELO domain for Dawarich application email |
+| `NOTIFICATIONS_EMAIL_USERNAME` | SMTP username for Dawarich application email |
+| `NOTIFICATIONS_EMAIL_PASSWORD` | SMTP password for Dawarich application email |
+| `NOTIFICATIONS_EMAIL_PORT` | SMTP port for Dawarich application email |
+| `DB_ENC_PASSPHRASE` | GPG passphrase for database backup files |
 
 `dawarich-init` checks every required decrypted value before changing runtime
 permissions. It exits unsuccessfully if any value is empty or equals
@@ -749,14 +749,14 @@ individually.
 
 #### Other Errors
 
-| Symptom                                                  | Cause                                                                 | Fix                                                                                                  |
-| -------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Redirect URI mismatch                                    | The Pocket ID callback URL differs from `OIDC_REDIRECT_URI`           | Set the callback to exactly `https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback`      |
-| PKCE error                                               | PKCE is off on one side                                               | Turn PKCE on in the Pocket ID client and keep `OIDC_PKCE_ENABLED=true`                               |
-| Account "requires an administrator"                      | No Dawarich account has the Pocket ID email, and auto-register is off | Make the Pocket ID email match the existing Dawarich account email                                   |
-| "Provider unavailable"                                   | Discovery against `OIDC_ISSUER` failed                                | Check that the `dawarich` container can reach `https://id.${DOMAINNAME}`                             |
-| No **Pocket ID** button                                  | `OIDC_CLIENT_ID` or `OIDC_CLIENT_SECRET` is missing                   | Store both values with step 2 of [Owner Setup](#owner-setup); `dawarich-init` would also have failed |
-| Forward Auth sign-in appears again or the callback fails | The Forward Auth session expired during the flow                      | Reload Dawarich and start again                                                                      |
+| Symptom | Cause | Fix |
+| - | - | - |
+| Redirect URI mismatch | The Pocket ID callback URL differs from `OIDC_REDIRECT_URI` | Set the callback to exactly `https://dawarich.${DOMAINNAME}/users/auth/openid_connect/callback` |
+| PKCE error | PKCE is off on one side | Turn PKCE on in the Pocket ID client and keep `OIDC_PKCE_ENABLED=true` |
+| Account "requires an administrator" | No Dawarich account has the Pocket ID email, and auto-register is off | Make the Pocket ID email match the existing Dawarich account email |
+| "Provider unavailable" | Discovery against `OIDC_ISSUER` failed | Check that the `dawarich` container can reach `https://id.${DOMAINNAME}` |
+| No **Pocket ID** button | `OIDC_CLIENT_ID` or `OIDC_CLIENT_SECRET` is missing | Store both values with step 2 of [Owner Setup](#owner-setup); `dawarich-init` would also have failed |
+| Forward Auth sign-in appears again or the callback fails | The Forward Auth session expired during the flow | Reload Dawarich and start again |
 
 ### HTTP 429 or Unstyled Pages
 
@@ -767,16 +767,16 @@ return, check the Traefik logs for the Dawarich host and the affected paths.
 
 ### TREK Trip Import Errors
 
-| Symptom                                                    | Cause                                                                                                    | Fix                                                                                                                        |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `404` for every call                                       | Wrong URL path, or the container is not on `api-dawarich`                                                | Set the URL to exactly `http://trek.internal-api:8446`; check that `dawarich` and `dawarich-sidekiq` joined `api-dawarich` |
-| "TREK URL was rejected"                                    | `SELF_HOSTED` is not `true`, so the URL guard blocks the private address                                 | Keep `SELF_HOSTED: "true"` in Compose and redeploy                                                                         |
-| Redirect error (HTTP 301)                                  | `X-Forwarded-Proto: https` is missing, so TREK's `FORCE_HTTPS` redirects                                 | Check that the router uses `chain-internal-api-trek@file`                                                                  |
-| `401`, or the source shows as disabled                     | The TREK key was revoked, rotated or mistyped                                                            | Create a new key with the seven scopes and save it in Dawarich                                                             |
-| `403`                                                      | The `trips` scope is missing                                                                             | Recreate the key with all seven scopes                                                                                     |
-| Places, notes or bookings missing                          | The key lacks a section scope; TREK leaves the section out with `200`                                    | Recreate the key with all seven scopes                                                                                     |
+| Symptom | Cause | Fix |
+| - | - | - |
+| `404` for every call | Wrong URL path, or the container is not on `api-dawarich` | Set the URL to exactly `http://trek.internal-api:8446`; check that `dawarich` and `dawarich-sidekiq` joined `api-dawarich` |
+| "TREK URL was rejected" | `SELF_HOSTED` is not `true`, so the URL guard blocks the private address | Keep `SELF_HOSTED: "true"` in Compose and redeploy |
+| Redirect error (HTTP 301) | `X-Forwarded-Proto: https` is missing, so TREK's `FORCE_HTTPS` redirects | Check that the router uses `chain-internal-api-trek@file` |
+| `401`, or the source shows as disabled | The TREK key was revoked, rotated or mistyped | Create a new key with the seven scopes and save it in Dawarich |
+| `403` | The `trips` scope is missing | Recreate the key with all seven scopes |
+| Places, notes or bookings missing | The key lacks a section scope; TREK leaves the section out with `200` | Recreate the key with all seven scopes |
 | `404` on every call although the URL and network are right | `api-dawarich` has an IPv6 subnet; Ruby connects from an `fdd0::` address that `ClientIP` does not match | Recreate the network IPv4-only: [Recreating networks](../ARCHITECTURE.md#recreating-networks-after-a-configuration-change) |
-| **Open in TREK** does not open                             | Dawarich builds the link from the internal TREK URL                                                      | Known limitation; open the trip in TREK at `https://trek.${DOMAINNAME}`                                                    |
+| **Open in TREK** does not open | Dawarich builds the link from the internal TREK URL | Known limitation; open the trip in TREK at `https://trek.${DOMAINNAME}` |
 
 ## Upgrade Notes
 

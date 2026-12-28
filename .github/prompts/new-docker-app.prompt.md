@@ -18,8 +18,8 @@ Requirements:
 - Add the app's subdomain(s) to `services/adguard/config/unbound/a-records.conf`, pointing to the correct `${IP_*}` variable for the server it runs on (e.g. `${IP_SVLNAS}` for NAS-hosted apps). If unsure what host, ask! Keep entries alphabetically sorted within the Internal or External section as appropriate.
 - Validate the compose file by running `docker compose config` in the app directory.
 - Update `README.md`: add the app to the Apps table and the dataset list.
-- Update `docs/ARCHITECTURE.md`: add init container table entries, shared env entries, or new access model sections as needed.
-- Update `docs/INFRASTRUCTURE.md`: add UID/GID table entries, shared purpose group entries, or storage sections as needed.
+- Update `docs/ARCHITECTURE.md`: add init container table entries and shared env entries only. Document the app's access model in `services/<app>/README.md`.
+- Update `docs/INFRASTRUCTURE.md`: add UID/GID table entries and shared purpose group entries only. Document the app's storage layout in `services/<app>/README.md`.
 - Create `services/<app>/secret.sops.env` with every required variable, set random variables to the literal `GENERATE`, and encrypt the sentinels in-place before running the helper.
 - Prefer SOPS-native `SOPS_AGE_KEY_CMD` with an unlocked, signed-in 1Password Desktop CLI integration; never invoke or print the `op read` result directly. Treat `SOPS_AGE_KEY_FILE` and standard key-file locations as optional fallbacks.
 - With a usable SOPS age key, automatically run `bash scripts/generate-sops-secrets.sh services/<app>/secret.sops.env VARIABLE=BYTE_COUNT [VARIABLE=BYTE_COUNT ...]` for generated values only. Exclude user-supplied credentials and shared values.

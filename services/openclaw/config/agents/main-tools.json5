@@ -1,0 +1,16 @@
+// agents.entries.main.tools: the browsing agent gets no MCP tools from the
+// read-only integrations and none of the tools that could read the gateway
+// environment, files or config (README "Dedicated Home Assistant agent").
+{
+  deny: [
+    "homeassistant__*",
+    "karakeep__*",
+    "trek__*",
+    "group:runtime",
+    "group:fs",
+    "group:automation",
+    "gateway",
+    "secrets",
+    "terminal",
+  ],
+}

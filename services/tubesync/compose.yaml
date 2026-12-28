@@ -25,7 +25,10 @@ services:
     networks:
       - tubesync-frontend
     mem_limit: ${MEM_LIMIT:-1024m}
-    pids_limit: 100
+    # v0.19.4 runs ~95 tasks idle (s6, nginx, gunicorn, 4 huey consumers, django-tasks
+    # db_workers and their threads) and peaks at ~115 during startup; 100 caused
+    # "can't start new thread" and left no room for index/download tasks.
+    pids_limit: 300
     security_opt:
       - no-new-privileges=true
     cap_drop:

@@ -13,8 +13,8 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 ## Access
 
-| URL                             | Description                      |
-| ------------------------------- | -------------------------------- |
+| URL | Description |
+| - | - |
 | `https://traefik.${DOMAINNAME}` | Dashboard (Traefik forward-auth) |
 
 ## Architecture
@@ -39,21 +39,21 @@ Exposing 20+ services to the network without a reverse proxy would mean managing
 
 ### Services
 
-| Container              | Role                                                                                            |
-| ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `traefik-init`         | One-shot init: creates `acme.json`, chowns `./data/acme` to `3100:3100`, sets `600` permissions |
-| `traefik`              | Reverse proxy — routes traffic to all services, manages TLS certificates                        |
-| `traefik-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`)                         |
+| Container | Role |
+| - | - |
+| `traefik-init` | One-shot init: creates `acme.json`, chowns `./data/acme` to `3100:3100`, sets `600` permissions |
+| `traefik` | Reverse proxy — routes traffic to all services, manages TLS certificates |
+| `traefik-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access (`CONTAINERS=1`) |
 
 ### Config Structure
 
-| Path                                  | Purpose                                                                                            |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `config/traefik.yml`                  | Static configuration — entrypoints, providers, certificate resolvers                               |
-| `config/rules/middlewares.yml`        | Middlewares (rate limiting, headers, IP allowlists, forward-auth, encoded characters)              |
-| `config/rules/middlewares-chains.yml` | Middleware chains (`chain-auth`, `chain-no-auth` and per-service variants)                         |
-| `config/rules/routers-internal.yml`   | File-provider router for Prometheus `/metrics` on the `metrics` entrypoint (`manualRouting: true`) |
-| `data/acme/acme.json`                 | Let's Encrypt certificate store (runtime, `600` permissions)                                       |
+| Path | Purpose |
+| - | - |
+| `config/traefik.yml` | Static configuration — entrypoints, providers, certificate resolvers |
+| `config/rules/middlewares.yml` | Middlewares (rate limiting, headers, IP allowlists, forward-auth, encoded characters) |
+| `config/rules/middlewares-chains.yml` | Middleware chains (`chain-auth`, `chain-no-auth` and per-service variants) |
+| `config/rules/routers-internal.yml` | File-provider router for Prometheus `/metrics` on the `metrics` entrypoint (`manualRouting: true`) |
+| `data/acme/acme.json` | Let's Encrypt certificate store (runtime, `600` permissions) |
 
 The `https` entrypoint raises `readTimeout` to `600s` so large uploads (Immich videos) are not cut off at Traefik's 60s default, and keeps `writeTimeout` at `0s` (no limit) for long downloads and streams. See [Entrypoint Timeouts](../ARCHITECTURE.md#entrypoint-timeouts).
 
@@ -61,31 +61,51 @@ The `https` entrypoint raises `readTimeout` to `600s` so large uploads (Immich v
 
 Traefik rejects some percent-encoded characters in the request path, so a backend cannot decode a different path than the one Traefik routed or authorized. The check covers the escaped path only, never the query string. A rejected request gets a bare `400`. Rationale, upstream evidence and the watch list: [Encoded Characters in Request Paths](../ARCHITECTURE.md#encoded-characters-in-request-paths).
 
-| Scope                               | Setting                                               | Rejects      |
-| ----------------------------------- | ----------------------------------------------------- | ------------ |
-| `https`, `http` entrypoints         | `entryPoints.<name>.http.encodedCharacters`           | `%00`, `%5C` |
-| `monitoring`, `metrics` entrypoints | `entryPoints.<name>.http.encodedCharacters`           | All seven    |
-| `internal-api` entrypoint           | `entryPoints.<name>.http.encodedCharacters`           | All seven    |
-| Every shared chain                  | `middlewares-encoded-characters` (first in the chain) | All seven    |
+| Scope | Setting | Rejects |
+| - | - | - |
+| `https`, `http` entrypoints | `entryPoints.<name>.http.encodedCharacters` | `%00`, `%5C` |
+| `monitoring`, `metrics` entrypoints | `entryPoints.<name>.http.encodedCharacters` | All seven |
+| `internal-api` entrypoint | `entryPoints.<name>.http.encodedCharacters` | All seven |
+| Every shared chain | `middlewares-encoded-characters` (first in the chain) | All seven |
 
 The entrypoint check runs before router middlewares, and a middleware can only add denials. The `https` entrypoint therefore allows the five encodings that some apps need, and the strict middleware rejects them again for every other router.
 
 Exemptions (each still rejects every other encoding):
 
-| App            | Chain                          | Allows                            | Reason                                                                  |
-| -------------- | ------------------------------ | --------------------------------- | ----------------------------------------------------------------------- |
+| App | Chain | Allows | Reason |
+| - | - | - | - |
 | Home Assistant | `chain-no-auth-home-assistant` | `%2F`, `%3B`, `%25`, `%3F`, `%23` | Media Browser URLs encode media-source IDs, folder names and file names |
-| MeTube         | `chain-auth-metube`            | `%2F`, `%23`, `%25`, `%3B`        | Download links encode playlist/channel folders and yt-dlp titles        |
-| OpenClaw       | `chain-auth-openclaw`          | `%2F`                             | Control UI deep links encode scoped plugin names (main router only)     |
-| TREK           | `chain-no-auth-trek`           | `%2F`, `%3B`, `%3F`, `%23`        | Packing and todo API paths encode category names                        |
+| MeTube | `chain-auth-metube` | `%2F`, `%23`, `%25`, `%3B` | Download links encode playlist/channel folders and yt-dlp titles |
+| OpenClaw | `chain-auth-openclaw` | `%2F` | Control UI deep links encode scoped plugin names (main router only) |
+| TREK | `chain-no-auth-trek` | `%2F`, `%3B`, `%3F`, `%23` | Packing and todo API paths encode category names |
 
-To find rejected requests, search the access log. It keeps status `400-599` in Common Log Format and includes the router name:
+To find rejected requests, search the access log (see [Access Log](#access-log)). It keeps status `400-599` in Common Log Format and includes the router name. Logged paths omit the query string:
 
 ```sh
 docker logs --since 1h traefik 2>&1 | grep '" 400 '
 ```
 
-`trek-rtr` and `pocket-id-rtr` disable their access logs, and the `monitoring` and `metrics` entrypoints have none, so 400s there do not appear. To add an exemption, follow the steps in [Encoded Characters in Request Paths](../ARCHITECTURE.md#encoded-characters-in-request-paths).
+`trek-rtr`, `pocket-id-rtr`, `dawarich-auth-rtr` and `home-assistant-webhook-rtr` disable their access logs, and the `monitoring` and `metrics` entrypoints have none, so 400s there do not appear. To add an exemption, follow the steps in [Encoded Characters in Request Paths](../ARCHITECTURE.md#encoded-characters-in-request-paths).
+
+### Access Log
+
+The `accessLog` block in `config/traefik.yml` controls what Traefik records. The log is visible in Dozzle (UI and MCP) and shipped to VictoriaLogs (svlnas, via Vector) and Grafana Cloud Loki (svlazext, via Alloy), so it must not contain credentials.
+
+- **Status filter**: only `400-599` responses, in Common Log Format
+- **Query strings**: dropped (`fields.queryParameters.defaultMode: drop`). Clients put secrets there, such as Plex `X-Plex-Token` and OAuth `state` and `code`. 4xx and 5xx lines therefore show no query parameters for any router
+- **Headers**: only `User-Agent` and `Content-Type` are kept. `Authorization` is dropped explicitly, and Traefik drops all unlisted headers by default
+
+These routers set `observability.accesslogs=false`, either because a credential sits in the path (query dropping does not cover paths) or as defense in depth:
+
+| Router | Reason |
+| - | - |
+| `dawarich-auth-rtr` | OIDC callback and account-link query strings carry one-time credentials (defense in depth) |
+| `home-assistant-webhook-rtr` | The webhook ID in `/api/webhook/` is the credential (Companion app, Gatus custom alerts) |
+| `pocket-id-monitor` | Same as `pocket-id-rtr`; the `monitoring` entrypoint already has no access log |
+| `pocket-id-rtr` | Rejected recovery-token paths carry the token |
+| `trek-rtr` | A rejected invitation `token` sits in the path (`/api/auth/invite/:token`) |
+
+Failed requests on these routers do not appear in the access log. `tests/traefik/config.bats` checks the query-string setting and the Home Assistant webhook router.
 
 ### Multi-Server Deployment
 

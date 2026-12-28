@@ -1,0 +1,106 @@
+{
+  "$schema": "./schema/data-schema.json",
+  "certifications": [
+    {
+      "name": "Example Cloud Architect Expert",
+      "description": "Synthetic certification that expires soon; the test moves its expiry date to 60 days ahead.",
+      "organization": "Example Cloud Org",
+      "date": "2021-03-14",
+      "expires": true,
+      "expirationDate": "2099-01-01",
+      "evidenceFilePath": "evidence/ExampleCloud/EVIDENCE-MARKER-cloud-architect.pdf",
+      "badgeUrl": "https://badges.example.com/badges/cloud-architect-expert"
+    },
+    {
+      "name": "Example Security Professional",
+      "description": "Synthetic certification with an expiry far ahead.",
+      "organization": "Example Security Council",
+      "date": "2019-06-01",
+      "expires": true,
+      "expirationDate": "2099-12-31",
+      "evidenceFilePath": "evidence/ExampleSecurity/EVIDENCE-MARKER-security-professional.jpg",
+      "badgeUrl": "https://badges.example.com/badges/security-professional"
+    },
+    {
+      "name": "Example Network Associate",
+      "description": "Synthetic certification that has expired.",
+      "organization": "Example Network Academy",
+      "date": "2016-05-20",
+      "expires": true,
+      "expirationDate": "2019-05-20",
+      "evidenceFilePath": "evidence/ExampleNetwork/EVIDENCE-MARKER-network-associate.pdf"
+    },
+    {
+      "name": "Example Service Management Foundation",
+      "organization": "Example Service Institute",
+      "date": "2015-09-10",
+      "expires": false,
+      "evidenceFilePath": ""
+    },
+    {
+      "name": "Example Agile Practitioner",
+      "description": "Synthetic certification without an expiry.",
+      "organization": "Example Agile Alliance",
+      "date": "2018-02-02",
+      "expires": false,
+      "evidenceFilePath": "evidence/ExampleAgile/EVIDENCE-MARKER-agile-practitioner.png"
+    }
+  ],
+  "exams": [
+    {
+      "name": "Example Cloud Architect Design",
+      "identifier": "EX-101",
+      "description": "Synthetic exam towards the cloud architect certification.",
+      "organization": "Example Cloud Org",
+      "date": "2021-03-10",
+      "certificationName": "Example Cloud Architect Expert",
+      "evidenceFilePath": "evidence/ExampleCloud/EVIDENCE-MARKER-ex-101.pdf"
+    },
+    {
+      "name": "Example Cloud Architect Technologies",
+      "identifier": "EX-102",
+      "organization": "Example Cloud Org",
+      "date": "2021-03-01",
+      "certificationName": "Example Cloud Architect Expert"
+    },
+    {
+      "name": "Example Network Fundamentals",
+      "identifier": "100-999",
+      "organization": "Example Network Academy",
+      "date": "2016-05-20"
+    }
+  ],
+  "trainings": [
+    {
+      "name": "Example Security Bootcamp",
+      "description": "Synthetic five-day classroom training.",
+      "organization": "Example Training Partner",
+      "city": "Exampletown",
+      "country": "Exampleland",
+      "startDate": "2019-04-01",
+      "endDate": "2019-04-05",
+      "expires": false,
+      "evidenceFilePath": "evidence/ExampleTraining/EVIDENCE-MARKER-security-bootcamp.pdf"
+    },
+    {
+      "name": "Example First Aid Refresher",
+      "organization": "Example Safety Board",
+      "startDate": "2024-01-15",
+      "endDate": "2024-01-15",
+      "expires": true,
+      "expirationDate": "2099-01-02",
+      "badgeUrl": "https://badges.example.com/badges/first-aid-refresher"
+    }
+  ],
+  "courses": [
+    {
+      "name": "Example Infrastructure as Code",
+      "description": "Synthetic online course.",
+      "organization": "Example Learning Platform",
+      "date": "2022-08-08",
+      "expires": false,
+      "evidenceFilePath": "evidence/ExampleLearning/EVIDENCE-MARKER-infrastructure-as-code.pdf",
+      "badgeUrl": "https://learn.example.com/certificates/example-infrastructure-as-code"
+    }
+  ]
+}
