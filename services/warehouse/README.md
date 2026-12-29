@@ -221,10 +221,9 @@ memory and PID limits. `warehouse-init`, `warehouse-db`,
 mounted `noexec,nosuid`.
 
 `warehouse-db-backup` uses the same approved one-shot s6 exception as
-Paperless-ngx and Open Archiver: a writable root, because nfrastack `/init`
-rewrites system configuration, plus `CHOWN`, `DAC_OVERRIDE`, `FOWNER`,
-`SETUID`, and `SETGID` for path setup and privilege dropping. It runs once per
-deployment and exits.
+Paperless-ngx: a writable root, because nfrastack `/init` rewrites system
+configuration, plus `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, and `SETGID`
+for path setup and privilege dropping. It runs once per deployment and exits.
 
 | Setting | Default |
 | - | - |

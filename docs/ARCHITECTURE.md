@@ -520,7 +520,7 @@ Named Docker volumes and bind-mounted directories are created as `root:root` by 
 
 The init container runs as root, chowns the volume paths to the service's UID:GID, and exits before the main container starts. The main service declares `depends_on: <app>-init: condition: service_completed_successfully`.
 
-**Bind-mount directories (`./data`, `./backups`) that are runtime-only (gitignored) must be included in the init container's chown command**, even when the main container mounts a path inside them as `:ro`. A host-level `chown` (e.g. a TrueNAS dataset permission reset) can make those directories unreadable or untraversable. Init restores ownership on its declared paths; this does not guarantee recursive repair on every deploy. Open Archiver prepares directory roots only during routine startup and requires explicit stopped-writer repair for restored descendants.
+**Bind-mount directories (`./data`, `./backups`) that are runtime-only (gitignored) must be included in the init container's chown command**, even when the main container mounts a path inside them as `:ro`. A host-level `chown` (e.g. a TrueNAS dataset permission reset) can make those directories unreadable or untraversable. Init restores ownership on its declared paths; this does not guarantee recursive repair on every deploy.
 
 **Git-tracked `./config` directories must NEVER be chowned or chmod'd by an init container.** Doing so changes file ownership away from the deploy user and causes `git pull` to fail with `error: unable to unlink old '...': Permission denied`. Config files checked out by git are already world-readable (`644` files, `755` directories), so any container user can read them without ownership changes. If a service needs to _write_ config at runtime, copy the file from `./config` to `./data` in the init container and mount the `./data` copy into the main container (see the gatus pattern).
 
@@ -569,8 +569,8 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
     its existing app init container pre-owns the `./backups/db-backup` child
     because the backup image resets the read-write parent mount root to root
     ownership.
-- **nfrastack/db-backup** manages backup output ownership internally. Verify the selected image's supported identity settings; Open Archiver uses `DBBACKUP_USER`/`DBBACKUP_GROUP` with a pre-init account check, not the ignored legacy `USER_DBBACKUP` variables.
-- **Database images** (postgres, MongoDB) that start as root can initialise their own data-directory ownership. Direct non-root deployments, such as Open Archiver's PostgreSQL and Valkey containers and Warehouse's PostgreSQL, still require pre-owned runtime paths.
+- **nfrastack/db-backup** manages backup output ownership internally. Verify the selected image's supported identity settings: use `DBBACKUP_USER`/`DBBACKUP_GROUP` with a pre-init account check, not the ignored legacy `USER_DBBACKUP` variables.
+- **Database images** (postgres, MongoDB) that start as root can initialise their own data-directory ownership. Direct non-root deployments, such as Warehouse's PostgreSQL, still require pre-owned runtime paths.
 
 **Services using this pattern:**
 
@@ -593,7 +593,6 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | memos | `memos-init` | `./data` → PUID/PGID `3129:3129` |
 | metube | `metube-init` | `./data/state` |
 | mosquitto | `mosquitto-init` | `docker.io/library/busybox:1.38.0`; rejects empty, `GENERATE`, `CHANGE_ME` or non-alphanumeric MQTT passwords; copies `mosquitto.conf`, `acl.conf` and writes plaintext `passwd` (mode `0600`) to `./data/config`; chowns `./data` → `3122:3122`; never `./config` |
-| open-archiver | `open-archiver-init` | `docker.io/library/busybox:1.38.0`; chowns directory roots `./data/archive`, `./data/scratch`, `./data/meilisearch` → UID/GID `3132:3132`; `./data/postgres` → `70:70`; `./data/valkey` → `999:1000`; applies `u=rwX,g=,o=` non-recursively by default and mode `0700` to `./data` |
 | openclaw | `openclaw-init` | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install` |
 | outline | `outline-init` | `./data/data` (chown to UID 1000 — image-internal `node` user) |
 | plex | `plex-init` | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200` |
@@ -645,23 +644,6 @@ runs without a network, retains only `CHOWN` and `DAC_OVERRIDE`, and mounts
 one-shot then hashes `./data/config/passwd` in place as `3122:3122`, and the
 broker starts only after it exits successfully. See the
 [Mosquitto README](services/mosquitto.md#authentication-and-acl).
-
-`open-archiver-init` validates `DOMAINNAME` and the eight generated secret
-variables before changing permissions, rejecting empty values, `GENERATE`,
-and `CHANGE_ME`. Both encryption keys must encode exactly 32 bytes as
-64 hexadecimal characters. The init runs without networking and retains only
-`CHOWN`, `FOWNER`, and `DAC_OVERRIDE` for private runtime paths. It mounts
-only `./data`; tracked `./config` is never chowned or written. Runtime
-identities use direct `user:` settings, not PUID/PGID environment variables.
-Routine init explicitly sets `OPEN_ARCHIVER_REPAIR_PERMISSIONS=false` and
-uses `umask 077`: it creates and sets ownership/modes on the five directory
-roots, plus mode `0700` on `/data`, without walking the archive or database
-contents. Restored trees require an operator-only run with
-`OPEN_ARCHIVER_REPAIR_PERMISSIONS=true`, after stopping all writers and
-preserving the existing state. Only the five named runtime trees are repaired
-recursively; see the [recovery procedure](BACKUP.md#recovery-procedure).
-The separate `open-archiver-migrate` one-shot waits for healthy PostgreSQL
-and must exit successfully before the app starts.
 
 `warehouse-init` rejects an empty, `GENERATE`, or `CHANGE_ME` value for
 `POSTGRES_ADMIN_PASSWORD`, `WAREHOUSE_DB_PASSWORD`, `DW_EXPORTER_PASSWORD`,
@@ -734,7 +716,7 @@ Some images cannot use `read_only: true` or `user:` because their init system (s
 - **LinuxServer images** (e.g., `unifi-network-application`, `plex`) — use `PUID`/`PGID` environment variables for internal privilege dropping; omit `user:` and `read_only`. Add back `CHOWN`, `SETUID`, `SETGID`, and `SETPCAP` via `cap_add`.
 - **LinuxServer socket-proxy** — runs as root by design to proxy the Docker socket. Does not support custom users, mods, or scripts. Omit `cap_drop: ALL`; `no-new-privileges` and `read_only` are still applied.
 - **tiredofit/db-backup** — uses `USER_DBBACKUP`/`GROUP_DBBACKUP` for internal privilege dropping; omit `user:` and `read_only`.
-- **nfrastack/db-backup** — starts as root with a writable root filesystem, then selects an internal backup identity. Verify the image-supported variables rather than assuming legacy settings work; Open Archiver uses `DBBACKUP_USER`/`DBBACKUP_GROUP` and a pre-init account check.
+- **nfrastack/db-backup** — starts as root with a writable root filesystem, then selects an internal backup identity. Verify the image-supported variables rather than assuming legacy settings work; use `DBBACKUP_USER`/`DBBACKUP_GROUP` and a pre-init account check.
 - **mvance/unbound** — starts as root and drops privileges to the `_unbound` user internally; its startup script generates `unbound.conf` and creates subdirectories at runtime, so omit `user:` and `read_only`.
 - **meeb/tubesync** — uses s6-overlay: `tubesync-config-init` sets the `app` user's `PUID:PGID` and prepares app-owned `/config` directories (mode 0755) and `/run/app` (mode 0700); service startup scripts finish root-level setup before dropping privileges to `app`. Omit `user:` and `read_only:`. Retain `cap_drop: ALL` and `no-new-privileges`; add back `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`, and `SETPCAP` via `cap_add`. `FOWNER` permits chmod after chown; `DAC_OVERRIDE` lets root create `/config/state/hat` and access `/run/app` despite their app ownership and restrictive modes.
 - **ghcr.io/home-assistant/home-assistant** — uses s6-overlay (confirmed by `s6-rc` log lines). Omit `user:` and `read_only:`. Add back `CHOWN`, `SETUID`, `SETGID`, `SETPCAP` via `cap_add` (standard s6-overlay set). Also add `NET_RAW` — required by HA's built-in DHCP watcher integration, which opens raw `AF_PACKET` sockets to track devices; without it HA logs `[Errno 1] Operation not permitted` at startup and the DHCP integration stops working. No TrueNAS service account or init container is required — s6-overlay manages `/config` ownership internally.
@@ -862,7 +844,7 @@ advertising a second resolver.
 
 ## Networking: Per-Service Isolation
 
-Each service gets its own frontend network (e.g., `echo-server-frontend`, `homepage-frontend`). Traefik joins approved, activated services' frontend networks individually. A blocked candidate such as Open Archiver does not add its network dependency to shared Traefik before a separately reviewed activation change.
+Each service gets its own frontend network (e.g., `echo-server-frontend`, `homepage-frontend`). Traefik joins approved, activated services' frontend networks individually. A blocked candidate does not add its network dependency to shared Traefik before a separately reviewed activation change.
 
 **Why not a single shared `traefik-public` network?**
 
@@ -1832,109 +1814,6 @@ immediately when the deployment takes effect. The
 [Karakeep service documentation](services/karakeep.md) provides the operator
 procedure and upstream source references pinned to the audited mobile commit.
 
-### Open Archiver Network and Access Model
-
-**Blocked candidate; production adoption is not approved.** The
-[2026-09-27 per-image review](https://github.com/DevSecNinja/truenas-apps/issues/789#issuecomment-5859558979)
-records all eight image inputs, exact-digest/platform scan inventories,
-maintenance evidence, confidence, and gaps. The inventory gap is closed,
-but every image remains **NOT APPROVED**. The published derivative has
-fixable HIGH/CRITICAL dependencies.
-The hardening and synthetic results below do not establish a secure image or
-authorize deployment. Remediation must remain upstream; no patched dependency
-fork will be maintained here. Require a verified upstream-fixed artifact or
-explicit operator acceptance through a narrowly documented exception under
-the [adoption policy](#adoption-gate-and-remediation-ownership).
-The integration is implemented with no TrueNAS deployment. Image-bootstrap
-commit `831954bc4caac4edee212c2bf07cbabca6267c35` records the published
-derivative image's provenance. Findings are recorded
-in `services/open-archiver/README.md`.
-
-Open Archiver uses `https://open-archiver.${DOMAINNAME}` with
-`chain-auth@file` (ItalyPaleAle's Traefik Forward Auth, not Authelia), then
-the app-local `open-archiver-access` Forward Auth middleware with condition
-`Role("open-archiver-access")`, followed by local authentication and MFA.
-The role gate covers every request, including `GET /setup` and
-`POST /api/v1/auth/setup`; a missing role denies access.
-Built-in SSO is not available in OSS. Before Custom App creation or route
-exposure, create the enabled Users/Groups role in the Entra registration used
-by `${AZURE_CLIENT_ID}` and assign only the bootstrap administrator in its
-Enterprise application. The shared `main` portal remains unchanged.
-Follow the [bootstrap role and fresh-session acceptance procedure](services/open-archiver.md#bootstrap-access-role);
-keep the gate after local setup locks and MFA is enabled.
-There are no published host ports or UI/API/monitoring bypasses.
-Open Archiver intentionally has no Gatus integration or unauthenticated
-monitoring router; in-container health checks remain enabled. Adding any
-route, including monitoring, requires review.
-
-Shared Traefik currently has neither an `open-archiver-frontend` attachment
-nor an external declaration for that network. All eight Open Archiver services,
-including init, migration, and backup, have **no Compose profile** and are
-selected normally. Initial enrollment is manual TrueNAS Custom App creation:
-`dccd.sh -t` skips a missing app config directory, but generic/unscoped dccd
-outside TrueNAS mode and raw Compose do not have that enrollment guard and
-select this stack. Use the existing TrueNAS aliases and app-first
-[rollout](services/open-archiver.md#first-run-setup), not generic discovery.
-
-Per-image adoption and runtime clearance and a reviewed Compose pin of the
-approved current-source, published and digest-verified derivative are still
-required. Assign only the Entra bootstrap administrator before Custom App
-creation. Keep shared Traefik's entries deferred until the Custom App creates
-`open-archiver-frontend`; then add the attachment and external declaration to
-tracked `services/traefik/compose.yaml` through normal review before the final
-`dccd-all`. The include-only Custom App YAML retains `services: {}`.
-Do not create untracked overrides or manually connect networks. The diagram
-below describes the intended flow after onboarding, not a currently exposed
-service.
-
-| Network | Members and access |
-| - | - |
-| `open-archiver-backend` | Internal: app, migrations, PostgreSQL, Valkey, Meilisearch, and database backup |
-| `open-archiver-frontend` | App only: outbound mailbox-provider connectivity; Traefik attachment awaits reviewed activation |
-| `open-archiver-parser` | Internal: app and Tika only; no database, queue, search, or Traefik membership |
-
-```mermaid
-flowchart LR
-    User --> Gate["Traefik + chain-auth"]
-    Gate --> Role["App-local open-archiver-access role gate"]
-    Role --> App["Open Archiver: local auth + MFA"]
-    App --> Backend["Internal: PostgreSQL / Valkey / Meilisearch"]
-    App --> Parser["Separate internal network: Tika OCR"]
-    App --> Mail["Mailbox providers"]
-```
-
-| Component | Security boundary |
-| - | - |
-| App | Five direct Node children under a non-root supervisor; build-time dependencies, separate migrations, read-only root, private disk-backed scratch |
-| Backup | Approved writable-root exception because `/init` writes `/etc/bash/bashrc`; drops all capabilities except `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`; mounts only backup output |
-| PostgreSQL | Native psql `\getenv` in read-only `config/init-database.sql`; nonsuperuser database owner and authenticated `SELECT 1` health check; admin password never passed to app/migrations/backup |
-| Tika | Full OCR image; no archive mount, secrets, frontend membership, or direct internet route. Parser exploits can still reach its app peer |
-| Valkey / Meilisearch | Private backend state: queue/transient MFA data and rebuildable but sensitive searchable plaintext, respectively |
-
-All containers retain `no-new-privileges` and a 100-task PID limit.
-[Identity details](INFRASTRUCTURE.md#open-archiver-identity) cover the backup
-pre-init account check and `DBBACKUP_USER`/`DBBACKUP_GROUP` selection.
-Detailed runtime settings and image tradeoffs remain in
-`services/open-archiver/README.md`.
-
-Earlier local rootless Podman testing passed init/migrations, all five long-running
-service health checks, and
-[synthetic database/archive/queue recovery](BACKUP.md#open-archiver-synthetic-restore-evidence).
-Compose pins the published GHCR derivative, anonymously pulled and recreated
-healthy. Repeated init, restart persistence, full reindex, and real HTTPS
-proxy-boundary checks passed. Proxy tests used official upstream Traefik
-`3.7.10` (not the DHI build), the earlier app labels/repository middleware,
-and a synthetic Forward Auth responder. These results do not validate the new
-role gate, non-recursive routine init/explicit repair mode, revised
-Dockerfile/publication workflow, or Valkey memory
-limits under load. The pinned derivative is unchanged; revised
-image source has not yet been published or runtime tested. Actual Entra role
-configuration, authorization checks, and TrueNAS deployment still require
-operator validation under
-[issue #789](https://github.com/DevSecNinja/truenas-apps/issues/789).
-See [Restore Open Archiver](BACKUP.md#restore-open-archiver): database dumps
-alone are not a coordinated archive backup.
-
 ### TREK Network and Access Model
 
 [TREK](services/trek.md) `5.3.0` runs on svlnas, deployed through the
@@ -2646,9 +2525,9 @@ Other container attempting to use monitoring entrypoint:
     → ipAllowList ✗ (403 Forbidden)
 ```
 
-**Services with monitoring routers:** Every Gatus check through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) uses a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Gatus itself opts out with `gatus.enabled=false`. The sidecar also derives HTTPS checks from router hosts for services without a `gatus.url`; those requests use the normal `https` entrypoint and its middleware chain, not `:8444`. Open Archiver is the only such service and is temporarily allowlisted in the coverage check ([#1222](https://github.com/DevSecNinja/truenas-apps/issues/1222)). A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
+**Services with monitoring routers:** Every Gatus check through `:8444` (a `gatus.url` on `http://172.30.100.6:8444` or a static endpoint) uses a `-monitor` router on the monitoring entrypoint, scoped to the health path in the router scope table above. This includes both auth-protected services (which need it to bypass forward-auth) and no-auth services (which need it to avoid TLS/SNI issues when checking by IP address). Gatus itself opts out with `gatus.enabled=false`. The sidecar also derives HTTPS checks from router hosts for services without a `gatus.url`; those requests use the normal `https` entrypoint and its middleware chain, not `:8444`. A new check must use a dedicated health path and add a matching `Path(...) && Method(GET)` rule, otherwise `tests/monitoring/routers.bats` fails.
 
-**Alerts are required:** A monitor router alone gives a status-page entry with no notifications. Each monitored container also needs a `gatus.alerts` label, normally `[{"type": "email"}, {"type": "custom"}]`; see [Gatus alerting](services/gatus.md#alerting). The coverage check in `tests/monitoring/routers.bats` enforces this in the `monitoring-router-tests` lefthook pre-commit command and the Tests workflow. Every service with a `traefik.http.routers.*.rule` label in a base Compose file that `dccd.sh` deploys must set either `gatus.enabled=false`, or both a `gatus.url` on `http://172.30.100.6:8444` and a `gatus.alerts` the sidecar can parse: exactly one valid JSON value that is a non-empty array of objects, each with a non-empty string `type`. Malformed JSON such as `[{type: email}]` counts as missing, because the sidecar silently drops any label it cannot parse. Server overrides (`compose.<server>.yaml`) are not checked, because the NAS Gatus sidecar only reads containers deployed from the base files. `COVERAGE_ALLOWLIST` holds only Open Archiver ([#1222](https://github.com/DevSecNinja/truenas-apps/issues/1222)), and a second test fails once an allowlisted entry no longer needs the exemption.
+**Alerts are required:** A monitor router alone gives a status-page entry with no notifications. Each monitored container also needs a `gatus.alerts` label, normally `[{"type": "email"}, {"type": "custom"}]`; see [Gatus alerting](services/gatus.md#alerting). The coverage check in `tests/monitoring/routers.bats` enforces this in the `monitoring-router-tests` lefthook pre-commit command and the Tests workflow. Every service with a `traefik.http.routers.*.rule` label in a base Compose file that `dccd.sh` deploys must set either `gatus.enabled=false`, or both a `gatus.url` on `http://172.30.100.6:8444` and a `gatus.alerts` the sidecar can parse: exactly one valid JSON value that is a non-empty array of objects, each with a non-empty string `type`. Malformed JSON such as `[{type: email}]` counts as missing, because the sidecar silently drops any label it cannot parse. Server overrides (`compose.<server>.yaml`) are not checked, because the NAS Gatus sidecar only reads containers deployed from the base files. `COVERAGE_ALLOWLIST` is empty; any future entry needs a tracking issue, and a second test fails once an allowlisted entry no longer needs the exemption.
 
 **Static endpoints with internal-only hostnames:** Endpoints in `services/gatus/config/config.yaml` that probe a real hostname, for TLS SNI or the certificate-expiry condition, cannot use the IP-plus-`Host` pattern. Docker's embedded DNS in the Gatus container forwards to the UniFi gateway, and names that exist only in Unbound fail with `no such host`. Set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"` to query the NAS DNS server instead, as `traefik-ext - HTTP` and `adguard-ext - HTTP` do. Don't add a container-wide `dns:` override: alert delivery would then depend on AdGuard.
 
@@ -2806,8 +2685,8 @@ Serial and Web Bluetooth (ESPHome) are separate features and not restricted.
     upgrades.
 
 **Audited without a grant** (shared deny-all): changedetection.io, Dozzle,
-Gatus, AdGuard Home, Excalidraw, MeTube, sqlite-web, Open Archiver,
-traefik-forward-auth, Homepage, TubeSync, the Traefik dashboard,
+Gatus, AdGuard Home, Excalidraw, MeTube, sqlite-web, traefik-forward-auth,
+Homepage, TubeSync, the Traefik dashboard,
 echo-server, Bitwarden Lite (QR codes are display-only, billing uses Stripe card
 elements rather than PaymentRequest, and WebAuthn is not `usb`), Pocket ID
 (WebAuthn, not WebUSB), Karakeep, Outline, Plex and UniFi.
@@ -2942,7 +2821,6 @@ seven in normal use:
 - Frigate: camera names are regex-restricted. Uvicorn decodes `%2F` before
     routing, so rejecting it is protective.
 - Karakeep: cuid2 IDs.
-- Open Archiver: the download path is in the query string.
 - Outline: RPC API and slugified paths.
 - Traefik dashboard: all router names match `^[a-z0-9-]+$`.
 - Immich, Memos and sqlite-web: only edge cases with user-chosen names can get
@@ -3028,10 +2906,9 @@ TREK's temporary candidate profile was removed on 2026-12-12 when TREK was activ
 
 TrueNAS mode (`dccd.sh -t`) skips an app when
 `/mnt/.ix-apps/app_configs/<app>/versions` is missing. This enrollment guard
-belongs to dccd's TrueNAS mode, **not ordinary Compose**. Open Archiver has no
-profile and normal Compose selection includes all eight services.
-Generic/unscoped dccd outside TrueNAS mode and raw Compose do not check that
-enrollment and select this stack. Use the sourced TrueNAS aliases and the
+belongs to dccd's TrueNAS mode, **not ordinary Compose**. Generic/unscoped
+dccd outside TrueNAS mode and raw Compose do not check that enrollment and
+select every stack without a profile. Use the sourced TrueNAS aliases and the
 existing onboarding sequence; lack of a Custom App is not an
 inactive-by-default guarantee outside TrueNAS mode. Manual enrollment does
 not waive image-adoption or vulnerability-risk review.
@@ -3206,7 +3083,7 @@ Reusable env files live in `services/shared/env/` and are referenced via relativ
 
 | File | Purpose | When to include |
 | - | - | - |
-| `tz.env` | Sets `TZ=Europe/Amsterdam` | Every container, including changedetection app, init, Chrome, and browser proxy; all eight Open Archiver containers; Pocket ID app, init, and backup; all three TREK containers |
+| `tz.env` | Sets `TZ=Europe/Amsterdam` | Every container, including changedetection app, init, Chrome, and browser proxy; Pocket ID app, init, and backup; all three TREK containers |
 
 UID and GID values are **not** stored in shared env files or in `secret.sops.env`. They are hardcoded directly in each service's `compose.yaml` (in the `user:` directive and init container commands) so they are visible, auditable, and not treated as secrets. See [Infrastructure § UID/GID Allocation](INFRASTRUCTURE.md#uidgid-allocation) for the full allocation table.
 
