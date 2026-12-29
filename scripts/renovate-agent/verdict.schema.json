@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Renovate agent judge verdict",
+  "description": "Advisory Copilot verdict on one Renovate PR head (design section 5.2). judge.py enforces this schema with a stdlib validator and also checks that pr and head_sha match the PR and that every source_url is in the evidence manifest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pr", "head_sha", "summary", "breaking", "migrations", "new_config", "risk", "recommendation", "reasons"],
+  "properties": {
+    "pr": { "type": "integer", "minimum": 1 },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "breaking": { "type": "string", "enum": ["yes", "no", "unknown"] },
+    "migrations": { "type": "array", "maxItems": 10, "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+    "new_config": { "type": "array", "maxItems": 10, "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+    "risk": { "type": "string", "enum": ["low", "medium", "high"] },
+    "recommendation": { "type": "string", "enum": ["none", "hold", "needs-owner"] },
+    "reasons": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "source_url"],
+        "properties": {
+          "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "source_url": { "type": "string", "minLength": 1, "maxLength": 2048 }
+        }
+      }
+    }
+  }
+}

@@ -314,6 +314,18 @@
       addLabels: ["merge: manual"],
     },
     {
+      // The Renovate agent's judge runs this CLI with the workflow token and
+      // copilot-requests: write. A new version reruns the no-tools canary,
+      // but review every bump (release notes, flag and permission changes)
+      // before merging (.github/actions/renovate-agent/copilot-judge).
+      description: "Require owner review for the Renovate agent's Copilot CLI",
+      matchManagers: ["npm"],
+      matchFileNames: [".github/actions/renovate-agent/copilot-judge/package.json"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
       // The weekly batch (shared groups.json5) also takes the `min_version`
       // pin in .mise.toml, a custom.regex dependency named jdx/mise. Renovate
       // hands every updated dependency of .mise.toml to `mise lock`, which

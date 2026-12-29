@@ -1,0 +1,12 @@
+---
+# actionlint configuration: https://github.com/rhysd/actionlint/blob/main/docs/config.md
+paths:
+  # actionlint 1.7.12 predates the copilot-requests permission that Copilot
+  # CLI needs to use the workflow's GITHUB_TOKEN. Drop these once a Renovate
+  # bump of actionlint knows it (rhysd/actionlint#686, rhysd/actionlint#689).
+  .github/workflows/renovate-agent-triage.yml:
+    ignore:
+      - 'unknown permission scope "copilot-requests"'
+  .github/workflows/renovate-agent-triage-reusable.yml:
+    ignore:
+      - 'unknown permission scope "copilot-requests"'

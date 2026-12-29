@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Render the triage job summary and the PR status-comment requests.
 
-Standard library only. Deterministic: no AI text (the judge comes later).
+Standard library only. Everything is deterministic except the optional
+Copilot verdicts, which are rendered only through sanitize.render_block
+under its fixed "AI-written, unverified" heading.
 
-Usage: report.py BUNDLE_JSON CONFIG_JSON SUMMARY_OUT REQUESTS_OUT
+Usage: report.py BUNDLE_JSON CONFIG_JSON SUMMARY_OUT REQUESTS_OUT [VERDICTS_JSON]
        report.py --flags CONFIG_JSON   (prints phase=true|false lines)
 
 - CONFIG_JSON is .github/renovate-agent.yaml converted to JSON.
 - RENOVATE_AGENT_MODE (env, the repository variable) can only lower the
   file's mode; an unknown value means "off" (fail safe).
 - SUMMARY_OUT receives Markdown for $GITHUB_STEP_SUMMARY.
+- VERDICTS_JSON is judge.py's output; a verdict counts only for the PR head
+  it was given for.
 - REQUESTS_OUT receives one pr_status_comment.py request per line, only
   when the effective mode is at least "report" and phases.pr_comments is
   on. The comment job caps the writes (pr_status_comment.py --batch), so
@@ -26,7 +30,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sanitize import sanitize  # noqa: E402
+from sanitize import render_block, sanitize  # noqa: E402
 
 MODES = ("off", "report", "propose", "act")
 AUTHOR = "github-actions[bot]"
@@ -45,7 +49,9 @@ def phase_flags(config, override):
     mode = effective_mode(config.get("mode"), override)
     phases = config.get("phases") or {}
     reporting = MODES.index(mode) >= MODES.index("report")
-    return {"triage": reporting and phases.get("triage") is True}
+    triage = reporting and phases.get("triage") is True
+    # The judge needs the triage bundle.
+    return {"triage": triage, "judge": triage and phases.get("judge") is True}
 
 
 def cell(value, limit=120):
@@ -66,6 +72,37 @@ def image_changes(pr):
     return changes
 
 
+def ai_result(pr, verdicts):
+    """The judge result for this PR head: a verdict, an unreviewed reason or None."""
+    result = ((verdicts or {}).get("results") or {}).get(str(pr.get("pr")))
+    if not isinstance(result, dict) or result.get("head_sha") != pr.get("head_sha"):
+        return None
+    return result
+
+
+def ai_cell(result):
+    if result is None:
+        return "-"
+    verdict = result.get("verdict")
+    if isinstance(verdict, dict):
+        return cell(f"{verdict.get('risk')} risk, {verdict.get('recommendation')}, breaking {verdict.get('breaking')}")
+    return cell(f"unreviewed: {result.get('unreviewed')}")
+
+
+def ai_block(result):
+    """The verdict as an escaped quote block, or None without a verdict."""
+    verdict = (result or {}).get("verdict")
+    if not isinstance(verdict, dict):
+        return None
+    lines = [str(verdict.get("summary", ""))]
+    for label, key in (("Migrations", "migrations"), ("New configuration", "new_config")):
+        if verdict.get(key):
+            lines.append(f"{label}: " + "; ".join(str(item) for item in verdict[key]))
+    lines.append(f"Risk {verdict.get('risk')}, recommendation {verdict.get('recommendation')}, breaking {verdict.get('breaking')}.")
+    lines += [f"Reason: {r.get('text')} ({r.get('source_url')})" for r in verdict.get("reasons") or [] if isinstance(r, dict)]
+    return render_block("\n".join(lines), allowed_urls=result.get("manifest") or (), max_len=2000)
+
+
 def decision(pr, mode):
     if mode == "off":
         return "disabled"
@@ -74,7 +111,7 @@ def decision(pr, mode):
     return "report only"
 
 
-def summary(bundle, mode, config):
+def summary(bundle, mode, config, verdicts=None):
     phases = config.get("phases") or {}
     lines = [
         "## Renovate agent triage",
@@ -86,8 +123,8 @@ def summary(bundle, mode, config):
     prs = bundle.get("prs") or []
     if prs:
         lines += [
-            "| PR | Update | Manager | Automerge | Age (days) | Soak | Checks | Apps | Images | Decision |",
-            "| - | - | - | - | - | - | - | - | - | - |",
+            "| PR | Update | Manager | Automerge | Age (days) | Soak | Checks | Apps | Images | AI review | Decision |",
+            "| - | - | - | - | - | - | - | - | - | - | - |",
         ]
         for pr in prs:
             gate = pr.get("gate") or {}
@@ -95,7 +132,7 @@ def summary(bundle, mode, config):
             if gate.get("failing"):
                 checks += ": " + ", ".join(gate["failing"])
             lines.append(
-                "| #{pr} | {u} | {m} | {a} | {age} | {soak} | {checks} | {apps} | {img} | {d} |".format(
+                "| #{pr} | {u} | {m} | {a} | {age} | {soak} | {checks} | {apps} | {img} | {ai} | {d} |".format(
                     pr=int(pr["pr"]),
                     u=cell(pr.get("update_type")),
                     m=cell(pr.get("manager")),
@@ -105,11 +142,20 @@ def summary(bundle, mode, config):
                     checks=cell(checks, 200),
                     apps=cell(pr.get("apps")),
                     img=cell(image_changes(pr), 300),
+                    ai=ai_cell(ai_result(pr, verdicts)),
                     d=decision(pr, mode),
                 )
             )
     else:
         lines.append("No open Renovate pull requests.")
+    if verdicts:
+        lines += ["", "### AI review", "",
+                  f"Advisory only. Copilot calls today: {cell(verdicts.get('calls_today'))} of {cell(verdicts.get('daily_cap'))}"
+                  f"{' (daily cap reached)' if verdicts.get('cap_reached') else ''}. Model: {cell(verdicts.get('model'))}."]
+        for pr in prs:
+            block = ai_block(ai_result(pr, verdicts))
+            if block:
+                lines += ["", f"#{int(pr['pr'])}:", "", block]
     skipped = bundle.get("skipped") or []
     if skipped:
         lines += ["", "Skipped:", ""]
@@ -119,7 +165,7 @@ def summary(bundle, mode, config):
     return "\n".join(lines) + "\n"
 
 
-def comment_body(pr, mode):
+def comment_body(pr, mode, result=None):
     gate = pr.get("gate") or {}
     rows = [
         ("Update", pr.get("update_type")),
@@ -132,18 +178,22 @@ def comment_body(pr, mode):
         ("Images", image_changes(pr)),
         ("Decision", decision(pr, mode)),
     ]
+    block = ai_block(result)
     lines = [
-        "**Renovate agent status** (deterministic; no AI text)",
+        "**Renovate agent status**" + ("" if block else " (deterministic; no AI text)"),
         "",
         "| Field | Value |",
         "| - | - |",
     ]
     lines += [f"| {name} | {cell(value, 300)} |" for name, value in rows]
+    lines.append(f"| AI review | {ai_cell(result)} |")
+    if block:
+        lines += ["", block]
     lines += ["", f"Head `{cell(pr.get('head_sha'), 40)}`. This phase only reports; nothing is merged, held or reverted."]
     return "\n".join(lines)
 
 
-def comment_requests(bundle, mode, config, repo):
+def comment_requests(bundle, mode, config, repo, verdicts=None):
     phases = config.get("phases") or {}
     if MODES.index(mode) < MODES.index("report") or not phases.get("pr_comments"):
         return []
@@ -152,7 +202,8 @@ def comment_requests(bundle, mode, config, repo):
         gate = pr.get("gate") or {}
         summary_line = f"{decision(pr, mode)}; soak {gate.get('soak', '-')}; checks {gate.get('state', '-')}"
         requests.append(
-            {"repo": repo, "pr": int(pr["pr"]), "author": AUTHOR, "body": comment_body(pr, mode), "summary": cell(summary_line, 150)}
+            {"repo": repo, "pr": int(pr["pr"]), "author": AUTHOR, "body": comment_body(pr, mode, ai_result(pr, verdicts)),
+             "summary": cell(summary_line, 150)}
         )
     return requests
 
@@ -169,9 +220,17 @@ def main(argv):
         for name, value in flags.items():
             print(f"{name}={str(value).lower()}")
         return 0
-    if len(argv) != 5:
-        print("usage: report.py BUNDLE_JSON CONFIG_JSON SUMMARY_OUT REQUESTS_OUT", file=sys.stderr)
+    if len(argv) not in (5, 6):
+        print("usage: report.py BUNDLE_JSON CONFIG_JSON SUMMARY_OUT REQUESTS_OUT [VERDICTS_JSON]", file=sys.stderr)
         return 2
+    verdicts = None
+    if len(argv) == 6:
+        try:
+            with open(argv[5], encoding="utf-8") as handle:
+                verdicts = json.load(handle)
+        except (OSError, ValueError) as error:
+            print(f"report: verdicts unreadable, reporting without AI review: {error}", file=sys.stderr)
+        verdicts = verdicts if isinstance(verdicts, dict) else None
     try:
         with open(argv[1], encoding="utf-8") as handle:
             bundle = json.load(handle)
@@ -185,9 +244,9 @@ def main(argv):
         return 2
     mode = effective_mode(config.get("mode"), os.environ.get("RENOVATE_AGENT_MODE"))
     with open(argv[3], "w", encoding="utf-8") as handle:
-        handle.write(summary(bundle, mode, config))
+        handle.write(summary(bundle, mode, config, verdicts))
     with open(argv[4], "w", encoding="utf-8") as handle:
-        for request in comment_requests(bundle, mode, config, bundle.get("repo")):
+        for request in comment_requests(bundle, mode, config, bundle.get("repo"), verdicts):
             handle.write(json.dumps(request) + "\n")
     print(f"report: mode {mode}")
     return 0

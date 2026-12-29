@@ -1,0 +1,9 @@
+{
+  "name": "renovate-agent-copilot-judge",
+  "private": true,
+  "description": "Pinned Copilot CLI for the Renovate agent judge; installed with npm ci --ignore-scripts so every package is integrity-checked.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@github/copilot": "1.0.125"
+  }
+}

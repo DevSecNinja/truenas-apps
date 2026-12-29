@@ -121,18 +121,25 @@ EOF
     assert_output '1 1633 github-actions[bot] True'
 }
 
-@test "report --flags: triage needs its switch and at least report mode, from the file and the variable" {
+@test "report --flags: triage needs its switch and at least report mode; the judge also needs triage" {
     run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
-    assert_output 'triage=true'
+    assert_line 'triage=true'
+    assert_line 'judge=false'
+    set_config 'c["phases"]["judge"] = True'
+    run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
+    assert_line 'judge=true'
     set_config 'c["phases"]["triage"] = False'
     run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
-    assert_output 'triage=false'
+    assert_line 'triage=false'
+    assert_line 'judge=false'
     set_config 'c["phases"]["triage"] = True; c["mode"] = "off"'
     run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
-    assert_output 'triage=false'
+    assert_line 'triage=false'
+    assert_line 'judge=false'
     set_config 'c["mode"] = "report"'
     RENOVATE_AGENT_MODE=bogus run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
-    assert_output 'triage=false'
+    assert_line 'triage=false'
+    assert_line 'judge=false'
 }
 
 @test "report: RENOVATE_AGENT_MODE only lowers the mode; an unknown value means off" {

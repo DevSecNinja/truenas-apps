@@ -67,6 +67,13 @@ class Handler(BaseHTTPRequestHandler):
         routes = state.get("routes") or {}
         if self.command == "GET" and parsed.path in routes:
             body = routes[parsed.path]
+            if isinstance(body, dict) and "_sequence" in body:
+                # A different body per request (the last one repeats).
+                current = body["_sequence"][0]
+                if len(body["_sequence"]) > 1:
+                    body["_sequence"].pop(0)
+                    save(state)
+                return self.reply(200, current)
             if isinstance(body, dict) and "_pages" in body:
                 # A paged object list ({"total_count", "statuses"}): one body per ?page=.
                 pages = body["_pages"]

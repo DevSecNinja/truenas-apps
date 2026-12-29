@@ -2,8 +2,9 @@
 # Rules for the Renovate agent workflows (design section 5.1, security review
 # RAS-02 and RAS-11): no pull_request_target, nothing checked out from a PR,
 # deny-all top-level permissions, event data never interpolated into run:,
-# and the renovate-act environment only in renovate-agent-* workflows whose
-# jobs use first-party actions only.
+# the renovate-act environment only in renovate-agent-* workflows whose
+# jobs use first-party actions only, and a job that can call Copilot holds
+# no other write scope, environment or secret (RAS-10).
 
 setup() {
     load '../libs/bats-support/load'
@@ -65,5 +66,21 @@ setup() {
         for uses in ${output}; do
             [[ "${uses}" =~ ${allowed} ]] || fail "$(basename "${file}"): ${uses} in an environment job"
         done
+    done
+}
+
+@test "renovate agent workflows: a job that can call Copilot can write nothing and holds no secret" {
+    local file
+    for file in "${AGENT[@]}"; do
+        # Any write scope besides copilot-requests, an environment or a secret.
+        # A job that calls a reusable workflow (`uses:`) only grants an upper
+        # bound; the called workflow's jobs are checked themselves.
+        run yq -r '.jobs | to_entries[] | select(.value | has("uses") | not)
+            | select(.value.permissions["copilot-requests"] == "write")
+            | select((.value.permissions | to_entries | map(select(.key != "copilot-requests" and .value == "write")) | length > 0)
+                or (.value | has("environment")) or (.value | to_json(0) | test("secrets\\.")))
+            | .key' "${file}"
+        assert_success
+        assert_output ''
     done
 }

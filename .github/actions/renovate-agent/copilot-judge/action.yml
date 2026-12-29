@@ -1,0 +1,50 @@
+---
+name: Renovate agent Copilot judge
+description: >-
+  Install the pinned Copilot CLI and run scripts/renovate-agent/judge.py: one
+  advisory verdict per new Renovate PR head, with no tools, a canary on every
+  CLI version change and a hard daily cap (design section 5.2, RAS-10,
+  RAS-11). The calling job needs `copilot-requests: write` and
+  `pull-requests: read`; the verdicts are data for report.py, never actions.
+inputs:
+  bundle:
+    description: Path of the collect job's bundle.json.
+    required: true
+  config:
+    description: Path of renovate-agent.yaml converted to JSON.
+    required: true
+  state-dir:
+    description: Directory with state.json (daily count and verdicts per head), kept in a cache by the caller.
+    required: true
+  out:
+    description: Path of the verdicts JSON to write.
+    required: true
+  token:
+    description: The job's GITHUB_TOKEN; used for API reads and as the Copilot CLI token.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      # package-lock.json pins the CLI and its platform packages by
+      # integrity hash; Renovate updates both, and a new version runs the
+      # canary before it judges anything.
+      run: |
+        npm ci --ignore-scripts --no-audit --no-fund
+        printf 'cli=%s\n' "${PWD}/node_modules/.bin/copilot" >>"${GITHUB_OUTPUT}"
+        printf 'version=%s\n' "$(node -p 'require("./node_modules/@github/copilot/package.json").version')" >>"${GITHUB_OUTPUT}"
+
+    - shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        COPILOT_CLI: ${{ steps.install.outputs.cli }}
+        COPILOT_CLI_VERSION: ${{ steps.install.outputs.version }}
+        BUNDLE: ${{ inputs.bundle }}
+        CONFIG: ${{ inputs.config }}
+        STATE_DIR: ${{ inputs.state-dir }}
+        OUT: ${{ inputs.out }}
+        SCRIPT: ${{ github.action_path }}/../../../../scripts/renovate-agent/judge.py
+        PYTHONDONTWRITEBYTECODE: "1"
+      run: python3 "${SCRIPT}" "${BUNDLE}" "${CONFIG}" "${STATE_DIR}" "${OUT}"

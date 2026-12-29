@@ -2,8 +2,10 @@
 # Reusable Renovate agent triage (called by renovate-agent-triage.yml).
 # Phase 1: report only. collect reads open Renovate PRs through the API as
 # data (no PR checkout), keeps only renovate[bot] PRs from this repository
-# and classifies them from structured fields. report renders the job summary.
-# comment upserts one deterministic status comment per PR, and runs only
+# and classifies them from structured fields. judge, only when phases.judge
+# is on, asks the Copilot CLI (no tools, daily cap) for an advisory verdict
+# per new PR head; its state lives in a default-branch cache. report renders
+# the job summary. comment upserts one status comment per PR, and runs only
 # when phases.pr_comments is on. Nothing runs unless phases.triage is on and
 # the mode is at least report. No job uses an environment or a secret.
 name: "Reusable: Renovate agent triage"
@@ -34,6 +36,7 @@ jobs:
       pull-requests: read
     outputs:
       triage: ${{ steps.flags.outputs.triage }}
+      judge: ${{ steps.flags.outputs.judge }}
     steps:
       - name: Harden Runner
         uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
@@ -77,9 +80,77 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  report:
+  judge:
     needs: collect
-    if: needs.collect.outputs.triage == 'true'
+    if: needs.collect.outputs.judge == 'true'
+    runs-on: ubuntu-24.04
+    # judge.py starts no new Copilot call after 20 minutes (JUDGE_DEADLINE) and
+    # saves its state before and after every call, so a slow CLI cannot make
+    # this limit drop the daily count or repeat paid calls.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      copilot-requests: write
+    steps:
+      - name: Harden Runner
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+
+      - name: Checkout scripts and the judge action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/renovate-agent
+            .github/actions/renovate-agent/copilot-judge
+
+      - name: Download evidence bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: renovate-agent-triage
+          path: out
+
+      # Caches are branch-scoped: runs of this workflow (schedule,
+      # workflow_run, dispatch) use the default branch, and pull request runs
+      # can neither write nor replace its entries.
+      - name: Restore judge state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: judge-state
+          key: renovate-agent-judge-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: renovate-agent-judge-
+
+      - name: Judge new PR heads
+        uses: ./.github/actions/renovate-agent/copilot-judge # zizmor: ignore[self-repository] -- Pinned actionlint does not yet support $/ action paths.
+        with:
+          bundle: out/bundle.json
+          config: out/config.json
+          state-dir: judge-state
+          out: verdicts/verdicts.json
+          token: ${{ github.token }}
+
+      # Saved even after a failure, so the daily count stays right.
+      - name: Save judge state
+        if: ${{ !cancelled() && hashFiles('judge-state/state.json') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: judge-state
+          key: renovate-agent-judge-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload verdicts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renovate-agent-verdicts
+          path: verdicts/verdicts.json
+          retention-days: 7
+          if-no-files-found: error
+
+  report:
+    needs:
+      - collect
+      - judge
+    # Runs without AI review when the judge is off or failed.
+    if: ${{ !cancelled() && needs.collect.result == 'success' && needs.collect.outputs.triage == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -104,13 +175,22 @@ jobs:
           name: renovate-agent-triage
           path: out
 
+      - name: Download verdicts
+        if: needs.judge.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: renovate-agent-verdicts
+          path: verdicts
+
       - name: Render job summary and comment requests
         id: render
         env:
           RENOVATE_AGENT_MODE: ${{ inputs.mode }}
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
-          python3 scripts/renovate-agent/report.py out/bundle.json out/config.json out/summary.md out/requests.jsonl
+          verdicts=()
+          if [[ -f verdicts/verdicts.json ]]; then verdicts=(verdicts/verdicts.json); fi
+          python3 scripts/renovate-agent/report.py out/bundle.json out/config.json out/summary.md out/requests.jsonl "${verdicts[@]}"
           cat out/summary.md >>"${GITHUB_STEP_SUMMARY}"
           printf 'comments=%s\n' "$(grep -c . out/requests.jsonl || true)" >>"${GITHUB_OUTPUT}"
           printf 'cap=%s\n' "$(yq -r '.caps.comments_per_day // 0' out/config.json)" >>"${GITHUB_OUTPUT}"
@@ -125,7 +205,7 @@ jobs:
 
   comment:
     needs: report
-    if: needs.report.outputs.comments != '0'
+    if: ${{ !cancelled() && needs.report.result == 'success' && needs.report.outputs.comments != '0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
