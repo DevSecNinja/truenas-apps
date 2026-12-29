@@ -20,6 +20,10 @@
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#   - api-deploy-verifier: internal network shared only by the deploy verifier's
+#     reader and Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#   - api-deploy-verifier-push: internal network shared only by the deploy
+#     verifier's publisher and Traefik's internal-api entrypoint (Gatus push only)
 #   - warehouse-backend: internal network shared by the warehouse stack and vmagent
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
@@ -138,6 +142,11 @@ services:
       # containers take both of its usable addresses (.58 and .59).
       api-dawarich:
         ipv4_address: 172.30.100.61
+      # Static, outside the /30 dynamic pool, so the consumer keeps it.
+      api-deploy-verifier:
+        ipv4_address: 172.30.100.173
+      api-deploy-verifier-push:
+        ipv4_address: 172.30.100.181
       warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
@@ -236,6 +245,32 @@ networks:
       config:
         - subnet: 172.30.100.56/29
           ip_range: 172.30.100.56/30
+  # Internal API gateway consumer networks for the Renovate agent's deploy
+  # verifier. The 172.30.100.32/27 consumer block is full, so these /29s come
+  # from 172.30.100.160/27 (172.30.100.160/29 is claimed by an open pull
+  # request). The reader (no keys, no egress) reaches only VictoriaLogs
+  # stats_query, VictoriaMetrics instant queries and Gatus endpoint statuses;
+  # the publisher reaches only its Gatus external-endpoint push. Separate
+  # networks keep the publisher, which holds keys, away from the log and
+  # metric stores. Traefik takes .174 and .182, arr-egress-init .173 and .181.
+  api-deploy-verifier:
+    name: api-deploy-verifier
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.168/29
+          ip_range: 172.30.100.168/30
+  api-deploy-verifier-push:
+    name: api-deploy-verifier-push
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.176/29
+          ip_range: 172.30.100.176/30
   warehouse-backend:
     name: warehouse-backend
     enable_ipv6: false

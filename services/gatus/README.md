@@ -15,6 +15,7 @@ You need to know when services go down — ideally before users notice. Gatus mo
 | URL | Description |
 | - | - |
 | `https://status.${DOMAINNAME}` | Status page (no auth — public-facing) |
+| `http://gatus.internal-api:8446` | [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) for the deploy verifier: routers `gatus-api-deploy-verifier` (`GET /api/v1/endpoints/statuses`, reader subnet) and `gatus-api-deploy-verifier-push` (`POST` on the `Renovate_deploy-verify` external endpoint, publisher subnet, bearer token) |
 
 ## Architecture
 

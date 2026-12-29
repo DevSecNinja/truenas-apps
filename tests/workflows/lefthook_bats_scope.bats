@@ -89,7 +89,9 @@ assert_skips() {
     assert_selects "${every_compose[@]}"
     # grep --include='compose*.yaml' scans for exclusive network membership.
     assert_selects tests/openclaw/karakeep-gateway.bats tests/dawarich/compose.bats
-    assert_skips tests/pocket-id tests/traefik
+    # tests/traefik/deploy-verifier-gateway.bats reads the Gatus routers.
+    assert_selects tests/traefik
+    assert_skips tests/pocket-id tests/immich
 
     run "${SCRIPT}" --print services/karakeep/compose.yaml services/immich/compose.yaml
     [ "${status}" -eq 0 ]

@@ -119,6 +119,19 @@ services:
         ipv4_address: 172.30.100.62
         aliases:
           - trek.internal-api
+      # Internal API gateway for the deploy verifier's reader (read-only
+      # VictoriaLogs counts, VictoriaMetrics instant queries, Gatus statuses).
+      api-deploy-verifier:
+        ipv4_address: 172.30.100.174
+        aliases:
+          - victoria-logs.internal-api
+          - victoria-metrics.internal-api
+          - gatus.internal-api
+      # Internal API gateway for the deploy verifier's publisher (Gatus push only).
+      api-deploy-verifier-push:
+        ipv4_address: 172.30.100.182
+        aliases:
+          - gatus.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -320,6 +333,12 @@ networks:
     external: true
   api-dawarich:
     name: api-dawarich
+    external: true
+  api-deploy-verifier:
+    name: api-deploy-verifier
+    external: true
+  api-deploy-verifier-push:
+    name: api-deploy-verifier-push
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to

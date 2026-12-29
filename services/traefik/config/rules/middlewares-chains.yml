@@ -219,6 +219,31 @@ http:
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-immich-secure-headers"
+    # Internal API gateway chains for the deploy verifier's providers
+    # (VictoriaLogs, VictoriaMetrics, Gatus). None of them checks Host, so no
+    # Host rewrite is needed. VictoriaLogs and VictoriaMetrics have no app
+    # authentication: their routers allow only one read path each, from the
+    # reader's subnet, and the reader holds no keys and has no egress. Gatus
+    # authenticates the push with the endpoint's bearer token. Identity
+    # headers are stripped like in every shared chain.
+    chain-internal-api-victoria-logs:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+    chain-internal-api-victoria-metrics:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+    chain-internal-api-gatus:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
     chain-auth:
       chain:
         middlewares:

@@ -70,6 +70,7 @@ network. VictoriaMetrics scrapes itself every 60 seconds
 | Homepage | `VictoriaMetrics` (`sh-victoriametrics-light`) and `VictoriaLogs` (`sh-victorialogs`) tiles in the Infrastructure group |
 | Gatus | `/health` on each host through the monitoring entrypoint; routers `victoria-metrics-monitor` and `victoria-logs-monitor`. The `TrueNAS syslog - freshness` endpoint runs one instant query through `victoria-metrics-query-monitor`; see [Monitoring Query Router](#monitoring-query-router) |
 | Gatus (MCP) | `/health/readiness` on each MCP server through the monitoring entrypoint, same hosts; routers `victoria-metrics-mcp-monitor` and `victoria-logs-mcp-monitor` |
+| Deploy verifier | `GET /select/logsql/stats_query` and `GET /api/v1/query` on the `internal-api` entrypoint from the deploy verifier reader's subnet only; routers `victoria-logs-api-deploy-verifier` and `victoria-metrics-api-deploy-verifier`, no app auth; see [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) |
 
 [Queries](../QUERIES.md) collects the LogsQL and PromQL queries for both UIs,
 grouped by pipeline.

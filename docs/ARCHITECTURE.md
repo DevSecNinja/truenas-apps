@@ -1035,9 +1035,9 @@ were retired from the repository on **2026-10-25** because they were unused.
 Only those eight apps' containers, frontend attachments, and app-specific routes
 are retired. The shared Traefik Forward Auth service and `_bootstrap` remain active.
 
-On full deployment, `_bootstrap` still creates `api-dawarich`, `api-openclaw`, `api-trek`, `api-trek-export`, `arr-egress`,
-`arr-stack-backend`, `dawarich-backend`, `iot-backend`, `openclaw-home-assistant`, and
-`warehouse-backend` through `arr-egress-init`, which attaches to all ten networks. Its egress validation
+On full deployment, `_bootstrap` still creates every network declared in
+`services/_bootstrap/compose.yaml`, `arr-egress` and `arr-stack-backend`
+included, through `arr-egress-init`, which attaches to all of them. Its egress validation
 still compares the ipify result
 with `${DDNS_DOMAIN}`. Retain its SOPS configuration, `${DDNS_DOMAIN}`,
 `${EGRESS_INIT_IP}`, `${EGRESS_INIT_MAC}`, `${EGRESS_PARENT_INTERFACE}`,
@@ -1160,6 +1160,29 @@ allows `POST` on `/oauth/token` and `POST` and `DELETE` on `/mcp`, because
 TREK scopes every MCP call by the machine client's read-only token. See
 [OpenClaw: TREK Access (Read-Only)](services/openclaw.md#trek-access-read-only).
 
+The Renovate agent's deploy verifier (`services/deploy-verifier`, added in a
+later PR) is a consumer with one network per one-shot container. Its reader,
+which holds no keys and has no egress, uses `api-deploy-verifier` for one
+read path each on VictoriaLogs, VictoriaMetrics and Gatus. Its publisher,
+which holds the verifier GitHub App key and the Gatus push token, uses
+`api-deploy-verifier-push` for the Gatus external-endpoint push only; Gatus
+authenticates the push with that endpoint's bearer token. Separate networks
+keep the publisher away from the log and metric stores. VictoriaLogs and
+VictoriaMetrics have no app authentication, an exception to the "App auth"
+layer below. The compensating controls:
+
+- Each store allows one read path, from the reader's subnet only.
+- The reader holds no keys and has no egress.
+- The publisher accepts only enums and counts from the reader (strict
+    schema), so even a grouped `stats_query` cannot carry log text out.
+
+The query string is not pinned, the same as the Gatus
+`victoria-metrics-query-monitor` router
+([Victoria: Monitoring Query Router](services/victoria.md#monitoring-query-router)).
+These pairs are not the owner-only [Victoria MCP routers](#victoria-mcp-routers),
+whose access rule is unchanged. `tests/traefik/deploy-verifier-gateway.bats`
+checks the networks, allowlist and routers.
+
 ```mermaid
 flowchart LR
     TREK["trek"] -->|"api-trek"| EP["Traefik :8446 internal-api + ipAllowList"]
@@ -1184,9 +1207,9 @@ flowchart LR
 | Entrypoint allowlist | `internal-api-ipallowlist@file` admits the union of all consumer subnets and is the single list of consumers |
 | Router source pin | Each router matches `ClientIP` on its consumer's subnet, so another consumer admitted by the entrypoint cannot use this pair's router |
 | Host | Each router matches ``Host(`<provider>.internal-api`)``; Traefik carries that alias on each consumer network allowed to reach the provider |
-| Method and path | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default; `POST` only for a read-only query (Immich metadata search) |
+| Method and path | Explicit `Method` plus `Path` or `PathPrefix` allowlist, read-only `GET` by default; `POST` only for a read-only query (Immich metadata search) or the deploy verifier's Gatus push |
 | Middlewares | `chain-internal-api-<provider>@file` (rate limit and provider headers) and, when the app checks `Host`, `<provider>-internal-api-host` |
-| App auth | The provider still authenticates each request; the gateway never replaces its API keys |
+| App auth | The provider still authenticates each request; the gateway never replaces its API keys. Exception: VictoriaLogs and VictoriaMetrics have no app authentication; their deploy verifier pairs rely on the compensating controls in the [deploy verifier paragraph](#internal-api-gateway) |
 | Not a default | `http`, `https`, `monitoring` and `metrics` set `asDefault: true`; `internal-api` does not, so routers that declare no entrypoint never attach to `:8446` |
 
 #### Internal API naming conventions
@@ -1203,7 +1226,10 @@ flowchart LR
 #### Internal API subnet ranges
 
 Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
-In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
+That block is full, so new consumer blocks come from `172.30.100.160/27`;
+`172.30.100.160/29` is claimed by open pull request
+[#1712](https://github.com/DevSecNinja/truenas-apps/pull/1712)
+(`api-trek-airport-buffers`). In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
 Every `api-*` network sets `enable_ipv6: false`, like every network in the
@@ -1220,6 +1246,8 @@ Node client happened to use IPv4.
 | `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw` | Allocated |
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
 | `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich` | Allocated |
+| `172.30.100.168/29` | `172.30.100.168/30` | `172.30.100.174` | `api-deploy-verifier` | Allocated |
+| `172.30.100.176/29` | `172.30.100.176/30` | `172.30.100.182` | `api-deploy-verifier-push` | Allocated |
 
 #### Internal API observability
 
@@ -1296,6 +1324,10 @@ in CI once the outer-gate check from pull request #1280
 | Consumer | Provider | Router | Allowed | Consumer URL | Purpose |
 | - | - | - | - | - | - |
 | Dawarich | TREK | `trek-api-dawarich` | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446` | Read-only trip import |
+| Deploy verifier publisher | Gatus | `gatus-api-deploy-verifier-push` | `POST` on `/api/v1/endpoints/Renovate_deploy-verify/external` (endpoint added in a later PR; Gatus checks its bearer token) | `http://gatus.internal-api:8446` | Deploy verification result push |
+| Deploy verifier reader | Gatus | `gatus-api-deploy-verifier` | `GET` on `/api/v1/endpoints/statuses` | `http://gatus.internal-api:8446` | Read-only endpoint statuses |
+| Deploy verifier reader | VictoriaLogs | `victoria-logs-api-deploy-verifier` | `GET` on `/select/logsql/stats_query`, query string not pinned | `http://victoria-logs.internal-api:8446` | Read-only log counts; no app auth |
+| Deploy verifier reader | VictoriaMetrics | `victoria-metrics-api-deploy-verifier` | `GET` on `/api/v1/query`, query string not pinned | `http://victoria-metrics.internal-api:8446` | Read-only instant queries; no app auth |
 | OpenClaw | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only)) | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
 | OpenClaw | TREK | `trek-api-openclaw` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` ([OpenClaw: TREK Access](services/openclaw.md#trek-access-read-only)) | `http://trek.internal-api:8446` | Read-only trips and flights (machine client with read scopes, stdio MCP bridge inside OpenClaw) |
 | TREK | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key) |
@@ -2713,7 +2745,7 @@ svlazext ships no journal while the VM is offline. Alloy shipped it to Grafana C
 | - | - | - | - |
 | `monitoring` | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks |
 | `metrics` | 8082 | `vmagent-frontend` (`172.30.100.144/29`) | Prometheus scrape of Traefik by vmagent on svlnas |
-| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`) | [Internal API gateway](#internal-api-gateway) |
+| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27` and `172.30.100.160/27`) | [Internal API gateway](#internal-api-gateway) |
 
 **Configuration locations (keep in sync when changing the subnet):**
 
@@ -2728,7 +2760,6 @@ svlazext ships no journal while the VM is offline. Alloy shipped it to Grafana C
 | `services/traefik/config/rules/middlewares.yml` | `internal-api-ipallowlist.ipAllowList.sourceRange` |
 | `services/dawarich/compose.yaml` | `dawarich-api-trek` router `ClientIP` matcher |
 | `services/airtrail/compose.yaml` | `airtrail-api-trek` router `ClientIP` matcher |
-
 | `services/_bootstrap/compose.yaml` | `api-trek-export` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-trek-export` `ipv4_address` (`172.30.100.54`) |
 | `services/trek/compose.yaml` | `trek-api-trek-export` router `ClientIP` matcher |
@@ -2739,6 +2770,10 @@ svlazext ships no journal while the VM is offline. Alloy shipped it to Grafana C
 | `services/_bootstrap/compose.yaml` | `api-dawarich` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-dawarich` `ipv4_address` (`172.30.100.62`) |
 | `services/trek/compose.yaml` | `trek-api-dawarich` router `ClientIP` matcher |
+| `services/_bootstrap/compose.yaml` | `api-deploy-verifier` and `api-deploy-verifier-push` network `ipam.config[0].subnet` and `ip_range`; `arr-egress-init` `ipv4_address` (`172.30.100.173`, `172.30.100.181`) |
+| `services/traefik/compose.yaml` | Traefik `api-deploy-verifier` and `api-deploy-verifier-push` `ipv4_address` (`172.30.100.174`, `172.30.100.182`) |
+| `services/victoria/compose.yaml` | `victoria-logs-api-deploy-verifier` and `victoria-metrics-api-deploy-verifier` router `ClientIP` matchers |
+| `services/gatus/compose.yaml` | `gatus-api-deploy-verifier` and `gatus-api-deploy-verifier-push` router `ClientIP` matchers |
 
 ### Permissions-Policy
 
@@ -2871,7 +2906,7 @@ The strict middleware is the first middleware in every shared chain:
 `chain-auth`, `chain-no-auth`, `chain-no-auth-mobile`, `chain-no-auth-plex`,
 `chain-no-auth-immich`, `chain-auth-immich`, `chain-no-auth-bitwarden`,
 `chain-no-auth-pocket-id`, `chain-auth-frigate`, `chain-auth-esphome`, `chain-auth-memos`,
-`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-immich`, `chain-internal-api-karakeep` and `chain-internal-api-trek`. A rejected path gets its 400
+`chain-auth-bitwarden`, `chain-auth-dawarich`, `chain-auth-airtrail`, `chain-internal-api-airtrail`, `chain-internal-api-dawarich`, `chain-internal-api-gatus`, `chain-internal-api-immich`, `chain-internal-api-karakeep`, `chain-internal-api-trek`, `chain-internal-api-victoria-logs` and `chain-internal-api-victoria-metrics`. A rejected path gets its 400
 before rate limiting, headers or Forward Auth run. Every shared chain also runs
 `middlewares-strip-identity-headers` before Forward Auth (see
 [Trusted-Proxy Identity](#trusted-proxy-identity-openclaw)).

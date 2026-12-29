@@ -108,6 +108,26 @@ services:
       ## HTTP Services
       - "traefik.http.routers.gatus-rtr.service=gatus"
       - "traefik.http.services.gatus.loadbalancer.server.port=8080"
+      ## Internal API gateway (internal-api entrypoint, :8446) for the Renovate
+      ## agent's deploy verifier. The reader may only read endpoint statuses;
+      ## the publisher may only push its own external endpoint, which Gatus
+      ## authenticates with that endpoint's bearer token.
+      - >-
+        traefik.http.routers.gatus-api-deploy-verifier.rule=Host(`gatus.internal-api`) &&
+        ClientIP(`172.30.100.168/29`) && Method(`GET`) && Path(`/api/v1/endpoints/statuses`)
+      - "traefik.http.routers.gatus-api-deploy-verifier.entrypoints=internal-api"
+      - "traefik.http.routers.gatus-api-deploy-verifier.middlewares=chain-internal-api-gatus@file"
+      - "traefik.http.routers.gatus-api-deploy-verifier.service=gatus"
+      - "traefik.http.routers.gatus-api-deploy-verifier.observability.accesslogs=true"
+      - "traefik.http.routers.gatus-api-deploy-verifier.observability.metrics=true"
+      - >-
+        traefik.http.routers.gatus-api-deploy-verifier-push.rule=Host(`gatus.internal-api`) &&
+        ClientIP(`172.30.100.176/29`) && Method(`POST`) && Path(`/api/v1/endpoints/Renovate_deploy-verify/external`)
+      - "traefik.http.routers.gatus-api-deploy-verifier-push.entrypoints=internal-api"
+      - "traefik.http.routers.gatus-api-deploy-verifier-push.middlewares=chain-internal-api-gatus@file"
+      - "traefik.http.routers.gatus-api-deploy-verifier-push.service=gatus"
+      - "traefik.http.routers.gatus-api-deploy-verifier-push.observability.accesslogs=true"
+      - "traefik.http.routers.gatus-api-deploy-verifier-push.observability.metrics=true"
       ## Disable automatic monitoring with Gatus since ... this is Gatus!
       - "gatus.enabled=false"
       # Config hash — triggers container recreation when ./config changes
