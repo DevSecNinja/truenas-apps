@@ -1,0 +1,48 @@
+---
+# Renovate agent triage, thin caller (design section 5.7). It reports on open
+# Renovate pull requests: a job summary on every run and, when
+# .github/renovate-agent.yaml enables phases.pr_comments, one deterministic
+# status comment per PR. It never merges, holds or reverts. The logic lives in
+# the reusable workflow and in scripts/renovate-agent/, so moving it to
+# DevSecNinja/.github later is a path change plus a pinned `uses:`. It stays
+# here until a second repository uses it (org convention).
+#
+# Kill switch: set the repository variable RENOVATE_AGENT_MODE to `off`. The
+# variable can only lower the file's mode, never raise it.
+name: Renovate agent triage
+
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  # Safe: every trigger runs this file from the default branch; nothing from
+  # the triggering run is checked out, downloaded or executed, and PRs are
+  # read through the API as data (RAS-02, RAS-11).
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows:
+      - Lint
+      - Tests
+    types:
+      - completed
+  workflow_dispatch: # checkov:skip=CKV_GHA_7: Not a build workflow -- no artifacts produced
+
+permissions: {}
+
+# One run at a time; a queued run is replaced by a newer one, which sees the
+# same or newer data.
+concurrency:
+  group: renovate-agent-triage
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    if: vars.RENOVATE_AGENT_MODE != 'off'
+    # uses: DevSecNinja/.github/.github/workflows/renovate-agent-triage.yml@  # after the port
+    uses: ./.github/workflows/renovate-agent-triage-reusable.yml # zizmor: ignore[self-repository] -- Incubates here until a second repository uses it.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: write
+    with:
+      config-path: .github/renovate-agent.yaml
+      mode: ${{ vars.RENOVATE_AGENT_MODE }}

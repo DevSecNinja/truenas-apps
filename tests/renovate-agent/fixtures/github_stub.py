@@ -62,6 +62,12 @@ class Handler(BaseHTTPRequestHandler):
             log.write(json.dumps({"method": self.command, "path": parsed.path, "query": query, "body": payload,
                                   "auth": self.headers.get("Authorization")}) + "\n")
         state = load()
+        # Fixed responses for read-only endpoints (pulls, files, checks):
+        # {"routes": {"/repos/o/r/pulls": [...]}}; lists are paginated.
+        routes = state.get("routes") or {}
+        if self.command == "GET" and parsed.path in routes:
+            body = routes[parsed.path]
+            return self.page(body, parsed, query) if isinstance(body, list) else self.reply(200, body)
         parts = parsed.path.strip("/").split("/")
         # /repos/o/r/issues[/N[/comments]] and /repos/o/r/issues/comments/ID
         if parts[:1] != ["repos"] or len(parts) < 4 or parts[3] != "issues":

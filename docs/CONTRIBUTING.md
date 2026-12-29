@@ -310,16 +310,37 @@ The schema also rejects unknown keys and any phase switch the mode does not allo
 
 #### Renovate agent scripts
 
-The agent's logic lives in standard-library Python helpers under `scripts/renovate-agent/`. Workflows added in later PRs call them.
+The agent's logic lives in standard-library Python helpers under `scripts/renovate-agent/`. The [triage workflow](#renovate-agent-triage-workflow) calls them, and workflows added in later PRs will too.
 
 | Script | What it guarantees | Tests |
 | - | - | - |
 | `classify.py` | Classifies a Renovate PR from structured fields only and never reads the PR title or body, because Renovate embeds upstream release notes there (RAS-08). A PR is eligible only when its author is the Renovate App by node ID, the head repository is this repository, the base is the default branch and the branch starts with `renovate/`. Conflicting signals resolve to the stricter result: a `renovate/major-` branch beats a non-major label, `merge: manual` beats `merge: auto`, and an unknown type label gives `unknown`. The `security` label is reported for information only. Because the shared preset adds `merge: auto` even where a local rule turns automerge off, every rule in `renovate.json5` with `automerge: false` must also add the `merge: manual` label; a test in `classify.bats` enforces this. | `tests/renovate-agent/classify.bats`, including forged-body cases |
+| `collect.py` | Lists the open PRs through the API as data and never checks out a PR branch. It keeps only `renovate[bot]` PRs from this repository, through `classify.py` (RAS-11), and adds each head commit's check and status state and the soak signal from Renovate's minimum release age status or the docker-gated cooldown. Read-only. | `tests/renovate-agent/triage.bats` |
 | `issue_sync.py` | Opens, updates (body edit and/or comment) or closes one issue per key. It finds the issue through the REST issue list, not search, which lags, by its first label and the hidden marker `<!-- renovate-agent:<key> -->`. An issue counts as the agent's own only when author, label and marker all match (RAS-12); an issue with the marker by anyone else is ignored and never closed. A generic, marker-keyed version of the central ci-failure-issue `sync.sh`. | `tests/renovate-agent/github_sync.bats` |
 | `pr_status_comment.py` | Keeps exactly one status comment per PR, found by the marker `<!-- renovate-agent:pr-status -->` together with its author. The comment is edited in place only when a content hash changes, because edits send no notifications, and keeps a history of the last five changes. The body and summary must already be sanitized; the script rejects a body that contains the marker. | `tests/renovate-agent/github_sync.bats` |
+| `report.py` | Renders the job summary and, only when the effective mode is at least `report` and `phases.pr_comments` is on, the deterministic PR status-comment requests, at most `caps.comments_per_day` per run. Every value from GitHub goes through `sanitize.py`. `RENOVATE_AGENT_MODE` can only lower the mode, and an unknown value means `off`. | `tests/renovate-agent/triage.bats` |
 | `sanitize.py` | Makes untrusted or AI-written text safe for public comments and issues (RAS-10) by rendering it as inert plain text instead of filtering Markdown. HTML and images are removed, and links survive only when their URL is on the allowlist. An allowlisted link is matched against the whole URL candidate up to whitespace and rendered as an explicit link with an angle-bracket destination, so every character of the URL is kept and a trusted prefix cannot carry a different host. The visible length is capped per segment: plain text is cut before it is escaped, and generated links or "link removed" markers are kept or dropped whole, so truncation cannot undo the escaping. Every other URL gets a zero-width space after its scheme or "www", so it cannot autolink, and mentions and issue references are neutralised. Every Markdown-active character, `!` included, is escaped, so the text cannot form code spans, emphasis, reference links, tables or fences, a restored link can never become an image, and the text cannot break out of its quote block. Line-start block markers (headings, list items, setext underlines, thematic breaks and indentation) are neutralised too. `render_block` quotes the text under an "AI-written, unverified" heading. | `tests/renovate-agent/sanitize.bats` |
 
-Composite actions under `.github/actions/renovate-agent/issue-sync` and `.github/actions/renovate-agent/pr-status-comment` wrap `issue_sync.py` and `pr_status_comment.py`. Each receives the request JSON through `env`, never inlined into the script, and a token input (the job's `GITHUB_TOKEN`). Workflows added in later PRs use them; at the port to `DevSecNinja/.github` they move there and are pinned by SHA.
+Composite actions under `.github/actions/renovate-agent/issue-sync` and `.github/actions/renovate-agent/pr-status-comment` wrap `issue_sync.py` and `pr_status_comment.py` for single calls, for example one issue per key. Each receives the request JSON through `env`, never inlined into the script, and a token input (the job's `GITHUB_TOKEN`). A composite action cannot loop over requests, so the triage workflow's `comment` job calls `pr_status_comment.py` directly in a loop over its requests. At the port to `DevSecNinja/.github` the actions move there and are pinned by SHA.
+
+#### Renovate agent triage workflow
+
+`.github/workflows/renovate-agent-triage.yml` is a thin caller. It runs twice an hour on a schedule, after the Lint and Tests workflows complete (`workflow_run`) and on manual dispatch, always from the default branch. Setting the repository variable `RENOVATE_AGENT_MODE` to `off` skips it. It calls `renovate-agent-triage-reusable.yml`, which has three jobs:
+
+| Job | Permissions | What it does |
+| - | - | - |
+| `collect` | Read-only | Runs `collect.py` and uploads the evidence bundle |
+| `report` | Read-only | Runs `report.py` and writes the job summary |
+| `comment` | `pull-requests: write` | Upserts the PR status comments with `pr_status_comment.py`; runs only when there are comment requests |
+
+Phase 1 only reports: no merges, holds or reverts, no environment and no secrets. `tests/workflows/renovate_agent_rules.bats` enforces these rules for every `renovate-agent-*` workflow (RAS-02, RAS-11):
+
+- No `pull_request_target`.
+- Deny-all top-level permissions.
+- No `${{ }}` expressions in `run:` scripts.
+- Checkouts without a PR ref and without kept credentials.
+- `renovate-act` only in `renovate-agent-*` workflows.
+- Only first-party actions in jobs that use an environment.
 
 ## Changing an Existing Docker Network
 
