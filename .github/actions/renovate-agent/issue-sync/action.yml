@@ -1,0 +1,36 @@
+---
+name: Renovate agent issue sync
+description: >-
+  Open, update or close one marker-keyed issue that the Renovate agent owns.
+  An issue counts as its own only when author, first label and marker all
+  match (RAS-12). Wraps scripts/renovate-agent/issue_sync.py.
+inputs:
+  request:
+    description: >-
+      JSON request for issue_sync.py (repo, key, labels, author, action, and
+      title, body or comment). Every text field must already be sanitized.
+    required: true
+  token:
+    description: Token with issues write access, normally the job's GITHUB_TOKEN.
+    required: true
+outputs:
+  result:
+    description: created, updated, commented, closed or noop.
+    value: ${{ steps.sync.outputs.result }}
+  number:
+    description: The issue number, empty when there is none.
+    value: ${{ steps.sync.outputs.number }}
+runs:
+  using: composite
+  steps:
+    - id: sync
+      shell: bash
+      env:
+        REQUEST: ${{ inputs.request }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        SCRIPT: ${{ github.action_path }}/../../../../scripts/renovate-agent/issue_sync.py
+      run: |-
+        out="$(printf '%s' "${REQUEST}" | python3 "${SCRIPT}")"
+        printf '%s\n' "${out}"
+        printf 'result=%s\n' "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["result"])' <<<"${out}")" >>"${GITHUB_OUTPUT}"
+        printf 'number=%s\n' "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["number"] or "")' <<<"${out}")" >>"${GITHUB_OUTPUT}"

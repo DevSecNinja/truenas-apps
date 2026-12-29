@@ -1,0 +1,32 @@
+---
+name: Renovate agent PR status comment
+description: >-
+  Create or edit the Renovate agent's single status comment on a pull
+  request, found by its marker and author and edited only when the content
+  changes. Wraps scripts/renovate-agent/pr_status_comment.py.
+inputs:
+  request:
+    description: >-
+      JSON request for pr_status_comment.py (repo, pr, author, body, summary).
+      The body and summary must already be sanitized.
+    required: true
+  token:
+    description: Token with pull-requests or issues write access, normally the job's GITHUB_TOKEN.
+    required: true
+outputs:
+  result:
+    description: created, updated or unchanged.
+    value: ${{ steps.upsert.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - id: upsert
+      shell: bash
+      env:
+        REQUEST: ${{ inputs.request }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        SCRIPT: ${{ github.action_path }}/../../../../scripts/renovate-agent/pr_status_comment.py
+      run: |-
+        out="$(printf '%s' "${REQUEST}" | python3 "${SCRIPT}")"
+        printf '%s\n' "${out}"
+        printf 'result=%s\n' "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["result"])' <<<"${out}")" >>"${GITHUB_OUTPUT}"
