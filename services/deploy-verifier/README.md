@@ -83,13 +83,13 @@ for log lines.
 | Mount | Container path | Purpose |
 | - | - | - |
 | `./config` | `/app` (read-only) | `verify.py` |
-| `../../.dccd` (`${BASE_DIR}/.dccd`) | `/dccd` (read-only) | DCCD's `deploy-state.json`. The directory is mounted, not the file, because DCCD replaces the file atomically. A `DCCD_DEPLOY_STATE_FILE` outside `.dccd/` is not seen |
-| `./data/state` | `/state` | `previous.json`: the last deploy state, for the restart comparison |
+| `../../.dccd` (`${BASE_DIR}/.dccd`) | `/dccd` (read-only) | DCCD's `deploy-state.json`. The directory is mounted, not the file, because DCCD replaces the file atomically. A long-syntax bind with `create_host_path: false`: Docker never creates `.dccd`, because a root-owned directory would stop DCCD (running as the deployment user) from writing the state. Until DCCD has written its first state, the reader's deploy fails. A `DCCD_DEPLOY_STATE_FILE` outside `.dccd/` is not seen |
+| `./data/state` | `/state` | `previous.json`: the `current` and `baseline` snapshots for the restart comparison |
 | `./data/report` | `/report` | `result.json`: the report |
 
 | Path | Classification | Coverage |
 | - | - | - |
-| `./data/state/previous.json` | Regeneratable cache: a copy of an earlier `deploy-state.json`. A missing, invalid or older snapshot never replaces it. Losing it only makes the next run compare restart counts against zero | vm-pool 3-layer |
+| `./data/state/previous.json` | Regeneratable cache: two snapshots, `current` (the newest verified deploy state) and `baseline` (the one it was compared with). Re-running the reader on the same deploy state reuses that baseline, so a retry cannot turn a rising restart count into a pass. A missing, invalid or older deploy state never replaces `current`, and an unusable cached file is treated as absent. Losing it only makes the next run compare restart counts against zero | vm-pool 3-layer |
 | `./data/report/result.json` | Regeneratable cache: rewritten on every run | vm-pool 3-layer |
 
 There is no database and no backup sidecar. See
@@ -109,7 +109,7 @@ strips it before matching Gatus endpoint names and the previous snapshot.
 | Deploy result | DCCD reported the app as `failed` | `deploy-failed` | fail |
 | Containers present | No container for the app | `missing` | fail |
 | Health | A running container is fine with health `healthy` or `none`. Any other container counts, running with health `unhealthy` or stopped, unless it is a completed one-shot: status `exited`, exit code `0` and restart policy `no` | `unhealthy` | fail |
-| Restarts | Restart count rose since the previous snapshot (any restart of a recreated container) | `restarts-rising` | fail |
+| Restarts | Restart count rose since the baseline snapshot in `previous.json` (any restart of a recreated container) | `restarts-rising` | fail |
 | Health | Running with health `starting` | `health-starting` | inconclusive |
 | Error lines | Lines with the words error, fatal or panic (case-insensitive, fixed LogsQL template) since the run started, above max(20, 5 × the hourly 24 h baseline scaled to the window) | `errors-5x` | soft-fail |
 | Gatus | An endpoint named like one of the app's containers failed any of its last 3 results | `gatus-red` | soft-fail |
@@ -131,7 +131,8 @@ non-integer `started_at` or `finished_at`, a `finished_at` more than 5 minutes
 in the future, `apps` missing or not an object, an app value other than
 `deployed` or `failed`, an app key outside the safe name pattern, a `result`
 other than `success`, `failure` or `noop`, or `containers` that is not a list.
-A missing or invalid snapshot never replaces `previous.json`.
+A missing or invalid deploy state never replaces the `current` snapshot in
+`previous.json`.
 
 The container's log prints one summary line, for example
 `deploy-verifier: pass (example=pass); reasons: none`.
@@ -229,8 +230,10 @@ Prerequisites:
     dccd-all
     ```
 
-- DCCD writes `deploy-state.json` (pull request #1810). Without it, the
-    reader reports `inconclusive` with `state-missing`.
+- Pull request #1810 is merged and DCCD has run at least once since, so
+    `${BASE_DIR}/.dccd/deploy-state.json` exists. Docker does not create
+    `.dccd`, so the reader's deploy fails until DCCD has written its first
+    state.
 
 Then, on `svlnas` with the aliases from `/mnt/vm-pool/apps/scripts/aliases.sh`
 sourced:

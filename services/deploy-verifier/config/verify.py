@@ -324,6 +324,37 @@ def verify(state, previous, logs, gatus_url, now, cfg):
     return report
 
 
+def usable_snapshot(value):
+    """A cached snapshot is usable only with an integer finish time and a container list."""
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("finished_at"), int)
+        and isinstance(value.get("containers"), list)
+    )
+
+
+def restart_baseline(store, state):
+    """The snapshot to compare restart counts with, and the store to keep.
+
+    The store holds the newest verified snapshot ("current") and the one it
+    was compared with ("baseline"). Re-running the reader on the same
+    deploy state reuses that baseline, so a retry cannot turn a rising
+    restart count into a pass. An unusable store counts as absent.
+    """
+    store = store if isinstance(store, dict) else {}
+    current = store.get("current") if usable_snapshot(store.get("current")) else None
+    baseline = store.get("baseline") if usable_snapshot(store.get("baseline")) else None
+    if not usable_snapshot(state):
+        return None, None
+    if current is None:
+        return None, {"current": state, "baseline": None}
+    if state["finished_at"] == current["finished_at"]:
+        return baseline, None
+    if state["finished_at"] > current["finished_at"]:
+        return current, {"current": state, "baseline": current}
+    return None, None
+
+
 def write_atomic(path, data):
     tmp = f"{path}.tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
@@ -346,20 +377,16 @@ def main():
     now = env_int("NOW_EPOCH", str(int(time.time())))
 
     state = load_json(state_file)
-    previous = load_json(previous_file)
+    baseline, new_store = restart_baseline(load_json(previous_file), state)
     logs = Logs(env("LOGS_URL", "http://victoria-logs.internal-api:8446"), cfg["timeout"])
-    report = verify(state, previous, logs, env("GATUS_URL", "http://gatus.internal-api:8446"), now, cfg)
+    report = verify(state, baseline, logs, env("GATUS_URL", "http://gatus.internal-api:8446"), now, cfg)
 
     try:
         write_atomic(report_file, report)
-        # Keep the snapshot for the next run's restart comparison, but never
-        # replace a newer one with an older state or promote one that failed
-        # validation.
+        # Never promote a snapshot that failed validation.
         promotable = not any(r in ("state-missing", "state-invalid") for r in report["reasons"])
-        if promotable and isinstance(state, dict) and isinstance(state.get("finished_at"), int):
-            prev_finished = (previous or {}).get("finished_at") if isinstance(previous, dict) else None
-            if not isinstance(prev_finished, int) or state["finished_at"] > prev_finished:
-                write_atomic(previous_file, state)
+        if promotable and new_store is not None:
+            write_atomic(previous_file, new_store)
     except OSError as error:
         print(f"deploy-verifier: cannot write the report: {error.strerror}", file=sys.stderr)
         return 1

@@ -125,11 +125,25 @@ GET /select/logsql/stats_query'
 
 @test "a restart count that rose since the previous snapshot is a hard failure" {
     run_verify
-    cp "${WORK}/deploy-state.json" "${WORK}/previous.json"
     write_state 'd["finished_at"] = now - 60; d["containers"][0]["restarts"] = 3'
     run_verify
     run report 'r["apps"]["echo-server"]["reasons"], r["apps"]["echo-server"]["restarts_rose"]'
     assert_output '[["restarts-rising"], 1]'
+    # A retry on the same deploy state compares with the same baseline, so it
+    # cannot turn the failure into a pass.
+    run_verify
+    run report 'r["apps"]["echo-server"]["reasons"]'
+    assert_output '["restarts-rising"]'
+}
+
+@test "an unusable cached snapshot is treated as absent" {
+    for cache in '[1]' '{"current": {"finished_at": 1, "containers": 1}}' 'not json'; do
+        printf '%s' "${cache}" >"${WORK}/previous.json"
+        run_verify
+        assert_success
+        run report 'r["outcome"]'
+        assert_output '"pass"'
+    done
 }
 
 @test "a failed app deploy or missing containers are hard failures" {
@@ -208,11 +222,11 @@ GET /select/logsql/stats_query'
     run_verify
     run report 'r["outcome"]'
     assert_output '"pass"'
-    run python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["finished_at"])' "${WORK}/previous.json"
+    run python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["current"]["finished_at"])' "${WORK}/previous.json"
     assert_output "$((NOW - 300))"
     write_state 'd["finished_at"] -= 60'
     run_verify
-    run python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["finished_at"])' "${WORK}/previous.json"
+    run python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["current"]["finished_at"])' "${WORK}/previous.json"
     assert_output "$((NOW - 300))"
 }
 
@@ -223,8 +237,8 @@ GET /select/logsql/stats_query'
     assert_output 'api-deploy-verifier,true'
     run yq -r '[.services[].env_file[]?.path] | unique | join(",")' "${COMPOSE}"
     assert_output '../shared/env/tz.env'
-    run yq -r '.services."deploy-verifier-reader".volumes | join(",")' "${COMPOSE}"
-    assert_output './config:/app:ro,../../.dccd:/dccd:ro,./data/state:/state,./data/report:/report'
+    run yq -o=json -I=0 '.services."deploy-verifier-reader".volumes' "${COMPOSE}"
+    assert_output '["./config:/app:ro",{"type":"bind","source":"../../.dccd","target":"/dccd","read_only":true,"bind":{"create_host_path":false}},"./data/state:/state","./data/report:/report"]'
     run yq -r '.services."deploy-verifier-reader".user' "${COMPOSE}"
     assert_output '3148:3148'
     run yq -r '.services."deploy-verifier-init".network_mode' "${COMPOSE}"

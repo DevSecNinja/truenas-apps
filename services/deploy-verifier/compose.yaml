@@ -85,8 +85,16 @@ services:
       - ./config:/app:ro
       # DCCD writes deploy-state.json here (scripts/dccd.sh, write_deploy_state).
       # The directory is mounted, not the file, because DCCD replaces the file
-      # atomically with a rename.
-      - ../../.dccd:/dccd:ro
+      # atomically with a rename. create_host_path is off: Docker must never
+      # create .dccd itself, because a root-owned directory would stop DCCD
+      # (which runs as the deployment user) from writing the state. The
+      # deploy fails until DCCD has written its first state instead.
+      - type: bind
+        source: ../../.dccd
+        target: /dccd
+        read_only: true
+        bind:
+          create_host_path: false
       - ./data/state:/state
       - ./data/report:/report
     labels:
