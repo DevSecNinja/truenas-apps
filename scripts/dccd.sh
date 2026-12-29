@@ -2642,7 +2642,9 @@ write_deploy_state() {
         apps_json+="${apps_json:+,}\"${app}\":\"${status}\""
     done
 
-    local containers="" ids_raw line
+    # "containers" is null when Docker could not list or inspect them, so the
+    # verifier sees an incomplete snapshot instead of missing containers.
+    local containers="" containers_json="" ids_raw inspect_out line
     local -a ids=()
     # A run that failed before deploying (for example an invalid -a app name)
     # changed no containers; record the failure without touching Docker.
@@ -2651,22 +2653,29 @@ write_deploy_state() {
     elif ids_raw=$(${SUDO} docker ps --all --quiet --no-trunc --filter "label=com.docker.compose.project" 2>/dev/null); then
         mapfile -t ids <<<"${ids_raw}"
         if [ -n "${ids[0]:-}" ]; then
-            while IFS= read -r line; do
-                [[ "${line}" == "{"*"}" ]] || continue
-                containers+="${containers:+,}${line}"
-            done < <(${SUDO} docker inspect --format "${DEPLOY_STATE_TEMPLATE}" "${ids[@]}" 2>/dev/null)
+            if inspect_out=$(${SUDO} docker inspect --format "${DEPLOY_STATE_TEMPLATE}" "${ids[@]}" 2>/dev/null); then
+                while IFS= read -r line; do
+                    [[ "${line}" == "{"*"}" ]] || continue
+                    containers+="${containers:+,}${line}"
+                done <<<"${inspect_out}"
+            else
+                log_warn "Deploy state: unable to inspect every container; recording the run without container facts"
+                containers_json="null"
+            fi
         fi
     else
         log_warn "Deploy state: unable to list containers; recording the run without them"
+        containers_json="null"
     fi
+    [ -n "${containers_json}" ] || containers_json="[${containers}]"
 
     local json
-    json=$(printf '{"schema":1,"started_at":%s,"finished_at":%s,"exit_code":%s,"result":"%s","previous_commit":%s,"commit":%s,"app_filter":%s,"apps":{%s},"containers":[%s]}' \
+    json=$(printf '{"schema":1,"started_at":%s,"finished_at":%s,"exit_code":%s,"result":"%s","previous_commit":%s,"commit":%s,"app_filter":%s,"apps":{%s},"containers":%s}' \
         "${_CD_START_TIME:-0}" "${finished}" "${exit_code}" "${result}" \
         "$([ -n "${prev}" ] && printf '"%s"' "${prev}" || printf 'null')" \
         "$([ -n "${commit}" ] && printf '"%s"' "${commit}" || printf 'null')" \
         "$(json_name_array "${filter_apps[@]+"${filter_apps[@]}"}")" \
-        "${apps_json}" "${containers}")
+        "${apps_json}" "${containers_json}")
 
     local dir tmp=""
     dir=$(dirname "${file}")

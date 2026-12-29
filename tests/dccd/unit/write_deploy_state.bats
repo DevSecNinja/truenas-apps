@@ -36,7 +36,10 @@ ps)
     n=0
     while IFS= read -r _; do n=$((n + 1)); echo "id${n}"; done <"${MOCK_LOG}/containers"
     ;;
-inspect) cat "${MOCK_LOG}/containers" ;;
+inspect)
+    [ -f "${MOCK_LOG}/inspect_fails" ] && { head -1 "${MOCK_LOG}/containers"; exit 1; }
+    cat "${MOCK_LOG}/containers"
+    ;;
 esac
 exit 0
 MOCK
@@ -173,7 +176,7 @@ state() {
     run write_deploy_state 0
     assert_success
     assert_output --partial "unable to list containers"
-    assert_equal "$(state containers)" "[]"
+    assert_equal "$(state containers)" "null"
 }
 
 @test "write_deploy_state: an unwritable location only warns" {
@@ -221,4 +224,14 @@ state() {
     assert_equal "$(state result)" '"failure"'
     assert_equal "$(state containers)" "[]"
     assert_file_not_exists "${MOCK_LOG}/docker.calls"
+}
+
+@test "write_deploy_state: a failed inspect records no partial container list" {
+    container immich immich-server
+    container immich immich-redis
+    touch "${MOCK_LOG}/inspect_fails"
+    run write_deploy_state 0
+    assert_success
+    assert_output --partial "unable to inspect every container"
+    assert_equal "$(state containers)" "null"
 }
