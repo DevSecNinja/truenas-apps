@@ -47,7 +47,7 @@ set -euo pipefail
 
 # --- Image references (kept in sync with services/*/compose.yaml) ----------------
 # renovate: datasource=docker depName=docker.io/library/postgres
-POSTGRES_IMAGE="docker.io/library/postgres:18.3-alpine@sha256:4da1a4828be12604092fa55311276f08f9224a74a62dcb4708bd7439e2a03911"
+POSTGRES_IMAGE="docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b"
 # UniFi Network supports MongoDB from 3.6 up to, but not including, 8.1 (see
 # services/unifi/README.md), and renovate.json5 caps this image below 8.1.
 # Deliberately not in sync with services/unifi/compose.yaml: production stays
@@ -572,7 +572,7 @@ SQL
     fi
 
     log_info "Inspecting container logs for the completion marker..."
-    docker logs "${SQLITE_BACKUP}" 2>&1 | grep -qE 'Backup [0-9]+ routines finish time.*exit code 0' ||
+    grep -qE 'Backup [0-9]+ routines finish time.*exit code 0' < <(docker logs "${SQLITE_BACKUP}" 2>&1) ||
         die "db-backup completion marker not found in container logs"
 
     docker rm "${SQLITE_BACKUP}" >/dev/null 2>&1 || true

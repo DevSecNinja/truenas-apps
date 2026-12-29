@@ -1,0 +1,452 @@
+# Queries
+
+This page collects the VictoriaLogs and VictoriaMetrics queries used to check
+the svlnas log and metric pipelines. VictoriaLogs queries use LogsQL; run them
+in the VictoriaLogs UI at `https://victoria-logs.${DOMAINNAME}/select/vmui/`.
+VictoriaMetrics queries use PromQL (MetricsQL); run them in VMUI at
+`https://victoria-metrics.${DOMAINNAME}/vmui/`. Both UIs sit behind Forward
+Auth; see [Victoria § Access](services/victoria.md#access).
+
+Each log pipeline sets its own `job` and stream fields. Stream fields go inside
+`{}`. Every other field, such as `unit`, `level` or `audit_method`, takes a
+field filter after the braces (`unit:="ssh.service"`).
+
+- `job="docker"`: Docker container logs from `vector`. Stream fields `host`,
+    `job`, `container`, `compose_project` and `compose_service`.
+- `job="journal"`: the svlnas systemd journal from `vector-journal`. Stream
+    fields `host`, `job` and `identifier` (the syslog tag). `unit` (the
+    systemd unit) and `level` are regular fields.
+- `job="truenas"`: TrueNAS middleware and audit syslog from `vector-syslog`.
+    Stream fields `host`, `job` and `identifier`. There is no `unit` field.
+    `level` and the `audit_*` fields are regular fields.
+
+Every metric that vmagent scrapes carries `host="svlnas"`, the external label
+vmagent adds. VictoriaMetrics' own self-scrape is the exception: it adds only
+`job="victoria-metrics"` and `instance`, so leave `host` out of the
+[Victoria Self-Monitoring](#victoria-self-monitoring) queries. The scrape jobs
+are listed in [vmagent § Scrape Jobs](services/vmagent.md#scrape-jobs).
+
+## TrueNAS Syslog
+
+See [Vector § TrueNAS Syslog Pipeline](services/vector.md#truenas-syslog-pipeline).
+
+Check that TrueNAS still sends syslog; the Gatus endpoint
+`TrueNAS syslog - freshness` runs this query and expects a value above 0.
+
+```text
+sum(increase(truenas_syslog_received_lines_total[30m]))
+```
+
+An empty result means the series is missing, which also fails the check.
+
+Show TrueNAS lines from the last 15 minutes.
+
+```text
+{host="svlnas", job="truenas"} _time:15m
+```
+
+Show middleware errors.
+
+```text
+{job="truenas", identifier="MIDDLEWARE"} level:err
+```
+
+Show app lifecycle lines.
+
+```text
+{job="truenas", identifier="APP_LIFECYCLE"}
+```
+
+Count lines and bytes per program over the last day.
+
+```text
+_time:1d {job="truenas"} | stats by (identifier) count() rows, sum_len(_msg) bytes
+```
+
+Check that sudo records are dropped; expect no rows.
+
+```text
+{job="truenas", identifier="sudo"}
+```
+
+Check that `runenv` arrays are redacted; expect only `<redacted>` values.
+
+```text
+{job="truenas"} runenv
+```
+
+Check that vmagent scrapes the freshness exporter; expect `1`.
+
+```text
+up{job="vector-syslog"}
+```
+
+## TrueNAS Audit Records
+
+See [Vector § Audit Records](services/vector.md#audit-records). These need
+**Include Audit Logs** in the TrueNAS syslog settings.
+
+Show all middleware audit records.
+
+```text
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"}
+```
+
+Show failed authentication attempts.
+
+```text
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_event:="AUTHENTICATION" audit_success:=false
+```
+
+`audit_user` is the session identity, not the account the login targeted. To
+investigate failed logins, use `audit_address`, `audit_credentials` and the
+time.
+
+Show API token generation calls.
+
+```text
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_method:="auth.generate_token"
+```
+
+Count API key use per user and source address.
+
+```text
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_credentials:="API_KEY" | stats by (audit_user, audit_address) count()
+```
+
+Count the methods one user called.
+
+```text
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_user:="truenas_admin" | stats by (audit_method) count()
+```
+
+Count SMB connections per user.
+
+```text
+{job="truenas", identifier="TNAUDIT_SMB"} audit_event:="CONNECT" | stats by (audit_user) count()
+```
+
+Find saves of the advanced settings form, which includes the syslog settings.
+
+```text
+{job="truenas", identifier="TNAUDIT_MIDDLEWARE"} audit_method:="system.advanced.update"
+```
+
+Check that no raw audit record is stored; expect no rows.
+
+```text
+{job="truenas"} _time:15m "@cee:"
+```
+
+Show the counter of audit records the allowlist rejected.
+
+```text
+truenas_syslog_audit_rejected_total
+```
+
+Show how many audit records were rejected in the last day.
+
+```text
+increase(truenas_syslog_audit_rejected_total[1d])
+```
+
+The series does not exist until the first rejected record. An increase means
+TrueNAS sent a record the allowlist does not accept, for example after a
+release changed the format; see
+[Vector § Upgrade Notes](services/vector.md#upgrade-notes).
+
+## Journal
+
+See [Vector § Journal Pipeline](services/vector.md#journal-pipeline).
+
+Show the SSH daemon's lines.
+
+```text
+{host="svlnas", job="journal"} unit:="ssh.service"
+```
+
+Show journal errors.
+
+```text
+{host="svlnas", job="journal"} level:err
+```
+
+Count lines and bytes per syslog tag over the last day.
+
+```text
+_time:1d {host="svlnas", job="journal"} | stats by (identifier) count() rows, sum_len(_msg) bytes
+```
+
+Count lines per systemd unit over the last day.
+
+```text
+_time:1d {host="svlnas", job="journal"} | stats by (unit) count() rows
+```
+
+`unit` is not a stream field because units such as cron's `session-N.scope`
+are a new value per run. Lines without a unit, such as kernel lines, group
+under an empty value.
+
+Check that SQL client lines are dropped; expect no rows.
+
+```text
+{host="svlnas", job="journal"} psql
+```
+
+Show the lines of a repository script by its `LOG_TAG`, here
+`scripts/truenas-prep-app.sh`.
+
+```text
+{host="svlnas", job="journal", identifier="truenas-prep"}
+```
+
+## DCCD
+
+See [Architecture § Shell Script Logging](ARCHITECTURE.md#shell-script-logging).
+Cron-run dccd lines carry `identifier="dccd"`; `unit` holds the cron session
+scope.
+
+Show all dccd lines.
+
+```text
+{host="svlnas", job="journal", identifier="dccd"}
+```
+
+Show dccd errors.
+
+```text
+{host="svlnas", job="journal", identifier="dccd"} level:err
+```
+
+Show the deployment summary of each run.
+
+```text
+{host="svlnas", job="journal", identifier="dccd"} "deployed successfully"
+```
+
+The line reads `All N app(s) deployed successfully`, or
+`N/M app(s) deployed successfully, X failed:` when an app failed.
+
+Show the apps that failed to deploy.
+
+```text
+{host="svlnas", job="journal", identifier="dccd"} "FAILED:"
+```
+
+## Docker Logs
+
+See [Vector § Pipeline and Filters](services/vector.md#pipeline-and-filters).
+
+Show the logs of one Compose service.
+
+```text
+{host="svlnas", job="docker", compose_service="dozzle"}
+```
+
+Check that container logs arrive; expect recent lines.
+
+```text
+{host="svlnas", job="docker"} _time:15m
+```
+
+Show Vector's own lines, including sink errors.
+
+```text
+{host="svlnas", container="vector"}
+```
+
+Check that the warehouse project is dropped; expect no rows.
+
+```text
+{compose_project=~"ix-warehouse|warehouse"}
+```
+
+Count lines and bytes per Compose project over the last day.
+
+```text
+_time:1d {host="svlnas", job="docker"} | stats by (compose_project) count() rows, sum_len(_msg) bytes
+```
+
+Find Gatus alert delivery errors; see
+[Gatus § Checking Email Delivery](services/gatus.md#checking-email-delivery).
+
+```text
+{host="svlnas", container="gatus"} ~"(?i)alert|email|smtp"
+```
+
+The lines are not masked. Check them for the webhook token before sharing.
+
+## Echo Server and Forward Auth
+
+See [Echo Server](services/echo-server.md#architecture) and
+[Traefik Forward Auth § Troubleshooting](services/traefik-forward-auth.md#troubleshooting).
+
+Show Echo Server's one-line access log.
+
+```text
+{host="svlnas", container="echo-server"}
+```
+
+Check that no Forward Auth session cookie reached VictoriaLogs; expect no rows.
+
+```text
+{host="svlnas", container="echo-server"} ~"_forward_auth_home_main"
+```
+
+Find `failed to ...` errors from Traefik Forward Auth, such as a failed Pocket
+ID callback.
+
+```text
+{host="svlnas", container="traefik-forward-auth"} "failed to"
+```
+
+Count requests through the Echo Server router in the last hour.
+
+```text
+increase(traefik_router_requests_total{router="echo-server-rtr@docker"}[1h])
+```
+
+## Traefik
+
+See [Architecture § Internal API observability](ARCHITECTURE.md#internal-api-observability)
+and [Architecture § Metrics Scrape Entrypoint](ARCHITECTURE.md#metrics-scrape-entrypoint).
+
+Check that vmagent scrapes Traefik; expect `1`.
+
+```text
+up{job="traefik"}
+```
+
+Count requests on the internal API gateway entrypoint.
+
+```text
+traefik_entrypoint_requests_total{entrypoint="internal-api"}
+```
+
+Count all calls of one provider and consumer pair, successful and failed.
+
+```text
+traefik_router_requests_total{router="dawarich-api-trek@docker"}
+```
+
+Count only the successful calls of that pair; Traefik labels the counter with
+the response `code`.
+
+```text
+traefik_router_requests_total{router="dawarich-api-trek@docker", code=~"2.."}
+```
+
+Show denied or failed calls of that pair. Traefik logs only `400-599`
+responses, with the router name when a router matched.
+
+```text
+{host="svlnas", container="traefik"} "dawarich-api-trek@docker"
+```
+
+## Host Metrics
+
+See [vmagent § Access](services/vmagent.md#access) and
+[vmagent § Known Limitations](services/vmagent.md#known-limitations).
+
+Check every scrape target; expect `1` per job.
+
+```text
+up{host="svlnas"}
+```
+
+Count series per job.
+
+```text
+count by (job) ({host="svlnas"})
+```
+
+Check that node_exporter answers.
+
+```text
+up{job="integrations/node_exporter"}
+```
+
+Show free space per filesystem.
+
+```text
+node_filesystem_avail_bytes{host="svlnas", job="integrations/node_exporter"}
+```
+
+## EDAC Memory Errors
+
+node_exporter runs the `edac` collector; see
+[vmagent § Services](services/vmagent.md#services).
+
+Show memory errors the controller corrected in the last day.
+
+```text
+increase(node_edac_correctable_errors_total{host="svlnas"}[1d])
+```
+
+Check that the `edac` collector ran without error; expect `1`.
+
+```text
+node_scrape_collector_success{host="svlnas", collector="edac"}
+```
+
+## PostgreSQL Exporters
+
+See [vmagent § Scrape Jobs](services/vmagent.md#scrape-jobs).
+
+Check every database exporter; expect `1` per job.
+
+```text
+up{job=~"postgres_.*"}
+```
+
+Check the warehouse exporter, for example after a restore.
+
+```text
+up{job="postgres_warehouse"}
+```
+
+## Victoria Self-Monitoring
+
+See [Victoria § Retention](services/victoria.md#retention).
+
+Check that VictoriaMetrics' self-scrape series is present. vmagent emits
+`vm_app_version` too, so filter on the store's job.
+
+```text
+vm_app_version{job="victoria-metrics"}
+```
+
+Show the last stored read-only flag of VictoriaMetrics; `1` means it rejects
+writes.
+
+```text
+vm_storage_is_read_only{job="victoria-metrics"}
+```
+
+Show the last stored read-only flag of VictoriaLogs; `1` means it rejects
+writes.
+
+```text
+vl_storage_is_read_only{job="victoria-logs"}
+```
+
+Both stores turn read-only when free space drops below
+`-storage.minFreeDiskSpaceBytes`. `/health` stays `200`, so the Gatus health
+checks stay green. A read-only VictoriaMetrics fails the freshness check about
+an hour later: its 30-minute window plus five failed checks.
+
+These two queries are not a live check. A read-only VictoriaMetrics stores no
+new samples, including its own self-scrape and vmagent's scrape of
+VictoriaLogs, so both flags can stay at an old `0` or disappear. For the live
+state, read the stores' own `/metrics` on svlnas through `vector-journal`,
+which sits on `victoria-backend`:
+
+```sh
+sudo docker exec vector-journal bash -c 'for t in victoria-logs:9428 victoria-metrics:8428; do exec 3<>/dev/tcp/${t%:*}/${t#*:} && printf "GET /metrics HTTP/1.0\r\n\r\n" >&3 && grep -E "^v[ml]_storage_is_read_only" <&3; done'
+```
+
+Check that vmagent scrapes VictoriaLogs and itself; expect `1` per job.
+
+```text
+up{job=~"victoria-logs|vmagent"}
+```

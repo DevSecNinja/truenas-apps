@@ -371,6 +371,32 @@ mock_project_scoped_backups() {
   assert_output --partial "is encrypted to 'age1other', expected 'age1test'"
 }
 
+@test "check_backup_jobs: accepts 5.2.0 v5 artifacts encrypted to two post-quantum recipients" {
+  # Primary and break-glass hybrid recipients are 1959 characters each; the
+  # file order differs from the helper's sorted output.
+  local primary breakglass logs
+  primary="age1pq1$(printf 'q%.0s' {1..1952})"
+  breakglass="age1pq1$(printf 'z%.0s' {1..1952})"
+  printf 'DB_BACKUP_AGE_RECIPIENT=%s\nDB_BACKUP_AGE_RECIPIENT_BREAKGLASS=%s\n' "${breakglass}" "${primary}" \
+    >"${BASE_DIR}/services/shared/env/db-backup.env"
+  export MOCK_V5_DETAIL="${primary},${breakglass}"
+  # nfrastack/db-backup 5.2.0 records from a non-root run with DBBACKUP_HOME set.
+  logs='2026-12-20 11:25:37 [INFO] session=cfabc1 run_id=a695a33f action=backup job=db01 type=backup status=started strategy=full msg="job starting"
+2026-12-20 11:25:37 [INFO] session=cfabc1 run_id=a695a33f action=backup job=db01 type=backup status=starting encryption=age msg="encrypting backup"
+2026-12-20 11:25:38 [INFO] session=cfabc1 run_id=a695a33f action=backup job=db01 type=backup status=complete strategy=full file=/backup/postgres-restore_test-backup_v5_pg_source-full-20261220-112537.sql.zst.age size=3012 timing="dump=555ms comp=8ms encrypt=3ms upload=576ms total=585ms" msg="backup complete"
+2026-12-20 11:25:38 [INFO] session=cfabc1 run_id=a695a33f action=backup job=db01 type=backup status=finished timing="prune=0s backup=637ms total=637ms" msg="job finished"
+2026-12-20 11:25:38 [INFO] session=cfabc1 action=scheduler msg="all jobs complete"'
+  mock_backup_container 'exited|0|2026-09-06T18:59:00Z|2026-09-06T19:00:00Z' 0 "${logs}" 0 01
+  mock_fixed_date 1000000 996400
+
+  run check_backup_jobs
+
+  assert_success
+  refute_output --partial "is encrypted to"
+  run get_mock_call_args docker
+  assert_output --partial "verify /backup/postgres-restore_test-backup_v5_pg_source-full-20261220-112537.sql.zst.age"
+}
+
 @test "check_backup_jobs: fails v5 artifact checks without the expected recipients file" {
   rm "${BASE_DIR}/services/shared/env/db-backup.env"
   mock_backup_container 'exited|0|2026-09-06T18:59:00Z|2026-09-06T19:00:00Z' 0 "${BACKUP01_V5_COMPLETE}"
@@ -812,4 +838,116 @@ MOCK
 
   assert_failure
   assert_output --partial "Unable to discover database backup containers"
+}
+
+# One-shot jobs opted in with dccd.backup=<mode>; ps lines carry five fields.
+mock_oneshot_container() {
+  local logs_output="$1"
+  local inspect_output="${2:-exited|0|2026-09-06T18:59:00Z|2026-09-06T19:00:00Z}"
+  local mode="${3-oneshot}"
+  local service="${4:-trek-export}"
+  local logs_literal
+  printf -v logs_literal '%q' "${logs_output}"
+
+  cat >"${MOCK_BIN}/docker" <<MOCK
+#!/bin/bash
+printf '%s\n' "\$*" >>"${MOCK_LOG}/docker.calls"
+case "\$1" in
+ps)
+    printf 'container-1\t${service}-1\t${service}\t\t%s\n' '${mode}'
+    printf 'container-2\tweb-1\tweb\t\t\n'
+    ;;
+inspect)
+    printf '%s\n' '${inspect_output}'
+    ;;
+logs)
+    printf '%s\n' ${logs_literal}
+    ;;
+esac
+MOCK
+  chmod +x "${MOCK_BIN}/docker"
+}
+
+@test "check_backup_jobs: confirms a labelled one-shot job with one completion line" {
+  mock_oneshot_container $'starting\ndccd.backup: complete trips=3 changed=1'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_success
+  assert_output --partial "trek-export: successful backup job confirmed in logs (10m ago)"
+  assert_output --partial "All 1 database backup job(s) completed successfully"
+  refute_output --partial "web"
+}
+
+@test "check_backup_jobs: fails a labelled one-shot job that exited zero without a completion line" {
+  mock_oneshot_container 'starting'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: expected one 'dccd.backup: complete' line in this run, found 0"
+}
+
+@test "check_backup_jobs: fails a labelled one-shot job with two completion lines" {
+  mock_oneshot_container $'dccd.backup: complete\ndccd.backup: complete'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "found 2"
+}
+
+@test "check_backup_jobs: fails a labelled one-shot job that logged a failure line" {
+  mock_oneshot_container $'dccd.backup: failed upstream unavailable\ndccd.backup: complete'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: backup job reported a failure"
+}
+
+@test "check_backup_jobs: fails a labelled one-shot job with a non-zero exit" {
+  mock_oneshot_container 'dccd.backup: failed key rejected' 'exited|1|2026-09-06T18:59:00Z|2026-09-06T19:00:00Z'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: backup failed (state=exited, exit=1)"
+}
+
+@test "check_backup_jobs: fails a stale labelled one-shot job" {
+  mock_oneshot_container 'dccd.backup: complete'
+  mock_fixed_date 1000000 800000
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: latest successful backup is older than 48 hours"
+}
+
+@test "check_backup_jobs: rejects an unsupported dccd.backup label value" {
+  mock_oneshot_container 'dccd.backup: complete' '' 'true'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_failure
+  assert_output --partial "trek-export-1: invalid dccd.backup label (only oneshot is supported)"
+  run grep -c '^inspect' "${MOCK_LOG}/docker.calls"
+  assert_output "0"
+}
+
+@test "check_backup_jobs: the -db-backup naming convention wins over the dccd.backup label" {
+  mock_oneshot_container "${BACKUP01_SUCCESS}" '' 'oneshot' 'app-db-backup'
+  mock_fixed_date 1000000 999400
+
+  run check_backup_jobs
+
+  assert_success
+  assert_output --partial "app-db-backup: successful backup confirmed in logs (10m ago)"
 }

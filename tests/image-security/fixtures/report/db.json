@@ -1,0 +1,40 @@
+{
+  "Results": [
+    {
+      "Target": "example.test/db:1 (alpine 3.24)",
+      "Class": "os-pkgs",
+      "Vulnerabilities": [
+        {"VulnerabilityID": "CVE-2026-0004", "PkgName": "libqux", "InstalledVersion": "4.0", "Status": "affected", "Severity": "CRITICAL"},
+        {"VulnerabilityID": "CVE-2026-0004", "PkgName": "libqux-dev", "InstalledVersion": "4.0", "Status": "affected", "Severity": "CRITICAL"}
+      ]
+    },
+    {
+      "Target": "usr/local/bin/helper",
+      "Class": "lang-pkgs",
+      "ExperimentalModifiedFindings": [
+        {"Type": "vulnerability", "Status": "ignored", "Source": ".trivyignore.yaml",
+         "Finding": {"VulnerabilityID": "CVE-2026-0009", "PkgName": "stdlib"}},
+        {"Type": "vulnerability", "Status": "not_affected", "Source": "VEX Repository: dhi",
+         "Finding": {"VulnerabilityID": "CVE-2026-0010", "PkgName": "stdlib"}}
+      ]
+    },
+    {
+      "Target": "app/node_modules/widget",
+      "Class": "lang-pkgs",
+      "ExperimentalModifiedFindings": [
+        {"Type": "vulnerability", "Status": "ignored", "Source": ".trivyignore.yaml",
+         "Finding": {"VulnerabilityID": "CVE-2026-0012", "PkgName": "widget",
+                     "PkgPath": "app/node_modules/widget/package.json"}}
+      ]
+    },
+    {
+      "Target": "example.test/db:1 (alpine 3.24)",
+      "Class": "os-pkgs",
+      "ExperimentalModifiedFindings": [
+        {"Type": "vulnerability", "Status": "ignored", "Source": ".trivyignore.yaml",
+         "Finding": {"VulnerabilityID": "CVE-2026-0011", "PkgName": "libold",
+                     "PkgIdentifier": {"PURL": "pkg:apk/alpine/libold@1.0"}}}
+      ]
+    }
+  ]
+}

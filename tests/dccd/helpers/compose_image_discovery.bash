@@ -61,12 +61,16 @@ discovery_mock_monitors() {
     chmod +x "${MOCK_BIN}/${command}"
   done
   export DISCOVERY_SARIF="${DISCOVERY_FIXTURES}/scan.sarif"
+  export DISCOVERY_DHI_LIB_SARIF="${DISCOVERY_FIXTURES}/scan-dhi-binary.sarif"
+  export DISCOVERY_DHI_LIB_JSON="${DISCOVERY_FIXTURES}/scan-dhi-binary.json"
   export DISCOVERY_OPEN_ISSUE=0 DISCOVERY_STALE=0
   export THRESHOLD_DAYS=90 GH_TOKEN=offline-fixture GITHUB_TOKEN=offline-fixture
   export HOME="${DISCOVERY_TMPDIR}" GH_CONFIG_DIR="${DISCOVERY_TMPDIR}/gh"
   export LOG_COLOR=never LOG_JOURNAL=never LOG_FORMAT=text LOG_LEVEL=INFO
   export LOG_TO_STDIO=1 LOG_TIMESTAMP=regression
   unset LOG_FILE LOG_FILE_MAX_BYTES LOG_FILE_TTL_DAYS
+  # The scan script derives its Trivy cache from these; keep it in the fixture HOME.
+  unset TRIVY_CACHE_DIR XDG_CACHE_HOME GITHUB_STEP_SUMMARY
 }
 
 discovery_assert_no_network_fallback() {

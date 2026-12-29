@@ -1,0 +1,20 @@
+// The karakeep agent's tool policy, included by karakeep.json5: search and
+// single-bookmark reads only.
+{
+  allow: ["karakeep__search-bookmarks", "karakeep__get-bookmark"],
+  deny: [
+    "group:web",
+    "group:ui",
+    "group:runtime",
+    "group:fs",
+    "group:automation",
+    "group:nodes",
+    "group:sessions",
+    "group:messaging",
+    "group:media",
+    // The other MCP servers: OpenClaw does not start a server whose tools
+    // the agent denies as "<server>__*", so a turn never waits on them.
+    "homeassistant__*",
+    "trek__*",
+  ],
+}

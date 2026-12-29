@@ -12,7 +12,7 @@ services:
   # MongoDB starts as root and uses gosu to switch to the mongodb user during
   # startup. cap_drop: ALL would break that privilege transition.
   unifi-db:
-    image: docker.io/library/mongo:8.3.11@sha256:d731d77bfd7afd66bd487bdf627b5bf7ce4c3602ec461d635977021db529ebbc
+    image: docker.io/library/mongo:8.3.17@sha256:a387ca714af4a646dc05ae2006998315875726f93be45fe83be5f7076b636afa
     container_name: unifi-db
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -43,6 +43,15 @@ services:
     volumes:
       - ./data/db:/data/db
       - ./config/init-mongo.sh:/docker-entrypoint-initdb.d/init-mongo.sh:ro
+    # --quiet drops the connection accepted, ended and client metadata lines.
+    # mongod always enables WiredTiger checkpoint_progress, which logs several
+    # lines per 60 s checkpoint at Info, so logComponentVerbosity cannot hide
+    # them. This verbose list keeps recovery and compaction progress and omits
+    # checkpoint progress. Warnings and errors are unaffected.
+    command:
+      - "mongod"
+      - "--quiet"
+      - "--wiredTigerEngineConfigString=verbose=[recovery_progress:1,compact_progress:1]"
     healthcheck:
       test:
         - "CMD"
@@ -127,7 +136,7 @@ services:
   # need extensive writable paths beyond what can be covered by tmpfs mounts.
   # cap_drop: ALL is therefore omitted.
   unifi:
-    image: docker.io/linuxserver/unifi-network-application:version-10.6.101@sha256:ccadcad5c640c91388d79e66a3751e4de3c9accdcef181f76c142aeca612214d
+    image: docker.io/linuxserver/unifi-network-application:version-10.6.106@sha256:392031f6300b5b98631c2ee6871e0dae67aca31e9debb298c8efca0d92eb9fa7
     container_name: unifi
     depends_on:
       unifi-db:
@@ -191,6 +200,7 @@ services:
       - "traefik.docker.network=unifi-frontend"
       ## HTTP Routers
       - "traefik.http.routers.unifi-rtr.rule=Host(`unifi.${DOMAINNAME}`)"
+      - "traefik.http.routers.unifi-rtr.entrypoints=https"
       ## Middlewares — no-auth because Unifi has its own authentication
       - "traefik.http.routers.unifi-rtr.middlewares=chain-no-auth@file"
       ## HTTP Services — Unifi serves HTTPS on 8443 internally
@@ -198,24 +208,36 @@ services:
       - "traefik.http.services.unifi.loadbalancer.server.scheme=https"
       - "traefik.http.services.unifi.loadbalancer.server.port=8443"
       - "traefik.http.services.unifi.loadbalancer.serverstransport=insecure-skip-verify@file"
+      ## TEMPORARY WORKAROUND: the UniFi iOS app checks its session after 2FA
+      ## with the UniFi OS endpoint /api/users/self. The Network Application
+      ## answers 401 there (its equivalent is /api/self), so the app asks for
+      ## 2FA again in a loop. Rewrite only that GET path. Remove this router
+      ## and middleware after moving to UniFi OS Server (services/unifi/README.md).
+      - "traefik.http.routers.unifi-users-self-rtr.rule=Host(`unifi.${DOMAINNAME}`) && Path(`/api/users/self`) && Method(`GET`)"
+      - "traefik.http.routers.unifi-users-self-rtr.entrypoints=https"
+      - "traefik.http.routers.unifi-users-self-rtr.priority=110"
+      - "traefik.http.routers.unifi-users-self-rtr.middlewares=chain-no-auth@file,unifi-users-self-path"
+      - "traefik.http.routers.unifi-users-self-rtr.service=unifi"
+      - "traefik.http.middlewares.unifi-users-self-path.replacepath.path=/api/self"
       ## Guest Portal — no authentication so WiFi guests can access the captive portal
       - "traefik.http.routers.unifi-guest-rtr.rule=Host(`unifi-guest.${DOMAINNAME}`)"
+      - "traefik.http.routers.unifi-guest-rtr.entrypoints=https"
       - "traefik.http.routers.unifi-guest-rtr.middlewares=chain-no-auth@file"
       - "traefik.http.routers.unifi-guest-rtr.service=unifi-guest"
       - "traefik.http.services.unifi-guest.loadbalancer.server.scheme=https"
       - "traefik.http.services.unifi-guest.loadbalancer.server.port=8843"
       - "traefik.http.services.unifi-guest.loadbalancer.serverstransport=insecure-skip-verify@file"
       ## Monitoring (Gatus — internal entrypoint only)
-      - "traefik.http.routers.unifi-monitor.rule=Host(`unifi.${DOMAINNAME}`)"
+      - "traefik.http.routers.unifi-monitor.rule=Host(`unifi.${DOMAINNAME}`) && Path(`/status`) && Method(`GET`)"
       - "traefik.http.routers.unifi-monitor.entrypoints=monitoring"
       - "traefik.http.routers.unifi-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.unifi-monitor.service=unifi"
-      - "traefik.http.routers.unifi-guest-monitor.rule=Host(`unifi-guest.${DOMAINNAME}`)"
+      - "traefik.http.routers.unifi-guest-monitor.rule=Host(`unifi-guest.${DOMAINNAME}`) && Path(`/guest/s/default/`) && Method(`GET`)"
       - "traefik.http.routers.unifi-guest-monitor.entrypoints=monitoring"
       - "traefik.http.routers.unifi-guest-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.unifi-guest-monitor.service=unifi-guest"
       ## Gatus
-      - "gatus.url=http://172.30.100.6:8444"
+      - "gatus.url=http://172.30.100.6:8444/status"
       - "gatus.headers.Host=unifi.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
@@ -225,8 +247,10 @@ services:
 networks:
   unifi-frontend:
     name: unifi-frontend
+    enable_ipv6: false
     driver: bridge
   unifi-backend:
     name: unifi-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

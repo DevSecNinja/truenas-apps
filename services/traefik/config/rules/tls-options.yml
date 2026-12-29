@@ -3,7 +3,12 @@ tls:
   options:
     default:
       minVersion: VersionTLS13
+      # Hybrid post-quantum key exchanges guard against "harvest now, decrypt
+      # later"; the classical curves remain for clients without ML-KEM. Go
+      # ignores this order and prefers the hybrids itself.
       curvePreferences:
+        - X25519MLKEM768
+        - SecP384r1MLKEM1024
         - CurveP521
         - CurveP384
       sniStrict: true

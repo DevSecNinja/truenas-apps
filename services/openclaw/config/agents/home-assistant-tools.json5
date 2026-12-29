@@ -1,0 +1,22 @@
+// The home-assistant agent's tool policy, included by home-assistant.json5:
+// only the two read-only Home Assistant MCP tools.
+{
+  allow: ["homeassistant__homeassistant__GetLiveContext", "homeassistant__llm__GetDateTime"],
+  deny: [
+    "group:web",
+    "group:ui",
+    "group:runtime",
+    "group:fs",
+    "group:automation",
+    "group:nodes",
+    "group:sessions",
+    "group:messaging",
+    "group:media",
+    "homeassistant__homeassistant__Hass*",
+    "homeassistant__Hass*",
+    // The other MCP servers: OpenClaw does not start a server whose tools
+    // the agent denies as "<server>__*", so a turn never waits on them.
+    "karakeep__*",
+    "trek__*",
+  ],
+}

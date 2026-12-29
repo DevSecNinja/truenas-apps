@@ -15,6 +15,8 @@ secret.env
 # Exclude directories that Git might not have permissions to
 services/**/backups/
 services/**/data/
+# Locked MCP server installs written by openclaw-mcp-install (regenerated from services/openclaw/karakeep-mcp)
+services/openclaw/mcp/
 
 # App specific
 services/homepage/config/logs/
