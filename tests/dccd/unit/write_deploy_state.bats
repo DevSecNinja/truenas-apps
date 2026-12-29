@@ -17,6 +17,7 @@ setup() {
     _DEPLOY_STATE_ACTIVE=1
     _DEPLOY_RAN=1
     _DEPLOY_APPS=()
+    _DEPLOY_DONE_APPS=()
     _DEPLOY_PREV_COMMIT=""
     : >"${MOCK_LOG}/containers"
 
@@ -60,6 +61,7 @@ state() {
     container immich immich-server
     container immich immich-redis
     _DEPLOY_APPS=(immich gatus)
+    _DEPLOY_DONE_APPS=(immich gatus)
     run write_deploy_state 0
     assert_success
     assert_output --partial "Deploy state recorded (success)"
@@ -99,6 +101,7 @@ state() {
 
 @test "write_deploy_state: a failed app marks the app and the run as failed" {
     _DEPLOY_APPS=(immich gatus)
+    _DEPLOY_DONE_APPS=(immich gatus)
     _DEPLOY_FAILED_APPS=(gatus)
     _DEPLOY_ERRORS=1
     run write_deploy_state 0
@@ -134,6 +137,7 @@ state() {
 
 @test "write_deploy_state: repeated and unsafe app names are dropped" {
     _DEPLOY_APPS=(immich immich 'bad"name' 'a b' _bootstrap)
+    _DEPLOY_DONE_APPS=(immich _bootstrap)
     APP_FILTER='immich,x"y'
     run write_deploy_state 0
     assert_success
@@ -180,4 +184,38 @@ state() {
     run _handle_gatus_exit 0
     assert_success
     assert_file_exists "${STATE}"
+}
+
+@test "write_deploy_state: an attempted app that never completed is recorded as failed" {
+    # set -e can exit between the attempt and Compose (for example when the
+    # CONFIG_HASH write fails); that app was not deployed.
+    _DEPLOY_APPS=(immich gatus)
+    _DEPLOY_DONE_APPS=(immich)
+    run write_deploy_state 1
+    assert_success
+    assert_equal "$(state apps)" '{"gatus": "failed", "immich": "deployed"}'
+}
+
+@test "write_deploy_state: a self-update re-exec keeps the pre-pull commit" {
+    local before="1111111111111111111111111111111111111111"
+    DCCD_PREV_COMMIT="${before}" DCCD_TESTING=1 source "${REPO_ROOT}/scripts/dccd.sh"
+    assert_equal "${_DEPLOY_PREV_COMMIT}" "${before}"
+    assert_equal "${DCCD_PREV_COMMIT:-unset}" "unset"
+    # An invalid value is ignored rather than recorded.
+    DCCD_PREV_COMMIT="not-a-sha" DCCD_TESTING=1 source "${REPO_ROOT}/scripts/dccd.sh"
+    assert_equal "${_DEPLOY_PREV_COMMIT}" ""
+    run grep -c 'DCCD_PREV_COMMIT="${_DEPLOY_PREV_COMMIT}" exec bash' "${REPO_ROOT}/scripts/dccd.sh"
+    assert_output 1
+    run grep -c '\[ -n "${_DEPLOY_PREV_COMMIT}" \] || _DEPLOY_PREV_COMMIT="${local_hash}"' "${REPO_ROOT}/scripts/dccd.sh"
+    assert_output 1
+}
+
+@test "write_deploy_state: a run that failed before deploying is recorded without calling Docker" {
+    _DEPLOY_RAN=0
+    container gatus gatus
+    run write_deploy_state 1
+    assert_success
+    assert_equal "$(state result)" '"failure"'
+    assert_equal "$(state containers)" "[]"
+    assert_file_not_exists "${MOCK_LOG}/docker.calls"
 }

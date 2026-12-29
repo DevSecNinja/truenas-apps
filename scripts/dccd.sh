@@ -59,9 +59,14 @@ _DEPLOY_RETRY_PASS=0   # Set to 1 while deferred apps are retried
 _COMPOSE_UP_OUTPUT=""  # Compose output of the last failed compose_up_wait_tolerant
 _DHI_LOGIN_OK=0        # Set to 1 by auto_login_dhi when dhi.io login succeeded (skips file-based check)
 _DEPLOY_APPS=()        # Apps a deployment was attempted for, in order (may repeat after a deferral)
+_DEPLOY_DONE_APPS=()   # Apps whose deployment step ran to completion; an attempted app missing here was aborted
 _DEPLOY_STATE_ACTIVE=0 # Set to 1 once a sync or deploy run starts; write_deploy_state records only those
 _DEPLOY_RAN=0          # Set to 1 when the run deployed (not up to date, not decrypt-only)
-_DEPLOY_PREV_COMMIT="" # Commit checked out before this run pulled
+# Commit checked out before this run pulled. A self-update re-exec passes the
+# original pre-pull commit in DCCD_PREV_COMMIT so the record is not B->B.
+_DEPLOY_PREV_COMMIT=""
+[[ "${DCCD_PREV_COMMIT:-}" =~ ^[0-9a-f]{40,64}$ ]] && _DEPLOY_PREV_COMMIT="${DCCD_PREV_COMMIT}"
+unset DCCD_PREV_COMMIT
 # renovate: datasource=github-releases depName=getsops/sops
 SOPS_VERSION="v3.13.3" # SOPS version for secret decryption
 SOPS_INSTALL_DIR=""    # Directory to install SOPS binary (default: <BASE_DIR>/bin)
@@ -1496,6 +1501,7 @@ deploy_truenas_app() {
             _DEPLOY_FAILED_APPS+=("${app_name}")
         fi
     fi
+    _DEPLOY_DONE_APPS+=("${app_name}")
 
     # Report which images changed (or not) and track changed/unchanged counts
     local img_after
@@ -2084,6 +2090,7 @@ redeploy_compose_file() {
             _DEPLOY_FAILED_APPS+=("${app_name}")
         fi
     fi
+    _DEPLOY_DONE_APPS+=("${app_name}")
 }
 
 # Deploy compose files in the given order (standard and server mode), then
@@ -2303,7 +2310,7 @@ update_compose_files() {
 
         # Re-read local hash now that we are confirmed on the correct branch
         local_hash=$(git "${GIT_OPTS[@]}" rev-parse HEAD)
-        _DEPLOY_PREV_COMMIT="${local_hash}"
+        [ -n "${_DEPLOY_PREV_COMMIT}" ] || _DEPLOY_PREV_COMMIT="${local_hash}"
         local short_local="${local_hash:0:7}"
         local short_remote="${remote_hash:0:7}"
 
@@ -2339,7 +2346,7 @@ update_compose_files() {
                     # Invoke via bash so re-exec works even when the script file
                     # itself is not marked executable (common on TrueNAS Scale
                     # where the cron entry runs `bash /path/to/dccd.sh`).
-                    exec bash "${_SCRIPT_PATH}" "${_ORIG_ARGS[@]}"
+                    DCCD_PREV_COMMIT="${_DEPLOY_PREV_COMMIT}" exec bash "${_SCRIPT_PATH}" "${_ORIG_ARGS[@]}"
                 fi
 
                 # Pick up server assignments added by the incoming commits so
@@ -2626,13 +2633,20 @@ write_deploy_state() {
         [[ "${seen}" == *" ${app} "* ]] && continue
         seen+="${app} "
         status="deployed"
+        # Attempted but never completed (for example set -e exited before
+        # Compose ran): the deployment did not happen.
+        [[ " ${_DEPLOY_DONE_APPS[*]+"${_DEPLOY_DONE_APPS[*]}"} " == *" ${app} "* ]] || status="failed"
         [[ " ${_DEPLOY_FAILED_APPS[*]+"${_DEPLOY_FAILED_APPS[*]}"} " == *" ${app} "* ]] && status="failed"
         apps_json+="${apps_json:+,}\"${app}\":\"${status}\""
     done
 
     local containers="" ids_raw line
     local -a ids=()
-    if ids_raw=$(${SUDO} docker ps --all --quiet --no-trunc --filter "label=com.docker.compose.project" 2>/dev/null); then
+    # A run that failed before deploying (for example an invalid -a app name)
+    # changed no containers; record the failure without touching Docker.
+    if [ "${result}" = "failure" ] && [ "${_DEPLOY_RAN:-0}" -ne 1 ]; then
+        :
+    elif ids_raw=$(${SUDO} docker ps --all --quiet --no-trunc --filter "label=com.docker.compose.project" 2>/dev/null); then
         mapfile -t ids <<<"${ids_raw}"
         if [ -n "${ids[0]:-}" ]; then
             while IFS= read -r line; do
