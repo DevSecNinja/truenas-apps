@@ -269,6 +269,45 @@ Docker Hardened Images prune entire minor lines. When the tag a compose file is 
 
 `packageRules` are applied in the order they appear across all `extends` entries — **last matching rule wins** for each property. `autoMerge.json5` is loaded before `packageRules.json5`, so `packageRules.json5` must not contain a `matchManagers: ["github-actions"]` timing rule or it would override the 3-day exception for `actions/*`.
 
+### Renovate agent configuration
+
+`.github/renovate-agent.yaml` configures the Renovate agent: GitHub Actions workflows that triage Renovate PRs, verify deploys and report on them. `.github/renovate-agent.schema.json` defines the allowed keys and values. The file currently sets `mode: report` with every phase switched off. Later PRs add the workflows, and each phase is switched on as its workflow lands.
+
+`mode` sets the most the agent may do:
+
+| Mode | What runs |
+| - | - |
+| `off` | Nothing |
+| `report` | Job summaries, comments and issues only |
+| `propose` | Everything in `report`, plus holds and hand-off issues |
+| `act` | Everything in `propose`, plus reverts and delegated merges |
+
+The repository variable `RENOVATE_AGENT_MODE` can only lower the mode set in the file, never raise it. For example, the variable set to `act` with `mode: report` in the file still runs in `report` mode.
+
+A phase runs only when its switch under `phases:` is `true` and the mode allows it:
+
+| Switch | What it does | Lowest mode |
+| - | - | - |
+| `triage` | Classify Renovate PRs and write the job summary | `report` |
+| `pr_comments` | Keep one status comment per Renovate PR up to date | `report` |
+| `judge` | Copilot reads release notes and writes a verdict that can only add friction | `report` |
+| `verification_issues` | File issues for failed, missing and silent deploy verification | `report` |
+| `effectiveness` | Compute Renovate effectiveness metrics and the weekly report | `report` |
+| `stale_images` | Triage stale-dependency issues in the report | `report` |
+| `dashboard_health` | File issues for Dependency Dashboard repository problems | `report` |
+| `holds` | Add the hold label to risky PRs | `propose` |
+| `rollback` | Open revert PRs and, under strict rules, merge them | `act` |
+| `delegated_merges` | Merge stuck automerge-eligible PRs | `act` |
+
+Safety rules:
+
+- **Delegation:** the `security` label never widens delegation or shortens a soak. `delegation.classes` accepts only `stuck-automerge`, and `delegation.min_soak_days` cannot be lower than 14.
+- **Reverts:** automatic reverts are default-deny per app. An app is revert-safe only when `apps.<name>.revert_safe` is `true`.
+- **Verifier:** `verifier.app_id` pins the GitHub App whose `deploy-verified` statuses are trusted; statuses from any other creator are ignored. An enabled verifier needs a numeric `app_id`.
+- **Stale-image exceptions:** every `stale_images.ignore` entry needs a `reason`, an `expires` date and `approved`, the owner's verbatim decision. Agents never fill `approved` on their own.
+
+The schema also rejects unknown keys and any phase switch the mode does not allow. CI validates the file in the **Validate .github/renovate-agent.yaml schema** step of the `validate servers.yaml` job in `.github/workflows/lint.yml`, and `tests/renovate-agent/config.bats` tests these rules.
+
 ## Changing an Existing Docker Network
 
 Docker cannot change `enable_ipv6`, IPAM/subnet, `internal` or the driver of a

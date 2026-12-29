@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "renovate-agent.schema.json",
+  "title": "Renovate agent configuration",
+  "description": "Per-repository configuration of the Renovate agent workflows (.github/renovate-agent.yaml). The repository variable RENOVATE_AGENT_MODE can only lower the mode set here.",
+  "type": "object",
+  "required": ["schema", "mode", "phases", "delegation", "apps", "verifier", "judge", "caps"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "description": "Version of this configuration format.",
+      "const": 1
+    },
+    "mode": {
+      "description": "off: nothing runs. report: job summaries, comments and issues only. propose: also holds and hand-off issues. act: also reverts and delegated merges.",
+      "enum": ["off", "report", "propose", "act"]
+    },
+    "phases": {
+      "type": "object",
+      "description": "Feature switches. Each one also needs a mode that allows it.",
+      "required": [
+        "triage",
+        "pr_comments",
+        "judge",
+        "verification_issues",
+        "effectiveness",
+        "stale_images",
+        "dashboard_health",
+        "holds",
+        "rollback",
+        "delegated_merges"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "triage": {"type": "boolean", "description": "Classify Renovate PRs and write the job summary."},
+        "pr_comments": {"type": "boolean", "description": "Keep one status comment per Renovate PR up to date."},
+        "judge": {"type": "boolean", "description": "Let Copilot read release notes and write a verdict that can only add friction."},
+        "verification_issues": {"type": "boolean", "description": "File issues for failed, missing and silent deploy verification."},
+        "effectiveness": {"type": "boolean", "description": "Compute Renovate effectiveness metrics and the weekly report."},
+        "stale_images": {"type": "boolean", "description": "Triage stale-dependency issues in the report."},
+        "dashboard_health": {"type": "boolean", "description": "File issues for Dependency Dashboard repository problems."},
+        "holds": {"type": "boolean", "description": "Add the hold label to risky PRs (Phase 2)."},
+        "rollback": {"type": "boolean", "description": "Open and, under strict rules, merge revert PRs (Phase 3)."},
+        "delegated_merges": {"type": "boolean", "description": "Merge stuck automerge-eligible PRs (Phase 4)."}
+      }
+    },
+    "delegation": {
+      "type": "object",
+      "required": ["classes", "min_soak_days"],
+      "additionalProperties": false,
+      "properties": {
+        "classes": {
+          "type": "array",
+          "description": "Only stuck automerge-eligible PRs can ever be delegated. The security label never widens this (RAS-01).",
+          "uniqueItems": true,
+          "items": {"const": "stuck-automerge"}
+        },
+        "min_soak_days": {
+          "type": "integer",
+          "description": "Soak the policy step itself verifies before any agent merge.",
+          "minimum": 14
+        }
+      }
+    },
+    "apps": {
+      "type": "object",
+      "description": "Per-app settings. Automatic reverts are default-deny: an app is revert-safe only when listed with revert_safe true (RAS-04).",
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9_-]*$"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["revert_safe"],
+        "additionalProperties": false,
+        "properties": {
+          "revert_safe": {"type": "boolean"},
+          "note": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "verifier": {
+      "type": "object",
+      "required": ["enabled", "status_context", "silent_after_minutes"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "False for repositories without a deploy target."},
+        "app_id": {
+          "type": "integer",
+          "description": "Numeric ID of the verifier GitHub App. deploy-verified statuses from any other creator are ignored (RAS-05).",
+          "minimum": 1
+        },
+        "status_context": {"const": "deploy-verified"},
+        "silent_after_minutes": {"type": "integer", "minimum": 30, "maximum": 1440}
+      },
+      "if": {"properties": {"enabled": {"const": true}}},
+      "then": {"required": ["app_id"]}
+    },
+    "judge": {
+      "type": "object",
+      "required": ["daily_cap"],
+      "additionalProperties": false,
+      "properties": {
+        "daily_cap": {
+          "type": "integer",
+          "description": "Hard daily cap on Copilot judge calls (RAS-11).",
+          "minimum": 1,
+          "maximum": 200
+        }
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "automerge_success_rate": {"type": "number", "minimum": 0, "maximum": 1},
+        "release_to_merge_median_days": {"type": "integer", "minimum": 1}
+      }
+    },
+    "caps": {
+      "type": "object",
+      "required": ["merges_per_day", "reverts_per_day", "holds_per_day", "comments_per_day", "new_issues_per_day"],
+      "additionalProperties": false,
+      "properties": {
+        "merges_per_day": {"type": "integer", "minimum": 0, "maximum": 5},
+        "reverts_per_day": {"type": "integer", "minimum": 0, "maximum": 3},
+        "holds_per_day": {"type": "integer", "minimum": 0, "maximum": 20},
+        "comments_per_day": {"type": "integer", "minimum": 0, "maximum": 50},
+        "new_issues_per_day": {"type": "integer", "minimum": 0, "maximum": 20}
+      }
+    },
+    "stale_images": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ignore": {
+          "type": "array",
+          "description": "Owner-approved, expiring exceptions for images pinned on purpose.",
+          "items": {
+            "type": "object",
+            "required": ["image", "reason", "expires", "approved"],
+            "additionalProperties": false,
+            "properties": {
+              "image": {"type": "string", "pattern": "^[a-z0-9.-]+\\.[a-z]+/[^@\\s]+:[^@\\s]+$"},
+              "reason": {"type": "string", "minLength": 10},
+              "expires": {"type": "string", "format": "date"},
+              "approved": {
+                "type": "string",
+                "description": "The owner's verbatim chat decision with its date. Agents never fill this on their own.",
+                "minLength": 10
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "description": "Phase 2 to 4 features need a mode that allows writes beyond reporting.",
+      "if": {"properties": {"mode": {"enum": ["off", "report"]}}},
+      "then": {
+        "properties": {
+          "phases": {
+            "properties": {
+              "holds": {"const": false},
+              "rollback": {"const": false},
+              "delegated_merges": {"const": false}
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "Rollback and delegated merges need act mode.",
+      "if": {"properties": {"mode": {"const": "propose"}}},
+      "then": {
+        "properties": {
+          "phases": {
+            "properties": {
+              "rollback": {"const": false},
+              "delegated_merges": {"const": false}
+            }
+          }
+        }
+      }
+    }
+  ]
+}

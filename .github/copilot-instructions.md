@@ -68,6 +68,8 @@ trivyignore.schema.json # Schema for .trivyignore.yaml (requires impact, likelih
 image-exposure.yaml     # Host reach and tier overrides for image exposure tiers
 image-exposure.schema.json # Schema for image-exposure.yaml
 renovate.json           # Renovate config (digest-pinning, grouped Postgres updates)
+.github/renovate-agent.yaml # Renovate agent config (mode, phase switches, safety limits)
+.github/renovate-agent.schema.json # Schema for .github/renovate-agent.yaml (rejects unsafe mode/phase combinations)
 cog.toml                # cocogitto config (bump hooks, tag prefix)
 cliff.toml              # git-cliff config (changelog template and commit groups)
 

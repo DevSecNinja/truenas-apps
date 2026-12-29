@@ -139,6 +139,9 @@ jobs:
       - name: Validate .trivyignore.yaml risk statements
         run: mise exec -- check-jsonschema --schemafile trivyignore.schema.json .trivyignore.yaml
 
+      - name: Validate .github/renovate-agent.yaml schema
+        run: mise exec -- check-jsonschema --schemafile .github/renovate-agent.schema.json .github/renovate-agent.yaml
+
       - name: Validate README exception risk statements
         run: bash scripts/check-exception-statements.sh
 

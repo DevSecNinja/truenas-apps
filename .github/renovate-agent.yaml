@@ -1,0 +1,43 @@
+---
+# Renovate agent configuration, validated against
+# .github/renovate-agent.schema.json. The repository variable
+# RENOVATE_AGENT_MODE can only lower `mode`, never raise it.
+# Phase 0: nothing writes to GitHub yet; every feature is off.
+schema: 1
+mode: report
+phases:
+  triage: false
+  pr_comments: false
+  judge: false
+  verification_issues: false
+  effectiveness: false
+  stale_images: false
+  dashboard_health: false
+  holds: false
+  rollback: false
+  delegated_merges: false
+delegation:
+  # Only stuck automerge-eligible PRs; the security label never widens this.
+  classes: []
+  min_soak_days: 14
+# Automatic reverts are default-deny: an app is revert-safe only when listed
+# here with revert_safe: true.
+apps: {}
+verifier:
+  # Set to true with the verifier App's numeric app_id once it exists.
+  enabled: false
+  status_context: deploy-verified
+  silent_after_minutes: 120
+judge:
+  daily_cap: 40
+thresholds:
+  automerge_success_rate: 0.8
+  release_to_merge_median_days: 28
+caps:
+  merges_per_day: 0
+  reverts_per_day: 0
+  holds_per_day: 0
+  comments_per_day: 10
+  new_issues_per_day: 5
+stale_images:
+  ignore: []
