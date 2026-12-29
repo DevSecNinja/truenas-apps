@@ -128,7 +128,7 @@ teardown() {
 		'airtrail-backend,airtrail-egress,airtrail-frontend,airtrail-proxy-out'
 	assert_compose_value '[.networks | to_entries[] | select(.value.internal == true) | .key] | sort | join(",")' \
 		'airtrail-backend,airtrail-egress,airtrail-frontend'
-	# Fixed names: Traefik and Alloy reference these as external networks.
+	# Fixed names: Traefik and vmagent reference these as external networks.
 	assert_compose_value '[.networks | to_entries[] | select(.key != .value.name) | .key] | length' 0
 	assert_compose_value '[.services | to_entries[] | select(((.value.networks // []) | map(select(. == "airtrail-proxy-out")) | length) != 0) | .key] | join(",")' \
 		airtrail-egress-proxy

@@ -281,9 +281,9 @@ services:
       start_period: 60s
       start_interval: 1s
 
-  # postgres_exporter for Alloy, connecting as the pg_monitor-only dw_exporter
+  # postgres_exporter for vmagent, connecting as the pg_monitor-only dw_exporter
   # role. The image is FROM scratch (no shell or probe tools), so liveness is
-  # monitored through Alloy's `up{job="postgres_warehouse"}` like Outline.
+  # monitored through vmagent's `up{job="postgres_warehouse"}` like Outline.
   warehouse-db-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     container_name: warehouse-db-exporter
@@ -314,4 +314,4 @@ services:
 networks:
   warehouse-backend:
     name: warehouse-backend
-    external: true # Created by _bootstrap before Alloy and the warehouse deploy
+    external: true # Created by _bootstrap before vmagent and the warehouse deploy

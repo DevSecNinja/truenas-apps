@@ -4,7 +4,7 @@
 # event built in VRL: container_name, the container's labels under .label, a
 # message and a timestamp.
 tests:
-  - name: a Compose container gets Alloy's labels and loses the raw label map
+  - name: a Compose container gets the stream labels and loses the raw label map
     inputs:
       - insert_at: docker_shape
         type: vrl
@@ -300,20 +300,20 @@ tests:
           - type: vrl
             source: assert!(contains(string!(.message), " sD-- "))
 
-  - name: a 200 from the Alloy socket proxy is kept
+  - name: a 200 from a socket proxy outside the list is kept
     inputs:
       - insert_at: docker_shape
         type: vrl
         source: |
           .message = "::ffff:192.0.2.13:41234 [28/Dec/2026:18:00:04.000] proxy docker/socket 0/0/0/1/1 200 340 - - ---- 1/1/0/0/0 0/0 \"GET /_ping HTTP/1.1\""
-          .container_name = "alloy-docker-proxy"
+          .container_name = "other-docker-proxy"
           .timestamp = now()
-          .label = {"com.docker.compose.project": "ix-alloy", "com.docker.compose.service": "alloy-docker-proxy"}
+          .label = {"com.docker.compose.project": "ix-other", "com.docker.compose.service": "other-docker-proxy"}
     outputs:
       - extract_from: docker_out
         conditions:
           - type: vrl
-            source: assert_eq!(.compose_service, "alloy-docker-proxy")
+            source: assert_eq!(.compose_service, "other-docker-proxy")
 
   - name: an httplog-shaped 200 from another service is kept
     inputs:

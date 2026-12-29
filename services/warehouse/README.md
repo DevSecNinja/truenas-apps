@@ -114,8 +114,8 @@ restored at the first deployment.
 `_bootstrap` creates `warehouse-backend` as an internal network, the same as
 `dawarich-backend`, and both this stack and vmagent declare it
 `external: true`. vmagent can therefore join it regardless of deploy order.
-vmagent runs on svlnas only, like the warehouse, and Alloy no longer joins the
-network on either host. See the [vmagent README](vmagent.md).
+vmagent runs on svlnas only, like the warehouse. See the
+[vmagent README](vmagent.md).
 
 ### Database Roles
 

@@ -280,7 +280,7 @@ network must start its description with this owner step:
 > [Recreating Networks After a Configuration Change](ARCHITECTURE.md#recreating-networks-after-a-configuration-change).
 
 Merging it while DCCD is scheduled lets the next run stop apps whose network
-is still attached to Traefik or Alloy and leave them down, as on 2026-12-17.
+is still attached to Traefik or vmagent and leave them down, as on 2026-12-17.
 Adding a new network needs no owner step. Neither does changing only which
 networks a service joins.
 

@@ -3,8 +3,9 @@
 [Vector](https://vector.dev/) log collector for svlnas. It ships the Docker
 container logs of every svlnas container, the svlnas systemd journal and the
 TrueNAS middleware and audit logs to the local [VictoriaLogs](victoria.md).
-Grafana Alloy no longer runs on svlnas; svlazext keeps Alloy and Grafana
-Cloud for its logs. Tracked in
+Grafana Alloy and Grafana Cloud are retired
+([#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765)); svlazext
+ships no logs while the VM is offline. Tracked in
 [#1605](https://github.com/DevSecNinja/truenas-apps/issues/1605) (Docker
 logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
 (journal) and [#1630](https://github.com/DevSecNinja/truenas-apps/issues/1630)
@@ -42,8 +43,7 @@ logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
     - The second change (#1609) added `vector-journal` for the svlnas
         journal. Alloy on svlnas stopped tailing Docker containers and
         stopped reading the journal, which ended the parity period. svlazext
-        keeps Alloy for everything until the follow-up changes in the
-        [Roadmap](#roadmap).
+        kept Alloy for everything until its retirement in #1765.
     - This change (#1630) adds `vector-syslog` for the TrueNAS middleware
         and audit logs, which never reach the journal. See
         [TrueNAS Syslog Pipeline](#truenas-syslog-pipeline).
@@ -62,15 +62,10 @@ logs), [#1609](https://github.com/DevSecNinja/truenas-apps/issues/1609)
 - `services/traefik/compose.yaml`: Traefik joins `vector-frontend`.
 - `services/victoria/compose.yaml`: `victoria-logs` joins `victoria-backend`,
     Vector's push path.
-- `services/alloy/config/config.alloy`, `services/alloy/config/journal.alloy`,
-    `services/alloy/compose.yaml` and `services/alloy/compose.svlazext.yaml`:
-    Alloy stops collecting svlnas logs and reads the journal on svlazext only;
-    see [Alloy](alloy.md).
 - `tests/vector/config.bats`, `tests/vector/e2e/` (`helpers.bash`,
     `pipeline.bats`, `replay.bats`), `tests/vector/docker.vector-test.yaml`,
-    `tests/vector/journal.vector-test.yaml`,
-    `tests/vector/syslog.vector-test.yaml` and `tests/alloy/logging.bats`:
-    see [Tests](#tests).
+    `tests/vector/journal.vector-test.yaml` and
+    `tests/vector/syslog.vector-test.yaml`: see [Tests](#tests).
 
 ## Access
 
@@ -121,7 +116,7 @@ All image references are digest-pinned in `compose.yaml`.
 | Container | Image | Role |
 | - | - | - |
 | `vector` | `dhi.io/vector:0.64.0-debian13` | Docker Hardened Image (multi-arch index, `linux/amd64` and `linux/arm64`); runs as `3146:3146`; reads Docker logs through the proxy and pushes them to `victoria-logs:9428`; serves its [pipeline metrics](#pipeline-metrics) on `:9598` (not published) |
-| `vector-docker-proxy` | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | Read-only Docker API on the internal `vector-backend` network; same digest as `alloy-docker-proxy` |
+| `vector-docker-proxy` | `docker.io/linuxserver/socket-proxy:version-3.4.9-r0` | Read-only Docker API on the internal `vector-backend` network |
 | `vector-init` | `docker.io/library/busybox:1.38.0` | One-shot, `network_mode: none`, only `CHOWN`. Fails when `DOMAINNAME` is empty, `GENERATE` or `CHANGE_ME`, then creates `./data/vector`, `./data/vector-journal` and `./data/vector-syslog` as `3146:3146` |
 | `vector-journal` | `docker.io/timberio/vector:0.64.0-debian` | Upstream Debian image (multi-arch index) with `journalctl`; runs as `3146:3146` with the supplementary group `102` (`systemd-journal` on svlnas); reads the host journal read-only and pushes it to `victoria-logs:9428`; serves its [pipeline metrics](#pipeline-metrics) on `:9598` (not published) |
 | `vector-syslog` | `dhi.io/vector:0.64.0-debian13` | Same image and digest as `vector`; runs as `3146:3146`; receives TrueNAS remote syslog on `127.0.0.1:5514/tcp` and pushes the kept lines to `victoria-logs:9428`; serves the freshness counter on `:9598` (not published) |
@@ -210,8 +205,8 @@ sink's disk buffer. `./data/vector-syslog` holds only the sink's disk buffer.
 ## Pipeline and Filters
 
 `config/vector.yaml` defines the Docker log pipeline, which runs in `vector`.
-The labels, the opt-out drop and the warehouse drop match Alloy's Docker
-pipeline. The journal pipeline in `config/journal.yaml` runs in
+The labels, the opt-out drop and the warehouse drop match the retired Alloy
+Docker pipeline. The journal pipeline in `config/journal.yaml` runs in
 `vector-journal`; see [Journal Pipeline](#journal-pipeline). The TrueNAS
 syslog pipeline in `config/syslog.yaml` runs in `vector-syslog`; see
 [TrueNAS Syslog Pipeline](#truenas-syslog-pipeline).
@@ -243,11 +238,11 @@ on each record as regular fields.
 
 | Drop | Reason |
 | - | - |
-| Containers labelled `alloy.logs=false` | They log with Docker's `none` driver; `tests/alloy/logging.bats` requires the label on every such service |
+| Containers labelled `alloy.logs=false` | They log with Docker's `none` driver. The label keeps its historical name from the retired Alloy app; `tests/vector/config.bats` requires it on every such service |
 | Compose project `ix-warehouse` or `warehouse` | PostgreSQL can quote row values, and agents read VictoriaLogs (owner decision 2026-12-21). `ix-warehouse-docs` and similar names are kept |
 | Lines more than 15 minutes old | A replay after a log stream error; see [Replays After Stream Errors](#replays-after-stream-errors) |
 | Vector's own error for a `none`-driver container | Docker's "does not support reading" (once per container start) and Podman's "'none' log driver" (once a minute per such container; see below). Only lines from the `vector` container; other Vector errors are kept |
-| Successful requests through the `traefik`, `dozzle`, `vector`, `gatus` and `homepage` socket proxies: HAProxy lines for `proxy docker/socket` with a 2xx status and the normal `----` termination state | About 99.9% of their lines in the 24 h to 2026-12-28, mostly `_ping` health checks every 5 s and Traefik's container inspects. Kept: 403 denials (`proxy/<NOSRV>`), other non-2xx answers, 2xx answers that ended abnormally (`sD--`, `CD--`: cut log and event streams) and lines the pattern does not match. The proxies still log every request at `info`, so Dozzle and `docker logs` show the full stream. `alloy-docker-proxy` is out of scope while Alloy is being retired |
+| Successful requests through the `traefik`, `dozzle`, `vector`, `gatus` and `homepage` socket proxies: HAProxy lines for `proxy docker/socket` with a 2xx status and the normal `----` termination state | About 99.9% of their lines in the 24 h to 2026-12-28, mostly `_ping` health checks every 5 s and Traefik's container inspects. Kept: 403 denials (`proxy/<NOSRV>`), other non-2xx answers, 2xx answers that ended abnormally (`sD--`, `CD--`: cut log and event streams) and lines the pattern does not match. The proxies still log every request at `info`, so Dozzle and `docker logs` show the full stream |
 
 The sink's own health check is disabled. The disk buffer keeps events that
 Vector has already collected across a VictoriaLogs outage or a Vector
@@ -347,7 +342,7 @@ the short timeout, the idle-cut check fails. See [Tests](#tests).
 ### Journal Pipeline
 
 `config/journal.yaml` runs in `vector-journal` and ships the svlnas systemd
-journal. It replaces Alloy's svlnas `loki.source.journal`, which shipped no
+journal. It replaced Alloy's svlnas `loki.source.journal`, which shipped no
 svlnas journal data (see [Why](#why)).
 
 ```mermaid
@@ -383,10 +378,10 @@ flowchart LR
 | sudo audit records (`identifier=sudo`) | They carry each command's argv |
 | Any line whose `runenv` or `submitenv` is still not a string | Fails closed when the redaction did not match, for example on a truncated array |
 | `dccd` lines with a secret-looking assignment | A name containing `PASSWORD`, `PASSPHRASE`, `SECRET`, `TOKEN` or `API_KEY`, followed by `=` (case-insensitive) |
-| SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run` | Warehouse privacy (owner decision 2026-12-21); the same regexes as Alloy's `cloud_filter` |
+| SQL clients (`psql`, `pg_dump`, `pg_dumpall`, `pg_restore`) and every `docker` or `podman` `exec` or `run` | Warehouse privacy (owner decision 2026-12-21); the same regexes as the retired Alloy `cloud_filter` |
 | PAM session open and close from `CRON` and `systemd-logind` | High-volume noise without operational value |
 | Kernel veth and bridge-port churn: `identifier=kernel` and the whole message is `br-<hex>: port N(veth<hex>) entered <state> state` (also with `docker0` as the bridge; state `blocking`, `disabled`, `forwarding`, `learning` or `listening`), `veth<hex>: entered` or `left` `allmulticast` or `promiscuous mode` (optionally `veth<hex> (unregistering)`), `veth<hex>: renamed from ethN` or `ethN: renamed from veth<hex>` | The kernel logs these for every container start and stop. On 2026-12-28 they were 9,996 of the 9,998 kernel lines of the last 7 days, about 30% of the journal. Other kernel lines, and a churn line with extra text, are kept |
-| Lines older than 167 hours | As Alloy did |
+| Lines older than 167 hours | As the retired Alloy pipeline did |
 
 **Start position.** `since_now: true` makes the first start, without a
 checkpoint, begin at now instead of reading the whole boot. Later starts
@@ -396,17 +391,15 @@ the host journal. Do not add `--since` to `extra_args`: `journalctl` rejects
 `--since` next to `--after-cursor`. The runtime test found this: the reader
 stopped after a restart.
 
-**Differences from Alloy's journal pipeline:**
+**Differences from the retired Alloy journal pipeline:**
 
 - `job=journal` instead of `job=integrations/node_exporter`. Alloy used that
     job to match Grafana Cloud's "Linux Server" dashboard; there is no such
     dashboard to match here.
 - The extra drop of `dccd` lines with a secret-looking assignment.
 - The extra drop of kernel veth and bridge-port churn.
-- Alloy applies the SQL and exec drops in `cloud_filter`, on the way to
+- Alloy applied the SQL and exec drops in `cloud_filter`, on the way to
     Grafana Cloud; Vector applies them in `journal_filter`.
-
-Alloy still runs its journal pipeline on svlazext; see [Alloy](alloy.md).
 
 ### TrueNAS Syslog Pipeline
 
@@ -655,7 +648,7 @@ that containers write while Vector is stopped are never collected.
 - **Vector redeploy:** loses a few seconds of logs.
 - **Host reboot:** loses what containers log before Vector is up.
 - **Mitigation:** Docker keeps the source logs on the host (`docker logs`,
-    Dozzle). Alloy no longer runs on svlnas.
+    Dozzle).
 
 **Accepted gap.** Accepted by the owner on 2026-12-21 (19:14): "1606 accepted
 that Vector misses container logs written when its down."
@@ -883,7 +876,7 @@ the digest.
 ### Socket Proxy
 
 `vector-docker-proxy` uses the same pinned
-`docker.io/linuxserver/socket-proxy:version-3.4.9-r0` digest as the Alloy,
+`docker.io/linuxserver/socket-proxy:version-3.4.9-r0` digest as the
 Dozzle, Gatus, Homepage and Traefik proxies. It is already adopted in this
 repository; no new review was done for this change.
 
@@ -920,16 +913,17 @@ for the normal 14 days.
 
 | Test | What it checks |
 | - | - |
-| `tests/vector/config.bats` | Offline static checks, 13 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `journal_filter` (the sudo, `runenv`/`submitenv`, secret-assignment, SQL-client and `docker`/`podman` drops are still in the condition, and the kernel churn drop is limited to `identifier=kernel` and anchored to the whole message), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), the audit allowlist (only `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` parsed with `parse_json`, nothing merged wholesale, rejected records dropped, passed through the `truenas_audit_rejects` filter and counted by a tagless `truenas_audit_rejected` counter that the exporter also serves), the pipeline metrics of `vector` and `vector-journal` (an `internal_metrics` source with an empty `host_key`, an exporter on `0.0.0.0:9598` with `self_metrics` as its input, a VictoriaLogs sink that does not take `self_metrics`, no published port, `victoria-backend` membership and the vmagent jobs `vector` and `vector-journal`), networks, replays deduplicated before the sink (with the proxy timeouts) and the Gatus monitors of `vector`, `vector-journal` and `vector-syslog` |
+| `tests/vector/config.bats` | Offline static checks, 14 tests: hardening (only `vector-syslog` publishes a port, and only on loopback), digest-pinned images (`vector-syslog` on the same digest as `vector`), the UID from `truenas-apps.json`, only the proxy sees the Docker socket (read-only, `POST=0`), `vector-journal` (its mounts, the `systemd-journal` group, a real health check, its config and the `vector-init` chown of all three data directories), `journal_filter` (the sudo, `runenv`/`submitenv`, secret-assignment, SQL-client and `docker`/`podman` drops are still in the condition, and the kernel churn drop is limited to `identifier=kernel` and anchored to the whole message), `vector-syslog` (only its config and buffer, its networks, the syslog source, the program allowlist without `sudo` or `TNAUDIT_SYSTEM`, and its sink), the freshness exporter (one tagless counter fed from the source before the filter, served on `0.0.0.0:9598`, not published, with expiry disabled (`flush_period_secs: 0`), and scraped by the vmagent job `vector-syslog` over `victoria-backend`), the audit allowlist (only `TNAUDIT_MIDDLEWARE` and `TNAUDIT_SMB` parsed with `parse_json`, nothing merged wholesale, rejected records dropped, passed through the `truenas_audit_rejects` filter and counted by a tagless `truenas_audit_rejected` counter that the exporter also serves), the pipeline metrics of `vector` and `vector-journal` (an `internal_metrics` source with an empty `host_key`, an exporter on `0.0.0.0:9598` with `self_metrics` as its input, a VictoriaLogs sink that does not take `self_metrics`, no published port, `victoria-backend` membership and the vmagent jobs `vector` and `vector-journal`), networks, replays deduplicated before the sink (with the proxy timeouts), the Gatus monitors of `vector`, `vector-journal` and `vector-syslog`, and the `alloy.logs=false` label on every service with `logging.driver: none` |
 | `tests/vector/e2e/helpers.bash` | Shared by the E2E tests: the pinned test image `VECTOR_TEST_IMAGE` and the opt-in check |
 | `tests/vector/e2e/pipeline.bats` | Opt-in E2E: runs `vector test` with the unit tests below against all three pipelines and expects every case to pass: 14 for `config/vector.yaml`, 15 for `config/journal.yaml` and 45 for `config/syslog.yaml` |
 | `tests/vector/e2e/replay.bats` | Opt-in E2E: runs the real pipeline (sink swapped for stdout) against the real socket proxy image, restarts the proxy and uses a 1-minute HAProxy timeout to force an idle cut, checks that Vector re-watched the streams after the restart and the quiet container again after the idle cut, then checks that every line is shipped exactly once with no gaps. Fails on duplicated lines when `docker_dedupe` is bypassed |
 | `tests/vector/docker.vector-test.yaml` | Vector's own unit tests, 14 cases: labels, the opt-out label, both warehouse project names, the 15-minute replay window and the retry-gap keep, the dedupe key, the Docker and Podman `none`-driver errors as separate cases, the `none`-driver wording from another container (kept) and other Vector errors (kept) |
 | `tests/vector/journal.vector-test.yaml` | Vector's own unit tests for the journal pipeline, 15 cases: `unit` and `identifier` for `dccd`, `stdout` and `CRON` lines, both left out when absent, the sudo drop, `runenv` and `submitenv` redaction under another tag, the fail-closed truncated array, the `dccd` secret drop, SQL clients and `docker`/`podman` `exec` or `run`, PAM session noise, kernel veth and bridge-port churn (nine real message shapes), the lines that stay (another kernel line, a veth line with extra text and churn-shaped text from another program) and the 167-hour limit. With the filter forced to `true`, the 7 drop tests fail |
 | `tests/vector/syslog.vector-test.yaml` | Vector's own unit tests for the TrueNAS syslog pipeline, 45 cases, because `vector test` passes a condition when any output event matches it: the labels and dropped fields; a middleware and an SMB audit record reduced to the allowlisted `audit_*` fields and a summary message (no params, description, `aid`, origin port, share name, session GUID, host or `unix_token`); an "Invalid API key" `AUTHENTICATION` record keeps only the credential type, never the key, `credentials_data` or the error text; one rejection case per allowlist check, each changing one field of a base record that a positive case shows is accepted (a truncated record, no `@cee:` prefix, `svc_data` or `event_data` that is not JSON or not an object, a `svc` that does not match the program, an event name, method, credential type or protocol with other characters, a non-boolean `success`, and an object or number as `user`, `addr`, `sess` or `time`), all dropped, and a rejected record counted while a normal line and an accepted record never reach the reject filter; a failed API-key login on a password session keeps the attempted `API_KEY` type; app lifecycle and zettarepl lines kept, with the `info` fallback; the decoder's `emergency`, `critical` and `warn` severities mapped to `emerg`, `crit` and `warning`; the journal part of the stream dropped (`sshd`, `dccd`, `kernel`, no program); `sudo` and `TNAUDIT_SYSTEM` dropped; `runenv` and `submitenv` redaction; a truncated `runenv` fails closed; a secret assignment, an SQL client and `docker exec` dropped; secret-named JSON keys redacted in a session's nested `credentials_data`, nested `event_data` params (escaped quotes in values), a plain JSON line, a `}` inside a `credentials_data` value and key names with punctuation (`client-secret`, `db.password`, `X-Auth-Token`); an object under a secret-named key fails closed, as do an object and an array under a key with an escaped quote in its name, in plain JSON and in nested `event_data`; an escaped safe pair inside a plain member name and a `\u0077`-style escape (plain, inside `event_data` and in the outer string) fail closed, while a non-ASCII escape such as `\u00e9` is kept. The redaction cases run as `MIDDLEWARE` lines, where the regexes remain the control. With `truenas_filter` forced to `true`, the 25 drop cases fail; without the secret-name redaction, the 5 redaction cases fail; with every audit record accepted, the 17 rejection and counter cases fail. Replacing any single allowlist check with `true` fails exactly its own rejection case. The parse-error checks are the exception: a value that does not parse is null, so the object checks and the `svc` check reject it too |
-| `tests/alloy/logging.bats` | Also checks that Alloy drops every svlnas Docker target after setting the `host` label |
 
-The `vector-tests` pre-commit hook runs `config.bats`. `pipeline.bats` and
+The `vector-tests` pre-commit hook runs `config.bats`. Its glob includes
+every `services/*/compose*.yaml`, so a new `logging.driver: none` service
+without the opt-out label fails before commit. `pipeline.bats` and
 `replay.bats` run on GitHub Actions in the existing E2E job, whose test
 directories include `tests/vector/e2e`, or locally with `VECTOR_E2E=1`. They
 need docker or podman and pull the public upstream image
@@ -980,11 +974,12 @@ history, and an empty result for a missing series.
 
 ## Grafana Cloud
 
-After this change, Grafana Cloud no longer receives svlnas logs. Alloy no
-longer runs on svlnas, so svlnas
-Docker container logs and the svlnas journal reach only the local
-VictoriaLogs. svlazext keeps Alloy and Grafana Cloud for its Docker logs and
-its journal. svlnas metrics already go to the local VictoriaMetrics since
+Grafana Cloud receives no logs. Alloy stopped shipping svlnas logs in #1609,
+and Alloy and Grafana Cloud were retired in
+[#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765). svlazext
+ships no logs while the VM is offline; [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768) tracks its own
+Victoria stack with Vector. svlnas metrics already go to the local
+VictoriaMetrics since
 [#1559](https://github.com/DevSecNinja/truenas-apps/issues/1559); since
 [#1612](https://github.com/DevSecNinja/truenas-apps/issues/1612)
 [vmagent](vmagent.md) scrapes them instead of Alloy.
@@ -1043,7 +1038,6 @@ aliases must already be sourced from `/mnt/vm-pool/apps/scripts/aliases.sh`.
         container lines.
     - `{compose_project=~"ix-warehouse|warehouse"}` returns nothing.
     - `{host="svlnas", container="vector"}` returns Vector's own lines.
-    - Grafana Cloud still receives `{host="svlnas", job="docker"}` from Alloy.
 
 See the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout)
@@ -1068,8 +1062,6 @@ The next scheduled DCCD run deploys the change. Post-deploy checks:
 - In the VictoriaLogs UI, `{host="svlnas", job="journal", identifier="dccd"}`
     shows recent dccd lines.
 - `{host="svlnas", job="journal"} psql` returns nothing.
-- Grafana Cloud no longer receives `{host="svlnas"}` logs, while
-    `{host="svlazext"}` logs (Docker and journal) continue.
 
 ### TrueNAS Syslog Change
 
@@ -1145,8 +1137,8 @@ port, account, secret or DNS record, so no DCCD pause is needed.
 
 <!-- dprint-ignore -->
 !!! note "Partly implemented"
-    Items 1 to 3 are done; item 3 is this change. Items 4 to 6 are planned
-    follow-up changes and are not part of this stack yet.
+    Items 1 to 3 and 6 are done. Item 4 is the next change. Item 5 is
+    deferred until the svlazext VM returns.
 
 1. **svlnas journal (done, #1609):** the journal moved from Alloy to
     `vector-journal`, with the upstream `timberio/vector` Debian image and
@@ -1160,8 +1152,10 @@ port, account, secret or DNS record, so no DCCD pause is needed.
     bypass the journal. See [TrueNAS Syslog Pipeline](#truenas-syslog-pipeline).
 4. **UniFi syslog (next, [#1631](https://github.com/DevSecNinja/truenas-apps/issues/1631)):**
     UniFi syslog over UDP into `vector-syslog`.
-5. **svlazext:** replace Alloy there with Vector and the same alternatives.
-6. **Retire Alloy** once nothing depends on it.
+5. **svlazext (deferred):** Vector, vmagent and a local Victoria stack on
+    svlazext when the VM returns. Tracked in [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768).
+6. **Retire Alloy (done, [#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765)):**
+    Alloy and Grafana Cloud are gone. svlazext has no telemetry until item 5.
 
 ## Upgrade Notes
 
@@ -1183,8 +1177,9 @@ port, account, secret or DNS record, so no DCCD pause is needed.
 - **Test image:** keep `VECTOR_TEST_IMAGE` in `tests/vector/e2e/helpers.bash`
     on the same Vector release as the deployed DHI image.
 - **`none` logging driver:** a new service with `logging.driver: none` needs
-    the `alloy.logs=false` label. `tests/alloy/logging.bats` enforces it, and
-    Vector drops the service's error line.
+    the `alloy.logs=false` label, which keeps its historical name.
+    `tests/vector/config.bats` enforces it, and Vector drops the service's
+    error line.
 - **Retry backoff:** keep `retry_backoff_secs: 60`. Docker does not retry
     `none`-driver containers, but Podman does, once per backoff. The backoff
     is also the wait before re-tailing after a proxy restart or idle cut, and

@@ -36,7 +36,6 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html)                             | DNS filtering and ad blocking with Unbound resolver                                                                   |
 | [AirTrail](services/airtrail/README.md)                                                       | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception**       |
-| [Alloy](https://grafana.com/oss/alloy/)                                                       | Telemetry collector on svlazext only: host and Traefik metrics, container logs and the host journal to Grafana Cloud  |
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/)                         | Self-hosted password manager (SQLite-backed, single container)                                                        |
 | [changedetection.io](https://changedetection.io/)                                             | Website change monitoring with browser fetching and notifications                                                     |
 | [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network                                                        |
@@ -289,10 +288,10 @@ bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -k /
 
 Beyond TrueNAS, apps can be deployed to additional servers. Server-app mappings are defined in `servers.yaml`:
 
-| Server   | Platform        | Apps                                                                                      | Purpose                                                         |
-| -------- | --------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| svlnas   | TrueNAS         | TrueNAS Custom Apps (automatic discovery)                                                 | Primary home lab (TrueNAS mode)                                 |
-| svlazext | Azure VM Debian | AdGuard, Alloy, Traefik, Traefik Forward Auth (Cloudflared paused — no tunneled services) | DNS filtering + Unbound, edge routing, and telemetry collection |
+| Server   | Platform        | Apps                                                                               | Purpose                                  |
+| -------- | --------------- | ---------------------------------------------------------------------------------- | ---------------------------------------- |
+| svlnas   | TrueNAS         | TrueNAS Custom Apps (automatic discovery)                                          | Primary home lab (TrueNAS mode)          |
+| svlazext | Azure VM Debian | AdGuard, Traefik, Traefik Forward Auth (Cloudflared paused — no tunneled services) | DNS filtering + Unbound and edge routing |
 
 Each server runs its own `dccd.sh` cron job with the `-S <server>` flag:
 

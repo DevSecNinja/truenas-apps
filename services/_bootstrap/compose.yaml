@@ -10,7 +10,7 @@
 #     (single dataset; no child datasets — required for hardlinks/atomic moves)
 #   - arr-egress: shared macvlan network for arr stack internet egress
 #   - arr-stack-backend: internal bridge network for arr app inter-communication
-#   - dawarich-backend: internal network shared by Dawarich and Alloy
+#   - dawarich-backend: internal network shared by Dawarich and vmagent
 #   - openclaw-home-assistant: internal network shared only by OpenClaw and Home Assistant
 #   - api-trek: internal network shared only by TREK and Traefik's
 #     internal-api entrypoint (Internal API gateway consumer network)
@@ -20,7 +20,7 @@
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
-#   - warehouse-backend: internal network shared by the warehouse stack and Alloy
+#   - warehouse-backend: internal network shared by the warehouse stack and vmagent
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
 # Note: depends_on cannot span separate Docker Compose stacks. The alphabetical
@@ -83,7 +83,7 @@ services:
   # IP. Exits non-zero if the IPs match — blocking all arr apps that depend on
   # this check via the alphabetical deploy order of _bootstrap.
   #
-  # Alloy ships container logs to Grafana Cloud unredacted, so the check prints
+  # Vector ships container logs to VictoriaLogs unredacted, so the check prints
   # only OK or FAIL with a fixed reason. It never prints the DDNS hostname (a
   # SOPS secret) or either public IP, and discards the stderr of wget and
   # nslookup, which can echo the hostname or an address. DDNS_DOMAIN is read
@@ -168,7 +168,7 @@ networks:
     name: dawarich-backend
     enable_ipv6: false
     driver: bridge
-    internal: true # Internal only — Dawarich data services and Alloy metrics
+    internal: true # Internal only — Dawarich data services and vmagent metrics
   iot-backend:
     name: iot-backend
     enable_ipv6: false
@@ -240,4 +240,4 @@ networks:
     name: warehouse-backend
     enable_ipv6: false
     driver: bridge
-    internal: true # Internal only: warehouse database, backup, exporter and Alloy metrics
+    internal: true # Internal only: warehouse database, backup, exporter and vmagent metrics
