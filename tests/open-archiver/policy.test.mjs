@@ -420,4 +420,13 @@ test("workflow: shared runtime check runs one hardened foreground container with
     ]) {
         assert.ok(check[1].includes(`"${path}"`), `checks ${path}`);
     }
+    for (const path of [
+        "/usr/local/lib/node_modules/npm",
+        "/usr/local/lib/node_modules/pnpm",
+        "/usr/local/bin/npm",
+        "/usr/local/bin/pnpm",
+    ]) {
+        assert.ok(check[1].includes(`"${path}"`), `checks that ${path} is absent`);
+    }
+    assert.match(check[1], /if\(fs\.existsSync\(p\)\) throw Error/);
 });

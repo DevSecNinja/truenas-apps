@@ -185,6 +185,8 @@ flowchart TD
 The Dockerfile uses `pnpm install --frozen-lockfile --prod` at build time,
 allowing the `esbuild` and `sqlite3` native build steps. Its `sqlite3` check
 uses an absolute module path while the working directory remains `/app`.
+The same step then removes the npm and pnpm CLIs, which nothing runs after
+the install, and the runtime check fails if either is still present.
 The final image uses
 the dedicated app identity; runtime does not install dependencies or modify
 tracked configuration. `start.mjs` launches direct Node processes rather than

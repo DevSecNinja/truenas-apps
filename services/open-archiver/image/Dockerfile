@@ -11,10 +11,14 @@ ENV NODE_ENV=production \
 
 # Upstream ships compiled code but installs dependencies at every startup.
 # Bake the locked dependencies, including the SQLite binding used by imports.
+# Then drop the npm and pnpm CLIs: the runtime starts only node, and their
+# bundled tar, cross-spawn and other packages carry fixable findings (#1821).
 RUN node -e "const fs=require('fs'); const p=require('./package.json'); p.pnpm.onlyBuiltDependencies=['esbuild','sqlite3']; fs.writeFileSync('package.json', JSON.stringify(p));" \
     && pnpm install --frozen-lockfile --prod \
     && node -e "require('/app/packages/backend/node_modules/sqlite3')" \
-    && chmod -R a+rX /app
+    && chmod -R a+rX /app \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/pnpm \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pnpm /usr/local/bin/pnpx
 
 COPY start.mjs /usr/local/bin/open-archiver-start.mjs
 
