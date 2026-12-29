@@ -128,6 +128,7 @@
       matchPackageNames: ["docker.io/getmeili/meilisearch"],
       matchUpdateTypes: ["major", "minor", "patch"],
       automerge: false,
+      addLabels: ["merge: manual"],
     },
     {
       // The shared config disables digest-only updates to reduce PR noise and
@@ -196,6 +197,7 @@
       matchFileNames: ["services/pocket-id/compose.yaml"],
       automerge: false,
       groupName: null,
+      addLabels: ["merge: manual"],
     },
     {
       // The ledger records when each tag was first seen, so the shared 14-day
@@ -380,6 +382,7 @@
       matchFileNames: ["services/airtrail/compose.yaml"],
       automerge: false,
       groupName: null,
+      addLabels: ["merge: manual"],
     },
     {
       description: "Require exact-artifact review for every Trek image update",
@@ -387,6 +390,7 @@
       matchFileNames: ["services/trek/compose.yaml"],
       automerge: false,
       groupName: null,
+      addLabels: ["merge: manual"],
     },
   ],
 }

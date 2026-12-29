@@ -142,3 +142,24 @@ d["pr"]["user"] = {"login": "renovate[bot]", "node_id": "MDQ6VXNlcjE=", "type": 
     run bash -c "printf '[]' | python3 '${CLASSIFY}'"
     assert_failure 2
 }
+
+# The shared preset adds "merge: auto" to non-major updates even where a local
+# rule turns automerge off, so classify.py trusts only "merge: manual". Every
+# local rule that disables automerge must therefore add that label.
+@test "renovate: every rule that disables automerge labels its PRs merge: manual" {
+    # shellcheck disable=SC2016 # The single-quoted argument is JavaScript for node.
+    run node -e '
+        const fs = require("node:fs");
+        const config = require("node:vm").runInNewContext(
+            `(${fs.readFileSync(process.argv[1], "utf8")})`, {},
+            { timeout: 1000, contextCodeGeneration: { strings: false, wasm: false } }
+        );
+        const missing = config.packageRules
+            .filter(r => r.automerge === false && !(r.addLabels ?? []).includes("merge: manual"))
+            .map(r => r.description);
+        if (missing.length) { console.log(missing.join("\n")); process.exit(1); }
+        console.log(config.packageRules.filter(r => r.automerge === false).length);
+    ' "${REPO_ROOT}/renovate.json5"
+    assert_success
+    [[ "${output}" -ge 1 ]] || fail "expected at least one automerge: false rule, got: ${output}"
+}

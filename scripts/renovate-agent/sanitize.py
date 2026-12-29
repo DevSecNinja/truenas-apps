@@ -2,23 +2,26 @@
 """Make untrusted or AI-written text safe to publish in GitHub Markdown.
 
 Standard library only (RAS-10). Release notes, PR bodies, dashboard text and
-Copilot verdicts are attacker-influenceable. Before any of it reaches a
-public comment or issue:
+Copilot verdicts are attacker-influenceable, so the text is rendered as inert
+plain text instead of being filtered as Markdown:
 
-- mentions (@user, @org/team) cannot notify anyone;
-- issue and PR references (#123, owner/repo#123, GH-123) cannot create
-  cross-reference events in other threads;
+- the length is capped first, so truncation cannot undo a later step;
 - raw HTML and HTML comments are removed, so hidden markers and tags cannot
-  be planted;
+  be planted, and control characters are dropped;
 - images are dropped (no tracking pixels), and links survive only when their
   URL is in the allowlist from the evidence bundle manifest;
-- code fences are flattened, so text cannot break out of its quote block;
-- control characters are removed and the length is capped.
+- every other URL gets a zero-width space after its scheme or "www", so it
+  cannot autolink, whatever surrounds it;
+- mentions (@user, @org/team) cannot notify anyone, and issue and PR
+  references (#123, owner/repo#123, GH-123) cannot create cross-reference
+  events in other threads;
+- every Markdown-active character is escaped, so the text cannot form code
+  spans, emphasis, reference links, images, tables or fences, or break out of
+  its quote block.
 
 CLI: reads {"text": str, "allowed_urls": [str], "max_len": int,
 "block": bool} on stdin and writes the result on stdout.
 """
-
 import json
 import re
 import sys
@@ -30,13 +33,19 @@ AI_HEADING = "AI-written, unverified"
 
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.DOTALL)
 HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
-IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-LINK = re.compile(r"\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
-BARE_URL = re.compile(r"(?<![\w/`])(?:https?://|www\.)[^\s<>()`]+", re.IGNORECASE)
-MENTION = re.compile(r"(?<![\w`])@(?=[A-Za-z0-9])")
-ISSUE_REF = re.compile(r"(?<![&`])#(?=\d)")
+IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)")
+LINK = re.compile(r"\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
+BARE_URL = re.compile(r"(?<![A-Za-z0-9])(?:https?://|www\.)[^\s<>\"'`]+", re.IGNORECASE)
+# A colon that starts "//" (even an escaped "\/") is a URL scheme separator.
+SCHEME_SEP = re.compile(r":(?=\\*/)")
+WWW = re.compile(r"(?<![A-Za-z0-9])(www)(?=\\*\.)", re.IGNORECASE)
+# The lookbehind keeps email addresses intact; "_" and backticks no longer
+# protect a mention because emphasis and unmatched backticks render it live.
+MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=[A-Za-z0-9])")
+ISSUE_REF = re.compile(r"#(?=\d)")
 GH_REF = re.compile(r"\b(GH)-(?=\d)", re.IGNORECASE)
-FENCE = re.compile(r"`{3,}|~{3,}")
+MARKDOWN_ACTIVE = re.compile(r"([\\`*_\[\]|~])")
+TOKEN = re.compile(r"\x00(\d+)\x00")
 
 
 def _strip_controls(text):
@@ -47,15 +56,23 @@ def _normalise_url(url):
     return url.strip().rstrip(".,;:!?")
 
 
-def _neutralise(text):
-    """Stop mentions and issue references from notifying or cross-linking."""
+def _inert(text):
+    """Render untrusted text as plain text that cannot notify, link or format."""
     text = MENTION.sub("@" + ZWSP, text)
     text = ISSUE_REF.sub("#" + ZWSP, text)
-    return GH_REF.sub(lambda m: m.group(1) + "-" + ZWSP, text)
+    text = GH_REF.sub(lambda m: m.group(1) + "-" + ZWSP, text)
+    text = SCHEME_SEP.sub(":" + ZWSP, text)
+    text = WWW.sub(lambda m: m.group(1) + ZWSP, text)
+    text = MARKDOWN_ACTIVE.sub(r"\\\1", text)
+    # Entities could otherwise spell out characters neutralised above.
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def sanitize(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
-    """Return text that is safe to publish inside a GitHub Markdown block."""
+    """Return text that is safe to publish inside a GitHub Markdown block.
+
+    max_len caps the visible text; escaping may make the Markdown longer.
+    """
     if not isinstance(text, str):
         return ""
     allowed = {_normalise_url(url) for url in allowed_urls if isinstance(url, str)}
@@ -63,42 +80,37 @@ def sanitize(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
     text = _strip_controls(text.replace("\r\n", "\n").replace("\r", "\n"))
     text = HTML_COMMENT.sub("", text)
     text = HTML_TAG.sub("", text)
-    # Entities could spell out characters the steps below neutralise.
-    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if max_len is not None and len(text) > max_len:
+        text = text[: max(0, max_len - 1)].rstrip() + "\u2026"
     text = IMAGE.sub("", text)
 
-    # Kept links are swapped for placeholders so the bare-URL pass below
-    # cannot touch them. Control characters were removed above, so the
-    # placeholder cannot collide with input.
-    kept = []
+    # Links are swapped for placeholders, rendered by this function, so the
+    # escaping below cannot break them. Control characters, including NUL,
+    # were removed above, so a placeholder cannot collide with input.
+    tokens = []
+
+    def token(markdown):
+        tokens.append(markdown)
+        return f"\x00{len(tokens) - 1}\x00"
 
     def link(match):
-        label, url = _neutralise(match.group(1).strip()), _normalise_url(match.group(2))
+        label, url = match.group(1).strip(), _normalise_url(match.group(2))
         if url in allowed:
-            kept.append(f"[{label or url}]({url})")
-            return f"\x00{len(kept) - 1}\x00"
-        return f"{label} (link removed)" if label else "(link removed)"
-
-    text = LINK.sub(link, text)
+            return token(f"[{_inert(label) or url}]({url})")
+        return token(f"{_inert(label)} (link removed)" if label else "(link removed)")
 
     def bare(match):
         url = _normalise_url(match.group(0))
-        trailing = match.group(0)[len(url):]
         if url in allowed:
-            return match.group(0)
-        # A code span never autolinks; the URL stays readable but inert.
-        return f"`{url}`{trailing}"
+            return token(url) + match.group(0)[len(url):]
+        return match.group(0)
 
+    text = LINK.sub(link, text)
     text = BARE_URL.sub(bare, text)
-    text = FENCE.sub("`", text)
-    text = _neutralise(text)
-    text = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-
-    if max_len is not None and len(text) > max_len:
-        text = text[: max(0, max_len - 1)].rstrip() + "\u2026"
-    return text
-
+    parts = TOKEN.split(text)
+    # TOKEN.split alternates plain text and placeholder indexes.
+    return "".join(tokens[int(part)] if index % 2 else _inert(part) for index, part in enumerate(parts))
 
 def render_block(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
     """Render sanitized text as a quote block under the fixed AI heading.

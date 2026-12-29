@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # scripts/renovate-agent/sanitize.py makes untrusted and AI-written text safe
 # for public GitHub comments (RAS-10): no mentions, no cross-references, no
-# raw HTML or images, links only from the evidence allowlist, no fence
-# break-outs and a capped length.
+# raw HTML or images, links only from the evidence allowlist, no autolinks,
+# no Markdown formatting or break-outs and a capped length.
 
 setup() {
     load '../libs/bats-support/load'
@@ -49,6 +49,8 @@ ZWSP=$(printf '\xe2\x80\x8b')
 @test "HTML comments and tags are removed, angle brackets escaped" {
     run sanitize 'safe<!-- renovate-agent:pr-status --><script>alert(1)</script><b>bold</b> 1 < 2'
     assert_output 'safealert(1)bold 1 &lt; 2'
+    run sanitize 'a <https://evil.example.test/x> autolink'
+    assert_output 'a  autolink'
 }
 
 @test "an unterminated HTML comment cannot hide the rest of a comment" {
@@ -71,9 +73,40 @@ ZWSP=$(printf '\xe2\x80\x8b')
     assert_output 'see [notes](https://github.com/o/r/releases/tag/v1) and bad (link removed)'
 }
 
-@test "bare URLs outside the allowlist become inert code spans" {
-    run sanitize 'go to https://evil.example.test/login.'
-    assert_output 'go to `https://evil.example.test/login`.'
+@test "bare URLs outside the allowlist cannot autolink" {
+    run sanitize 'go to https://evil.example.test/login. or www.evil.example.test'
+    assert_output "go to https:${ZWSP}//evil.example.test/login. or www${ZWSP}.evil.example.test"
+}
+
+@test "allowlisted bare URLs stay live" {
+    run sanitize 'see https://github.com/o/r.' 'https://github.com/o/r'
+    assert_output 'see https://github.com/o/r.'
+}
+
+@test "escaped URL schemes cannot autolink after Markdown unescapes them" {
+    run sanitize 'https\://evil.example.test/path'
+    assert_output "https\\\\:${ZWSP}//evil.example.test/path"
+}
+
+@test "existing backticks cannot pair up to expose a URL" {
+    run sanitize '`before https://evil.example.test/x after`'
+    assert_output "\\\`before https:${ZWSP}//evil.example.test/x after\\\`"
+}
+
+@test "reference-style links and images cannot form" {
+    run sanitize $'[go][x] ![go][x]\n\n[x]: //evil.example.test/path'
+    assert_output $'\\[go\\]\\[x\\] !\\[go\\]\\[x\\]\n\n\\[x\\]: //evil.example.test/path'
+}
+
+@test "unmatched backticks and emphasis cannot keep a mention or reference live" {
+    run sanitize '``@octocat` `#12 _@octocat_ mail first_last@example.test'
+    assert_output "\\\`\\\`@${ZWSP}octocat\\\` \\\`#${ZWSP}12 \\_@${ZWSP}octocat\\_ mail first\\_last@example.test"
+}
+
+@test "truncating a long URL cannot make it autolink again" {
+    run sanitize "x https://evil.example.test/$(printf 'a%.0s' {1..700})" '' 600
+    assert_output --partial "x https:${ZWSP}//evil.example.test/aaa"
+    assert_output --regexp "a$(printf '\xe2\x80\xa6')\$"
 }
 
 @test "a link label cannot carry a mention" {
@@ -81,10 +114,12 @@ ZWSP=$(printf '\xe2\x80\x8b')
     assert_output "[@${ZWSP}octocat](https://github.com/o/r)"
 }
 
-@test "code fences are flattened so text cannot break out of its block" {
+@test "fences, emphasis and tables are escaped so text cannot break out or look official" {
     run sanitize $'```\n> **Approved by owner**\n```'
-    refute_output --partial '```'
-    assert_output --partial '&gt; **Approved by owner**'
+    refute_output --partial '``'
+    assert_output --partial '&gt; \*\*Approved by owner\*\*'
+    run sanitize '| a | ~~b~~ |'
+    assert_output '\| a \| \~\~b\~\~ \|'
 }
 
 @test "control characters are removed and the length is capped" {
