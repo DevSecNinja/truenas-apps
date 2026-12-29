@@ -13,7 +13,13 @@ stdin:
       "action": "open" | "close",
       "title": "...",          # open: title of a new issue
       "body": "...",           # open: body (the marker is prepended)
-      "comment": "..."         # optional comment on an existing issue or on close
+      "comment": "...",        # optional comment on an existing issue or on close
+      "reopen_days": 30,       # optional, open only: reopen the key's own issue
+                               # when it was closed less than this many days ago
+      "sync_title": true,      # optional, open only: also update the title
+      "managed_label_prefix": "renovate-health:"
+                               # optional, open only: labels with this prefix
+                               # are replaced by the request's; others stay
     }
 
 and writes {"result": ..., "number": ...} on stdout.
@@ -26,16 +32,18 @@ The caller renders and sanitizes every text field; this script only places
 them. GITHUB_TOKEN authenticates; GITHUB_API_URL overrides the API base.
 """
 
+import calendar
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 KEY = re.compile(r"^[a-z0-9][a-z0-9 ._:=/-]{0,119}$")
-LABEL = re.compile(r"^[a-z0-9][a-z0-9/_.-]{0,49}$")
+LABEL = re.compile(r"^[a-z0-9][a-z0-9/_.:-]{0,49}$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 AUTHOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$")
 MAX_TEXT = 60000
@@ -101,13 +109,24 @@ def validate(request):
             errors.append(field)
     if request.get("action") == "open" and not (request.get("title") and request.get("body")):
         errors.append("title/body")
+    if request.get("sync_title") not in (None, True, False):
+        errors.append("sync_title")
+    prefix = request.get("managed_label_prefix")
+    if prefix is not None and (not isinstance(prefix, str) or not LABEL.match(prefix)):
+        errors.append("managed_label_prefix")
+    days = request.get("reopen_days")
+    if days is not None and (not isinstance(days, int) or isinstance(days, bool) or not 0 < days <= 365):
+        errors.append("reopen_days")
     return errors
 
 
-def own_issues(gh, request):
-    """Open issues this key owns: author, first label and marker all match."""
+def own_issues(gh, request, state="open", since=None):
+    """Issues this key owns: author, first label and marker all match."""
     repo, label, marker = request["repo"], request["labels"][0], marker_for(request["key"])
-    query = urllib.parse.urlencode({"labels": label, "state": "open", "per_page": 100})
+    params = {"labels": label, "state": state, "per_page": 100}
+    if since:
+        params.update(since=since, sort="updated", direction="desc")
+    query = urllib.parse.urlencode(params)
     owned, foreign = [], 0
     for issue in gh.paginate(f"/repos/{repo}/issues?{query}"):
         if issue.get("pull_request") is not None or marker not in (issue.get("body") or ""):
@@ -120,6 +139,21 @@ def own_issues(gh, request):
     if foreign:
         print(f"issue-sync: ignored {foreign} issue(s) with the marker but another author", file=sys.stderr)
     return sorted(owned, key=lambda issue: issue["number"])
+
+
+def reconcile(issue, request):
+    """Title and managed labels to patch on an existing issue, if they differ."""
+    patch = {}
+    if request.get("sync_title") and request.get("title") and issue.get("title") != request["title"]:
+        patch["title"] = request["title"]
+    prefix = request.get("managed_label_prefix")
+    if prefix:
+        current = [x.get("name") for x in issue.get("labels") or [] if isinstance(x, dict)]
+        wanted = [name for name in current if not name.startswith(prefix)]
+        wanted += [name for name in request["labels"] if name not in wanted]
+        if sorted(wanted) != sorted(current):
+            patch["labels"] = wanted
+    return patch
 
 
 def sync(gh, request):
@@ -138,6 +172,22 @@ def sync(gh, request):
         gh.request("PATCH", f"/repos/{repo}/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"})
         return {"result": "closed", "number": issue["number"]}
 
+    if issue is None and request.get("reopen_days"):
+        now = int(os.environ.get("NOW_EPOCH") or time.time())
+        cutoff = now - request["reopen_days"] * 86400
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cutoff))
+        for closed in sorted(own_issues(gh, request, "closed", since), key=lambda i: i["number"], reverse=True):
+            try:
+                closed_at = calendar.timegm(time.strptime(closed.get("closed_at") or "", "%Y-%m-%dT%H:%M:%SZ"))
+            except ValueError:
+                continue
+            if closed_at >= cutoff:
+                patch = dict(reconcile(closed, request), state="open", body=body)
+                gh.request("PATCH", f"/repos/{repo}/issues/{closed['number']}", patch)
+                comment = "Reopened: the problem is back." + (f"\n\n{request['comment']}" if request.get("comment") else "")
+                gh.request("POST", f"/repos/{repo}/issues/{closed['number']}/comments", {"body": comment})
+                return {"result": "reopened", "number": closed["number"]}
+
     if issue is None:
         created, _ = gh.request(
             "POST", f"/repos/{repo}/issues", {"title": request["title"], "body": body, "labels": request["labels"]}
@@ -145,8 +195,11 @@ def sync(gh, request):
         return {"result": "created", "number": created["number"]}
 
     result = "noop"
+    patch = reconcile(issue, request) if request["action"] == "open" else {}
     if body is not None and (issue.get("body") or "") != body:
-        gh.request("PATCH", f"/repos/{repo}/issues/{issue['number']}", {"body": body})
+        patch["body"] = body
+    if patch:
+        gh.request("PATCH", f"/repos/{repo}/issues/{issue['number']}", patch)
         result = "updated"
     if request.get("comment"):
         gh.request("POST", f"/repos/{repo}/issues/{issue['number']}/comments", {"body": request["comment"]})

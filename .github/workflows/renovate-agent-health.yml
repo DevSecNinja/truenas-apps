@@ -1,0 +1,43 @@
+---
+# Renovate agent dashboard health, thin caller (design sections 5.7 and 9).
+# It reads the Renovate Dependency Dashboard and keeps one own-labelled issue
+# per problem: open, update, reopen and close, never anyone else's issue and
+# never the dashboard itself. The logic lives in the reusable workflow and in
+# scripts/renovate-agent/; it stays here until a second repository uses it.
+#
+# Kill switches: the repository variable RENOVATE_AGENT_MODE=off, or
+# phases.dashboard_health: false in .github/renovate-agent.yaml.
+name: Renovate agent dashboard health
+
+on:
+  # Safe: issues and schedule runs use this file from the default branch, and
+  # the dashboard is read through the API as data (RAS-02, RAS-12).
+  issues:
+    types:
+      - edited
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch: # checkov:skip=CKV_GHA_7: Not a build workflow -- no artifacts produced
+
+permissions: {}
+
+concurrency:
+  group: renovate-agent-health
+  cancel-in-progress: false
+
+jobs:
+  health:
+    # Only edits of an issue by Renovate (the dashboard); the hourly schedule
+    # is the backstop. A manual run on another branch would run unmerged code.
+    if: >-
+      vars.RENOVATE_AGENT_MODE != 'off' &&
+      (github.event_name != 'issues' || github.event.issue.user.login == 'renovate[bot]') &&
+      (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    # uses: DevSecNinja/.github/.github/workflows/renovate-agent-health.yml@  # after the port
+    uses: ./.github/workflows/renovate-agent-health-reusable.yml # zizmor: ignore[self-repository] -- Incubates here until a second repository uses it.
+    permissions:
+      contents: read
+      issues: write
+    with:
+      config-path: .github/renovate-agent.yaml
+      mode: ${{ vars.RENOVATE_AGENT_MODE }}

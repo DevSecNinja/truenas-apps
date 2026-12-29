@@ -4,7 +4,9 @@
 Usage: github_stub.py STATE_JSON PORT_FILE REQUEST_LOG
 
 STATE_JSON holds {"issues": [...], "comments": {"<number>": [...]},
-"page_size": int}; the stub reads it on every request and writes changes
+"page_size": int, "graphql": {...}}; POST /graphql returns "graphql" as is.
+The issue list filters on state (open, closed or all), labels and creator.
+The stub reads the state on every request and writes changes
 back, so a test can seed it and inspect it afterwards. Lists are paginated
 with a Link header. Every request is appended to REQUEST_LOG as JSON.
 """
@@ -80,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
                 number = int(query.get("page", "1"))
                 return self.reply(200, pages[number - 1] if number <= len(pages) else {"total_count": 0})
             return self.page(body, parsed, query) if isinstance(body, list) else self.reply(200, body)
+        if self.command == "POST" and parsed.path == "/graphql":
+            return self.reply(200, state.get("graphql") or {"data": None})
         parts = parsed.path.strip("/").split("/")
         # /repos/o/r/issues[/N[/comments]] and /repos/o/r/issues/comments/ID
         if parts[:1] != ["repos"] or len(parts) < 4 or parts[3] != "issues":
@@ -88,9 +92,10 @@ class Handler(BaseHTTPRequestHandler):
         issues = state.setdefault("issues", [])
         comments = state.setdefault("comments", {})
         if not rest and self.command == "GET":
-            label = query.get("labels")
-            items = [i for i in issues if i.get("state", "open") == query.get("state", "open")
-                     and (not label or label in [x["name"] for x in i.get("labels", [])])]
+            label, wanted, creator = query.get("labels"), query.get("state", "open"), query.get("creator")
+            items = [i for i in issues if wanted in ("all", i.get("state", "open"))
+                     and (not label or label in [x["name"] for x in i.get("labels", [])])
+                     and (not creator or (i.get("user") or {}).get("login") == creator)]
             return self.page(items, parsed, query)
         if not rest and self.command == "POST":
             number = max([i["number"] for i in issues] + [0]) + 1
@@ -111,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         if issue is None:
             return self.reply(404, {"message": "Not Found"})
         if len(rest) == 1 and self.command == "PATCH":
+            if isinstance(payload.get("labels"), list):
+                payload = dict(payload, labels=[{"name": n} for n in payload["labels"]])
             issue.update(payload)
             save(state)
             return self.reply(200, issue)

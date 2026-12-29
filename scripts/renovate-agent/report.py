@@ -51,7 +51,11 @@ def phase_flags(config, override):
     reporting = MODES.index(mode) >= MODES.index("report")
     triage = reporting and phases.get("triage") is True
     # The judge needs the triage bundle.
-    return {"triage": triage, "judge": triage and phases.get("judge") is True}
+    return {
+        "triage": triage,
+        "judge": triage and phases.get("judge") is True,
+        "dashboard_health": reporting and phases.get("dashboard_health") is True,
+    }
 
 
 def cell(value, limit=120):

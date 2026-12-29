@@ -1,0 +1,112 @@
+---
+# Reusable Renovate agent dashboard health (called by
+# renovate-agent-health.yml). plan reads the dashboard and the agent's own
+# renovate-health issues and writes issue_sync.py requests; it never writes.
+# apply runs those requests with issues: write. Nothing runs unless
+# phases.dashboard_health is on and the mode is at least report. No job uses
+# an environment or a secret.
+name: "Reusable: Renovate agent dashboard health"
+
+on:
+  workflow_call:
+    inputs:
+      config-path:
+        description: Path of the per-repository renovate-agent.yaml.
+        type: string
+        required: true
+      mode:
+        description: The RENOVATE_AGENT_MODE repository variable; it can only lower the file's mode.
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      requests: ${{ steps.plan.outputs.requests }}
+    steps:
+      - name: Harden Runner
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+
+      - name: Checkout scripts and config
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/renovate-agent
+            .github/renovate-agent.yaml
+          sparse-checkout-cone-mode: false
+
+      - name: Decide the phases
+        id: flags
+        env:
+          CONFIG_PATH: ${{ inputs.config-path }}
+          RENOVATE_AGENT_MODE: ${{ inputs.mode }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p out
+          yq -o=json "${CONFIG_PATH}" >out/config.json
+          python3 scripts/renovate-agent/report.py --flags out/config.json | tee -a "${GITHUB_OUTPUT}"
+
+      - name: Plan the issue changes
+        id: plan
+        if: steps.flags.outputs.dashboard_health == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 scripts/renovate-agent/renovate_health.py out/config.json out/requests.jsonl out/summary.md
+          cat out/summary.md >>"${GITHUB_STEP_SUMMARY}"
+          printf 'requests=%s\n' "$(grep -c . out/requests.jsonl || true)" >>"${GITHUB_OUTPUT}"
+
+      - name: Upload the plan
+        if: steps.flags.outputs.dashboard_health == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renovate-agent-health
+          path: out/requests.jsonl
+          retention-days: 7
+          if-no-files-found: error
+
+  apply:
+    needs: plan
+    if: needs.plan.outputs.requests != '' && needs.plan.outputs.requests != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Harden Runner
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+
+      - name: Checkout scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/renovate-agent
+
+      # Only this run's own plan, never an artifact from another run.
+      - name: Download the plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: renovate-agent-health
+          path: out
+
+      - name: Apply the issue changes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |-
+          while IFS= read -r request; do
+            printf '%s' "${request}" | python3 scripts/renovate-agent/issue_sync.py
+            printf '\n'
+          done <out/requests.jsonl
