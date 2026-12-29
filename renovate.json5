@@ -372,6 +372,15 @@
       groupSlug: "dns-stack",
     },
     {
+      // The deploy verifier decides whether a deploy passed; a compromised
+      // image could vouch for itself (security review RAS-06).
+      description: "Require exact-artifact review for every deploy verifier image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/deploy-verifier/compose.yaml"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },    {
       // Each new AirTrail digest must re-pass the image gate before merging:
       // the owner-accepted .trivyignore.yaml entries are pinned to the
       // current package versions (services/airtrail/README.md, Adoption Status).
@@ -388,15 +397,6 @@
       automerge: false,
       groupName: null,
     },
-    {
-      // The deploy verifier decides whether a deploy passed; a compromised
-      // image could vouch for itself (security review RAS-06).
-      description: "Require exact-artifact review for every deploy verifier image update",
-      matchDatasources: ["docker"],
-      matchFileNames: ["services/deploy-verifier/compose.yaml"],
-      automerge: false,
-      groupName: null,
-      addLabels: ["merge: manual"],
-    },
+
   ],
 }
