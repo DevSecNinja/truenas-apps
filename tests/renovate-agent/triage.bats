@@ -73,6 +73,31 @@ report() {
     assert_output 0
 }
 
+@test "collect: reads every page of statuses, and fails rather than report a partial gate" {
+    sha="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["pr"]["head"]["sha"])' "${FIXTURE}")"
+    python3 - "${WORK}/state.json" "${sha}" <<'EOF'
+import json, sys
+s = json.load(open(sys.argv[1])); route = f"/repos/DevSecNinja/truenas-apps/commits/{sys.argv[2]}/status"
+first = [{"context": f"ok-{n}", "state": "success"} for n in range(100)]
+s["routes"][route] = {"_pages": [{"total_count": 101, "statuses": first},
+                                 {"total_count": 101, "statuses": [{"context": "Renovate PR cooldown", "state": "pending"}]}]}
+json.dump(s, open(sys.argv[1], "w"))
+EOF
+    run python3 "${SCRIPTS}/collect.py"
+    assert_success
+    printf '%s' "${output}" >"${WORK}/bundle.json"
+    run bundle_field 'b["prs"][0]["gate"]["soak"], "Renovate PR cooldown" in b["prs"][0]["gate"]["pending"]'
+    assert_output '["soaking", true]'
+    python3 - "${WORK}/state.json" "${sha}" <<'EOF'
+import json, sys
+s = json.load(open(sys.argv[1])); route = f"/repos/DevSecNinja/truenas-apps/commits/{sys.argv[2]}/status"
+s["routes"][route] = {"_pages": [{"total_count": 150, "statuses": [{"context": "a", "state": "success"}]}, {"total_count": 150, "statuses": []}]}
+json.dump(s, open(sys.argv[1], "w"))
+EOF
+    run python3 "${SCRIPTS}/collect.py"
+    assert_failure 1
+    assert_output --partial 'returned 1 of 150 statuses; nothing was changed'
+}
 @test "report: the summary lists each PR with sanitized values and no comments by default" {
     python3 "${SCRIPTS}/collect.py" >"${WORK}/bundle.json"
     run report

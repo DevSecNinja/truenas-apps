@@ -67,6 +67,11 @@ class Handler(BaseHTTPRequestHandler):
         routes = state.get("routes") or {}
         if self.command == "GET" and parsed.path in routes:
             body = routes[parsed.path]
+            if isinstance(body, dict) and "_pages" in body:
+                # A paged object list ({"total_count", "statuses"}): one body per ?page=.
+                pages = body["_pages"]
+                number = int(query.get("page", "1"))
+                return self.reply(200, pages[number - 1] if number <= len(pages) else {"total_count": 0})
             return self.page(body, parsed, query) if isinstance(body, list) else self.reply(200, body)
         parts = parsed.path.strip("/").split("/")
         # /repos/o/r/issues[/N[/comments]] and /repos/o/r/issues/comments/ID

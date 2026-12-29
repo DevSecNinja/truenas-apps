@@ -183,32 +183,37 @@ EOF
     assert_output --partial 'invalid fields: summary'
 }
 
-@test "pr-status-comment --batch: unchanged comments do not use up the write cap" {
+@test "pr-status-comment --batch: at most MAX writes a UTC day, and unchanged comments are free" {
     seed "s['issues'] += [{'number': n, 'title': 'pr', 'body': '', 'state': 'open', 'user': {'login': 'renovate[bot]'}, 'labels': []} for n in (5, 6, 7)]"
+    # batch EPOCH BODY...: one request per PR 5, 6 and 7, cap 1.
     batch() {
-        python3 - "$@" <<'EOF' | NOW_EPOCH=1767000000 python3 "${COMMENT}" --batch 1
+        local epoch="$1"
+        shift
+        python3 - "$@" <<'EOF' | NOW_EPOCH="${epoch}" python3 "${COMMENT}" --batch 1
 import json, sys
 for pr, body in zip((5, 6, 7), sys.argv[1:]):
     print(json.dumps({"repo": "o/r", "pr": pr, "author": "github-actions[bot]", "body": body, "summary": "s"}))
 EOF
     }
-    run batch a b c
+    run batch 1767000000 a b c
     assert_success
     assert_line '{"result": "created", "comment": 1001, "pr": 5}'
-    assert_line --partial '1 writes reached; 2 PRs wait for the next run'
-    run batch a b c
+    assert_line --partial '1 writes a day reached; 2 PRs wait for tomorrow'
+    # A second run the same day writes nothing: today's write is in the history.
+    run batch 1767003600 a b c
+    refute_output --partial '"result"'
+    run batch 1767086400 a b c
     assert_line '{"result": "unchanged", "comment": 1001, "pr": 5}'
     assert_line '{"result": "created", "comment": 1002, "pr": 6}'
-    run batch a b c
+    run batch 1767172800 a b c
     assert_line '{"result": "created", "comment": 1003, "pr": 7}'
-    refute_output --partial 'writes reached'
+    refute_output --partial 'writes a day reached'
     # One invalid line stops the batch before any API call.
     run bash -c 'printf "%s\n" "{\"repo\": \"o/r\"}" | python3 "$1" --batch 5' _ "${COMMENT}"
     assert_failure 2
     run state 'len(s["comments"])'
     assert_output 3
 }
-
 @test "actions: both composite actions pass the request through env, never inline" {
     for action in issue-sync pr-status-comment; do
         file="${REPO_ROOT}/.github/actions/renovate-agent/${action}/action.yml"

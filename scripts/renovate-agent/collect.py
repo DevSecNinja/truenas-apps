@@ -39,16 +39,26 @@ def parse_time(value):
         return None
 
 
+def all_pages(gh, path, field, max_pages=5):
+    """Every item of a `{total_count, <field>: [...]}` list; fails rather than
+    return a partial one, because a missing failing check would read as green."""
+    items = []
+    for page in range(1, max_pages + 1):
+        data, _ = gh.request("GET", f"{path}?per_page=100&page={page}")
+        batch = (data or {}).get(field) or []
+        items.extend(batch)
+        total = (data or {}).get("total_count")
+        if not isinstance(total, int) or len(items) >= total:
+            return items
+        if not batch:
+            raise PaginationLimit(f"{path} returned {len(items)} of {total} {field}")
+    raise PaginationLimit(f"more than {max_pages} pages for {path}")
+
+
 def gate_state(gh, repo, sha):
     """Checks and statuses of one commit, reduced to names and states."""
-    runs = []
-    for page in range(1, 6):
-        data, _ = gh.request("GET", f"/repos/{repo}/commits/{sha}/check-runs?per_page=100&page={page}")
-        batch = (data or {}).get("check_runs") or []
-        runs.extend(batch)
-        if len(batch) < 100:
-            break
-    combined, _ = gh.request("GET", f"/repos/{repo}/commits/{sha}/status")
+    runs = all_pages(gh, f"/repos/{repo}/commits/{sha}/check-runs", "check_runs")
+    statuses = all_pages(gh, f"/repos/{repo}/commits/{sha}/status", "statuses")
     items = []
     for run in runs:
         name = run.get("name")
@@ -59,7 +69,7 @@ def gate_state(gh, repo, sha):
         else:
             conclusion = run.get("conclusion")
             items.append((name, "success" if conclusion in CHECK_OK else "failure" if conclusion in CHECK_BAD else "pending"))
-    for status in (combined or {}).get("statuses") or []:
+    for status in statuses:
         name = status.get("context")
         if not isinstance(name, str):
             continue

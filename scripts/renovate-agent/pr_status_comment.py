@@ -13,10 +13,13 @@ Standard library only. Reads one JSON request on stdin:
 
 and writes {"result": "created" | "updated" | "unchanged", "comment": id}.
 
-With `--batch MAX` it reads one request per line instead and stops after
-MAX writes (created or updated). Unchanged comments do not count, so a cap
-smaller than the number of PRs still reaches every PR whose status changed
-over successive runs. Every request is validated before the first API call.
+With `--batch MAX` it reads one request per line instead and makes at most
+MAX writes (created or updated) per UTC day: the writes already made today
+are counted from the history timestamps of the agent's own comments on these
+PRs, and only the rest of the budget is spent. Unchanged comments do not
+count, so a cap smaller than the number of PRs still reaches every PR whose
+status changed over successive runs. Every request is validated before the
+first API call.
 
 There is one comment per PR, found by its marker and edited in place, so
 the agent never adds a second one (design section 5.8). A comment counts as
@@ -89,14 +92,21 @@ def validate(request):
     return errors
 
 
-def upsert(gh, request, now):
+def own_comment(gh, request):
+    """The agent's status comment on this PR (marker and author), or None."""
     repo, pr = request["repo"], request["pr"]
     own = [
         c
         for c in gh.paginate(f"/repos/{repo}/issues/{pr}/comments?per_page=100")
         if (c.get("body") or "").startswith(MARKER) and (c.get("user") or {}).get("login") == request["author"]
     ]
-    existing = min(own, key=lambda c: c["id"]) if own else None
+    return min(own, key=lambda c: c["id"]) if own else None
+
+
+def upsert(gh, request, now, existing=False):
+    repo, pr = request["repo"], request["pr"]
+    if existing is False:
+        existing = own_comment(gh, request)
     if existing is None:
         created, _ = gh.request(
             "POST", f"/repos/{repo}/issues/{pr}/comments", {"body": render(request["body"], request["summary"], [], now)}
@@ -125,14 +135,19 @@ def parse(text):
 
 
 def upsert_all(gh, requests, max_writes, now):
-    """Upsert in order until max_writes comments were created or updated."""
-    results, written = [], 0
+    """Upsert in order, within max_writes created or updated comments a UTC day."""
+    if max_writes is None:
+        return [upsert(gh, request, now) for request in requests]
+    existing = [own_comment(gh, request) for request in requests]
+    today = now.strftime("%Y-%m-%d")
+    written = sum(1 for c in existing if c for stamp, _ in history_of(c.get("body") or "") if stamp.startswith(today))
+    results = []
     for index, request in enumerate(requests):
-        if max_writes is not None and written >= max_writes:
-            print(f"::warning::pr-status-comment: {max_writes} writes reached; {len(requests) - index} PRs wait for the next run")
+        if written >= max_writes:
+            print(f"::warning::pr-status-comment: {max_writes} writes a day reached; {len(requests) - index} PRs wait for tomorrow")
             break
-        result = upsert(gh, request, now)
-        results.append(dict(result, pr=request["pr"]) if max_writes is not None else result)
+        result = upsert(gh, request, now, existing[index])
+        results.append(dict(result, pr=request["pr"]))
         written += result["result"] != "unchanged"
     return results
 
