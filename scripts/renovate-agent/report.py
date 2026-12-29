@@ -55,6 +55,7 @@ def phase_flags(config, override):
         "triage": triage,
         "judge": triage and phases.get("judge") is True,
         "dashboard_health": reporting and phases.get("dashboard_health") is True,
+        "effectiveness": reporting and phases.get("effectiveness") is True,
     }
 
 

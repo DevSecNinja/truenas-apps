@@ -1,0 +1,39 @@
+---
+# Renovate agent weekly report, thin caller (design sections 5.7 and 7). It
+# keeps one "Renovate report YYYY-Www" issue per week up to date with the
+# effectiveness numbers and closes last week's. The logic lives in the
+# reusable workflow and in scripts/renovate-agent/; it stays here until a
+# second repository uses it.
+#
+# Kill switches: the repository variable RENOVATE_AGENT_MODE=off, or
+# phases.effectiveness: false in .github/renovate-agent.yaml.
+name: Renovate agent report
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch: # checkov:skip=CKV_GHA_7: Not a build workflow -- no artifacts produced
+
+permissions: {}
+
+concurrency:
+  group: renovate-agent-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    # A manual run on another branch would run unmerged scripts and config.
+    if: >-
+      vars.RENOVATE_AGENT_MODE != 'off' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    # uses: DevSecNinja/.github/.github/workflows/renovate-agent-report.yml@  # after the port
+    uses: ./.github/workflows/renovate-agent-report-reusable.yml # zizmor: ignore[self-repository] -- Incubates here until a second repository uses it.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      issues: write
+    with:
+      config-path: .github/renovate-agent.yaml
+      mode: ${{ vars.RENOVATE_AGENT_MODE }}
