@@ -29,7 +29,7 @@ import urllib.error
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from issue_sync import AUTHOR, REPO, GitHub  # noqa: E402
+from issue_sync import AUTHOR, REPO, GitHub, PaginationLimit  # noqa: E402
 
 MARKER = "<!-- renovate-agent:pr-status -->"
 HASH = re.compile(r"<!-- renovate-agent:hash=([0-9a-f]{16}) -->")
@@ -128,6 +128,9 @@ def main():
         return 1
     except urllib.error.URLError as error:
         print(f"pr-status-comment: GitHub API unreachable: {error.reason}", file=sys.stderr)
+        return 1
+    except PaginationLimit as error:
+        print(f"pr-status-comment: {error}; nothing was changed", file=sys.stderr)
         return 1
     json.dump(result, sys.stdout)
     sys.stdout.write("\n")

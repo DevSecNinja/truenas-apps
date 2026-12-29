@@ -49,8 +49,8 @@ class Handler(BaseHTTPRequestHandler):
         link = None
         if number * size < len(items):
             query = dict(query, page=str(number + 1))
-            host = self.headers.get("Host")
-            link = f'<http://{host}{parsed.path}?{urllib.parse.urlencode(query)}>; rel="next"'
+            # The stub's own address, never the request's Host header.
+            link = f'<http://127.0.0.1:{self.server.server_port}{parsed.path}?{urllib.parse.urlencode(query)}>; rel="next"'
         return self.reply(200, chunk, link)
 
     def handle_any(self):

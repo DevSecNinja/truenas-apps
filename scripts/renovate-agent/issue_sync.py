@@ -45,6 +45,10 @@ def marker_for(key):
     return f"<!-- renovate-agent:{key} -->"
 
 
+class PaginationLimit(Exception):
+    """A list was longer than the page limit; acting on part of it is unsafe."""
+
+
 class GitHub:
     def __init__(self, token, base):
         self.token = token
@@ -65,16 +69,17 @@ class GitHub:
             link = response.headers.get("Link", "")
         return (json.loads(body) if body else None), link
 
-    def paginate(self, path):
+    def paginate(self, path, max_pages=20):
+        """Every item of a list; fails rather than return a partial list."""
         items, url = [], path
-        for _ in range(20):
+        for _ in range(max_pages):
             page, link = self.request("GET", url)
             items.extend(page or [])
             match = re.search(r'<([^>]+)>;\s*rel="next"', link)
             if not match:
-                break
+                return items
             url = match.group(1)
-        return items
+        raise PaginationLimit(f"more than {max_pages} pages for {path}")
 
 
 def validate(request):
@@ -170,6 +175,9 @@ def main():
         return 1
     except urllib.error.URLError as error:
         print(f"issue-sync: GitHub API unreachable: {error.reason}", file=sys.stderr)
+        return 1
+    except PaginationLimit as error:
+        print(f"issue-sync: {error}; nothing was changed", file=sys.stderr)
         return 1
     json.dump(result, sys.stdout)
     sys.stdout.write("\n")

@@ -192,3 +192,13 @@ EOF
         assert_output '${{ inputs.request }}'
     done
 }
+
+@test "issue-sync: a list longer than the page limit fails instead of acting on part of it" {
+    seed "s['page_size'] = 1; s['issues'] += [{'number': n, 'title': 't', 'body': 'x', 'state': 'open', 'user': {'login': 'github-actions[bot]'}, 'labels': [{'name': 'deploy-verification'}]} for n in range(1, 23)]"
+    run sync open
+    assert_failure 1
+    assert_output --partial 'more than 20 pages'
+    assert_output --partial 'nothing was changed'
+    run grep -c '"method": "POST"' "${WORK}/requests.log"
+    assert_output 0
+}
