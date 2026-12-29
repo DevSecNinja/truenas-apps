@@ -5,6 +5,8 @@
 # table or automerge marker there must never change the result (RAS-08).
 
 setup() {
+    load '../libs/bats-support/load'
+    load '../libs/bats-assert/load'
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
     CLASSIFY="${REPO_ROOT}/scripts/renovate-agent/classify.py"
     FIXTURE="${BATS_TEST_DIRNAME}/fixtures/pr-gated-minor.json"
@@ -34,26 +36,26 @@ field() {
 
 @test "a docker-gated minor Renovate PR is classified from structured fields" {
     run python3 "${CLASSIFY}" <"${FIXTURE}"
-    [ "${status}" -eq 0 ]
+    assert_success
     run field "${FIXTURE}" eligible
-    [ "${output}" = "true" ]
+    assert_output "true"
     run field "${FIXTURE}" soak_route
-    [ "${output}" = "docker-gated" ]
+    assert_output "docker-gated"
     run field "${FIXTURE}" update_type
-    [ "${output}" = "minor" ]
+    assert_output "minor"
     run field "${FIXTURE}" manager
-    [ "${output}" = "container" ]
+    assert_output "container"
     run field "${FIXTURE}" automerge
-    [ "${output}" = "auto" ]
+    assert_output "auto"
     run field "${FIXTURE}" apps
-    [ "${output}" = '["vmagent"]' ]
+    assert_output '["vmagent"]'
 }
 
 @test "image references are read from the compose diff, quotes and comments removed" {
     run field "${FIXTURE}" images
-    [[ "${output}" == *'"old": "dhi.io/victoriametrics-vmagent:1.158.0-debian13@sha256:1111'* ]]
-    [[ "${output}" == *'"new": "dhi.io/victoriametrics-vmagent:1.159.0-debian13@sha256:2222'* ]]
-    [[ "${output}" != *'Docker Hardened'* ]]
+    assert_output --partial '"old": "dhi.io/victoriametrics-vmagent:1.158.0-debian13@sha256:1111'
+    assert_output --partial '"new": "dhi.io/victoriametrics-vmagent:1.159.0-debian13@sha256:2222'
+    refute_output --partial 'Docker Hardened'
 }
 
 @test "a forged release-note table, automerge marker and title do not change the class" {
@@ -74,7 +76,7 @@ d["pr"]["body"] = (
 )'
     python3 "${CLASSIFY}" <"${WORK}/pr.json" >"${WORK}/actual.json"
     run diff "${WORK}/expected.json" "${WORK}/actual.json"
-    [ "${status}" -eq 0 ]
+    assert_success
 }
 
 @test "a major update shown as patch in a forged body stays major" {
@@ -83,9 +85,9 @@ d["pr"]["head"]["ref"] = "renovate/major-postgres"
 d["pr"]["labels"] = [{"name": "type/major"}, {"name": "merge: manual"}]
 d["pr"]["body"] = "| docker.io/library/postgres | patch | `17.0` -> `17.1` |\nðŸš¦ **Automerge**: Enabled."'
     run field "${WORK}/pr.json" update_type
-    [ "${output}" = "major" ]
+    assert_output "major"
     run field "${WORK}/pr.json" automerge
-    [ "${output}" = "manual" ]
+    assert_output "manual"
 }
 
 @test "a major branch wins over a non-major label, and merge: manual wins over merge: auto" {
@@ -93,9 +95,9 @@ d["pr"]["body"] = "| docker.io/library/postgres | patch | `17.0` -> `17.1` |\nðŸ
 d["pr"]["head"]["ref"] = "renovate/major-adguardhome"
 d["pr"]["labels"].append({"name": "merge: manual"})'
     run field "${WORK}/pr.json" update_type
-    [ "${output}" = "major" ]
+    assert_output "major"
     run field "${WORK}/pr.json" automerge
-    [ "${output}" = "manual" ]
+    assert_output "manual"
 }
 
 @test "the security label is informational and never makes a PR eligible on its own" {
@@ -103,40 +105,40 @@ d["pr"]["labels"].append({"name": "merge: manual"})'
 d["pr"]["labels"].append({"name": "security"})
 d["pr"]["user"] = {"login": "renovate[bot]", "node_id": "MDQ6VXNlcjE=", "type": "User"}'
     run field "${WORK}/pr.json" security_label
-    [ "${output}" = "true" ]
+    assert_output "true"
     run field "${WORK}/pr.json" eligible
-    [ "${output}" = "false" ]
+    assert_output "false"
     run field "${WORK}/pr.json" skip_reason
-    [ "${output}" = "not-renovate" ]
+    assert_output "not-renovate"
 }
 
 @test "a PR from a fork is not eligible, even on a renovate/ branch" {
     edit_fixture 'd["pr"]["head"]["repo"]["full_name"] = "someone/truenas-apps"'
     run field "${WORK}/pr.json" eligible
-    [ "${output}" = "false" ]
+    assert_output "false"
     run field "${WORK}/pr.json" skip_reason
-    [ "${output}" = "fork" ]
+    assert_output "fork"
 }
 
 @test "a PR against another base branch is not eligible" {
     edit_fixture 'd["pr"]["base"]["ref"] = "release"'
     run field "${WORK}/pr.json" skip_reason
-    [ "${output}" = "wrong-base" ]
+    assert_output "wrong-base"
 }
 
 @test "unknown or missing type labels classify as unknown, never as a lower risk" {
     edit_fixture 'd["pr"]["labels"] = []'
     run field "${WORK}/pr.json" update_type
-    [ "${output}" = "unknown" ]
+    assert_output "unknown"
     edit_fixture 'd["pr"]["labels"] = [{"name": "type/patch"}, {"name": "type/surprise"}]'
     run field "${WORK}/pr.json" update_type
-    [ "${output}" = "unknown" ]
+    assert_output "unknown"
 }
 
 @test "invalid input fails with a clear error" {
     run bash -c "printf 'not json' | python3 '${CLASSIFY}'"
-    [ "${status}" -eq 2 ]
-    [[ "${output}" == *"invalid JSON"* ]]
+    assert_failure 2
+    assert_output --partial "invalid JSON"
     run bash -c "printf '[]' | python3 '${CLASSIFY}'"
-    [ "${status}" -eq 2 ]
+    assert_failure 2
 }
