@@ -17,9 +17,12 @@ plain text instead of being filtered as Markdown:
 - mentions (@user, @org/team) cannot notify anyone, and issue and PR
   references (#123, owner/repo#123, GH-123) cannot create cross-reference
   events in other threads;
-- every Markdown-active character is escaped, so the text cannot form code
-  spans, emphasis, reference links, images, tables or fences, or break out of
-  its quote block.
+- every Markdown-active character is escaped, and line-start block markers
+  (headings, list items, setext underlines, thematic breaks, indentation) are
+  neutralised, so the text cannot form code spans, emphasis, reference links,
+  images, tables, fences, headings or lists, or break out of its quote block;
+- allowlisted links are rendered as explicit links with an angle-bracket
+  destination, so every character of the URL is kept.
 
 CLI: reads {"text": str, "allowed_urls": [str], "max_len": int,
 "block": bool} on stdin and writes the result on stdout.
@@ -35,9 +38,18 @@ AI_HEADING = "AI-written, unverified"
 
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.DOTALL)
 HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
-IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)]*\)")
-LINK = re.compile(r"\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
-BARE_URL = re.compile(r"(?<![A-Za-z0-9])(?:https?://|www\.)[^\s<>\"'`]+", re.IGNORECASE)
+# Bounded quantifiers keep these linear on hostile input such as a long run
+# of "[" characters.
+IMAGE = re.compile(r"!\[[^\]\n]{0,256}\]\([^)]{0,2048}\)")
+LINK = re.compile(r"\[([^\]\n]{0,256})\]\(\s{0,8}<?([^)\s>]{1,2048})>?(?:\s+\"[^\"\n]{0,256}\")?\s{0,8}\)")
+# The whole candidate up to whitespace: GitHub's autolinker may continue past
+# characters such as an apostrophe, so a shorter match could hide a host.
+BARE_URL = re.compile(r"(?<![A-Za-z0-9])(?:https?://|www\.)\S{1,2048}", re.IGNORECASE)
+TRAILING_PUNCT = ".,;:!?)'\""
+SAFE_DEST = re.compile(r"^[^\s<>]+$")
+# Line-start markers that would make a heading, list, setext underline or
+# thematic break inside the quote block.
+BLOCK_START = re.compile(r"^[ \t]*(?:([#+=-])|(\d{1,9})([.)]))", re.MULTILINE)
 # A colon that starts "//" (even an escaped "\/") is a URL scheme separator.
 SCHEME_SEP = re.compile(r":(?=\\*/)")
 WWW = re.compile(r"(?<![A-Za-z0-9])(www)(?=\\*\.)", re.IGNORECASE)
@@ -49,7 +61,7 @@ GH_REF = re.compile(r"\b(GH)-(?=\d)", re.IGNORECASE)
 # "!" too: before a restored link token it would make that link an image.
 MARKDOWN_ACTIVE = re.compile(r"([\\`*_\[\]|~!])")
 # Bounds the work on huge inputs; the visible cap below is the real limit.
-MAX_INPUT = 65536
+MAX_INPUT = 16384
 TOKEN = re.compile(r"\x00(\d+)\x00")
 
 
@@ -57,8 +69,19 @@ def _strip_controls(text):
     return "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch)[0] != "C")
 
 
-def _normalise_url(url):
-    return url.strip().rstrip(".,;:!?")
+def _link(label, url):
+    """An explicit link; the angle brackets keep every character of the URL."""
+    return f"[{label}](<{url}>)"
+
+
+def _block_safe(text):
+    """Escape line-start block markers and drop indentation (no code blocks)."""
+    def fix(match):
+        if match.group(1):
+            return "\\" + match.group(1)
+        return match.group(2) + "\\" + match.group(3)
+
+    return BLOCK_START.sub(fix, re.sub(r"^[ \t]+", "", text, flags=re.MULTILINE))
 
 
 def _inert(text):
@@ -80,7 +103,7 @@ def sanitize(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
     """
     if not isinstance(text, str):
         return ""
-    allowed = {_normalise_url(url) for url in allowed_urls if isinstance(url, str)}
+    allowed = {url.strip() for url in allowed_urls if isinstance(url, str) and SAFE_DEST.match(url.strip())}
 
     text = _strip_controls(text.replace("\r\n", "\n").replace("\r", "\n"))
     text = HTML_COMMENT.sub("", text)
@@ -99,18 +122,21 @@ def sanitize(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
         return f"\x00{len(tokens) - 1}\x00"
 
     def link(match):
-        label, url = match.group(1).strip(), _normalise_url(match.group(2))
+        # An explicit destination is compared exactly: its punctuation is part
+        # of the URL.
+        label, url = match.group(1).strip(), match.group(2)
         if url in allowed:
-            shown = label or url
-            return token(f"[{_inert(label) or url}]({url})", len(shown))
+            return token(_link(_inert(label or url), url), len(label or url))
         marker = f"{label} (link removed)" if label else "(link removed)"
         return token(_inert(marker), len(marker))
 
     def bare(match):
-        url = _normalise_url(match.group(0))
-        if url in allowed:
-            return token(url, len(url)) + match.group(0)[len(url):]
-        return match.group(0)
+        candidate = match.group(0)
+        trimmed = candidate.rstrip(TRAILING_PUNCT)
+        for url in (candidate, trimmed):
+            if url and url in allowed:
+                return token(_link(_inert(url), url), len(url)) + candidate[len(url):]
+        return candidate
 
     text = LINK.sub(link, text)
     text = BARE_URL.sub(bare, text)
@@ -127,7 +153,7 @@ def sanitize(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
             break
         out.append(markdown if markdown is not None else _inert(part))
         budget -= visible
-    return "".join(out)
+    return _block_safe("".join(out))
 
 def render_block(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
     """Render sanitized text as a quote block under the fixed AI heading.

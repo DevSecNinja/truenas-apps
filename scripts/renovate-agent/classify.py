@@ -88,19 +88,30 @@ def _images(files):
         patch = item.get("patch")
         if not isinstance(path, str) or not isinstance(patch, str) or not COMPOSE_PATH.match(path):
             continue
+        # Pair removed and added image lines only within one contiguous change
+        # block, so an image from one service is never paired with another's.
         removed, added = [], []
+
+        def flush():
+            for index in range(max(len(removed), len(added))):
+                changes.append(
+                    {
+                        "file": path,
+                        "old": removed[index] if index < len(removed) else None,
+                        "new": added[index] if index < len(added) else None,
+                    }
+                )
+            removed.clear()
+            added.clear()
+
         for line in patch.splitlines():
+            if not line.startswith(("+", "-")):
+                flush()
+                continue
             match = IMAGE_LINE.match(line)
             if match:
                 (removed if match.group(1) == "-" else added).append(match.group(2))
-        for index in range(max(len(removed), len(added))):
-            changes.append(
-                {
-                    "file": path,
-                    "old": removed[index] if index < len(removed) else None,
-                    "new": added[index] if index < len(added) else None,
-                }
-            )
+        flush()
     return changes
 
 

@@ -163,3 +163,10 @@ d["pr"]["user"] = {"login": "renovate[bot]", "node_id": "MDQ6VXNlcjE=", "type": 
     assert_success
     [[ "${output}" -ge 1 ]] || fail "expected at least one automerge: false rule, got: ${output}"
 }
+
+@test "image changes are paired per change block, never across services" {
+    # One service drops its image for a build; another updates its tag.
+    edit_fixture 'd["files"] = [{"filename": "services/app/compose.yaml", "patch": "@@ -3,3 +3,3 @@\n   cache:\n-    image: redis:7\n+    build: .\n   web:\n@@ -9,3 +9,3 @@\n   worker:\n-    image: alpine:3.20\n+    image: alpine:3.21\n"}]'
+    run field "${WORK}/pr.json" images
+    assert_output '[{"file": "services/app/compose.yaml", "new": null, "old": "redis:7"}, {"file": "services/app/compose.yaml", "new": "alpine:3.21", "old": "alpine:3.20"}]'
+}
