@@ -95,7 +95,20 @@ ZWSP=$(printf '\xe2\x80\x8b')
 
 @test "reference-style links and images cannot form" {
     run sanitize $'[go][x] ![go][x]\n\n[x]: //evil.example.test/path'
-    assert_output $'\\[go\\]\\[x\\] !\\[go\\]\\[x\\]\n\n\\[x\\]: //evil.example.test/path'
+    assert_output $'\\[go\\]\\[x\\] \\!\\[go\\]\\[x\\]\n\n\\[x\\]: //evil.example.test/path'
+}
+
+@test "an exclamation mark cannot turn an allowlisted link into an image" {
+    run sanitize $'![pixel](\nhttps://evidence.example.test/pixel.png)' 'https://evidence.example.test/pixel.png'
+    assert_output ''
+    run sanitize '!![drop](x)[pixel](https://evidence.example.test/pixel.png)' 'https://evidence.example.test/pixel.png'
+    # ![drop](x) is dropped as an image; the escaped "!" leaves a plain link.
+    assert_output '\![pixel](https://evidence.example.test/pixel.png)'
+}
+
+@test "generated link markers count toward the visible length cap" {
+    run sanitize "$(printf '[](x)%.0s' {1..120})" '' 20
+    assert_output "(link removed)$(printf '\xe2\x80\xa6')"
 }
 
 @test "unmatched backticks and emphasis cannot keep a mention or reference live" {

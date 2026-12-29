@@ -5,7 +5,9 @@ Standard library only (RAS-10). Release notes, PR bodies, dashboard text and
 Copilot verdicts are attacker-influenceable, so the text is rendered as inert
 plain text instead of being filtered as Markdown:
 
-- the length is capped first, so truncation cannot undo a later step;
+- the visible length is capped per segment: plain text is cut before it is
+  escaped and generated links or markers are kept or dropped whole, so
+  truncation cannot undo a later step;
 - raw HTML and HTML comments are removed, so hidden markers and tags cannot
   be planted, and control characters are dropped;
 - images are dropped (no tracking pixels), and links survive only when their
@@ -33,7 +35,7 @@ AI_HEADING = "AI-written, unverified"
 
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.DOTALL)
 HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
-IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)")
+IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)]*\)")
 LINK = re.compile(r"\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
 BARE_URL = re.compile(r"(?<![A-Za-z0-9])(?:https?://|www\.)[^\s<>\"'`]+", re.IGNORECASE)
 # A colon that starts "//" (even an escaped "\/") is a URL scheme separator.
@@ -44,7 +46,10 @@ WWW = re.compile(r"(?<![A-Za-z0-9])(www)(?=\\*\.)", re.IGNORECASE)
 MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=[A-Za-z0-9])")
 ISSUE_REF = re.compile(r"#(?=\d)")
 GH_REF = re.compile(r"\b(GH)-(?=\d)", re.IGNORECASE)
-MARKDOWN_ACTIVE = re.compile(r"([\\`*_\[\]|~])")
+# "!" too: before a restored link token it would make that link an image.
+MARKDOWN_ACTIVE = re.compile(r"([\\`*_\[\]|~!])")
+# Bounds the work on huge inputs; the visible cap below is the real limit.
+MAX_INPUT = 65536
 TOKEN = re.compile(r"\x00(\d+)\x00")
 
 
@@ -80,37 +85,49 @@ def sanitize(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
     text = _strip_controls(text.replace("\r\n", "\n").replace("\r", "\n"))
     text = HTML_COMMENT.sub("", text)
     text = HTML_TAG.sub("", text)
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    if max_len is not None and len(text) > max_len:
-        text = text[: max(0, max_len - 1)].rstrip() + "\u2026"
+    text = re.sub(r"\n{3,}", "\n\n", text[:MAX_INPUT]).strip()
     text = IMAGE.sub("", text)
 
     # Links are swapped for placeholders, rendered by this function, so the
     # escaping below cannot break them. Control characters, including NUL,
-    # were removed above, so a placeholder cannot collide with input.
+    # were removed above, so a placeholder cannot collide with input. Each
+    # token keeps its visible length for the length cap.
     tokens = []
 
-    def token(markdown):
-        tokens.append(markdown)
+    def token(markdown, visible):
+        tokens.append((markdown, visible))
         return f"\x00{len(tokens) - 1}\x00"
 
     def link(match):
         label, url = match.group(1).strip(), _normalise_url(match.group(2))
         if url in allowed:
-            return token(f"[{_inert(label) or url}]({url})")
-        return token(f"{_inert(label)} (link removed)" if label else "(link removed)")
+            shown = label or url
+            return token(f"[{_inert(label) or url}]({url})", len(shown))
+        marker = f"{label} (link removed)" if label else "(link removed)"
+        return token(_inert(marker), len(marker))
 
     def bare(match):
         url = _normalise_url(match.group(0))
         if url in allowed:
-            return token(url) + match.group(0)[len(url):]
+            return token(url, len(url)) + match.group(0)[len(url):]
         return match.group(0)
 
     text = LINK.sub(link, text)
     text = BARE_URL.sub(bare, text)
-    parts = TOKEN.split(text)
+
     # TOKEN.split alternates plain text and placeholder indexes.
-    return "".join(tokens[int(part)] if index % 2 else _inert(part) for index, part in enumerate(parts))
+    out, budget = [], max_len if max_len is not None else float("inf")
+    for index, part in enumerate(TOKEN.split(text)):
+        markdown, visible = tokens[int(part)] if index % 2 else (None, len(part))
+        if visible > budget:
+            if markdown is None:
+                out.append(_inert(part[: max(0, int(budget) - 1)].rstrip()))
+            if budget >= 1:
+                out.append("\u2026")
+            break
+        out.append(markdown if markdown is not None else _inert(part))
+        budget -= visible
+    return "".join(out)
 
 def render_block(text, allowed_urls=(), max_len=DEFAULT_MAX_LEN):
     """Render sanitized text as a quote block under the fixed AI heading.

@@ -209,6 +209,7 @@ test("renovate_compatibility: Meilisearch major, minor and patch updates explici
             matchPackageNames: [packageName],
             matchUpdateTypes: ["major", "minor", "patch"],
             automerge: false,
+            addLabels: ["merge: manual"],
         });
     }
 });
@@ -228,6 +229,7 @@ test("renovate_compatibility: every Pocket image is ungrouped and requires revie
             matchFileNames: [fileName],
             automerge: false,
             groupName: null,
+            addLabels: ["merge: manual"],
         });
     }
 });
