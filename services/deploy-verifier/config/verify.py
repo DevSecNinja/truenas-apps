@@ -28,7 +28,8 @@ import urllib.request
 from datetime import datetime, timezone
 
 SCHEMA = 1
-APP_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+# The app keys DCCD writes (scripts/dccd.sh, json_name_array), lower case.
+APP_NAME = re.compile(r"^[a-z0-9_][a-z0-9._-]{0,62}$")
 IMAGE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
@@ -37,12 +38,11 @@ SOFT = ("errors-5x", "gatus-red")
 INCONCLUSIVE = ("logs-unreachable", "gatus-unreachable", "health-starting")
 RANK = {"noop": 0, "pass": 1, "inconclusive": 2, "soft-fail": 3, "fail": 4}
 
-# Docker health and status values that count as healthy. One-shot containers
-# (init, db-backup) exit by design; DCCD's `up --wait` already failed the
-# deploy if one of them exited non-zero.
+# Docker health values that count as healthy for a running container. Only a
+# completed one-shot (restart policy "no", exit code 0) may be stopped; any
+# other stopped container is unhealthy, including a service that passed
+# `up --wait` and then exited.
 RUNNING_OK = {"healthy", "none"}
-DONE_STATES = {"exited", "created"}
-BAD_STATES = {"restarting", "dead", "removing", "paused"}
 
 
 def env(name, default):
@@ -104,44 +104,74 @@ class Logs:
         self.timeout = timeout
 
     def count(self, app, start, end):
-        projects = f'"{app}","ix-{app}"'
+        projects = ",".join(f'"{p}"' for p in projects_of(app))
         query = (
             f"_time:[{iso(start)}, {iso(end)}) compose_project:in({projects}) "
             f"{self.ERROR_FILTER} | stats count() errors"
         )
         url = self.base_url + "/select/logsql/stats_query?" + urllib.parse.urlencode({"query": query, "time": iso(end)})
         data = http_json(url, self.timeout)
-        results = (data.get("data") or {}).get("result") or []
+        # Anything but a successful vector is unusable, never zero errors.
+        body = data.get("data") if isinstance(data, dict) and data.get("status") == "success" else None
+        if not isinstance(body, dict) or body.get("resultType") != "vector" or not isinstance(body.get("result"), list):
+            raise ValueError("unexpected stats_query response")
         total = 0
-        for item in results:
-            value = (item.get("value") or [None, "0"])[1]
-            total += int(float(value))
+        for item in body["result"]:
+            value = item.get("value") if isinstance(item, dict) else None
+            if not isinstance(value, list) or len(value) != 2:
+                raise ValueError("unexpected stats_query sample")
+            total += int(float(value[1]))
         return total
 
 
 def gatus_states(base_url, timeout):
     """Map Gatus endpoint name to the success flags of its last results."""
     url = base_url.rstrip("/") + "/api/v1/endpoints/statuses?" + urllib.parse.urlencode({"pageSize": 3})
+    data = http_json(url, timeout)
+    if not isinstance(data, list):
+        raise ValueError("unexpected Gatus statuses response")
     states = {}
-    for endpoint in http_json(url, timeout) or []:
-        name = endpoint.get("name")
-        if not isinstance(name, str):
-            continue
-        results = [r.get("success") is True for r in (endpoint.get("results") or [])][-3:]
-        states.setdefault(name, []).extend(results)
+    for endpoint in data:
+        if not isinstance(endpoint, dict) or not isinstance(endpoint.get("name"), str):
+            raise ValueError("unexpected Gatus endpoint")
+        results = endpoint.get("results")
+        if not isinstance(results, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("success"), bool) for r in results
+        ):
+            raise ValueError("unexpected Gatus results")
+        states.setdefault(endpoint["name"], []).extend(r["success"] for r in results[-3:])
     return states
 
 
+def projects_of(app):
+    """Compose project names for an app; mirrors deploy_truenas_app in dccd.sh."""
+    return [app, f"ix-{app.lstrip('_')}"]
+
+
+def container_name(container):
+    """Docker's .Name has a leading slash; Gatus endpoints use the bare name."""
+    name = container.get("name")
+    return name.lstrip("/") if isinstance(name, str) else None
+
+
 def app_containers(state, app):
-    projects = {app, f"ix-{app}"}
+    projects = set(projects_of(app))
     return [c for c in state.get("containers") or [] if isinstance(c, dict) and c.get("project") in projects]
+
+
+def completed_one_shot(container):
+    return (
+        container.get("status") == "exited"
+        and container.get("exit_code") == 0
+        and container.get("restart_policy") in ("no", "")
+    )
 
 
 def check_app(app, value, state, previous, logs, gatus, now, cfg):
     reasons = []
     containers = app_containers(state, app)
     started = state.get("started_at") or now
-    prev_by_name = {c.get("name"): c for c in (previous or {}).get("containers") or [] if isinstance(c, dict)}
+    prev_by_name = {container_name(c): c for c in (previous or {}).get("containers") or [] if isinstance(c, dict)}
 
     if value != "deployed":
         reasons.append("deploy-failed")
@@ -155,15 +185,13 @@ def check_app(app, value, state, previous, logs, gatus, now, cfg):
         if created is not None and created >= started:
             recreated += 1
         status, health = container.get("status"), container.get("health")
-        if status in BAD_STATES or health == "unhealthy":
-            unhealthy += 1
+        if status == "running" and health in RUNNING_OK:
+            pass
         elif status == "running" and health == "starting":
             starting += 1
-        elif status == "running" and health not in RUNNING_OK:
+        elif not completed_one_shot(container):
             unhealthy += 1
-        elif status not in DONE_STATES and status != "running":
-            unhealthy += 1
-        before = prev_by_name.get(container.get("name"))
+        before = prev_by_name.get(container_name(container))
         restarts = container.get("restarts") if isinstance(container.get("restarts"), int) else 0
         if before and before.get("created") == container.get("created"):
             delta = restarts - (before.get("restarts") if isinstance(before.get("restarts"), int) else 0)
@@ -198,7 +226,7 @@ def check_app(app, value, state, previous, logs, gatus, now, cfg):
         reasons.append("gatus-unreachable")
     else:
         for container in containers:
-            results = gatus.get(container.get("name"))
+            results = gatus.get(container_name(container))
             if results:
                 endpoints += 1
                 if not all(results[-3:]):
@@ -246,19 +274,27 @@ def verify(state, previous, logs, gatus_url, now, cfg):
     if not isinstance(state, dict):
         report["reasons"] = ["state-missing"]
         return report
-    if state.get("schema") != 1 or not isinstance(state.get("finished_at"), int):
+    apps, result = state.get("apps"), state.get("result")
+    if (
+        state.get("schema") != 1
+        or not isinstance(state.get("finished_at"), int)
+        or not isinstance(state.get("started_at"), int)
+        or state["finished_at"] > now + 300
+        or not isinstance(apps, dict)
+        or any(value not in ("deployed", "failed") for value in apps.values())
+        or result not in ("success", "failure", "noop")
+        or not isinstance(state.get("containers"), list)
+    ):
         report["reasons"] = ["state-invalid"]
         return report
     for key in ("commit", "previous_commit"):
         value = state.get(key)
         report[key] = value if isinstance(value, str) and SHA.match(value) else None
-    result = state.get("result")
-    report["deploy_result"] = result if result in ("success", "failure", "noop") else None
+    report["deploy_result"] = result
     if now - state["finished_at"] > cfg["max_state_age"]:
         report["reasons"] = ["state-stale"]
         return report
 
-    apps = state.get("apps") if isinstance(state.get("apps"), dict) else {}
     invalid = [name for name in apps if not isinstance(name, str) or not APP_NAME.match(name)]
     if invalid:
         report["reasons"] = ["state-invalid"]
@@ -317,8 +353,10 @@ def main():
     try:
         write_atomic(report_file, report)
         # Keep the snapshot for the next run's restart comparison, but never
-        # replace a newer one with an older or invalid state.
-        if isinstance(state, dict) and isinstance(state.get("finished_at"), int):
+        # replace a newer one with an older state or promote one that failed
+        # validation.
+        promotable = not any(r in ("state-missing", "state-invalid") for r in report["reasons"])
+        if promotable and isinstance(state, dict) and isinstance(state.get("finished_at"), int):
             prev_finished = (previous or {}).get("finished_at") if isinstance(previous, dict) else None
             if not isinstance(prev_finished, int) or state["finished_at"] > prev_finished:
                 write_atomic(previous_file, state)

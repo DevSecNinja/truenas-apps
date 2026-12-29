@@ -7,7 +7,9 @@ with the previous snapshot, counts error lines in VictoriaLogs and reads Gatus
 endpoint statuses, then writes a local report of enums, reason codes, counts
 and image references.
 
-**Status:** implemented, first deployment pending. This change adds only the
+**Status:** implemented; adoption pending the owner's review of the image risk
+report (see [Upstream Dependency Maintenance](#upstream-dependency-maintenance)),
+so the rollout is not cleared yet. This change adds only the
 reader. Later pull requests make DCCD start it after every run and add the
 publisher, which turns the report into GitHub commit statuses through the
 verifier GitHub App and a Gatus push.
@@ -87,7 +89,7 @@ for log lines.
 
 | Path | Classification | Coverage |
 | - | - | - |
-| `./data/state/previous.json` | Regeneratable cache: a copy of an earlier `deploy-state.json`. Losing it only makes the next run compare restart counts against zero | vm-pool 3-layer |
+| `./data/state/previous.json` | Regeneratable cache: a copy of an earlier `deploy-state.json`. A missing, invalid or older snapshot never replaces it. Losing it only makes the next run compare restart counts against zero | vm-pool 3-layer |
 | `./data/report/result.json` | Regeneratable cache: rewritten on every run | vm-pool 3-layer |
 
 There is no database and no backup sidecar. See
@@ -97,18 +99,21 @@ The UID/GID is in [App Service Accounts](../INFRASTRUCTURE.md#app-service-accoun
 ## Checks and Outcomes
 
 The reader checks every app the DCCD run deployed. Containers belong to an app
-when their Compose project is `<app>` or `ix-<app>`.
+when their Compose project is `<app>` or `ix-<app>` with any leading
+underscore stripped, as in `dccd.sh` (`deploy_truenas_app`): `_bootstrap`
+matches `ix-bootstrap`. Docker container names start with `/`; the reader
+strips it before matching Gatus endpoint names and the previous snapshot.
 
 | Check | Rule | Reason code | Outcome |
 | - | - | - | - |
 | Deploy result | DCCD reported the app as `failed` | `deploy-failed` | fail |
 | Containers present | No container for the app | `missing` | fail |
-| Health | Status `restarting`, `dead`, `removing` or `paused`, or health `unhealthy`. Exited one-shots are fine | `unhealthy` | fail |
+| Health | A running container is fine with health `healthy` or `none`. Any other container counts, running with health `unhealthy` or stopped, unless it is a completed one-shot: status `exited`, exit code `0` and restart policy `no` | `unhealthy` | fail |
 | Restarts | Restart count rose since the previous snapshot (any restart of a recreated container) | `restarts-rising` | fail |
 | Health | Running with health `starting` | `health-starting` | inconclusive |
 | Error lines | Lines with the words error, fatal or panic (case-insensitive, fixed LogsQL template) since the run started, above max(20, 5 × the hourly 24 h baseline scaled to the window) | `errors-5x` | soft-fail |
 | Gatus | An endpoint named like one of the app's containers failed any of its last 3 results | `gatus-red` | soft-fail |
-| Signals | VictoriaLogs or Gatus unreachable or returned an unexpected format | `logs-unreachable`, `gatus-unreachable` | inconclusive |
+| Signals | VictoriaLogs or Gatus unreachable, or an answer in another shape: from VictoriaLogs anything but a successful vector, or a sample without a value; from Gatus anything but a list of endpoints with a name and boolean results. Never counted as zero errors or zero checks | `logs-unreachable`, `gatus-unreachable` | inconclusive |
 
 The app's outcome is the worst of its reasons. The overall outcome is the worst
 app outcome, with these run-level cases:
@@ -120,6 +125,13 @@ app outcome, with these run-level cases:
 | soft-fail | Host-local checks passed, but an internet-influenceable signal failed. Never a revert on its own |
 | inconclusive | A signal was unavailable, or the deploy state is `state-missing`, `state-stale` (finished over 2 hours ago) or `state-invalid` |
 | noop | DCCD ran but deployed nothing (heartbeat) |
+
+`state-invalid` covers a deploy state with a wrong `schema`, a missing or
+non-integer `started_at` or `finished_at`, a `finished_at` more than 5 minutes
+in the future, `apps` missing or not an object, an app value other than
+`deployed` or `failed`, an app key outside the safe name pattern, a `result`
+other than `success`, `failure` or `noop`, or `containers` that is not a list.
+A missing or invalid snapshot never replaces `previous.json`.
 
 The container's log prints one summary line, for example
 `deploy-verifier: pass (example=pass); reasons: none`.
@@ -189,12 +201,22 @@ publisher holds the verifier GitHub App key and the Gatus push token.
 ## Upstream Dependency Maintenance
 
 Per [Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance).
-Both images use the same pinned digests as the TREK exporter, already reviewed
-there; see [TREK exporter: Upstream Dependency Maintenance](trek-export.md#upstream-dependency-maintenance).
+
+| Image | Evidence | Decision |
+| - | - | - |
+| `dhi.io/python:3.14-debian13@sha256:ae5650b3446e4af6b9e812cf3dd87d057c3c9a58b496a789a6faf452d60ba5a9` | The digest `trek-export` currently runs. The [TREK exporter review](trek-export.md#upstream-dependency-maintenance) documents an older digest (`sha256:380cda…`, 2026-12-13), so it does not cover this one. The weekly Image Security workflow scanned this exact digest on 2026-12-28 ([run 52378830309](https://github.com/DevSecNinja/truenas-apps/actions/runs/52378830309)): the blocking gate (no fixable CRITICAL) passed. The HIGH/CRITICAL risk report is in that run's job summary and has not been reviewed for this app yet | **Pending** the owner's review of that risk report |
+| `docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d` | Same pinned digest as the other init containers in this repository | Reused |
+
 The reader uses the Python standard library only, so there are no third-party
 packages to track. Only `svlnas` (amd64) runs this stack.
 
 ## First-Run Setup
+
+<!-- dprint-ignore -->
+!!! danger "Do not execute yet"
+    This rollout waits for the owner's review of the image risk report in
+    [Upstream Dependency Maintenance](#upstream-dependency-maintenance). Do
+    not run these steps until that adoption gate is cleared.
 
 Prerequisites:
 

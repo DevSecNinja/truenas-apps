@@ -4,7 +4,8 @@
 Usage: stub_server.py CONFIG_JSON PORT_FILE REQUEST_LOG
 
 CONFIG_JSON: {"errors": int, "baseline": int, "baseline_marker": str,
-"gatus": [...], "logs_status": int}. A stats_query whose time range starts at
+"gatus": [...], "logs_status": int, "logs_body": any}. logs_body replaces
+a successful stats_query answer. A stats_query whose time range starts at
 baseline_marker gets "baseline", any other gets "errors". Every request line
 (method, path and decoded query) is appended to REQUEST_LOG as JSON.
 """
@@ -40,6 +41,8 @@ class Handler(BaseHTTPRequestHandler):
             status = config.get("logs_status", 200)
             if status != 200:
                 return self.reply(status, {"error": "down"})
+            if "logs_body" in config:
+                return self.reply(200, config["logs_body"])
             marker = config.get("baseline_marker", "")
             count = config["baseline"] if marker and f"_time:[{marker}," in query.get("query", "") else config["errors"]
             return self.reply(200, {"status": "success", "data": {"resultType": "vector", "result": [

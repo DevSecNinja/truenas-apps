@@ -41,15 +41,18 @@ d = {
     "result": "success", "previous_commit": "a" * 40, "commit": "b" * 40, "app_filter": [],
     "apps": {"echo-server": "deployed"},
     "containers": [
-        {"project": "ix-echo-server", "service": "echo-server", "name": "echo-server",
+        {"project": "ix-echo-server", "service": "echo-server", "name": "/echo-server",
          "image": "docker.io/mendhak/http-https-echo:39@sha256:" + "c" * 64, "image_id": "sha256:" + "d" * 64,
-         "created": ts(now - 500), "status": "running", "health": "healthy", "restarts": 0},
-        {"project": "ix-echo-server", "service": "echo-server-init", "name": "echo-server-init",
+         "created": ts(now - 500), "status": "running", "health": "healthy", "restarts": 0,
+         "exit_code": 0, "restart_policy": "unless-stopped"},
+        {"project": "ix-echo-server", "service": "echo-server-init", "name": "/echo-server-init",
          "image": "docker.io/library/busybox:1.38.0", "image_id": "sha256:" + "e" * 64,
-         "created": ts(now - 520), "status": "exited", "health": "none", "restarts": 0},
-        {"project": "ix-other", "service": "other", "name": "other",
+         "created": ts(now - 520), "status": "exited", "health": "none", "restarts": 0,
+         "exit_code": 0, "restart_policy": "no"},
+        {"project": "ix-other", "service": "other", "name": "/other",
          "image": "docker.io/library/nginx:1", "image_id": "sha256:" + "f" * 64,
-         "created": ts(now - 90000), "status": "running", "health": "unhealthy", "restarts": 9},
+         "created": ts(now - 90000), "status": "running", "health": "unhealthy", "restarts": 9,
+         "exit_code": 0, "restart_policy": "always"},
     ],
 }
 exec(sys.argv[3])
@@ -123,7 +126,7 @@ GET /select/logsql/stats_query'
 @test "a restart count that rose since the previous snapshot is a hard failure" {
     run_verify
     cp "${WORK}/deploy-state.json" "${WORK}/previous.json"
-    write_state 'd["finished_at"] += 1800; d["containers"][0]["restarts"] = 3'
+    write_state 'd["finished_at"] = now - 60; d["containers"][0]["restarts"] = 3'
     run_verify
     run report 'r["apps"]["echo-server"]["reasons"], r["apps"]["echo-server"]["restarts_rose"]'
     assert_output '[["restarts-rising"], 1]'
@@ -226,4 +229,66 @@ GET /select/logsql/stats_query'
     assert_output '3148:3148'
     run yq -r '.services."deploy-verifier-init".network_mode' "${COMPOSE}"
     assert_output 'none'
+}
+
+@test "a full run with _bootstrap maps it to the ix-bootstrap project" {
+    write_state 'd["apps"]["_bootstrap"] = "deployed"; d["containers"].append({"project": "ix-bootstrap", "service": "arr-egress-init", "name": "/arr-egress-init", "image": "docker.io/library/busybox:1.38.0", "image_id": "sha256:" + "a" * 64, "created": d["containers"][0]["created"], "status": "exited", "health": "none", "restarts": 0, "exit_code": 0, "restart_policy": "no"})'
+    run_verify
+    run report 'r["outcome"], r["apps"]["_bootstrap"]["outcome"], r["apps"]["_bootstrap"]["containers"]'
+    assert_output '["pass", "pass", 1]'
+    run grep -c 'compose_project:in(\\"_bootstrap\\",\\"ix-bootstrap\\")' "${WORK}/requests.log"
+    assert_output 2
+}
+
+@test "only a completed one-shot may be stopped" {
+    # A service that passed up --wait and then exited, even with code 0.
+    write_state 'd["containers"][0].update(status="exited", exit_code=0)'
+    run_verify
+    run report 'r["apps"]["echo-server"]["reasons"]'
+    assert_output '["unhealthy"]'
+    # A one-shot that exited non-zero.
+    write_state 'd["containers"][1]["exit_code"] = 1'
+    run_verify
+    run report 'r["apps"]["echo-server"]["reasons"]'
+    assert_output '["unhealthy"]'
+}
+
+@test "incomplete or malformed deploy states are invalid and never become the baseline" {
+    python3 -c 'import json, sys; json.dump({"schema": 1, "finished_at": int(sys.argv[2]) - 60}, open(sys.argv[1], "w"))' \
+        "${WORK}/deploy-state.json" "${NOW}"
+    run_verify
+    run report 'r["outcome"], r["reasons"]'
+    assert_output '["inconclusive", ["state-invalid"]]'
+    run test -e "${WORK}/previous.json"
+    assert_failure
+    write_state 'd["result"] = "maybe"'
+    run_verify
+    run report 'r["reasons"]'
+    assert_output '["state-invalid"]'
+    # A future timestamp is invalid too, so it cannot block later snapshots.
+    write_state 'd["finished_at"] = now + 86400'
+    run_verify
+    run report 'r["reasons"]'
+    assert_output '["state-invalid"]'
+    run test -e "${WORK}/previous.json"
+    assert_failure
+}
+
+@test "malformed VictoriaLogs or Gatus answers are inconclusive, never zero" {
+    stub_config 'c["logs_body"] = {}'
+    run_verify
+    run report 'r["apps"]["echo-server"]["reasons"]'
+    assert_output '["logs-unreachable"]'
+    stub_config 'c["logs_body"] = {"status": "success", "data": {"resultType": "vector", "result": [{"metric": {}}]}}'
+    run_verify
+    run report 'r["apps"]["echo-server"]["reasons"]'
+    assert_output '["logs-unreachable"]'
+    stub_config 'c["gatus"] = {}'
+    run_verify
+    run report 'r["apps"]["echo-server"]["reasons"]'
+    assert_output '["gatus-unreachable"]'
+    stub_config 'c["gatus"] = [{"name": "echo-server"}]'
+    run_verify
+    run report 'r["apps"]["echo-server"]["reasons"]'
+    assert_output '["gatus-unreachable"]'
 }
