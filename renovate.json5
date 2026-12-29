@@ -388,5 +388,15 @@
       automerge: false,
       groupName: null,
     },
+    {
+      // The deploy verifier decides whether a deploy passed; a compromised
+      // image could vouch for itself (security review RAS-06).
+      description: "Require exact-artifact review for every deploy verifier image update",
+      matchDatasources: ["docker"],
+      matchFileNames: ["services/deploy-verifier/compose.yaml"],
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
   ],
 }

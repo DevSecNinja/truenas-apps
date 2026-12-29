@@ -25,6 +25,11 @@
       "account_id": 3128,
       "admin_group_member": true
     },
+    "deploy-verifier": {
+      "account_name": "svc-app-deploy-verifier",
+      "account_id": 3148,
+      "admin_group_member": false
+    },
     "dozzle": {
       "account_name": "svc-app-dozzle",
       "account_id": 3109,

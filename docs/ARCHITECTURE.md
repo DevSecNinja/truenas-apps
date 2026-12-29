@@ -582,6 +582,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | airtrail | `airtrail-init` | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config` |
 | changedetection | `changedetection-init` | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=` |
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
+| deploy-verifier | `deploy-verifier-init` | `docker.io/library/busybox:1.38.0`; creates `./data`, `./data/state` and `./data/report` → UID/GID `3148:3148`, mode `0700`; never modifies `./config` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |
 | frigate | `frigate-init` | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`) |
 | gatus | `gatus-init` | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`) |
@@ -1181,7 +1182,8 @@ The query string is not pinned, the same as the Gatus
 ([Victoria: Monitoring Query Router](services/victoria.md#monitoring-query-router)).
 These pairs are not the owner-only [Victoria MCP routers](#victoria-mcp-routers),
 whose access rule is unchanged. `tests/traefik/deploy-verifier-gateway.bats`
-checks the networks, allowlist and routers.
+checks the networks, allowlist and routers. See
+[Deploy verifier](services/deploy-verifier.md) for the reader.
 
 ```mermaid
 flowchart LR

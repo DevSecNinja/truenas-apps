@@ -23,6 +23,7 @@ teardown() {
     "bitwarden|3126|false"
     "changedetection|3131|false"
     "dawarich|3128|true"
+    "deploy-verifier|3148|false"
     "dozzle|3109|false"
     "drawio|3119|false"
     "gatus|3103|false"

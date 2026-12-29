@@ -1,0 +1,112 @@
+---
+# Deploy verifier (Renovate agent, docs/ARCHITECTURE.md "Internal API
+# gateway"): a one-shot reader that checks what DCCD last deployed. It reads
+# DCCD's deploy-state.json, counts error lines in VictoriaLogs (aggregates
+# only, never log lines) and reads Gatus endpoint statuses, all through
+# Traefik's internal-api entrypoint. It holds no keys, has no internet route
+# and writes only a local report of enums, reason codes and counts. A later
+# publisher turns that report into GitHub commit statuses (see README.md).
+services:
+  # Prepares the private runtime roots for the svc-app-deploy-verifier
+  # identity. Never touches ./config (git-tracked).
+  deploy-verifier-init:
+    image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
+    container_name: deploy-verifier-init
+    env_file:
+      - path: ../shared/env/tz.env
+    restart: "no"
+    network_mode: none
+    mem_limit: 64m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN # Assign the runtime directories to svc-app-deploy-verifier.
+      - FOWNER # Tighten permissions after transferring ownership.
+      - DAC_OVERRIDE # Traverse the private directories on subsequent starts.
+    read_only: true
+    command:
+      - sh
+      - -ec
+      - |-
+        umask 077
+        for dir in /data /data/state /data/report; do
+          mkdir -p "$${dir}"
+          chown 3148:3148 "$${dir}"
+          chmod 700 "$${dir}"
+        done
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "test"
+        - "-d"
+        - "/data/report"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  deploy-verifier-reader:
+    image: dhi.io/python:3.14-debian13@sha256:ae5650b3446e4af6b9e812cf3dd87d057c3c9a58b496a789a6faf452d60ba5a9
+    container_name: deploy-verifier-reader
+    depends_on:
+      deploy-verifier-init:
+        condition: service_completed_successfully
+    env_file:
+      - path: ../shared/env/tz.env
+    user: "3148:3148" # svc-app-deploy-verifier; provision with truenas-prep-app.sh.
+    environment:
+      STATE_FILE: /dccd/deploy-state.json
+      PREVIOUS_FILE: /state/previous.json
+      REPORT_FILE: /report/result.json
+      LOGS_URL: http://victoria-logs.internal-api:8446
+      GATUS_URL: http://gatus.internal-api:8446
+      MIN_RUNTIME_SECONDS: "4"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command:
+      - "python3"
+      - "/app/verify.py"
+    restart: "no"
+    networks:
+      - api-deploy-verifier # Internal; reaches only Traefik's internal-api entrypoint
+    mem_limit: 128m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    volumes:
+      - ./config:/app:ro
+      # DCCD writes deploy-state.json here (scripts/dccd.sh, write_deploy_state).
+      # The directory is mounted, not the file, because DCCD replaces the file
+      # atomically with a rename.
+      - ../../.dccd:/dccd:ro
+      - ./data/state:/state
+      - ./data/report:/report
+    labels:
+      - "config.sha256=${CONFIG_HASH:-}"
+    healthcheck:
+      # Healthy while running; MIN_RUNTIME_SECONDS keeps a fast run alive past
+      # the first probe so `up --wait` accepts it.
+      test:
+        - "CMD"
+        - "python3"
+        - "-c"
+        - "import os; os.stat('/report')"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+
+networks:
+  # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist).
+  api-deploy-verifier:
+    name: api-deploy-verifier
+    external: true

@@ -39,6 +39,7 @@ The setup follows
 | [changedetection.io](https://changedetection.io/) | Website change monitoring with browser fetching and notifications |
 | [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network |
 | [Dawarich](https://dawarich.app/) | Self-hosted location history and GPS tracking |
+| [Deploy verifier](services/deploy-verifier.md) | Renovate agent's one-shot check of what DCCD last deployed: health, restarts, error counts and Gatus, as a local report; **implemented, first deployment pending** |
 | [Dozzle](https://dozzle.dev/) | Real-time container log viewer |
 | [Draw.io](https://www.drawio.com/) | Flowchart and diagram maker |
 | [Echo Server](https://github.com/mendhak/docker-http-https-echo) | HTTP echo server for testing Traefik routing |
@@ -165,6 +166,7 @@ vm-pool/apps/services/airtrail      # not provisioned yet (pending PR #1397)
 vm-pool/apps/services/bitwarden
 vm-pool/apps/services/changedetection
 vm-pool/apps/services/dawarich
+vm-pool/apps/services/deploy-verifier   # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/dozzle
 vm-pool/apps/services/drawio
 vm-pool/apps/services/echo-server

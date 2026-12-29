@@ -397,6 +397,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3126 | `svc-app-bitwarden` | bitwarden | No |
 | 3131 | `svc-app-changedetection` | changedetection; changedetection-init ownership target | No (`./data`) |
 | 3128 | `svc-app-dawarich` | dawarich, dawarich-sidekiq, dawarich-init, dawarich-db-backup | No |
+| 3148 | `svc-app-deploy-verifier` | deploy-verifier-reader; deploy-verifier-init ownership target (not provisioned yet) | No (read-only script mount) |
 | 3109 | `svc-app-dozzle` | dozzle, dozzle-init | No |
 | 3119 | `svc-app-drawio` | drawio | No |
 | 3104 | `svc-app-echo` | echo-server | No |
