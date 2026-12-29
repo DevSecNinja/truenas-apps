@@ -46,7 +46,7 @@ services:
   # and runs the servers over stdio, so the gateway cannot modify the code that
   # receives the Karakeep API key or the TREK machine client secret.
   openclaw-mcp-install:
-    image: ghcr.io/openclaw/openclaw:2026.12.11@sha256:1007e4f4368426a401df8d30816cb06bf64ba42e0a9963c32f6ffebbee945ea5
+    image: ghcr.io/openclaw/openclaw:2026.12.12@sha256:930d9102ba653d3d5a918d383a12caa6ab9cab09558ab5514508aa8e3e0e7bba
     container_name: openclaw-mcp-install
     depends_on:
       openclaw-init:
@@ -143,7 +143,7 @@ services:
   # stopped. Only openclaw.json is copied into a scratch HOME on /tmp: the
   # running gateway owns ./data and refuses a second process there.
   openclaw-config-check:
-    image: ghcr.io/openclaw/openclaw:2026.12.11@sha256:1007e4f4368426a401df8d30816cb06bf64ba42e0a9963c32f6ffebbee945ea5
+    image: ghcr.io/openclaw/openclaw:2026.12.12@sha256:930d9102ba653d3d5a918d383a12caa6ab9cab09558ab5514508aa8e3e0e7bba
     container_name: openclaw-config-check
     depends_on:
       openclaw-init:
@@ -177,7 +177,7 @@ services:
       - ./config-check:/opt/openclaw-config-check:ro
 
   openclaw:
-    image: ghcr.io/openclaw/openclaw:2026.12.11@sha256:1007e4f4368426a401df8d30816cb06bf64ba42e0a9963c32f6ffebbee945ea5
+    image: ghcr.io/openclaw/openclaw:2026.12.12@sha256:930d9102ba653d3d5a918d383a12caa6ab9cab09558ab5514508aa8e3e0e7bba
     container_name: openclaw
     depends_on:
       openclaw-init:
