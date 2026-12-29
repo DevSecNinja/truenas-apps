@@ -56,7 +56,6 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [Memos](https://usememos.com/)                                                                | Private note-taking and knowledge service                                                                             |
 | [MeTube](https://github.com/alexta69/metube)                                                  | YouTube downloader via yt-dlp with a web UI                                                                           |
 | [Mosquitto](https://mosquitto.org/)                                                           | MQTT broker for IoT device communication                                                                              |
-| [Open Archiver](https://hub.docker.com/r/logiclabshq/open-archiver)                           | Encrypted email archive with search/OCR — **blocked candidate; adoption approval and reviewed activation required**   |
 | [OpenClaw](https://github.com/openclaw/openclaw)                                              | Self-hosted personal AI assistant and gateway                                                                         |
 | [Outline](https://www.getoutline.com/)                                                        | Knowledge base and wiki with Azure AD authentication                                                                  |
 | [Plex](https://www.plex.tv/)                                                                  | Media server with hardware transcoding                                                                                |
@@ -76,24 +75,9 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 
 ---
 
-Open Archiver is listed as a candidate, not a running service. Do not provision
-its listed dataset or create its Custom App until the
-[activation prerequisites](services/open-archiver/README.md#first-run-setup)
-are complete, including image/runtime clearance, the approved image pin,
-and the administrator-only Entra app-role assignment. Follow the existing
-app-first sequence: `dccd-app open-archiver`, preparation, then Custom App
-creation. Let the Custom App create its network before applying the reviewed,
-tracked Traefik network entries and running the final `dccd-all`. Coordinate
-scheduled redeploys to prevent Traefik from referencing a missing network.
-
 AirTrail runs on svlnas. Its image gate is cleared by owner-approved
 exceptions; see its
 [adoption status](services/airtrail/README.md#adoption-status-2026-12-16).
-
-The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
-generic/unscoped deployment outside TrueNAS mode can start this stack before
-its Custom App exists; do not use those paths before the activation
-prerequisites are complete.
 
 [Pocket ID](services/pocket-id/README.md), introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), is the
@@ -182,7 +166,6 @@ vm-pool/apps/services/matter-server
 vm-pool/apps/services/memos
 vm-pool/apps/services/metube
 vm-pool/apps/services/mosquitto
-vm-pool/apps/services/open-archiver
 vm-pool/apps/services/openclaw
 vm-pool/apps/services/outline
 vm-pool/apps/services/plex

@@ -30,10 +30,8 @@ PREFIX_RULE_RE='^Host\(`[^`]+`\) && PathPrefix\(`(/[^`]*)`\) && Method\(`(GET|HE
 PREFIX_ROUTERS=" "
 
 # "<service directory>/<service>" entries exempt from the coverage check, each
-# with a tracking issue.
-COVERAGE_ALLOWLIST=(
-    "open-archiver/open-archiver" # https://github.com/DevSecNinja/truenas-apps/issues/1222
-)
+# with a tracking issue. None today.
+COVERAGE_ALLOWLIST=()
 
 # Prints "<service><TAB><label>" for every label of every service in a Compose
 # file, for list and map label syntax. A `labels: !override` or `!reset` list

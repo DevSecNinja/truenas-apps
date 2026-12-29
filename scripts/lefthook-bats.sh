@@ -92,7 +92,7 @@ for file in "$@"; do
     services/dawarich/* | tests/dawarich/*) pick "tests/dawarich" ;;
     services/airtrail/* | tests/airtrail/*) pick "tests/airtrail/integration" ;;
     services/unifi/* | tests/unifi/*) pick "tests/unifi" ;;
-    services/karakeep/compose.yaml | services/changedetection/compose.yaml | services/open-archiver/compose.yaml) pick "tests/dccd/unit" ;;
+    services/karakeep/compose.yaml | services/changedetection/compose.yaml) pick "tests/dccd/unit" ;;
     services/adguard/compose*.yaml) pick "tests/dccd/unit" ;;
     # Shared DNS records and the collector configs: only the tests that read them.
     services/adguard/config/unbound/* | services/vmagent/config/*) ;;

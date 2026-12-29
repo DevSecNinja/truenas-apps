@@ -9,15 +9,14 @@ discovery_setup() {
   MOCK_BIN="${DISCOVERY_TMPDIR}/bin"
   MOCK_LOG="${DISCOVERY_TMPDIR}/calls"
   export MOCK_BIN MOCK_LOG
-  mkdir -p "${MOCK_BIN}" "${MOCK_LOG}" "${DISCOVERY_TMPDIR}/services/open-archiver"
+  mkdir -p "${MOCK_BIN}" "${MOCK_LOG}" "${DISCOVERY_TMPDIR}/services/anchor-app"
   export PATH="${MOCK_BIN}:${PATH}"
   export LC_ALL=C
-  DISCOVERY_IMAGE="$(yq -r '.x-app.image' "${REPO_ROOT}/services/open-archiver/compose.yaml")"
+  DISCOVERY_IMAGE="$(yq -r '.x-app.image' "${DISCOVERY_FIXTURES}/mapping.compose")"
   export DISCOVERY_IMAGE
   DISCOVERY_BARE="${DISCOVERY_IMAGE%%@*}"
   export DISCOVERY_BARE
-  cp "${DISCOVERY_FIXTURES}/mapping.compose" "${DISCOVERY_TMPDIR}/services/open-archiver/compose.yaml"
-  yq -i '.x-app.image = strenv(DISCOVERY_IMAGE)' "${DISCOVERY_TMPDIR}/services/open-archiver/compose.yaml"
+  cp "${DISCOVERY_FIXTURES}/mapping.compose" "${DISCOVERY_TMPDIR}/services/anchor-app/compose.yaml"
   cd "${DISCOVERY_TMPDIR}" || return
 }
 
