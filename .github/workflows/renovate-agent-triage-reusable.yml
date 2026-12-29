@@ -4,7 +4,8 @@
 # data (no PR checkout), keeps only renovate[bot] PRs from this repository
 # and classifies them from structured fields. report renders the job summary.
 # comment upserts one deterministic status comment per PR, and runs only
-# when phases.pr_comments is on. No job uses an environment or a secret.
+# when phases.pr_comments is on. Nothing runs unless phases.triage is on and
+# the mode is at least report. No job uses an environment or a secret.
 name: "Reusable: Renovate agent triage"
 
 on:
@@ -31,6 +32,8 @@ jobs:
       checks: read
       statuses: read
       pull-requests: read
+    outputs:
+      triage: ${{ steps.flags.outputs.triage }}
     steps:
       - name: Harden Runner
         uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
@@ -44,19 +47,29 @@ jobs:
             .github/renovate-agent.yaml
           sparse-checkout-cone-mode: false
 
+      # The file's mode and phase switches decide before anything is read.
+      - name: Decide the phases
+        id: flags
+        env:
+          CONFIG_PATH: ${{ inputs.config-path }}
+          RENOVATE_AGENT_MODE: ${{ inputs.mode }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p out
+          yq -o=json "${CONFIG_PATH}" >out/config.json
+          python3 scripts/renovate-agent/report.py --flags out/config.json | tee -a "${GITHUB_OUTPUT}"
+
       - name: Collect open Renovate pull requests
+        if: steps.flags.outputs.triage == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          CONFIG_PATH: ${{ inputs.config-path }}
           PYTHONDONTWRITEBYTECODE: "1"
-        run: |
-          mkdir -p out
-          python3 scripts/renovate-agent/collect.py >out/bundle.json
-          yq -o=json "${CONFIG_PATH}" >out/config.json
+        run: python3 scripts/renovate-agent/collect.py >out/bundle.json
 
       - name: Upload evidence bundle
+        if: steps.flags.outputs.triage == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: renovate-agent-triage
@@ -66,12 +79,14 @@ jobs:
 
   report:
     needs: collect
+    if: needs.collect.outputs.triage == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       comments: ${{ steps.render.outputs.comments }}
+      cap: ${{ steps.render.outputs.cap }}
     steps:
       - name: Harden Runner
         uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
@@ -98,6 +113,7 @@ jobs:
           python3 scripts/renovate-agent/report.py out/bundle.json out/config.json out/summary.md out/requests.jsonl
           cat out/summary.md >>"${GITHUB_STEP_SUMMARY}"
           printf 'comments=%s\n' "$(grep -c . out/requests.jsonl || true)" >>"${GITHUB_OUTPUT}"
+          printf 'cap=%s\n' "$(yq -r '.caps.comments_per_day // 0' out/config.json)" >>"${GITHUB_OUTPUT}"
 
       - name: Upload comment requests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -131,11 +147,13 @@ jobs:
           name: renovate-agent-triage-requests
           path: out
 
+      # At most caps.comments_per_day writes per run; unchanged comments do
+      # not count, so every changed PR gets its turn over successive runs.
       - name: Upsert PR status comments
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          CAP: ${{ needs.report.outputs.cap }}
           PYTHONDONTWRITEBYTECODE: "1"
         run: |-
-          while IFS= read -r request; do
-            printf '%s' "${request}" | python3 scripts/renovate-agent/pr_status_comment.py
-          done <out/requests.jsonl
+          [[ "${CAP}" =~ ^[0-9]+$ ]] || CAP=0
+          python3 scripts/renovate-agent/pr_status_comment.py --batch "${CAP}" <out/requests.jsonl

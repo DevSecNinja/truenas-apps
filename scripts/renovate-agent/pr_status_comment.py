@@ -13,6 +13,11 @@ Standard library only. Reads one JSON request on stdin:
 
 and writes {"result": "created" | "updated" | "unchanged", "comment": id}.
 
+With `--batch MAX` it reads one request per line instead and stops after
+MAX writes (created or updated). Unchanged comments do not count, so a cap
+smaller than the number of PRs still reaches every PR whose status changed
+over successive runs. Every request is validated before the first API call.
+
 There is one comment per PR, found by its marker and edited in place, so
 the agent never adds a second one (design section 5.8). A comment counts as
 its own only when the author also matches (RAS-12). The comment is edited
@@ -105,24 +110,55 @@ def upsert(gh, request, now):
     return {"result": "updated", "comment": existing["id"]}
 
 
-def main():
+def parse(text):
+    """One request object, or an error message."""
     try:
-        request = json.load(sys.stdin)
+        request = json.loads(text)
     except json.JSONDecodeError as error:
-        print(f"pr-status-comment: invalid JSON on stdin: {error}", file=sys.stderr)
-        return 2
+        return None, f"invalid JSON on stdin: {error}"
     if not isinstance(request, dict):
-        print("pr-status-comment: expected a JSON object on stdin", file=sys.stderr)
-        return 2
+        return None, "expected a JSON object on stdin"
     errors = validate(request)
     if errors:
-        print(f"pr-status-comment: invalid fields: {', '.join(errors)}", file=sys.stderr)
+        return None, f"invalid fields: {', '.join(errors)}"
+    return request, None
+
+
+def upsert_all(gh, requests, max_writes, now):
+    """Upsert in order until max_writes comments were created or updated."""
+    results, written = [], 0
+    for index, request in enumerate(requests):
+        if max_writes is not None and written >= max_writes:
+            print(f"::warning::pr-status-comment: {max_writes} writes reached; {len(requests) - index} PRs wait for the next run")
+            break
+        result = upsert(gh, request, now)
+        results.append(dict(result, pr=request["pr"]) if max_writes is not None else result)
+        written += result["result"] != "unchanged"
+    return results
+
+
+def main(argv):
+    max_writes = None
+    if len(argv) == 3 and argv[1] == "--batch" and argv[2].isdigit():
+        max_writes = int(argv[2])
+    elif len(argv) != 1:
+        print("usage: pr_status_comment.py [--batch MAX_WRITES]", file=sys.stderr)
         return 2
+    text = sys.stdin.read()
+    requests = []
+    for chunk in (text.splitlines() if max_writes is not None else [text]):
+        if max_writes is not None and not chunk.strip():
+            continue
+        request, error = parse(chunk)
+        if error:
+            print(f"pr-status-comment: {error}", file=sys.stderr)
+            return 2
+        requests.append(request)
     gh = GitHub(os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_API_URL", "https://api.github.com"))
     epoch = os.environ.get("NOW_EPOCH")
     now = datetime.fromtimestamp(int(epoch), tz=timezone.utc) if epoch else datetime.now(tz=timezone.utc)
     try:
-        result = upsert(gh, request, now)
+        results = upsert_all(gh, requests, max_writes, now)
     except urllib.error.HTTPError as error:
         print(f"pr-status-comment: GitHub API returned {error.code} for {error.url}", file=sys.stderr)
         return 1
@@ -132,10 +168,11 @@ def main():
     except PaginationLimit as error:
         print(f"pr-status-comment: {error}; nothing was changed", file=sys.stderr)
         return 1
-    json.dump(result, sys.stdout)
-    sys.stdout.write("\n")
+    for result in results:
+        json.dump(result, sys.stdout)
+        sys.stdout.write("\n")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv))

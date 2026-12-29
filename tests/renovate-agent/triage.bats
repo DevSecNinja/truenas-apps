@@ -88,16 +88,26 @@ report() {
     assert_output ''
 }
 
-@test "report: comments are requested only when phases.pr_comments is on, within the cap" {
+@test "report: comments are requested only when phases.pr_comments is on; the cap applies to writes later" {
     python3 "${SCRIPTS}/collect.py" >"${WORK}/bundle.json"
-    set_config 'c["phases"]["pr_comments"] = True'
+    set_config 'c["phases"]["pr_comments"] = True; c["caps"]["comments_per_day"] = 0'
     run report
     run python3 -c 'import json, sys; r = [json.loads(l) for l in open(sys.argv[1])]; print(len(r), r[0]["pr"], r[0]["author"], "| Decision | report only |" in r[0]["body"])' "${WORK}/requests.jsonl"
     assert_output '1 1633 github-actions[bot] True'
-    set_config 'c["caps"]["comments_per_day"] = 0'
-    run report
-    run cat "${WORK}/requests.jsonl"
-    assert_output ''
+}
+
+@test "report --flags: triage needs its switch and at least report mode, from the file and the variable" {
+    run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
+    assert_output 'triage=true'
+    set_config 'c["phases"]["triage"] = False'
+    run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
+    assert_output 'triage=false'
+    set_config 'c["phases"]["triage"] = True; c["mode"] = "off"'
+    run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
+    assert_output 'triage=false'
+    set_config 'c["mode"] = "report"'
+    RENOVATE_AGENT_MODE=bogus run python3 "${SCRIPTS}/report.py" --flags "${WORK}/config.json"
+    assert_output 'triage=false'
 }
 
 @test "report: RENOVATE_AGENT_MODE only lowers the mode; an unknown value means off" {

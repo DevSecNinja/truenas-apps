@@ -2,11 +2,12 @@
 # Renovate agent configuration, validated against
 # .github/renovate-agent.schema.json. The repository variable
 # RENOVATE_AGENT_MODE can only lower `mode`, never raise it.
-# Phase 0: nothing writes to GitHub yet; every feature is off.
+# Phase 1: triage writes the job summary of the triage workflow; every
+# other feature is off until the owner switches it on.
 schema: 1
 mode: report
 phases:
-  triage: false
+  triage: true
   pr_comments: false
   judge: false
   verification_issues: false

@@ -4,6 +4,7 @@
 Standard library only. Deterministic: no AI text (the judge comes later).
 
 Usage: report.py BUNDLE_JSON CONFIG_JSON SUMMARY_OUT REQUESTS_OUT
+       report.py --flags CONFIG_JSON   (prints phase=true|false lines)
 
 - CONFIG_JSON is .github/renovate-agent.yaml converted to JSON.
 - RENOVATE_AGENT_MODE (env, the repository variable) can only lower the
@@ -11,7 +12,10 @@ Usage: report.py BUNDLE_JSON CONFIG_JSON SUMMARY_OUT REQUESTS_OUT
 - SUMMARY_OUT receives Markdown for $GITHUB_STEP_SUMMARY.
 - REQUESTS_OUT receives one pr_status_comment.py request per line, only
   when the effective mode is at least "report" and phases.pr_comments is
-  on, at most caps.comments_per_day per run.
+  on. The comment job caps the writes (pr_status_comment.py --batch), so
+  unchanged comments never use up caps.comments_per_day.
+- --flags prints which optional phases this run may perform; the workflow
+  skips every job of a phase that is off.
 
 Every value that came from GitHub passes through sanitize.py, because job
 summaries and comments are public and PR data is attacker-influenceable.
@@ -34,6 +38,14 @@ def effective_mode(config_mode, override):
         return configured
     lowered = override if override in MODES else "off"
     return min(configured, lowered, key=MODES.index)
+
+
+def phase_flags(config, override):
+    """The phases this run may perform: switched on and allowed by the mode."""
+    mode = effective_mode(config.get("mode"), override)
+    phases = config.get("phases") or {}
+    reporting = MODES.index(mode) >= MODES.index("report")
+    return {"triage": reporting and phases.get("triage") is True}
 
 
 def cell(value, limit=120):
@@ -135,12 +147,8 @@ def comment_requests(bundle, mode, config, repo):
     phases = config.get("phases") or {}
     if MODES.index(mode) < MODES.index("report") or not phases.get("pr_comments"):
         return []
-    cap = (config.get("caps") or {}).get("comments_per_day")
-    cap = cap if isinstance(cap, int) and cap >= 0 else 0
     requests = []
     for pr in bundle.get("prs") or []:
-        if len(requests) >= cap:
-            break
         gate = pr.get("gate") or {}
         summary_line = f"{decision(pr, mode)}; soak {gate.get('soak', '-')}; checks {gate.get('state', '-')}"
         requests.append(
@@ -150,6 +158,17 @@ def comment_requests(bundle, mode, config, repo):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == "--flags":
+        try:
+            with open(argv[2], encoding="utf-8") as handle:
+                config = json.load(handle)
+        except (OSError, ValueError) as error:
+            print(f"report: cannot read config: {error}", file=sys.stderr)
+            return 2
+        flags = phase_flags(config if isinstance(config, dict) else {}, os.environ.get("RENOVATE_AGENT_MODE"))
+        for name, value in flags.items():
+            print(f"{name}={str(value).lower()}")
+        return 0
     if len(argv) != 5:
         print("usage: report.py BUNDLE_JSON CONFIG_JSON SUMMARY_OUT REQUESTS_OUT", file=sys.stderr)
         return 2
