@@ -1,0 +1,29 @@
+{
+  "repository": "DevSecNinja/truenas-apps",
+  "default_branch": "main",
+  "pr": {
+    "number": 1633,
+    "title": "chore(container): update image dhi.io/victoriametrics-vmagent to v1.159.0 [automerge]",
+    "body": "This PR contains the following updates:\n\n| Package | Update | Change |\n|---|---|---|\n| dhi.io/victoriametrics-vmagent | minor | `1.158.0` -> `1.159.0` |\n\n🚦 **Automerge**: Enabled.\n",
+    "user": {"login": "renovate[bot]", "node_id": "MDM6Qm90MjkxMzk2MTQ=", "type": "Bot"},
+    "head": {
+      "ref": "renovate/docker-gated-dhi.io-victoriametrics-vmagent-1.x",
+      "sha": "0123456789abcdef0123456789abcdef01234567",
+      "repo": {"full_name": "DevSecNinja/truenas-apps"}
+    },
+    "base": {"ref": "main", "repo": {"full_name": "DevSecNinja/truenas-apps"}},
+    "labels": [
+      {"name": "area/apps"},
+      {"name": "renovate/container"},
+      {"name": "type/minor"},
+      {"name": "merge: auto"}
+    ]
+  },
+  "files": [
+    {
+      "filename": "services/vmagent/compose.yaml",
+      "status": "modified",
+      "patch": "@@ -50,7 +50,7 @@ services:\n   vmagent:\n-    image: dhi.io/victoriametrics-vmagent:1.158.0-debian13@sha256:1111111111111111111111111111111111111111111111111111111111111111 # Docker Hardened Image\n+    image: \"dhi.io/victoriametrics-vmagent:1.159.0-debian13@sha256:2222222222222222222222222222222222222222222222222222222222222222\" # Docker Hardened Image\n     container_name: vmagent\n"
+    }
+  ]
+}

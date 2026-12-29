@@ -308,6 +308,15 @@ Safety rules:
 
 The schema also rejects unknown keys and any phase switch the mode does not allow. CI validates the file in the **Validate .github/renovate-agent.yaml schema** step of the `validate servers.yaml` job in `.github/workflows/lint.yml`, and `tests/renovate-agent/config.bats` tests these rules.
 
+#### Renovate agent scripts
+
+The agent's logic lives in standard-library Python helpers under `scripts/renovate-agent/`. Workflows added in later PRs call them.
+
+| Script | What it guarantees | Tests |
+| - | - | - |
+| `classify.py` | Classifies a Renovate PR from structured fields only and never reads the PR title or body, because Renovate embeds upstream release notes there (RAS-08). A PR is eligible only when its author is the Renovate App by node ID, the head repository is this repository, the base is the default branch and the branch starts with `renovate/`. Conflicting signals resolve to the stricter result: a `renovate/major-` branch beats a non-major label, `merge: manual` beats `merge: auto`, and an unknown type label gives `unknown`. The `security` label is reported for information only. | `tests/renovate-agent/classify.bats`, including forged-body cases |
+| `sanitize.py` | Makes untrusted or AI-written text safe for public comments and issues (RAS-10). The output cannot notify users or cross-reference issues, cannot carry hidden HTML, images or links to URLs outside the allowlist, and cannot break out of its quote block. `render_block` quotes the text under an "AI-written, unverified" heading. | `tests/renovate-agent/sanitize.bats` |
+
 ## Changing an Existing Docker Network
 
 Docker cannot change `enable_ipv6`, IPAM/subnet, `internal` or the driver of a

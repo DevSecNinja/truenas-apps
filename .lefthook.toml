@@ -68,7 +68,7 @@ glob = ["scripts/image-exposure.sh", "scripts/gha-image-risk-report.sh", "script
 
 [pre-commit.commands.renovate-agent-tests]
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/renovate-agent"
-glob = [".github/renovate-agent.yaml", ".github/renovate-agent.schema.json", "tests/renovate-agent/**"]
+glob = [".github/renovate-agent.yaml", ".github/renovate-agent.schema.json", "scripts/renovate-agent/**", "tests/renovate-agent/**"]
 
 [pre-commit.commands.validate-truenas-app-directories]
 run = "jq -er '.apps | keys[]' truenas-apps.json >/dev/null && jq -r '.apps | keys[]' truenas-apps.json | while IFS= read -r app; do app=${app%$'\\r'}; test -f services/${app}/compose.yaml || { echo ERROR: App ${app} in truenas-apps.json has no services/${app}/compose.yaml; exit 1; }; done"
