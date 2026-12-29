@@ -37,7 +37,7 @@ services:
     # renovate: datasource=docker depName=dhi.io/alloy
     # Digest intentionally omitted: DHI pruned the previously pinned tag, so Renovate
     # dropped this dep entirely. Renovate re-pins the digest via pinDigests. See #634.
-    image: dhi.io/alloy:1.18.1-debian13@sha256:38b60d72d453000ee36a2b2d24bb7c9ad29e54fc27fdc822f4e9e75a20682222
+    image: dhi.io/alloy:1.23.0-debian13@sha256:65587cc250b81db71fd2110ada4c0a2b020a81647a1a4c3af03749c33e3c62c7
     container_name: alloy
     command:
       - "run"
