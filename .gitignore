@@ -29,3 +29,5 @@ report.xml
 
 # go-task cache directory
 .task/
+# Deploy state for the deploy verifier, written by scripts/dccd.sh (write_deploy_state)
+.dccd/

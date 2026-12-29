@@ -2175,6 +2175,27 @@ Every image update leaves the version it replaced on the host. Docker only recor
 
 The cleanup never runs `docker image prune -a` or `docker system prune` (the opt-in `-p` flag does). If it cannot list images or containers, or cannot save the record file, it removes nothing. A failure only logs a warning; it never fails the deployment.
 
+### Deploy State for the Deploy Verifier
+
+At the end of every sync or deploy run, `dccd.sh` writes `deploy-state.json` with `write_deploy_state`. The deploy verifier of the Renovate agent, added in later PRs, reads it to check that a merged update was deployed, its containers recreated and healthy, and to notice when DCCD stops running.
+
+- **Location.** `DCCD_DEPLOY_STATE_FILE`, which defaults to `${BASE_DIR}/.dccd/deploy-state.json`. `.dccd/` is gitignored. The file is replaced atomically (temporary file, then `mv`) with mode 0644.
+- **When.** Both EXIT traps call it, so full runs that report to Gatus and `-a` app-filtered runs are both recorded, failed runs included. A run where nothing changed is recorded too, with result `noop`, so a stale file means DCCD did not run. Decrypt-only (`-d`) and remove (`-R`) runs are not recorded.
+- **Failures.** A write failure only logs a warning; it never changes the run's exit status.
+
+| Field | Content |
+| - | - |
+| `schema` | Format version, `1` |
+| `started_at`, `finished_at` | Run start and end, epoch seconds |
+| `exit_code` | Exit status of the run |
+| `result` | `success`, `failure` (non-zero exit or a failed app) or `noop` (nothing deployed) |
+| `previous_commit`, `commit` | Full commit SHA before the pull and the checked-out SHA after it, or `null` |
+| `app_filter` | Array of the apps passed with `-a`, empty for a full run |
+| `apps` | Object mapping each app the run handled to `deployed` or `failed` |
+| `containers` | One object per Compose container on the host, running or stopped: `project`, `service`, `name`, `image`, `image_id`, `created`, `status`, `health` (`none` without a health check) and `restarts` |
+
+The file holds no secrets (RAS-06 in the Renovate agent design). Container facts come from one fixed `docker inspect --format` template, `DEPLOY_STATE_TEMPLATE` in `dccd.sh`, which reads only the `com.docker.compose.project` and `com.docker.compose.service` labels and never `Env`, `Mounts` or any other label. Docker's `json` template function escapes every string, so the step needs no new host dependency such as `jq`: only bash, git, date and docker. `tests/dccd/unit/write_deploy_state.bats` covers the format, the result values and the no-secrets template.
+
 ### Per-Server Age Keys
 
 Each server has its own Age keypair for SOPS decryption. The `.sops.yaml` creation_rules scope which servers can decrypt which app secrets:

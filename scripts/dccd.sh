@@ -58,6 +58,10 @@ _REMOVED_PROJECTS=()   # Compose projects torn down by cleanup_orphaned_projects
 _DEPLOY_RETRY_PASS=0   # Set to 1 while deferred apps are retried
 _COMPOSE_UP_OUTPUT=""  # Compose output of the last failed compose_up_wait_tolerant
 _DHI_LOGIN_OK=0        # Set to 1 by auto_login_dhi when dhi.io login succeeded (skips file-based check)
+_DEPLOY_APPS=()        # Apps a deployment was attempted for, in order (may repeat after a deferral)
+_DEPLOY_STATE_ACTIVE=0 # Set to 1 once a sync or deploy run starts; write_deploy_state records only those
+_DEPLOY_RAN=0          # Set to 1 when the run deployed (not up to date, not decrypt-only)
+_DEPLOY_PREV_COMMIT="" # Commit checked out before this run pulled
 # renovate: datasource=github-releases depName=getsops/sops
 SOPS_VERSION="v3.13.3" # SOPS version for secret decryption
 SOPS_INSTALL_DIR=""    # Directory to install SOPS binary (default: <BASE_DIR>/bin)
@@ -1429,6 +1433,7 @@ deploy_truenas_app() {
 
     log_state "Deploying TrueNAS app ${app_name} (version ${version}, project ${project_name})"
     _DEPLOY_ATTEMPTED=$((_DEPLOY_ATTEMPTED + 1))
+    _DEPLOY_APPS+=("${app_name}")
 
     # Compute and export a hash of the app's watched config path so compose.yaml
     # labels that reference ${CONFIG_HASH:-} change when config files change,
@@ -2017,6 +2022,7 @@ redeploy_compose_file() {
     fi
 
     _DEPLOY_ATTEMPTED=$((_DEPLOY_ATTEMPTED + 1))
+    _DEPLOY_APPS+=("${app_name}")
 
     # Compute and export a hash of the app's watched config path so compose.yaml
     # labels that reference ${CONFIG_HASH:-} change when config files change,
@@ -2189,6 +2195,9 @@ format_incoming_commits() {
 update_compose_files() {
     local dir="$1"
 
+    # From here on the run is recorded for the deploy verifier, failures included.
+    [ "${DECRYPT_ONLY}" -eq 1 ] || _DEPLOY_STATE_ACTIVE=1
+
     cd "${dir}" || {
         log_error "Directory doesn't exist, exiting..."
         exit 127
@@ -2294,6 +2303,7 @@ update_compose_files() {
 
         # Re-read local hash now that we are confirmed on the correct branch
         local_hash=$(git "${GIT_OPTS[@]}" rev-parse HEAD)
+        _DEPLOY_PREV_COMMIT="${local_hash}"
         local short_local="${local_hash:0:7}"
         local short_remote="${remote_hash:0:7}"
 
@@ -2396,6 +2406,7 @@ update_compose_files() {
         # exists and no prior manual login has been done.
         check_dhi_login
 
+        _DEPLOY_RAN=1
         if [ "${TRUENAS}" -eq 1 ]; then
             redeploy_truenas_apps
         else
@@ -2557,6 +2568,104 @@ report_cd_status_to_gatus() {
     fi
 }
 
+# Fixed docker inspect template for write_deploy_state. It reads only the
+# Compose project and service labels, never Env, Mounts or other labels, so the
+# deploy state holds no secrets (renovate-agent design, RAS-06). Docker's json
+# function escapes every string.
+DEPLOY_STATE_TEMPLATE='{"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Config.Image}},"image_id":{{json .Image}},"created":{{json .Created}},"status":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}},"restarts":{{.RestartCount}}}'
+
+# Print "$@" as a JSON array of strings. Names that are not plain app names
+# (letters, digits, dot, underscore, hyphen) are dropped, so nothing needs
+# escaping. Repeated names are printed once, in first-seen order.
+json_name_array() {
+    local name out="" seen=" "
+    for name in "$@"; do
+        [[ "${name}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+        [[ "${seen}" == *" ${name} "* ]] && continue
+        seen+="${name} "
+        out+="${out:+,}\"${name}\""
+    done
+    printf '[%s]' "${out}"
+}
+
+# Record this run for the deploy verifier: commits, result, the apps it
+# deployed or failed, and the state of every Compose container from
+# DEPLOY_STATE_TEMPLATE. Written atomically to DCCD_DEPLOY_STATE_FILE (default
+# ${BASE_DIR}/.dccd/deploy-state.json, gitignored) at the end of every sync or
+# deploy run, also when nothing changed, so a missing update means DCCD did
+# not run. Decrypt-only and remove runs are not recorded. Needs only bash,
+# git, date and docker; a failure logs a warning and never changes the run's
+# exit status.
+write_deploy_state() {
+    local exit_code="$1"
+    [ "${_DEPLOY_STATE_ACTIVE:-0}" -eq 1 ] || return 0
+
+    local file="${DCCD_DEPLOY_STATE_FILE:-${BASE_DIR}/.dccd/deploy-state.json}"
+    local commit prev result finished
+    commit=$(git -c "safe.directory=${BASE_DIR}" -C "${BASE_DIR}" rev-parse HEAD 2>/dev/null) || commit=""
+    [[ "${commit}" =~ ^[0-9a-f]{40,64}$ ]] || commit=""
+    prev="${_DEPLOY_PREV_COMMIT:-}"
+    [[ "${prev}" =~ ^[0-9a-f]{40,64}$ ]] || prev=""
+    finished=$(date +%s 2>/dev/null) || finished=""
+    [[ "${finished}" =~ ^[0-9]+$ ]] || finished=0
+
+    if [ "${exit_code}" -ne 0 ] || [ "${_DEPLOY_ERRORS:-0}" -gt 0 ]; then
+        result="failure"
+    elif [ "${_DEPLOY_RAN:-0}" -eq 1 ]; then
+        result="success"
+    else
+        result="noop"
+    fi
+
+    local -a filter_apps=()
+    [ -n "${APP_FILTER:-}" ] && IFS=',' read -r -a filter_apps <<<"${APP_FILTER}"
+
+    local apps_json="" app status seen=" "
+    for app in "${_DEPLOY_APPS[@]+"${_DEPLOY_APPS[@]}"}"; do
+        [[ "${app}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+        [[ "${seen}" == *" ${app} "* ]] && continue
+        seen+="${app} "
+        status="deployed"
+        [[ " ${_DEPLOY_FAILED_APPS[*]+"${_DEPLOY_FAILED_APPS[*]}"} " == *" ${app} "* ]] && status="failed"
+        apps_json+="${apps_json:+,}\"${app}\":\"${status}\""
+    done
+
+    local containers="" ids_raw line
+    local -a ids=()
+    if ids_raw=$(${SUDO} docker ps --all --quiet --no-trunc --filter "label=com.docker.compose.project" 2>/dev/null); then
+        mapfile -t ids <<<"${ids_raw}"
+        if [ -n "${ids[0]:-}" ]; then
+            while IFS= read -r line; do
+                [[ "${line}" == "{"*"}" ]] || continue
+                containers+="${containers:+,}${line}"
+            done < <(${SUDO} docker inspect --format "${DEPLOY_STATE_TEMPLATE}" "${ids[@]}" 2>/dev/null)
+        fi
+    else
+        log_warn "Deploy state: unable to list containers; recording the run without them"
+    fi
+
+    local json
+    json=$(printf '{"schema":1,"started_at":%s,"finished_at":%s,"exit_code":%s,"result":"%s","previous_commit":%s,"commit":%s,"app_filter":%s,"apps":{%s},"containers":[%s]}' \
+        "${_CD_START_TIME:-0}" "${finished}" "${exit_code}" "${result}" \
+        "$([ -n "${prev}" ] && printf '"%s"' "${prev}" || printf 'null')" \
+        "$([ -n "${commit}" ] && printf '"%s"' "${commit}" || printf 'null')" \
+        "$(json_name_array "${filter_apps[@]+"${filter_apps[@]}"}")" \
+        "${apps_json}" "${containers}")
+
+    local dir tmp=""
+    dir=$(dirname "${file}")
+    if ! mkdir -p "${dir}" 2>/dev/null ||
+        ! tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) ||
+        ! printf '%s\n' "${json}" >"${tmp}" 2>/dev/null ||
+        ! chmod 0644 "${tmp}" 2>/dev/null ||
+        ! mv -f "${tmp}" "${file}" 2>/dev/null; then
+        [ -z "${tmp}" ] || rm -f "${tmp}" 2>/dev/null || true
+        log_warn "Deploy state not written: unable to write ${file}"
+        return 0
+    fi
+    log_info "Deploy state recorded (${result}) in ${file}"
+}
+
 # EXIT trap handler: report final CD status to Gatus including duration,
 # flush quiet-mode buffer on error, and clean up temp files.
 _handle_gatus_exit() {
@@ -2566,6 +2675,8 @@ _handle_gatus_exit() {
     if [ "${exit_code}" -ne 0 ]; then
         flush_output_buffer
     fi
+
+    write_deploy_state "${exit_code}"
 
     # Report to Gatus
     if [ -n "${_CD_START_TIME:-}" ]; then
@@ -2902,7 +3013,7 @@ if [ -z "${APP_FILTER}" ]; then
 else
     # App-filtered runs still need quiet-mode cleanup
     # shellcheck disable=SC2154  # ec is assigned inside the trap at runtime via $?
-    trap 'ec=$?; [ "${ec}" -ne 0 ] && flush_output_buffer; [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"' EXIT
+    trap 'ec=$?; [ "${ec}" -ne 0 ] && flush_output_buffer; write_deploy_state "${ec}"; [ -n "${_QUIET_BUF}" ] && rm -f "${_QUIET_BUF}"' EXIT
 fi
 
 # Remove mode: tear down a single app and exit
