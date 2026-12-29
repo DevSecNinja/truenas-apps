@@ -855,8 +855,8 @@ destroy-app [--dry-run] [--purge --accept-data-loss] [--recursive]
 | Option | Applies to | Effect |
 | - | - | - |
 | `--dry-run` | Both | Read-only: lists every item with its command; needs no TTY and takes no lock |
-| `--purge` | Purge | Also deletes the Custom App, dataset, and account; requires `--accept-data-loss` |
-| `--accept-data-loss` | Purge | Acknowledges that the dataset is destroyed permanently |
+| `--purge` | Purge | Also deletes the Custom App, dataset, and account; requires `--accept-data-loss` when the app has a dataset |
+| `--accept-data-loss` | Purge | Acknowledges that the dataset is destroyed permanently; required only when the app has a dataset |
 | `--recursive` | Purge | Also destroys child datasets and snapshots of the app dataset |
 | `--include-backups` | Wipe | Also wipes `./backups` |
 | `--remove-images` | Both | Removes images used only by this app's containers |
@@ -901,14 +901,37 @@ step runs only if the steps it depends on were confirmed and completed:
 | `./data` and `./backups` wipe | Containers and snapshot |
 | Custom App | Containers |
 | Dataset | Containers and Custom App |
-| Admin membership | Dataset |
-| User (account) | Dataset and admin membership |
-| Group | Dataset, admin membership, and account |
+| Admin membership | Custom App and dataset |
+| User (account) | Custom App, dataset, and admin membership |
+| Group | Custom App, dataset, admin membership, and account |
 
-A step whose requirement was declined or skipped is reported as skipped. A
-failed step stops the run with exit code 1; the summary table (step and
-status) is still printed, and later steps are not run. Exit code 2 means the
-run finished but some items were declined.
+A requirement that is not in the plan (for example, no Custom App is
+registered) is ignored. The account steps wait for the Custom App, so a user
+is never deleted while its Custom App still exists. A step whose requirement
+was declined or skipped is reported as skipped. A failed step stops the run
+with exit code 1; the summary table (step and status) is still printed, and
+later steps are not run. Exit code 2 means the run finished but some items
+were declined.
+
+**Without a dedicated dataset:** when no ZFS dataset is mounted at
+`services/<app>` (it was never created or a purge already destroyed it), the
+helper logs a warning and continues. It never touches the shared parent.
+
+- The dataset-bound steps are listed in the plan and the summary as skipped:
+    `dataset` in purge mode; `snapshot`, `data`, and `backups` (with
+    `--include-backups`) in wipe mode. They do not make the run partial
+    (exit code 2).
+- Every other resource is still detected and offered: the compose project,
+    Custom App, admin membership, user, group, and images with
+    `--remove-images`.
+- A purge does not need `--accept-data-loss`, and the dataset guardrails
+    (db-backup freshness, `compose.yaml`, child datasets and snapshots, nested
+    mounts, symlinked state directories) do not apply.
+- A dataset mounted below the app directory is reported in a warning and left
+    untouched; review it manually.
+- If nothing is found, the plan prints `Nothing to remove.` and the run ends
+    with `Nothing to remove for <app>; nothing was changed` and exit code 0,
+    in both dry and live runs.
 
 **Wipe details:** the safety snapshot is named `<dataset>@pre-destroy-<UTC timestamp>-<pid>`
 and carries the user properties `org.truenas-apps:destroy-app` and
@@ -923,9 +946,11 @@ The `./data` directory and the dataset stay in place.
 - The app dataset also holds the tracked service files and the decrypted `.env`.
     After destroying it, the helper restores tracked files with
     `git checkout -- services/<app>`.
-- The dataset is destroyed before the account steps. The helper cannot be
-    rerun for the app afterwards (its mounted-dataset guard fails), so if the
-    admin membership, user, or group step is declined or fails, remove the
+- The dataset is destroyed before the account steps. If the admin membership,
+    user, or group step is declined or fails, rerun the helper while the app is
+    still in `truenas-apps.json` (the restored `services/<app>` lets it run):
+    it skips the missing dataset, as described under "Without a dedicated
+    dataset" above, and offers the remaining steps. Otherwise, remove the
     remaining admin aux-group membership, `svc-app-<app>` user, and group
     manually in the TrueNAS UI.
 - The `svc-app-<app>` user and group are deleted. While the app is still in
@@ -950,29 +975,32 @@ The `./data` directory and the dataset stay in place.
     unauthenticated first-administrator setup on the next deploy, so pause
     scheduled deployments until the administrator is claimed (see the
     [Pocket ID README](services/pocket-id.md)).
-- An app directory that is not its own mounted dataset, or a symlinked service
-    directory.
+- A symlinked service directory.
 - A user or group whose UID/GID differs from `truenas-apps.json`.
-- Wipe while the dataset has child datasets. Handle them manually or use
+- Wipe while the app dataset has child datasets. Handle them manually or use
     `--purge --recursive`.
-- Purge while the dataset has child datasets or snapshots, unless
+- Purge while the app dataset has child datasets or snapshots, unless
     `--recursive` is given. Auto-snapshots are the 3-2-1 backups, so review the
     printed list first.
-- Purge when `compose.yaml` has a `*-db-backup` service and `./backups/db-backup`
-    has no completed dump. A completed dump is a non-empty file newer than
-    48 hours with a non-empty sibling `<dump>.sha1`. When the service declares
+- Purge of an app with its own dataset when `compose.yaml` has a `*-db-backup`
+    service and `./backups/db-backup` has no completed dump. A completed dump
+    is a non-empty file newer than 48 hours with a non-empty sibling
+    `<dump>.sha1`. When the service declares
     `dccd.backup-jobs`, every listed job needs its own such dump, matched by the
     engine prefix of its `DBnn_TYPE` (for example `pgsql_` and `redis_`). Files ending in `.sha1`,
     `.log`, `.tmp`, or `.part` do not count. Override with `--skip-backup-check`.
-- Purge when `services/<app>/compose.yaml` is missing, because backups cannot
-    be classified. Verify a fresh backup manually, then pass `--skip-backup-check`.
+- Purge of an app with its own dataset when `services/<app>/compose.yaml` is
+    missing, because backups cannot be classified. Verify a fresh backup
+    manually, then pass `--skip-backup-check`.
 - A live or dry purge run from inside `services/<app>` (the shell would keep the
     dataset busy, so `zfs destroy` would fail after the Custom App was deleted).
     Run it from another directory such as `/mnt/vm-pool/apps`.
 - A foreign dataset mounted anywhere below the app directory (nested mount)
-    that is not a child of the app dataset.
-- Wipe with a `./data` directory (and `./backups` with `--include-backups`)
-    that is a symlink or lives on another device.
+    that is not a child of the app dataset. Without a dedicated app dataset,
+    such a mount is only reported.
+- Wipe of an app with its own dataset when its `./data` directory (and
+    `./backups` with `--include-backups`) is a symlink or lives on another
+    device.
 - A pending deployment recovery marker (`.dccd-maintenance`). It is checked
     after the deployment lock is taken, so it blocks live runs only (not
     `--dry-run`). Resolve the recovery first, as described above.

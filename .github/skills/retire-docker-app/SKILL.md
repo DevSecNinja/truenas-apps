@@ -95,7 +95,7 @@ If the app is listed in `servers.yaml`:
 
 ### Step 11 — Host cleanup (on the TrueNAS host)
 
-These steps are destructive. The `destroy-app` helper (alias for `scripts/truenas-destroy-app.sh`, TrueNAS only, run as the deployment user, not root) covers the dataset, Custom App, and service account, and asks for confirmation per item.
+These steps are destructive. The `destroy-app` helper (alias for `scripts/truenas-destroy-app.sh`, TrueNAS only, run as the deployment user, not root) covers the dataset, Custom App, and service account, and asks for confirmation per item. It also cleans up leftovers (Custom App, admin aux-group membership, `svc-app-<app>` user and group) when the app dataset is already gone or was never created, and skips the dataset steps instead of touching the shared parent.
 
 **Timing matters.** The helper refuses apps that are not listed in `truenas-apps.json` and, for a purge, reads `services/<app>/compose.yaml` to classify database backups. The retirement PR removes the app from `truenas-apps.json` and deletes the compose file (Step 2), so `destroy-app --purge` cannot run after that PR is merged and deployed. Pick one path:
 
