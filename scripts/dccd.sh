@@ -2576,10 +2576,12 @@ report_cd_status_to_gatus() {
 }
 
 # Fixed docker inspect template for write_deploy_state. It reads only the
-# Compose project and service labels, never Env, Mounts or other labels, so the
-# deploy state holds no secrets (renovate-agent design, RAS-06). Docker's json
-# function escapes every string.
-DEPLOY_STATE_TEMPLATE='{"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Config.Image}},"image_id":{{json .Image}},"created":{{json .Created}},"status":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}},"restarts":{{.RestartCount}}}'
+# Compose project and service labels, never Env, Mounts or other labels, and
+# from HostConfig only the restart policy name, so the deploy state holds no
+# secrets (renovate-agent design, RAS-06). The exit code and restart policy
+# let the verifier tell a completed one-shot from a stopped service. Docker's
+# json function escapes every string.
+DEPLOY_STATE_TEMPLATE='{"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Config.Image}},"image_id":{{json .Image}},"created":{{json .Created}},"status":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}},"restarts":{{.RestartCount}},"exit_code":{{.State.ExitCode}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}}}'
 
 # Print "$@" as a JSON array of strings. Names that are not plain app names
 # (letters, digits, dot, underscore, hyphen) are dropped, so nothing needs

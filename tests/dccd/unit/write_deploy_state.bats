@@ -48,7 +48,7 @@ teardown() {
 }
 
 container() {
-    printf '{"project":"ix-%s","service":"%s","name":"/%s","image":"docker.io/library/redis:8@sha256:%064d","image_id":"sha256:%064d","created":"2026-01-01T00:00:00Z","status":"running","health":"%s","restarts":%s}\n' \
+    printf '{"project":"ix-%s","service":"%s","name":"/%s","image":"docker.io/library/redis:8@sha256:%064d","image_id":"sha256:%064d","created":"2026-01-01T00:00:00Z","status":"running","health":"%s","restarts":%s,"exit_code":0,"restart_policy":"unless-stopped"}\n' \
         "$1" "$2" "$2" 1 2 "${3:-healthy}" "${4:-0}" >>"${MOCK_LOG}/containers"
 }
 
@@ -93,7 +93,10 @@ state() {
     assert_success
     refute_output --partial '.Config.Env'
     refute_output --partial 'Mounts'
-    refute_output --partial '.HostConfig'
+    # Only the restart policy name (a plain string) is read from HostConfig.
+    run bash -c "grep -o '\.HostConfig[.A-Za-z]*' <<<'${DEPLOY_STATE_TEMPLATE}' | sort -u"
+    assert_output '.HostConfig.RestartPolicy.Name'
+    run grep -F 'inspect --format' "${MOCK_LOG}/docker.calls"
     refute_output --partial '{{json .Config.Labels'
     run bash -c "grep -o 'index .Config.Labels \"[^\"]*\"' <<<'${DEPLOY_STATE_TEMPLATE}' | sort -u"
     assert_output $'index .Config.Labels "com.docker.compose.project"\nindex .Config.Labels "com.docker.compose.service"'
