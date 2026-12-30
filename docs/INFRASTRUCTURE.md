@@ -409,6 +409,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3107 | `svc-app-metube` | metube, metube-init | No |
 | 3122 | `svc-app-mosquitto` | mosquitto, mosquitto-init, mosquitto-passwd | Yes (`./config`) |
 | 3127 | `svc-app-openclaw` | openclaw, openclaw-init, openclaw-mcp-install, openclaw-config-check | No |
+| 3153 | `svc-app-ops-watch` | ops-watch-collector (planned, OpenClaw stack; `extra_accounts` of registry key `openclaw`, not provisioned yet; see [#1856](https://github.com/DevSecNinja/truenas-apps/issues/1856)) | No |
 | 3120 | `svc-app-outline` | outline-db-backup† | No |
 | 3133 | `svc-app-pocket-id` | pocket-id, pocket-id-db-backup process; pocket-id-init ownership target (declared, not provisioned) | Read-only backup guard (`./config`) |
 | 3100 | `svc-app-traefik` | traefik, traefik-init | Yes (`./config`) |
@@ -689,6 +690,15 @@ administrative user needs auxiliary app-group membership.
 service directory references. The helper requires `jq` on `PATH` to read the
 JSON registry and construct TrueNAS API payloads.
 
+An entry may also declare an optional `extra_accounts` list of
+`account_name` and `account_id` pairs, for a container inside the app stack
+that must not share the app's UID. The helper creates each extra account's
+group and user (UID and GID equal to its ID) after the app's own account, and
+never adds the administrator to them. Extra accounts get no dataset of their
+own; their directories live inside the app's dataset. Account names and IDs,
+including extras, must be unique across the registry, which
+`tests/truenas-prep-app/integration/app_registry.bats` enforces.
+
 #### Registry Coverage
 
 The `truenas-apps.json` registry lists every app stack that uses the existing
@@ -841,8 +851,9 @@ destroy-app --purge --accept-data-loss <app>
     that PR is merged and deployed. Run `destroy-app --dry-run --purge <app>`
     and then the real purge while the app is still registered and its compose
     file exists. If the PR is already merged, clean up manually (Custom App,
-    dataset, admin group membership, `svc-app-<app>` user and group) instead of
-    weakening the unknown-app guard.
+    dataset, admin group membership, `svc-app-<app>` user and group, and the
+    users and groups of its `extra_accounts`) instead of weakening the
+    unknown-app guard.
 
 Full syntax:
 
@@ -855,7 +866,7 @@ destroy-app [--dry-run] [--purge --accept-data-loss] [--recursive]
 | Option | Applies to | Effect |
 | - | - | - |
 | `--dry-run` | Both | Read-only: lists every item with its command; needs no TTY and takes no lock |
-| `--purge` | Purge | Also deletes the Custom App, dataset, and account; requires `--accept-data-loss` |
+| `--purge` | Purge | Also deletes the Custom App, dataset, and accounts, including `extra_accounts`; requires `--accept-data-loss` |
 | `--accept-data-loss` | Purge | Acknowledges that the dataset is destroyed permanently |
 | `--recursive` | Purge | Also destroys child datasets and snapshots of the app dataset |
 | `--include-backups` | Wipe | Also wipes `./backups` |
@@ -878,6 +889,7 @@ the host entirely.
 | App dataset | Kept | Destroyed |
 | Admin auxiliary group membership | Kept | Removed |
 | `svc-app-<app>` user and group | Kept | Deleted |
+| `extra_accounts` users and groups | Kept | Deleted |
 | Images | Only with `--remove-images` | Only with `--remove-images` |
 
 ```mermaid
@@ -888,7 +900,7 @@ flowchart LR
     end
     subgraph Purge
         direction LR
-        P1[Remove containers] --> P2[Custom App] --> P3[Dataset] --> P4[Admin membership] --> P5[User] --> P6[Group]
+        P1[Remove containers] --> P2[Custom App] --> P3[Dataset] --> P4[Admin membership] --> P5[User] --> P6[Group] --> P7[Extra user] --> P8[Extra group]
     end
 ```
 
@@ -904,6 +916,8 @@ step runs only if the steps it depends on were confirmed and completed:
 | Admin membership | Dataset |
 | User (account) | Dataset and admin membership |
 | Group | Dataset, admin membership, and account |
+| Extra account user | Dataset |
+| Extra account group | Dataset and that extra account's user |
 
 A step whose requirement was declined or skipped is reported as skipped. A
 failed step stops the run with exit code 1; the summary table (step and
@@ -925,13 +939,15 @@ The `./data` directory and the dataset stay in place.
     `git checkout -- services/<app>`.
 - The dataset is destroyed before the account steps. The helper cannot be
     rerun for the app afterwards (its mounted-dataset guard fails), so if the
-    admin membership, user, or group step is declined or fails, remove the
-    remaining admin aux-group membership, `svc-app-<app>` user, and group
-    manually in the TrueNAS UI.
-- The `svc-app-<app>` user and group are deleted. While the app is still in
-    `truenas-apps.json` its IDs are reserved there. A retirement PR removes that
-    entry, so it must first record the UID and GID in a retained-reservations
-    table (see [Retained Arr Account Reservations](#retained-arr-account-reservations))
+    admin membership step or any user or group step is declined or fails,
+    remove the remaining admin aux-group membership, `svc-app-<app>` user and
+    group, and `extra_accounts` users and groups manually in the TrueNAS UI.
+- The `svc-app-<app>` user and group and each `extra_accounts` user and group
+    are deleted. While the app is still in `truenas-apps.json` their IDs are
+    reserved there. A retirement PR removes that entry, so it must first record
+    every UID and GID, including those of the extra accounts, in a
+    retained-reservations table (see
+    [Retained Arr Account Reservations](#retained-arr-account-reservations))
     and they must never be reused.
 - The Docker frontend network is not removed. In wipe mode it is kept for the
     `dccd-app <app>` redeploy. In purge mode, remove the app's attachment from
@@ -952,7 +968,8 @@ The `./data` directory and the dataset stay in place.
     [Pocket ID README](services/pocket-id.md)).
 - An app directory that is not its own mounted dataset, or a symlinked service
     directory.
-- A user or group whose UID/GID differs from `truenas-apps.json`.
+- A user or group, including an existing `extra_accounts` user or group, whose
+    UID/GID differs from `truenas-apps.json`.
 - Wipe while the dataset has child datasets. Handle them manually or use
     `--purge --recursive`.
 - Purge while the dataset has child datasets or snapshots, unless

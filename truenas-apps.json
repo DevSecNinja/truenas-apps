@@ -63,7 +63,13 @@
     "openclaw": {
       "account_name": "svc-app-openclaw",
       "account_id": 3127,
-      "admin_group_member": false
+      "admin_group_member": false,
+      "extra_accounts": [
+        {
+          "account_name": "svc-app-ops-watch",
+          "account_id": 3153
+        }
+      ]
     },
     "outline": {
       "account_name": "svc-app-outline",

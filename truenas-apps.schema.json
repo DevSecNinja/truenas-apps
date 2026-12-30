@@ -33,6 +33,29 @@
           "admin_group_member": {
             "type": "boolean",
             "description": "Whether the TrueNAS administrator needs auxiliary membership in the app group."
+          },
+          "extra_accounts": {
+            "type": "array",
+            "description": "Additional service accounts inside this app stack, each with its own user and group of the same ID, for containers that must not share the app's UID. They get no administrator membership.",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["account_name", "account_id"],
+              "additionalProperties": false,
+              "properties": {
+                "account_name": {
+                  "type": "string",
+                  "description": "Dedicated TrueNAS service account and group name.",
+                  "pattern": "^svc-app-[a-z][a-z0-9-]*$"
+                },
+                "account_id": {
+                  "type": "integer",
+                  "description": "Shared numeric UID and GID from the repository's per-app allocation range.",
+                  "minimum": 3100,
+                  "maximum": 3199
+                }
+              }
+            }
           }
         }
       }

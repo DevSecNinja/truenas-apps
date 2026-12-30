@@ -80,7 +80,8 @@ done
 case "${args}" in
 *'.account_name | select(type == "string")'* | \
 *'.account_id | select(type == "number" and floor == .)'* | \
-*'.admin_group_member | select(type == "boolean") | tostring'*)
+*'.admin_group_member | select(type == "boolean") | tostring'* | \
+*'(.extra_accounts // [])'*)
     exec "${REAL_JQ}" "$@"
     ;;
 esac

@@ -132,6 +132,13 @@ The container name is `openclaw`.
     sudo bash scripts/truenas-prep-app.sh openclaw
     ```
 
+    The helper also creates the `svc-app-ops-watch` account (UID/GID `3153`)
+    declared in the `openclaw` entry's `extra_accounts`, reserved for the
+    planned ops-watch collector
+    ([#1856](https://github.com/DevSecNinja/truenas-apps/issues/1856)), and
+    rerunning it on an existing installation is safe because every step is
+    idempotent.
+
 3. In the TrueNAS UI, create a Custom App named `openclaw` with:
 
     ```yaml

@@ -6,7 +6,7 @@
 # Default (wipe): stop the app, snapshot its dataset and wipe ./data. The
 # dataset, TrueNAS Custom App and service account stay so the app can be
 # redeployed immediately. --purge additionally removes the Custom App, the
-# dataset and the svc-app-<app> user/group.
+# dataset, the svc-app-<app> user/group and any extra_accounts of the app.
 set -euo pipefail
 
 _DESTROY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -14,6 +14,8 @@ _DESTROY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "${_DESTROY_SCRIPT_DIR}/lib/log.sh"
 # shellcheck source=lib/deployment-lock.sh disable=SC1091
 . "${_DESTROY_SCRIPT_DIR}/lib/deployment-lock.sh"
+# shellcheck source=lib/app-registry.sh disable=SC1091
+. "${_DESTROY_SCRIPT_DIR}/lib/app-registry.sh"
 # shellcheck disable=SC2034
 LOG_TAG="destroy-app"
 
@@ -38,6 +40,8 @@ APP=""
 
 PLAN_KEYS=()
 declare -A ITEM_LABEL=() ITEM_DETAIL=() ITEM_CMD=() ITEM_REQUIRES=() ITEM_TYPED=() ITEM_STATUS=()
+# Items for extra accounts share one handler; ITEM_ARG carries the API ID.
+declare -A ITEM_HANDLER=() ITEM_ARG=()
 
 usage() {
     cat <<EOF
@@ -52,7 +56,8 @@ dataset, then wipe ./data. The dataset, Custom App and service account stay.
 
 Options:
   --dry-run            List every item and command; change nothing
-  --purge              Also delete the Custom App, dataset and svc-app user/group
+  --purge              Also delete the Custom App, dataset and the app's svc-app
+                       users/groups, including its extra_accounts
                        (requires --accept-data-loss; no snapshot can survive)
   --accept-data-loss   Acknowledge that --purge permanently destroys the dataset
   --recursive          With --purge, also destroy child datasets and snapshots
@@ -170,6 +175,7 @@ load_app_config() {
     ADMIN_GROUP_MEMBER="$(jq -er '.admin_group_member | select(type == "boolean") | tostring' <<<"${app_config}")" ||
         fail "Invalid admin_group_member for ${APP}"
     [ "${ACCOUNT_NAME}" = "svc-app-${APP}" ] || fail "Invalid account_name for ${APP}: expected svc-app-${APP}"
+    load_extra_accounts "${APP}" "${app_config}" "${ACCOUNT_NAME}" "${ACCOUNT_ID}"
 
     APP_DIR="${BASE_DIR}/services/${APP}"
     PROJECT="ix-${APP}"
@@ -304,6 +310,8 @@ inspect_accounts() {
         GROUP_API_ID="$(jq -r '.[0].id' <<<"${group_json}")"
     fi
 
+    inspect_extra_accounts
+
     ADMIN_API_ID=""
     if [ "${ADMIN_GROUP_MEMBER}" = true ] && [ -n "${GROUP_API_ID}" ]; then
         admin_json="$(host_query midclt call user.query "[[\"username\",\"=\",\"${ADMIN_USER}\"],[\"local\",\"=\",true]]")"
@@ -312,6 +320,34 @@ inspect_accounts() {
             ADMIN_API_ID="$(jq -r '.[0].id' <<<"${admin_json}")"
         fi
     fi
+}
+
+# Each extra account must match its registry ID before it can be deleted.
+inspect_extra_accounts() {
+    local index name id user_json group_json
+
+    EXTRA_USER_API_IDS=()
+    EXTRA_GROUP_API_IDS=()
+    for index in "${!EXTRA_ACCOUNT_NAMES[@]}"; do
+        name="${EXTRA_ACCOUNT_NAMES[${index}]}"
+        id="${EXTRA_ACCOUNT_IDS[${index}]}"
+        EXTRA_USER_API_IDS[index]=""
+        EXTRA_GROUP_API_IDS[index]=""
+
+        user_json="$(host_query midclt call user.query "[[\"username\",\"=\",\"${name}\"],[\"local\",\"=\",true]]")"
+        if jq -e 'length > 0' <<<"${user_json}" >/dev/null; then
+            [ "$(jq -r '.[0].uid' <<<"${user_json}")" = "${id}" ] ||
+                fail "User ${name} does not have UID ${id}; refusing to delete it"
+            EXTRA_USER_API_IDS[index]="$(jq -r '.[0].id' <<<"${user_json}")"
+        fi
+
+        group_json="$(host_query midclt call group.query "[[\"name\",\"=\",\"${name}\"],[\"local\",\"=\",true]]")"
+        if jq -e 'length > 0' <<<"${group_json}" >/dev/null; then
+            [ "$(jq -r '.[0].gid' <<<"${group_json}")" = "${id}" ] ||
+                fail "Group ${name} does not have GID ${id}; refusing to delete it"
+            EXTRA_GROUP_API_IDS[index]="$(jq -r '.[0].id' <<<"${group_json}")"
+        fi
+    done
 }
 
 backup_is_fresh() {
@@ -435,7 +471,7 @@ build_plan() {
         if [ -n "${CHILDREN}${SNAPSHOTS}" ]; then
             detail="${detail}; also destroys children: $(join_lines "${CHILDREN}") snapshots: $(join_lines "${SNAPSHOTS}")"
         fi
-        if [ -n "${ADMIN_API_ID}${USER_API_ID}${GROUP_API_ID}" ]; then
+        if [ -n "${ADMIN_API_ID}${USER_API_ID}${GROUP_API_ID}${EXTRA_USER_API_IDS[*]}${EXTRA_GROUP_API_IDS[*]}" ]; then
             detail="${detail}. Afterwards this helper cannot be rerun for ${APP}; if a later account step is declined or fails, remove the remaining admin membership, user and group manually"
         fi
         add_item dataset "Destroy dataset ${DATASET}" "${detail}" \
@@ -453,6 +489,7 @@ build_plan() {
             add_item group "Delete group ${ACCOUNT_NAME}" "GID ${ACCOUNT_ID}; record it in the retained reservations (docs/INFRASTRUCTURE.md) and never reuse it" \
                 "midclt call group.delete ${GROUP_API_ID} {delete_users:false}" "dataset admin_membership account"
         fi
+        plan_extra_accounts
     fi
 
     if [ "${REMOVE_IMAGES}" -eq 1 ] && [ -n "${IMAGES}" ]; then
@@ -460,6 +497,30 @@ build_plan() {
             "$(join_lines "${IMAGES}"); only if no other container uses them" \
             "docker rmi <image>" "containers"
     fi
+}
+
+plan_extra_accounts() {
+    local index number name id user_key group_key
+
+    for index in "${!EXTRA_ACCOUNT_NAMES[@]}"; do
+        number=$((index + 1))
+        name="${EXTRA_ACCOUNT_NAMES[${index}]}"
+        id="${EXTRA_ACCOUNT_IDS[${index}]}"
+        user_key="extra_account_${number}"
+        group_key="extra_group_${number}"
+        if [ -n "${EXTRA_USER_API_IDS[${index}]}" ]; then
+            add_item "${user_key}" "Delete user ${name}" "UID ${id}; record it in the retained reservations (docs/INFRASTRUCTURE.md) and never reuse it" \
+                "midclt call user.delete ${EXTRA_USER_API_IDS[${index}]} {delete_group:false}" "dataset" "${name}"
+            ITEM_HANDLER["${user_key}"]=account
+            ITEM_ARG["${user_key}"]="${EXTRA_USER_API_IDS[${index}]}"
+        fi
+        if [ -n "${EXTRA_GROUP_API_IDS[${index}]}" ]; then
+            add_item "${group_key}" "Delete group ${name}" "GID ${id}; record it in the retained reservations (docs/INFRASTRUCTURE.md) and never reuse it" \
+                "midclt call group.delete ${EXTRA_GROUP_API_IDS[${index}]} {delete_users:false}" "dataset ${user_key}"
+            ITEM_HANDLER["${group_key}"]=group
+            ITEM_ARG["${group_key}"]="${EXTRA_GROUP_API_IDS[${index}]}"
+        fi
+    done
 }
 
 print_plan() {
@@ -611,11 +672,11 @@ item_admin_membership() {
 }
 
 item_account() {
-    host_query midclt call user.delete "${USER_API_ID}" '{"delete_group":false}'
+    host_query midclt call user.delete "${1:-${USER_API_ID}}" '{"delete_group":false}'
 }
 
 item_group() {
-    host_query midclt call group.delete "${GROUP_API_ID}" '{"delete_users":false}'
+    host_query midclt call group.delete "${1:-${GROUP_API_ID}}" '{"delete_users":false}'
 }
 
 item_images() {
@@ -662,7 +723,7 @@ run_plan() {
         fi
 
         log_step "${ITEM_LABEL[${key}]}"
-        if "item_${key}"; then
+        if "item_${ITEM_HANDLER[${key}]:-${key}}" ${ITEM_ARG[${key}]:+"${ITEM_ARG[${key}]}"}; then
             ITEM_STATUS["${key}"]="done"
         else
             ITEM_STATUS["${key}"]="failed"
