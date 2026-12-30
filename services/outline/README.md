@@ -75,7 +75,7 @@ A key with scope `read` gets only these eight read tools:
 | `list_collections` | Collections |
 | `list_documents` | Documents |
 | `list_collection_documents` | Documents in one collection |
-| `fetch` | Documents, collections and attachments (gated on `documents.info`) |
+| `fetch` | One document, collection, user, attachment or template by ID; each type checks its own `.info` scope, which `read` covers. For an attachment it returns metadata and a short-lived signed URL to any workspace member, whatever their document access; with this deployment's local storage that URL points to `/api/files.get`, which stays behind Forward Auth, so the agent cannot download the file |
 | `list_comments` | Comments |
 | `get_document_changes` | Document revisions |
 | `list_templates` | Templates |
@@ -204,7 +204,10 @@ The key acts as the user who created it and sees every collection and
 document that user can see. For a narrower view, the owner can create the key
 from a separate Outline account that has access to selected collections only.
 Outline sign-in is Microsoft Entra ID only here (`EMAIL_LOGIN_DISABLED=true`),
-so that account needs its own Entra ID account.
+so that account needs its own Entra ID account. A restricted account narrows
+documents, collections and comments, but not attachment metadata: `fetch`
+returns the name, type, size and signed URL of any attachment in the workspace
+to any member who passes its ID.
 
 Keep this key separate from any other Outline API key so it can be revoked
 alone. The write tools stay unavailable until the owner deliberately creates a
@@ -214,7 +217,7 @@ key with write scope, which is a separate, later decision.
 
 <!-- dprint-ignore -->
 !!! warning "What the Copilot MCP key exposes"
-    - Every document, collection, comment, revision history and template the key's user can read, attachments through `fetch`, and the workspace member list through `list_users`.
+    - Every document, collection, comment, revision history and template the key's user can read, the metadata and signed URL of any workspace attachment through `fetch` (the download itself stays behind Forward Auth), and the workspace member list through `list_users`.
     - Tool output is sent to the model provider behind the Copilot app, so this data leaves the home network.
     - The header secret sits in container labels, like the Karakeep, Dawarich, Dozzle and AirTrail tokens. `docker inspect` and Dozzle's MCP `list_containers` with `include_labels` can read it (see [Gatus Internal Monitoring Entrypoint](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint)). The Outline API key is the real inner gate for that reason.
     - To revoke access, see [Rotate or Revoke](#rotate-or-revoke).

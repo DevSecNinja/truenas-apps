@@ -2311,33 +2311,8 @@ the scopes, data exposure, client setup and validation.
 
 ### Outline MCP Router
 
-The `outline-mcp-rtr` router (priority 110) takes priority over the browser
-router `outline-rtr`, which keeps `chain-auth@file` on the whole host
-`docs.${DOMAINNAME}`, and lets Copilot app agents reach Outline's built-in MCP
-server without Forward Auth, but only on exactly `/mcp` with `POST` or `GET`
-and an `X-Outline-Mcp-Token` header equal to the SOPS-encrypted
-`OUTLINE_MCP_PROXY_TOKEN`. After a match, `chain-no-auth-mobile@file` limits
-the source to `mobile-ipallowlist` (LAN and VPN) and strips identity headers,
-and `outline-mcp-strip` removes the header secret before the request reaches
-Outline. Requests that do not match fall through to Forward Auth. A
-`HeaderRegexp` guard that requires 128 hex characters makes the router
-unmatchable if the secret is missing at deploy. `outline-init` only chowns
-data and does not check the secret, so a missing value closes only the MCP
-route and Outline still starts.
-
-Outline is the inner gate. `Authorization: Bearer <Outline API key>` passes
-through, and Outline registers MCP tools per key from the key's scopes. The
-**Copilot MCP** key has scope `read`, so the write tools are not registered at
-all, and every call runs with the key owner's Outline permissions. Outline's
-own MCP OAuth and discovery endpoints (`/oauth/*` and `/.well-known/oauth-*`)
-have no router of their own and stay behind Forward Auth. Header secrets in
-labels are readable through `docker inspect` and Dozzle's MCP server (see
-[Gatus Internal Monitoring Entrypoint](#gatus-internal-monitoring-entrypoint)),
-which makes the API key the gate that matters. The header secret and the key
-are for the owner's desktop Copilot app only, never for OpenClaw, Hermes,
-Paperclip or other automated agents. The
-[Outline MCP server documentation](services/outline.md#mcp-server) covers the
-key scopes, data exposure, client setup and validation.
+The header-gated `outline-mcp-rtr` route for Copilot app agents is documented in
+[Outline: MCP Server](services/outline.md#mcp-server).
 
 ### Edge-Validated Bearer Tokens (jwt-gate)
 
