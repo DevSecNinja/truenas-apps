@@ -229,7 +229,6 @@ filtering:
       time_zone: Europe/Amsterdam
     ids:
       - qq
-      - telegram
       - vk
       - 500px
       - 9gag

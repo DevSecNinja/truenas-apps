@@ -57,6 +57,13 @@ and [operator configuration](https://github.com/DevSecNinja/truenas-apps/blob/ma
 
 The AdGuard Home configuration file (`config/conf/AdGuardHome.yaml`) is git-tracked and treated as the source of truth. On every deploy, `adguard-init` copies it into `data/conf/`, overwriting any changes made through the web UI. The UI should be considered read-only — any manual UI changes are lost on the next deployment.
 
+### Blocked Services
+
+`filtering.blocked_services.ids` blocks whole services for every client. Telegram is not on the list:
+the owner unblocked it on 2026-12-30 ("Lets unblock Telegram fully on Adguard. No need to do only the
+API.") so the Apprise alert relay ([#1860](https://github.com/DevSecNinja/truenas-apps/issues/1860)) and OpenClaw's Telegram channel can reach
+`api.telegram.org`. Adding `telegram` back breaks both.
+
 ### Config Template Substitution (Unbound)
 
 The `adguard-unbound` service wraps the image startup with `/sbin/tini -- /bin/sh -ec`. The wrapper uses `sed -i` on the ephemeral `/usr/local/unbound/unbound.conf` inside the container to re-enable the `conf.d` and `zones.d` `include-toplevel` directives, then validates that both exact directives are present. Because the shell uses `-e`, a failed rewrite or validation stops startup. Finally, `exec /entrypoint` hands control to the image's original entrypoint, preserving its initialization, permission setup, and privilege drop.
