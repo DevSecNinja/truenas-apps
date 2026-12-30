@@ -54,6 +54,26 @@ teardown() {
     assert_output --partial "function"
 }
 
+@test "edge case: _handle_gatus_exit keeps the script's exit status under set -e" {
+    local script='
+        set -euo pipefail
+        DCCD_TESTING=1 source "$1"
+        set -euo pipefail
+        LOG_JOURNAL=never
+        trap "_handle_gatus_exit \$?" EXIT
+        exit "$2"
+    '
+
+    # common_setup turns errexit off, which stops bats from failing on a
+    # failed assertion; turn it back on for this test.
+    set -e
+    run bash -c "${script}" _ "${REPO_ROOT}/scripts/dccd.sh" 0
+    assert_success
+
+    run bash -c "${script}" _ "${REPO_ROOT}/scripts/dccd.sh" 3
+    assert_failure 3
+}
+
 @test "edge case: usage function exists and shows help" {
     run usage
     assert_failure  # usage calls exit 1

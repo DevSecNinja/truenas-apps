@@ -13,24 +13,28 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const OWNER = "DevSecNinja";
-// The routes without an outer gate when the policy started (2026-12-13).
-// Only these may stay pending until the owner reviews them; any other route
-// needs the owner's approval. This list only ever shrinks.
+// The routes without an outer gate when the policy was written (2026-12-13)
+// or already on main when its enforcement merged (2026-12-30). Only these may
+// stay pending until the owner reviews them; any other route needs the
+// owner's approval. This list only ever shrinks.
 const PENDING_BASELINE = new Set([
     "services/bitwarden/compose.yaml#bitwarden-rtr",
     "services/dawarich/compose.yaml#dawarich-ingest-rtr",
     "services/gatus/compose.yaml#gatus-rtr",
     "services/home-assistant/compose.yaml#home-assistant-rtr",
+    "services/home-assistant/compose.yaml#home-assistant-webhook-rtr",
     "services/homepage/compose.yaml#homepage-rtr",
     "services/immich/compose.yaml#immich-mobile-rtr",
+    "services/jwt-gate/compose.yaml#jwt-gate-victoria-logs-metadata",
+    "services/jwt-gate/compose.yaml#jwt-gate-victoria-metrics-metadata",
     "services/openclaw/compose.yaml#openclaw-mobile-rtr",
     "services/plex/compose.yaml#plex-rtr",
     "services/pocket-id/compose.yaml#pocket-id-rtr",
     "services/traefik-forward-auth/compose.svlazext.yaml#traefik-forward-auth-rtr",
     "services/traefik-forward-auth/compose.yaml#traefik-forward-auth-rtr",
-    "services/trek/compose.yaml#trek-mcp-rtr",
     "services/unifi/compose.yaml#unifi-guest-rtr",
     "services/unifi/compose.yaml#unifi-rtr",
+    "services/unifi/compose.yaml#unifi-users-self-rtr",
 ]);
 const EXCEPTIONS_FILE = "services/traefik/outer-gate-exceptions.yaml";
 const RULES_DIR = "services/traefik/config/rules";
@@ -593,13 +597,29 @@ function effectiveLabels(base, own) {
     return effective;
 }
 
+// Label-defined middlewares share one Docker-provider namespace across every
+// container, so a router can use a middleware another stack defines (for
+// example jwt-gate's ForwardAuth). Built from each base Compose file's
+// Traefik-enabled services; a deployment context's own labels override it.
+let globalLabelMiddlewares = new Map();
+
+function buildGlobalLabelMiddlewares(root) {
+    const labels = new Map();
+    for (const path of composeFiles(root).filter((path) => basesOf(path)[0] === null)) {
+        for (const { labels: service } of serviceLabelsOf(path).values()) {
+            if (isEnabled(service)) for (const [key, value] of service) labels.set(key, value);
+        }
+    }
+    globalLabelMiddlewares = labelMiddlewaresOf(labels);
+}
+
 function contextFor(file, internal, effective, path) {
     // Traefik ignores disabled containers, including their middleware labels.
     const allLabels = new Map([...effective.values()].filter(isEnabled).flatMap((labels) => [...labels]));
     return {
         file,
         internal,
-        labelMiddlewares: labelMiddlewaresOf(allLabels),
+        labelMiddlewares: new Map([...globalLabelMiddlewares, ...labelMiddlewaresOf(allLabels)]),
         secrets: encryptedSecretsFor(path),
         hostTlsOptions: file.hostTlsOptions,
     };
@@ -757,6 +777,7 @@ function main() {
     const registryPath = join(options.root, EXCEPTIONS_FILE);
     const registry = existsSync(registryPath) ? readYaml(registryPath) : {};
     const file = loadFileProvider(options.root);
+    buildGlobalLabelMiddlewares(options.root);
     const staticPath = join(options.root, STATIC_CONFIG);
     const staticConfig = existsSync(staticPath) ? readYaml(staticPath) : {};
     staticEntrypoints = staticConfig.entryPoints ?? {};

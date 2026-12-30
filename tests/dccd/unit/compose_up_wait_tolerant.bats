@@ -59,3 +59,30 @@ teardown() {
     assert_stderr ''
     assert_mock_called_with docker 'ps --status=running --quiet'
 }
+
+@test "compose_up_wait_tolerant: removes orphans of the app's own project and logs each one" {
+    # diagnostics_setup disables errexit; every assertion below must count.
+    set -e
+    create_mock docker 0 ' Container karakeep-old-1 Stopping
+ Container karakeep-old-1 Stopped
+ Container karakeep-old-1 Removing
+ Container karakeep-old-1 Removed
+ Container karakeep-web-1 Running'
+    run --separate-stderr compose_up_wait_tolerant karakeep --project-name ix-karakeep --file "${BASE_DIR}/compose.yaml"
+    assert_success
+    assert_output ''
+    assert_stderr --partial 'karakeep: removed container karakeep-old-1'
+    refute_stderr --partial 'karakeep-web-1'
+    assert_mock_called_with docker '--project-name ix-karakeep --file '
+    assert_mock_called_with docker 'up -d --build --quiet-pull --wait --wait-timeout 120 --remove-orphans'
+}
+
+@test "compose_up_wait_tolerant: orphans removed before a failed wait are still logged" {
+    set -e
+    create_mock docker 1 ' Container karakeep-old-1 Removed
+container karakeep-web-1 is unhealthy'
+    run --separate-stderr compose_up_wait_tolerant karakeep -f "${BASE_DIR}/compose.yaml"
+    assert_failure 1
+    assert_stderr --partial 'karakeep: removed container karakeep-old-1'
+    assert_stderr --partial 'Docker Compose failed (exit 1)'
+}

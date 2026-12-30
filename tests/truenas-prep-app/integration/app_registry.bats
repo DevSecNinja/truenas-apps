@@ -15,11 +15,11 @@ teardown() {
   prep_common_teardown
 }
 
-@test "load_app_config: loads exactly the 20 approved simple-model accounts" {
+@test "load_app_config: loads exactly the approved simple-model accounts" {
   local row app account_id admin_group_member
   local -a cases=(
     "adguard|3101|false"
-    "alloy|3125|false"
+    "airtrail|3140|false"
     "bitwarden|3126|false"
     "changedetection|3131|false"
     "dawarich|3128|true"
@@ -30,16 +30,23 @@ teardown() {
     "karakeep|3130|false"
     "memos|3129|false"
     "mosquitto|3122|false"
-    "open-archiver|3132|false"
     "openclaw|3127|false"
     "outline|3120|false"
     "pocket-id|3133|false"
     "traefik|3100|false"
     "trek|3134|false"
+    "trek-export|3137|false"
     "unifi|3108|false"
+    "vector|3146|false"
+    "victoria|3142|false"
+    "vmagent|3149|false"
+    "warehouse|3139|false"
     "wmbusmeters|3123|false"
   )
 
+  # prep_common_setup turns errexit off; without it only the last command
+  # decides the result, so a wrong count or row would still pass.
+  set -e
   for row in "${cases[@]}"; do
     IFS='|' read -r app account_id admin_group_member <<<"${row}"
     run load_app_config_values "${app}"

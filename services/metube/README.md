@@ -12,8 +12,8 @@ Sometimes you need to save a specific video or podcast episode for offline viewi
 
 ## Access
 
-| URL                            | Description                   |
-| ------------------------------ | ----------------------------- |
+| URL | Description |
+| - | - |
 | `https://metube.${DOMAINNAME}` | Web UI (Traefik forward-auth) |
 
 ## Architecture
@@ -21,15 +21,15 @@ Sometimes you need to save a specific video or podcast episode for offline viewi
 - **Image**: [alexta69/metube](https://github.com/alexta69/metube) (Python/aiohttp)
 - **User/Group**: `3107:3200` (`svc-app-metube:media`) — runs directly as non-root, no s6-overlay
 - **Networks**: `metube-frontend` (Traefik-facing)
-- **Reverse proxy**: Traefik with `chain-auth@file` middleware
+- **Reverse proxy**: Traefik with `chain-auth-metube@file` middleware: `chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%2F`, `%23`, `%25` and `%3B`, which download links need for playlist and channel folders and yt-dlp file titles
 - **Downloads**: Video to `/mnt/archive-pool/content/media/youtube/metube`, temp files to a size-capped tmpfs (`4G`)
 
 ### Services
 
-| Container     | Role                                                |
-| ------------- | --------------------------------------------------- |
+| Container | Role |
+| - | - |
 | `metube-init` | One-shot init: chowns `./data/state` to `3107:3200` |
-| `metube`      | Web UI and yt-dlp download engine                   |
+| `metube` | Web UI and yt-dlp download engine |
 
 ### File Permissions
 

@@ -1,8 +1,8 @@
 # Default shell dialect; individual scripts override this via their shebang
 shell=bash
 
-# Error severity: error, warning, info, style (default: style — show everything)
-severity=style
+# Severity is a command-line option (--severity), not an rc directive:
+# ShellCheck 0.12.0 flags it as SC1107. The default already reports everything.
 
 # Enable optional checks not on by default. check-extra-masked-returns (SC2312)
 # and check-set-e-suppressed (SC2310/SC2311) are left out: they flag the x=$(cmd)

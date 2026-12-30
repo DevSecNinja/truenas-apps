@@ -1,8 +1,8 @@
 ---
-x-app-image: &app-image ghcr.io/example/open-archiver:fixture@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+x-app-image: &app-image ghcr.io/example/anchor-app:fixture@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 services:
-  open-archiver:
+  anchor-app:
     image: *app-image
-  open-archiver-migrate:
+  anchor-app-migrate:
     image: *app-image

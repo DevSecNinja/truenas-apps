@@ -11,7 +11,7 @@ setup() {
     FIXTURE="${BATS_TEST_TMPDIR}/repo"
     mkdir -p "${FIXTURE}/services/traefik/config"
     cp -R "${REPO_ROOT}/services/traefik/config/rules" "${FIXTURE}/services/traefik/config/rules"
-    REGISTRY_HEAD=$'---\nsingle_consumer_entrypoints:\n  - {entrypoint: internal, consumer: c, reason: r}\n'
+    REGISTRY_HEAD=$'---\nsingle_consumer_entrypoints:\n  - {entrypoint: internal, consumer: c, reason: r}\n  - {entrypoint: metrics, consumer: m, reason: r}\n'
     write_exceptions ' []'
     write_traefik_static ':8444'
     write_traefik_ports '${HOST_HTTP_PORT:-80}:80' '${HOST_HTTPS_PORT:-443}:443'
@@ -19,11 +19,12 @@ setup() {
 
 # write_traefik_static INTERNAL_ADDRESS [ALLOWLIST_MIDDLEWARE]: http/https, a
 # single-consumer "internal" entrypoint (allowlisted unless the middleware is
-# "none") and a shared, allowlisted "shared" entrypoint on :8446.
+# "none"), a shared, allowlisted "shared" entrypoint on :8446 and the real
+# internal "metrics" entrypoint that the copied routers-internal.yml uses.
 write_traefik_static() {
     local middleware="${2:-monitoring-ipallowlist@file}" middlewares="      {}"
     [ "${middleware}" = none ] || middlewares="      middlewares:"$'\n'"        - ${middleware}"
-    printf -- '---\nentryPoints:\n  http:\n    address: ":80"\n    asDefault: true\n  https:\n    address: ":443"\n    asDefault: true\n    http:\n      tls: {}\n  shared:\n    address: ":8446"\n    http:\n      middlewares:\n        - monitoring-ipallowlist@file\n  internal:\n    address: "%s"\n    http:\n%s\nproviders:\n  docker:\n    exposedByDefault: %s\n' \
+    printf -- '---\nentryPoints:\n  http:\n    address: ":80"\n    asDefault: true\n  https:\n    address: ":443"\n    asDefault: true\n    http:\n      tls: {}\n  shared:\n    address: ":8446"\n    http:\n      middlewares:\n        - monitoring-ipallowlist@file\n  metrics:\n    address: \":8082\"\n    http:\n      middlewares:\n        - metrics-ipallowlist@file\n  internal:\n    address: "%s"\n    http:\n%s\nproviders:\n  docker:\n    exposedByDefault: %s\n' \
         "$1" "${middlewares}" "${EXPOSED_BY_DEFAULT:-false}" >"${FIXTURE}/services/traefik/config/traefik.yml"
 }
 

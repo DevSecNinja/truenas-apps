@@ -52,6 +52,11 @@ main application:
       reviewed exception meets the policy's narrow scope, evidence, approval,
       and expiry requirements. Do not substitute a global zero-CVE demand or
       runtime-test success for this assessment.
+- [ ] Write any proposed exception with the template in
+      [Exception Risk Statements](../../../docs/ARCHITECTURE.md#exception-risk-statements),
+      including Impact, Exposure, Reachability, Exploitation, Likelihood and
+      Risk. Fill in the approval fields only from the owner's explicit chat
+      decision, quoted verbatim with its date; otherwise leave them empty.
 - [ ] Keep remediation upstream; do not maintain patched dependency locks or
       forks. Retain a blocked candidate pending upstream fixes rather than
       presenting a deploy-now handoff.
@@ -66,17 +71,17 @@ Create `services/<app>/compose.yaml` following all compose conventions:
 
 - **Image**: Explicit registry prefix (`docker.io/library/...`, `ghcr.io/...`), digest-pinned (`@sha256:...`). No bare image names.
   - **Adoption gate**: Complete the upstream-maintenance prerequisite above. Registry, variant, and tag-only bootstrap conventions do not waive exact-artifact security review.
-  - **Prefer Docker Hardened Images (DHI)** when available at `dhi.io/<image>` — check the catalog at <https://hub.docker.com/hardened-images/catalog>. DHI provides hardened base images with signed SBOMs and SLSA Level 3 provenance; still review the exact artifact's vulnerabilities. Confirm the DHI tag declares `LINUX/AMD64` **and** `LINUX/ARM64` on the catalog page before adopting it (svlnas is x86_64; svlazext is arm64).
+  - **Prefer Docker Hardened Images (DHI)** when available at `dhi.io/<image>` — check the catalog at <https://hub.docker.com/hardened-images/catalog>. DHI provides hardened base images with signed SBOMs and SLSA Level 3 provenance; still review the exact artifact's vulnerabilities. Confirm the DHI tag declares `LINUX/AMD64` **and** `LINUX/ARM64` on the catalog page before adopting it (svlnas is x86_64; svlazext is arm64). Use the upstream image instead only under the rule in [Docker Hardened Images](../../../docs/ARCHITECTURE.md#image-selection-docker-hardened-images).
   - **Initial commit: tag only, no digest.** Add the image with just the version tag (e.g. `dhi.io/redis:8.6.2-debian13`) and let Renovate add the `@sha256:...` pin in the next run. Renovate's HEAD request to dhi.io receives the multi-arch manifest-list digest only after the image has been republished as multi-arch; if you pin manually from a snapshot that was still single-platform, you'll lock the repo to amd64 and break arm64 hosts. Letting Renovate pin avoids this race.
 - **Security**: `read_only: true`, `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]`, `mem_limit`, `pids_limit: 100`. Add `cap_add` only when provably required — include a comment explaining why.
 - **Health check**: Mandatory on every service (required for `--wait` deploys).
 - **Init container**: Required when a service uses `user: "UID:GID"` with writable volumes. Use the busybox init pattern from ARCHITECTURE.md. Must only `chown ./data` paths — never `./config` directories.
 - **Config volumes**: `./config` directories mounted `:ro`. If runtime writes are needed, copy to `./data` in an init container.
-- **Networks**: Create an `<app>-frontend` network. Define it as `external: true` in the compose file.
+- **Networks**: Create an `<app>-frontend` network. Define it as `external: true` in the compose file. Every network the stack defines sets `enable_ipv6: false` (IPv4-only; `tests/traefik/networks.bats`). A pinned IPAM subnet must come from a block no other compose file or open PR claims ([Fixed Subnets](../../../docs/ARCHITECTURE.md#fixed-subnets); the same test fails on overlaps).
 - **Volumes**: Mount `:ro` wherever the container only reads.
 - **Shared env**: Reference `../shared/env/tz.env` for timezone.
 - **Traefik labels**: Use the appropriate middleware chain (`chain-auth@file`, `chain-no-auth@file`, etc.). Every router on a client entrypoint needs an outer gate: Forward Auth for browsers, with native Pocket ID OIDC inside it where the app supports it. For native clients that cannot pass Forward Auth, prefer a header-secret router (secret from SOPS) or mTLS. Otherwise the owner must approve an exception in `services/traefik/outer-gate-exceptions.yaml` before merge; ask the owner rather than adding one, and never set `approved` or the approval fields yourself (see `docs/ARCHITECTURE.md#outer-gate-policy`). Do **not** add Gatus bypass routers — Gatus uses its own monitoring configuration.
-- **Homepage labels**: `homepage.icon` must use the project's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA with a source comment above the label. Use the light/white variant when the default logo is dark (dark theme), check the actual file because `-light`/`-dark` meanings differ between catalogues, and confirm the URL returns HTTP 200. Use `mdi-`/`si-` only when the project has no logo, with a same-line `# generic-icon: <reason>` comment; `tests/homepage/icons.bats` enforces this. See [Homepage Dashboard Icons](../../../docs/ARCHITECTURE.md#homepage-dashboard-icons).
+- **Homepage labels**: `homepage.icon` must use the project's official logo: `sh-<name>` (selfh.st) first, then dashboard-icons (`<name>.svg`/`<name>.png`), then the project's own file via an absolute URL pinned to a full commit SHA with a source comment above the label. The logo must stand out on the dark slate theme: use the light/white variant when the default logo is dark or a thin dark glyph (e.g. `sh-changedetection-light`, `sh-mosquitto-light`), and avoid opaque light-coloured square tiles. Check the actual file because `-light`/`-dark` meanings differ between catalogues, and confirm the URL returns HTTP 200. Use `mdi-`/`si-` only when the project has no logo, or when every official mark is unusable on the dark theme (then use a coloured glyph such as `mdi-gauge-#38bdf8` and name the rejected marks in the reason), always with a same-line `# generic-icon: <reason>` comment; `tests/homepage/icons.bats` enforces this. See [Homepage Dashboard Icons](../../../docs/ARCHITECTURE.md#homepage-dashboard-icons).
 - **Persistent paths**: Identify every writable volume this service needs. Step 3 requires classifying each one (database, critical mutable file state, regeneratable cache, or external data) and adding backup coverage for any embedded database.
 
 Determine the correct PUID/PGID model for this app (media consumer, media producer, photos, or general — see INFRASTRUCTURE.md). If a new shared PGID group is needed, create the corresponding env file in `services/shared/env/`.
@@ -268,7 +273,7 @@ When a sidecar is required:
 - Output encrypted dumps to `./backups/db-backup` — never `./data` or `./config` — so they are picked up by the dccd freshness check and the existing Cloud Sync layers.
 - Name the container `<app>-db-backup`. `dccd.sh -B` (enabled by default via `dccd-all`) discovers sidecars by this `*-db-backup` naming convention and fails the deploy if one exits non-zero or its last successful run is stale (> 48 hours).
 - Add `DB_ENC_PASSPHRASE` to `services/<app>/secret.sops.env` as a random, app-owned secret — never share a passphrase across apps.
-- Add the new sidecar to the `Covered Databases` table in `docs/BACKUP.md` (Step 6), and add app-specific restore guidance to `docs/BACKUP.md`'s Restore a Database Dump section (extend an existing engine-specific subsection — e.g. SQLite, PostgreSQL, MongoDB — where the engine matches). Link to it from the service's README "Database Backup" section (Step 7).
+- Add the new sidecar to the `Covered Databases` table in `docs/BACKUP.md` (Step 6). Write the app-specific restore runbook in the service's README "Database Backup" section (Step 7), and link from it to the engine-generic steps in `docs/BACKUP.md`'s Restore a Database Dump section (e.g. SQLite, PostgreSQL, MongoDB). Only edit that section when the engine-generic procedure itself changes.
 - Exercise the backup and restore path with a representative synthetic test before merging: seed a throwaway record, run the sidecar once, decrypt/decompress the dump, and restore it into a scratch instance of the same engine. The weekly `backup-restore-test` CI job only proves the generic `tiredofit`/`nfrastack` workflow — it does not substitute for validating this app's specific schema/data on first adoption.
 - End the final response for this app with an honest status report, not a claim of production deployment. Cover, in order: (1) the backup behavior actually implemented in the compose file (sidecar image, cadence, compression/checksum/encryption, retention, output path); (2) the synthetic backup/restore evidence actually obtained during this change — the seed/backup/decrypt/restore result from the bullet above, or an explicit statement that it has not yet been run; (3) the exact post-merge operator deployment/run steps required (e.g. `dccd-app <app>`, then `dccd-all`) so the sidecar executes at least once on the target host; and (4) a link to the documented restore path. Only describe the sidecar as "deployed" or "running successfully in production" when there is actual host evidence for that specific run (e.g. a real `docker compose`/`dccd.sh -B` log, exit code, or operator confirmation from the target host) obtained during this session — before that evidence exists, describe it as implemented and validated in a synthetic test, pending the operator's post-merge deployment.
 
@@ -303,13 +308,15 @@ If unsure what host the app should run on, ask the user.
 
 Update these files (keep tables alphabetically sorted by app name):
 
-| File                     | What to update                                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `README.md`              | Apps table row, dataset list entry                                                                                                               |
-| `docs/index.md`          | Keep in sync with README.md (plain Markdown only, no HTML)                                                                                       |
-| `docs/ARCHITECTURE.md`   | Init container table entries, shared env entries, access model section                                                                           |
-| `docs/INFRASTRUCTURE.md` | UID/GID table entries, shared purpose group entries, storage section                                                                             |
-| `docs/BACKUP.md`         | Covered Databases table (if a backup sidecar was added in Step 3), or the Persistent State Inventory (if a documented exception applies instead) |
+| File | What to update |
+| - | - |
+| `README.md` | Apps table row, dataset list entry |
+| `docs/index.md` | Keep in sync with README.md (plain Markdown only, no HTML) |
+| `docs/ARCHITECTURE.md` | Init container table and shared env table rows only (the access model goes in the service README, Step 7) |
+| `docs/INFRASTRUCTURE.md` | UID/GID table and shared purpose group table rows only (the storage layout goes in the service README, Step 7) |
+| `docs/BACKUP.md` | Covered Databases table row (if a backup sidecar was added in Step 3), or a Persistent State Inventory row (if a documented exception applies instead). The restore runbook goes in the service README, Step 7 |
+
+Do not add per-service sections to the central docs, and do not list or count services in prose. See [Where service documentation goes](../docs-writing/SKILL.md#where-service-documentation-goes).
 
 ### Step 7 — Create per-service documentation
 
@@ -318,11 +325,11 @@ Create `services/<app>/README.md` with standard sections:
 - Title, description, why this app
 - Compose file links
 - Access information (URL, auth method)
-- Architecture (services, networks, volumes)
+- Architecture (services, networks, volumes), including the app's access model and storage layout
 - Secrets table
 - First-run setup
 - Upgrade notes (if applicable)
-- A "Database Backup" section for any embedded database from Step 3 (cadence, compression, checksum, encryption, retention, output path, restore link) — see `services/memos/README.md` or `services/gatus/README.md` for the expected shape
+- A "Database Backup" section for any embedded database from Step 3 (cadence, compression, checksum, encryption, retention, output path, app-specific restore runbook) — see `services/memos/README.md` or `services/gatus/README.md` for the expected shape
 
 For a TrueNAS-hosted app declared in `truenas-apps.json`, the first-run setup must document the complete post-merge rollout in Step 11. Use the helper command instead of manual group, user, or dataset instructions:
 
@@ -551,7 +558,7 @@ Use this as a final review before committing:
 - [ ] Backup sidecar writes encrypted, ZSTD-compressed, SHA1-checksummed dumps to `./backups/db-backup` (never `./data`/`./config`) with 48-hour retention
 - [ ] Backup sidecar container is named `<app>-db-backup` for the `dccd.sh -B` freshness check
 - [ ] `DB_ENC_PASSPHRASE` (or equivalent) was generated via the SOPS/1Password preflight — 1Password CLI authenticated/unlocked, a valid SOPS identity confirmed, decryption proven before editing, and the encrypted `GENERATE` workflow completed with `scripts/generate-sops-secrets.sh` or `Add-SopsGeneratedEnvSecret`, never plaintext or a placeholder
-- [ ] `docs/BACKUP.md` Covered Databases table and Restore a Database Dump section are updated (or the Persistent State Inventory records the reviewed exception)
+- [ ] `docs/BACKUP.md` Covered Databases table row is added (or a Persistent State Inventory row records the reviewed exception), and the app-specific restore runbook is in the service README
 - [ ] A representative synthetic backup/restore test was performed and confirmed before merge
 - [ ] Final response reports the backup sidecar's implemented behavior, synthetic restore evidence, required post-merge deployment/run steps, and restore-doc link — without claiming production deployment or a successful run unless actual host evidence exists
 - [ ] Traefik network and labels are configured

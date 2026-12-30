@@ -45,7 +45,7 @@ services:
       retries: 3
 
   changedetection:
-    image: docker.io/dgtlmoon/changedetection.io:0.60.9@sha256:04eaae7915bad711160cb15abe160f6d3fabe98bbbd658509d4b7a654000fb2d
+    image: docker.io/dgtlmoon/changedetection.io:0.71.4@sha256:444db9ddda32fbec09b1026d3f9664367209fa1376b7e4f6cb11660fff45eb05
     container_name: changedetection
     depends_on:
       changedetection-init:
@@ -65,6 +65,10 @@ services:
       PLAYWRIGHT_BROWSER_TYPE: chromium
       FAST_PUPPETEER_CHROME_FETCHER: "false"
       DISABLE_VERSION_CHECK: "true"
+      # The app defaults to DEBUG: browser-choice lines on every page load
+      # (health checks included) and each fetch step. INFO keeps INFO,
+      # WARNING and ERROR lines.
+      LOGGER_LEVEL: INFO
       PYTHONDONTWRITEBYTECODE: "1"
       HOME: /tmp
       XDG_CACHE_HOME: /tmp/.cache
@@ -107,7 +111,7 @@ services:
     labels:
       - homepage.group=Productivity
       - homepage.name=changedetection.io
-      - homepage.icon=changedetection.svg
+      - homepage.icon=sh-changedetection-light
       - homepage.href=https://changedetection.${DOMAINNAME}
       - homepage.description=Website Change Monitoring
       - "traefik.enable=true"
@@ -117,6 +121,18 @@ services:
       - "traefik.http.routers.changedetection-rtr.middlewares=chain-auth@file"
       - "traefik.http.routers.changedetection-rtr.service=changedetection-svc"
       - "traefik.http.services.changedetection-svc.loadbalancer.server.port=5000"
+      ## Monitoring (Gatus — no auth, internal entrypoint only). The exact
+      ## Path() exposes one bundled static asset, never the UI, API or watch data.
+      - "traefik.http.routers.changedetection-monitor.rule=Host(`changedetection.${DOMAINNAME}`) && Path(`/static/favicons/favicon-32x32.png`)
+        && Method(`GET`)"
+      - "traefik.http.routers.changedetection-monitor.entrypoints=monitoring"
+      - "traefik.http.routers.changedetection-monitor.middlewares=chain-no-auth@file"
+      - "traefik.http.routers.changedetection-monitor.service=changedetection-svc"
+      ## Gatus
+      - "gatus.url=http://172.30.100.6:8444/static/favicons/favicon-32x32.png"
+      - "gatus.headers.Host=changedetection.${DOMAINNAME}"
+      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 2000"]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
   # Public-only browser with a fail-closed Chromium version guard.
   changedetection-chrome:
@@ -216,6 +232,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Squid saves netdb.state here hourly; the root filesystem is read-only.
+      - /var/spool/squid:size=8m,uid=65534,gid=65534,mode=0700
     volumes:
       - ../shared/config/browser/squid.conf:/etc/squid/squid.conf:ro
     healthcheck:
@@ -242,6 +260,7 @@ services:
 networks:
   changedetection-frontend:
     name: changedetection-frontend
+    enable_ipv6: false
     driver: bridge
   changedetection-browser:
     name: changedetection-browser
@@ -254,4 +273,5 @@ networks:
           ip_range: 172.30.100.16/30
   changedetection-browser-egress:
     name: changedetection-browser-egress
+    enable_ipv6: false
     driver: bridge

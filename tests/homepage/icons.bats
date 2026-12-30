@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
-# Homepage service tiles use the project's official logo. A generic Material
-# Design (mdi-) or Simple Icons (si-) glyph is allowed only when the project
-# has no logo, and the label must say why on the same line:
+# Homepage service tiles and bookmarks use the project's official logo. A
+# generic Material Design (mdi-) or Simple Icons (si-) glyph is allowed only
+# when no usable logo exists (and for group headings, which are categories),
+# and the line must say why:
 #   - homepage.icon=mdi-test-tube-#ffffff # generic-icon: <reason>
 # The reason travels with the label, so no line-number allowlist is needed.
 
@@ -11,8 +12,9 @@ setup() {
 
 # Prints every mdi-/si- icon line in the given files that lacks a
 # `# generic-icon: <reason>` comment. Covers compose labels in list
-# (homepage.icon=) and map (homepage.icon:) form and services.yaml icon: keys,
-# with or without quoted keys and values.
+# (homepage.icon=) and map (homepage.icon:) form and icon: keys in the
+# services, bookmarks and settings (group layout) files, with or without
+# quoted keys and values.
 find_unexplained_generic_icons() {
     local icon_re="(homepage\\.icon[\"']?[=:]|^[[:space:]]*(-[[:space:]]+)?[\"']?icon[\"']?:)[[:space:]]*[\"']?(mdi|si)-"
     local reason_re="#[[:space:]]*generic-icon:[[:space:]]*[^[:space:]]"
@@ -20,11 +22,15 @@ find_unexplained_generic_icons() {
 }
 
 @test "generic Homepage icons carry a generic-icon reason comment" {
-    local files found
+    local files found config_file config="${REPO_ROOT}/services/homepage/config"
     shopt -s nullglob
-    files=("${REPO_ROOT}"/services/*/compose*.yaml "${REPO_ROOT}/services/homepage/config/services.yaml")
+    files=("${REPO_ROOT}"/services/*/compose*.yaml
+        "${config}/services.yaml" "${config}/bookmarks.yaml" "${config}/settings.yaml")
     shopt -u nullglob
-    [ "${#files[@]}" -gt 1 ]
+    [ "${#files[@]}" -gt 3 ]
+    for config_file in services bookmarks settings; do
+        [ -f "${config}/${config_file}.yaml" ]
+    done
     found="$(find_unexplained_generic_icons "${files[@]}")"
     if [ -n "${found}" ]; then
         printf 'use the project logo or add "# generic-icon: <reason>":\n%s\n' "${found}"

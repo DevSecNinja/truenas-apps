@@ -1,2 +1,14 @@
 # Historical offline Compose fixture, not a credential; replaced with a low-entropy test value.
 5646268cd9fc06b6ba8b62472f89d3cd882e0233:tests/pocket-id/pilot-config.bats:generic-api-key:61
+3d1acf0e5bf309a6fe1b07ea4e3afabd4d334d24:tests/dccd/unit/open_archiver_candidate.bats:generic-api-key:188
+c9cde6246f2c59a9aee493e37325006ab9116c1c:services/open-archiver/README.md:generic-api-key:172
+224af62c13fe28c966cd6ea75934ec001f3c620c:tests/dccd/unit/open_archiver_candidate.bats:generic-api-key:70
+224af62c13fe28c966cd6ea75934ec001f3c620c:tests/dccd/unit/open_archiver_candidate.bats:generic-api-key:71
+224af62c13fe28c966cd6ea75934ec001f3c620c:tests/dccd/unit/open_archiver_candidate.bats:generic-api-key:182
+c9cde6246f2c59a9aee493e37325006ab9116c1c:tests/dccd/unit/open_archiver_candidate.bats:generic-api-key:71
+c9cde6246f2c59a9aee493e37325006ab9116c1c:tests/dccd/unit/open_archiver_candidate.bats:generic-api-key:72
+c9cde6246f2c59a9aee493e37325006ab9116c1c:tests/dccd/unit/open_archiver_candidate.bats:generic-api-key:188
+7b4fe7ff0103ee7d0642211d8cb56e6f9d423fb9:services/open-archiver/README.md:generic-api-key:128
+66ea500afb2d74e8d19fffd17b20ff1311568006:scripts/generate-sops-secrets.sh:generic-api-key:38
+3bc5cdac4b87d6c98f3169a6caded1dcc3dba8a3:services/open-archiver/README.md:generic-api-key:172
+ee27ae9ad5af8fcf9e6fceb31398c384299f645f:src/traefik/config/rules/middlewares.yml:generic-api-key:39

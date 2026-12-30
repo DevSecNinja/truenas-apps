@@ -16,33 +16,61 @@ filtering proxy. No browser version exception is active.
 
 ## Access and Authentication
 
-| Property       | Configuration                                                     |
-| -------------- | ----------------------------------------------------------------- |
-| URL            | `https://changedetection.${DOMAINNAME}`                           |
-| Traefik router | `changedetection-rtr`, HTTPS, `chain-auth@file`                   |
-| App listener   | Fixed internal port `5000`; no host-published port                |
-| API access     | Behind the same SSO middleware as the entire UI; no bypass router |
-| Monitoring     | Container health checks; no Gatus integration                     |
+| Property | Configuration |
+| - | - |
+| URL | `https://changedetection.${DOMAINNAME}` |
+| Traefik router | `changedetection-rtr`, HTTPS, `chain-auth@file` |
+| Monitor router | `changedetection-monitor`, internal `monitoring` entrypoint, `chain-no-auth@file`, `GET` on one static favicon path only |
+| App listener | Fixed internal port `5000`; no host-published port |
+| API access | Behind the same SSO middleware as the entire UI; the monitor router does not reach it |
+| Monitoring | Container health checks and Gatus with email and custom alerts; see [Monitoring](#monitoring) |
 
 An application API key does not bypass Traefik SSO. An optional application
 password can be configured under **Settings** as an additional control; this
 is not a new-user account registration flow.
 
+### Monitoring
+
+Gatus checks the app through `changedetection-monitor` on Traefik's internal
+`monitoring` entrypoint; see the
+[Gatus Internal Monitoring Entrypoint](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint).
+The rule adds an exact `Path()` and `Method(GET)` to the host match, so only
+`GET` requests for `/static/favicons/favicon-32x32.png` bypass SSO. The app
+serves bundled `/static/<group>/<file>` assets without a login. The UI, API,
+screenshots and watch data stay behind `changedetection-rtr`.
+
+| Gatus label | Value |
+| - | - |
+| `gatus.url` | `http://172.30.100.6:8444/static/favicons/favicon-32x32.png` |
+| `gatus.headers.Host` | `changedetection.${DOMAINNAME}` |
+| `gatus.conditions` | `[STATUS] == 200`, `[RESPONSE_TIME] < 2000` |
+| `gatus.alerts` | Email and custom |
+
+Alerts follow the shared [Gatus alerting](gatus.md#alerting) thresholds.
+
+<!-- dprint-ignore -->
+!!! warning "A renamed favicon turns the check red"
+    The check depends on that one bundled file. If a changedetection.io release
+    renames or removes it, the endpoint fails even though the app is healthy.
+    Point both the `Path()` in the `changedetection-monitor` rule and
+    `gatus.url` at another file in the image's `static/favicons/` directory.
+
 ## Architecture
 
 The application uses the upstream-supported
-`docker.io/dgtlmoon/changedetection.io:0.60.7` image, pinned to
-`sha256:096dae27b5d677b89f0e810fff95a70403271aa3ff3b6437952d2db9be7e74c5`.
+`docker.io/dgtlmoon/changedetection.io` image. Its current tag and digest pin
+are in [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/changedetection/compose.yaml),
+which Renovate updates.
 No smaller or DHI alternative has been adopted for the application itself.
 
 ### Services
 
-| Container                       | Role                                                                                                                                                  |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `changedetection`               | Web UI, API, and fetch workers; writes only persistent `/datastore` and temporary paths                                                               |
-| `changedetection-browser-proxy` | Stateless Squid proxy; filters browser HTTP(S) to public websites                                                                                     |
-| `changedetection-chrome`        | DHI browser with a mandatory Chromium version floor                                                                                                   |
-| `changedetection-init`          | `docker.io/library/busybox:1.38.0`; validates `DOMAINNAME`, chowns `./data` mounted at `/datastore` to UID/GID `3131:3131`, and applies `u=rwX,g=,o=` |
+| Container | Role |
+| - | - |
+| `changedetection` | Web UI, API, and fetch workers; writes only persistent `/datastore` and temporary paths |
+| `changedetection-browser-proxy` | Stateless Squid proxy; filters browser HTTP(S) to public websites |
+| `changedetection-chrome` | DHI browser with a mandatory Chromium version floor |
+| `changedetection-init` | `docker.io/library/busybox:1.38.0`; validates `DOMAINNAME`, chowns `./data` mounted at `/datastore` to UID/GID `3131:3131`, and applies `u=rwX,g=,o=` |
 
 The app runs as `svc-app-changedetection` with matching UID and primary GID
 from the [identity allocation](../INFRASTRUCTURE.md#app-service-accounts), no
@@ -78,11 +106,11 @@ revalidation, or a claim that all CVEs are fixed.
 Normal deployment recreates changed browser definitions; no profile activation
 or profile-related manual shutdown is required for this transition.
 
-| Network                          | Members and purpose                                                                     |
-| -------------------------------- | --------------------------------------------------------------------------------------- |
-| `changedetection-browser`        | App, Chrome, and browser proxy; private, internal, IPv4-only CDP and HTTP proxy traffic |
-| `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites                   |
-| `changedetection-frontend`       | App and Traefik; UI/API traffic and app egress                                          |
+| Network | Members and purpose |
+| - | - |
+| `changedetection-browser` | App, Chrome, and browser proxy; private, internal, IPv4-only CDP and HTTP proxy traffic |
+| `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites |
+| `changedetection-frontend` | App and Traefik; UI/API traffic and app egress |
 
 The HTTP CDP endpoint uses the reserved Chrome address. The read-only
 `../shared/config/browser/launch.mjs` checks the version
@@ -96,15 +124,15 @@ dynamic range. Keep IPAM, `ipv4_address`, and `PLAYWRIGHT_DRIVER_URL`
 coordinated when changing the reservation.
 See the [network and access model](../ARCHITECTURE.md#changedetectionio-network-and-access-model).
 
-| Setting                   | Default and purpose                                       |
-| ------------------------- | --------------------------------------------------------- |
-| `DEFAULT_FETCH_BACKEND`   | `html_webdriver`; browser fetching by default             |
-| `PLAYWRIGHT_DRIVER_URL`   | `http://172.30.100.22:9222`; HTTP CDP discovery           |
-| `FETCH_WORKERS`           | `${FETCH_WORKERS:-2}`; adjustable concurrency             |
-| `MEM_LIMIT`               | `${MEM_LIMIT:-1024m}`; application memory bound           |
-| `CHROME_MEM_LIMIT`        | `${CHROME_MEM_LIMIT:-2048m}`; browser memory bound        |
-| `BROWSER_PROXY_MEM_LIMIT` | `${BROWSER_PROXY_MEM_LIMIT:-256m}`; proxy memory bound    |
-| `TZ`                      | Supplied to all four containers by `../shared/env/tz.env` |
+| Setting | Default and purpose |
+| - | - |
+| `DEFAULT_FETCH_BACKEND` | `html_webdriver`; browser fetching by default |
+| `PLAYWRIGHT_DRIVER_URL` | `http://172.30.100.22:9222`; HTTP CDP discovery |
+| `FETCH_WORKERS` | `${FETCH_WORKERS:-2}`; adjustable concurrency |
+| `MEM_LIMIT` | `${MEM_LIMIT:-1024m}`; application memory bound |
+| `CHROME_MEM_LIMIT` | `${CHROME_MEM_LIMIT:-2048m}`; browser memory bound |
+| `BROWSER_PROXY_MEM_LIMIT` | `${BROWSER_PROXY_MEM_LIMIT:-256m}`; proxy memory bound |
+| `TZ` | Supplied to all four containers by `../shared/env/tz.env` |
 
 Chrome uses DHI's non-root identity (`65532:65532`), with
 `init: true`, `cap_drop: ALL`, `no-new-privileges`, a read-only root filesystem,
@@ -133,7 +161,9 @@ Private/reserved destinations and IPv6 transition paths are filtered by the
 [shared browser egress policy](../ARCHITECTURE.md#browser-egress-policy-public-websites-only).
 
 The proxy runs as `65534:65534`, with a read-only root, `cap_drop: ALL`,
-`no-new-privileges`, a 100-PID limit, and only `/tmp` as writable scratch.
+`no-new-privileges`, a 100-PID limit, and only `/tmp` and `/var/spool/squid`
+as writable tmpfs scratch. Squid saves `netdb.state` to `/var/spool/squid`
+hourly.
 It has no published ports, persistent state, disk cache, or URL access log.
 The bundled Perl health check requires an actual HTTP `403` for a loopback
 destination. Both services watch `../shared/config/browser` through
@@ -152,10 +182,22 @@ together for recreation on deployment. No custom image publication is needed.
     native-code compromise containment or protection against browser zero-days.
     Complete DNS-rebinding protection has not been established.
 
+### Logging
+
+The app sets `LOGGER_LEVEL: INFO`. changedetection.io defaults to `DEBUG`
+and applies the level to the standard library loggers as well. At `DEBUG` it
+wrote about 28.3k lines a day, mostly `browser_config` `is_visual_capable` and
+`list_visual_browser_choices` lines on every page load, including the health
+check, plus per-fetch steps.
+
+`INFO`, `SUCCESS`, `WARNING` and `ERROR` lines stay. The HTTP access lines on
+stderr (about 4.3k a day) are unchanged. To debug a watch, set
+`LOGGER_LEVEL: DEBUG` (or `TRACE`) temporarily and redeploy.
+
 ## Secrets
 
-| Variable     | Classification                                     | Handling                                                                                                |
-| ------------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Variable | Classification | Handling |
+| - | - | - |
 | `DOMAINNAME` | Non-secret, user-supplied deployment configuration | Reuses the existing deployment domain, encrypted in `secret.sops.env` through the canonical SOPS helper |
 
 This is the only SOPS variable. There are **no generated bootstrap secrets**
@@ -168,9 +210,9 @@ configuration changes. Never commit decrypted `.env` or datastore contents.
 
 ## Persistent State and Backup
 
-| Host path | Container path | Classification and contents                                                                                    |
-| --------- | -------------- | -------------------------------------------------------------------------------------------------------------- |
-| `./data`  | `/datastore`   | **Critical mutable file state**: global/watch/tag JSON files, `secret.txt`, history snapshots, and screenshots |
+| Host path | Container path | Classification and contents |
+| - | - | - |
+| `./data` | `/datastore` | **Critical mutable file state**: global/watch/tag JSON files, `secret.txt`, history snapshots, and screenshots |
 
 Changing the default fetcher does not remove existing screenshots/history or
 rewrite persisted watch settings.
@@ -202,14 +244,14 @@ amd64**, with **rootless Podman 5.8.3** and **Compose 5.4.0**. The results below
 are historical baseline evidence, not proof that the current DHI browser
 works, is patched, or is safe.
 
-| Check                    | Observed result                                                                                                                   |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| Startup                  | App and Chrome healthy; init exited `0`                                                                                           |
-| App hardening            | UID/GID `3131:3131`, no capabilities, `no-new-privileges`, read-only root, writable `/tmp` and `/datastore`                       |
-| Browser hardening        | UID `65534`, read-only root                                                                                                       |
+| Check | Observed result |
+| - | - |
+| Startup | App and Chrome healthy; init exited `0` |
+| App hardening | UID/GID `3131:3131`, no capabilities, `no-new-privileges`, read-only root, writable `/tmp` and `/datastore` |
+| Browser hardening | UID `65534`, read-only root |
 | Resources and networking | Both app and Chrome had the configured memory limits and 100-PID limits; no published ports; expected isolated network membership |
-| Browser operation        | Playwright connected through HTTP CDP, clicked a JavaScript button, and captured a screenshot                                     |
-| Persistent watch         | The app API created a synthetic browser watch that produced persisted history and a PNG screenshot                                |
+| Browser operation | Playwright connected through HTTP CDP, clicked a JavaScript button, and captured a screenshot |
+| Persistent watch | The app API created a synthetic browser watch that produced persisted history and a PNG screenshot |
 
 For the file-state restore test, the app was gracefully stopped and the
 **entire datastore** was archived with tar. The original tree was retained,
@@ -293,7 +335,8 @@ source /mnt/vm-pool/apps/scripts/aliases.sh
     - Optionally set an application password under **Settings**; do not look
         for a new-user account flow.
 6. Verify init completed, proxy/Chrome/app health checks pass, and
-    unauthenticated UI/API requests remain behind SSO. Check the browser's
+    unauthenticated UI/API requests remain behind SSO. Confirm the
+    changedetection endpoint in Gatus is green. Check the browser's
     actual version is at least `153.0.8010.52`, with no exception warning.
     Browser-step and visual-selector integration remain pending verification.
 
@@ -305,6 +348,8 @@ source /mnt/vm-pool/apps/scripts/aliases.sh
 - Do not run old and new app instances against the same datastore.
 - Recheck JavaScript fetching, screenshots/diffs, browser reconnection, and
     notifications after upgrades.
+- Confirm the Gatus changedetection check is still green. If it fails while
+    the UI works, the favicon was probably renamed; see [Monitoring](#monitoring).
 - After DHI updates, verify the actual Chromium version in both browsers is
     at least `153.0.8010.52`, with no exception warning. The obsolete
     `BROWSER_ALLOW_UNPATCHED_VERSION` override is already absent from both
