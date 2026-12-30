@@ -185,7 +185,7 @@ test("renovate_compatibility: actual allowedVersions accepts v4 and rejects v5 a
     }
 });
 
-test("renovate_compatibility: Meilisearch major, minor and patch updates explicitly disable automerge", () => {
+test("renovate_compatibility: Meilisearch major, minor and patch updates are ungrouped and explicitly disable automerge", () => {
     const packageName = "docker.io/getmeili/meilisearch";
     for (const app of ["karakeep"]) {
         const fileName = `services/${app}/compose.yaml`;
@@ -195,12 +195,16 @@ test("renovate_compatibility: Meilisearch major, minor and patch updates explici
             `${fileName}: expected Meilisearch image`,
         );
         const rule = controlRule(packageName, "automerge", fileName);
+        // In the weekly group, automerge false would turn automerge off for
+        // the whole group (DevSecNinja/.github#809).
+        assert.strictEqual(controlRule(packageName, "groupName", fileName), rule);
         assert.deepEqual(rule, {
             description: rule.description,
             matchDatasources: ["docker"],
             matchPackageNames: [packageName],
             matchUpdateTypes: ["major", "minor", "patch"],
             automerge: false,
+            groupName: null,
         });
     }
 });
