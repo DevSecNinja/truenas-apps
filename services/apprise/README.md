@@ -69,7 +69,7 @@ senders reach Apprise, each through its own
 
 ```mermaid
 flowchart TD
-    Init["apprise-init: own ./data/config"] -->|completed| Config["apprise-config: empty and render ./data/config"]
+    Init["apprise-init: own ./data/config"] -->|completed| Config["apprise-config: render ./data/config"]
     Config -->|completed| App["apprise (healthy)"]
     Proxy["apprise-egress-proxy (healthy)"] --> App
 ```
@@ -83,7 +83,7 @@ limit and `pids_limit: 100`.
 | Container | Image | Role and isolation |
 | - | - | - |
 | `apprise-init` | `docker.io/library/busybox:1.38.0` | Root one-shot, `network_mode: none`; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Creates `./data/config`, chowns it recursively to `3152:3152` and sets mode `700`. Deletes nothing and never touches `./config` |
-| `apprise-config` | `docker.io/caronc/apprise:2.4.0` | One-shot as `3152:3152`, `network_mode: none`, tmpfs `/tmp`. Runs `render_config.py`: validates the secrets, empties `/config`, then renders the sender keys and logins; see [Rendering](#rendering) |
+| `apprise-config` | `docker.io/caronc/apprise:2.4.0` | One-shot as `3152:3152`, `network_mode: none`, tmpfs `/tmp`. Runs `render_config.py`: validates the secrets, then renders the sender keys and logins in place; see [Rendering](#rendering) |
 | `apprise` | `docker.io/caronc/apprise:2.4.0` | Apprise API as `3152:3152`, memory `256m`, tmpfs `/tmp`, `/attach` and `/plugin`; `./data/config` mounted read-only. Started as non-root, the entrypoint skips its `useradd`/`usermod`/`chown` path, and supervisord, nginx and gunicorn all run as `3152` (verified) |
 | `apprise-egress-proxy` | `docker.io/ubuntu/squid:7.2-26.04_edge` | Squid as `65534:65534`, Slack-only allowlist; same pin and pattern as the [AirTrail egress proxy](airtrail.md#networks-and-egress). Stateless |
 
@@ -116,9 +116,11 @@ deployment, without printing any value, when:
 - A sender password is set but is not 32 to 128 letters and digits, or two
     senders share a password.
 
-After validation it empties `/config`, so a sender whose password was removed
-loses its key and login on the next deployment. For each sender with a
-password it then writes:
+After validation it writes, for each sender with a password, the files below.
+Apprise API writes each one to a temporary name and renames it into place, so
+the running `apprise` keeps reading complete keys and logins while a redeploy
+re-renders them. A sender whose password was removed then loses its login and
+key (`.<sender>.lock`, `<sender>.cfg`) on that deployment.
 
 | File | Content |
 | - | - |

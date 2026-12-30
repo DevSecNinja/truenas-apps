@@ -44,8 +44,8 @@ services:
       - ./data:/data
 
   # Renders one key and one locked login per sender with Apprise API's own
-  # storage code (config/render_config.py), after emptying /config. Fails the
-  # deployment on a missing or malformed bot token, channel ID or password.
+  # storage code (config/render_config.py), replacing files atomically. Fails
+  # the deployment on a missing or malformed bot token, channel ID or password.
   apprise-config:
     image: docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f
     container_name: apprise-config

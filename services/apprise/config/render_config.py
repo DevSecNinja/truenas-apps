@@ -9,8 +9,9 @@ it writes, through Apprise API's own storage class:
 
 Every sender posts to the one Slack channel set here, the only destination:
 stateless notifications are disabled and only the slack service is allowed,
-so a sender can't add a target. Every run empties /config first, so a sender
-whose password is removed loses its key on the next deployment.
+so a sender can't add a target. Files are replaced atomically, so the running
+apprise keeps serving during a redeploy, and a sender whose password is
+removed loses its key on the next deployment.
 """
 
 import os
@@ -58,15 +59,6 @@ def main():
         fail("every sender needs its own password")
     enabled = [sender for sender in SENDERS if sender in logins]
 
-    # Start from an empty directory, so a sender whose password was removed
-    # loses its key and login on this deployment.
-    for name in os.listdir("/config"):
-        path = os.path.join("/config", name)
-        if os.path.isfile(path) or os.path.islink(path):
-            os.remove(path)
-        else:
-            fail(f"unexpected directory in /config: {name}")
-
     # Apprise API's settings read these at import time.
     os.environ["APPRISE_CONFIG_DIR"] = "/config"
     os.environ["APPRISE_STATEFUL_MODE"] = "simple"
@@ -80,6 +72,9 @@ def main():
     from api.auth import Authentication
     from api.utils import ConfigCache
 
+    # Apprise API writes each file to a temporary name and renames it into
+    # place, so a running apprise always reads a complete key and login while
+    # this re-renders them on a redeploy.
     # "+" marks a channel ID for Apprise's Slack plugin.
     url = "{}=slack://{}/+{}".format(TAG, token, channel)
     for sender in enabled:
@@ -87,6 +82,15 @@ def main():
             fail(f"could not write the {sender} configuration")
         if not ConfigCache.set_auth(sender, sender, logins[sender], access=Authentication.ACCESS_LOCK):
             fail(f"could not write the {sender} login")
+
+    # A sender whose password was removed loses its login first, then its key.
+    for sender in SENDERS:
+        if sender in logins:
+            continue
+        for name in (f".{sender}.lock", f"{sender}.cfg", f"{sender}.yml", f".{sender}.created"):
+            path = os.path.join("/config", name)
+            if os.path.lexists(path):
+                os.remove(path)
 
     # Report only names from the constants above, never a secret.
     if enabled:
