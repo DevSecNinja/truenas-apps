@@ -243,9 +243,27 @@ AdGuard Home and Unbound handle schema and data migrations automatically on star
 
 ### v1.0: Config Schema 35 and Rollback
 
-AdGuard Home v1.0 (Renovate PR #1107, v0.107.80 to v1.0.2) migrates the config to `schema_version: 35` on every start. The tracked seed `config/conf/AdGuardHome.yaml` stays at `schema_version: 33`. v0.107.80 already migrates it to 34 on start; v1.0.2 logs `config_migrator: upgrade yaml from=33 to=34` and `from=34 to=35`, and writes the result only to the runtime copy in `data/conf/`. I left the seed at 33 on purpose so both versions can read it.
+AdGuard Home v1.0 uses config schema 35. While I rolled out v1.0.2 (Renovate PR #1107, v0.107.80 to v1.0.2), I kept the tracked seed `config/conf/AdGuardHome.yaml` at `schema_version: 33` so both versions could read it. The seed is now at `schema_version: 35`, so `adguard-init` seeds a file that v1.0.2 loads without migrating. The seed contains what the 33 to 35 migration writes, with the comments kept:
 
-v0.107.80 refuses a schema-35 file with `failed to parse configuration file err="unknown current schema version 35"`. Rollback still works because `adguard-init` re-copies the tracked seed on every deploy before AdGuard starts: revert the complete image reference in `compose.yaml`, tag and `@sha256:` digest (reverting the upgrade PR does both), and redeploy. Reverting only the tag leaves the v1 digest pinned, and the digest wins. Never start an older AdGuard Home against the runtime `data/conf/AdGuardHome.yaml` that v1 wrote without that re-seed.
+- `tls.allow_unencrypted_doh` moved to `http.doh.insecure_enabled`, with the default `http.doh.routes`.
+- `filtering.max_http_size: 256MB` added (the default).
+- Durations written as `30d` instead of `720h` (same value).
+- `schema_version: 35`.
+
+The 34 to 35 step changes no values here. It only acts on the removed `--no-etc-hosts` flag, which this stack never used. `tls.strict_sni_check` stays omitted on purpose (see the v0.107.79 note below), and v1.0.2 still writes `strict_sni_check: false` into the runtime copy in `data/conf/`, as before.
+
+v0.107.80 refuses the schema-35 seed with `failed to parse configuration file err="unknown current schema version 35"`. Rolling back to v0.107.x now needs two changes in one revert PR, then a redeploy:
+
+1. Revert the complete image reference in `compose.yaml`, tag and `@sha256:` digest. Reverting only the tag leaves the v1 digest pinned, and the digest wins.
+2. Restore the schema-33 seed from the last commit that had it. v0.107.80 started cleanly with that seed in a disposable test on 2026-12-30.
+
+Run this from the repository root to restore the seed:
+
+```sh
+git show 69608a6c38cafd43639be1d626ed1f02a5c93283:services/adguard/config/conf/AdGuardHome.yaml > services/adguard/config/conf/AdGuardHome.yaml
+```
+
+Reverting both the PR that moved the seed to schema 35 and PR #1107 is equivalent. `adguard-init` then copies the schema-33 seed before v0.107.80 starts. Never start an older AdGuard Home against the runtime `data/conf/AdGuardHome.yaml` that v1 wrote without that re-seed.
 
 The work directory (`data/work`: query log, statistics, sessions, filter cache) was compatible in both directions in a disposable test on 2026-12-30. v1.0.2 read the v0.107.80 query log and statistics, and v0.107.80 read them back after v1.0.2 had written to them.
 
@@ -255,7 +273,7 @@ The v1.0.0 release notes change the default upstreams from Quad9 to Cloudflare f
 
 Verify after deploy:
 
-1. `docker logs adguard` shows both `config_migrator` lines and `AdGuard Home is available at the following addresses`, with no `failed to parse configuration file`.
+1. `docker logs adguard` shows `AdGuard Home is available at the following addresses`, with no `config_migrator` line and no `failed to parse configuration file`.
 2. `docker inspect --format '{{.State.Health.Status}}' adguard` returns `healthy`.
 3. A DNS query via the host resolves, e.g. `dig @<host-ip> example.com +short` returns an answer.
 4. `dns-diag` (from `/mnt/vm-pool/apps/scripts/aliases.sh`) reports `AdGuard v1.0.2` in section 6 with no `FAIL` lines.
