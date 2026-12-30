@@ -5,9 +5,9 @@
 # findings with PROPOSED exceptions awaiting the owner's decision; see
 # services/apprise/README.md (Adoption Gate). Do not deploy until it clears.
 #
-# Senders (Gatus first; Alertmanager and Home Assistant later) each get one
-# named config key and their own login. The Slack bot token and channel ID
-# live only here, in the files apprise-config renders into ./data/config.
+# Senders (Gatus first; Alertmanager later) each get one named config key and
+# their own login. The Slack bot token and channel ID live only here, in the
+# files apprise-config renders into ./data/config.
 #
 # Persistent state:
 #   ./data/config  rendered sender keys and logins (regeneratable: rewritten
@@ -60,7 +60,6 @@ services:
       SLACK_CHANNEL_ID: ${SLACK_CHANNEL_ID:-}
       APPRISE_GATUS_PASSWORD: ${APPRISE_GATUS_PASSWORD:-}
       APPRISE_ALERTMANAGER_PASSWORD: ${APPRISE_ALERTMANAGER_PASSWORD:-}
-      APPRISE_HOME_ASSISTANT_PASSWORD: ${APPRISE_HOME_ASSISTANT_PASSWORD:-}
       PYTHONDONTWRITEBYTECODE: "1"
     command:
       - "python3"

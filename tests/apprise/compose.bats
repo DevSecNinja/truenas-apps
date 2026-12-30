@@ -47,7 +47,7 @@ render() {
     done
 
     run render SLACK_BOT_TOKEN="${TOKEN}" SLACK_CHANNEL_ID="${CHANNEL}" \
-        APPRISE_GATUS_PASSWORD="${PASSWORD}" APPRISE_HOME_ASSISTANT_PASSWORD="${PASSWORD}"
+        APPRISE_GATUS_PASSWORD="${PASSWORD}" APPRISE_ALERTMANAGER_PASSWORD="${PASSWORD}"
     assert_failure
     assert_output --partial "every sender needs its own password"
     refute_output --partial "${TOKEN}"

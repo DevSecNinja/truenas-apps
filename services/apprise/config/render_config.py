@@ -21,7 +21,6 @@ import sys
 SENDERS = {
     "gatus": "APPRISE_GATUS_PASSWORD",
     "alertmanager": "APPRISE_ALERTMANAGER_PASSWORD",
-    "home-assistant": "APPRISE_HOME_ASSISTANT_PASSWORD",
 }
 TAG = "alerts"
 # A bot token (xoxb), never a user token, so the app's scopes bound it.

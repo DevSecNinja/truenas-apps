@@ -1,10 +1,9 @@
 # Apprise
 
 [Apprise API](https://github.com/caronc/apprise-api) is the self-hosted,
-one-way alert relay to Slack. Gatus, Alertmanager and Home Assistant send
-their alerts to one endpoint, and Apprise posts them to one `#alerts` channel.
-The Slack bot token lives only in Apprise, behind one named config key per
-sender.
+one-way alert relay to Slack. Gatus and Alertmanager send their alerts to one
+endpoint, and Apprise posts them to one `#alerts` channel. The Slack bot token
+lives only in Apprise, behind one named config key per sender.
 
 <!-- dprint-ignore -->
 !!! warning "Adoption status: blocked candidate (2026-12-30)"
@@ -17,9 +16,10 @@ sender.
 
 Owner decisions of 2026-12-30:
 
-- **D291.** Apprise API is the one-way alert relay for Gatus, Alertmanager
-    and Home Assistant, to Slack per D300. There is one endpoint, and the bot
-    token stays in Apprise behind one named config key per sender.
+- **D291.** Apprise API is the one-way alert relay, to Slack per D300. It
+    was planned for Gatus, Alertmanager and Home Assistant; D308 below takes
+    Home Assistant out. There is one endpoint, and the bot token stays in
+    Apprise behind one named config key per sender.
 - **D300.** "Lets go with Slack." Slack replaced Telegram as the relay's
     target. Apprise uses its own Slack app, `Home Lab alerts`, defined by
     `services/apprise/slack-app-manifest.json`. Every one-way sender posts to
@@ -32,6 +32,8 @@ Owner decisions of 2026-12-30:
     a broken relay never silences critical alerts.
 - **D290.** OpenClaw agents use their own two-way Slack app, with one channel
     per bot, never the Apprise app. Apprise carries one-way alerts only.
+- **D308.** "D308 yes." Home Assistant posts to Slack through its native Slack
+    integration, with its own Slack app, so it is not an Apprise sender.
 
 ## Compose Files
 
@@ -252,7 +254,6 @@ user-supplied. Passwords use letters and digits only.
 | `SLACK_CHANNEL_ID` | Slack channel details | ID of `#alerts` (`C...`, or `G...` for a private channel), not its name. The only destination |
 | `APPRISE_GATUS_PASSWORD` | Added by the Gatus sender PR | Login for key `gatus`; 32 to 128 letters and digits; the same value is in Gatus's own secret file |
 | `APPRISE_ALERTMANAGER_PASSWORD` | Added by the Alertmanager sender PR | Login for key `alertmanager`; same rules |
-| `APPRISE_HOME_ASSISTANT_PASSWORD` | Added by the Home Assistant sender PR | Login for key `home-assistant`; same rules |
 
 None of the password variables are in `secret.sops.env` yet. Each sender's PR
 adds its password to both secret files.
@@ -263,23 +264,13 @@ adds its password to both secret files.
 | - | - | - | - |
 | Gatus | `gatus` | `/notify/gatus` | Next PR: Slack through Apprise in addition to its current email and Home Assistant alerts |
 | Alertmanager | `alertmanager` | `/notify/alertmanager` | Later, with the alerting stack (#1660 to #1665, #1783). Email stays its direct backup receiver |
-| Home Assistant | `home-assistant` | `/notify/home-assistant` | Needs its own design; not part of this PR |
 
 **Gatus.** A new `api-gatus` network, `172.30.100.184/29` (dynamic
 `172.30.100.184/30`, Traefik `172.30.100.190`), and router
 `apprise-api-gatus`.
 
-**Home Assistant.** Production Home Assistant runs on a VM on VLAN50 and is
-reached as `home.${DOMAINNAME}`. Gatus and Alertmanager call its webhooks
-outbound from svlnas. The repository documents no path from production Home
-Assistant into svlnas services today. Its sender needs:
-
-- An `https` router with an outer gate. Home Assistant can't do Forward
-    Auth, so the gate is a header secret matcher.
-- `ClientIP` pinned to the Home Assistant VM, and exact `POST` on
-    `/notify/home-assistant`.
-- Its Apprise login.
-- A verified firewall rule for VLAN50 to `svlnas:443`.
+Home Assistant is not a sender: it posts to Slack through its own native
+integration (D308).
 
 ## Owner Setup
 
