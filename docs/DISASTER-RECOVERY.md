@@ -383,7 +383,9 @@ Add a TrueNAS cron job for continuous deployment:
 Because this command includes `-f`, each run is a forced full deployment and
 may start every one-shot database backup job. Backup cadence therefore follows
 this 15-minute dccd schedule; each job's 48-hour retention bounds its stored
-backup count.
+backup count. Each run then checks the backup jobs it started and fails,
+reporting to Gatus, when a backup is missing, stale or failed. Prefix the
+command with `DCCD_CHECK_BACKUPS=0` to skip that check.
 
 ---
 

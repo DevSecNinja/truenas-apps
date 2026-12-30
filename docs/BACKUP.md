@@ -1315,20 +1315,22 @@ forced full deployment. The v4 configuration is intended to produce dumps that a
 - Retained for 2880 minutes (48 hours), which bounds the stored backup count
     according to the actual dccd cadence
 
-`dccd-all` enables the `dccd.sh -B` end-of-run check by default. It waits up to
-the configured `WAIT_TIMEOUT` for active `*-db-backup` services and requires
-each container to have exited with status 0, have a `FinishedAt` timestamp
-within the previous 48 hours, and have successful job completion records in
-Docker logs. Logs are read since the container's latest `StartedAt`, excluding
-retained older-run success markers while allowing final buffered output after
-`FinishedAt`. Successful records use the image's marker
+Every full `dccd.sh` deployment without `-a` runs the end-of-run backup check
+by default, including the scheduled cron. `-B` forces the check for any other
+run. It waits up to the configured `WAIT_TIMEOUT` for active `*-db-backup`
+services and requires each container to have exited with status 0, have a
+`FinishedAt` timestamp within the previous 48 hours, and have successful job
+completion records in Docker logs. Logs are read since the container's latest
+`StartedAt`, excluding retained older-run success markers while allowing final
+buffered output after `FinishedAt`. Successful records use the image's marker
 `Backup NN routines finish time: ... with exit code 0`. ANSI SGR sequences
 immediately after the numeric exit code, including the reset `\e[0m`, are
 accepted for both zero and nonzero codes; color formatting does not make a
 valid completion record malformed.
 
 With `-a <app> -B`, discovery is scoped to that Compose project (`ix-<app>`
-in TrueNAS mode). Unscoped `-B` / `dccd-all` retains the full backup check.
+in TrueNAS mode). An unscoped `-B` run and a full deployment without `-a`,
+including `dccd-all` and the cron, run the full backup check.
 The [recovery helper](#snapshot-protected-app-recovery) additionally requires
 the selected app's backup containers to have started during its current
 attempt; a recent older completion is insufficient. None of these completion
@@ -1398,14 +1400,19 @@ checks alone proves that an artifact decrypts or restores successfully.
 
 If any check fails, `dccd.sh` fails. The failed run is reported to the Gatus
 `docker-compose-cd` endpoint, which alerts on the first failed run and
-resolves after five consecutive successful runs. Disable the check for one
-invocation with:
+resolves after five consecutive successful runs. Because the scheduled cron
+runs the check, a broken backup fails every scheduled run until it is fixed,
+and the Gatus alert stays active. Disable the check for one invocation with:
 
 ```sh
 DCCD_CHECK_BACKUPS=0 dccd-all
 ```
 
-`false` and `no` are also accepted instead of `0`.
+`false` and `no` are also accepted instead of `0`. The same variable works for
+a direct or cron run: `DCCD_CHECK_BACKUPS=0 bash scripts/dccd.sh ...`.
+`1`, `true` or `yes` forces the check, even with `-a` or when nothing is
+deployed. `-B` always checks. Any other value fails the run before anything is
+decrypted or deployed.
 
 #### Per-app backup check hooks
 
@@ -1445,8 +1452,11 @@ sidecar maps its internal identity with `USER_DBBACKUP=3128` and
 Dawarich's remaining `NOTIFICATIONS_EMAIL_*` variables are application-only.
 
 The tiredofit v4 sidecars are configured to produce GPG-encrypted backups.
-Notification behavior is configured per app; Karakeep and Memos disable sidecar notifications and
-rely on the `dccd.sh -B` freshness check.
+All db-backup sidecars set `ENABLE_NOTIFICATIONS=FALSE` and send no email.
+They run with `network_mode: none` or on `internal: true` backend networks, so
+they have no route to an SMTP relay
+([#1410](https://github.com/DevSecNinja/truenas-apps/issues/1410)). Backup
+failures are reported through the `dccd.sh` backup check and Gatus.
 
 Karakeep's hardened backup configuration separately passed a synthetic Podman
 5.8.6 end-to-end test with a live WAL-mode source and the exact pinned

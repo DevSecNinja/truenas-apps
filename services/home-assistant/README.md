@@ -51,13 +51,7 @@ Home Assistant uses s6-overlay internally. See [Architecture](../ARCHITECTURE.md
 Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy time):
 
 - `DOMAINNAME` — base domain for Traefik routing
-- `NOTIFICATIONS_EMAIL_HOST` — SMTP server hostname for db-backup notifications
-- `NOTIFICATIONS_EMAIL_DOMAIN` — SMTP domain
-- `NOTIFICATIONS_EMAIL_PORT` — SMTP port
-- `NOTIFICATIONS_EMAIL_USERNAME` — SMTP username
-- `NOTIFICATIONS_EMAIL_PASSWORD` — SMTP password
-- `NOTIFICATIONS_EMAIL_TO` — notification recipient email address
-- `NOTIFICATIONS_EMAIL_FROM` — notification sender email address
+- Unused: `NOTIFICATIONS_EMAIL_HOST`, `NOTIFICATIONS_EMAIL_DOMAIN`, `NOTIFICATIONS_EMAIL_PORT`, `NOTIFICATIONS_EMAIL_USERNAME`, `NOTIFICATIONS_EMAIL_PASSWORD`, `NOTIFICATIONS_EMAIL_TO` and `NOTIFICATIONS_EMAIL_FROM`. Only the backup sidecar used them, and it stopped sending email ([#1410](https://github.com/DevSecNinja/truenas-apps/issues/1410)). They can be removed from `secret.sops.env`.
 - `DB_ENC_PASSPHRASE` — encryption passphrase for backup files
 
 ## Database Backup
@@ -65,7 +59,7 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 The `home-assistant-db-backup` sidecar (tiredofit/db-backup with s6-overlay) runs a one-shot `sqlite3 .dump` of the Home Assistant recorder database (`home-assistant_v2.db`), producing a consistent SQL snapshot even while HA is running in WAL mode. The backup is compressed with ZSTD and encrypted with `${DB_ENC_PASSPHRASE}`.
 
 - **Mode**: `MANUAL` with `MANUAL_RUN_FOREVER=FALSE` — runs one backup and exits. The nightly CD script (`dccd.sh`) restarts the container fresh each run.
-- **Notifications**: Sends email notifications on backup success/failure via SMTP.
+- **Notifications**: The sidecar sends no email because it has no network route to an SMTP relay ([#1410](https://github.com/DevSecNinja/truenas-apps/issues/1410)). `dccd.sh` checks the job after every full deployment and reports a failure to Gatus.
 - **Storage**: Backups are written to `./backups/db-backup/` (gitignored). Old backups are cleaned up after 48 hours (`DEFAULT_CLEANUP_TIME=2880`).
 - **Network**: `network_mode: none` — the backup container has no network access.
 

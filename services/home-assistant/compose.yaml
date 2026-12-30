@@ -165,20 +165,9 @@ services:
       # Run once and exit — restarted nightly by dccd.sh
       - MODE=MANUAL
       - MANUAL_RUN_FOREVER=FALSE
-      # Notification settings
-      - ENABLE_NOTIFICATIONS=TRUE
-      - NOTIFICATION_TYPE=EMAIL
-      - SMTP_HOST=${NOTIFICATIONS_EMAIL_HOST}
-      - SMTP_DOMAIN=${NOTIFICATIONS_EMAIL_DOMAIN}
-      - SMTP_PORT=${NOTIFICATIONS_EMAIL_PORT}
-      - SMTP_USER=${NOTIFICATIONS_EMAIL_USERNAME}
-      - SMTP_PASS=${NOTIFICATIONS_EMAIL_PASSWORD}
-      - MAIL_TO=${NOTIFICATIONS_EMAIL_TO}
-      - MAIL_FROM=${NOTIFICATIONS_EMAIL_FROM}
-      - SMTP_AUTHENTICATION=on
-      - SMTP_TLSCERTCHECK=TRUE
-      - SMTP_STARTTLS=on
-      - SMTP_TLS=on
+      # No email: this container has no route to an SMTP relay (#1410).
+      # dccd.sh checks the job after every full deployment and reports to Gatus.
+      - ENABLE_NOTIFICATIONS=FALSE
       # Backup defaults
       - DEFAULT_CHECKSUM=SHA1
       - DEFAULT_COMPRESSION=ZSTD

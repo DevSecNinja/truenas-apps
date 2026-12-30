@@ -37,7 +37,7 @@ REMOVE_APP=""    # Tear down this specific app (empty = none)
 SERVER_NAME=""   # Server name from servers.yaml (empty = deploy all)
 SERVER_APPS=()   # Apps assigned to the server (populated by parse_server_apps)
 WAIT_TIMEOUT=120 # Timeout in seconds for --wait (0 = no timeout)
-CHECK_BACKUPS=0  # Check one-shot database backup containers after deployment
+CHECK_BACKUPS=0  # 1 when -B forces the backup check; see resolve_backup_check
 BACKUP_MAX_AGE_HOURS=48
 IMAGE_RETENTION_DAYS=14 # Days an unused pulled image is kept as a rollback copy
 # Seconds allowed per services/<app>/backup-check.sh hook (env override honored)
@@ -49,6 +49,7 @@ GATUS_DNS_SERVER=""        # DNS server for Gatus curl calls (e.g., 192.168.1.1 
 # GATUS_URL and GATUS_CD_TOKEN can also be read from services/gatus/.env (already decrypted on disk, never exported)
 _DEPLOY_ERRORS=0       # Count of deployment failures (non-fatal errors logged during deploy)
 _DEPLOY_ATTEMPTED=0    # Count of deployment attempts
+_DEPLOY_RAN=0          # Set to 1 once update_compose_files starts deploying
 _DEPLOY_CHANGED=0      # Count of apps where containers were recreated/updated
 _DEPLOY_UNCHANGED=0    # Count of apps where no changes were detected
 _DEPLOY_RESTARTED=0    # Count of containers restarted/recreated during deployment
@@ -1243,6 +1244,41 @@ check_backup_jobs() {
     log_result "All ${checked} database backup job(s) completed successfully within ${BACKUP_MAX_AGE_HOURS} hours"
 }
 
+# Decide whether this run checks backups; prints 1 or 0, returns 2 for an
+# invalid DCCD_CHECK_BACKUPS value. -B always checks. DCCD_CHECK_BACKUPS
+# 0/false/no skips the default and 1/true/yes forces it. Otherwise a full
+# deployment without -a checks the backup jobs it just started, so a scheduled
+# run fails, and reports the failure to Gatus, when a backup is bad.
+# $1: 1 when -B was given; $2: the -a filter; $3: 1 when a deployment ran;
+# $4: the DCCD_CHECK_BACKUPS value (empty when unset).
+resolve_backup_check() {
+    local forced="$1" app_filter="$2" deployed="$3" setting="${4:-}"
+    case "${setting}" in
+    "" | 0 | false | FALSE | no | NO | 1 | true | TRUE | yes | YES) ;;
+    *) return 2 ;;
+    esac
+    if [ "${forced}" -eq 1 ]; then
+        echo 1
+        return 0
+    fi
+    case "${setting}" in
+    0 | false | FALSE | no | NO)
+        echo 0
+        return 0
+        ;;
+    1 | true | TRUE | yes | YES)
+        echo 1
+        return 0
+        ;;
+    *) ;;
+    esac
+    if [ -z "${app_filter}" ] && [ "${deployed}" -eq 1 ]; then
+        echo 1
+    else
+        echo 0
+    fi
+}
+
 # Run each deployed app's optional services/<app>/backup-check.sh hook.
 # Contract: executed with bash as the dccd user from the app directory under
 # BACKUP_CHECK_TIMEOUT seconds. Exit 0 = ok; non-zero or timeout = failed.
@@ -2389,6 +2425,7 @@ update_compose_files() {
             log_info "Decrypt-only mode enabled, skipping deployment"
             return 0
         fi
+        _DEPLOY_RAN=1
 
         # Verify Docker is logged in to dhi.io before pulling any images.
         # auto_login_dhi() above will have handled this if credentials are in
@@ -2596,7 +2633,7 @@ usage() {
     Options:
       -a <name>       Only deploy the specified app(s) (optional - matches directory names; repeat -a or use a comma list for several apps, deployed in one run; an unknown app fails the run before anything is decrypted or deployed)
       -b <name>       Specify the remote branch to track (default: main)
-      -B              Check database backup jobs and dccd.backup=oneshot jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the apps when -a is used)
+      -B              Check database backup jobs and dccd.backup=oneshot jobs within 48 hours and run services/<app>/backup-check.sh hooks (scoped to the apps when -a is used). A full deployment without -a runs this check by default; set DCCD_CHECK_BACKUPS=0 to skip it
       -d <path>       Specify the base directory of the git repository (required)
       -D              Decrypt-only: git sync then decrypt all SOPS secret files, skip deploying
       -f              Force redeploy, skip the hash comparison check (optional)
@@ -2811,7 +2848,13 @@ if [ "${NO_PULL}" -eq 1 ]; then
     log_info "No-pull mode enabled, will skip pulling images"
 fi
 
-# Check if backup freshness validation is enabled
+# Check if backup freshness validation is enabled. Reject an invalid
+# DCCD_CHECK_BACKUPS before anything is decrypted or deployed.
+# shellcheck disable=SC2310  # the return code is the validation result
+if ! resolve_backup_check "${CHECK_BACKUPS}" "" 0 "${DCCD_CHECK_BACKUPS:-}" >/dev/null; then
+    log_error "DCCD_CHECK_BACKUPS must be 1/0, true/false, or yes/no"
+    exit 1
+fi
 if [ "${CHECK_BACKUPS}" -eq 1 ]; then
     log_info "Backup freshness check enabled (maximum age: ${BACKUP_MAX_AGE_HOURS}h)"
 fi
@@ -2949,7 +2992,11 @@ if [ "${TRUENAS}" -eq 1 ]; then
 fi
 
 _backup_check_failed=0
-if [ "${CHECK_BACKUPS}" -eq 1 ]; then
+_check_backups=$(resolve_backup_check "${CHECK_BACKUPS}" "${APP_FILTER}" "${_DEPLOY_RAN}" "${DCCD_CHECK_BACKUPS:-}")
+if [ "${_check_backups}" -eq 1 ] && [ "${CHECK_BACKUPS}" -eq 0 ]; then
+    log_info "Full deployment ran: checking backup jobs (maximum age: ${BACKUP_MAX_AGE_HOURS}h; DCCD_CHECK_BACKUPS=0 skips this)"
+fi
+if [ "${_check_backups}" -eq 1 ]; then
     # One pass per requested app, or a single unscoped pass without -a
     _backup_apps=("")
     if [ -n "${APP_FILTER}" ]; then
