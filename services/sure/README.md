@@ -24,9 +24,9 @@ behind Forward Auth.
 
 ## Compose Files
 
-- [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/sure/compose.yaml):
+- `services/sure/compose.yaml`:
     init, web, worker, Redis, database upgrade and database.
-- [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/sure/secret.sops.env):
+- `services/sure/secret.sops.env`:
     encrypted secrets.
 - `services/traefik/compose.yaml`: joins the external `sure-frontend` network
     with alias `id.${DOMAINNAME}`.
@@ -115,9 +115,13 @@ All paths live in the `vm-pool/apps/services/sure` dataset, which
 
 | Host path | Container path | Classification | Protection |
 | - | - | - | - |
-| `./data/db` | `/var/lib/postgresql` | Database | ZFS layers only; the `sure-db-backup` sidecar is pending (#1845 layer 2) |
+| `./data/db` | `/var/lib/postgresql` | Database | ZFS layers only; no database backup until #1845 layer 2 (rollout rule below) |
 | `./data/storage` | `/rails/storage` | Critical mutable file state: Active Storage uploads (imported statements, attachments) | ZFS layers |
 | none (Redis) | none | Sidekiq queue and Rails cache, not persisted | None needed; a lost queued job is retried from the UI |
+
+**Rollout rule:** layer 1 has no database backup; use synthetic data only
+until layer 2 of #1845 merges and its encrypted `sure-db-backup` sidecar has
+completed successfully once.
 
 See the
 [Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
@@ -272,12 +276,17 @@ DCCD job before merging, or run the steps promptly after merge.
 
     3. In the settings, set the currency to EUR and the locale and date
         format.
-    4. Create the accounts.
-    5. Under **Import**, upload an ING CSV export (not a PDF), set the
-        separator to semicolon, the decimal separator to comma and the date
-        format to `dd-mm-yyyy`, then map the columns.
+    4. Create test accounts with made-up names.
+    5. Check the CSV import with synthetic data only: under **Import**,
+        upload a small hand-made CSV in the ING layout (not a real export
+        and not a PDF), set the separator to semicolon, the decimal
+        separator to comma and the date format to `dd-mm-yyyy`, then map
+        the columns.
     6. Verify: the Gatus Sure endpoint is green and `sudo docker ps` shows
         the Sure containers healthy.
+
+    Import real ING exports only after layer 2 is merged and
+    `sure-db-backup` has completed successfully once (#1845).
 
 ## Validation Evidence (2026-12-30)
 

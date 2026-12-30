@@ -149,6 +149,14 @@ traefik.http.routers.sure-monitor.middlewares=chain-no-auth@file'
     assert_output --partial "must be alphanumeric"
 }
 
+@test "the database stages wait for the secret guard, so a sentinel password never initializes PostgreSQL" {
+    local service
+    for service in sure-db-upgrade sure-db sure sure-worker; do
+        assert_equal "$(yq -r ".services.\"${service}\".depends_on.\"sure-init\".condition" "${COMPOSE}")" \
+            "service_completed_successfully"
+    done
+}
+
 @test "every generated secret is SOPS-encrypted" {
     local name
     for name in SURE_SECRET_KEY_BASE SURE_DB_PASSWORD SURE_REDIS_PASSWORD \

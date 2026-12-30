@@ -310,6 +310,11 @@ services:
   sure-db-upgrade:
     image: docker.io/pgautoupgrade/pgautoupgrade:18.6-alpine@sha256:722599f0fe6483f2a97e765066e23122a780b4ea221287edfaaf67268af6757a
     container_name: sure-db-upgrade
+    # Gated on the secret guard: an empty data directory initialized with a
+    # GENERATE or empty SURE_DB_PASSWORD keeps it on later starts.
+    depends_on:
+      sure-init:
+        condition: service_completed_successfully
     env_file:
       - path: .env # Decrypted from secret.sops.env
         required: false
@@ -335,6 +340,8 @@ services:
     image: docker.io/library/postgres:18.6-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
     container_name: sure-db
     depends_on:
+      sure-init:
+        condition: service_completed_successfully
       sure-db-upgrade:
         condition: service_completed_successfully
     env_file:
