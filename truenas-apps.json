@@ -119,6 +119,11 @@
       "account_name": "svc-app-wmbusmeters",
       "account_id": 3123,
       "admin_group_member": false
+    },
+    "yourownweigh": {
+      "account_name": "svc-app-yourownweigh",
+      "account_id": 3155,
+      "admin_group_member": false
     }
   }
 }

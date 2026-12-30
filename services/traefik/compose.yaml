@@ -30,10 +30,10 @@ services:
       - "sh"
       - "-c"
       - |-
-        touch /acme/acme.json &&
+        touch /acme/acme.json /acme/acme-ec256.json &&
         chown -Rv 3100:3100 /acme &&
         chmod -v 700 /acme &&
-        chmod -v 600 /acme/acme.json
+        chmod -v 600 /acme/acme.json /acme/acme-ec256.json
     volumes:
       - ./data/acme:/acme
 
@@ -137,6 +137,11 @@ services:
       victoria-frontend:
       vector-frontend:
       victoria-mcp:
+      # Internal network: YourOwnWeigh reaches the Pocket ID issuer for OIDC
+      # sign-in through Traefik here (it has no route out).
+      yourownweigh-frontend:
+        aliases:
+          - id.${DOMAINNAME}
     security_opt:
       - no-new-privileges=true
     cap_drop:
@@ -374,4 +379,8 @@ networks:
     external: true
   victoria-mcp:
     name: victoria-mcp
+    external: true
+  # Internal network owned by the YourOwnWeigh stack.
+  yourownweigh-frontend:
+    name: yourownweigh-frontend
     external: true

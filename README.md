@@ -72,6 +72,7 @@ With [GitHub Copilot](https://github.com/features/copilot) (Claude Opus & Sonnet
 | [vmagent](services/vmagent/README.md)                                                         | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics                     |
 | [Warehouse](services/warehouse/README.md)                                                     | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters)                                     | Wireless M-Bus smart meter reader (water/gas/heat)                                                                    |
+| [YourOwnWeigh](services/yourownweigh/README.md)                                               | Local Wi-Fi sync for a Withings Body+ scale, no Withings cloud; **blocked candidate, adoption gate pending**          |
 
 ---
 
@@ -182,6 +183,7 @@ vm-pool/apps/services/victoria      # not provisioned yet (truenas-prep-app.sh a
 vm-pool/apps/services/vmagent       # not provisioned yet (truenas-prep-app.sh after merge)
 vm-pool/apps/services/warehouse
 vm-pool/apps/services/wmbusmeters
+vm-pool/apps/services/yourownweigh  # not provisioned yet (blocked candidate)
 # ... one dataset per app
 ```
 

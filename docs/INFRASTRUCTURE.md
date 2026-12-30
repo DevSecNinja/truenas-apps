@@ -422,6 +422,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3149 | `svc-app-vmagent` | vmagent, node-exporter; vmagent-init ownership target (not provisioned yet) | Read-only scrape config (`./config`); no runtime writes |
 | 3139 | `svc-app-warehouse` | warehouse-db-backup process, warehouse-load (inbox ACL reader); warehouse-init target is PostgreSQL `70:70` | Read-only SQL hook and loader (`./config`); no writes |
 | 3123 | `svc-app-wmbusmeters` | wmbusmeters, wmbusmeters-init | Yes (`./config`) |
+| 3155 | `svc-app-yourownweigh` | yourownweigh, yourownweigh-db-backup process; yourownweigh-init ownership target (not provisioned yet) | No |
 
 † The `outlinewiki/outline` image does not support PUID/PGID — it runs as the
 image-internal `node` user, explicitly selected by `user: "1000:1000"`.

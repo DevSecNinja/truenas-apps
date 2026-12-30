@@ -110,4 +110,5 @@ nav:
       - vmagent: services/vmagent.md
       - Warehouse: services/warehouse.md
       - wmbusmeters: services/wmbusmeters.md
+      - YourOwnWeigh: services/yourownweigh.md
   - Retired Services: RETIRED-SERVICES.md

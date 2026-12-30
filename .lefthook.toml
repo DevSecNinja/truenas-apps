@@ -115,6 +115,11 @@ glob = ["services/warehouse/**", "services/vmagent/**", "services/_bootstrap/com
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/jwt-gate"
 glob = ["services/jwt-gate/**", "services/traefik/compose.yaml", "tests/jwt-gate/**", "tests/repo/helpers/compose_networks.bash", "tests/setup_libs.sh"]
 
+[pre-commit.commands.yourownweigh-tests]
+# Fast offline guard: YourOwnWeigh's scale and bridge exceptions, scale TLS option and init checks.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/yourownweigh"
+glob = ["services/yourownweigh/**", "services/traefik/compose.yaml", "services/traefik/config/traefik.yml", "services/traefik/config/rules/tls-options.yml", "truenas-apps.json", "tests/yourownweigh/**", "tests/repo/helpers/compose_networks.bash", "tests/setup_libs.sh"]
+
 [pre-commit.commands.victoria-tests]
 # Fast offline guard: Victoria hardening, retention and read-only UI routers.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/victoria"

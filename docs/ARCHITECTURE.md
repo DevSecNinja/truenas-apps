@@ -606,6 +606,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | vmagent | `vmagent-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME`, then creates `./data/vmagent` (remote-write queue) and chowns it → UID/GID `3149:3149`; never `./config` |
 | warehouse | `warehouse-init` | `docker.io/library/busybox:1.38.0`; validates the five required secrets, creates `./data/postgres` and chowns it → PostgreSQL image identity `70:70`; mode `0700` on `./data` and `./data/postgres`; never `./config` |
 | wmbusmeters | `wmbusmeters-init` | `./data/logs`, `./data/state` |
+| yourownweigh | `yourownweigh-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`; rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME` or `DB_ENC_PASSPHRASE` and a malformed client IP, then creates and chowns `./data` and `./backups/db-backup` → UID/GID `3155:3155`, mode `u=rwX,g=,o=`; never `./config` |
 
 `trek-init` rejects empty or sentinel-valued required secrets, including both
 OIDC credentials, before changing permissions. It validates
