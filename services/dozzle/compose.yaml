@@ -196,6 +196,11 @@ services:
       # Without it the proxy answers 403 when the panel opens. POST=0 below
       # still blocks every network change.
       - NETWORKS=1
+      # Read-only GET /system/df: Dozzle 11.6 reads volume sizes and
+      # reclaimable image space (DiskUsage in internal/container/docker/
+      # client.go). Without it the proxy answers 403, which trips the
+      # SocketProxyDenied alert. POST=0 below still blocks every prune.
+      - SYSTEM=1
       # Required: Dozzle streams /containers/{id}/logs. socket-proxy 3.4.3+
       # denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
       - ALLOW_LOGS=1
