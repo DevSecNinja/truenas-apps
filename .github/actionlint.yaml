@@ -1,0 +1,8 @@
+---
+# actionlint configuration: https://github.com/rhysd/actionlint/blob/main/docs/config.md
+self-hosted-runner:
+  # actionlint 1.7.12 predates the GitHub-hosted ubuntu-26.04 runner (GA on
+  # 2026-09-17) and rejects its label as unknown. Drop this once a Renovate
+  # bump of actionlint knows it (rhysd/actionlint#682).
+  labels:
+    - ubuntu-26.04
