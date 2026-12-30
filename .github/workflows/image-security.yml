@@ -71,7 +71,8 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    # No continue-on-error: a failed scan must turn the run red and page IRM.
+    # No continue-on-error: a failed scan must turn the run red, so GitHub's
+    # failed-run notification reaches the owner.
     # The script then writes no SARIF, so the upload is skipped and no alert
     # closes on a partial scan.
     steps:
@@ -119,28 +120,3 @@ jobs:
         with:
           sarif_file: sarif-output/trivy-images-dhi.sarif
           category: trivy-images-dhi
-
-  # --- Page on scheduled/manual run failure (Phase 3 of #15) ---
-  # PR runs are excluded — they only execute on workflow-file edits and a
-  # red PR check is signal enough. Schedule + workflow_dispatch failures
-  # warrant a page because nobody is watching the run interactively.
-  notify-irm:
-    name: Notify Grafana IRM
-    needs:
-      - image-age-check
-      - trivy-image-scan
-    if: ${{ always() && github.event_name != 'pull_request' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Harden runner
-        # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
-
-      - name: Notify Grafana IRM
-        uses: DevSecNinja/.github/.github/actions/notify-irm@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
-        with:
-          webhook-url: ${{ secrets.GRAFANA_IRM_WEBHOOK_URL }}
-          # `needs.*.result` is system-controlled, safe to interpolate.
-          job-failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
