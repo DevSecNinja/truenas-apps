@@ -245,7 +245,7 @@ AdGuard Home and Unbound handle schema and data migrations automatically on star
 
 AdGuard Home v1.0 (Renovate PR #1107, v0.107.80 to v1.0.2) migrates the config to `schema_version: 35` on every start. The tracked seed `config/conf/AdGuardHome.yaml` stays at `schema_version: 33`. v0.107.80 already migrates it to 34 on start; v1.0.2 logs `config_migrator: upgrade yaml from=33 to=34` and `from=34 to=35`, and writes the result only to the runtime copy in `data/conf/`. I left the seed at 33 on purpose so both versions can read it.
 
-v0.107.80 refuses a schema-35 file with `failed to parse configuration file err="unknown current schema version 35"`. Rollback still works because `adguard-init` re-copies the tracked seed on every deploy before AdGuard starts: revert the image tag and redeploy. Never start an older AdGuard Home against the runtime `data/conf/AdGuardHome.yaml` that v1 wrote without that re-seed.
+v0.107.80 refuses a schema-35 file with `failed to parse configuration file err="unknown current schema version 35"`. Rollback still works because `adguard-init` re-copies the tracked seed on every deploy before AdGuard starts: revert the complete image reference in `compose.yaml`, tag and `@sha256:` digest (reverting the upgrade PR does both), and redeploy. Reverting only the tag leaves the v1 digest pinned, and the digest wins. Never start an older AdGuard Home against the runtime `data/conf/AdGuardHome.yaml` that v1 wrote without that re-seed.
 
 The work directory (`data/work`: query log, statistics, sessions, filter cache) was compatible in both directions in a disposable test on 2026-12-30. v1.0.2 read the v0.107.80 query log and statistics, and v0.107.80 read them back after v1.0.2 had written to them.
 
