@@ -30,8 +30,8 @@ Owner decisions of 2026-12-30:
 
 ## Compose Files
 
-- [`services/apprise/compose.yaml`](https://github.com/DevSecNinja/truenas-apps/blob/main/services/apprise/compose.yaml):
-    init, config renderer, Apprise and its egress proxy.
+- `services/apprise/compose.yaml`: init, config renderer, Apprise and its
+    egress proxy.
 - `services/apprise/config/render_config.py`: renders the sender keys and
     logins.
 - `services/apprise/config/squid/squid.conf`: Telegram-only egress allowlist.

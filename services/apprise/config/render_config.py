@@ -43,17 +43,18 @@ def main():
     if not chat_ids or len(chat_ids) > 10 or not all(CHAT_ID_RE.fullmatch(c) for c in chat_ids):
         fail("TELEGRAM_CHAT_IDS must list 1 to 10 numeric Telegram chat IDs, separated by commas")
 
-    passwords = {}
-    for sender, variable in SENDERS.items():
-        value = os.environ.get(variable, "")
+    logins = {}
+    for sender in SENDERS:
+        value = os.environ.get(SENDERS[sender], "")
         if value == "":
             continue
         if value in PLACEHOLDERS or not PASSWORD_RE.fullmatch(value):
-            fail(f"{variable} must be empty or 32 to 128 letters and digits")
-        passwords[sender] = value
+            fail(f"{SENDERS[sender]} must be empty or 32 to 128 letters and digits")
+        logins[sender] = value
 
-    if len(set(passwords.values())) != len(passwords):
+    if len(set(logins.values())) != len(logins):
         fail("every sender needs its own password")
+    enabled = [sender for sender in SENDERS if sender in logins]
 
     # Start from an empty directory, so a sender whose password was removed
     # loses its key and login on this deployment.
@@ -78,14 +79,16 @@ def main():
     from api.utils import ConfigCache
 
     url = "{}=tgram://{}/{}".format(TAG, token, "/".join(chat_ids))
-    for sender, password in passwords.items():
+    for sender in enabled:
         if not ConfigCache.put(sender, url + "\n", "text"):
             fail(f"could not write the {sender} configuration")
-        if not ConfigCache.set_auth(sender, sender, password, access=Authentication.ACCESS_LOCK):
+        if not ConfigCache.set_auth(sender, sender, logins[sender], access=Authentication.ACCESS_LOCK):
             fail(f"could not write the {sender} login")
-        print(f"apprise-config: rendered key {sender} ({len(chat_ids)} chat ID(s), tag {TAG})")
 
-    if not passwords:
+    # Report only names and counts from the constants above, never a secret.
+    if enabled:
+        print(f"apprise-config: rendered keys {', '.join(enabled)} ({len(chat_ids)} chat ID(s), tag {TAG})")
+    else:
         print("apprise-config: no sender password is set; Apprise starts without keys")
 
 
