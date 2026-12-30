@@ -20,6 +20,8 @@
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#   - api-ops-watch: internal network shared only by the OpenClaw ops-watch
+#     collector and Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - warehouse-backend: internal network shared by the warehouse stack and vmagent
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
@@ -138,6 +140,7 @@ services:
       # containers take both of its usable addresses (.58 and .59).
       api-dawarich:
         ipv4_address: 172.30.100.61
+      api-ops-watch:
       warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
@@ -236,6 +239,20 @@ networks:
       config:
         - subnet: 172.30.100.56/29
           ip_range: 172.30.100.56/30
+  # Internal API gateway consumer network for the OpenClaw ops-watch
+  # collector (issue #1856). Its only member is ops-watch-collector, not the
+  # gateway, so the Victoria routers pinned to this subnet admit nothing
+  # else. The first /27 is full; this block sits after the second range of
+  # #1811 and Apprise's api-gatus. Traefik takes 172.30.100.198.
+  api-ops-watch:
+    name: api-ops-watch
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.192/29
+          ip_range: 172.30.100.192/30
   warehouse-backend:
     name: warehouse-backend
     enable_ipv6: false
