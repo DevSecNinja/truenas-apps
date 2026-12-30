@@ -123,11 +123,14 @@
     {
       // Startup upgrades are non-atomic. Review release compatibility and
       // take a snapshot before merging a database-format-changing update.
+      // Its own PR: inside the weekly group, automerge false would switch
+      // automerge off for the whole group (DevSecNinja/.github#809).
       description: "Require operator review for Meilisearch version upgrades",
       matchDatasources: ["docker"],
       matchPackageNames: ["docker.io/getmeili/meilisearch"],
       matchUpdateTypes: ["major", "minor", "patch"],
       automerge: false,
+      groupName: null,
     },
     {
       // The shared config disables digest-only updates to reduce PR noise and
