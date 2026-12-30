@@ -1,9 +1,10 @@
 # Apprise
 
 [Apprise API](https://github.com/caronc/apprise-api) is the self-hosted,
-one-way alert relay to Telegram. Gatus, Alertmanager and Home Assistant send
-their alerts to one endpoint. The Telegram bot token lives only in Apprise,
-behind one named config key per sender.
+one-way alert relay to Slack. Gatus, Alertmanager and Home Assistant send
+their alerts to one endpoint, and Apprise posts them to one `#alerts` channel.
+The Slack bot token lives only in Apprise, behind one named config key per
+sender.
 
 <!-- dprint-ignore -->
 !!! warning "Adoption status: blocked candidate (2026-12-30)"
@@ -11,22 +12,26 @@ behind one named config key per sender.
     The pinned image has three fixable HIGH findings. Two are covered by
     [proposed exceptions](#proposed-exceptions) that the owner has not
     approved, and one is a [false positive](#setuptools-false-positive).
-    Real delivery also needs the [Telegram DNS prerequisite](#telegram-dns-prerequisite).
 
 ## Why
 
 Owner decisions of 2026-12-30:
 
-- **D291.** Apprise API is the one-way alert relay to Telegram for Gatus,
-    Alertmanager and Home Assistant. There is one endpoint, and the bot token
-    stays in Apprise behind one named config key per sender.
+- **D291.** Apprise API is the one-way alert relay for Gatus, Alertmanager
+    and Home Assistant, to Slack per D300. There is one endpoint, and the bot
+    token stays in Apprise behind one named config key per sender.
+- **D300.** "Lets go with Slack." Slack replaced Telegram as the relay's
+    target. Apprise uses its own Slack app, `Home Lab alerts`, defined by
+    `services/apprise/slack-app-manifest.json`. Every one-way sender posts to
+    one `#alerts` channel, and the message title names the sender, for example
+    `Home Lab: Gatus`. One channel means less to maintain (coordinator
+    decision under D300).
 - **Own app.** Apprise is its own TrueNAS app (`services/apprise`), not part
     of another stack (owner override).
 - **Email stays.** Alertmanager keeps email as its direct backup receiver, so
     a broken relay never silences critical alerts.
-- **D290.** OpenClaw bots use OpenClaw's own two-way Telegram channel, not
-    Apprise. Apprise carries one-way alerts only, through a separate Telegram
-    alerts bot that is never an OpenClaw bot.
+- **D290.** OpenClaw agents use their own two-way Slack app, with one channel
+    per bot, never the Apprise app. Apprise carries one-way alerts only.
 
 ## Compose Files
 
@@ -34,7 +39,9 @@ Owner decisions of 2026-12-30:
     egress proxy.
 - `services/apprise/config/render_config.py`: renders the sender keys and
     logins.
-- `services/apprise/config/squid/squid.conf`: Telegram-only egress allowlist.
+- `services/apprise/config/squid/squid.conf`: Slack-only egress allowlist.
+- `services/apprise/slack-app-manifest.json`: the `Home Lab alerts` Slack app;
+    see [Slack App](#slack-app).
 - `services/apprise/secret.sops.env`: encrypted secrets; see [Secrets](#secrets).
 - `services/traefik/compose.yaml`: Traefik joins the external
     `apprise-frontend` network.
@@ -56,7 +63,7 @@ senders reach Apprise, each through its own
 | Ports | None published |
 | Senders | One `apprise-api-<consumer>` router each on the `internal-api` entrypoint; see [Access Model](#access-model) |
 | Gatus | Router `apprise-monitor` on the internal `monitoring` entrypoint; see [Health and Monitoring](#health-and-monitoring) |
-| Homepage | `Apprise` tile (`sh-apprise-light`) in the Infrastructure group |
+| Homepage | `Apprise` tile (`sh-apprise-light`) in the Infrastructure group, description "Alert relay to Slack" |
 
 ## Architecture
 
@@ -78,7 +85,7 @@ limit and `pids_limit: 100`.
 | `apprise-init` | `docker.io/library/busybox:1.38.0` | Root one-shot, `network_mode: none`; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Creates `./data/config`, chowns it recursively to `3152:3152` and sets mode `700`. Deletes nothing and never touches `./config` |
 | `apprise-config` | `docker.io/caronc/apprise:2.4.0` | One-shot as `3152:3152`, `network_mode: none`, tmpfs `/tmp`. Runs `render_config.py`: validates the secrets, empties `/config`, then renders the sender keys and logins; see [Rendering](#rendering) |
 | `apprise` | `docker.io/caronc/apprise:2.4.0` | Apprise API as `3152:3152`, memory `256m`, tmpfs `/tmp`, `/attach` and `/plugin`; `./data/config` mounted read-only. Started as non-root, the entrypoint skips its `useradd`/`usermod`/`chown` path, and supervisord, nginx and gunicorn all run as `3152` (verified) |
-| `apprise-egress-proxy` | `docker.io/ubuntu/squid:7.2-26.04_edge` | Squid as `65534:65534`, Telegram-only allowlist; same pin and pattern as the [AirTrail egress proxy](airtrail.md#networks-and-egress). Stateless |
+| `apprise-egress-proxy` | `docker.io/ubuntu/squid:7.2-26.04_edge` | Squid as `65534:65534`, Slack-only allowlist; same pin and pattern as the [AirTrail egress proxy](airtrail.md#networks-and-egress). Stateless |
 
 The `apprise` environment locks the API down:
 
@@ -86,7 +93,7 @@ The `apprise` environment locks the API down:
 | - | - |
 | `APPRISE_STATEFUL_MODE=simple`, `APPRISE_CONFIG_LOCK=yes` | File-based keys; configs can't be saved, viewed or listed |
 | `APPRISE_STATELESS_MODE=disabled` | A sender can't pass its own destination URLs |
-| `APPRISE_ALLOW_SERVICES=tgram` | Telegram is the only notification service |
+| `APPRISE_ALLOW_SERVICES=slack` | Slack is the only notification service |
 | `APPRISE_API_ONLY=yes`, `APPRISE_ADMIN=no` | No web UI, no admin pages |
 | `APPRISE_AUTH_REQUIRED=yes`, no administrator password | Every request needs a sender login, and a login opens only its own key |
 | `APPRISE_STORAGE_MODE=memory`, `APPRISE_ATTACH_SIZE=0` | No persistent storage, no attachments |
@@ -101,9 +108,11 @@ The `apprise` environment locks the API down:
 code (`api.utils.ConfigCache` and the Django password hasher). It fails the
 deployment, without printing any value, when:
 
-- `TELEGRAM_BOT_TOKEN` does not look like a BotFather token.
-- `TELEGRAM_CHAT_IDS` is not 1 to 10 numeric IDs separated by commas
-    (negative IDs are allowed for groups).
+- `SLACK_BOT_TOKEN` is not a Slack bot token (`xoxb-...`). Any other token
+    type is rejected, for example a user token (`xoxp-...`).
+- `SLACK_CHANNEL_ID` is not a channel ID: `C` (public) or `G` (private),
+    then 8 to 12 capital letters and digits. A channel name such as `#alerts`
+    is rejected, because channels can be renamed.
 - A sender password is set but is not 32 to 128 letters and digits, or two
     senders share a password.
 
@@ -113,11 +122,13 @@ password it then writes:
 
 | File | Content |
 | - | - |
-| `/config/<sender>.cfg` | `alerts=tgram://<token>/<chat ids...>` |
+| `/config/<sender>.cfg` | `alerts=slack://<bot token>/+<channel id>`; `+` marks a channel ID in Apprise's Slack plugin |
 | `/config/.<sender>.lock` | Access `locked`, username `<sender>`, Django PBKDF2 hash of `<username>:<password>` |
 
 An empty password disables that sender. With no password set, it prints
-`no sender password is set` and Apprise starts without keys.
+`no sender password is set` and Apprise starts without keys. With a sender
+set, it prints only key names, for example
+`apprise-config: rendered keys gatus (one Slack channel, tag alerts)`.
 
 ### Networks
 
@@ -152,7 +163,7 @@ flowchart LR
     EP --> RTR["apprise-api-consumer: ClientIP, POST, exact /notify path"]
     RTR -->|"apprise-frontend"| App["apprise: sender login, locked key"]
     App -->|"apprise-egress"| Proxy["apprise-egress-proxy"]
-    Proxy -->|"apprise-proxy-out"| TG["api.telegram.org:443"]
+    Proxy -->|"apprise-proxy-out"| Slack["slack.com:443"]
 ```
 
 | Layer | Control |
@@ -162,7 +173,8 @@ flowchart LR
 | Method and path | `POST` on the exact path `/notify/<sender>` |
 | Inner gate | Apprise's per-sender login (HTTP Basic) on a `locked` key |
 | Tag | The request must carry the tag `alerts` |
-| Destinations | Only the chat IDs in `TELEGRAM_CHAT_IDS`; stateless URLs are disabled |
+| Destinations | Only the channel in `SLACK_CHANNEL_ID`; stateless URLs are disabled |
+| Bot scope | `chat:write` only: the token can post to channels the bot was invited to and can't read anything |
 
 The only other router is `apprise-monitor` on the `monitoring` entrypoint,
 for Gatus.
@@ -170,11 +182,11 @@ for Gatus.
 ### Verified Behaviour
 
 Verified on 2026-12-30 in a disposable Podman Compose test with synthetic
-secrets.
+secrets. The test built the token at runtime.
 
 | Request | Result |
 | - | - |
-| Correct login and tag `alerts` | Reached Telegram: `424`, with Telegram answering `401` for the synthetic token, which proves the egress path |
+| Correct login and tag `alerts` | Reached Slack through the proxy: Slack answered for the synthetic token and Apprise returned `424` (`Failed to send to Slack`), which proves the egress path |
 | Wrong password, no auth, or another sender's key | `401` |
 | No tag | `400` |
 | Stateless `urls` | `403` |
@@ -183,10 +195,11 @@ secrets.
 | Direct egress without the proxy | Fails, no route |
 | Proxy to another host | Refused, logged as `DENIED CONNECT example.com:443` |
 
-The bot token never appeared in any container log. Apprise logs the key name
-on failures, for example `using KEY: gatus`. Key names are not secrets.
-Rendering removed a sender's files when its password was emptied, and
-validation rejected malformed inputs.
+The bot token never appeared in any container log. Rendering logged
+`apprise-config: rendered keys gatus (one Slack channel, tag alerts)`. Apprise
+logs the key name on failures, for example `using KEY: gatus`. Key names are
+not secrets. Rendering removed a sender's files when its password was emptied,
+and validation rejected malformed inputs without printing their values.
 
 The exposure tier is `isolated` by the documented
 [derivation rules](../ARCHITECTURE.md#exposure-tiers-and-likelihood): there is
@@ -196,27 +209,34 @@ run locally.
 
 ## Egress
 
-`apprise-egress-proxy` allows only `CONNECT` to `api.telegram.org:443` at a
-public address. It logs only refused requests, with method, domain and port,
-never a path. The bot token is in the request path inside the TLS tunnel, so
-the proxy never sees it.
+`apprise-egress-proxy` allows only `CONNECT` to `slack.com:443` at a public
+address. It logs only refused requests, with method, domain and port, never a
+path. Apprise posts to `https://slack.com/api/chat.postMessage` with the token
+in an `Authorization: Bearer` header inside the TLS tunnel, so the proxy never
+sees the token.
 
-### Telegram DNS Prerequisite
+### Egress Verification
 
-<!-- dprint-ignore -->
-!!! danger "Blocker for real delivery"
-    AdGuard blocked the `telegram` blocked service for every client, and the
-    LAN resolver answered `0.0.0.0` for `api.telegram.org` (verified
-    2026-12-30). Apprise can't deliver until
-    [#1861](https://github.com/DevSecNinja/truenas-apps/pull/1861) is merged
-    and deployed. Per the owner's decision D299 it removes `telegram` from
-    `filtering.blocked_services.ids`.
-
-To verify on `svlnas`, run this. It must not print `0.0.0.0`:
+`slack.com` resolves normally; the proxy reached it on 2026-12-30. To check on
+`svlnas`, run this. It must print a public address:
 
 ```sh
-docker exec apprise-egress-proxy perl -MSocket -e 'print inet_ntoa(inet_aton("api.telegram.org")), "\n"'
+docker exec apprise-egress-proxy perl -MSocket -e 'print inet_ntoa(inet_aton("slack.com")), "\n"'
 ```
+
+## Slack App
+
+`services/apprise/slack-app-manifest.json` defines the `Home Lab alerts` app,
+used by Apprise only.
+
+| Setting | Value |
+| - | - |
+| Bot scopes | `chat:write` only. No read scopes and no `chat:write.public`: the bot is invited to `#alerts` instead |
+| Socket mode, events, interactivity | None |
+| Org deploy, token rotation | Off |
+| Token | Bot User OAuth Token (`xoxb-...`); it can post and can't read anything |
+
+OpenClaw gets its own two-way Slack app and never uses this one.
 
 ## Secrets
 
@@ -226,8 +246,8 @@ user-supplied. Passwords use letters and digits only.
 | Variable | Source | Purpose |
 | - | - | - |
 | `DOMAINNAME` | Shared value | `Host` of the monitor router and the Gatus `Host` header |
-| `TELEGRAM_BOT_TOKEN` | BotFather | Alerts bot token; only Apprise holds it |
-| `TELEGRAM_CHAT_IDS` | Telegram | Comma-separated numeric chat IDs, no spaces. The allowlist of destinations |
+| `SLACK_BOT_TOKEN` | Slack app, **Install App** page | Bot User OAuth Token (`xoxb-...`); only Apprise holds it. The renderer rejects any other token type |
+| `SLACK_CHANNEL_ID` | Slack channel details | ID of `#alerts` (`C...`, or `G...` for a private channel), not its name. The only destination |
 | `APPRISE_GATUS_PASSWORD` | Added by the Gatus sender PR | Login for key `gatus`; 32 to 128 letters and digits; the same value is in Gatus's own secret file |
 | `APPRISE_ALERTMANAGER_PASSWORD` | Added by the Alertmanager sender PR | Login for key `alertmanager`; same rules |
 | `APPRISE_HOME_ASSISTANT_PASSWORD` | Added by the Home Assistant sender PR | Login for key `home-assistant`; same rules |
@@ -239,7 +259,7 @@ adds its password to both secret files.
 
 | Sender | Key | Path | Status |
 | - | - | - | - |
-| Gatus | `gatus` | `/notify/gatus` | Next PR: Telegram through Apprise in addition to its current email and Home Assistant alerts |
+| Gatus | `gatus` | `/notify/gatus` | Next PR: Slack through Apprise in addition to its current email and Home Assistant alerts |
 | Alertmanager | `alertmanager` | `/notify/alertmanager` | Later, with the alerting stack (#1660 to #1665, #1783). Email stays its direct backup receiver |
 | Home Assistant | `home-assistant` | `/notify/home-assistant` | Needs its own design; not part of this PR |
 
@@ -261,39 +281,37 @@ Assistant into svlnas services today. Its sender needs:
 
 ## Owner Setup
 
-1. Create the alerts bot in Telegram with **@BotFather**: send `/newbot`,
-    give a display name such as `Home Lab Alerts` and a username ending in
-    `bot`, then copy the token. Send `/setjoingroups`, pick the bot and choose
-    `Disable`, so nobody can add it to a group. This is a separate bot, never
-    an OpenClaw bot.
-2. Open a chat with the new bot and press **Start**. A bot can only message
-    users who started it.
-3. Find your chat ID. In Telegram Desktop, open **Settings > Advanced >
-    Experimental settings** and enable **Show Peer IDs in Profile**, then
-    open your own profile. The number shown is your user ID, which is the
-    chat ID of your private chat with the bot. A group ID is negative and
-    starts with `-100`.
-4. Open a fresh PowerShell terminal in the repository checkout. While the PR
+1. At <https://api.slack.com/apps> choose **Create New App > From a
+    manifest**, pick the workspace, paste the contents of
+    `services/apprise/slack-app-manifest.json` on the **JSON** tab, review and
+    **Create**.
+2. Open **Install App > Install to Workspace** and allow. Copy the **Bot User
+    OAuth Token** (starts with `xoxb-`).
+3. Create the `#alerts` channel if it doesn't exist, then invite the bot in
+    that channel: `/invite @Home Lab alerts`.
+4. Get the channel ID: open the channel, click its name, and copy the
+    **Channel ID** at the bottom of the **About** tab (starts with `C`).
+5. Open a fresh PowerShell terminal in the repository checkout. While the PR
     is open, that is its worktree folder; the PR body gives the exact path.
     The DotfilesHelpers module provides `Invoke-SopsOp`, which opens the
     decrypted file in VS Code through `sops edit` with empty `NAME=` lines
     prefilled for the listed variables:
 
     ```powershell
-    Invoke-SopsOp -File services/apprise/secret.sops.env -Variable DOMAINNAME,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_IDS
+    Invoke-SopsOp -File services/apprise/secret.sops.env -Variable DOMAINNAME,SLACK_BOT_TOKEN,SLACK_CHANNEL_ID
     ```
 
-    Fill in `DOMAINNAME=`, `TELEGRAM_BOT_TOKEN=` (as BotFather shows it) and
-    `TELEGRAM_CHAT_IDS=` (one ID, or several separated by commas without
-    spaces), then save and close the tab. Commit the re-encrypted file to the
-    PR branch, signed.
+    Fill in `DOMAINNAME=`, `SLACK_BOT_TOKEN=` (the `xoxb-` token) and
+    `SLACK_CHANNEL_ID=` (the channel ID, not the name), then save and close
+    the tab. The agent commits the re-encrypted file.
+
+If the token leaks, follow [Backup and Recovery](#backup-and-recovery).
 
 ## Rollout
 
 <!-- dprint-ignore -->
 !!! danger "Gated"
-    Do not execute until the [Adoption Gate](#adoption-gate) clears and the
-    [Telegram DNS prerequisite](#telegram-dns-prerequisite) is fixed.
+    Do not execute until the [Adoption Gate](#adoption-gate) clears.
 
 Traefik already joins `apprise-frontend` as an external network, which the
 `apprise` Custom App creates. Follow the order below. On `svlnas`, the aliases
@@ -335,8 +353,10 @@ from `/mnt/vm-pool/apps/scripts/aliases.sh` must already be sourced.
     - `docker logs apprise-config` prints no `ERROR`. With no sender yet it
         prints `no sender password is set`.
     - Gatus shows the Apprise endpoint green.
+    - The [egress verification](#egress-verification) prints a public
+        address.
 
-A real Telegram test message comes with the Gatus sender PR. See the
+The first real Slack message comes with the Gatus sender PR. See the
 [brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout).
 
 ## Health and Monitoring
@@ -364,8 +384,8 @@ There is no database and nothing to back up.
 | Item | Where the truth lives |
 | - | - |
 | `./data/config` | Regeneratable: `apprise-config` rewrites it from SOPS on every deployment |
-| Bot token, chat IDs, sender passwords | `secret.sops.env` in Git |
-| The alerts bot | BotFather, in the owner's Telegram account |
+| Bot token, channel ID, sender passwords | `secret.sops.env` in Git |
+| The Slack app | Its manifest, `slack-app-manifest.json`, in Git; the installed app in the owner's Slack workspace |
 
 `./data/config` holds the bot token in plain text (mode `700`, owner `3152`).
 The vm-pool storage layers copy the dataset like any other; see the
@@ -374,7 +394,7 @@ The vm-pool storage layers copy the dataset like any other; see the
 | Event | Recovery |
 | - | - |
 | Lost or corrupt `./data/config` | Redeploy |
-| Bot token leaked | Revoke it in BotFather (`/revoke`), set the new token with `Invoke-SopsOp` (see [Owner Setup](#owner-setup)), commit and redeploy |
+| Bot token leaked | Rotate it on the app's **OAuth & Permissions** page (reinstall, or revoke and reinstall), update `SLACK_BOT_TOKEN` with `Invoke-SopsOp` (see [Owner Setup](#owner-setup)) and redeploy |
 | Sender password leaked | Change it in both secret files and redeploy |
 | Rebuild from scratch | Follow the [Rollout](#rollout); see also [Disaster Recovery](../DISASTER-RECOVERY.md) |
 
@@ -510,9 +530,6 @@ Apprise stays a blocked candidate until both hold:
     (D295), or an upstream release without fixable HIGH/CRITICAL findings
     replaces the pin after a fresh review.
 2. **Soak.** Waived for the pinned digest; see [Soak Waiver](#soak-waiver).
-
-Real delivery also needs the
-[Telegram DNS prerequisite](#telegram-dns-prerequisite).
 
 ## Soak Waiver
 

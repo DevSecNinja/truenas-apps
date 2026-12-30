@@ -1,12 +1,12 @@
 ---
-# Apprise API: one-way alert relay to Telegram (https://github.com/caronc/apprise-api).
+# Apprise API: one-way alert relay to Slack (https://github.com/caronc/apprise-api).
 #
 # ADOPTION STATUS: blocked candidate. The pinned image has three fixable HIGH
 # findings with PROPOSED exceptions awaiting the owner's decision; see
 # services/apprise/README.md (Adoption Gate). Do not deploy until it clears.
 #
 # Senders (Gatus first; Alertmanager and Home Assistant later) each get one
-# named config key and their own login. The Telegram bot token and chat IDs
+# named config key and their own login. The Slack bot token and channel ID
 # live only here, in the files apprise-config renders into ./data/config.
 #
 # Persistent state:
@@ -45,7 +45,7 @@ services:
 
   # Renders one key and one locked login per sender with Apprise API's own
   # storage code (config/render_config.py), after emptying /config. Fails the
-  # deployment on a missing or malformed bot token, chat ID or password.
+  # deployment on a missing or malformed bot token, channel ID or password.
   apprise-config:
     image: docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f
     container_name: apprise-config
@@ -56,8 +56,8 @@ services:
     env_file:
       - path: ../shared/env/tz.env
     environment:
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_CHAT_IDS: ${TELEGRAM_CHAT_IDS:-}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+      SLACK_CHANNEL_ID: ${SLACK_CHANNEL_ID:-}
       APPRISE_GATUS_PASSWORD: ${APPRISE_GATUS_PASSWORD:-}
       APPRISE_ALERTMANAGER_PASSWORD: ${APPRISE_ALERTMANAGER_PASSWORD:-}
       APPRISE_HOME_ASSISTANT_PASSWORD: ${APPRISE_HOME_ASSISTANT_PASSWORD:-}
@@ -100,11 +100,11 @@ services:
       - path: ../shared/env/tz.env
     environment:
       # Read-only, file-based keys: no saving, viewing or listing configs, no
-      # stateless destinations, Telegram only, no web UI.
+      # stateless destinations, Slack only, no web UI.
       APPRISE_STATEFUL_MODE: simple
       APPRISE_CONFIG_LOCK: "yes"
       APPRISE_STATELESS_MODE: disabled
-      APPRISE_ALLOW_SERVICES: tgram
+      APPRISE_ALLOW_SERVICES: slack
       APPRISE_API_ONLY: "yes"
       APPRISE_ADMIN: "no"
       # Every request needs a sender login. No administrator password is set,
@@ -120,7 +120,7 @@ services:
       STRICT_MODE: "yes"
       IPV4_ONLY: "yes"
       LOG_LEVEL: INFO
-      # The only route out is the Telegram-only proxy.
+      # The only route out is the Slack-only proxy.
       HTTPS_PROXY: http://apprise-egress-proxy:3128
       HTTP_PROXY: http://apprise-egress-proxy:3128
       NO_PROXY: localhost,127.0.0.1
@@ -160,7 +160,7 @@ services:
       - homepage.name=Apprise
       # selfh.st apprise-light is the white glyph; the default is a dark teal disc.
       - homepage.icon=sh-apprise-light
-      - homepage.description=Alert relay to Telegram
+      - homepage.description=Alert relay to Slack
       # Traefik: no browser or LAN router. Senders reach the API only through
       # their own internal-api pairs (README "Access Model").
       - "traefik.enable=true"
@@ -177,7 +177,7 @@ services:
       - 'gatus.conditions=["[STATUS] == 401", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
-  # Telegram-only allowlist proxy for Apprise's outbound calls. Stateless.
+  # Slack-only allowlist proxy for Apprise's outbound calls. Stateless.
   apprise-egress-proxy:
     image: docker.io/ubuntu/squid:7.2-26.04_edge@sha256:77585a8f42b57872b96c6c10de8d0199642256b9390beeb6e99afa5de8a71e1c
     container_name: apprise-egress-proxy
