@@ -2884,12 +2884,26 @@ entrypoints serve tiny requests. svlazext uses the same `traefik.yml`.
 
 Services never mount `/var/run/docker.sock` directly. Instead, each gets its own [LinuxServer socket-proxy](https://github.com/linuxserver/docker-socket-proxy) instance with minimal permissions:
 
-- `CONTAINERS=1` — read container metadata only
-- `POST=0` — read-only, no mutations (Homepage)
+- `CONTAINERS=1`: allows every `GET` under `/containers`, including inspect (`GET /containers/{id}/json`), which returns each container's `Config.Env` and with it every env-delivered secret on the host.
+- `POST=0` (set explicitly or left at the image default): read-only, no mutations, on every proxy.
 - `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Dozzle, Vector).
 - The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
 - Separate proxy per service to prevent lateral movement
 - Logging: the proxies log every request at the image default `info`, so Dozzle and `docker logs` keep the full stream. Vector drops only successful request lines (2xx, normal termination) before VictoriaLogs, so denials and errors stay searchable there; see [Vector § Pipeline and Filters](services/vector.md#pipeline-and-filters).
+
+| Proxy | Consumer | Enabled beyond image defaults (`PING`, `VERSION`, `EVENTS`) | Inspect | Why |
+| - | - | - | - | - |
+| `dozzle-docker-proxy` | Dozzle | `CONTAINERS`, `INFO`, `NETWORKS`, `SYSTEM`, `ALLOW_LOGS` | Yes | Logs, container details, network panel, disk usage; see [Dozzle § Docker Socket Proxy](services/dozzle.md#docker-socket-proxy) |
+| `gatus-docker-proxy` | Gatus sidecar | `CONTAINERS`, `EVENTS` | Yes | Label discovery; `EVENTS` is set explicitly for the `/events` stream |
+| `homepage-docker-proxy` | Homepage | `CONTAINERS` behind a path allow-list; `EVENTS=0`, `VERSION=0` | No | Container list and stats only |
+| `traefik-docker-proxy` | Traefik | `CONTAINERS` | Yes | Docker provider |
+| `vector-docker-proxy` | Vector | `CONTAINERS`, `INFO`, `ALLOW_LOGS`; `TIMEOUT_CLIENT` and `TIMEOUT_SERVER` set to `1440` | Yes | `docker_logs` source; long timeouts stop quiet containers being re-read every 10 minutes |
+
+**Homepage path allow-list.** The image has no flag that allows the container list without inspect, and the Homepage dashboard has no Forward Auth. The `homepage-docker-proxy` entrypoint override inserts one HAProxy rule ahead of the image's own rules that denies every path except `/_ping`, `/containers/json` and `/containers/{id}/stats` (optionally with an API version prefix such as `/v1.51`), then runs the image's `/docker-entrypoint.sh` on the edited template. It fails closed: if an image update changes the template's `bind @@BIND_PROTO@@` line or the entrypoint's template path, the proxy exits, its healthcheck fails and the deploy's `--wait` fails.
+
+**Residual risk.** Every consumer marked Inspect above can read the environment of every container on the host; live proxy logs confirm each calls `GET /containers/{id}/json`. A proxy rule cannot remove `Config.Env` from inspect responses, so the remaining mitigation is keeping secrets out of container env (file-mounted secrets). The Gatus sidecar is being replaced in #1625, so its proxy is unchanged for now.
+
+**Testing and denials.** `tests/socket-proxy/e2e` (CI E2E job; locally `SOCKET_PROXY_E2E=1` with Docker or Podman) starts each proxy from its own Compose definition against a real Docker socket. It checks that each consumer's endpoints are allowed, that other endpoints get 403, and that the Homepage wrapper refuses to start when the template changes shape. A 403 in a proxy log, which the `SocketProxyDenied` alert proposed in #1783 reports, means a consumer asked for an endpoint it is not granted. Grant it only after checking that the consumer needs it, then update the table above and the E2E test.
 
 **Why one proxy per service instead of sharing?**
 
