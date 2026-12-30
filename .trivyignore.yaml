@@ -940,3 +940,560 @@ vulnerabilities:
       rating: low
     risk: low
     expired_at: 2027-03-21
+
+  # Sure (services/sure): ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67
+  # (linux/amd64 sha256:cb5923f0f2a0dedf3e5d39d370203a61ce136cfdad98b7decba39c87dfae0e93).
+  # Trivy 0.77.0 (DB 2026-12-30) reports 23 fixable HIGH/CRITICAL findings: 5
+  # in the Debian 13.8 base, 14 in Ruby gems and 4 in the zip crate of
+  # selenium-manager (test-only gem). The owner approved the image on
+  # 2026-12-30 (chat decision, verbatim: "Permission granted to proceed with
+  # Sure image."). The entries expire on 2027-01-15, when the 2026.12.31
+  # build, which fixes all but the selenium-manager findings, has finished its
+  # 14-day soak. OS entries are pinned to this image's Trivy target through
+  # paths and to the exact versions through purls; gem entries to the gemspec
+  # path and version, so any other image with the same gem version at the same
+  # path is covered too: re-review on every Ruby image update. Gate record in
+  # issue #1845.
+  - id: CVE-2026-136270
+    paths:
+      - "ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67 (debian
+        13.8)"
+    purls:
+      - "pkg:deb/debian/libc-bin@2.41-12%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+      - "pkg:deb/debian/libc6@2.41-12%2Bdeb13u5?arch=amd64&distro=debian-13.8"
+    statement: >-
+      libc-bin 2.41-12+deb13u5 in the Sure 2026.12.9 image; fixed in
+      2.41-12+deb13u6. svlnas only (LAN or WireGuard), UI behind Forward Auth
+      plus Pocket ID, UID 3151, read-only root, cap_drop ALL,
+      no-new-privileges, no egress. Owner-accepted 2026-12-30; record in issue
+      #1845.
+    impact: >-
+      glibc passes OUTPUT_CHARSET to setuid (AT_SECURE) programs, so a local
+      user who controls the environment can escalate privileges through one.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: Sure runs as UID 3151 with no-new-privileges, so setuid
+        bits are inert, and nothing in the container starts a setuid program.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00251 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-107494
+    paths:
+      - "ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67 (debian
+        13.8)"
+    purls:
+      - "pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1?arch=amd64&distro=debian-13.8"
+      - "pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1?arch=amd64&distro=debian-13.8"
+      - "pkg:deb/debian/openssl@3.5.9-1~deb13u1?arch=amd64&distro=debian-13.8"
+    statement: >-
+      libssl3t64 3.5.9-1~deb13u1 in the Sure 2026.12.9 image; fixed in
+      3.5.10-1~deb13u1. svlnas only (LAN or WireGuard), UI behind Forward Auth
+      plus Pocket ID, UID 3151, read-only root, cap_drop ALL,
+      no-new-privileges, no egress. Owner-accepted 2026-12-30; record in issue
+      #1845.
+    impact: >-
+      Denial of service: a QUIC peer can make OpenSSL queue frames without
+      bound and exhaust memory.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: Puma serves plain HTTP behind Traefik and Ruby's
+        OpenSSL bindings open no QUIC connections.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00499 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-124709
+    paths:
+      - "ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67 (debian
+        13.8)"
+    purls:
+      - "pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1?arch=amd64&distro=debian-13.8"
+      - "pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1?arch=amd64&distro=debian-13.8"
+      - "pkg:deb/debian/openssl@3.5.9-1~deb13u1?arch=amd64&distro=debian-13.8"
+    statement: >-
+      libssl3t64 3.5.9-1~deb13u1 in the Sure 2026.12.9 image; fixed in
+      3.5.10-1~deb13u1. svlnas only (LAN or WireGuard), UI behind Forward Auth
+      plus Pocket ID, UID 3151, read-only root, cap_drop ALL,
+      no-new-privileges, no egress. Owner-accepted 2026-12-30; record in issue
+      #1845.
+    impact: >-
+      Denial of service: a QUIC peer can leak memory in OpenSSL's QUIC stream
+      handling.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: Puma serves plain HTTP behind Traefik and Ruby's
+        OpenSSL bindings open no QUIC connections.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00518 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-124851
+    paths:
+      - "ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67 (debian
+        13.8)"
+    purls:
+      - "pkg:deb/debian/libzstd1@1.5.7%2Bdfsg-1?arch=amd64&distro=debian-13.8"
+    statement: >-
+      libzstd1 1.5.7+dfsg-1 in the Sure 2026.12.9 image; fixed in
+      1.5.7+dfsg-1+deb13u1. svlnas only (LAN or WireGuard), UI behind Forward
+      Auth plus Pocket ID, UID 3151, read-only root, cap_drop ALL,
+      no-new-privileges, no egress. Owner-accepted 2026-12-30; record in issue
+      #1845.
+    impact: >-
+      Crafted zstd data can disclose up to 64 KiB of an internal buffer to
+      whoever sees the output.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Low: no Sure feature accepts zstd-compressed input. Debian libraries
+        such as the PostgreSQL client and libvips link libzstd; not every
+        caller was traced.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00711 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-150246
+    paths:
+      - "ghcr.io/we-promise/sure:2026.12.9@sha256:e0b7770bfcbeb6ea02a9508bd53b12ee20822c1c43111c7e73a204210ab99d67 (debian
+        13.8)"
+    purls:
+      - "pkg:deb/debian/login.defs@4.17.4-2?arch=all&distro=debian-13.8&epoch=1"
+      - "pkg:deb/debian/passwd@4.17.4-2?arch=amd64&distro=debian-13.8&epoch=1"
+    statement: >-
+      login.defs 1:4.17.4-2 in the Sure 2026.12.9 image; fixed in
+      1:4.17.5-0+deb13u1. svlnas only (LAN or WireGuard), UI behind Forward
+      Auth plus Pocket ID, UID 3151, read-only root, cap_drop ALL,
+      no-new-privileges, no egress. Owner-accepted 2026-12-30; record in issue
+      #1845.
+    impact: >-
+      A privileged process that passes an attacker-controlled string to
+      usermod can be tricked, with a symlink race, into overwriting the
+      password file: root.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: no account management runs in the container, it runs as
+        UID 3151 with cap_drop ALL and a read-only root filesystem.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00471 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-155158
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.17.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (Oversized xref table subsection count hangs PDF::Reader.new).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00949 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-155159
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.17.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (FlateDecode decompression bomb exhausts memory).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00949 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-155649
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.17.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (Denial of Service via crafted cross-reference stream).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00946 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-155650
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.17.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (Denial of Service via infinite loop in object stream parsing).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00946 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-155651
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.17.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (Denial of Service via infinite loop during PDF parsing).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00775 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-155652
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.17.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (Denial of Service via unbounded font width range allocation).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00946 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-159134
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.18.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (Exponential CPU use in text extraction via nested form
+      XObjects).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00520 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: GHSA-8pfq-4m37-x9h7
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.18.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (Small PDFs can exhaust memory through PNG predictor rows).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS not scored, no CVE alias (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: GHSA-rch6-9fhj-fjp3
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/pdf-reader-2.15.1.gemspec
+    purls:
+      - "pkg:gem/pdf-reader@2.15.1"
+    statement: >-
+      pdf-reader 2.15.1 in the Sure 2026.12.9 image; fixed in >= 2.17.0.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: a crafted PDF makes pdf-reader use excessive CPU or
+      memory (ToUnicode CMap bfrange expansion exhausts CPU and memory).
+    likelihood:
+      exposure: private
+      reachability: >-
+        Reachable only through a PDF upload (account statements, documents) by
+        a signed-in family member; Sure has no switch to turn PDF parsing off.
+        The web container's 1024m limit bounds the damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS not scored, no CVE alias (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: GHSA-fmhr-2h97-2qjq
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/rubyzip-3.4.0.gemspec
+    purls:
+      - "pkg:gem/rubyzip@3.4.0"
+    statement: >-
+      rubyzip 3.4.0 in the Sure 2026.12.9 image; fixed in >= 3.9.0. svlnas
+      only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID, UID
+      3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      A crafted ZIP can bypass rubyzip's entry size validation and decompress
+      far more data than declared (zip bomb), exhausting memory or disk.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Low: Sure reads ZIP files only from imports uploaded by a signed-in
+        family member. The 1024m limit bounds memory; ./data/storage is on a
+        ZFS dataset.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS not scored, no CVE alias (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: GHSA-gqcm-cgjr-rj43
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/nokogiri-1.19.7-x86_64-linux-gnu.gemspec
+    purls:
+      - "pkg:gem/nokogiri@1.19.7"
+    statement: >-
+      nokogiri 1.19.7 in the Sure 2026.12.9 image; fixed in >= 1.19.8. svlnas
+      only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID, UID
+      3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service: Nokogiri::HTML5 uses excessive memory on HTML with
+      many unclosed formatting elements.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Low: Rails sanitizers parse HTML that signed-in family members submit.
+        Only the owner can submit content here, and the 1024m limit bounds the
+        damage.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS not scored, no CVE alias (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: GHSA-6hw9-9f4r-6qjx
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/nokogiri-1.19.7-x86_64-linux-gnu.gemspec
+    purls:
+      - "pkg:gem/nokogiri@1.19.7"
+    statement: >-
+      nokogiri 1.19.7 in the Sure 2026.12.9 image; fixed in >= 1.19.8. svlnas
+      only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID, UID
+      3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service through unbounded XML entity expansion in Nokogiri on
+      JRuby.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: JRuby only; Sure runs on CRuby 3.4 with the
+        libxml2-backed Nokogiri.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS not scored, no CVE alias (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: GHSA-m2m9-x8hc-cr69
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/nokogiri-1.19.7-x86_64-linux-gnu.gemspec
+    purls:
+      - "pkg:gem/nokogiri@1.19.7"
+    statement: >-
+      nokogiri 1.19.7 in the Sure 2026.12.9 image; fixed in >= 1.19.8. svlnas
+      only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID, UID
+      3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service through unbounded XML entity expansion in Nokogiri's
+      SAX parsers and reader on JRuby.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: JRuby only; Sure runs on CRuby 3.4 with the
+        libxml2-backed Nokogiri.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS not scored, no CVE alias (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: GHSA-gvfx-pgvh-w672
+    paths:
+      - usr/local/bundle/ruby/3.4.0/specifications/action_text-trix-2.1.19.gemspec
+    purls:
+      - "pkg:gem/action_text-trix@2.1.19"
+    statement: >-
+      action_text-trix 2.1.19 in the Sure 2026.12.9 image; fixed in >= 2.1.20.
+      svlnas only (LAN or WireGuard), UI behind Forward Auth plus Pocket ID,
+      UID 3151, read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Stored cross-site scripting: the Trix HTML sanitizer leaves markup
+      inside <template> elements, so rich text saved by one user can run
+      script in another user's browser.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable as far as checked: a code search of Sure found no
+        has_rich_text attribute, so no user content goes through the Trix
+        sanitizer. Only signed-in family members can save content, and this
+        instance has one user.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS not scored, no CVE alias (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-115905
+    paths:
+      - usr/local/bundle/ruby/3.4.0/gems/selenium-webdriver-4.49.0/bin/selenium-manager.cdx.json
+    purls:
+      - "pkg:cargo/zip@8.6.0"
+    statement: >-
+      zip 8.6.0 in the Sure 2026.12.9 image; fixed in 9.0.5. svlnas only (LAN
+      or WireGuard), UI behind Forward Auth plus Pocket ID, UID 3151,
+      read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      A crafted archive looks benign to a central-directory check but a
+      streaming extractor writes another path and content.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: selenium-manager ships only because the image keeps the
+        Gemfile test group; Rails never requires the test group in production
+        and nothing runs the binary.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00591 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-115907
+    paths:
+      - usr/local/bundle/ruby/3.4.0/gems/selenium-webdriver-4.49.0/bin/selenium-manager.cdx.json
+    purls:
+      - "pkg:cargo/zip@8.6.0"
+    statement: >-
+      zip 8.6.0 in the Sure 2026.12.9 image; fixed in 9.0.0. svlnas only (LAN
+      or WireGuard), UI behind Forward Auth plus Pocket ID, UID 3151,
+      read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service through unbounded memory preallocation when reading a
+      crafted ZIP.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: selenium-manager ships only because the image keeps the
+        Gemfile test group; Rails never requires the test group in production
+        and nothing runs the binary.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00550 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-115908
+    paths:
+      - usr/local/bundle/ruby/3.4.0/gems/selenium-webdriver-4.49.0/bin/selenium-manager.cdx.json
+    purls:
+      - "pkg:cargo/zip@8.6.0"
+    statement: >-
+      zip 8.6.0 in the Sure 2026.12.9 image; fixed in 9.0.0. svlnas only (LAN
+      or WireGuard), UI behind Forward Auth plus Pocket ID, UID 3151,
+      read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      A crafted ZIP with symbolic links can overwrite arbitrary files during
+      extraction.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: selenium-manager ships only because the image keeps the
+        Gemfile test group; Rails never requires the test group in production
+        and nothing runs the binary.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00494 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15
+  - id: CVE-2026-115909
+    paths:
+      - usr/local/bundle/ruby/3.4.0/gems/selenium-webdriver-4.49.0/bin/selenium-manager.cdx.json
+    purls:
+      - "pkg:cargo/zip@8.6.0"
+    statement: >-
+      zip 8.6.0 in the Sure 2026.12.9 image; fixed in 9.0.0. svlnas only (LAN
+      or WireGuard), UI behind Forward Auth plus Pocket ID, UID 3151,
+      read-only root, cap_drop ALL, no-new-privileges, no egress.
+      Owner-accepted 2026-12-30; record in issue #1845.
+    impact: >-
+      Denial of service through excessive memory allocation while extracting
+      symbolic links from a crafted ZIP.
+    likelihood:
+      exposure: private
+      reachability: >-
+        Not reachable: selenium-manager ships only because the image keeps the
+        Gemfile test group; Rails never requires the test group in production
+        and nothing runs the binary.
+      exploitation: Not in CISA KEV (catalog 2026.12.30); EPSS 0.00550 (2026-12-30).
+      rating: low
+    risk: low
+    expired_at: 2027-01-15

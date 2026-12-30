@@ -61,6 +61,9 @@ transforms:
   #   `none`; tests/vector/config.bats requires the label);
   # - the personal data warehouse Compose project: PostgreSQL can quote row
   #   values, and agents read VictoriaLogs (owner decision 2026-12-21);
+  # - the Sure Compose project: Rails logs request parameters (transaction
+  #   names, amounts) and PostgreSQL can quote row values, as for the
+  #   warehouse (#1845);
   # - lines more than 15 minutes old: docker_logs reads only from Vector's
   #   start, so an older line is a replay after a stream error (see the
   #   source). Normal lines arrive within seconds, and lines from the 60 s
@@ -77,7 +80,7 @@ transforms:
       project = string(.compose_project) ?? ""
       ts = timestamp(.timestamp) ?? now()
       (string(.opt_out) ?? "") != "false" &&
-        !match(project, r'^(ix-warehouse|warehouse)$') &&
+        !match(project, r'^(ix-warehouse|warehouse|ix-sure|sure)$') &&
         to_unix_timestamp(now()) - to_unix_timestamp(ts) <= 900 &&
         !(.container == "vector" && match(string(.message) ?? "",
           r'configured logging driver does not support reading|using the .none. log driver'))

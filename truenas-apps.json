@@ -75,6 +75,11 @@
       "account_id": 3133,
       "admin_group_member": false
     },
+    "sure": {
+      "account_name": "svc-app-sure",
+      "account_id": 3151,
+      "admin_group_member": false
+    },
     "traefik": {
       "account_name": "svc-app-traefik",
       "account_id": 3100,

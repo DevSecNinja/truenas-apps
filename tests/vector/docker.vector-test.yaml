@@ -107,6 +107,18 @@ tests:
           .timestamp = now()
           .label = {"com.docker.compose.project": "warehouse"}
 
+  - name: Sure containers on TrueNAS never reach the store
+    no_outputs_from:
+      - docker_filter
+    inputs:
+      - insert_at: docker_shape
+        type: vrl
+        source: |
+          .message = "Parameters: {\"entry\"=>{\"name\"=>\"Albert Heijn\", \"amount\"=>\"42.50\"}}"
+          .container_name = "sure"
+          .timestamp = now()
+          .label = {"com.docker.compose.project": "ix-sure", "com.docker.compose.service": "sure"}
+
   - name: a project that only contains the word warehouse is kept
     inputs:
       - insert_at: docker_shape

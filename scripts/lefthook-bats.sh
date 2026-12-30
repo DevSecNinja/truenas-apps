@@ -22,6 +22,7 @@ full_suite=(
     tests/dozzle
     tests/dawarich
     tests/airtrail/integration
+    tests/sure
     tests/unifi
 )
 # Tests that check every Compose file (image discovery, Traefik router policy,
@@ -91,6 +92,7 @@ for file in "$@"; do
     services/dozzle/* | tests/dozzle/*) pick "tests/dozzle" ;;
     services/dawarich/* | tests/dawarich/*) pick "tests/dawarich" ;;
     services/airtrail/* | tests/airtrail/*) pick "tests/airtrail/integration" ;;
+    services/sure/* | tests/sure/*) pick "tests/sure" ;;
     services/unifi/* | tests/unifi/*) pick "tests/unifi" ;;
     services/karakeep/compose.yaml | services/changedetection/compose.yaml) pick "tests/dccd/unit" ;;
     services/adguard/compose*.yaml) pick "tests/dccd/unit" ;;

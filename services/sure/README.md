@@ -1,0 +1,325 @@
+# Sure
+
+[Sure](https://github.com/we-promise/sure) is a self-hosted personal finance
+and budgeting app, the community fork of Maybe Finance. It tracks accounts,
+transactions, budgets and net worth. This stack is layer 1 of
+[#1845](https://github.com/DevSecNinja/truenas-apps/issues/1845): the app,
+its worker, Redis and PostgreSQL on svlnas, with native Pocket ID sign-in
+behind Forward Auth.
+
+<!-- dprint-ignore -->
+!!! warning "No real financial data before database backups"
+    Layer 1 has no database backup sidecar. `./data/db` is protected by ZFS
+    snapshots only. Do not put real financial data in Sure until layer 2 (the
+    encrypted `sure-db-backup` sidecar, #1845) is merged and has run once.
+
+## Why
+
+- Keep personal finance and budgeting data on TrueNAS instead of a hosted
+    service.
+- Replaces the dropped Firefly III plan
+    ([#1365](https://github.com/DevSecNinja/truenas-apps/issues/1365)).
+- Sure's API keys can be scoped read-only, which the planned OpenClaw
+    integration (#1845 layer 3) needs.
+
+## Compose Files
+
+- [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/sure/compose.yaml):
+    init, web, worker, Redis, database upgrade and database.
+- [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/sure/secret.sops.env):
+    encrypted secrets.
+- `services/traefik/compose.yaml`: joins the external `sure-frontend` network
+    with alias `id.${DOMAINNAME}`.
+- `services/adguard/config/unbound/conf.d/a-records.conf`:
+    `sure.${DOMAINNAME}` A record to `${IP_SVLNAS}`.
+- `truenas-apps.json`: registry key `sure` (account `svc-app-sure`,
+    `admin_group_member: false`).
+
+## Access
+
+| Route | Entrypoint | Authentication | Purpose |
+| - | - | - | - |
+| `https://sure.${DOMAINNAME}` (`sure-rtr`) | `https` | `chain-auth@file` (Forward Auth), then Pocket ID OIDC | Web UI and every other path, including `/api/v1` |
+| `/auth/openid_connect/callback` on `sure.${DOMAINNAME}` (`sure-auth-rtr`) | `https` | `chain-auth@file`; access logs off | Pocket ID callback; the query string carries the authorization code and state |
+| `GET /up` on `sure.${DOMAINNAME}` (`sure-monitor`) | `monitoring` (`:8444`, not published) | `chain-no-auth@file`, exact path and method | Gatus |
+
+Rails host authorization (`ALLOWED_HOSTS=sure.${DOMAINNAME}`) answers `403`
+to any other `Host` header. `/up` is exempt upstream, so the container
+health check on `127.0.0.1` keeps working. Traefik terminates TLS and sets
+`X-Forwarded-Proto: https`; `RAILS_ASSUME_SSL=true` keeps cookies secure and
+`RAILS_FORCE_SSL=false` avoids a second redirect and HSTS layer.
+
+- **Gatus**: `GET /up` with `Host: sure.${DOMAINNAME}` through the monitoring
+    entrypoint; conditions `[STATUS] == 200` and `[RESPONSE_TIME] < 2000`;
+    email and custom alerts.
+- **Homepage**: group **Productivity**, name **Sure**, icon `sure.svg`
+    (dashboard-icons), description "Personal Finance".
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser --> Traefik["Traefik (alias id.${DOMAINNAME})"]
+    Traefik -->|"sure-frontend"| Web["sure"]
+    Web -->|"sure-frontend"| Traefik
+    Traefik --> PID["Pocket ID"]
+    Web -->|"sure-backend"| DB["sure-db"]
+    Web -->|"sure-backend"| Redis["sure-redis"]
+    Worker["sure-worker"] -->|"sure-backend"| DB
+    Worker -->|"sure-backend"| Redis
+```
+
+### Services
+
+All images are digest-pinned in Compose. Every container sets
+`no-new-privileges=true`.
+
+| Container | Image | Role and isolation |
+| - | - | - |
+| `sure-init` | `docker.io/library/busybox:1.38.0` | Root one-shot, `network_mode: none`, read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Refuses empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric Redis password, then chowns only `./data/storage` to `3151:3151`, mode `u=rwX,g=rwX,o=` |
+| `sure` | `ghcr.io/we-promise/sure:2026.12.9` | Rails/Puma on port `3000`; runs `db:prepare` (migrations) on start. `user: 3151:3151`, read-only root, tmpfs `/tmp` and `/rails/tmp` (mode `1777`), `cap_drop: ALL`, memory `1024m`, PIDs `100`. Health check: `curl` on `/up` |
+| `sure-worker` | `ghcr.io/we-promise/sure:2026.12.9` | Sidekiq for imports, syncs, rules and scheduled jobs. Same identity and hardening as `sure`; backend network only. Health check: PID 1 is `sidekiq` |
+| `sure-redis` | `dhi.io/redis:8.12.2-debian13` | Sidekiq queue and Rails cache with `requirepass`; no RDB or AOF. Same digest as AdGuard and Outline |
+| `sure-db-upgrade` | `docker.io/pgautoupgrade/pgautoupgrade:18.6-alpine` | One-shot, `network_mode: none`; starts as root to upgrade the data directory when needed |
+| `sure-db` | `docker.io/library/postgres:18.6-alpine` | Read-only root, tmpfs `/tmp` and `/run`, `--data-checksums`; starts as root and drops to its image user |
+
+The image user is `rails` (`1000`). Compose runs the web app and worker as
+`svc-app-sure` (`3151:3151`) instead, which owns `./data/storage`.
+
+### Networks
+
+| Network | Type | Members and purpose |
+| - | - | - |
+| `sure-backend` | `internal: true`, IPv6 off | Web app, worker, Redis and database |
+| `sure-frontend` | `internal: true`, IPv6 off | `sure` and Traefik. Traefik carries alias `id.${DOMAINNAME}`, so Sure reaches the Pocket ID issuer through Traefik. No internet egress |
+
+The Sure stack owns both networks. Traefik references `sure-frontend` as an
+external network, so it exists only after the Custom App starts; see
+[First-Run Setup](#first-run-setup).
+
+The app has no route to the internet, and its outbound features are off.
+`POSTHOG_FEEDBACK_ENABLED=false` turns off the daily UI usage reports that Sure `2026.12.9` otherwise sends to its
+bundled PostHog project from the server and the browser
+(`config/initializers/00_posthog.rb`). `OPENAI_ACCESS_TOKEN`, `MCP_API_TOKEN`
+and `MCP_USER_EMAIL` are empty (no AI, no built-in MCP server), and no
+bank-sync provider keys are set.
+
+Vector does not ship the `sure` Compose project's container logs to
+VictoriaLogs, because Rails logs request parameters such as transaction names
+and amounts. `sudo docker logs sure` still shows them on the host.
+
+### Persistent State
+
+All paths live in the `vm-pool/apps/services/sure` dataset, which
+`truenas-prep-app.sh sure` creates.
+
+| Host path | Container path | Classification | Protection |
+| - | - | - | - |
+| `./data/db` | `/var/lib/postgresql` | Database | ZFS layers only; the `sure-db-backup` sidecar is pending (#1845 layer 2) |
+| `./data/storage` | `/rails/storage` | Critical mutable file state: Active Storage uploads (imported statements, attachments) | ZFS layers |
+| none (Redis) | none | Sidekiq queue and Rails cache, not persisted | None needed; a lost queued job is retried from the UI |
+
+See the
+[Persistent State Inventory](../BACKUP.md#persistent-state-inventory-beyond-application-level-backups).
+
+## Adoption Status (2026-12-30)
+
+The image gate record is in
+[#1845](https://github.com/DevSecNinja/truenas-apps/issues/1845).
+
+<!-- dprint-ignore -->
+!!! warning "Upload CSV exports, not PDFs"
+    `pdf-reader` in `2026.12.9` has denial-of-service advisories reachable
+    through PDF uploads (account statements, documents), and Sure has no
+    switch to turn PDF parsing off. Upload ING CSV exports, not PDFs, until
+    the move to the `2026.12.31` build (follow-up in #1845).
+
+### Upstream Maintenance (2026-12-30)
+
+**Rating: well maintained. Confidence: medium.**
+
+| Area | Evidence |
+| - | - |
+| Releases | 16 stable releases in the 12 months to 2026-12-30, monthly plus hotfixes. Tags are now date-based: `v2026.12.9` is `0.7.7-hotfix.1`, published 2026-12-10 ([releases](https://github.com/we-promise/sure/releases)) |
+| Activity | About 3,400 commits in 52 weeks |
+| Dependency automation | Weekly Dependabot for Bundler and GitHub Actions ([`dependabot.yml`](https://github.com/we-promise/sure/blob/v2026.12.9/.github/dependabot.yml)); updates are merged, for example [we-promise/sure#6598](https://github.com/we-promise/sure/pull/6598) (2026-12-17) |
+| Image | `ghcr.io/we-promise/sure`, multi-arch `amd64` and `arm64`, base `ruby:3.4.13-slim` (Debian 13), `USER 1000:1000`; built by [`publish.yml`](https://github.com/we-promise/sure/blob/v2026.12.9/.github/workflows/publish.yml) |
+| Image gaps | The Debian layer is the 2026-11-23 snapshot without `apt upgrade`. The Dockerfile sets only `BUNDLE_WITHOUT="development"`, so test gems (`selenium-webdriver` with `selenium-manager`) ship in production images |
+| Security reporting | [`SECURITY.md`](https://github.com/we-promise/sure/blob/v2026.12.9/SECURITY.md) asks for reports by Discord DM; its supported-versions table is stale (0.7.0 and 0.7.1) |
+| Advisories | [GHSA-v84h-gfv8-x79x](https://github.com/advisories/GHSA-v84h-gfv8-x79x) (medium, 2026-10-14): bulk-update authorization in 0.7.0 to 0.7.6-alpha.6. The pinned `0.7.7-hotfix.1` is outside that range |
+
+## Secrets
+
+Secrets live in `secret.sops.env`, committed SOPS-encrypted and decrypted to
+`.env` during deployment. Random values are committed as `GENERATE` sentinels
+until the owner fills them; see [First-Run Setup](#first-run-setup).
+
+| Variable | Kind | Purpose |
+| - | - | - |
+| `DOMAINNAME` | User-supplied | Base domain for routing, host authorization and OIDC URLs |
+| `SURE_AR_ENCRYPTION_DETERMINISTIC_KEY` | Random (32 bytes) | `ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY` |
+| `SURE_AR_ENCRYPTION_KEY_DERIVATION_SALT` | Random (32 bytes) | `ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT` |
+| `SURE_AR_ENCRYPTION_PRIMARY_KEY` | Random (32 bytes) | `ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY` |
+| `SURE_DB_PASSWORD` | Random (24 bytes) | PostgreSQL password for the `sure` user |
+| `SURE_OIDC_CLIENT_ID` | User-supplied | Client ID of the Pocket ID client **Sure** |
+| `SURE_OIDC_CLIENT_SECRET` | User-supplied | Client secret of the same Pocket ID client |
+| `SURE_REDIS_PASSWORD` | Random (24 bytes) | Redis `requirepass`, embedded in `REDIS_URL`; must stay hex or alphanumeric |
+| `SURE_SECRET_KEY_BASE` | Random (64 bytes) | Rails `SECRET_KEY_BASE` |
+
+`sure-init` refuses to start the stack while any value is empty, `CHANGE_ME`
+or `GENERATE`, or while `SURE_REDIS_PASSWORD` contains a non-alphanumeric
+character.
+
+<!-- dprint-ignore -->
+!!! danger "Encryption keys are data dependencies"
+    Set `SURE_SECRET_KEY_BASE` and the three `SURE_AR_ENCRYPTION_*` keys
+    before the first start and never change them afterwards. Changing them
+    invalidates sessions and makes encrypted columns unreadable.
+
+## Pocket ID Sign-In
+
+| Setting | Value |
+| - | - |
+| Issuer | `https://id.${DOMAINNAME}` (`OIDC_ISSUER`) |
+| Callback URL | `https://sure.${DOMAINNAME}/auth/openid_connect/callback` (`OIDC_REDIRECT_URI`) |
+| Button | "Sign in with Pocket ID" (`OIDC_BUTTON_LABEL`) |
+| Password login | Off (`AUTH_LOCAL_LOGIN_ENABLED=false`, `AUTH_LOCAL_ADMIN_OVERRIDE_ENABLED=false`) |
+| Account creation | `AUTH_JIT_MODE=create_and_link`: the first Pocket ID sign-in creates the first account and family; `ONBOARDING_STATE=invite_only` |
+
+Forward Auth gates every browser route, including the callback. The OIDC flow
+works through it because the browser returns from Pocket ID in the same
+Forward Auth session. With password login and the admin override off, Sure has
+no break-glass sign-in: if Pocket ID is down, Sure is unreachable until it is
+back. The allowed group on the Pocket ID client limits who can sign in.
+
+Create the client in Pocket ID (`https://id.${DOMAINNAME}`) under
+**Administration → Clients → Add client**:
+
+- Name: `Sure`
+- **Callback URLs**: `https://sure.${DOMAINNAME}/auth/openid_connect/callback`
+- **PKCE**: on
+- **Public Client**: off
+- **Logo**, **Light** slot: paste
+    `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/sure.svg`
+    into **Search icons or paste an image URL** and choose **Use as light
+    logo**.
+
+Create the client and copy the Client ID and Client secret; Pocket ID shows the
+secret only once. Set **Client Launch URL** to `https://sure.${DOMAINNAME}`
+and save. On the **Access** tab, under **Allowed User Groups**, tick only the
+owner's group (not **All users**) and save.
+
+## First-Run Setup
+
+Run the host steps on `svlnas` with the aliases from
+`/mnt/vm-pool/apps/scripts/aliases.sh` sourced. They follow the
+[brand-new Custom App rollout](../INFRASTRUCTURE.md#brand-new-custom-app-rollout).
+Traefik references `sure-frontend` as an external network that only the Sure
+Custom App creates. Until it exists, a scheduled DCCD run records a Traefik
+deploy failure while the running containers keep serving. Pause the scheduled
+DCCD job before merging, or run the steps promptly after merge.
+
+1. Before merge, on the Windows workstation, from the repository root with the
+    SOPS age key, create the [Pocket ID client](#pocket-id-sign-in) and fill
+    the secrets on the pull request branch:
+
+    ```powershell
+    Invoke-SopsOp -Mode Generate -File services/sure/secret.sops.env -Variable SURE_SECRET_KEY_BASE=64,SURE_DB_PASSWORD=24,SURE_REDIS_PASSWORD=24,SURE_AR_ENCRYPTION_PRIMARY_KEY=32,SURE_AR_ENCRYPTION_DETERMINISTIC_KEY=32,SURE_AR_ENCRYPTION_KEY_DERIVATION_SALT=32
+    Invoke-SopsOp -File services/sure/secret.sops.env -Variable DOMAINNAME,SURE_OIDC_CLIENT_ID,SURE_OIDC_CLIENT_SECRET
+    ```
+
+    The first command replaces each `GENERATE` sentinel with lowercase hex,
+    which keeps the Redis password alphanumeric. The second prompts for each
+    value. Commit the re-encrypted file to the pull request branch.
+2. After merge, pull and decrypt, limited to Sure:
+
+    ```sh
+    dccd-app sure
+    ```
+
+    Expected: dccd reports that the TrueNAS app config directory for `sure` is
+    missing and skips the app. Do not run `dccd-all` first.
+3. Provision the `svc-app-sure` account, group and dataset:
+
+    ```sh
+    cd /mnt/vm-pool/apps
+    sudo bash scripts/truenas-prep-app.sh sure
+    ```
+
+4. In the TrueNAS UI, create a Custom App named **`sure`** with:
+
+    ```yaml
+    include:
+      - /mnt/vm-pool/apps/services/sure/compose.yaml
+    services: {}
+    ```
+
+5. Deploy all apps so Traefik joins `sure-frontend`:
+
+    ```sh
+    dccd-all
+    ```
+
+6. App first run:
+    1. Open `https://sure.${DOMAINNAME}`, pass Forward Auth and choose
+        **Sign in with Pocket ID**. The first sign-in creates the first
+        account (family).
+    2. Clear the encryption startup warning once:
+
+        ```sh
+        sudo docker exec sure bin/rails security:backfill_encryption DRY_RUN=false
+        ```
+
+    3. In the settings, set the currency to EUR and the locale and date
+        format.
+    4. Create the accounts.
+    5. Under **Import**, upload an ING CSV export (not a PDF), set the
+        separator to semicolon, the decimal separator to comma and the date
+        format to `dd-mm-yyyy`, then map the columns.
+    6. Verify: the Gatus Sure endpoint is green and `sudo docker ps` shows
+        the Sure containers healthy.
+
+## Validation Evidence (2026-12-30)
+
+Tested on rootless Podman with synthetic secrets. Redis ran as
+`docker.io/library/redis:8.12-alpine`, because the test VM has no `dhi.io`
+login.
+
+- The stack was healthy. `sure-init` rejected `GENERATE`, `CHANGE_ME` and a
+    non-alphanumeric Redis password.
+- Web and worker ran as UID `3151` with a read-only root: writing to `/rails`
+    failed, `/rails/tmp` and `/rails/storage` were writable.
+- `GET /up` returned `200`; a wrong `Host` returned `403`.
+- The login page showed only "Sign in with Pocket ID" and no password field.
+- A `read`-scoped API key read `/api/v1/accounts` (`200`) and was refused on
+    `POST /api/v1/tags` (`403`).
+- A synthetic family, account, transaction and Active Storage upload persisted
+    across a restart. The PostHog clients were nil.
+- `bin/rails security:backfill_encryption DRY_RUN=false` completed and removed
+    the startup warning.
+- Steady memory: about 615 MB web and 606 MB worker (limits `1024m` each),
+    61 MB PostgreSQL, 4 MB Redis.
+
+Not covered: Pocket ID sign-in, Traefik and Forward Auth.
+
+## Not in This Layer
+
+- Encrypted database backups with the `sure-db-backup` sidecar (#1845
+    layer 2).
+- OpenClaw read-only integration with a `read`-scoped API key (#1845
+    layer 3).
+- Enable Banking bank sync (optional).
+- The move to the `2026.12.31` build (follow-up in #1845), which lifts the
+    PDF upload restriction.
+
+## Upgrade Notes
+
+- Keep `SURE_SECRET_KEY_BASE` and the `SURE_AR_ENCRYPTION_*` keys forever.
+- Migrations run on web start (`db:prepare`). `sure` uses `stop-first`
+    replacement, so migrations finish before a replacement serves traffic;
+    the worker starts only after the web app is healthy.
+- Take a ZFS snapshot before an upgrade, and a fresh database dump once
+    layer 2 is in place.
+- Every new digest needs a fresh image-gate check before it is pinned.
+- Treat a PostgreSQL major-version change as a database migration; see
+    [Database Upgrades](../DATABASE-UPGRADES.md).

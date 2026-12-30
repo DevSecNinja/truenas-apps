@@ -33,6 +33,7 @@ teardown() {
     "openclaw|3127|false"
     "outline|3120|false"
     "pocket-id|3133|false"
+    "sure|3151|false"
     "traefik|3100|false"
     "trek|3134|false"
     "trek-export|3137|false"
