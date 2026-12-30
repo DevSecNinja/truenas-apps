@@ -85,7 +85,7 @@ api() {
             "top_upstreams_responses":[{"172.30.53.2:5335":90},{"192.168.1.1:53":5},{"https://9.9.9.9:443/dns-query":2}],
             "top_upstreams_avg_time":[{"172.30.53.2:5335":0.01}]}'
     ;;
-  *response_status=blocked*) echo '{"data":[{"question":{"name":"doubleclick.net"}}]}' ;;
+  *'reason=FilteredBlackList&reason=FilteredBlockedService'*) echo '{"data":[{"question":{"name":"doubleclick.net"}}]}' ;;
   */control/querylog*)
     echo '{"data":[{"status":"NOERROR","elapsedMs":"1.2","question":{"name":"a.example.org"},"time":"t2"},
             {"status":"SERVFAIL","elapsedMs":"1500","question":{"name":"broken.example.org"},"time":"t1"}]}'
