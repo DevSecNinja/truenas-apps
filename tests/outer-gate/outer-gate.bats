@@ -104,7 +104,6 @@ check_fixture() {
         'traefik.http.routers.quoted-rtr.middlewares=chain-no-auth@file'
     write_secrets gated 'GATED_TOKEN=ENC[AES256_GCM,data:c2VjcmV0,iv:aXY=,tag:dGFn,type:str]'
     check_fixture
-    echo "${output}"
     [ "${status}" -eq 0 ]
 }
 
@@ -151,7 +150,6 @@ EOF
     printf -- '---\nservices:\n  svc:\n    labels:\n      - "traefik.http.routers.svc-rtr.rule=Host(`svc-srv.example`)"\n' \
         >"${FIXTURE}/services/svc/compose.srv.yaml"
     check_fixture
-    echo "${output}"
     [ "${status}" -eq 0 ]
 }
 
@@ -191,7 +189,6 @@ EOF
         'traefik.http.routers.svc-rtr.entrypoints=internal' \
         'traefik.http.routers.svc-rtr.middlewares=chain-no-auth@file'
     check_fixture
-    echo "${output}"
     [ "${status}" -eq 0 ]
 
     write_traefik_ports '${HOST_HTTPS_PORT:-443}:443' '8444:8444/tcp'
@@ -231,7 +228,6 @@ EOF
         'traefik.http.routers.single-rtr.rule=Host(`a.example`)' \
         'traefik.http.routers.single-rtr.entrypoints=internal'
     check_fixture
-    echo "${output}"
     [ "${status}" -eq 0 ]
 
     write_app api \
@@ -330,7 +326,6 @@ EOF
     printf '%s\n' "HDR_TOKEN=${encrypted}" 'sops_version=3.13.3' >"${FIXTURE}/services/shadow/secret.srv.sops.env"
     printf '%s\n' "HDR_TOKEN=${encrypted}" 'sops_version=3.13.3' >"${FIXTURE}/services/both/secret.srv.sops.env"
     check_fixture
-    echo "${output}"
     [ "${status}" -eq 0 ]
 }
 
@@ -372,7 +367,6 @@ EOF
         'traefik.http.routers.cert-monitor.rule=Host(`cert.example`)' \
         'traefik.http.routers.cert-monitor.entrypoints=internal'
     check_fixture
-    echo "${output}"
     [ "${status}" -eq 0 ]
 
     # A rule the checker cannot decode (a Go escape) may name the same host.
@@ -591,4 +585,63 @@ EOF
     check_fixture
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"top-level include is not supported"* ]]
+}
+@test "outer gate: label_file, inherited Traefik ports and cross-stack server overrides fail closed" {
+    write_app plain 'traefik.http.routers.plain-rtr.rule=Host(`plain.example`)' \
+        'traefik.http.routers.plain-rtr.middlewares=chain-auth@file'
+    printf '    label_file: ./labels.env\n' >>"${FIXTURE}/services/plain/compose.yaml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"service plain uses label_file"* ]]
+
+    # A parent's label_file still applies when a child resets its labels.
+    cat >"${FIXTURE}/services/plain/compose.yaml" <<'EOF'
+---
+services:
+  base:
+    image: example.invalid/app
+    label_file: ./labels.env
+  web:
+    extends:
+      service: base
+    labels: !reset
+      - 'traefik.enable=true'
+      - 'traefik.http.routers.plain-rtr.rule=Host(`plain.example`)'
+      - 'traefik.http.routers.plain-rtr.middlewares=chain-auth@file'
+EOF
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"service base uses label_file"* ]]
+    rm -r "${FIXTURE}/services/plain"
+
+    cat >"${FIXTURE}/services/traefik/compose.yaml" <<'EOF'
+---
+services:
+  template:
+    image: example.invalid/traefik
+    ports:
+      - '8444:8444'
+  traefik:
+    extends:
+      service: template
+EOF
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"service traefik uses extends, so its published ports cannot be resolved"* ]]
+    write_traefik_ports '${HOST_HTTP_PORT:-80}:80' '${HOST_HTTPS_PORT:-443}:443'
+
+    # Stack "gate" defines a shared chain; its server override makes it ungated.
+    write_app gate 'traefik.http.middlewares.shared-chain.chain.middlewares=chain-auth@file' \
+        'traefik.http.routers.gate-rtr.rule=Host(`gate.example`)' \
+        'traefik.http.routers.gate-rtr.middlewares=chain-auth@file'
+    write_app app 'traefik.http.routers.app-rtr.rule=Host(`app.example`)' \
+        'traefik.http.routers.app-rtr.entrypoints=https' \
+        'traefik.http.routers.app-rtr.middlewares=shared-chain@docker'
+    check_fixture
+    [ "${status}" -eq 0 ]
+    printf -- "---\nservices:\n  gate:\n    labels:\n      - 'traefik.http.middlewares.shared-chain.chain.middlewares=chain-no-auth@file'\n" \
+        >"${FIXTURE}/services/gate/compose.srv.yaml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/app/compose.yaml#app-rtr: no outer gate"* ]]
 }

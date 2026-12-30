@@ -2245,7 +2245,11 @@ recognises three outer gates:
     `forwardAuth` middleware that another stack defines, such as
     `jwt-gate-victoria-metrics@docker`, and that counts as Forward Auth. The
     checker builds this namespace from the Traefik-enabled services of every
-    base Compose file; a deployment context's own labels take precedence.
+    base Compose file, once on its own and once per server with every
+    `compose.<server>.yaml` applied, as dccd deploys them. A router must be
+    gated in all of these namespaces, so a server override that makes a shared
+    chain ungated also fails the other stacks that use it. A deployment
+    context's own labels take precedence.
 - **Header secret:** the checker parses the rule, including backtick and
     double-quoted string literals, and requires a
     ``Header(`Name`, `${VAR}`)`` matcher in every alternative. Neither a
@@ -2347,8 +2351,10 @@ Every other router without a gate must be listed under `exceptions` in
     a default router; a `traefik.enable` value that is not a literal boolean;
     `exposedByDefault` missing or `true`; a `.toml` or
     duplicate definition in the rules
-    directory; a non-literal published Traefik port; an `extends` that
-    cannot be resolved; and a top-level `include`. Remove a stale entry
+    directory; a non-literal published Traefik port; a Traefik service that
+    uses `extends` (its inherited ports cannot be resolved); an `extends`
+    that cannot be resolved; `label_file` anywhere in an `extends` chain;
+    and a top-level `include`. Remove a stale entry
     in the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs
     `mise exec -- node scripts/check-outer-gates.mjs` when any of these change:

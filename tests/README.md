@@ -192,7 +192,7 @@ mise exec -- bats tests/host-init/
 
 ### Outer-gate tests (`tests/outer-gate/`)
 
-`tests/outer-gate/outer-gate.bats` holds 19 offline tests for
+`tests/outer-gate/outer-gate.bats` holds 20 offline tests for
 `scripts/check-outer-gates.mjs` (needs Node and yq). The first runs the checker
 against the repository; the others write synthetic compose fixtures, Traefik
 rules, and SOPS secret files to a temporary directory and check that:
@@ -254,7 +254,11 @@ rules, and SOPS secret files to a temporary directory and check that:
   and a same-file `extends: {service: base}` resolves and keeps the base gate;
 - a top-level `include` fails, a `labels: !reset []` in an intermediate
   `extends` template drops the Forward Auth it would inherit, and a router on a
-  service with `traefik.enable=false` is not inspected.
+  service with `traefik.enable=false` is not inspected;
+- `label_file` fails, also on a parent behind `labels: !reset`; a Traefik
+  service that uses `extends` fails, because its inherited ports cannot be
+  resolved; and a stack's server override that turns a shared label-defined
+  chain ungated makes another stack's router that uses it ungated.
 
 ```sh
 mise exec -- bats tests/outer-gate

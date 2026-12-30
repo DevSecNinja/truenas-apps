@@ -98,10 +98,30 @@ function serviceLabelsOf(path) {
     const services = readYaml(path).services ?? {};
     const labelTags = readYaml(path, "(.services // {}) | map_values(.labels | tag)");
     const serviceTags = readYaml(path, "(.services // {}) | map_values(tag)");
-    return new Map(Object.keys(services).map((name) => [
-        name,
-        { labels: resolvedLabels(path, name, new Set([`${path}#${name}`])), tag: labelTags[name], serviceTag: serviceTags[name] },
-    ]));
+    return new Map(Object.keys(services).map((name) => {
+        assertNoLabelFile(path, name, new Set([`${path}#${name}`]));
+        return [
+            name,
+            { labels: resolvedLabels(path, name, new Set([`${path}#${name}`])), tag: labelTags[name], serviceTag: serviceTags[name] },
+        ];
+    }));
+}
+
+// Compose loads `label_file` labels into the container, and this check cannot
+// resolve them. Reject one anywhere in the extends chain, including parents
+// whose labels a `labels: !reset` or `!override` drops (label_file still applies).
+function assertNoLabelFile(path, name, seen) {
+    const service = (readYaml(path).services ?? {})[name];
+    if (!service) throw new Error(`${path}: cannot resolve extends ${path}#${name}`);
+    if (service.label_file !== undefined) {
+        throw new Error(`${path}: service ${name} uses label_file, which this check cannot resolve; inline the labels`);
+    }
+    const parent = typeof service.extends === "string" ? { service: service.extends } : service.extends;
+    if (!parent) return;
+    const parentPath = parent.file ? resolve(dirname(path), parent.file) : path;
+    const id = `${parentPath}#${parent.service}`;
+    if (seen.has(id) || !existsSync(parentPath)) throw new Error(`${path}: cannot resolve extends ${id}`);
+    assertNoLabelFile(parentPath, parent.service, new Set([...seen, id]));
 }
 
 // One service's labels with its `extends` chain resolved underneath.
@@ -239,7 +259,11 @@ function publishedTraefikPorts(root) {
     const directory = join(root, TRAEFIK_DIR);
     if (!existsSync(directory)) return ports;
     for (const name of readdirSync(directory).filter(isComposeFile)) {
-        for (const service of Object.values(readYaml(join(directory, name)).services ?? {})) {
+        for (const [serviceName, service] of Object.entries(readYaml(join(directory, name)).services ?? {})) {
+            // Compose merges inherited ports, which this scan cannot resolve.
+            if (service?.extends !== undefined) {
+                throw new Error(`${TRAEFIK_DIR}/${name}: service ${serviceName} uses extends, so its published ports cannot be resolved`);
+            }
             for (const port of service?.ports ?? []) {
                 const target = typeof port === "object" ? String(port?.target) : containerPort(port);
                 if (!/^\d+(-\d+)?$/.test(target)) ports.unknown = true;
@@ -543,7 +567,14 @@ function entrypointsOf(router) {
     return defaults.length > 0 ? defaults : Object.keys(staticEntrypoints);
 }
 
+// The router's class in every deployment namespace; ungated in any is ungated.
 function classifyRouter(router, context) {
+    const variants = context.labelMiddlewareVariants ?? [context.labelMiddlewares];
+    const classes = variants.map((labelMiddlewares) => classifyRouterIn(router, { ...context, labelMiddlewares }));
+    return classes.find((entry) => entry === "ungated") ?? classes[0];
+}
+
+function classifyRouterIn(router, context) {
     const entrypoints = entrypointsOf(router);
     if (entrypoints.length > 0 && entrypoints.every((entry) => context.internal.has(entry))) return "internal";
     if (router.service === "noop@internal") return "not-proxied";
@@ -597,29 +628,45 @@ function effectiveLabels(base, own) {
     return effective;
 }
 
+// Traefik ignores disabled containers, including their middleware labels.
+function enabledLabelsOf(effective) {
+    return [...effective.values()].filter(isEnabled).flatMap((labels) => [...labels]);
+}
+
 // Label-defined middlewares share one Docker-provider namespace across every
 // container, so a router can use a middleware another stack defines (for
-// example jwt-gate's ForwardAuth). Built from each base Compose file's
-// Traefik-enabled services; a deployment context's own labels override it.
-let globalLabelMiddlewares = new Map();
+// example jwt-gate's ForwardAuth). One namespace per deployment: the base
+// files alone, and each server with every compose.<server>.yaml applied to the
+// base files in its directory, as dccd deploys them. A router must be gated in
+// all of them; a deployment context's own labels override each one.
+let globalLabelVariants = [new Map()];
 
 function buildGlobalLabelMiddlewares(root) {
-    const labels = new Map();
-    for (const path of composeFiles(root).filter((path) => basesOf(path)[0] === null)) {
-        for (const { labels: service } of serviceLabelsOf(path).values()) {
-            if (isEnabled(service)) for (const [key, value] of service) labels.set(key, value);
+    const files = composeFiles(root);
+    const bases = files.filter((path) => basesOf(path)[0] === null);
+    const overrides = files.filter((path) => basesOf(path)[0] !== null);
+    const serverOf = (path) => SERVER_COMPOSE.exec(path.split(/[\\/]/).pop())[1];
+    const namespace = (server) => {
+        const labels = [];
+        for (const path of bases) {
+            const override = server === null
+                ? undefined
+                : overrides.find((candidate) => dirname(candidate) === dirname(path) && serverOf(candidate) === server);
+            labels.push(...enabledLabelsOf(effectiveLabels(serviceLabelsOf(path), override ? serviceLabelsOf(override) : new Map())));
         }
-    }
-    globalLabelMiddlewares = labelMiddlewaresOf(labels);
+        return labelMiddlewaresOf(new Map(labels));
+    };
+    globalLabelVariants = [null, ...new Set(overrides.map(serverOf))].map(namespace);
 }
 
 function contextFor(file, internal, effective, path) {
-    // Traefik ignores disabled containers, including their middleware labels.
-    const allLabels = new Map([...effective.values()].filter(isEnabled).flatMap((labels) => [...labels]));
+    const own = labelMiddlewaresOf(new Map(enabledLabelsOf(effective)));
+    const variants = globalLabelVariants.map((global) => new Map([...global, ...own]));
     return {
         file,
         internal,
-        labelMiddlewares: new Map([...globalLabelMiddlewares, ...labelMiddlewaresOf(allLabels)]),
+        labelMiddlewares: variants[0],
+        labelMiddlewareVariants: variants,
         secrets: encryptedSecretsFor(path),
         hostTlsOptions: file.hostTlsOptions,
     };
