@@ -176,7 +176,7 @@ do is the account that owns the token:
 
 | Option | What the agent can do | Trade-off |
 | - | - | - |
-| Dedicated user (least privilege, recommended when the agent only needs shared notes) | A non-admin Memos user with role **User**, for example `copilot`, with its own token. It sees its own memos, memos others set to **Protected** or **Public** visibility, and the spaces it is a member of. It can change only its own content. | Cannot read the owner's private memos |
+| Dedicated user (least privilege, recommended when the agent only needs shared notes) | A non-admin Memos user with instance role **User**, for example `copilot`, with its own token. It sees its own memos, memos others set to **Protected** or **Public** visibility, and the spaces it is a member of. Its rights inside a shared space follow its separate space role, not the instance role: invite it as a **Space user** ("can view and contribute"), never as a **Space admin**, because a space admin can run `space_delete_space`, which deletes every memo placed in that space, including other members' memos. | Cannot read the owner's private memos |
 | Owner's own token | Reads the owner's private memos, and can also edit and delete every memo, attachment and space the owner owns, including `space_delete_space`, which deletes the space's memos | Full read and write reach over the owner's data; accept only deliberately |
 
 Either way:
