@@ -13,7 +13,9 @@ setup() {
     load "${REPO_ROOT}/tests/libs/bats-assert/load"
     COMPOSE="${REPO_ROOT}/services/apprise/compose.yaml"
     RENDER="${REPO_ROOT}/services/apprise/config/render_config.py"
-    TOKEN="123456789:AAAbbbCCCdddEEEfffGGGhhhIIIjjjKKKl"
+    # Built at runtime so the fixture doesn't look like a real bot token to
+    # secret scanners; the shape still passes the renderer's token check.
+    TOKEN="$(printf '%s:%s' 123456789 "$(printf 'x%.0s' {1..35})")"
     PASSWORD="Abc123Abc123Abc123Abc123Abc123Abc123"
 }
 
