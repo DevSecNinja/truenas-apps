@@ -90,6 +90,26 @@ services:
       ## HTTP Services
       - "traefik.http.routers.memos-rtr.service=memos"
       - "traefik.http.services.memos.loadbalancer.server.port=5230"
+      ## MCP for Copilot app agents, which cannot pass Forward Auth (README
+      ## "MCP Server"). Outer gate: header secret on the exact MCP path,
+      ## LAN/VPN only; the HeaderRegexp guard never matches if the secret is
+      ## missing at deploy (empty Header value). Inner gate: Memos checks the
+      ## personal access token in Authorization, which passes through
+      ## untouched. Any other request falls through to memos-rtr (Forward Auth).
+      - >-
+        traefik.http.routers.memos-mcp-rtr.rule=Host(`memos.${DOMAINNAME}`) &&
+        Path(`/mcp`) &&
+        Header(`X-Memos-Mcp-Token`, `${MEMOS_MCP_PROXY_TOKEN}`) &&
+        HeaderRegexp(`X-Memos-Mcp-Token`, `^[0-9a-f]{128}$`) &&
+        (Method(`POST`) || Method(`GET`))
+      - "traefik.http.routers.memos-mcp-rtr.entrypoints=https"
+      - "traefik.http.routers.memos-mcp-rtr.priority=110"
+      - "traefik.http.routers.memos-mcp-rtr.middlewares=chain-no-auth-mobile@file,memos-mcp-strip"
+      - "traefik.http.routers.memos-mcp-rtr.service=memos"
+      - "traefik.http.routers.memos-mcp-rtr.observability.accesslogs=true"
+      - "traefik.http.routers.memos-mcp-rtr.observability.metrics=true"
+      ## Remove the header secret before forwarding to Memos.
+      - "traefik.http.middlewares.memos-mcp-strip.headers.customrequestheaders.X-Memos-Mcp-Token="
       ## Monitoring (Gatus — no auth, internal entrypoint only)
       - "traefik.http.routers.memos-monitor.rule=Host(`memos.${DOMAINNAME}`) && Path(`/healthz`) && Method(`GET`)"
       - "traefik.http.routers.memos-monitor.entrypoints=monitoring"

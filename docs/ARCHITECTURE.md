@@ -2281,6 +2281,37 @@ or other automated agents. The
 [Dozzle MCP server documentation](services/dozzle.md#mcp-server) covers the
 reasoning, data exposure decision, client setup and validation.
 
+### Memos MCP Router
+
+The `memos-mcp-rtr` router (priority 110) takes priority over the browser
+router `memos-rtr` (`chain-auth-memos@file`) and lets Copilot app agents reach
+Memos' built-in MCP server without Forward Auth, but only on exactly `/mcp`
+with `POST` or `GET` and an `X-Memos-Mcp-Token` header equal to the
+SOPS-encrypted `MEMOS_MCP_PROXY_TOKEN`. After a match,
+`chain-no-auth-mobile@file` limits the source to `mobile-ipallowlist` (LAN and
+VPN) and strips identity headers, and `memos-mcp-strip` removes the header
+secret before the request reaches Memos. Requests that do not match fall
+through to Forward Auth, and so does the REST API under `/api/v1`. A
+`HeaderRegexp` guard that requires 128 hex characters makes the router
+unmatchable if the secret is missing at deploy. `memos-init` only chowns
+`./data` and never checks secrets, so a missing value closes only the MCP
+route and Memos still starts. Memos cannot turn its MCP server off, so without
+this router `/mcp` stays behind Forward Auth.
+
+Memos is the inner gate. `Authorization: Bearer <Memos access token>` passes
+through, and Memos runs every tool call in-process as the matching `/api/v1`
+REST request with that token, so authorization is exactly the REST API's.
+Memos access tokens have no scopes and carry the full read and write rights of
+their user, so the owning account is the only way to narrow access; a
+dedicated non-admin user is the least-privilege choice. Header secrets in
+labels are readable through `docker inspect` and Dozzle's MCP server (see
+[Gatus Internal Monitoring Entrypoint](#gatus-internal-monitoring-entrypoint)),
+which makes the access token the gate that matters. The header secret and the
+token are for the owner's desktop Copilot app only, never for OpenClaw,
+Hermes, Paperclip or other automated agents. The
+[Memos MCP server documentation](services/memos.md#mcp-server) covers the
+tools, token choice, data exposure, client setup and validation.
+
 ### AirTrail MCP Router
 
 The `airtrail-mcp-rtr` router (priority 110) takes priority over the browser
