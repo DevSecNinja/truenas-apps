@@ -49,12 +49,35 @@ render() {
         assert_output --partial "APPRISE_GATUS_PASSWORD must be empty or 32 to 128 letters and digits"
     done
 
-    run render SLACK_BOT_TOKEN="${TOKEN}" SLACK_CHANNEL_ID="${CHANNEL}" \
-        APPRISE_GATUS_PASSWORD="${PASSWORD}" APPRISE_HOME_ASSISTANT_PASSWORD="${PASSWORD}"
+    run render SLACK_BOT_TOKEN="${TOKEN}" SLACK_CHANNEL_ID="${CHANNEL}" SLACK_HOME_CHANNEL_ID="${CHANNEL}" \
+        APPRISE_GATUS_PASSWORD="${PASSWORD}" APPRISE_HOME_PASSWORD="${PASSWORD}"
     assert_failure
     assert_output --partial "every sender needs its own password"
     refute_output --partial "${TOKEN}"
     refute_output --partial "${PASSWORD}"
+}
+
+@test "apprise_render: the home sender needs its own channel, a gate token and the HA address" {
+    command -v python3 >/dev/null || skip "python3 is not installed"
+    local base=(SLACK_BOT_TOKEN="${TOKEN}" SLACK_CHANNEL_ID="${CHANNEL}" APPRISE_HOME_PASSWORD="${PASSWORD}")
+    local gate="Gate1Gate1Gate1Gate1Gate1Gate1Gate1Gate1Gate1Gate1"
+
+    run render "${base[@]}"
+    assert_failure
+    assert_output --partial "SLACK_HOME_CHANNEL_ID"
+
+    for token in "" short "${PASSWORD}"; do
+        run render "${base[@]}" SLACK_HOME_CHANNEL_ID=C0HOME0000 APPRISE_HOME_GATE_TOKEN="${token}" HOME_ASSISTANT_IP=192.168.50.10
+        assert_failure
+        assert_output --partial "APPRISE_HOME_GATE_TOKEN"
+    done
+
+    for address in "" "not-an-ip" "8.8.8.8" "192.168.50.10/24"; do
+        run render "${base[@]}" SLACK_HOME_CHANNEL_ID=C0HOME0000 APPRISE_HOME_GATE_TOKEN="${gate}" HOME_ASSISTANT_IP="${address}"
+        assert_failure
+        assert_output --partial "HOME_ASSISTANT_IP"
+    done
+    refute_output --partial "${gate}"
 }
 
 @test "apprise_slack: the Slack app manifest asks for chat:write only" {
@@ -66,6 +89,7 @@ render() {
     run jq -c '[(.features | keys), .settings.socket_mode_enabled, .settings.org_deploy_enabled]' "${manifest}"
     assert_output '[["bot_user"],false,false]'
 }
+
 @test "apprise_compose: Apprise is non-root, read-only and reaches only its proxy" {
     command -v yq >/dev/null || skip "yq is not installed"
 
@@ -83,7 +107,7 @@ render() {
     assert_output 'acl apprise_sites dstdomain slack.com'
 }
 
-@test "apprise_compose: the routers are the monitoring health check and one POST-only pair per sender" {
+@test "apprise_compose: the routers are the monitoring check, POST-only sender pairs and the gated HA route" {
     command -v yq >/dev/null || skip "yq is not installed"
 
     run yq -r '.services.apprise.labels[] | select(test("^traefik\\.http\\.routers\\.[^.]+\\.entrypoints="))' "${COMPOSE}"
@@ -91,6 +115,13 @@ render() {
     assert_output - <<'EOF'
 traefik.http.routers.apprise-monitor.entrypoints=monitoring
 traefik.http.routers.apprise-api-gatus.entrypoints=internal-api
+traefik.http.routers.apprise-home-rtr.entrypoints=https
+EOF
+    run yq -r '.services.apprise.labels[] | select(test("^traefik\\.http\\.(routers\\.apprise-home-rtr\\.(rule|middlewares)|middlewares\\.apprise-home-strip\\.)"))' "${COMPOSE}"
+    assert_output - <<'EOF'
+traefik.http.routers.apprise-home-rtr.rule=Host(`apprise.${DOMAINNAME}`) && ClientIP(`${HOME_ASSISTANT_IP:-0.0.0.0}/32`) && Method(`POST`) && Path(`/notify`) && Header(`X-Apprise-Config-ID`, `home`) && Header(`X-Apprise-Gate`, `${APPRISE_HOME_GATE_TOKEN}`) && HeaderRegexp(`X-Apprise-Gate`, `^[A-Za-z0-9]{48,128}$$`)
+traefik.http.routers.apprise-home-rtr.middlewares=chain-internal-api-apprise@file,apprise-home-strip
+traefik.http.middlewares.apprise-home-strip.headers.customrequestheaders.X-Apprise-Gate=
 EOF
     run yq -r '.services.apprise.labels[] | select(test("^traefik\\.http\\.routers\\.apprise-monitor\\.rule="))' "${COMPOSE}"
     assert_output 'traefik.http.routers.apprise-monitor.rule=Host(`apprise.${DOMAINNAME}`) && Path(`/status`) && Method(`GET`)'

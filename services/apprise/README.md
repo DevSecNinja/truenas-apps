@@ -1,10 +1,10 @@
 # Apprise
 
 [Apprise API](https://github.com/caronc/apprise-api) is the self-hosted,
-one-way alert relay to Slack. Gatus, Alertmanager and Home Assistant send
-their alerts to one endpoint, and Apprise posts them to one `#alerts` channel.
-The Slack bot token lives only in Apprise, behind one named config key per
-sender.
+one-way alert relay to Slack. Gatus and Alertmanager send their alerts to one
+endpoint, and Apprise posts them to the `#alerts` channel. Home Assistant
+sends its non-urgent notifications through the same relay to `#home`. The
+Slack bot token lives only in Apprise, behind one named config key per sender.
 
 <!-- dprint-ignore -->
 !!! warning "Adoption status: blocked candidate (2026-12-30)"
@@ -22,10 +22,16 @@ Owner decisions of 2026-12-30:
     token stays in Apprise behind one named config key per sender.
 - **D300.** "Lets go with Slack." Slack replaced Telegram as the relay's
     target. Apprise uses its own Slack app, `Home Lab alerts`, defined by
-    `services/apprise/slack-app-manifest.json`. Every one-way sender posts to
-    one `#alerts` channel, and the message title names the sender, for example
-    `Home Lab: Gatus`. One channel means less to maintain (coordinator
-    decision under D300).
+    `services/apprise/slack-app-manifest.json`. Every one-way alert sender
+    posts to one `#alerts` channel, and the message title names the sender,
+    for example `Home Lab: Gatus`. One channel means less to maintain
+    (coordinator decision under D300).
+- **D302.** "D302 yes". Home Assistant sends its non-urgent notifications,
+    such as failed backups, available updates, low batteries and offline
+    devices, to a `#home` Slack channel through Apprise, using Home
+    Assistant's built-in Apprise integration. Time-critical notifications stay
+    on Home Assistant's push notifications. The owner creates `#home` and
+    invites the bot there too.
 - **Own app.** Apprise is its own TrueNAS app (`services/apprise`), not part
     of another stack (owner override).
 - **Email stays.** Alertmanager keeps email as its direct backup receiver, so
@@ -48,6 +54,8 @@ Owner decisions of 2026-12-30:
 - `services/_bootstrap/compose.yaml`: creates `api-gatus`.
 - `services/gatus/config/config.yaml`: Gatus's `n8n` alert provider; see
     [Senders](#senders).
+- `services/adguard/config/unbound/conf.d/a-records.conf`: the internal
+    `apprise.${DOMAINNAME}` record for Home Assistant's route.
 - `truenas-apps.json`: registry key `apprise` (account `svc-app-apprise`,
     `admin_group_member: false`).
 - `tests/apprise/compose.bats`: offline checks, run by the `apprise-tests`
@@ -55,16 +63,21 @@ Owner decisions of 2026-12-30:
 
 ## Access
 
-There is no browser UI and no LAN route. The web UI is off
-(`APPRISE_API_ONLY=yes`), and an anonymous request to `/` returns `401`. Only
-senders reach Apprise, each through its own
-[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) pair.
+There is no browser UI. The web UI is off (`APPRISE_API_ONLY=yes`), and an
+anonymous request to `/` returns `401`. Only senders reach Apprise. Container
+senders use their own
+[Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) pair. Home
+Assistant runs on a VM, so it uses the only LAN route: one router on the
+`https` entrypoint, gated by the Home Assistant VM's address and a header
+secret.
 
 | Surface | Configuration |
 | - | - |
 | Web UI | None |
 | Ports | None published |
-| Senders | One `apprise-api-<consumer>` router per sender on the `internal-api` entrypoint; `apprise-api-gatus` is live. See [Access Model](#access-model) and [Senders](#senders) |
+| Senders | One `apprise-api-<consumer>` router per container sender on the `internal-api` entrypoint; `apprise-api-gatus` is live. See [Access Model](#access-model) and [Senders](#senders) |
+| Home Assistant | Router `apprise-home-rtr` on the `https` entrypoint at `apprise.${DOMAINNAME}`, gated by `ClientIP` on the Home Assistant VM and a header secret; see [Access Model](#access-model) |
+| DNS | `apprise.${DOMAINNAME}` resolves internally to `${IP_SVLNAS}` (AdGuard's Unbound `a-records.conf`) |
 | Gatus | Router `apprise-monitor` on the internal `monitoring` entrypoint; see [Health and Monitoring](#health-and-monitoring) |
 | Homepage | `Apprise` tile (`sh-apprise-light`) in the Infrastructure group, description "Alert relay to Slack" |
 
@@ -101,7 +114,8 @@ The `apprise` environment locks the API down:
 | `APPRISE_AUTH_REQUIRED=yes`, no administrator password | Every request needs a sender login, and a login opens only its own key |
 | `APPRISE_STORAGE_MODE=memory`, `APPRISE_ATTACH_SIZE=0` | No persistent storage, no attachments |
 | `APPRISE_REMINDER_ENABLED=no`, `APPRISE_PRUNE_ENABLED=no` | No background jobs |
-| `APPRISE_HTTP_REDIRECTS=no`, `APPRISE_RECURSION_MAX=0` | No redirects, no recursive Apprise calls |
+| `APPRISE_HTTP_REDIRECTS=no` | No redirects |
+| `APPRISE_RECURSION_MAX=1` | Home Assistant's Apprise client sends `X-Apprise-Recursion-Count: 1`; a higher count is refused with `406`. Safe because Apprise can only call Slack, never itself |
 | `APPRISE_WORKER_COUNT=1`, `STRICT_MODE=yes`, `IPV4_ONLY=yes` | One worker, strict parsing, IPv4 only |
 | `HTTPS_PROXY`, `HTTP_PROXY` | `http://apprise-egress-proxy:3128`, the only route out |
 
@@ -118,6 +132,22 @@ deployment, without printing any value, when:
     is rejected, because channels can be renamed.
 - A sender password is set but is not 32 to 128 letters and digits, or two
     senders share a password.
+- A sender password is set but that sender's channel ID is missing or
+    malformed, for example `SLACK_HOME_CHANNEL_ID` for `home`.
+- `APPRISE_HOME_PASSWORD` is set and `APPRISE_HOME_GATE_TOKEN` is not 48 to
+    128 letters and digits, or equals a sender password.
+- `APPRISE_HOME_PASSWORD` is set and `HOME_ASSISTANT_IP` is not a private IPv4
+    address.
+
+The last two values belong to Home Assistant's Traefik route, not to Apprise.
+Checking them here makes a missing value fail the deploy instead of leaving
+the route broken.
+
+| Key | Password | Channel ID | Channel |
+| - | - | - | - |
+| `gatus` | `APPRISE_GATUS_PASSWORD` | `SLACK_CHANNEL_ID` | `#alerts` |
+| `alertmanager` | `APPRISE_ALERTMANAGER_PASSWORD` | `SLACK_CHANNEL_ID` | `#alerts` |
+| `home` | `APPRISE_HOME_PASSWORD` | `SLACK_HOME_CHANNEL_ID` | `#home` |
 
 After validation it writes, for each sender with a password, the files below.
 Apprise API writes each one to a temporary name and renames it into place, so
@@ -127,13 +157,13 @@ key (`.<sender>.lock`, `<sender>.cfg`) on that deployment.
 
 | File | Content |
 | - | - |
-| `/config/<sender>.cfg` | `alerts=slack://<bot token>/+<channel id>`; `+` marks a channel ID in Apprise's Slack plugin |
+| `/config/<sender>.cfg` | `alerts=slack://<bot token>/+<channel id>` with the sender's own channel ID; `+` marks a channel ID in Apprise's Slack plugin |
 | `/config/.<sender>.lock` | Access `locked`, username `<sender>`, Django PBKDF2 hash of `<username>:<password>` |
 
 An empty password disables that sender. With no password set, it prints
 `no sender password is set` and Apprise starts without keys. With a sender
 set, it prints only key names, for example
-`apprise-config: rendered keys gatus (one Slack channel, tag alerts)`.
+`apprise-config: rendered keys gatus, home (tag alerts)`.
 
 ### Networks
 
@@ -141,14 +171,15 @@ All networks set `enable_ipv6: false` and have no fixed subnet.
 
 | Network | Type | Members and purpose |
 | - | - | - |
-| `apprise-frontend` | `internal: true` | `apprise` and Traefik: the monitor router and the senders' `internal-api` routers |
+| `apprise-frontend` | `internal: true` | `apprise` and Traefik: the monitor router, the senders' `internal-api` routers and `apprise-home-rtr` |
 | `apprise-egress` | `internal: true` | `apprise` and `apprise-egress-proxy` only |
 | `apprise-proxy-out` | Bridge | `apprise-egress-proxy` only: the proxy's route out |
 | None | `network_mode: none` | `apprise-init`, `apprise-config` |
 
 Traefik reaches `apprise` over `apprise-frontend` for every router. Senders
 never join `apprise-frontend`: Gatus reaches Traefik over its own `api-gatus`
-network, which `_bootstrap` creates, and Traefik forwards the call to Apprise.
+network, which `_bootstrap` creates, and Home Assistant reaches Traefik's
+`https` entrypoint over the LAN. Traefik forwards the call to Apprise.
 
 ### Volumes
 
@@ -166,6 +197,8 @@ hashes all of `./config`, and a change recreates every service that carries
 
 ## Access Model
 
+Container senders reach Apprise through the Internal API gateway:
+
 ```mermaid
 flowchart LR
     Sender["Sender"] -->|"api-consumer network"| EP["Traefik :8446 internal-api"]
@@ -175,15 +208,42 @@ flowchart LR
     Proxy -->|"apprise-proxy-out"| Slack["slack.com:443"]
 ```
 
+Production Home Assistant runs on VMs on VLAN50, not as a container on
+svlnas, so an `api-<consumer>` network can't reach it. The repository
+documents no other inbound HTTP path from it to svlnas: it uses svlnas only
+through published ports (MQTT 1883, Matter 5580), and Gatus and Alertmanager
+call it outbound at `home.${DOMAINNAME}`. Home Assistant gets one LAN router
+on Traefik's `https` entrypoint instead. It can't do Forward Auth, so the
+outer gate is a header secret:
+
+```mermaid
+flowchart LR
+    HA["Home Assistant VM, VLAN50"] -->|"LAN"| EP["Traefik :443 https"]
+    EP --> RTR["apprise-home-rtr: ClientIP, header secret, POST /notify, key home"]
+    RTR -->|"apprise-frontend, gate header removed"| App["apprise: home login, locked key"]
+    App -->|"egress proxy"| Slack["slack.com:443"]
+```
+
 | Layer | Control |
 | - | - |
 | Router | `apprise-api-<consumer>` on the `internal-api` entrypoint, per the [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) rules |
 | Source pin | `ClientIP` on the consumer's own `api-<consumer>` `/29` |
 | Method and path | `POST` on the exact path `/notify/<sender>` |
+| Home Assistant router | `apprise-home-rtr` on the `https` entrypoint: ``Host(`apprise.${DOMAINNAME}`)``, `POST` on the exact path `/notify`, access logs and metrics on |
+| Home Assistant source pin | `ClientIP` on `${HOME_ASSISTANT_IP}/32`, the Home Assistant VM. Without the value it falls back to `0.0.0.0/32`, which matches no caller |
+| Header secret | `X-Apprise-Gate` must equal `APPRISE_HOME_GATE_TOKEN`. A `HeaderRegexp` guard requires 48 to 128 letters and digits, so a missing secret never matches. This is the router's outer gate under the [outer-gate rule](../ARCHITECTURE.md#exposure-tiers-and-likelihood) |
+| Key header | `X-Apprise-Config-ID` must be `home`, so the route opens no other key |
+| Header strip | `apprise-home-strip` removes `X-Apprise-Gate` before the request reaches Apprise, after `chain-internal-api-apprise@file` (strict encoded characters, identity headers stripped, rate limit) |
 | Inner gate | Apprise's per-sender login (HTTP Basic) on a `locked` key |
 | Tag | The request must carry the tag `alerts` |
-| Destinations | Only the channel in `SLACK_CHANNEL_ID`; stateless URLs are disabled |
+| Destinations | Only the sender's own channel: `SLACK_CHANNEL_ID` for `gatus` and `alertmanager`, `SLACK_HOME_CHANNEL_ID` for `home`. Stateless URLs are disabled |
 | Bot scope | `chat:write` only: the token can post to channels the bot was invited to and can't read anything |
+
+Without both `HOME_ASSISTANT_IP` and `APPRISE_HOME_GATE_TOKEN`, the Home
+Assistant route stays closed. The gate token is part of the router label, so
+like other header secrets it is readable through `docker inspect`; see
+[Gatus Internal Monitoring Entrypoint](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint).
+The `ClientIP` pin and the `home` login are not in any label.
 
 The only other router is `apprise-monitor` on the `monitoring` entrypoint,
 for Gatus.
@@ -204,11 +264,11 @@ secrets. The test built the token at runtime.
 | Direct egress without the proxy | Fails, no route |
 | Proxy to another host | Refused, logged as `DENIED CONNECT example.com:443` |
 
-The bot token never appeared in any container log. Rendering logged
-`apprise-config: rendered keys gatus (one Slack channel, tag alerts)`. Apprise
-logs the key name on failures, for example `using KEY: gatus`. Key names are
-not secrets. Rendering removed a sender's files when its password was emptied,
-and validation rejected malformed inputs without printing their values.
+The bot token never appeared in any container log. Rendering logged only key
+names and the tag. Apprise logs the key name on failures, for example
+`using KEY: gatus`. Key names are not secrets. Rendering removed a sender's
+files when its password was emptied, and validation rejected malformed inputs
+without printing their values.
 
 The Gatus path was verified end to end on 2026-12-30 in a second disposable
 Podman test: Traefik v3.7.21 with the `apprise-api-gatus` rule copied
@@ -224,11 +284,33 @@ secrets.
 
 `APPRISE_GATUS_PASSWORD` never appeared in any log.
 
-The exposure tier is `isolated` by the documented
-[derivation rules](../ARCHITECTURE.md#exposure-tiers-and-likelihood): there is
-no router on a client entrypoint and no published port, and `monitoring` and
-`internal-api` are not client entrypoints. `scripts/image-exposure.sh` was not
-run locally.
+The Home Assistant path was verified on 2026-12-30 in another disposable
+Podman test: Traefik v3.7.21 with the `apprise-home-rtr` rule exactly as
+Compose interpolates it, the Apprise stack, and a stand-in Home Assistant
+container at the pinned address running the Apprise CLI with
+`apprise://home:<password>@apprise.<domain>/home?tags=alerts&+X-Apprise-Gate=<token>`.
+The CLI from the Apprise 2.4.0 image sends the same API v2 request as the
+apprise 2.1.0 bundled with Home Assistant.
+
+| Request | Result |
+| - | - |
+| Correct request | Routed by `apprise-home-rtr` to key `home`, which reached Slack through the proxy; Apprise returned `424` for the synthetic Slack token |
+| No gate header, or a wrong gate | `404` from Traefik |
+| Another key (`gatus`) in `X-Apprise-Config-ID` | `404` from Traefik |
+| A caller from another address | `404` from Traefik |
+| Wrong password | `401` from Apprise |
+| `X-Apprise-Recursion-Count: 1` from the client | Accepted |
+
+Neither `APPRISE_HOME_PASSWORD` nor `APPRISE_HOME_GATE_TOKEN` appeared in any
+log.
+
+The exposure tier is `private` by the documented
+[derivation rules](../ARCHITECTURE.md#exposure-tiers-and-likelihood):
+`apprise-home-rtr` is a router on the `https` client entrypoint on svlnas,
+whose reach is private, and its header secret is an outer gate. `monitoring`
+and `internal-api` are not client entrypoints, and no port is published. The
+tier was `isolated` until the Home Assistant sender added that router.
+`scripts/image-exposure.sh` was not run locally.
 
 ## Egress
 
@@ -264,30 +346,36 @@ OpenClaw gets its own two-way Slack app and never uses this one.
 ## Secrets
 
 dccd decrypts `secret.sops.env` to the ignored `.env`. All values are
-user-supplied. Passwords use letters and digits only.
+user-supplied. Passwords and the gate token use letters and digits only.
 
 | Variable | Source | Purpose |
 | - | - | - |
-| `DOMAINNAME` | Shared value | `Host` of the monitor router and the Gatus `Host` header |
+| `DOMAINNAME` | Shared value | `Host` of the monitor router and `apprise-home-rtr`, and the Gatus `Host` header |
 | `SLACK_BOT_TOKEN` | Slack app, **Install App** page | Bot User OAuth Token (`xoxb-...`); only Apprise holds it. The renderer rejects any other token type |
-| `SLACK_CHANNEL_ID` | Slack channel details | ID of `#alerts` (`C...`, or `G...` for a private channel), not its name. The only destination |
+| `SLACK_CHANNEL_ID` | Slack channel details | ID of `#alerts` (`C...`, or `G...` for a private channel), not its name. Destination of `gatus` and `alertmanager` |
+| `SLACK_HOME_CHANNEL_ID` | Slack channel details | ID of `#home`, not its name. Destination of `home`; required when `APPRISE_HOME_PASSWORD` is set |
 | `APPRISE_GATUS_PASSWORD` | Owner-generated | Login for key `gatus`; 32 to 128 letters and digits; the same value must be in `services/gatus/secret.sops.env` |
 | `APPRISE_ALERTMANAGER_PASSWORD` | Added by the Alertmanager sender PR | Login for key `alertmanager`; same rules |
-| `APPRISE_HOME_ASSISTANT_PASSWORD` | Added by the Home Assistant sender PR | Login for key `home-assistant`; same rules |
+| `APPRISE_HOME_PASSWORD` | Owner-generated | Login for key `home`; same rules. Home Assistant holds the same value in its `secrets.yaml` |
+| `APPRISE_HOME_GATE_TOKEN` | Owner-generated | Header secret of `apprise-home-rtr`, sent by Home Assistant as `X-Apprise-Gate`; 48 to 128 letters and digits, different from every password |
+| `HOME_ASSISTANT_IP` | Owner-supplied | Private IPv4 address of the Home Assistant VM; the `ClientIP` pin of `apprise-home-rtr` |
 
 The Gatus sender uses `APPRISE_GATUS_PASSWORD`. The owner adds it to both
 secret files; see [Owner Setup](#owner-setup). Until then, Apprise renders no
 `gatus` key and Gatus's `n8n` alerts fail, while its email and Home Assistant
-alerts are unaffected. Each later sender's PR adds its password to both secret
-files the same way.
+alerts are unaffected. The Alertmanager sender's PR adds its password to both
+secret files the same way. Home Assistant's configuration lives outside this
+repository, so its password and gate token go in `secret.sops.env` and in
+Home Assistant's own `secrets.yaml`; see
+[Home Assistant Configuration](#home-assistant-configuration).
 
 ## Senders
 
-| Sender | Key | Path | Status |
-| - | - | - | - |
-| Gatus | `gatus` | `/notify/gatus` | Live: Gatus's `n8n` alert provider posts to Slack through Apprise, in addition to its email and Home Assistant alerts |
-| Alertmanager | `alertmanager` | `/notify/alertmanager` | Later, with the alerting stack (#1660 to #1665, #1783). Email stays its direct backup receiver |
-| Home Assistant | `home-assistant` | `/notify/home-assistant` | Needs its own design; not part of this PR |
+| Sender | Key | Path | Channel | Status |
+| - | - | - | - | - |
+| Gatus | `gatus` | `/notify/gatus` | `#alerts` | Live: Gatus's `n8n` alert provider posts to Slack through Apprise, in addition to its email and Home Assistant alerts |
+| Alertmanager | `alertmanager` | `/notify/alertmanager` | `#alerts` | Later, with the alerting stack (#1660 to #1665, #1783). Email stays its direct backup receiver |
+| Home Assistant | `home` | `/notify` with `X-Apprise-Config-ID: home` | `#home` | Designed (D302): non-urgent notifications over `apprise-home-rtr`. The Home Assistant side is applied in `DevSecNinja/home-assistant-config` |
 
 **Gatus.** Gatus allows only one `custom` alert provider, which the Home
 Assistant webhook uses, so it sends to Apprise through its `n8n` provider, a
@@ -305,17 +393,49 @@ thresholds are in [Gatus: Alerting](gatus.md#alerting).
 | Chain | `chain-internal-api-apprise@file`: strict encoded characters, identity headers stripped, rate limit. No Host rewrite, because Apprise ignores `Host` |
 | Apprise | Still requires the `gatus` login on its locked key and the `alerts` tag |
 
-**Home Assistant.** Production Home Assistant runs on a VM on VLAN50 and is
-reached as `home.${DOMAINNAME}`. Gatus and Alertmanager call its webhooks
-outbound from svlnas. The repository documents no path from production Home
-Assistant into svlnas services today. Its sender needs:
+**Home Assistant.** Production Home Assistant runs on VMs on VLAN50 and is
+reached as `home.${DOMAINNAME}`. Under D302 it sends non-urgent
+notifications, such as failed backups, available updates, low batteries and
+offline devices, to `#home`. Time-critical notifications stay on Home
+Assistant's push notifications. The route and its gates are in
+[Access Model](#access-model).
 
-- An `https` router with an outer gate. Home Assistant can't do Forward
-    Auth, so the gate is a header secret matcher.
-- `ClientIP` pinned to the Home Assistant VM, and exact `POST` on
-    `/notify/home-assistant`.
-- Its Apprise login.
-- A verified firewall rule for VLAN50 to `svlnas:443`.
+| Part | Value |
+| - | - |
+| Client | Home Assistant's built-in Apprise integration, which bundles apprise 2.1.0. Its `apprises://` client sends `POST /notify` (API v2) with the key in `X-Apprise-Config-ID`, Basic auth from the URL userinfo, and `+X-Apprise-Gate=<token>` as a custom header |
+| Name | `apprise.${DOMAINNAME}`, an internal A record for `${IP_SVLNAS}` |
+| Router | `apprise-home-rtr` on `https`, with the rule below; access logs and metrics on |
+| Chain | `chain-internal-api-apprise@file`, then `apprise-home-strip`, which removes `X-Apprise-Gate` |
+| Apprise | Still requires the `home` login on its locked key and the `alerts` tag. `APPRISE_RECURSION_MAX=1` accepts the client's `X-Apprise-Recursion-Count: 1` |
+| Firewall | The Home Assistant VM on VLAN50 must reach svlnas on TCP 443. This repository can't enforce the router firewall; see [Owner Setup](#owner-setup) |
+
+The router rule after Compose interpolation, with variable names in place of
+the values:
+
+```text
+Host(`apprise.${DOMAINNAME}`) && ClientIP(`${HOME_ASSISTANT_IP}/32`) && Method(`POST`) && Path(`/notify`) && Header(`X-Apprise-Config-ID`, `home`) && Header(`X-Apprise-Gate`, `${APPRISE_HOME_GATE_TOKEN}`) && HeaderRegexp(`X-Apprise-Gate`, `^[A-Za-z0-9]{48,128}$`)
+```
+
+### Home Assistant Configuration
+
+The owner applies this in `DevSecNinja/home-assistant-config`, not in this
+repository. In `configuration.yaml`:
+
+```yaml
+notify:
+  - name: slack_home
+    platform: apprise
+    url: !secret apprise_home_url
+```
+
+In `secrets.yaml`, with the values from `services/apprise/secret.sops.env`:
+
+```yaml
+apprise_home_url: "apprises://home:<APPRISE_HOME_PASSWORD>@apprise.<your domain>/home?tags=alerts&+X-Apprise-Gate=<APPRISE_HOME_GATE_TOKEN>"
+```
+
+Automations call `notify.slack_home` for non-urgent events. Time-critical
+notifications keep using Home Assistant's push notifications.
 
 ## Owner Setup
 
@@ -352,6 +472,30 @@ Assistant into svlnas services today. Its sender needs:
 
     Fill in `APPRISE_GATUS_PASSWORD=` in each, then save and close the tab.
     The agent commits both re-encrypted files.
+7. For the Home Assistant sender (D302), create the `#home` channel, invite
+    the bot there with `/invite @Home Lab alerts`, and copy its channel ID as
+    in step 4.
+8. In PowerShell 7 in the repository checkout, generate the `home` password
+    (letters and digits only) to the clipboard, then open the secret file:
+
+    ```powershell
+    [System.Security.Cryptography.RandomNumberGenerator]::GetString('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 48) | Set-Clipboard
+    Invoke-SopsOp -File services/apprise/secret.sops.env -Variable SLACK_HOME_CHANNEL_ID,APPRISE_HOME_PASSWORD,APPRISE_HOME_GATE_TOKEN,HOME_ASSISTANT_IP
+    ```
+
+    | Variable | What to fill in |
+    | - | - |
+    | `SLACK_HOME_CHANNEL_ID=` | The `#home` channel ID from step 7 |
+    | `APPRISE_HOME_PASSWORD=` | Paste the clipboard |
+    | `APPRISE_HOME_GATE_TOKEN=` | Run the first command again with a length of `64`, in a second PowerShell window if the first one is waiting for the editor, and paste the clipboard |
+    | `HOME_ASSISTANT_IP=` | The private IPv4 address of the Home Assistant VM |
+
+    Keep the password and the gate token for Home Assistant's `secrets.yaml`
+    (see [Home Assistant Configuration](#home-assistant-configuration)), then
+    save and close the tab. Clear the clipboard with
+    `Set-Clipboard -Value ' '`. The agent commits the re-encrypted file.
+9. On the router or UniFi firewall, verify that the Home Assistant VM on
+    VLAN50 can reach svlnas on TCP 443. This repository can't enforce it.
 
 If the token leaks, follow [Backup and Recovery](#backup-and-recovery).
 
@@ -430,11 +574,42 @@ yet. If the app rollout above has not run yet, run step 1 here before its
     The changed `gatus.alerts` labels recreate the affected containers on
     this run.
 3. Checks:
-    - `docker logs apprise-config` prints
-        `apprise-config: rendered keys gatus (one Slack channel, tag alerts)`.
+    - `docker logs apprise-config` lists `gatus` in its `rendered keys`
+        line, for example `apprise-config: rendered keys gatus (tag alerts)`.
     - `docker network inspect api-gatus` lists `gatus` and `traefik`.
     - On the next alert, the message reaches `#alerts`. If it doesn't, follow
         [Gatus: Checking Apprise Relay Delivery](gatus.md#checking-apprise-relay-delivery).
+
+### Home Assistant Sender Rollout
+
+The Home Assistant sender needs Owner Setup steps 7 to 9. If the app rollout
+above has not run yet, run it first.
+
+1. Deploy the DNS record and the Apprise change. Either run a normal
+    deployment:
+
+    ```sh
+    dccd-all
+    ```
+
+    Or deploy only the two apps, AdGuard first for the
+    `apprise.${DOMAINNAME}` record:
+
+    ```sh
+    dccd-app adguard
+    dccd-app apprise
+    ```
+
+2. Checks:
+    - `docker logs apprise-config` lists `home` among the rendered keys and
+        prints no `ERROR`.
+    - From the Home Assistant VM, `apprise.${DOMAINNAME}` resolves to
+        `${IP_SVLNAS}`.
+3. Apply the [Home Assistant Configuration](#home-assistant-configuration) in
+    `DevSecNinja/home-assistant-config` and call `notify.slack_home` once.
+    The message reaches `#home`, and Traefik's access log records the call
+    under `apprise-home-rtr` with the Home Assistant VM's address as the
+    client.
 
 ## Health and Monitoring
 
@@ -453,6 +628,11 @@ Logs: refused proxy requests appear in `docker logs apprise-egress-proxy` as
 `DENIED <method> <domain>:<port>`. Denied sender calls appear in Traefik's
 access log under the sender's router; see
 [Internal API observability](../ARCHITECTURE.md#internal-api-observability).
+Home Assistant's calls appear in the same access log under `apprise-home-rtr`,
+including `401` responses for a wrong password. A request that fails the
+`ClientIP`, header or key matchers matches no router and gets `404` from
+Traefik, so it is not logged under `apprise-home-rtr`. Traefik's access log
+drops the `Authorization` header, so the password stays out of it.
 
 ## Backup and Recovery
 
@@ -461,7 +641,7 @@ There is no database and nothing to back up.
 | Item | Where the truth lives |
 | - | - |
 | `./data/config` | Regeneratable: `apprise-config` rewrites it from SOPS on every deployment |
-| Bot token, channel ID, sender passwords | `secret.sops.env` in Git |
+| Bot token, channel IDs, sender passwords, gate token | `secret.sops.env` in Git |
 | The Slack app | Its manifest, `slack-app-manifest.json`, in Git; the installed app in the owner's Slack workspace |
 
 `./data/config` holds the bot token in plain text (mode `700`, owner `3152`).
@@ -473,6 +653,7 @@ The vm-pool storage layers copy the dataset like any other; see the
 | Lost or corrupt `./data/config` | Redeploy |
 | Bot token leaked | Rotate it on the app's **OAuth & Permissions** page (reinstall, or revoke and reinstall), update `SLACK_BOT_TOKEN` with `Invoke-SopsOp` (see [Owner Setup](#owner-setup)) and redeploy |
 | Sender password leaked | Change it in both secret files and redeploy |
+| `home` password or gate token leaked | Generate a new value (see [Owner Setup](#owner-setup)), update `secret.sops.env` and Home Assistant's `secrets.yaml`, and redeploy |
 | Rebuild from scratch | Follow the [Rollout](#rollout); see also [Disaster Recovery](../DISASTER-RECOVERY.md) |
 
 ## Image Review and Adoption Gate
@@ -555,6 +736,10 @@ Not an exception. Trivy reads CVE-2025-47273 from pip's vendored SBOM
 Owner decision **D295** is pending. The owner can approve these exceptions,
 or wait for the next upstream release, which should clear both findings.
 
+The exposure changed from `isolated` to `private` with the Home Assistant
+sender, before D295 was decided. Likelihood and risk stay `low`, because the
+vulnerable code paths are still not reachable.
+
 ```text
 Status:            PROPOSED - NOT APPROVED
 Image:             docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f
@@ -562,8 +747,9 @@ Image:             docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a4
 Covers:            CVE-2026-136270 in libc6 and libc-bin 2.41-12+deb13u5
 Does not cover:    any other finding or digest
 Impact:            a crafted OUTPUT_CHARSET passed to a setuid (AT_SECURE) program can escalate privileges
-Exposure:          isolated (no client router or published port; reachable only from Traefik through the
-                   monitoring entrypoint and the senders' internal-api routers)
+Exposure:          private (svlnas, reach private; no published port; routers: apprise-monitor on monitoring,
+                   the internal-api pair apprise-api-gatus for Gatus, and apprise-home-rtr on https, gated by
+                   ClientIP pinned to the Home Assistant VM plus a header secret, then the home login)
 Reachability:      not reachable: the processes run as non-root 3152 with no-new-privileges and cap_drop ALL,
                    so setuid binaries can't gain privileges, and an attacker would first need code execution
                    in the container
@@ -585,8 +771,9 @@ Covers:            CVE-2026-150246 in login.defs and passwd 1:4.17.4-2+deb13u1
 Does not cover:    any other finding or digest
 Impact:            a local attacker controlling an argument a privileged process passes to usermod can, with a
                    symlink race, overwrite the password file and gain root
-Exposure:          isolated (no client router or published port; reachable only from Traefik through the
-                   monitoring entrypoint and the senders' internal-api routers)
+Exposure:          private (svlnas, reach private; no published port; routers: apprise-monitor on monitoring,
+                   the internal-api pair apprise-api-gatus for Gatus, and apprise-home-rtr on https, gated by
+                   ClientIP pinned to the Home Assistant VM plus a header secret, then the home login)
 Reachability:      not reachable: the entrypoint calls useradd and usermod only when started as root, and the
                    container starts as 3152; no privileged process passes attacker data to usermod
 Exploitation:      Not in CISA KEV; EPSS 0.0047 (2026-12-30)
@@ -628,6 +815,10 @@ this, one-time approval for apprise."
     re-scan the exact digest and drop the exceptions the new digest fixes.
 - **Access model:** re-run the [access-model checks](#verified-behaviour):
     auth required, locked keys, stateless mode disabled.
+- **Home Assistant client:** when Home Assistant updates its bundled
+    apprise, check that it still sends API v2 (`POST /notify` with
+    `X-Apprise-Config-ID`), the only form `apprise-home-rtr` matches, and a
+    recursion count no higher than `APPRISE_RECURSION_MAX`.
 - **Storage format:** check the release notes for changes to the config
     storage format. `render_config.py` uses `api.utils.ConfigCache` and
     `api.auth.Authentication`, which are internal Apprise API interfaces.

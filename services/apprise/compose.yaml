@@ -60,7 +60,12 @@ services:
       SLACK_CHANNEL_ID: ${SLACK_CHANNEL_ID:-}
       APPRISE_GATUS_PASSWORD: ${APPRISE_GATUS_PASSWORD:-}
       APPRISE_ALERTMANAGER_PASSWORD: ${APPRISE_ALERTMANAGER_PASSWORD:-}
-      APPRISE_HOME_ASSISTANT_PASSWORD: ${APPRISE_HOME_ASSISTANT_PASSWORD:-}
+      APPRISE_HOME_PASSWORD: ${APPRISE_HOME_PASSWORD:-}
+      SLACK_HOME_CHANNEL_ID: ${SLACK_HOME_CHANNEL_ID:-}
+      # Checked here so a missing value fails the deploy instead of leaving
+      # Home Assistant's Traefik route broken.
+      APPRISE_HOME_GATE_TOKEN: ${APPRISE_HOME_GATE_TOKEN:-}
+      HOME_ASSISTANT_IP: ${HOME_ASSISTANT_IP:-}
       PYTHONDONTWRITEBYTECODE: "1"
     command:
       - "python3"
@@ -115,7 +120,9 @@ services:
       APPRISE_REMINDER_ENABLED: "no"
       APPRISE_PRUNE_ENABLED: "no"
       APPRISE_HTTP_REDIRECTS: "no"
-      APPRISE_RECURSION_MAX: "0"
+      # Home Assistant's Apprise client sends X-Apprise-Recursion-Count: 1, and a
+      # count above this limit is refused. Apprise itself can only call Slack.
+      APPRISE_RECURSION_MAX: "1"
       APPRISE_WORKER_COUNT: "1"
       STRICT_MODE: "yes"
       IPV4_ONLY: "yes"
@@ -161,8 +168,9 @@ services:
       # selfh.st apprise-light is the white glyph; the default is a dark teal disc.
       - homepage.icon=sh-apprise-light
       - homepage.description=Alert relay to Slack
-      # Traefik: no browser or LAN router. Senders reach the API only through
-      # their own internal-api pairs (README "Access Model").
+      # Traefik: no browser router. Containers reach the API through their own
+      # internal-api pairs; Home Assistant, on a VM, through one gated LAN
+      # router (README "Access Model").
       - "traefik.enable=true"
       - "traefik.docker.network=apprise-frontend"
       - "traefik.http.services.apprise-svc.loadbalancer.server.port=8000"
@@ -185,6 +193,28 @@ services:
       - "traefik.http.routers.apprise-api-gatus.service=apprise-svc"
       - "traefik.http.routers.apprise-api-gatus.observability.accesslogs=true"
       - "traefik.http.routers.apprise-api-gatus.observability.metrics=true"
+      ## Home Assistant (VM on VLAN50) -> Apprise over the LAN, for its
+      ## non-urgent notifications to #home. Outer gate: the HA VM's address and
+      ## a header secret on POST /notify for the home key only (HA's Apprise
+      ## client sends the key as X-Apprise-Config-ID). Without HOME_ASSISTANT_IP
+      ## the ClientIP falls back to 0.0.0.0, and the HeaderRegexp guard never
+      ## matches a missing secret, so the route stays closed until both are set.
+      ## Inner gate: the home key's own login, which passes through.
+      - >-
+        traefik.http.routers.apprise-home-rtr.rule=Host(`apprise.${DOMAINNAME}`) &&
+        ClientIP(`${HOME_ASSISTANT_IP:-0.0.0.0}/32`) &&
+        Method(`POST`) &&
+        Path(`/notify`) &&
+        Header(`X-Apprise-Config-ID`, `home`) &&
+        Header(`X-Apprise-Gate`, `${APPRISE_HOME_GATE_TOKEN}`) &&
+        HeaderRegexp(`X-Apprise-Gate`, `^[A-Za-z0-9]{48,128}$$`)
+      - "traefik.http.routers.apprise-home-rtr.entrypoints=https"
+      - "traefik.http.routers.apprise-home-rtr.middlewares=chain-internal-api-apprise@file,apprise-home-strip"
+      - "traefik.http.routers.apprise-home-rtr.service=apprise-svc"
+      - "traefik.http.routers.apprise-home-rtr.observability.accesslogs=true"
+      - "traefik.http.routers.apprise-home-rtr.observability.metrics=true"
+      ## Remove the header secret before forwarding to Apprise.
+      - "traefik.http.middlewares.apprise-home-strip.headers.customrequestheaders.X-Apprise-Gate="
       ## Gatus: an anonymous /status must get 401 (up, and auth still on)
       - "gatus.url=http://172.30.100.6:8444/status"
       - "gatus.headers.Host=apprise.${DOMAINNAME}"

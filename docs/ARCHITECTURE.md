@@ -1146,7 +1146,10 @@ TREK scopes every MCP call by the machine client's read-only token. See
 Apprise is a provider for Gatus: router `apprise-api-gatus` and chain
 `chain-internal-api-apprise`, `POST` only on `/notify/gatus`, for Gatus's
 alerts through the Apprise relay. Apprise ignores `Host`, so no Host rewrite is needed. See
-[Apprise: Senders](services/apprise.md#senders).
+[Apprise: Senders](services/apprise.md#senders). Home Assistant runs on a VM, not
+on an `api-<consumer>` network, so it reaches Apprise through a separate
+header-gated `https` router instead; see
+[Apprise: Access Model](services/apprise.md#access-model).
 
 ```mermaid
 flowchart LR
