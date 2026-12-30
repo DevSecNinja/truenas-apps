@@ -259,7 +259,7 @@ ensure_admin_membership() {
     local groups
     local payload
 
-    [ "${ADMIN_GROUP_MEMBER}" = true ] || return
+    [ "${ADMIN_GROUP_MEMBER}" = true ] || return 0
 
     admin="$(
         jq -c --arg name "${ADMIN_USER}" \

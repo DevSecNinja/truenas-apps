@@ -27,7 +27,7 @@ load_extra_accounts() {
                 and (.account_name | type) == "string"
                 and (.account_id | type) == "number"
                 and (.account_id | floor) == .account_id
-              then "\(.account_name)\t\(.account_id)"
+              then [.account_name, (.account_id | tostring)] | @tsv
               else error("invalid entry") end
         ' <<<"${app_config}" 2>/dev/null
     )"; then

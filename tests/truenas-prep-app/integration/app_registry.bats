@@ -113,6 +113,7 @@ teardown() {
 }
 
 @test "load_app_config: loads the OpenClaw ops-watch extra account" {
+  set -e
   load_app_config "openclaw"
 
   assert_equal "${EXTRA_ACCOUNT_NAMES[*]}" "svc-app-ops-watch"
@@ -134,6 +135,7 @@ teardown() {
     '[{"account_name":"svc-app-memos","account_id":3150}]|Duplicate account name for memos: svc-app-memos'
     '[{"account_name":"svc-app-x","account_id":3129}]|Duplicate account ID for memos: 3129'
     '[{"account_name":"svc-app-x","account_id":3150},{"account_name":"svc-app-y","account_id":3150}]|Duplicate account ID for memos: 3150'
+    '[{"account_name":"svc-app-x\t3150\nsvc-app-y","account_id":3151}]|Invalid extra account name for memos'
   )
 
   set -e
@@ -153,6 +155,7 @@ teardown() {
 }
 
 @test "ensure_extra_accounts: provisions each extra account and restores the app account" {
+  set -e
   ensure_group() { printf 'group %s %s\n' "${ACCOUNT_NAME}" "${ACCOUNT_ID}"; GROUP_API_ID=99; }
   ensure_user() { printf 'user %s %s %s\n' "${ACCOUNT_NAME}" "${ACCOUNT_ID}" "${ACCOUNT_FULL_NAME}"; }
   load_app_config "openclaw"
@@ -277,4 +280,19 @@ teardown() {
   for app in "${registered_apps[@]}"; do
     refute_line "  ${app}"
   done
+}
+
+@test "main's account steps reach the extra accounts under errexit when admin membership is off" {
+  # Regression: a bare `return` after the admin-membership guard returned 1,
+  # so `set -e` stopped main before the extra accounts and the dataset.
+  run bash -c '
+    set -euo pipefail
+    source "$1"
+    ADMIN_GROUP_MEMBER=false
+    ensure_admin_membership
+    echo reached
+  ' _ "${TEST_PROJECT_ROOT}/scripts/truenas-prep-app.sh"
+
+  assert_success
+  assert_output "reached"
 }
