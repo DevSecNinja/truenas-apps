@@ -144,6 +144,21 @@ services:
       - "traefik.http.routers.victoria-metrics-query-monitor.entrypoints=monitoring"
       - "traefik.http.routers.victoria-metrics-query-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.victoria-metrics-query-monitor.service=victoria-metrics-svc"
+      ## Internal API gateway: the OpenClaw ops-watch collector (issue #1856),
+      ## GET on the instant query path only, with the same header token and
+      ## guard as victoria-logs-api-ops-watch (strip middleware defined there).
+      - >-
+        traefik.http.routers.victoria-metrics-api-ops-watch.rule=Host(`victoria-metrics.internal-api`) &&
+        ClientIP(`172.30.100.192/29`) &&
+        Method(`GET`) &&
+        Path(`/api/v1/query`) &&
+        Header(`X-Ops-Watch-Token`, `${OPS_WATCH_VICTORIA_TOKEN:-}`) &&
+        HeaderRegexp(`X-Ops-Watch-Token`, `^[0-9a-f]{64}$`)
+      - "traefik.http.routers.victoria-metrics-api-ops-watch.entrypoints=internal-api"
+      - "traefik.http.routers.victoria-metrics-api-ops-watch.middlewares=chain-internal-api-victoria@file,victoria-ops-watch-strip@docker"
+      - "traefik.http.routers.victoria-metrics-api-ops-watch.service=victoria-metrics-svc"
+      - "traefik.http.routers.victoria-metrics-api-ops-watch.observability.accesslogs=true"
+      - "traefik.http.routers.victoria-metrics-api-ops-watch.observability.metrics=true"
 
   victoria-logs:
     image: docker.io/victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
@@ -210,6 +225,26 @@ services:
       - "traefik.http.routers.victoria-logs-monitor.entrypoints=monitoring"
       - "traefik.http.routers.victoria-logs-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.victoria-logs-monitor.service=victoria-logs-svc"
+      ## Internal API gateway: the OpenClaw ops-watch collector (issue #1856)
+      ## on its own api-ops-watch subnet. GET on two exact read paths only,
+      ## plus a header token because VictoriaLogs has no authentication of
+      ## its own (ARCHITECTURE "Exception: Victoria internal-api routers
+      ## without app auth"). The HeaderRegexp guard never matches while
+      ## OPS_WATCH_VICTORIA_TOKEN is missing (empty Header value).
+      - >-
+        traefik.http.routers.victoria-logs-api-ops-watch.rule=Host(`victoria-logs.internal-api`) &&
+        ClientIP(`172.30.100.192/29`) &&
+        Method(`GET`) &&
+        (Path(`/select/logsql/stats_query`) || Path(`/select/logsql/query`)) &&
+        Header(`X-Ops-Watch-Token`, `${OPS_WATCH_VICTORIA_TOKEN:-}`) &&
+        HeaderRegexp(`X-Ops-Watch-Token`, `^[0-9a-f]{64}$`)
+      - "traefik.http.routers.victoria-logs-api-ops-watch.entrypoints=internal-api"
+      - "traefik.http.routers.victoria-logs-api-ops-watch.middlewares=chain-internal-api-victoria@file,victoria-ops-watch-strip"
+      - "traefik.http.routers.victoria-logs-api-ops-watch.service=victoria-logs-svc"
+      - "traefik.http.routers.victoria-logs-api-ops-watch.observability.accesslogs=true"
+      - "traefik.http.routers.victoria-logs-api-ops-watch.observability.metrics=true"
+      ## Removes the token before VictoriaLogs and VictoriaMetrics.
+      - "traefik.http.middlewares.victoria-ops-watch-strip.headers.customrequestheaders.X-Ops-Watch-Token="
       ## Gatus
       - "gatus.url=http://172.30.100.6:8444/health"
       - "gatus.headers.Host=victoria-logs.${DOMAINNAME}"

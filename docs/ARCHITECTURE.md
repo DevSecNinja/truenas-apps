@@ -594,6 +594,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | metube | `metube-init` | `./data/state` |
 | mosquitto | `mosquitto-init` | `docker.io/library/busybox:1.38.0`; rejects empty, `GENERATE`, `CHANGE_ME` or non-alphanumeric MQTT passwords; copies `mosquitto.conf`, `acl.conf` and writes plaintext `passwd` (mode `0600`) to `./data/config`; chowns `./data` → `3122:3122`; never `./config` |
 | openclaw | `openclaw-init` | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install` |
+| openclaw | `ops-watch-init` | `docker.io/library/busybox:1.38.0`; `network_mode: none`, `CHOWN`, `FOWNER`, `DAC_OVERRIDE`; mounts only `./ops-watch/data`: `/ops` and `state/` → `3153:3153` mode `0700`, `report/` → `3153:3127` mode `2750` (setgid), files `0640`; never `./data` or `./config` |
 | outline | `outline-init` | `./data/data` (chown to UID 1000 — image-internal `node` user) |
 | plex | `plex-init` | `docker.io/library/busybox:1.38.0`; chowns `./data/config` (not tracked `./config`) and `./backups` → Plex PUID/PGID `911:3200` |
 | pocket-id | `pocket-id-init` | `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`; validates required inputs, chowns only `./data` → PUID/PGID `3133:3133`, mode `0700`; never `./config` |
@@ -1184,7 +1185,9 @@ flowchart LR
 
 #### Internal API subnet ranges
 
-Consumer networks use `/29` blocks carved from the reserved `172.30.100.32/27`.
+Consumer networks use `/29` blocks, first from the reserved `172.30.100.32/27`.
+Once that range is full, later blocks come from free space elsewhere in
+`172.30.100.0/24`.
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
@@ -1202,6 +1205,7 @@ Node client happened to use IPv4.
 | `172.30.100.40/29` | `172.30.100.40/30` | `172.30.100.46` | `api-openclaw` | Allocated |
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
 | `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich` | Allocated |
+| `172.30.100.192/29` | `172.30.100.192/30` | `172.30.100.198` | `api-ops-watch` | Allocated |
 
 #### Internal API observability
 
@@ -1280,6 +1284,8 @@ in CI once the outer-gate check from pull request #1280
 | Dawarich | TREK | `trek-api-dawarich` | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446` | Read-only trip import |
 | OpenClaw | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only)) | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
 | OpenClaw | TREK | `trek-api-openclaw` | `POST` on `/oauth/token`, `POST` and `DELETE` on `/mcp` ([OpenClaw: TREK Access](services/openclaw.md#trek-access-read-only)) | `http://trek.internal-api:8446` | Read-only trips and flights (machine client with read scopes, stdio MCP bridge inside OpenClaw) |
+| OpenClaw ops-watch collector | VictoriaLogs | `victoria-logs-api-ops-watch` | `GET` on `/select/logsql/stats_query` and `/select/logsql/query`, header token ([Victoria: ops-watch Internal API Routers](services/victoria.md#ops-watch-internal-api-routers)) | `http://victoria-logs.internal-api:8446` | Read-only log statistics and error patterns ([exception](#exception-victoria-internal-api-routers-without-app-auth)) |
+| OpenClaw ops-watch collector | VictoriaMetrics | `victoria-metrics-api-ops-watch` | `GET` on `/api/v1/query`, header token ([Victoria: ops-watch Internal API Routers](services/victoria.md#ops-watch-internal-api-routers)) | `http://victoria-metrics.internal-api:8446` | Read-only Gatus and Traefik counters ([exception](#exception-victoria-internal-api-routers-without-app-auth)) |
 | TREK | AirTrail | `airtrail-api-trek` | `GET` on three paths ([AirTrail: TREK integration](services/airtrail.md#trek-integration)) | `http://airtrail.internal-api:8446` | Read-only flight log (`flight.read.own` key) |
 | TREK | Dawarich | `dawarich-api-trek` | `GET` on six paths ([Dawarich: TREK integration](services/dawarich.md#trek-integration)) | `http://dawarich.internal-api:8446` | Read-only location history |
 | TREK | Immich | `immich-api-trek` | `GET` on eight paths and `POST` on metadata search ([TREK: Immich integration](services/trek.md#immich-integration)) | `http://immich.internal-api:8446` | Read-only photo library |
@@ -1299,6 +1305,56 @@ Not migrated yet; each needs its own review:
     `api-openclaw` network.
 - Karakeep API access for internal clients other than OpenClaw, which
     already uses `karakeep-api-openclaw`.
+
+### Exception: Victoria internal-api routers without app auth
+
+The [Internal API layered controls](#internal-api-layered-controls) include
+**App auth**: the provider authenticates every request, and the gateway never
+replaces its credentials. VictoriaLogs and VictoriaMetrics single-node have no
+authentication of their own. The `victoria-logs-api-ops-watch` and
+`victoria-metrics-api-ops-watch` routers for the OpenClaw
+[ops-watch collector](services/openclaw.md#ops-watch-collector-shadow-mode)
+therefore check a header token at the gateway instead. The router rules are in
+[Victoria: ops-watch Internal API Routers](services/victoria.md#ops-watch-internal-api-routers).
+
+| Compensating control | Setting |
+| - | - |
+| Network | `api-ops-watch` is internal and has one consumer, `ops-watch-collector`; the OpenClaw gateway does not join it |
+| Source pin | ``ClientIP(`172.30.100.192/29`)`` on both routers |
+| Entrypoint | `internal-api` is not published, and `internal-api-ipallowlist@file` admits only consumer subnets |
+| Method and path | `GET` only, with exact `Path` matches: `/select/logsql/stats_query`, `/select/logsql/query` and `/api/v1/query` |
+| Header token | `X-Ops-Watch-Token` must equal `OPS_WATCH_VICTORIA_TOKEN`. A `HeaderRegexp` guard (`^[0-9a-f]{64}$`) keeps the routers unmatchable while the secret is missing, and `victoria-ops-watch-strip` removes the header before Victoria |
+| Access log | Traefik drops query strings and keeps only the `User-Agent` and `Content-Type` headers, so neither the queries nor the token are logged |
+| Rate limit | `chain-internal-api-victoria@file` (encoded characters, identity header strip, rate limit, secure headers) |
+| Caller | The collector's queries are fixed in code, and no model writes or sees a query |
+
+Residual risk: the path list cannot restrict the query itself. A holder of the
+token on that subnet can read every stored log and metric, the same exposure
+as the [Victoria MCP servers](#victoria-mcp-routers). The token is in the
+router labels, so `docker inspect` and Dozzle can read it. It is also in the
+OpenClaw gateway's environment, which loads the whole `.env`, where it is of no
+use without a source address in `api-ops-watch`.
+
+The owner's decision of 2026-12-30 (D292), verbatim: "Open questions are
+agreed." It accepts every default of #1856, including the Q5 header-token route
+and its exception (D293).
+
+```text
+Status:            APPROVED
+Scope:             victoria-logs-api-ops-watch and victoria-metrics-api-ops-watch routers (internal-api entrypoint)
+Impact:            read access to every log and metric stored in VictoriaLogs and VictoriaMetrics on svlnas
+Exposure:          isolated (api-ops-watch, internal network, one member)
+Reachability:      only from 172.30.100.192/29 with the token; any other source, method, path or token gets a Traefik 404
+Likelihood:        low: one consumer on an internal network running fixed queries; the token is readable only
+                   on the host, through docker inspect or Dozzle
+Risk:              low: broad read access, but only through one isolated caller with a host-local secret
+Compensating:      single-member internal network, ClientIP pin, entrypoint allowlist, GET only, exact paths,
+                   header token with HeaderRegexp guard and strip, query strings dropped from the access log,
+                   rate limit, fixed model-free collector code
+Approved by:       owner, "Open questions are agreed." (D292, which includes the Q5 header-token route, D293)
+Approval date:     2026-12-30
+Review date:       2027-03-30
+```
 
 ### Exception: immich-ingress
 
@@ -2592,7 +2648,7 @@ svlazext ships no journal while the VM is offline. Alloy shipped it to Grafana C
 | - | - | - | - |
 | `monitoring` | 8444 | `gatus-frontend` (`172.30.100.0/29`) | Gatus auth-free health checks |
 | `metrics` | 8082 | `vmagent-frontend` (`172.30.100.144/29`) | Prometheus scrape of Traefik by vmagent on svlnas |
-| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27`) | [Internal API gateway](#internal-api-gateway) |
+| `internal-api` | 8446 | `api-<consumer>` networks (`172.30.100.32/27` and `172.30.100.192/29`) | [Internal API gateway](#internal-api-gateway) |
 
 **Configuration locations (keep in sync when changing the subnet):**
 

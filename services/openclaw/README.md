@@ -12,6 +12,7 @@ OpenClaw provides a private gateway for AI assistant workflows while keeping sta
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/secret.sops.env)
 - [config/](https://github.com/DevSecNinja/truenas-apps/tree/main/services/openclaw/config) (tracked agent and MCP configuration, see [Agent and MCP Configuration as Code](#agent-and-mcp-configuration-as-code))
 - [config-check/](https://github.com/DevSecNinja/truenas-apps/tree/main/services/openclaw/config-check) (`check.mjs` pre-start check and `migrate.jq` one-time migration filter)
+- [ops-watch/collector/](https://github.com/DevSecNinja/truenas-apps/tree/main/services/openclaw/ops-watch/collector) (`collector.py`, see [ops-watch Collector (Shadow Mode)](#ops-watch-collector-shadow-mode))
 
 ## Access
 
@@ -47,7 +48,7 @@ device pairing approval instead.
 
 - **Image**: [openclaw/openclaw](https://github.com/openclaw/openclaw)
 - **User/Group**: `3127:3127` (`svc-app-openclaw`)
-    - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `api-openclaw` (internal [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) consumer network, `172.30.100.40/29`, shared only with Traefik, see [Karakeep Access (Read-Only)](#karakeep-access-read-only) and [TREK Access (Read-Only)](#trek-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry
+    - **Networks**: `openclaw-frontend` (Traefik-facing), `openclaw-home-assistant` (internal, shared only with Home Assistant, see [Home Assistant Access (Read-Only)](#home-assistant-access-read-only)), `api-openclaw` (internal [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) consumer network, `172.30.100.40/29`, shared only with Traefik, see [Karakeep Access (Read-Only)](#karakeep-access-read-only) and [TREK Access (Read-Only)](#trek-access-read-only)). `openclaw-mcp-egress` is used only by `openclaw-mcp-install` to reach the npm registry. `api-ops-watch` (internal, `172.30.100.192/29`) is not a gateway network: only `ops-watch-collector` joins it, see [ops-watch Collector (Shadow Mode)](#ops-watch-collector-shadow-mode)
 - **Reverse proxy**: Traefik with `chain-auth-openclaw@file` middleware on the main router (`chain-auth` with an [encoded-characters exemption](../ARCHITECTURE.md#encoded-characters-in-request-paths) for `%2F` in Control UI plugin deep links and `middlewares-openclaw-secure-headers`, whose [Permissions-Policy](../ARCHITECTURE.md#permissions-policy) allows camera and microphone; forward-auth provider chooser: Entra ID or Pocket ID), and the strict `chain-no-auth-mobile@file` (encoded-characters check, `mobile-ipallowlist` for the WireGuard and corporate subnets, rate limit, secure headers) on the `openclaw-mobile-rtr` router for the iOS app
 
 - **State**: `./data` is mounted at `/home/node/.openclaw`
@@ -65,6 +66,8 @@ device pairing approval instead.
 | `openclaw-mcp-install` | One-shot: installs the locked Karakeep MCP server from `./karakeep-mcp` into `./mcp/karakeep` and the locked TREK MCP bridge from `./trek-mcp` into `./mcp/trek` as `3127:3127`. Each install is skipped while its tracked files are unchanged; a failed install fails the deploy and keeps the previous install of that server, and does not stop the other one. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) and [TREK Access (Read-Only)](#trek-access-read-only) |
 | `openclaw-config-check` | One-shot, required dependency of the gateway: runs `config-check/check.mjs` with the gateway image as `3127:3127`, without a network and with a read-only root. Checks the `$include` pointers, validates `openclaw.json` and fails on a missing MCP server variable. A failure fails the deploy and the gateway does not start on that config. See [Pre-start config check](#pre-start-config-check) |
 | `openclaw` | OpenClaw gateway process with persistent state under `/home/node/.openclaw` |
+| `ops-watch-init` | One-shot, `network_mode: none`, keeps `CHOWN`, `FOWNER` and `DAC_OVERRIDE`, mounts only `./ops-watch/data` at `/ops`. Sets `/ops` and `state/` to `3153:3153` mode `0700`, and `report/` to `3153:3127` mode `2750` (setgid) with files `0640`. See [ops-watch Collector (Shadow Mode)](#ops-watch-collector-shadow-mode) |
+| `ops-watch-collector` | Scheduler as `3153:3153` (`svc-app-ops-watch`): one run per day with fixed queries against VictoriaLogs and VictoriaMetrics, writing a redacted report to `./ops-watch/data/report`. Only network `api-ops-watch`. See [ops-watch Collector (Shadow Mode)](#ops-watch-collector-shadow-mode) |
 
 ### Volumes
 
@@ -74,6 +77,10 @@ device pairing approval instead.
 | `./config` | `/opt/openclaw-config` (`:ro`) in `openclaw` and `openclaw-config-check` | Tracked agent and MCP configuration, included from `openclaw.json` |
 | `./config-check` | `/opt/openclaw-config-check` (`:ro`) in `openclaw-config-check` | Tracked pre-start check (`check.mjs`) and migration filter (`migrate.jq`) |
 | `./mcp` | `/opt/openclaw-mcp` (`:ro`) | Locked MCP server installs, written by `openclaw-mcp-install` (mounted read-write at `/mcp` there). Regenerated from the tracked lockfile and gitignored |
+| `./ops-watch/collector` | `/app` (`:ro`) in `ops-watch-collector` | Tracked collector code, read on every run |
+| `./ops-watch/data` | `/ops` in `ops-watch-init` | Parent of the collector's state and reports, prepared by `ops-watch-init` |
+| `./ops-watch/data/report` | `/report` in `ops-watch-collector` | Daily reports (`3153:3127`, setgid `2750`, files `0640`) |
+| `./ops-watch/data/state` | `/state` in `ops-watch-collector` | Scheduler heartbeat and last-run date (`3153:3153`, `0700`) |
 
 ## Secrets
 
@@ -88,6 +95,7 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 | `HOME_ASSISTANT_TOKEN` | Optional. Long-lived token of the dedicated non-admin Home Assistant user `openclaw`, referenced from `config/mcp-servers.json5` (`mcp.servers.homeassistant.headers`). Created and stored by `scripts/openclaw-ha-token.sh`, never committed in plaintext. See [Home Assistant Access (Read-Only)](#home-assistant-access-read-only) |
 | `KARAKEEP_API_KEY` | Optional. `bookmarks:read`-only Karakeep API key of the owner's account, referenced from `config/mcp-servers.json5` (`mcp.servers.karakeep.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable KARAKEEP_API_KEY`, never committed in plaintext. See [Karakeep Access (Read-Only)](#karakeep-access-read-only) |
 | `OPENCLAW_STORAGE_PASSPHRASE` | Encrypts the local backup archives in `./backups`. Generated once with `scripts/generate-sops-secrets.sh` (32 bytes). Losing it makes the archives unreadable, so store a recoverable copy in the password manager. See [Database Backup](#database-backup) |
+| `OPS_WATCH_VICTORIA_TOKEN` | Pending owner. 64 lowercase hex characters, the same value as in `services/victoria/secret.sops.env`. Compose interpolates it only into `ops-watch-collector`, which sends it as `X-Ops-Watch-Token` to the Victoria internal-api routers. Unlike the four MCP variables, `openclaw-config-check` does not check it; while it is missing, the collector writes a `disabled` report. See [ops-watch secret](#ops-watch-secret) |
 | `TREK_CLIENT_ID` | Optional. Client ID of the TREK OAuth 2.1 machine client limited to read scopes, referenced from `config/mcp-servers.json5` (`mcp.servers.trek.env`). See [TREK Access (Read-Only)](#trek-access-read-only) |
 | `TREK_CLIENT_SECRET` | Optional. Client secret of the same read-scopes machine client, referenced from `config/mcp-servers.json5` (`mcp.servers.trek.env`). Entered with `Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable TREK_CLIENT_SECRET`, never committed in plaintext. See [TREK Access (Read-Only)](#trek-access-read-only) |
 
@@ -1744,6 +1752,258 @@ Review of `mcp-remote` per [Upstream Dependency Maintenance](../ARCHITECTURE.md#
 | Image scans | The `./mcp` installs are not covered by the Trivy image scans |
 | Header command | `--header-command` runs through a shell, but the command string is fixed in `config/mcp-servers.json5` and not influenced by the server |
 | Runtime | Node from the already pinned OpenClaw image; no new image adopted |
+
+## ops-watch Collector (Shadow Mode)
+
+ops-watch is a read-only OpenClaw agent that summarises log and metric
+anomalies, designed in
+[#1856](https://github.com/DevSecNinja/truenas-apps/issues/1856). This section
+covers piece P1b: a deterministic collector that writes one redacted report a
+day. Nothing reads the report yet (shadow mode). P1b adds no model, no
+Telegram channel and no gateway change; the gateway starts reading the reports
+in P1c.
+
+<!-- dprint-ignore -->
+!!! warning "Validated with synthetic data only"
+    The queries ran on 2026-12-30 against disposable VictoriaLogs v1.56.0 and
+    VictoriaMetrics v1.159.0 containers (the production digests) with
+    synthetic data. Every step returned data, and the report held the
+    expected `endpoint_failures`, `errors_spike` and a merged, redacted
+    `new_error_patterns` sample. `tests/openclaw/ops-watch.bats` covers the
+    isolation, the routers, redaction, thresholds, the disabled report and
+    the size cap. Nothing has run on `svlnas`.
+
+### ops-watch design
+
+```mermaid
+flowchart LR
+    COL["ops-watch-collector (3153)"] -->|"api-ops-watch"| EP["Traefik :8446 internal-api: ClientIP, GET, exact paths, token"]
+    EP -->|"token stripped"| VL[("victoria-logs")]
+    EP -->|"token stripped"| VM[("victoria-metrics")]
+    COL -->|"report.json"| REP[("./ops-watch/data/report")]
+    REP -.->|"P1c: group read, read-only"| GW["openclaw gateway (later)"]
+```
+
+- **Scheduler**: `collector.py` runs a loop that writes `state/heartbeat` every minute and starts `collector.py --once` as a subprocess once a day at `RUN_AT` (`07:00`, container local time from `tz.env`). Right after a start it also runs when today's run time has passed and `state/last_run` does not hold today's date. A run that only wrote a `disabled` report does not count once the token is present, and a `partial` or failed run is retried hourly until one completes. A run times out after 15 minutes.
+- **Code changes**: each run starts a new Python process from the read-only `./ops-watch/collector` mount, so a merged change applies on the next run without recreating the container. The path is deliberately not in the gateway's `config.watch`, so a collector change never recreates the gateway.
+- **Fixed queries**: the queries are constants in `collector.py`. No model ever writes or sees a query.
+- **Router path**: the collector calls `http://victoria-logs.internal-api:8446` and `http://victoria-metrics.internal-api:8446` through the [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway), with the `X-Ops-Watch-Token` header. Victoria has no authentication of its own, so the routers run under an approved [exception](../ARCHITECTURE.md#exception-victoria-internal-api-routers-without-app-auth); the router rules are in [Victoria: ops-watch Internal API Routers](victoria.md#ops-watch-internal-api-routers).
+- **Health check**: healthy while `state/heartbeat` is younger than 300 s. A failed query shows as `status: partial` in the report, not in Docker health, so a Victoria outage does not turn OpenClaw deploys red.
+
+### ops-watch isolation
+
+| Control | Setting |
+| - | - |
+| Identity | `svc-app-ops-watch` (`3153:3153`), an extra account of the `openclaw` entry in `truenas-apps.json`, provisioned by `sudo bash scripts/truenas-prep-app.sh openclaw` since #1858. Not the gateway's `3127` |
+| Network | `api-ops-watch` only: internal, IPv4-only, `172.30.100.192/29`, created by `_bootstrap`. Traefik joins it at `172.30.100.198`; `arr-egress-init` is attached only so that `_bootstrap` creates it |
+| Gateway | Does not join `api-ops-watch` and mounts nothing from `./ops-watch` |
+| Mounts | `./ops-watch/collector` (read-only), `./ops-watch/data/report` and `./ops-watch/data/state`. No `./data`, `./config`, `./backups`, `.env` file or Docker socket |
+| Environment | No `env_file: .env`. Compose interpolates only `OPS_WATCH_VICTORIA_TOKEN` from `.env`; the other variables are fixed in `compose.yaml`, plus `tz.env` |
+| Runtime | `dhi.io/python:3.14-debian13`, standard library only; read-only root, `cap_drop: ALL`, `no-new-privileges`, `/tmp` tmpfs (`noexec,nosuid`, 16 MB), `mem_limit: 128m`, `pids_limit: 100` |
+| Init | `ops-watch-init` (busybox, `network_mode: none`) touches only `./ops-watch/data`. `state/` is private to `3153`; `report/` is `3153:3127` with setgid, so the gateway can read the reports through its group in P1c |
+
+### What the collector reads
+
+Every query reads the Docker container log stream (`{job="docker"}`) or two
+counters. The host journal and the TrueNAS syslog are not read. Windows are
+rolling: the newest 24 h window ends at the run time.
+
+| Step | Endpoint | Query |
+| - | - | - |
+| `logs` | VictoriaLogs `/select/logsql/stats_query` | Per `compose_project` and `container`, per 24 h window for the last 8 windows: all lines, error lines and warn lines. Error and warn lines match case-variant word filters (for example `error`, `ERROR`, `ERR`, `fatal`, `panic`, `Traceback`; `warn`, `WARNING`, `WRN`) |
+| `silence` | VictoriaLogs `/select/logsql/stats_query` | Lines per container in the last 6 h, for log freshness |
+| `patterns` | VictoriaLogs `/select/logsql/query` | Error lines normalised with `collapse_nums prettify`, per container: the last 24 h against the 7 days before |
+| `gatus` | VictoriaMetrics `/api/v1/query` | `increase(gatus_results_total{success="false"}[1d])` per Gatus group and endpoint, for 8 days through `offset` |
+| `http_5xx` | VictoriaMetrics `/api/v1/query` | `increase(traefik_router_requests_total{code=~"5.."}[1d])` per Traefik router, for 8 days through `offset` |
+
+### ops-watch findings
+
+The report lists the findings in this order of severity. "Median" is the
+median of the 7 baseline days.
+
+| Kind | Raised when |
+| - | - |
+| `ingest_drop` | All log lines in 24 h are below 10 % of the baseline median. Vector or the pipeline into VictoriaLogs is down; without this finding a dead pipeline would look like a quiet day, a blind spot that Dozzle, which reads Docker directly, would otherwise cover |
+| `log_silence` | A container logged no line in 6 h where the baseline expects at least 20 lines in 6 h |
+| `endpoint_failures` | A Gatus endpoint had any failed result in 24 h |
+| `errors_spike` | A container's error lines in 24 h are at least `max(20, 3 x median)` and above the median |
+| `http_5xx` | A router's 5xx responses in 24 h are at least `max(10, 3 x median)` and above the median |
+| `errors_after_quiet_week` | A container logged error lines in 24 h after 7 days without any, and no `errors_spike` was raised |
+| `new_error_patterns` | Error patterns in 24 h that the container did not log in the 7 days before. Carries up to 3 redacted samples, marked `untrusted_samples` |
+
+Container restarts are not collected yet: there are no per-container metrics
+until [#1665](https://github.com/DevSecNinja/truenas-apps/issues/1665).
+
+The thresholds can be overridden with environment variables on
+`ops-watch-collector`. `compose.yaml` sets none of them today.
+
+| Variable | Default | Effect |
+| - | - | - |
+| `HISTORY_DAYS` | `8` | Windows per run: the last 24 h plus the baseline days; also the number of dated reports kept |
+| `ERROR_MIN` | `20` | Minimum error lines for `errors_spike` |
+| `ERROR_FACTOR` | `3` | Median multiplier for `errors_spike` and `http_5xx` |
+| `FIVEXX_MIN` | `10` | Minimum 5xx responses for `http_5xx` |
+| `SILENCE_HOURS` | `6` | Freshness window for `log_silence` |
+| `SILENCE_MIN_EXPECTED` | `20` | Lines the baseline must expect in that window before `log_silence` applies |
+| `INGEST_DROP_PERCENT` | `10` | `ingest_drop` threshold, in percent of the baseline median |
+| `MAX_PATTERNS` | `3` | Samples per `new_error_patterns` finding |
+| `PATTERN_CHARS` | `160` | Maximum length of a sample |
+| `REPORT_MAX_BYTES` | `65536` | Report size cap |
+| `REQUEST_INTERVAL_SECONDS` | `0.5` | Pause before each query |
+| `COUNTS_ONLY_PROJECTS` | `trek,pocket-id,traefik` | Projects that never get samples, see [Redaction](#ops-watch-redaction) |
+
+### ops-watch redaction
+
+The report holds counts, names (projects, containers, Gatus endpoints and
+Traefik routers) and the `new_error_patterns` samples. Before a sample is
+written, the collector replaces:
+
+- control and bidi characters (with a space)
+- JWTs (`<jwt>`) and `Bearer` or `Basic` values (`<secret>`)
+- the value of a `key=value` or `key: value` pair whose key looks like a token, secret, password, API key, auth, session, cookie, code, signature, credential or private key (`<redacted>`)
+- user agents (`<user-agent>`) and URL query strings (`?<query>`)
+- email addresses (`<email>`) and IPv4 and IPv6 addresses (`<ip>`)
+- long hex runs (`<hex>`) and long base64 runs (`<b64>`)
+
+A sample is cut to 160 characters. Patterns that become identical after
+redaction are merged, and their hits are added up.
+
+The TREK, Pocket ID and Traefik projects (with or without the `ix-` prefix)
+are counts only (`COUNTS_ONLY_PROJECTS`): their logs can carry secrets or
+personal data, so they never get samples.
+
+Samples stay untrusted: anyone who can make a service log a line controls
+part of its text. P1c must treat `untrusted_samples` as data, not as
+instructions.
+
+### ops-watch report
+
+The collector writes `report.json` and a dated copy `report-YYYY-MM-DD.json`
+(UTC date) to `./ops-watch/data/report`, on the host
+`/mnt/vm-pool/apps/services/openclaw/ops-watch/data/report`. The 8 newest
+dated copies are kept. Each file is written to a temporary name and then
+renamed.
+
+| Field | Content |
+| - | - |
+| `schema` | `1` |
+| `generated_at` | Run time in UTC |
+| `status` | `ok`, `partial` (at least one step failed) or `disabled` (no valid token, no query made) |
+| `findings[]` | The findings above, in severity order |
+| `errors[]` | One entry per failed step: the step name and the error class only, never a message. In a `disabled` report, the reason |
+| `window_hours` | `24` |
+| `baseline_days` | `7` |
+| `lines_24h` | All log lines in the last 24 h; only when the `logs` step succeeded |
+| `containers_seen` | Containers with log lines in the 8 windows; only when the `logs` step succeeded |
+| `digest_id` | The first 16 hex characters of the sha256 of the findings |
+| `truncated` | `true` only when findings were dropped for the size cap |
+
+The report is capped at 64 KiB. Samples are dropped first, starting with the
+lowest-severity finding, then the lowest-severity findings themselves.
+
+The collector logs one JSON line per event to stdout (`started`, `disabled`,
+`step_failed`, `report_written`, `run_finished`). The lines never contain a
+sample or the token.
+
+### ops-watch secret
+
+`OPS_WATCH_VICTORIA_TOKEN` must hold the same value in both files:
+
+| File | Used by |
+| - | - |
+| `services/openclaw/secret.sops.env` | `ops-watch-collector`, which sends it as `X-Ops-Watch-Token` |
+| `services/victoria/secret.sops.env` | The Victoria router labels, which compare the header with it |
+
+Neither file has it yet. The owner adds it after the merge, from the
+repository checkout on the Windows workstation. Paste the same value at both
+`Invoke-SopsOp` prompts, then clear the variable and the clipboard. Commit only
+the ciphertext:
+
+```powershell
+$token = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower()
+Set-Clipboard -Value $token
+mise install sops
+Invoke-SopsOp -File services/victoria/secret.sops.env -Variable OPS_WATCH_VICTORIA_TOKEN
+Invoke-SopsOp -File services/openclaw/secret.sops.env -Variable OPS_WATCH_VICTORIA_TOKEN
+Remove-Variable token
+```
+
+While the token is missing or is not 64 lowercase hex characters, each run
+writes a `disabled` report and makes no query, and the `HeaderRegexp` guard
+keeps both routers unmatchable. Different values in the two files make every
+query fail with `HTTPError`, and the report shows `status: partial`.
+
+### ops-watch rollout
+
+Prerequisite: #1858 is merged and `sudo bash scripts/truenas-prep-app.sh openclaw`
+has run, so `svc-app-ops-watch` exists. Run on `svlnas` with the aliases from
+`/mnt/vm-pool/apps/scripts/aliases.sh` sourced.
+
+1. The owner adds `OPS_WATCH_VICTORIA_TOKEN` to both files ([ops-watch secret](#ops-watch-secret)) and merges.
+2. Create `api-ops-watch` before Traefik needs it. Traefik fails to start while an external network is missing:
+
+    ```sh
+    dccd-app _bootstrap
+    ```
+
+3. Deploy the rest. Traefik joins `api-ops-watch`, the Victoria routers get the token, and OpenClaw starts `ops-watch-init` and `ops-watch-collector`:
+
+    ```sh
+    dccd-all
+    ```
+
+If a scheduled deploy started the collector before the token existed, it
+wrote a `disabled` report. Once the token is deployed, the recreated
+collector runs again within a minute; no manual step is needed.
+
+### ops-watch verification
+
+None of these checks has been run on `svlnas` yet.
+
+1. The collector logs a `report_written` line with `"status": "ok"`, and the report is readable:
+
+    ```sh
+    sudo docker logs ops-watch-collector
+    sudo cat /mnt/vm-pool/apps/services/openclaw/ops-watch/data/report/report.json
+    ```
+
+    A `disabled` event means the token is missing or malformed. `step_failed` lines with `HTTPError` usually mean the two files hold different values, or Victoria was not redeployed.
+
+2. A request from another container returns `404`. The gateway reaches Traefik's `internal-api` entrypoint over `api-openclaw` (`172.30.100.46`), but both routers pin `ClientIP` to `api-ops-watch`:
+
+    ```sh
+    sudo docker exec openclaw node -e 'require("http").get({host: "172.30.100.46", port: 8446, path: "/select/logsql/query", headers: {Host: "victoria-logs.internal-api"}}, (r) => { console.log(r.statusCode); process.exit(0); }).on("error", (e) => { console.log(e.code); process.exit(1); })'
+    ```
+
+3. `sudo docker inspect --format '{{.State.Health.Status}}' ops-watch-collector` prints `healthy`.
+
+### ops-watch shadow week
+
+Before P1c gives the gateway read access, review 7 daily reports
+(`report-YYYY-MM-DD.json`) for:
+
+- **Leaks**: any secret, token, email address, IP address, host name or personal data in `untrusted_samples` that the redaction missed. Fix the redaction or add the project to `COUNTS_ONLY_PROJECTS` before P1c.
+- **Noise**: findings that need no action. Tune the thresholds before P1c.
+- **Status**: `ok` on every day; a `partial` report names the failed step in `errors[]`.
+
+### ops-watch limits
+
+- **No restarts**: container restarts are not collected until per-container metrics exist ([#1665](https://github.com/DevSecNinja/truenas-apps/issues/1665)).
+- **Time zone**: `RUN_AT` uses the container's local time from `TZ` in `tz.env`. A missing or unresolvable zone moves the run to `07:00` UTC. The windows, `generated_at` and the dated file names always use UTC.
+- **No heartbeat monitor yet**: the Gatus heartbeat arrives in P1c, because Gatus refuses an external endpoint with an empty token. Until then, a stopped collector shows only in Docker health and in an old `generated_at`.
+- **Redaction is pattern-based**: host names are not redacted, and a secret in an unknown format can pass. The shadow week checks for this.
+- **Token in the gateway environment**: the gateway loads the whole `.env`, so it also holds `OPS_WATCH_VICTORIA_TOKEN`. It cannot use it: the gateway is not on `api-ops-watch`, both routers pin `ClientIP` to that subnet, and the `main` agent's deny list keeps the environment out of reach.
+- **Label secret**: the Victoria router rules carry the token, so it is readable through `docker inspect` and Dozzle, like the Dozzle MCP header token.
+- **Full read scope**: the router path list cannot restrict the query. A holder of the token on `api-ops-watch` can read every stored log and metric, see the [exception](../ARCHITECTURE.md#exception-victoria-internal-api-routers-without-app-auth).
+
+### ops-watch upstream dependency maintenance
+
+`ops-watch-collector` reuses `dhi.io/python:3.14-debian13` with the same digest
+as the TREK exporter, so no new image is adopted. The review evidence is in
+[TREK exporter: Upstream Dependency Maintenance](trek-export.md#upstream-dependency-maintenance).
+The collector uses the Python standard library only, so there are no
+third-party packages to track. `ops-watch-init` uses the same busybox digest as
+`openclaw-init`.
 
 ## Troubleshooting
 
