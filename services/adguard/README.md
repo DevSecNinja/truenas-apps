@@ -239,7 +239,26 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 ## Upgrade Notes
 
-No special upgrade procedures are required for this stack. AdGuard Home and Unbound handle schema and data migrations automatically on startup. Image updates are managed by Renovate via digest-pinning PRs.
+AdGuard Home and Unbound handle schema and data migrations automatically on startup, so upgrades need no manual steps. A config schema change can make rollback depend on the `adguard-init` re-seed; see [v1.0: Config Schema 35 and Rollback](#v10-config-schema-35-and-rollback). Image updates are managed by Renovate via digest-pinning PRs.
+
+### v1.0: Config Schema 35 and Rollback
+
+AdGuard Home v1.0 (Renovate PR #1107, v0.107.80 to v1.0.2) migrates the config to `schema_version: 35` on every start. The tracked seed `config/conf/AdGuardHome.yaml` stays at `schema_version: 33`. v0.107.80 already migrates it to 34 on start; v1.0.2 logs `config_migrator: upgrade yaml from=33 to=34` and `from=34 to=35`, and writes the result only to the runtime copy in `data/conf/`. I left the seed at 33 on purpose so both versions can read it.
+
+v0.107.80 refuses a schema-35 file with `failed to parse configuration file err="unknown current schema version 35"`. Rollback still works because `adguard-init` re-copies the tracked seed on every deploy before AdGuard starts: revert the complete image reference in `compose.yaml`, tag and `@sha256:` digest (reverting the upgrade PR does both), and redeploy. Reverting only the tag leaves the v1 digest pinned, and the digest wins. Never start an older AdGuard Home against the runtime `data/conf/AdGuardHome.yaml` that v1 wrote without that re-seed.
+
+The work directory (`data/work`: query log, statistics, sessions, filter cache) was compatible in both directions in a disposable test on 2026-12-30. v1.0.2 read the v0.107.80 query log and statistics, and v0.107.80 read them back after v1.0.2 had written to them.
+
+v1.0.0 removed several deprecated HTTP APIs and properties (see the upstream [OpenAPI CHANGELOG](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.3/openapi/CHANGELOG.md)). In this repo only `scripts/dns-diagnostics.sh` used a deprecated part (`/control/querylog?response_status=blocked`). It now filters with `reason=FilteredBlackList&reason=FilteredBlockedService`, which v0.107.80 and v1.0.2 both accept and which returns the same blocked entries. The script's calls to `/control/status`, `/control/stats`, `/control/querylog` and `/control/filtering/check_host`, and the fields it reads, are unchanged in v1.
+
+The v1.0.0 release notes change the default upstreams from Quad9 to Cloudflare for new installations only (see the upstream [CHANGELOG](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.3/CHANGELOG.md)). This stack sets its own `upstream_dns` (Unbound), `bootstrap_dns` and `fallback_dns`, so nothing changes here.
+
+Verify after deploy:
+
+1. `docker logs adguard` shows both `config_migrator` lines and `AdGuard Home is available at the following addresses`, with no `failed to parse configuration file`.
+2. `docker inspect --format '{{.State.Health.Status}}' adguard` returns `healthy`.
+3. A DNS query via the host resolves, e.g. `dig @<host-ip> example.com +short` returns an answer.
+4. `dns-diag` (from `/mnt/vm-pool/apps/scripts/aliases.sh`) reports `AdGuard v1.0.2` in section 6 with no `FAIL` lines.
 
 ### v0.107.79: `tls.strict_sni_check` Deprecated
 

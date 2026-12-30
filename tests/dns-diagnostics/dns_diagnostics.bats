@@ -221,6 +221,7 @@ MOCK
         assert_output --partial "upstream 192.168.1.1:53: 5 answers"
         refute_output --partial "fallback 192.168.1.1"
         assert_output --partial "SERVFAIL x1 broken.example.org"
+        assert_output --partial "recently blocked: doubleclick.net"
     fi
 }
 
