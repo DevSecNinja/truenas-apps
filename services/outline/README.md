@@ -254,7 +254,7 @@ Invoke-SopsOp -File services/outline/secret.sops.env
 Copy the `OUTLINE_MCP_PROXY_TOKEN` value, close the file without changes and
 store the value in the password manager.
 
-After deploying (`dccd-app outline` on svlnas), set up Outline:
+After the merge has deployed (DCCD, within an hour), set up Outline:
 
 1. Open **Settings → AI** and check that **MCP server** is **Enabled** (the
     default).
@@ -292,7 +292,7 @@ header and key from any other source gets a 403.
 
 ### Verification
 
-After deploying with `dccd-app outline` on svlnas, set `domain` to the
+After the merge has deployed (DCCD, within an hour), set `domain` to the
 `DOMAINNAME` value and send a request without the header:
 
 ```sh
@@ -314,7 +314,7 @@ Header secret:
 1. Replace `OUTLINE_MCP_PROXY_TOKEN`: unset it and generate it again with
     `Invoke-SopsOp`, or edit it through the
     [SOPS workflow](../CONTRIBUTING.md#generating-random-sops-secrets).
-2. Deploy with `dccd-app outline`.
+2. Merge the change; DCCD deploys it within an hour.
 3. Update the header value in every client.
 
 The old value stops working when the deployment takes effect. Removing only
