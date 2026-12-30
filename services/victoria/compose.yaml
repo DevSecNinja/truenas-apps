@@ -133,7 +133,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/health"
       - "gatus.headers.Host=victoria-metrics.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
       ## TrueNAS syslog freshness (issue #1638): the static Gatus endpoint in
       ## services/gatus/config/config.yaml runs one instant query. GET on the
       ## exact query path only: no query_range, export, series or admin paths.
@@ -214,7 +214,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/health"
       - "gatus.headers.Host=victoria-logs.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
   # Read-only MCP server over VictoriaMetrics for the owner's desktop Copilot
   # app (README "MCP Servers"). It reaches the store only over the internal
@@ -318,7 +318,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/health/readiness"
       - "gatus.headers.Host=victoria-metrics.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
   # Read-only MCP server over VictoriaLogs; same gates and network as
   # victoria-metrics-mcp.
@@ -412,7 +412,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/health/readiness"
       - "gatus.headers.Host=victoria-logs.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
 networks:
   victoria-frontend:

@@ -171,11 +171,25 @@ services:
       - "traefik.http.routers.apprise-monitor.entrypoints=monitoring"
       - "traefik.http.routers.apprise-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.apprise-monitor.service=apprise-svc"
+      ## Internal API gateway: Gatus -> Apprise (docs/ARCHITECTURE.md,
+      ## Internal API gateway). Gatus calls http://apprise.internal-api:8446
+      ## over its api-gatus network, POST on its own key only. Apprise still
+      ## requires the gatus login and the alerts tag.
+      - >-
+        traefik.http.routers.apprise-api-gatus.rule=Host(`apprise.internal-api`) &&
+        ClientIP(`172.30.100.184/29`) &&
+        Method(`POST`) &&
+        Path(`/notify/gatus`)
+      - "traefik.http.routers.apprise-api-gatus.entrypoints=internal-api"
+      - "traefik.http.routers.apprise-api-gatus.middlewares=chain-internal-api-apprise@file"
+      - "traefik.http.routers.apprise-api-gatus.service=apprise-svc"
+      - "traefik.http.routers.apprise-api-gatus.observability.accesslogs=true"
+      - "traefik.http.routers.apprise-api-gatus.observability.metrics=true"
       ## Gatus: an anonymous /status must get 401 (up, and auth still on)
       - "gatus.url=http://172.30.100.6:8444/status"
       - "gatus.headers.Host=apprise.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 401", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
   # Slack-only allowlist proxy for Apprise's outbound calls. Stateless.
   apprise-egress-proxy:

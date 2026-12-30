@@ -23,7 +23,7 @@ filtering proxy. No browser version exception is active.
 | Monitor router | `changedetection-monitor`, internal `monitoring` entrypoint, `chain-no-auth@file`, `GET` on one static favicon path only |
 | App listener | Fixed internal port `5000`; no host-published port |
 | API access | Behind the same SSO middleware as the entire UI; the monitor router does not reach it |
-| Monitoring | Container health checks and Gatus with email and custom alerts; see [Monitoring](#monitoring) |
+| Monitoring | Container health checks and Gatus with email, Home Assistant webhook and Apprise relay alerts; see [Monitoring](#monitoring) |
 
 An application API key does not bypass Traefik SSO. An optional application
 password can be configured under **Settings** as an additional control; this
@@ -44,7 +44,7 @@ screenshots and watch data stay behind `changedetection-rtr`.
 | `gatus.url` | `http://172.30.100.6:8444/static/favicons/favicon-32x32.png` |
 | `gatus.headers.Host` | `changedetection.${DOMAINNAME}` |
 | `gatus.conditions` | `[STATUS] == 200`, `[RESPONSE_TIME] < 2000` |
-| `gatus.alerts` | Email and custom |
+| `gatus.alerts` | Email, the Home Assistant webhook (`custom`) and the Apprise relay (`n8n`) |
 
 Alerts follow the shared [Gatus alerting](gatus.md#alerting) thresholds.
 

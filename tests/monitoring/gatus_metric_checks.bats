@@ -32,10 +32,10 @@ _query_of() {
     assert_output 'http://172.30.100.6:8444/api/v1/query|victoria-metrics.${DOMAINNAME}|5m|[STATUS] == 200;[BODY].data.result[0].value[1] == 0'
 }
 
-@test "the ECC check alerts by email and custom at the first failed check" {
+@test "the ECC check alerts by email, custom and the Apprise relay at the first failed check" {
     run yq -r --yaml-fix-merge-anchor-to-spec \
         '.endpoints[] | select(.name == "svlnas ECC - uncorrectable errors") | .alerts[] | .type + " " + (.["failure-threshold"] | tostring)' \
         "${GATUS_CONFIG}"
     assert_success
-    assert_output "$(printf '%s\n' 'email 1' 'custom 1')"
+    assert_output "$(printf '%s\n' 'email 1' 'custom 1' 'n8n 1')"
 }

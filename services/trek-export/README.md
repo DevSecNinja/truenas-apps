@@ -116,7 +116,7 @@ trek-export: successful backup job confirmed in logs (Xm ago)
 ```
 
 A failure makes `dccd.sh` exit `1`, which DCCD reports to the Gatus
-`docker-compose-cd` endpoint. Its email alert fires on the first failed run.
+`docker-compose-cd` endpoint. Its email and Apprise relay alerts fire on the first failed run.
 The per-app `backup-check.sh` hook was not usable: it skips apps without a
 running container, and this job has normally exited by the time the check runs.
 
