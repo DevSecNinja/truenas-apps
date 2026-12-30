@@ -314,9 +314,11 @@ the Copilot app:
 
 Header secret:
 
-1. Replace `OUTLINE_MCP_PROXY_TOKEN`: unset it and generate it again with
-    `Invoke-SopsOp`, or edit it through the
-    [SOPS workflow](../CONTRIBUTING.md#generating-random-sops-secrets).
+1. Replace `OUTLINE_MCP_PROXY_TOKEN` manually with
+    `sops edit services/outline/secret.sops.env`, as the
+    [SOPS workflow](../CONTRIBUTING.md#generating-random-sops-secrets)
+    requires for rotation. Enter a new value of 64 random bytes as 128
+    lowercase hex characters (for example from `openssl rand -hex 64`).
 2. Merge the change; DCCD deploys it within an hour.
 3. Update the header value in every client.
 

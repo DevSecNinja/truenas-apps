@@ -25,16 +25,10 @@ routers() {
 }
 
 @test "the MCP router requires the exact path, the SOPS header secret and the length guard" {
-    rule="$(label traefik.http.routers.outline-mcp-rtr.rule)"
-    [[ "${rule}" == *'Host(`docs.${DOMAINNAME}`)'* ]]
-    [[ "${rule}" == *'Path(`/mcp`)'* ]]
-    [[ "${rule}" != *PathPrefix* && "${rule}" != *PathRegexp* ]]
-    [[ "${rule}" == *'Header(`X-Outline-Mcp-Token`, `${OUTLINE_MCP_PROXY_TOKEN}`)'* ]]
-    [[ "${rule}" == *'HeaderRegexp(`X-Outline-Mcp-Token`, `^[0-9a-f]{128}$`)'* ]]
-    # Only the method group may use ||; anything else could bypass the token.
-    methods='(Method(`POST`) || Method(`GET`))'
-    [[ "${rule}" == *"${methods}"* ]]
-    [[ "${rule//"${methods}"/}" != *'||'* ]]
+    # Compare the whole rule so a negated or reordered matcher (for example
+    # !Header(...)) cannot pass as a substring.
+    expected='Host(`docs.${DOMAINNAME}`) && Path(`/mcp`) && Header(`X-Outline-Mcp-Token`, `${OUTLINE_MCP_PROXY_TOKEN}`) && HeaderRegexp(`X-Outline-Mcp-Token`, `^[0-9a-f]{128}$`) && (Method(`POST`) || Method(`GET`))'
+    [ "$(label traefik.http.routers.outline-mcp-rtr.rule)" = "${expected}" ]
 }
 
 @test "the MCP router is https-only, LAN/VPN-gated, observable and strips the token" {
