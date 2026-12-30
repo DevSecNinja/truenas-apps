@@ -580,6 +580,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | adguard | `adguard-init` | `./data/work`, `./data/conf` |
 | adguard | `adguard-unbound-init` | `./data/unbound` (generated template output) |
 | airtrail | `airtrail-init` | `docker.io/library/busybox:1.38.0`. Rejects empty, `CHANGE_ME` or `GENERATE` secrets and a non-alphanumeric DB password, then chowns only `./data/uploads` → UID/GID `3140:3140`, mode `u=rwX,g=rwX,o=`; never `./config` |
+| apprise | `apprise-init` | `docker.io/library/busybox:1.38.0`; creates `./data/config` and chowns it recursively → UID/GID `3152:3152`, mode `700`; deletes nothing and never touches `./config`. `apprise-config` empties and re-renders it on every deploy |
 | changedetection | `changedetection-init` | `docker.io/library/busybox:1.38.0`; chowns `./data` mounted at `/datastore` → PUID/PGID `3131:3131`, then applies `u=rwX,g=,o=` |
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |

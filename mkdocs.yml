@@ -74,6 +74,7 @@ nav:
   - Services:
       - AdGuard Home: services/adguard.md
       - AirTrail: services/airtrail.md
+      - Apprise: services/apprise.md
       - Bitwarden Lite: services/bitwarden.md
       - changedetection.io: services/changedetection.md
       - Cloudflared: services/cloudflared.md
