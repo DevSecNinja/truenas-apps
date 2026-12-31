@@ -664,10 +664,10 @@ git repo (not VM zvol contents; see the known gap above). Verify new homes,
 including hidden files, are present remotely as described in
 [Personal Home Protection](#personal-home-protection). `iso/` is excluded —
 installer images have no restore value. All content is client-side encrypted
-before upload. The documented TrueNAS cron runs `dccd.sh` every 15 minutes
-with `-f`, so its one-shot database backup containers may run on every forced
-full deployment. The latest successful dumps present when this task starts
-are included in Cloud Sync.
+before upload. The nightly TrueNAS cron runs a forced `dccd.sh -f` deployment,
+which starts the one-shot database backup containers. The hourly cron starts
+them again each time it pulls new commits from `main`. The latest successful
+dumps present when this task starts are included in Cloud Sync.
 
 ---
 
@@ -1305,20 +1305,37 @@ deployment on TrueNAS.
 
 The db-backup sidecars run their configured backups and exit. They are started
 by each full `dccd.sh` deployment, so backup cadence follows the administrator's dccd cron
-schedule rather than an intrinsic nightly schedule. The documented TrueNAS
-cron runs every 15 minutes with `-f`, so a one-shot backup may run on every
-forced full deployment. The v4 configuration is intended to produce dumps that are:
+schedule rather than an intrinsic nightly schedule. On svlnas two TrueNAS cron
+jobs run `dccd.sh`:
+
+```sh
+# Nightly: forced full deployment, image prune, backup check
+bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -p -B
+# Hourly: deploys only when main has new commits, quiet output
+bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -q
+```
+
+`-B` is uppercase. Lowercase `-b` sets the branch. The nightly run always
+deploys. An hourly run without `-f` deploys only when `origin/main` has new
+commits, or when no containers run at all. Each deployment redeploys every
+TrueNAS app, and `docker compose up` restarts every exited one-shot backup job.
+Backups therefore run once per nightly forced deployment, plus once each time
+an hourly run pulls new commits from `main`. The v4 configuration is intended
+to produce dumps that are:
 
 - Compressed with zstd (gzip for MongoDB — `mongodump --gzip` is invoked directly)
 - SHA1-checksummed
 - Encrypted with `DB_ENC_PASSPHRASE` from each app's `secret.sops.env`
-- Retained for 2880 minutes (48 hours), which bounds the stored backup count
-    according to the actual dccd cadence
+- Retained for 2880 minutes (48 hours), which normally keeps about two nightly
+    dumps per database, plus any from hourly deploys in that window
 
 Every full `dccd.sh` deployment without `-a` runs the end-of-run backup check
-by default, including the scheduled cron. `-B` forces the check for any other
-run. It waits up to the configured `WAIT_TIMEOUT` for active `*-db-backup`
-services and requires each container to have exited with status 0, have a
+by default. The nightly cron always deploys, so it always checks, and its `-B`
+forces the check regardless. An hourly run checks only when it pulls new
+commits and deploys. When it finds nothing to deploy, it skips the check and
+reports success to Gatus. `-B` forces the check for any other run. It waits
+up to the configured `WAIT_TIMEOUT` for active `*-db-backup` services and
+requires each container to have exited with status 0, have a
 `FinishedAt` timestamp within the previous 48 hours, and have successful job
 completion records in Docker logs. Logs are read since the container's latest
 `StartedAt`, excluding retained older-run success markers while allowing final
@@ -1330,7 +1347,7 @@ valid completion record malformed.
 
 With `-a <app> -B`, discovery is scoped to that Compose project (`ix-<app>`
 in TrueNAS mode). An unscoped `-B` run and a full deployment without `-a`,
-including `dccd-all` and the cron, run the full backup check.
+including `dccd-all` and the nightly cron, run the full backup check.
 The [recovery helper](#snapshot-protected-app-recovery) additionally requires
 the selected app's backup containers to have started during its current
 attempt; a recent older completion is insufficient. None of these completion
@@ -1400,9 +1417,13 @@ checks alone proves that an artifact decrypts or restores successfully.
 
 If any check fails, `dccd.sh` fails. The failed run is reported to the Gatus
 `docker-compose-cd` endpoint, which alerts on the first failed run and
-resolves after five consecutive successful runs. Because the scheduled cron
-runs the check, a broken backup fails every scheduled run until it is fixed,
-and the Gatus alert stays active. Disable the check for one invocation with:
+resolves after five consecutive successful runs. A broken backup therefore
+fails the nightly run, and any hourly run that deploys, until it is fixed.
+Hourly runs that skip the check report success, so the alert can resolve
+before the next nightly run fails again. Keep `-B` on the nightly cron as an
+explicit backstop. It keeps checking even if `DCCD_CHECK_BACKUPS=0` is set in
+that environment, and it documents the intent in the cron line. Disable the
+check for one invocation with:
 
 ```sh
 DCCD_CHECK_BACKUPS=0 dccd-all
@@ -2746,8 +2767,8 @@ All times are local to the TrueNAS host.
 | 05:00 daily | archive-pool/private → Azure `archive-private` | Cloud Sync (encrypted) |
 | 06:00 daily | archive-pool/content/media → Azure `archive-media` | Cloud Sync (encrypted) |
 | 07:00 daily | archive-pool (catch-all) → Azure `archive-pool` | Cloud Sync (encrypted) |
-| Every 15 minutes with the documented `dccd.sh -f` cron | Database dumps (all 9 covered DBs) | Database backup sidecars |
-| Every 15 minutes with the documented `dccd.sh -f` cron | TREK trip export to `services/trek-export/data/export` | Labelled one-shot job |
+| Nightly forced `dccd.sh -f` run, plus hourly runs that deploy new commits | Database dumps (all covered DBs) | Database backup sidecars |
+| Nightly forced `dccd.sh -f` run, plus hourly runs that deploy new commits | TREK trip export to `services/trek-export/data/export` | Labelled one-shot job |
 | Every 24h (Gateway-scheduled) | OpenClaw encrypted archive to `./backups` | OpenClaw native backup |
 | 04:00 weekly (Sat) | Automated tiredofit v4 restore cycle (all DB types) | GitHub Actions |
 

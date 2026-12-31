@@ -368,24 +368,34 @@ docker ps --format "table {{.Names}}\t{{.Status}}"
 
 ---
 
-## Step 11: Re-enable the Cron Job
+## Step 11: Re-enable the Cron Jobs
 
-Add a TrueNAS cron job for continuous deployment:
+Add two TrueNAS cron jobs for continuous deployment:
 
-- **Command:**
+- **Nightly command** (forced full deployment, image prune, backup check):
     ```sh
-    bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -k /mnt/vm-pool/apps/age.key
+    bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -f -p -B -k /mnt/vm-pool/apps/age.key
+    ```
+- **Hourly command** (deploys only when `main` has new commits):
+    ```sh
+    bash /mnt/vm-pool/apps/scripts/dccd.sh -d /mnt/vm-pool/apps -x shared -t -q -k /mnt/vm-pool/apps/age.key
     ```
 - **Run As User:** `root`
-- **Schedule:** Every 15 minutes
+- **Schedule:** Daily for the nightly command, hourly for the hourly command
 - Unselect **Hide Standard Output** and **Hide Standard Error** for troubleshooting
 
-Because this command includes `-f`, each run is a forced full deployment and
-may start every one-shot database backup job. Backup cadence therefore follows
-this 15-minute dccd schedule; each job's 48-hour retention bounds its stored
-backup count. Each run then checks the backup jobs it started and fails,
-reporting to Gatus, when a backup is missing, stale or failed. Prefix the
-command with `DCCD_CHECK_BACKUPS=0` to skip that check.
+`-B` is uppercase. Lowercase `-b` sets the branch. The nightly job uses `-f`,
+so every run is a forced full deployment that starts every one-shot database
+backup job. The hourly job has no `-f`. It deploys only when `origin/main` has
+new commits, and then redeploys every app and restarts every backup job. `-q`
+prints output only when the run deploys or fails. Backups therefore run once
+per night, plus once for each hourly run that pulls new commits. Each job's
+48-hour retention bounds its stored backup count. Every deployment then checks
+the backup jobs it started and fails, reporting to Gatus, when a backup is
+missing, stale or failed. The nightly job always checks. An hourly run that
+finds nothing to deploy skips the check. Prefix a command with
+`DCCD_CHECK_BACKUPS=0` to skip the default check. `-B` still checks, so the
+nightly job keeps checking even with that prefix.
 
 ---
 
@@ -414,4 +424,4 @@ Use this as a quick reference:
 - [ ] Create TrueNAS Custom App entries in the UI (`_bootstrap` first, Traefik last)
 - [ ] Run the CD script to validate
 - [ ] Verify all containers are healthy
-- [ ] Re-enable the cron job for continuous deployment
+- [ ] Re-enable both cron jobs (nightly and hourly) for continuous deployment

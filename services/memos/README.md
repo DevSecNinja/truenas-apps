@@ -65,7 +65,7 @@ application-consistent SQLite backup that is independent of the broader
 
 | Property | Value |
 | - | - |
-| Cadence | One-shot — runs whenever a full `dccd.sh`/`dccd-all` deployment starts it (`MODE=MANUAL`, exits after one run); cadence follows the operator's deployment/cron schedule (documented as every 15 minutes with `-f` on TrueNAS) rather than an intrinsic in-container or nightly schedule |
+| Cadence | One-shot — runs whenever a full `dccd.sh`/`dccd-all` deployment starts it (`MODE=MANUAL`, exits after one run); cadence follows the operator's deployment/cron schedule (the nightly forced `dccd.sh -f` run, plus hourly runs that deploy new commits) rather than an intrinsic in-container or nightly schedule |
 | Source | `/memos-data/memos_prod.db` (`./data` mounted `:ro`), read via the SQLite Online Backup API — produces a binary database file copy, not a plain-text SQL dump |
 | Compression | ZSTD |
 | Checksum | SHA1 sidecar file |

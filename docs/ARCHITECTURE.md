@@ -903,10 +903,11 @@ down from the container removal until its redeploy finishes.
 
 **Before merging** (owner): pause the scheduled DCCD job on every server that
 runs an affected app, and wait for a running deployment to finish
-(`pgrep -af dccd.sh` prints nothing). On `svlnas` the job is under
-**System → Advanced Settings → Cron Jobs**: edit the `dccd.sh` job and clear
-**Enabled**. On `svlazext`, comment out the `dccd.sh -S svlazext` line in the
-crontab that runs it (`crontab -e`). Then merge the PR.
+(`pgrep -af dccd.sh` prints nothing). On `svlnas` the jobs are under
+**System → Advanced Settings → Cron Jobs**: edit both `dccd.sh` jobs (nightly
+and hourly) and clear **Enabled**. On `svlazext`, comment out the
+`dccd.sh -S svlazext` line in the crontab that runs it (`crontab -e`). Then
+merge the PR.
 
 Run both procedures in Bash. The login shell on the hosts may be Zsh, which
 does not word-split `and`, so the loops would treat the whole list
@@ -1002,7 +1003,7 @@ done | grep -v 'ipv6=false'
 dps-bad -l
 ```
 
-**Afterwards**: re-enable the cron job on each server only once the
+**Afterwards**: re-enable the DCCD cron jobs on each server only once the
 deployment summary and both checks are clean.
 
 A change to a single network can limit `apps` to the projects with a container
@@ -2942,7 +2943,7 @@ export COMPOSE_PROFILES=surveillance,other
 ```
 
 **On TrueNAS, for operational profiles such as `surveillance`:** Add the export
-to the cron job that runs `dccd.sh`, or to the deployment user's shell startup
+to both cron jobs that run `dccd.sh`, or to the deployment user's shell startup
 file for interactive runs. dccd forwards it as Compose CLI profile flags.
 This does not establish that the TrueNAS UI receives the variable.
 
