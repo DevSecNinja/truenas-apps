@@ -296,6 +296,26 @@ tests:
             source: |
               assert_eq!(.identifier, "networkd-dispatcher")
 
+  - name: a storage-report summary line about the Docker dataset is kept
+    inputs:
+      - insert_at: journal_shape
+        type: vrl
+        source: |
+          .message = "INFO event=dataset dataset=vm-pool/ix-apps/docker type=filesystem used=32212254720 avail=429496729600 usedbydataset=32212254720 usedbysnapshots=0 usedbychildren=0 usedbyrefreservation=0 snapshots=0"
+          .SYSLOG_IDENTIFIER = "storage-report"
+          ._TRANSPORT = "syslog"
+          ._SYSTEMD_UNIT = "session-31.scope"
+          .PRIORITY = "6"
+          .timestamp = now()
+    outputs:
+      - extract_from: journal_filter
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.identifier, "storage-report")
+              assert_eq!(.level, "info")
+              assert!(contains(string!(.message), "dataset=vm-pool/ix-apps/docker"))
+
   - name: entries older than 167 hours are dropped
     no_outputs_from:
       - journal_filter

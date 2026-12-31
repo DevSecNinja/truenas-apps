@@ -10,7 +10,9 @@
 # SUGGESTED commands that never run. Scratch files go to a temporary directory
 # that is removed on exit. --growth keeps one small TSV state file
 # (default ~/.local/state/truenas-apps/storage-report.tsv) so the next run can
-# show what grew since then.
+# show what grew since then. Unless --no-log is given, a key=value summary also
+# goes to the system journal (tag storage-report) through lib/log.sh, so Vector
+# ships it to VictoriaLogs.
 #
 # zpool, zfs, docker and du run through sudo unless the script runs as root.
 # Dependencies on the TrueNAS host: bash 4.2+, zpool, zfs, awk, sort, and
@@ -22,6 +24,7 @@ usage() {
     cat <<'EOF'
 Usage: storage-report.sh [-n N] [-t PCT] [-p ROOT] [--du PATH] [--du-depth N]
                          [--no-docker] [-g] [--since DAYS] [--state FILE]
+                         [--no-log]
 
 Read-only report of ZFS pool, dataset, snapshot and Docker space usage.
 Exits 0 when every section ran, 1 when a zpool/zfs/du read failed and 2 on
@@ -42,10 +45,16 @@ usage errors.
                      old (default: 0, the previous run); implies --growth
       --state FILE   State file for --growth
                      (default: ~/.local/state/truenas-apps/storage-report.tsv)
+      --no-log       Do not write the summary to the system journal. By
+                     default the script also logs key=value lines (sizes in
+                     bytes) with tag storage-report: one per pool, one per
+                     top-N dataset by USED and one summary line. Vector ships
+                     them to VictoriaLogs (identifier storage-report)
   -h, --help         Show this help
 EOF
 }
 
+_STORAGE_REPORT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TAB=$'\t'
 TOP_N=15
 SNAP_PCT=25
@@ -55,6 +64,7 @@ DU_PATH=""
 DU_DEPTH=2
 SHOW_DOCKER=1
 GROWTH=0
+LOG_SUMMARY=1
 SINCE_DAYS=0
 STATE_FILE="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/truenas-apps/storage-report.tsv"
 STATE_KEEP_DAYS=400
@@ -131,6 +141,10 @@ parse_args() {
             ;;
         -g | --growth)
             GROWTH=1
+            shift
+            ;;
+        --no-log)
+            LOG_SUMMARY=0
             shift
             ;;
         *)
@@ -391,6 +405,7 @@ section_du() {
             return
         fi
         note "du could not read some paths; sizes below may be low: $(head -n 1 "${WORK}/err")"
+        error "du exited with an error; the listing below is incomplete."
     fi
     sort -t "${TAB}" -k1,1nr "${WORK}/du.tsv" |
         awk -F '\t' -v n="${TOP_N}" "${AWK_LIB}"'NR <= n { printf "  %10s  %s\n", human($1), $2 }'
@@ -510,8 +525,63 @@ run_report() {
     section_docker
     [ -z "${DU_PATH}" ] || section_du
     [ "${GROWTH}" -eq 0 ] || section_growth
+    [ "${LOG_SUMMARY}" -eq 0 ] || write_journal
     printf '\nResult: %d error(s)\n' "${FAILURES}"
     [ "${FAILURES}" -eq 0 ]
+}
+
+# Writes the machine-readable summary to the journal through scripts/lib/log.sh
+# (logger -t storage-report), as dccd does. Without a logger or journal it
+# warns once on stderr and the report carries on.
+write_journal() {
+    # shellcheck source=lib/log.sh disable=SC1091
+    if ! . "${_STORAGE_REPORT_DIR}/lib/log.sh"; then
+        echo "WARN  journal logging skipped: cannot load ${_STORAGE_REPORT_DIR}/lib/log.sh." >&2
+        return
+    fi
+    # shellcheck disable=SC2034 # read by log.sh
+    LOG_TAG="storage-report" LOG_TO_STDIO=0 LOG_JOURNAL="${LOG_JOURNAL:-auto}" LOG_LEVEL=INFO LOG_FORMAT=text LOG_FILE=""
+    if ! _log_journal_available; then
+        echo "WARN  journal logging skipped: logger or the journal socket is not available (use --no-log to silence this)." >&2
+        return
+    fi
+
+    # Fields are never empty: read collapses consecutive tabs. "-" means unknown.
+    local lines=0 kind name a b c d e f g h
+    local -a extra
+    while IFS="${TAB}" read -r kind name a b c d e f g h; do
+        extra=()
+        case "${kind}" in
+        P) log_kv event=pool "pool=${name}" "size=${a}" "alloc=${b}" "free=${c}" "frag=${d}" "cap=${e}" "health=${f}" ;;
+        D)
+            [ "${h}" = "-" ] || extra=("snapshots=${h}")
+            log_kv event=dataset "dataset=${name}" "type=${a}" "used=${b}" "avail=${c}" "usedbydataset=${d}" \
+                "usedbysnapshots=${e}" "usedbychildren=${f}" "usedbyrefreservation=${g}" "${extra[@]}"
+            ;;
+        S)
+            [ "${c}" = "-" ] || extra=("snapshots=${c}")
+            log_kv event=summary "scope=${name}" "pools=${a}" "datasets=${b}" "${extra[@]}" \
+                "usedbysnapshots=${d}" "errors=${FAILURES}"
+            ;;
+        *) continue ;;
+        esac
+        lines=$((lines + 1))
+    done < <(
+        awk -F '\t' -v OFS='\t' '{ print "P", $1, $2, $3, $4, $5, $6, $7 }' "${WORK}/pools.tsv"
+        sort -t "${TAB}" -k3,3nr "${WORK}/datasets.tsv" |
+            awk -F '\t' -v OFS='\t' -v n="${TOP_N}" -v snaps="${WORK}/snapshots.tsv" -v have_snaps="${SNAPS_OK}" '
+                FILENAME == snaps { at = index($1, "@"); if (at) count[substr($1, 1, at - 1)]++; next }
+                ++rows <= n { print "D", $1, $2, $3, $4, $5, $6, $7, $8, (have_snaps == 1 ? count[$1] + 0 : "-") }
+            ' "${WORK}/snapshots.tsv" -
+        awk -F '\t' -v scope="${ROOT:-all}" -v have_snaps="${SNAPS_OK}" \
+            -v pools="${WORK}/pools.tsv" -v snaps="${WORK}/snapshots.tsv" '
+            FILENAME == pools { p++; next }
+            FILENAME == snaps { s++; next }
+            { d++; snapused += $6 }
+            END { printf "S\t%s\t%d\t%d\t%s\t%.0f\n", scope, p, d, (have_snaps == 1 ? s + 0 : "-"), snapused }
+        ' "${WORK}/pools.tsv" "${WORK}/snapshots.tsv" "${WORK}/datasets.tsv"
+    )
+    printf '\nJournal: wrote %d line(s) with tag storage-report.\n' "${lines}"
 }
 
 main() {

@@ -135,6 +135,46 @@ it as root. Cleanup ideas appear as `SUGGESTED` commands that the script never
 runs: `zfs destroy -nv` dry runs for snapshots, and the `dclean-*` helpers,
 which ask before removing anything.
 
+By default each run also writes a short key=value summary to the system
+journal with tag `storage-report`, through the same `scripts/lib/log.sh` journal
+path as `dccd` (`logger -t storage-report`). Sizes are in bytes. There is one
+`event=pool` line per pool (`size`, `alloc`, `free`, `frag`, `cap`, `health`),
+one `event=dataset` line per top-N dataset by USED (`used`, `avail`,
+`usedbydataset`, `usedbysnapshots`, `usedbychildren`, `usedbyrefreservation`
+and the `snapshots` count) and one `event=summary` line with the error count.
+The terminal output does not change apart from a closing `Journal:` line.
+`--no-log` turns the journal lines off. Without `logger` or a journal socket the
+script prints one warning on stderr and carries on.
+
+Vector's `vector-journal` ships every syslog tag, so the lines reach
+VictoriaLogs with `identifier=storage-report` (see [Vector](services/vector.md)).
+Example queries in the VictoriaLogs UI:
+
+```text
+{host="svlnas", job="journal", identifier="storage-report"}
+{host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=pool | fields _time, pool, alloc, free, cap
+{host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=dataset dataset:="archive-pool/archives" | fields _time, used, usedbysnapshots, snapshots
+```
+
+To record the numbers every night, add a cron job under
+**System → Advanced Settings → Cron Jobs**:
+
+- **Command:**
+    ```sh
+    bash /mnt/vm-pool/apps/scripts/storage-report.sh --growth
+    ```
+- **Run As User:** `root`, like the `dccd.sh` job. As `truenas_admin` the
+    script's `sudo zpool`, `zfs` and `docker` calls need passwordless sudo,
+    because cron cannot answer a password prompt.
+- **Schedule:** Daily
+- Keep **Hide Standard Output** selected and unselect **Hide Standard Error**,
+    so only warnings and errors are mailed.
+
+As root, the cron job keeps its growth state in
+`/root/.local/state/truenas-apps/storage-report.tsv`, separate from the state of
+interactive runs as `truenas_admin`; the journal lines in VictoriaLogs hold the
+nightly history.
+
 | Section | Shows |
 | - | - |
 | 1. Pools | Size, allocated, free, fragmentation, capacity and health per pool. `zpool` sizes are raw; `zfs` sizes in later sections are usable space |
@@ -179,10 +219,12 @@ kept apart, and runs older than 400 days are pruned.
 | `-g`, `--growth` | off | Compare with an earlier saved run and save this one |
 | `--since DAYS` | 0 | Compare with the newest run at least `DAYS` old; implies `--growth` |
 | `--state FILE` | `~/.local/state/truenas-apps/storage-report.tsv` | State file for `--growth` |
+| `--no-log` | off | Skip the key=value summary in the system journal |
 | `-h`, `--help` | - | Show the help |
 
 The script exits 0 when every section ran, 1 when a `zpool`, `zfs` or `du` read
-failed, and 2 on a usage error or when `zfs` and `zpool` are missing.
+failed, and 2 on a usage error or when `zfs` and `zpool` are missing. A skipped
+journal write is only a warning.
 
 ## Reset a Broken App to a Clean State
 

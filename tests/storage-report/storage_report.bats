@@ -28,9 +28,14 @@ case " $* " in
 esac'
     write_mock docker 'printf "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          40        35        12.5GB    2.1GB (16%%)\n"'
     # shellcheck disable=SC2016 # expanded by the mock
-    write_mock du 'cat "${MOCK_DIR}/du.tsv"'
+    write_mock du 'cat "${MOCK_DIR}/du.tsv"
+[ -z "${MOCK_DU_FAIL:-}" ] || { echo "du: cannot read directory: Permission denied" >&2; exit 1; }'
     # shellcheck disable=SC2016 # expanded by the mock
     write_mock sudo 'exec "$@"'
+    # Journal logging is on by default; log.sh calls this stub instead of logger.
+    export JOURNAL="${BATS_TEST_TMPDIR}/journal" LOG_JOURNAL=always LOG_LOGGER_COMMAND="${BIN}/fake-logger"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${JOURNAL}"\n' >"${BIN}/fake-logger"
+    chmod +x "${BIN}/fake-logger"
     PATH="${BIN}:${PATH}"
 
     write_fixtures
@@ -210,11 +215,63 @@ section_of() {
 @test "storage-report: --du notes child datasets that du -x skips" {
     mkdir -p "${BATS_TEST_TMPDIR}/services"
     dataset x/services/immich filesystem 1 0 0 0 yes "${BATS_TEST_TMPDIR}/services/immich" >>"${MOCK_DIR}/datasets.tsv"
+    dataset x/services/old filesystem 1 0 0 0 no "${BATS_TEST_TMPDIR}/services/old" >>"${MOCK_DIR}/datasets.tsv"
     report --du "${BATS_TEST_TMPDIR}/services/"
     assert_success
     assert_output --partial "1 dataset(s) are mounted below this path; du -x skips them."
 }
 
+@test "storage-report: a partial du scan keeps its listing but counts as an error" {
+    export MOCK_DU_FAIL=1
+    report --du "${BATS_TEST_TMPDIR}"
+    assert_failure 1
+    assert_output --partial "du could not read some paths; sizes below may be low: du: cannot read directory"
+    assert_output --regexp "5\.0 GiB  /mnt/vm-pool/apps/services"
+    assert_output --partial "Result: 1 error(s)"
+}
+
+@test "storage-report: logs key=value lines to the journal by default and --no-log skips them" {
+    report -n 2 --no-log
+    assert_success
+    [ ! -e "${JOURNAL}" ]
+    refute_output --partial "Journal:"
+
+    report -n 2
+    assert_success
+    assert_output --partial "Journal: wrote 5 line(s) with tag storage-report."
+    refute_output --partial "event="
+    run cat "${JOURNAL}"
+    assert_line --index 0 "-t storage-report -p user.info -- INFO event=pool pool=archive-pool size=$(g 3700) alloc=$(g 3239) free=$(g 461) frag=12 cap=87 health=ONLINE"
+    assert_line --index 1 "-t storage-report -p user.info -- INFO event=pool pool=vm-pool size=$(g 1860) alloc=$(g 627) free=$(g 1233) frag=- cap=33 health=ONLINE"
+    assert_line --index 2 "-t storage-report -p user.info -- INFO event=dataset dataset=archive-pool type=filesystem used=$(g 1980) avail=$(g 400) usedbydataset=$(g 1) usedbysnapshots=0 usedbychildren=$(g 1979) usedbyrefreservation=0 snapshots=0"
+    assert_line --index 3 "-t storage-report -p user.info -- INFO event=dataset dataset=archive-pool/timemachine type=filesystem used=$(g 1255) avail=$(g 400) usedbydataset=$(g 900) usedbysnapshots=$(g 355) usedbychildren=0 usedbyrefreservation=0 snapshots=1"
+    assert_line --index 4 "-t storage-report -p user.info -- INFO event=summary scope=all pools=2 datasets=9 snapshots=5 usedbysnapshots=$(g 559) errors=0"
+    [ "${#lines[@]}" -eq 5 ]
+}
+
+@test "storage-report: journal lines report errors and leave out unknown snapshot counts" {
+    printf '#!/usr/bin/env bash\ncase " $* " in *" snapshot "*) exit 1 ;; esac\nexec "%s/zfs-real" "$@"\n' "${BIN}" >"${BIN}/zfs-wrap"
+    mv "${BIN}/zfs" "${BIN}/zfs-real"
+    mv "${BIN}/zfs-wrap" "${BIN}/zfs"
+    chmod +x "${BIN}/zfs"
+
+    report -n 1 -p archive-pool
+    assert_failure 1
+    run cat "${JOURNAL}"
+    assert_line --partial "event=dataset dataset=archive-pool type=filesystem"
+    refute_line --regexp " snapshots="
+    assert_line --partial "event=summary scope=archive-pool pools=2 datasets=9 usedbysnapshots=$(g 559) errors=1"
+}
+
+@test "storage-report: without a logger it warns once and the report still succeeds" {
+    export LOG_LOGGER_COMMAND="${BATS_TEST_TMPDIR}/missing-logger"
+    report
+    assert_success
+    assert_output --partial "Result: 0 error(s)"
+    run grep -c "journal logging skipped: logger or the journal socket is not available" <<<"${output}"
+    assert_output 1
+    [ ! -e "${JOURNAL}" ]
+}
 @test "storage-report: runs only read commands, through sudo when not root" {
     report -g --du "${BATS_TEST_TMPDIR}" -p archive-pool/replication
     assert_success

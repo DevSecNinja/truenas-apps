@@ -36,7 +36,8 @@ setup() {
     assert_output --partial 'a truncated runenv array fails closed ... passed'
     assert_output --partial 'kernel veth and bridge-port churn is dropped ... passed'
     assert_output --partial 'a veth line with extra text is kept ... passed'
-    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 15 ]] || fail "expected 15 passed cases: ${output}"
+    assert_output --partial 'a storage-report summary line about the Docker dataset is kept ... passed'
+    [[ "$(grep -c ' \.\.\. passed$' <<<"${output}")" -eq 16 ]] || fail "expected 16 passed cases: ${output}"
 }
 
 @test "Vector unit tests pass against the real TrueNAS syslog pipeline" {
