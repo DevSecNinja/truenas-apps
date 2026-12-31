@@ -2,6 +2,8 @@
 # Tests for scripts/storage-report.sh. zpool, zfs, docker, du and sudo are
 # stubs that print fixture data and log their argv; nothing touches a pool.
 
+bats_require_minimum_version 1.5.0
+
 GIB=1073741824
 TAB=$'\t'
 
@@ -288,12 +290,22 @@ section_of() {
     fi
 }
 
-@test "storage-report: a failed zfs read is an error and exits 1" {
+@test "storage-report: a failed zfs read is an error on stderr and exits 1" {
     export MOCK_ZFS_FAIL=1
-    report
+    run --separate-stderr bash "${SCRIPT}" --state "${STATE}"
     assert_failure 1
-    assert_output --partial "ERROR zfs list of datasets failed: cannot open pool"
     assert_output --partial "Result: 2 error(s)"
+    refute_output --partial "ERROR"
+    assert_equal "$(grep -c '^ERROR zfs list of .* failed: cannot open pool$' <<<"${stderr}")" 2
+}
+
+@test "storage-report: a logger that cannot send warns once and the report still succeeds" {
+    printf '#!/usr/bin/env bash\nexit 1\n' >"${BIN}/fake-logger"
+    report
+    assert_success
+    assert_output --partial "Journal: wrote 0 line(s) with tag storage-report."
+    run grep -c "WARN  journal logging failed for 12 line(s); logger could not send them." <<<"${output}"
+    assert_output 1
 }
 
 @test "storage-report: --growth neither compares nor saves a run whose zfs read failed" {

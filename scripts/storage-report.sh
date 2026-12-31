@@ -75,6 +75,8 @@ DATASETS_OK=0
 SNAPS_OK=0
 NOW=0
 WORK=""
+JOURNAL_LOGGER=""
+JOURNAL_SENT=0
 
 # Shared awk helpers: binary-unit sizes (GiB/TiB) and signed deltas. Numbers
 # are printed with %.0f, never %d, so mawk handles byte counts above 2^31.
@@ -101,9 +103,10 @@ function signed(b) {
 
 section() { printf '\n== %s\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
+# Errors go to stderr so a cron job that hides stdout still reports them.
 error() {
     FAILURES=$((FAILURES + 1))
-    printf 'ERROR %s\n' "$*"
+    printf 'ERROR %s\n' "$*" >&2
 }
 
 is_uint() { [[ "${1:-}" =~ ^[0-9]+$ ]]; }
@@ -539,18 +542,24 @@ write_journal() {
         echo "WARN  journal logging skipped: cannot load ${_STORAGE_REPORT_DIR}/lib/log.sh." >&2
         return
     fi
+    # log.sh discards the logger's exit status, so it calls journal_send, which
+    # records whether the real logger accepted the line.
+    JOURNAL_LOGGER="${LOG_LOGGER_COMMAND:-logger}"
     # shellcheck disable=SC2034 # read by log.sh
     LOG_TAG="storage-report" LOG_TO_STDIO=0 LOG_JOURNAL="${LOG_JOURNAL:-auto}" LOG_LEVEL=INFO LOG_FORMAT=text LOG_FILE=""
-    if ! _log_journal_available; then
+    # shellcheck disable=SC2034 # read by log.sh
+    LOG_LOGGER_COMMAND=journal_send
+    if ! command -v "${JOURNAL_LOGGER}" >/dev/null 2>&1 || ! _log_journal_available; then
         echo "WARN  journal logging skipped: logger or the journal socket is not available (use --no-log to silence this)." >&2
         return
     fi
 
     # Fields are never empty: read collapses consecutive tabs. "-" means unknown.
-    local lines=0 kind name a b c d e f g h
+    local lines=0 failed=0 kind name a b c d e f g h
     local -a extra
     while IFS="${TAB}" read -r kind name a b c d e f g h; do
         extra=()
+        JOURNAL_SENT=0
         case "${kind}" in
         P) log_kv event=pool "pool=${name}" "size=${a}" "alloc=${b}" "free=${c}" "frag=${d}" "cap=${e}" "health=${f}" ;;
         D)
@@ -565,7 +574,11 @@ write_journal() {
             ;;
         *) continue ;;
         esac
-        lines=$((lines + 1))
+        if [ "${JOURNAL_SENT}" -eq 1 ]; then
+            lines=$((lines + 1))
+        else
+            failed=$((failed + 1))
+        fi
     done < <(
         awk -F '\t' -v OFS='\t' '{ print "P", $1, $2, $3, $4, $5, $6, $7 }' "${WORK}/pools.tsv"
         sort -t "${TAB}" -k3,3nr "${WORK}/datasets.tsv" |
@@ -582,6 +595,17 @@ write_journal() {
         ' "${WORK}/pools.tsv" "${WORK}/snapshots.tsv" "${WORK}/datasets.tsv"
     )
     printf '\nJournal: wrote %d line(s) with tag storage-report.\n' "${lines}"
+    if [ "${failed}" -gt 0 ]; then
+        echo "WARN  journal logging failed for ${failed} line(s); logger could not send them." >&2
+    fi
+}
+
+journal_send() {
+    if "${JOURNAL_LOGGER}" "$@"; then
+        JOURNAL_SENT=1
+    else
+        return 1
+    fi
 }
 
 main() {

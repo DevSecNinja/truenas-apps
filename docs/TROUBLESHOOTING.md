@@ -143,8 +143,10 @@ one `event=dataset` line per top-N dataset by USED (`used`, `avail`,
 `usedbydataset`, `usedbysnapshots`, `usedbychildren`, `usedbyrefreservation`
 and the `snapshots` count) and one `event=summary` line with the error count.
 The terminal output does not change apart from a closing `Journal:` line.
-`--no-log` turns the journal lines off. Without `logger` or a journal socket the
-script prints one warning on stderr and carries on.
+`--no-log` turns the journal lines off. Without `logger` or a journal socket, or
+when `logger` cannot send a line, the script prints one warning on stderr and
+carries on. Errors also go to stderr, so a cron job that hides standard output
+still reports them.
 
 Vector's `vector-journal` ships every syslog tag, so the lines reach
 VictoriaLogs with `identifier=storage-report` (see [Vector](services/vector.md)).
