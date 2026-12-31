@@ -332,6 +332,127 @@ Sources (checked 2026-12-18):
 - Cron wrapper `run_command_with_user_context`: [`user_context.py` (stable/goldeye)](https://github.com/truenas/middleware/blob/stable/goldeye/src/middlewared/middlewared/utils/user_context.py)
 - `log_subcmds` and `log_format`: [sudoers manual](https://www.sudo.ws/docs/man/sudoers.man/)
 
+## TrueNAS Health Report
+
+`scripts/truenas-health-report.sh` takes a read-only health snapshot of svlnas once a night. It logs only what node_exporter cannot see, as compact logfmt lines. Each line goes to stdout and, through `scripts/lib/log.sh`, to the systemd journal with tag `truenas-health`. `vector-journal` ships the lines to VictoriaLogs as stream `{host="svlnas", job="journal", identifier="truenas-health"}`, where each message reads `INFO event=...`. A weekly coordinator watch (D328) reads these lines together with VictoriaMetrics. Tracking issue: [#1898](https://github.com/DevSecNinja/truenas-apps/issues/1898) (D329). For queries, see [Queries § TrueNAS Health Report](QUERIES.md#truenas-health-report) and [Queries § Hardware Temperatures](QUERIES.md#hardware-temperatures).
+
+### What It Logs
+
+| Data | Source | Lines |
+| - | - | - |
+| Version, uptime, ECC memory | `system.info` | `event=system` |
+| Active TrueNAS alerts (`klass` and `level` only) | `alert.list` | `event=alert`, `event=alerts` |
+| Pool and boot-pool health, errors, scrub age | `pool.query`, `boot.get_state`, `pool.scrub.query` | `event=pool_health` |
+| Disk inventory and SCSI or NVMe address | `disk.query`, `/sys/block` | `event=disk` |
+| SMART health, counters and last self-test | `smartctl -n standby -j -a` | `event=smart` |
+| SMART test cron jobs | `cronjob.query` | `event=smart_schedule` |
+| Periodic snapshot, replication, Cloud Sync and TrueCloud Backup tasks | `pool.snapshottask.query`, `replication.query`, `cloudsync.query`, `cloud_backup.query` | `event=task` |
+| App state | `app.query` | `event=app`, `event=apps` |
+| UPS service state | `service.query` | `event=ups` |
+| Host NIC error counters | `/sys/class/net` | `event=nic` |
+
+NIC counters come from sysfs because node_exporter reads its own network namespace ([#1621](https://github.com/DevSecNinja/truenas-apps/issues/1621)).
+
+TrueNAS 25.10's API has no SMART query methods any more. The "Remove SMART support" migration dropped smartd, and scheduled SMART tests became cron jobs that run `midclt call disk.smart_test`; `event=smart_schedule` counts them. The middleware's SMART alert source still raises `SMARTUncorrectedErrors` and `SMARTFailedSelfTest`, which show up as `event=alert`.
+
+### What Stays a Metric
+
+Temperatures, ECC errors and the pool online state are node_exporter metrics, so the script does not log them.
+
+- **SATA drive temperatures:** TrueNAS loads the `drivetemp` kernel module at boot, so the `hwmon` collector exports them. The chips are named `target<H>:<C>:<T>_<H>:<C>:<T>:<L>` with `chip_name="drivetemp"` in `node_hwmon_chip_names`. `drivetemp` has no `temp1_label`, so a join with `node_hwmon_sensor_label` drops them. Filter on `chip=~"target.*"` instead.
+- **Chip to disk:** the `hctl` field of `event=disk` (for example `4:0:0:0`) maps a chip to its device and pool.
+- **NVMe and CPU temperatures:** `hwmon` collector.
+- **ECC errors:** `edac` collector; see [Queries § EDAC Memory Errors](QUERIES.md#edac-memory-errors).
+- **Pool online state:** `node_zfs_zpool_state`; see [Queries § Host Metrics](QUERIES.md#host-metrics).
+
+<!-- dprint-ignore -->
+!!! warning "Known finding: target3 reads 0 °C"
+    On svlnas the drivetemp chip `target3` (likely the Crucial M4 boot SSD) has read 0 °C for at least 7 days. Find the disk whose `hctl` starts with `3:` in `event=disk`, then compare the `temp` field of its `event=smart` line or run `sudo smartctl -n standby -a /dev/<dev>`.
+
+### Read-Only and Secret-Free
+
+- Middleware calls go through `mw_call`, which refuses any method outside `MW_ALLOWED`. Every allowed method is a `.query`, `.list`, `.info` or `.get_state` call.
+- Every API result is piped straight into a jq filter that keeps named, non-secret fields. Raw output is never stored, printed or logged. `replication.query` returns `encryption_key` and SSH credentials in plain text, and Cloud Sync and TrueCloud Backup tasks embed credentials.
+- `ups.config` returns the monitor password in plain text and is never called.
+- Free-text fields (alert text, job errors, logs) are never logged. Every value is reduced to `[A-Za-z0-9._:/@+-]`.
+- smartctl only runs as `smartctl -n standby -j -a`. It starts no test and does not wake a sleeping disk.
+- No secret goes on argv or into the environment, so [sudo audit logging](#sudo-audit-logging-and-secret-hygiene) records nothing sensitive.
+- `tests/truenas-health-report/truenas_health_report.bats` enforces the allowlist, checks that no fixture secret reaches the output or the journal, and checks that Vector's `journal_filter` keeps every line shape.
+
+### Dependencies and Runtime
+
+The script needs bash, `midclt`, `jq` and `smartctl` from the TrueNAS base system, plus sysfs. There is nothing to install, and the jq filters work with jq 1.6. `midclt` and `smartctl` run through sudo unless the script runs as root. A run makes about 13 middleware calls plus one smartctl call per disk, takes roughly 10 to 25 s and writes 30 to 50 lines. It changes nothing on the host.
+
+| Option | Effect |
+| - | - |
+| `--no-smart` | Skip smartctl (no `event=smart` lines) |
+| `--no-log` | Print the lines only; write nothing to the journal |
+| `-h`, `--help` | Show the help |
+
+| Exit code | Meaning |
+| - | - |
+| `0` | Every read worked |
+| `1` | A read failed. It logs `event=error step=<method or smartctl:dev>`, counts in `failed_calls` and prints `ERROR <step> failed.` on stderr. The other sections still run. |
+| `2` | Usage error, or `midclt` or `jq` is missing |
+
+When it writes to the journal, the script also prints `Journal: wrote N line(s) with tag truenas-health.` on stderr.
+
+### Line Reference
+
+`-` means unknown. Timestamps are Unix seconds, and ages are computed at run time.
+
+| Event | Fields | Notes |
+| - | - | - |
+| `system` | `version uptime_s ecc` | One per run |
+| `alert` | `klass level since` | One per active, non-dismissed alert |
+| `alerts` | `total emergency alert critical error warning notice info dismissed` | Alert counts per level |
+| `pool_health` | `pool status healthy warning read_err write_err cksum_err scan_fn scan_state scan_end scan_errors scrub_age_d scrub_threshold_d scrub_enabled` | One per pool plus boot-pool. Error counts are summed over all vdevs. `scrub_age_d` is `-` when the last scan was not a scrub. boot-pool has no scrub task, so `scrub_threshold_d` and `scrub_enabled` are `-`. |
+| `disk` | `dev type pool bus model serial4 hctl` | `serial4` is the last 4 characters of the serial. `hctl` is the SCSI address (H:C:T:L) or the NVMe controller, such as `nvme0`. |
+| `smart` | `dev proto standby passed poh temp`, the protocol fields below, then `test test_passed test_age_h` | `test` is the latest self-test type (`extended`, `short`) or `none`. `test_age_h` is power-on hours since it ran. A disk in standby logs only `dev` and `standby=true`. |
+| `smart_schedule` | `jobs enabled long` | Counts of SMART test cron jobs |
+| `task` | `kind id name enabled state last age_h` | `kind` is `snapshot`, `replication`, `cloudsync` or `cloud_backup`. Snapshot and replication states: `FINISHED`, `RUNNING`, `ERROR`, `PENDING`. Cloud states: `SUCCESS`, `FAILED`, `ABORTED`, `RUNNING`. |
+| `app` | `name state` | One per app not `RUNNING` (`CRASHED`, `DEPLOYING`, `STOPPED`, `STOPPING`) |
+| `apps` | `total running not_running image_updates upgrades` | App counts |
+| `ups` | `enabled state` | UPS service state |
+| `nic` | `if oper speed rx_errors tx_errors rx_dropped rx_crc_errors carrier_changes` | Physical NICs only. Counters run since boot. |
+| `error` | `step` | A failed read |
+| `summary` | `format=1 duration_s calls failed_calls disks smart_read lines` | Always last. It is the heartbeat. |
+
+| SMART protocol | Fields |
+| - | - |
+| ATA | `realloc pending offline_unc crc reported_unc cmd_timeout` (raw values of attributes 5, 197, 198, 199, 187 and 188) |
+| NVMe | `crit_warning pct_used spare spare_thresh media_err err_log unsafe_shutdowns` |
+| SCSI | `grown_defects uncorrected` |
+
+An ATA line from the test fixtures:
+
+```text
+event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- test=extended test_passed=false test_age_h=170
+```
+
+### Run It by Hand
+
+```sh
+sudo bash /mnt/vm-pool/apps/scripts/truenas-health-report.sh --no-log
+```
+
+`--no-log` prints the lines without writing them to the journal.
+
+### Schedule
+
+Creating the cron job is an owner step. In the TrueNAS UI, open **System → Advanced Settings → Cron Jobs → Add**:
+
+| Setting | Value |
+| - | - |
+| Description | `TrueNAS health report` |
+| Command | `bash /mnt/vm-pool/apps/scripts/truenas-health-report.sh` |
+| Run As User | `root` |
+| Schedule | Custom `15 6 * * *` (daily at 06:15) |
+| Hide Standard Output | Selected |
+| Hide Standard Error | Unselected |
+
+Cron must not hide standard error; see [Architecture § Shell Script Logging](ARCHITECTURE.md#shell-script-logging). The cron job config is not in Git, so re-create it after a rebuild; see [Disaster Recovery § Step 11](DISASTER-RECOVERY.md#step-11-re-enable-the-cron-job).
+
 ## UID/GID Allocation
 
 Every service runs under a dedicated non-root user with a unique UID. Each user has an auto-created primary group with the same GID (UID = GID). This ensures file ownership is unambiguous in `ls -la` and allows fine-grained access control via TrueNAS group membership.

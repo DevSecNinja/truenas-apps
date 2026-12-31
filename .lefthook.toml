@@ -135,6 +135,11 @@ glob = ["services/vmagent/**", "services/victoria/compose.yaml", "services/traef
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.truenas-health-report-tests]
+# Stubbed midclt, smartctl and sysfs checks for the read-only scripts/truenas-health-report.sh.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/truenas-health-report"
+glob = ["scripts/truenas-health-report.sh", "scripts/lib/log.sh", "services/vector/config/journal.yaml", "tests/truenas-health-report/**", "tests/setup_libs.sh"]
+
 [pre-commit.commands.host-init-tests]
 # Mocked Avahi block and re-apply watcher in scripts/host-init.sh.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/host-init"
