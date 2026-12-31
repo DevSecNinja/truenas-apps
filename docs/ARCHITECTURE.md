@@ -2192,8 +2192,12 @@ TrueNAS host) reads every Traefik router in two places:
     `docker-compose.yml`, plus `compose.<server>.yaml` overrides, under
     `services/*/`. Compose `extends` is resolved recursively, from the same
     file or another file such as `config/*.yml`, with the inherited labels
-    underneath the service's own; `labels: !reset` or `labels: !override` at
-    any step drops what that step would inherit. An `extends` that cannot be
+    underneath the service's own; `labels: !override` at any step drops what
+    that step would inherit, and `labels: !reset` also discards its own
+    payload, as Compose does. A label key with `$` fails, because Compose
+    interpolates list-form keys. `services: !override` or `services: !reset`
+    on the whole map fails; a service-level `<service>: !reset null` removes
+    the service. An `extends` that cannot be
     resolved fails the whole check. A Compose file with a top-level `include`
     fails too; inline the services or extend them. Label prefixes match
     case-insensitively, as in Traefik. `traefik.enable` is parsed as Traefik
@@ -2353,7 +2357,8 @@ Every other router without a gate must be listed under `exceptions` in
     duplicate definition in the rules
     directory; a non-literal published Traefik port; a Traefik service that
     uses `extends` (its inherited ports cannot be resolved); an `extends`
-    that cannot be resolved; `label_file` anywhere in an `extends` chain;
+    that cannot be resolved; `label_file` anywhere in an `extends` chain; an
+    interpolated label key; a `services: !override` or `!reset` tag;
     and a top-level `include`. Remove a stale entry
     in the same PR.
 - **Enforcement:** the Lefthook pre-commit command `outer-gate-check` runs

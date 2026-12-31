@@ -645,3 +645,46 @@ EOF
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"services/app/compose.yaml#app-rtr: no outer gate"* ]]
 }
+@test "outer gate: interpolated label keys, services-map tags and labels !reset payloads fail closed" {
+    write_app interp 'traefik.http.routers.interp-rtr.rule=Host(`interp.example`)' \
+        'traefik.http.routers.interp-rtr.middlewares=chain-auth@file' \
+        '${PREFIX:-traefik}.http.routers.open.rule=Host(`open.example`)'
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"service interp has an interpolated label key"* ]]
+    rm -r "${FIXTURE}/services/interp"
+
+    # A reset template's payload is discarded, so its Forward Auth is not inherited.
+    mkdir -p "${FIXTURE}/services/rst"
+    cat >"${FIXTURE}/services/rst/compose.yaml" <<'EOF'
+---
+services:
+  tmpl:
+    image: example.invalid/app
+    labels: !reset
+      - 'traefik.http.routers.rst-rtr.middlewares=chain-auth@file'
+  web:
+    extends:
+      service: tmpl
+    labels:
+      - 'traefik.enable=true'
+      - 'traefik.http.routers.rst-rtr.rule=Host(`rst.example`)'
+EOF
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services/rst/compose.yaml#rst-rtr: no outer gate"* ]]
+    rm -r "${FIXTURE}/services/rst"
+
+    write_app svc 'traefik.http.routers.svc-rtr.rule=Host(`svc.example`)' \
+        'traefik.http.routers.svc-rtr.middlewares=chain-auth@file'
+    # Removing a service with `!reset null` is supported.
+    printf -- '---\nservices:\n  svc: !reset null\n' >"${FIXTURE}/services/svc/compose.srv.yaml"
+    check_fixture
+    [ "${status}" -eq 0 ]
+
+    printf -- "---\nservices: !override\n  svc:\n    image: example.invalid/app\n    labels:\n      - 'traefik.enable=true'\n      - 'traefik.http.routers.svc-rtr.rule=Host(\`svc.example\`)'\n" \
+        >"${FIXTURE}/services/svc/compose.srv.yaml"
+    check_fixture
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"services: !override is not supported"* ]]
+}

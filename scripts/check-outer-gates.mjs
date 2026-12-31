@@ -95,10 +95,18 @@ function serviceLabelsOf(path) {
     if (readYaml(path, "has(\"include\")") === true) {
         throw new Error(`${path}: top-level include is not supported; inline the services or extend them`);
     }
+    // Compose's reset processor also honours these tags on the services map
+    // itself; a whole-map replacement is not modelled, so it fails closed.
+    const servicesTag = readYaml(path, ".services | tag");
+    if (servicesTag === "!override" || servicesTag === "!reset") {
+        throw new Error(`${path}: services: ${servicesTag} is not supported; tag individual services instead`);
+    }
     const services = readYaml(path).services ?? {};
     const labelTags = readYaml(path, "(.services // {}) | map_values(.labels | tag)");
     const serviceTags = readYaml(path, "(.services // {}) | map_values(tag)");
     return new Map(Object.keys(services).map((name) => {
+        // `svc: !reset` (often `!reset null`) removes the service; nothing to resolve.
+        if (serviceTags[name] === "!reset") return [name, { labels: new Map(), tag: labelTags[name], serviceTag: "!reset" }];
         assertNoLabelFile(path, name, new Set([`${path}#${name}`]));
         return [
             name,
@@ -129,11 +137,17 @@ function resolvedLabels(path, name, seen) {
     const service = (readYaml(path).services ?? {})[name];
     if (!service) throw new Error(`${path}: cannot resolve extends ${path}#${name}`);
     const labels = toLabelMap(service.labels);
-    const parent = typeof service.extends === "string" ? { service: service.extends } : service.extends;
-    if (!parent) return labels;
-    // `labels: !reset` or `!override` at any step drops what it would inherit.
+    // Compose interpolates list-form label keys, so `${PREFIX:-traefik}.http...`
+    // can render into a router this check would not see.
+    for (const key of labels.keys()) {
+        if (key.includes("$")) throw new Error(`${path}: service ${name} has an interpolated label key (${key}); write it literally`);
+    }
+    // `labels: !reset` discards its payload and what it would inherit;
+    // `!override` keeps its payload and drops only the inherited labels.
     const tag = readYaml(path, "(.services // {}) | map_values(.labels | tag)")[name];
-    if (tag === "!reset" || tag === "!override") return labels;
+    if (tag === "!reset") return new Map();
+    const parent = typeof service.extends === "string" ? { service: service.extends } : service.extends;
+    if (!parent || tag === "!override") return labels;
     const parentPath = parent.file ? resolve(dirname(path), parent.file) : path;
     const id = `${parentPath}#${parent.service}`;
     if (seen.has(id) || !existsSync(parentPath)) throw new Error(`${path}: cannot resolve extends ${id}`);
