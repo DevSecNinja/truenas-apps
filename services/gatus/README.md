@@ -67,7 +67,7 @@ A sidecar endpoint without `gatus.alerts` still appears on the status page but n
 
 Gatus resolves hostnames through Docker's embedded DNS (`127.0.0.11`), which forwards to the UniFi gateway. Names that exist only in the NAS Unbound records (`services/adguard/config/unbound/conf.d/a-records.conf`) fail with `no such host`. Sidecar endpoints avoid this by setting `gatus.url` to Traefik's monitoring IP with a `Host` header. Without a `gatus.url` label, the sidecar falls back to probing `https://<host>` and hits the same lookup failure.
 
-The `traefik-ext - HTTP` and `adguard-ext - HTTP` endpoints need the real hostname for TLS SNI and the certificate-expiry condition. They set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"`, which resolves through NAS AdGuard and Unbound.
+The `traefik-ext - HTTP` and `adguard-ext - HTTP` endpoints need the real hostname for TLS SNI and the certificate-expiry condition. They set a per-endpoint `client.dns-resolver: "udp://${IP_SVLNAS}:53"`, which resolves through NAS AdGuard and Unbound. Both checks are paused with `enabled: false` while svlazext stays deallocated (Q317); delete that line to turn them back on.
 
 - Both checks also fail while NAS AdGuard is down. AdGuard has its own check; when all three are red, start with AdGuard.
 - There is no container-wide `dns:` override, so SMTP and webhook delivery never depend on AdGuard.
