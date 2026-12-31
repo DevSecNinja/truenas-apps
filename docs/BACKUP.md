@@ -442,7 +442,8 @@ If vm-pool fails:
 1. Replace the failed SSD and create a new `vm-pool` pool
 2. Create the `vm-pool/apps` dataset (with encryption — see [Disaster Recovery § Step 1](DISASTER-RECOVERY.md#step-1-create-zfs-datasets))
 3. Create a one-time Replication Task in reverse: `archive-pool/replication/vm-pool` → `vm-pool`
-4. Continue with [Disaster Recovery § Step 2](DISASTER-RECOVERY.md#step-2-create-users-and-groups) onward
+4. After the reverse replication finishes, make each restored VM zvol thick again, because the replicas carry no reservation: `sudo zfs set refreservation=auto vm-pool/PATH/TO/ZVOL`. See [Replica zvols Without Reservations](STORAGE.md#replica-zvols-without-reservations).
+5. Continue with [Disaster Recovery § Step 2](DISASTER-RECOVERY.md#step-2-create-users-and-groups) onward
 
 ---
 
