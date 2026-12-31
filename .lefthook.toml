@@ -150,6 +150,11 @@ glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tes
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dns-diagnostics"
 glob = ["scripts/dns-diagnostics.sh", "services/adguard/compose.yaml", "services/adguard/config/unbound/**", "tests/dns-diagnostics/**", "tests/setup_libs.sh"]
 
+[pre-commit.commands.storage-report-tests]
+# Stubbed zpool, zfs, docker and du checks for the read-only scripts/storage-report.sh.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/storage-report"
+glob = ["scripts/storage-report.sh", "tests/storage-report/**", "tests/setup_libs.sh"]
+
 # Keep the vendored scripts/lib/** out of the shared shellcheck and shfmt hooks.
 [pre-commit.commands.shellcheck]
 exclude = ["scripts/lib/**"]
