@@ -59,11 +59,14 @@ services:
         done
         # Optional client pins for the scale and bridge routers. Empty keeps
         # the TEST-NET default, which matches no client. Anything else must be
-        # one dotted IPv4 address; the router appends /32 itself.
+        # one dotted IPv4 address (octets 0-255, no leading zeros), because
+        # Traefik drops a router whose ClientIP it cannot parse. The router
+        # appends /32 itself.
+        octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
         for name in YOW_SCALE_CLIENT_IP YOW_BRIDGE_CLIENT_IP; do
           value="$(printenv "$${name}" || true)"
           [ -z "$${value}" ] && continue
-          if ! echo "$${value}" | grep -Eqx '([0-9]{1,3}\.){3}[0-9]{1,3}'; then
+          if ! echo "$${value}" | grep -Eqx "$${octet}\.$${octet}\.$${octet}\.$${octet}"; then
             echo "ERROR: $${name} must be one IPv4 address without a prefix length" >&2
             exit 1
           fi
@@ -241,9 +244,11 @@ services:
       - ./backups:/backup-data
 
 networks:
-  # Internal: YOW has no direct internet route (daily sync needs none). Traefik
-  # joins it for the routers above and carries the id.${DOMAINNAME} alias, so
-  # YOW reaches the Pocket ID issuer for OIDC sign-in through Traefik.
+  # Internal: YOW has no direct internet route (daily sync needs none). The
+  # separately reviewed activation change adds Traefik to this network, with
+  # the id.${DOMAINNAME} alias so YOW reaches the Pocket ID issuer for OIDC
+  # through Traefik. A blocked candidate adds no network dependency to shared
+  # Traefik (docs/ARCHITECTURE.md, Networking: Per-Service Isolation).
   yourownweigh-frontend:
     name: yourownweigh-frontend
     enable_ipv6: false

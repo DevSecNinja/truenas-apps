@@ -29,9 +29,9 @@ sends its readings over Wi-Fi to YOW on svlnas instead of to Withings.
 
 - `services/yourownweigh/compose.yaml`: init, app and backup.
 - `services/yourownweigh/secret.sops.env`: encrypted secrets.
-- `services/traefik/compose.yaml`: Traefik joins the external
-    `yourownweigh-frontend` network with alias `id.${DOMAINNAME}`;
-    `traefik-init` also creates `acme-ec256.json`.
+- `services/traefik/compose.yaml`: `traefik-init` also creates
+    `acme-ec256.json`. Traefik does not join `yourownweigh-frontend` yet; the
+    [activation change](#activation-change) adds it.
 - `services/traefik/config/traefik.yml`: certificate resolver
     `dns-cloudflare-ec256`.
 - `services/traefik/config/rules/tls-options.yml`: TLS option
@@ -68,7 +68,7 @@ All images are digest-pinned in Compose.
 
 | Container | Image | Identity and isolation |
 | - | - | - |
-| `yourownweigh-init` | `docker.io/library/busybox:1.38.0` | Root one-shot, `network_mode: none`, read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME` or `DB_ENC_PASSPHRASE` and a client IP that is not one dotted IPv4 address. Then creates and chowns `./data` and `./backups/db-backup` to `3155:3155`, mode `u=rwX,g=,o=`. Never touches `./config` (there is none) |
+| `yourownweigh-init` | `docker.io/library/busybox:1.38.0` | Root one-shot, `network_mode: none`, read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Rejects an empty, `GENERATE` or `CHANGE_ME` `DOMAINNAME` or `DB_ENC_PASSPHRASE` and a client IP that is not one dotted IPv4 address (octets 0 to 255, no leading zeros). Then creates and chowns `./data` and `./backups/db-backup` to `3155:3155`, mode `u=rwX,g=,o=`. Never touches `./config` (there is none) |
 | `yourownweigh` | `ghcr.io/yourownweigh/yourownweigh:0.6.1` | `user: 3155:3155`, read-only root, `cap_drop: ALL`, tmpfs `/tmp` (`noexec`, 16 MB), `HOME=/tmp`, memory `${MEM_LIMIT:-256m}`, PIDs `100`. Listens on `:8080` (dashboard, Sync API, bridge) and `:8081` (scale-only listener). Health check: `node` fetches `http://127.0.0.1:8080/health` |
 | `yourownweigh-db-backup` | `docker.io/tiredofit/db-backup:4.1.100` | One-shot after `yourownweigh` is healthy, `network_mode: none`. s6 starts as root with a writable root, keeps `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`, `SETPCAP`, then drops the backup process to `3155:3155`. See [Database Backup](#database-backup) |
 
@@ -82,7 +82,7 @@ ID OIDC configured in **YOW Admin → OIDC Sign-In**:
 
 | Setting | Value |
 | - | - |
-| Issuer | `https://id.${DOMAINNAME}`, reached through Traefik's alias on `yourownweigh-frontend` |
+| Issuer | `https://id.${DOMAINNAME}`, reached through Traefik's alias on `yourownweigh-frontend` (added by the [activation change](#activation-change)) |
 | Redirect URI | `https://yow.${DOMAINNAME}/login/oidc/callback` |
 | Password sign-in | Off for every account except one admin |
 | Fallback | That admin keeps a password, stored in Bitwarden |
@@ -117,8 +117,9 @@ and a response under 1000 ms, with email and custom alerts.
 **Client IP pins.** Both pinned routers default to `192.0.2.1/32` (TEST-NET-1),
 which matches no client. They stay closed until `YOW_SCALE_CLIENT_IP` or
 `YOW_BRIDGE_CLIENT_IP` is set in `secret.sops.env`. `yourownweigh-init` rejects
-a non-empty value that is not one dotted IPv4 address; the router appends `/32`
-itself.
+a non-empty value that is not one dotted IPv4 address with octets from 0 to 255
+and no leading zeros, because Traefik drops a router whose `ClientIP` it cannot
+parse. The router appends `/32` itself.
 
 **Homepage.** Group **IoT**, name **YourOwnWeigh**, upstream's logo pinned to
 commit `f649954860d315624e365972dfddabf306aa28fd`, description "Local Withings
@@ -138,7 +139,7 @@ flowchart LR
 
 | Network | Type | Members and purpose |
 | - | - | - |
-| `yourownweigh-frontend` | `internal: true` | `yourownweigh` and Traefik. Traefik carries alias `id.${DOMAINNAME}`, so YOW reaches the Pocket ID issuer for OIDC through Traefik. No internet route; daily sync needs none |
+| `yourownweigh-frontend` | `internal: true` | `yourownweigh` only while the app is a blocked candidate. The [activation change](#activation-change) adds Traefik with alias `id.${DOMAINNAME}`, so YOW reaches the Pocket ID issuer for OIDC through Traefik. No internet route; daily sync needs none |
 
 The scale needs these settings outside this repository:
 
@@ -504,10 +505,18 @@ restore, a real scale's readings, or deployment on svlnas.
 <!-- dprint-ignore -->
 !!! danger "Do not execute until the adoption gate clears"
     None of the steps below may run while the
-    [Adoption Gate](#adoption-gate-2026-12-30) is blocked. Traefik references
-    `yourownweigh-frontend` as an external network that only this stack
-    creates, so merging before the first deploy makes every Traefik redeploy
-    fail until the network exists.
+    [Adoption Gate](#adoption-gate-2026-12-30) is blocked.
+
+### Activation Change
+
+A blocked candidate adds no network dependency to shared Traefik
+([Networking: Per-Service Isolation](../ARCHITECTURE.md#networking-per-service-isolation)).
+Once the gate clears, a separately reviewed PR adds `yourownweigh-frontend` to
+the `traefik` service in `services/traefik/compose.yaml`, with alias
+`id.${DOMAINNAME}`, and declares it there as an external network. Until then
+the routers in this stack have no path from Traefik. Merge that PR only
+together with the rollout below: from that point, every Traefik redeploy needs
+the network, which only this stack creates.
 
 ### Before Merge
 

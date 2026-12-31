@@ -137,11 +137,6 @@ services:
       victoria-frontend:
       vector-frontend:
       victoria-mcp:
-      # Internal network: YourOwnWeigh reaches the Pocket ID issuer for OIDC
-      # sign-in through Traefik here (it has no route out).
-      yourownweigh-frontend:
-        aliases:
-          - id.${DOMAINNAME}
     security_opt:
       - no-new-privileges=true
     cap_drop:
@@ -379,8 +374,4 @@ networks:
     external: true
   victoria-mcp:
     name: victoria-mcp
-    external: true
-  # Internal network owned by the YourOwnWeigh stack.
-  yourownweigh-frontend:
-    name: yourownweigh-frontend
     external: true

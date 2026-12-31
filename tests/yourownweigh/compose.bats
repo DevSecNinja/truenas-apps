@@ -38,8 +38,10 @@ run_init() {
 
     run yq -r '.networks."yourownweigh-frontend".internal' "${COMPOSE}"
     assert_output 'true'
+    # A blocked candidate adds no network dependency to shared Traefik; the
+    # activation change adds Traefik here.
     run network_members "${REPO_ROOT}" yourownweigh-frontend
-    assert_output 'traefik/traefik,yourownweigh/yourownweigh'
+    assert_output 'yourownweigh/yourownweigh'
     run jq -r '.apps.yourownweigh.account_id' "${REPO_ROOT}/truenas-apps.json"
     assert_output '3155'
 }
@@ -108,14 +110,25 @@ run_init() {
     assert_output --partial 'requires a populated DB_ENC_PASSPHRASE'
 
     local ip
-    for ip in 192.168.1.20/32 192.168.1 any '10.0.0.1 '; do
+    for ip in 192.168.1.20/32 192.168.1 any '10.0.0.1 ' 999.1.1.1 256.0.0.1 192.168.01.1; do
         run_init DOMAINNAME=example.invalid DB_ENC_PASSPHRASE=abc YOW_SCALE_CLIENT_IP="${ip}"
         assert_failure
         assert_output --partial 'YOW_SCALE_CLIENT_IP must be one IPv4 address'
     done
-    run_init DOMAINNAME=example.invalid DB_ENC_PASSPHRASE=abc YOW_BRIDGE_CLIENT_IP=0.0.0.0/0
-    assert_failure
-    assert_output --partial 'YOW_BRIDGE_CLIENT_IP must be one IPv4 address'
+    for ip in 0.0.0.0/0 300.1.1.1 10.0.0.00; do
+        run_init DOMAINNAME=example.invalid DB_ENC_PASSPHRASE=abc YOW_BRIDGE_CLIENT_IP="${ip}"
+        assert_failure
+        assert_output --partial 'YOW_BRIDGE_CLIENT_IP must be one IPv4 address'
+    done
+}
+
+@test "init accepts every valid dotted IPv4 address" {
+    local octet ip
+    octet="$(yq -r '.services."yourownweigh-init".command[2]' "${COMPOSE}" | sed -n "s/^octet='\(.*\)'$/\1/p")"
+    [ -n "${octet}" ]
+    for ip in 0.0.0.0 10.0.0.1 192.168.1.20 172.16.254.99 255.255.255.255 100.64.9.250; do
+        echo "${ip}" | grep -Eqx "${octet}\.${octet}\.${octet}\.${octet}" || fail "valid ${ip} rejected"
+    done
 }
 
 @test "the backup sidecar writes encrypted dumps under ./backups for the dccd check" {
