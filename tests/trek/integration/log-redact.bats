@@ -14,6 +14,12 @@ setup() {
 }
 
 teardown() {
+	# A pipeline the SIGTERM test spawned must never outlive it, even when an
+	# assertion fails before the test signals it.
+	if [ -n "${SPAWNED_PGID:-}" ]; then
+		kill -KILL -- "-${SPAWNED_PGID}" 2>/dev/null || true
+		wait "${SPAWNED_PGID}" 2>/dev/null || true
+	fi
 	trek_teardown
 }
 
@@ -47,6 +53,12 @@ write_node_stub() {
 
 	redact 'POST /api/doc-sync/Ab-Cd_Ef0123456789GhIjKlMnOpQrStUv/0123456789abcdef0123456789abcdef 500 9ms ip=192.0.2.10'
 	assert_output 'POST /api/doc-sync/[REDACTED]/[REDACTED] 500 9ms ip=192.0.2.10'
+
+	# TREK logs the raw path, so a percent-encoded octet must not split a token.
+	redact 'GET /api/auth/invite/0123456789abcde%660123456789abcdef 404 2ms ip=192.0.2.10'
+	assert_output 'GET /api/auth/invite/[REDACTED] 404 2ms ip=192.0.2.10'
+	redact 'GET /api/shared/%41%42%43%44%45%46%47%48%49%4A%4B%4C%4D%4E%4F%50%51%52%53%54%55%56%57%58%59%5A%61%62%63%64%65%66 404 2ms ip=x'
+	assert_output 'GET /api/shared/[REDACTED] 404 2ms ip=x'
 }
 
 @test "log redaction: query strings, bearer credentials and TREK token formats" {
@@ -82,6 +94,9 @@ write_node_stub() {
 	assert_success
 	assert_line 'set -o pipefail'
 	assert_line --partial 'exec sed -u -E -f '
+	# dccd recreates the app when the startup-loaded rules change.
+	assert_compose_value '.services.trek.labels[] | select(test("^config.sha256="))' 'config.sha256=${CONFIG_HASH:-}'
+	assert_compose_value '[.services[].labels[]? | select(test("^config.watch="))] | join(",")' 'config.watch=config'
 }
 
 @test "pipeline: output is redacted and node's exit status becomes the container's" {
@@ -95,7 +110,7 @@ write_node_stub() {
 }
 
 @test "pipeline: SIGTERM to the process group lets node finish and sed flush its last lines" {
-	local script out pid status=0 i
+	local script out pid rc=0 i
 	script="$(trek_command_script)"
 	out="${BATS_TEST_TMPDIR}/out"
 	# Like TREK: handle SIGTERM, log while shutting down, then exit 0. The stub's
@@ -106,8 +121,10 @@ echo ready
 while :; do sleep 0.1; done'
 
 	# dumb-init runs its child in a new session and signals that process group.
-	PATH="${STUB_BIN}:${PATH}" setsid bash -c "${script}" >"${out}" 2>&1 &
+	# No inherited Bats descriptors, so a stray pipeline cannot hold the suite open.
+	PATH="${STUB_BIN}:${PATH}" setsid bash -c "${script}" >"${out}" 2>&1 </dev/null 3>&- &
 	pid=$!
+	SPAWNED_PGID="${pid}"
 	for i in $(seq 50); do
 		grep -qs '^ready$' "${out}" && break
 		sleep 0.1
@@ -116,8 +133,16 @@ while :; do sleep 0.1; done'
 	assert_equal "$(ps -o pgid= -p "${pid}" | tr -d ' ')" "${pid}"
 
 	kill -TERM -- "-${pid}"
-	wait "${pid}" || status=$?
-	assert_equal "${status}" 0
+	# Deadline: the shutdown must finish within 10 seconds.
+	for i in $(seq 100); do
+		kill -0 "${pid}" 2>/dev/null || break
+		sleep 0.1
+	done
+	run kill -0 "${pid}"
+	assert_failure
+	wait "${pid}" || rc=$?
+	SPAWNED_PGID=
+	assert_equal "${rc}" 0
 	run cat "${out}"
 	assert_output "$(printf '%s\n' ready 'GET /api/auth/invite/[REDACTED] 429 1ms ip=x' 'shutdown complete')"
 }

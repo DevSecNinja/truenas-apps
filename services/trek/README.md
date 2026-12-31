@@ -237,7 +237,7 @@ node --require tsconfig-paths/register dist/index.js 2>&1 |
 | Match | Output |
 | - | - |
 | A query string: `?` followed by characters other than whitespace, quotes or angle brackets | `?[REDACTED]` |
-| A path segment of 32 or more `[A-Za-z0-9_-]` characters, also before an extension such as `.ics`; adjacent segments loop | `/[REDACTED]` |
+| A path segment of 32 or more `[A-Za-z0-9_-]` characters or percent-encoded octets (`%66` counts as one), also before an extension such as `.ics`; adjacent segments loop | `/[REDACTED]` |
 | `Bearer <credential>` | `Bearer [REDACTED]` |
 | TREK's `trek_` and `trekoa_` hex token formats, anywhere in a line | `trek_[REDACTED]`, `trekoa_[REDACTED]` |
 
@@ -253,10 +253,26 @@ TREK also writes every console line, unredacted, to `data/logs/trek.log`
 `/app/server/data -> /app/data` symlink resolves that path to
 `/app/data/logs`, inside the persistent `./data/app` mount. A tmpfs at
 `/app/data/logs` (`noexec,nosuid`, `64m`, owned by the app identity, mode
-`0700`) keeps the file in memory only. It never reaches the dataset, ZFS
-snapshots or backups, and a container restart discards it. Audit events stay
+`0700`) keeps new lines in memory only. They never reach the dataset, ZFS
+snapshots or backups, and a container restart discards them. Audit events stay
 in TREK's database (the admin audit log); only the plain-text file copy is
 ephemeral.
+
+The tmpfs only hides files written before this change; it does not remove
+them. `./data/app/logs/trek.log*` from earlier runs stays on the dataset with
+its raw lines, outside TREK's rotation, so it keeps reaching new snapshots and
+backups until it is removed. Removing it is an owner step after the deploy:
+
+```sh
+sudo rm -f -- /mnt/vm-pool/apps/services/trek/data/app/logs/trek.log*
+```
+
+Snapshots and backups taken before that keep their copies until they age out
+under their normal retention. Destroying them earlier is a separate owner
+decision, because they also hold the database and keys of that recovery point.
+
+dccd recreates `trek` when the rules change: the service carries
+`config.sha256=${CONFIG_HASH:-}`, and `trek-db-backup` sets `config.watch=config`.
 
 #### Limitations
 
@@ -715,6 +731,7 @@ These items are tracked after merge; none blocks merging PR #954.
 | Post-setup backup | Operator, step 6 | New job `01` receipt and encrypted pair created after setup |
 | Live sign-in, denial, and logout | Optional | Not required (user decision 2026-12-12) |
 | Log redaction on the host | Operator, after the [log redaction](#log-redaction) change merges | Tested with rootless Podman only; check `docker logs trek` and VictoriaLogs for `[REDACTED]` path tokens, and that `/app/data/logs` is a tmpfs |
+| Old `trek.log*` files | Owner, after the log redaction deploy | Remove `./data/app/logs/trek.log*` from the dataset ([Log Redaction](#log-redaction)); older snapshots and backups age out under their retention |
 
 Pocket ID's separate backup exception (**2026-12-21**) covers Pocket ID only.
 Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
