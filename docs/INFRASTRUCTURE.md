@@ -400,7 +400,7 @@ An SMB password is still required when SSH is public-key-only.
 | 3109 | `svc-app-dozzle` | dozzle, dozzle-init | No |
 | 3119 | `svc-app-drawio` | drawio | No |
 | 3104 | `svc-app-echo` | echo-server | No |
-| 3103 | `svc-app-gatus` | gatus, gatus-db-backup | No |
+| 3103 | `svc-app-gatus` | gatus, gatus-sidecar, gatus-db-backup; gatus-init ownership target | No |
 | 3102 | `svc-app-homepage` | homepage, homepage-init | Yes (`./config`) |
 | 3106 | `svc-app-immich` | immich-server, immich-ml, immich-init | No |
 | 3130 | `svc-app-karakeep` | karakeep, karakeep-workers, karakeep-meilisearch, karakeep-init, karakeep-db-backup | No |
