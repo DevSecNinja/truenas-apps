@@ -101,7 +101,7 @@ flowchart TD
 | Service | Image | Isolation |
 | - | - | - |
 | `trek` | `docker.io/mauriceboe/trek:5.3.0` | Direct non-root Node with dumb-init; bypasses root-only chown/gosu startup; read-only root, no capabilities, private `/tmp` |
-| `trek-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | No network; read-only source; writable-root s6 risk conditionally [accepted until 2026-12-22](#temporary-backup-risk-exception-2026-11-22); owner review due |
+| `trek-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | No network; read-only source; writable-root s6 risk conditionally [accepted until 2027-01-13](#temporary-backup-risk-exception-2026-11-22) (renewed by D172); owner review due |
 | `trek-init` | `docker.io/library/busybox:1.38.0` | Root one-shot; no network; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE` |
 
 All three have no Compose profile, so `dccd.sh` deploys them normally once
@@ -114,7 +114,7 @@ and sets `/data` to `0700`; never `./config`. The app uses direct `user:`, not P
 Backup pre-init verifies image-local `trekbackup` with the same identity; s6 manages output ownership.
 Its writable root and added `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID`, and `KILL`
 are covered only by the [scoped backup exception](#temporary-backup-risk-exception-2026-11-22)
-until **2026-12-22**; no broader privilege approval is granted.
+until **2027-01-13** (renewed by D172); no broader privilege approval is granted.
 
 Only the app joins `trek-frontend` and the internal `api-trek` network; no host port is
 published. Readiness is `/api/health/ready` on container port `3000`. Shared Traefik joins
@@ -548,11 +548,11 @@ This is an operational choice, not a merge blocker.
     administrator, users, trips, original keys, and uploads.
 
 7. @DevSecNinja reviews the [TREK backup exception](#temporary-backup-risk-exception-2026-11-22)
-    **by 2026-12-22**. The exception has no automatic renewal. Deploying after
-    2026-12-22 without the owner renewing or replacing it runs the backup job
-    outside an accepted exception. The adopted `5.3.0` app image also triggers
-    the exception's immediate-review clause, because the job now backs up a
-    `5.3.0` database.
+    **by 2027-01-13** (renewed by D172). The exception has no automatic renewal.
+    Deploying after 2027-01-13 without the owner renewing or replacing it runs
+    the backup job outside an accepted exception. The adopted `5.3.0` app image
+    also triggers the exception's immediate-review clause, because the job now
+    backs up a `5.3.0` database.
 
 ### Post-Merge Checks
 
@@ -560,14 +560,14 @@ These items are tracked after merge; none blocks merging PR #954.
 
 | Item | Owner / timing | Notes |
 | - | - | - |
-| Backup exception review | @DevSecNinja, by 2026-12-22 | Immediate review also due for the `5.3.0` image change; see step 7 |
+| Backup exception review | @DevSecNinja, by 2027-01-13 (renewed by D172) | Immediate review also due for the `5.3.0` image change; see step 7 |
 | Empty-database registration denial | Done synthetically; host check in step 4 | App returned `403` in the December 12 synthetic run; step 4 also checks the Traefik route on the host |
 | Target-host coordinated recovery | Operator, step 6 | Database, original keys, and uploads from one post-setup recovery point |
 | Real-container retention drill | Done synthetically; optional on host | Real `4.9.2` job removed only the 49-hour pair in the December 12 synthetic run |
 | Post-setup backup | Operator, step 6 | New job `01` receipt and encrypted pair created after setup |
 | Live sign-in, denial, and logout | Optional | Not required (user decision 2026-12-12) |
 
-Pocket ID's separate backup exception (**2026-12-21**) covers Pocket ID only.
+Pocket ID's separate backup exception (**2027-01-13**, renewed by D172) covers Pocket ID only.
 Do not rotate `ENCRYPTION_KEY` or `DB_ENC_PASSPHRASE`.
 
 ### Dawarich Integration Setup
@@ -937,7 +937,7 @@ zero npm/Go HIGH/CRITICAL**. Not global zero-CVE clearance or proof every raw fi
 | Image | Maintenance / confidence | Remaining gate |
 | - | - | - |
 | BusyBox `1.38.0` | Unknown / medium | Cleared by the owner on 2026-12-12 ("Image is cleared."). The same `fd8d9…` digest is pinned in 23 compose files in this repository. A broader exact-build maintenance/delivery review was not done |
-| nfrastack/db-backup `4.9.2` | Unmaintained tag / high | Unsupported; exact backup-job risk conditionally [accepted until 2026-12-22](#temporary-backup-risk-exception-2026-11-22), no automatic renewal; owner review due |
+| nfrastack/db-backup `4.9.2` | Unmaintained tag / high | Unsupported; exact backup-job risk conditionally [accepted until 2027-01-13](#temporary-backup-risk-exception-2026-11-22) (renewed by D172), no automatic renewal; owner review due |
 | TREK `5.1.4` | Partial / medium | Superseded by the adopted `5.3.0`; kept as history |
 
 The November 21 `dpkg` inventory confirmed apt/libapt `3.0.4` and zlib `1:1.3.dfsg+really1.3.1-1+deb13u1`:
@@ -970,9 +970,9 @@ elevated-executable/`AT_SECURE` paths or Power8 rather than AMD64. Neither clear
 TREK still pins `fd8d9…`, not Pocket's reviewed `a46257…` BusyBox build.
 
 Pocket's [versioned backup exception](https://github.com/DevSecNinja/truenas-apps/blob/eafb8839edce0e48fdd7b0bc0f7cf8dee5189903/services/pocket-id/README.md#temporary-backup-risk-exception-2026-11-21)
-expires **2026-12-21**, is Pocket-only, and cannot be inherited by TREK.
+expired **2026-12-21** (renewed by D172 to **2027-01-13**), is Pocket-only, and cannot be inherited by TREK.
 TREK instead has its own [November 22 backup-only acceptance](#temporary-backup-risk-exception-2026-11-22)
-until **2026-12-22**; the shared evidence is not itself approval.
+until **2027-01-13** (renewed by D172); the shared evidence is not itself approval.
 The November 21 review of then-latest backup
 [`5.0.11`](https://github.com/nfrastack/db-backup/blob/5.0.11/src/internal/database/engine/sqlite/sqlite.go)
 found independent `*sql.DB` source queries: `BEGIN`/`COMMIT` wrap output, not a hot-source
@@ -989,6 +989,15 @@ The **coordinator**, not the user quote, defines the exact scope below and the
 **30-day review/expiry of 2026-12-22**, with **no automatic renewal**.
 Only unsupported/unpatched maintenance and residual dated findings for this
 backup job/artifact/platform/privileges are accepted; not deployment or production coverage.
+
+**Renewal 2026-12-31 (D172):** @DevSecNinja, **2026-12-31**, verbatim:
+"D172 yes". This renews the exception unchanged until **2027-01-13**, the
+same expiry as the warehouse backup exception
+([#1342](https://github.com/DevSecNinja/truenas-apps/pull/1342)), with no
+automatic renewal. The exact scope, findings and residual risk below are
+unchanged. The original 2026-12-22 expiry lapsed before this renewal, so
+backups between those dates ran outside an accepted exception. The renewal
+does not by itself record the `5.3.0` immediate review below.
 
 **Exact artifact:** `docker.io/nfrastack/db-backup:4.9.2`, SHA256 identities:
 
@@ -1008,8 +1017,8 @@ of decrypted verification scratch before the success message.
 These wrapper changes alter no backup artifact, path, engine, network, or
 privileges and grant no new exception.
 The commit/hash above remain the historical proof, not the revised wrapper's
-hash or evidence of a new runtime validation. The original acceptance and
-**2026-12-22** expiry remain unchanged.
+hash or evidence of a new runtime validation. PR #954 left the original
+acceptance and expiry unchanged; D172 later renewed the expiry to **2027-01-13**.
 Wrapper-owned post-verification retention now replaces v4 `DEFAULT_CLEANUP_TIME=2880` cleanup.
 This changed retention behavior does not renew, extend, or broaden the exception;
 @DevSecNinja must review it as part of exception review.
@@ -1058,7 +1067,7 @@ The [5.0.11 SQLite source](https://github.com/nfrastack/db-backup/blob/5.0.11/sr
 uses independent source queries; output `BEGIN`/`COMMIT` is not a coherent live snapshot.
 No blind v5/latest upgrade or custom runner is approved.
 
-**Owner/action:** @DevSecNinja must review **by 2026-12-22**: choose a maintained
+**Owner/action:** @DevSecNinja must review **by 2027-01-13** (renewed by D172): choose a maintained
 compatible upstream artifact with exact-artifact/current-inventory scan and coherent full-schema
 SQLite, users/trips, OIDC/original-key and uploads recovery, retention and fail-closed proof;
 an explicitly reviewed new dated exception; or controlled rollback/retirement preserving recovery.
@@ -1075,8 +1084,8 @@ engine, network, and privileges are unchanged, but the job now backs up a
 `5.3.0` database (`5.2.0` migrates the database on first start and `5.2.2`
 adds two columns). Under the clause above, this changed image requires
 immediate owner review. This update does not extend, renew, or broaden the
-exception, and its **2026-12-22** expiry stands. Deploying after 2026-12-22
-without @DevSecNinja renewing or replacing the exception would run the backup
+exception. D172 later renewed its expiry to **2027-01-13**. Deploying after
+2027-01-13 without @DevSecNinja renewing or replacing the exception would run the backup
 job outside an accepted exception. See [post-merge step 7](#post-merge-deployment).
 
 ## Upgrade Notes

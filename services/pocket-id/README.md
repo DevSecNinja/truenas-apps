@@ -408,6 +408,14 @@ and residual dated-findings uncertainty for **Pocket ID backup only**.
 It covers the backup job only; app/init clearance and the
 [bootstrap decision](#bootstrap-decision-2026-11-22) are separate records.
 
+**Renewal 2026-12-31 (D172):** @DevSecNinja, **2026-12-31**, verbatim:
+"D172 yes". This renews the exception unchanged until **2027-01-13**, the
+same expiry as the warehouse backup exception
+([#1342](https://github.com/DevSecNinja/truenas-apps/pull/1342)), with no
+automatic renewal. Scope, findings and residual risk below are unchanged.
+The original 2026-12-21 expiry lapsed before this renewal, so backups between
+those dates ran outside an accepted exception.
+
 The approval originated on November 21. The November 22 environment change
 removed inherited app secrets/domain from the backup job: a least-secret
 reduction, not a new or broader exception. The scope below includes that reduction.
@@ -460,7 +468,7 @@ review and actual coherent full-schema live-SQLite, same-key/JWKS encrypted
 recovery, retention and fail-closed tests.
 
 **Owner/action:** the Compose TODO assigns **@DevSecNinja** review **before
-2026-12-21**, tracked in [#1008](https://github.com/DevSecNinja/truenas-apps/issues/1008).
+2027-01-13** (renewed by D172), tracked in [#1008](https://github.com/DevSecNinja/truenas-apps/issues/1008).
 Record a qualified replacement, a fresh explicit exception review,
 or controlled rollback/retirement preserving independent recovery.
 Expiry removes exception clearance for first or continued use; it does **not

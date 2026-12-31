@@ -1098,7 +1098,7 @@ read-write mounts, `immutable` mode or arbitrary sleeps.
 
 The unsupported 4.9.2 tag is conditionally accepted only under the
 [backup-only exception](services/pocket-id.md#temporary-backup-risk-exception-2026-11-21),
-with review before **2026-12-21**, no automatic renewal and no other-stack
+with review before **2027-01-13** (renewed by D172), no automatic renewal and no other-stack
 coverage. Synthetic recovery/JWKS/retention proof does not establish real
 passkey/client recovery. For a rebuild, follow the
 [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook),
@@ -1737,12 +1737,12 @@ provision. Backups are deployment-triggered.
 
 The owner created the dedicated TREK Pocket ID client on 2026-12-12; live
 sign-in checks are optional post-deploy checks. Pocket's backup exception
-expires **2026-12-21** and covers **Pocket ID only**. TREK's unsupported `4.9.2`
+expires **2027-01-13** (renewed by D172) and covers **Pocket ID only**. TREK's unsupported `4.9.2`
 backup-job risk is separately
-[accepted on 2026-11-22 until 2026-12-22](services/trek.md#temporary-backup-risk-exception-2026-11-22),
+[accepted on 2026-11-22 and renewed by D172 until 2027-01-13](services/trek.md#temporary-backup-risk-exception-2026-11-22),
 only within that exact artifact/platform/job/privilege scope, with no automatic renewal.
 Owner @DevSecNinja must review by expiry; expiry removes exception clearance
-but does not automatically stop backups. Deploying after 2026-12-22 without
+but does not automatically stop backups. Deploying after 2027-01-13 without
 a renewed or replacement exception runs the job outside an accepted exception.
 The app image change to `5.3.0` also triggers the exception's immediate-review
 clause, because the job now backs up a `5.3.0` database.
@@ -2128,7 +2128,7 @@ The 2026-11-21 synthetic full recovery against `5.1.4` succeeded, but did not
 exercise production storage recovery or live provider/proxy/SSO. A target-host
 coordinated recovery check is a [post-merge check](services/trek.md#post-merge-checks).
 Only the [scoped backup exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
-conditionally clears that backup risk until **2026-12-22**, and the `5.3.0`
+conditionally clears that backup risk until **2027-01-13** (renewed by D172), and the `5.3.0`
 app image change requires its immediate owner review.
 
 ---

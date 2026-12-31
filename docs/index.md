@@ -82,7 +82,7 @@ production passkey identity provider on svlnas. [Traefik Forward Auth](services/
 offers it next to Entra ID, and Dozzle, AirTrail, Dawarich and TREK sign in
 with it natively. The [adoption review](services/pocket-id.md#current-adoption-review-2026-11-22)
 records scoped app/init clearance and the backup-only exception requiring
-review before **2026-12-21**, with no automatic renewal.
+review before **2027-01-13** (renewed by D172), with no automatic renewal.
 For a rebuild, follow the [fresh deployment runbook](services/pocket-id.md#fresh-deployment-runbook);
 its [bootstrap decision](services/pocket-id.md#bootstrap-decision-2026-11-22)
 accepts first-admin claim risk on a fresh instance. Keep independent recovery
@@ -108,9 +108,9 @@ Trivy scan on 2026-12-12; see the
 TREK sets `TREK_SERVICES: "off"` to avoid automatic enrollment in upstream
 hosted map services; no community-sharing consent is granted.
 TREK's separate [backup-only exception](services/trek.md#temporary-backup-risk-exception-2026-11-22)
-expires **2026-12-22** with no automatic renewal. The owner must review it
+expires **2027-01-13** (renewed by D172) with no automatic renewal. The owner must review it
 by that date, and immediately because the app image changed to `5.3.0`.
-Pocket's backup exception (**2026-12-21**) applies only to Pocket ID.
+Pocket's backup exception (**2027-01-13**) applies only to Pocket ID.
 
 ## Personal Home Folders
 
