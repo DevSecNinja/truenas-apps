@@ -36,7 +36,7 @@
 # the test exercises the exact same backup toolchain used in production.
 #
 # Required host tools: docker, gpg, zstd, sqlite3, openssl, sha1sum, stat
-# (openssl, sha1sum, and stat/coreutils ship by default on the ubuntu-24.04
+# (openssl, sha1sum, and stat/coreutils ship by default on the Ubuntu
 # GitHub Actions runner used by .github/workflows/backup-restore-test.yml)
 #
 # Exit codes:
