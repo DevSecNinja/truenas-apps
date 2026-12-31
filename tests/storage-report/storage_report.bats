@@ -12,6 +12,7 @@ setup() {
     [ -f "${REPO_ROOT}/tests/libs/bats-support/load.bash" ] || bash "${REPO_ROOT}/tests/setup_libs.sh"
     load "${REPO_ROOT}/tests/libs/bats-support/load"
     load "${REPO_ROOT}/tests/libs/bats-assert/load"
+    load "${REPO_ROOT}/tests/libs/bats-file/load"
 
     SCRIPT="${REPO_ROOT}/scripts/storage-report.sh"
     BIN="${BATS_TEST_TMPDIR}/bin"
@@ -114,7 +115,7 @@ section_of() {
     assert_output --partial "Usage: storage-report.sh"
 
     local args
-    for args in "-x" "-n 0" "-n abc" "-t 101" "--since x" "--du-depth 0" "-p bad;pool" "--du ${BATS_TEST_TMPDIR}/missing" "-n"; do
+    for args in "-x" "-n 0" "-n abc" "-n 18446744073709551616" "--since 9999999999" "-t 101" "--since x" "--du-depth 0" "-p bad;pool" "--du ${BATS_TEST_TMPDIR}/missing" "-n"; do
         # shellcheck disable=SC2086 # split the argument list on purpose
         run bash "${SCRIPT}" ${args}
         assert_failure 2
@@ -219,7 +220,7 @@ section_of() {
     assert_equal "${rows}" $'/mnt/vm-pool/apps/services\n/mnt/vm-pool/apps/services/vector'
     refute_output --partial "du -x skips them"
     run grep '^du ' "${MOCK_CALLS}"
-    assert_output "du -x -B1 -d 3 -- ${BATS_TEST_TMPDIR}"
+    assert_output "du -x -H -B1 -d 3 -- ${BATS_TEST_TMPDIR}"
 }
 
 @test "storage-report: --du notes child datasets that du -x skips" {
@@ -229,6 +230,16 @@ section_of() {
     report --du "${BATS_TEST_TMPDIR}/services/"
     assert_success
     assert_output --partial "1 dataset(s) are mounted below this path; du -x skips them."
+
+    : >"${MOCK_CALLS}"
+    cd "${BATS_TEST_TMPDIR}"
+    report --du services
+    assert_output --partial "1 dataset(s) are mounted below this path; du -x skips them."
+    run grep -c "^du -x -H -B1 -d 2 -- ${BATS_TEST_TMPDIR}/services$" "${MOCK_CALLS}"
+    assert_output 1
+
+    report --du /
+    assert_output --partial "8 dataset(s) are mounted below this path; du -x skips them."
 }
 
 @test "storage-report: a partial du scan keeps its listing but counts as an error" {
@@ -243,7 +254,7 @@ section_of() {
 @test "storage-report: logs key=value lines to the journal by default and --no-log skips them" {
     report -n 2 --no-log
     assert_success
-    [ ! -e "${JOURNAL}" ]
+    assert_file_not_exists "${JOURNAL}"
     refute_output --partial "Journal:"
 
     report -n 2
@@ -251,7 +262,7 @@ section_of() {
     assert_output --partial "Journal: wrote 13 line(s) with tag storage-report."
     refute_output --partial "event="
     run sed 's/^-t storage-report -p user.info -- INFO //' "${JOURNAL}"
-    [ "${#lines[@]}" -eq 13 ]
+    assert_equal "${#lines[@]}" 13
     assert_line --index 0 "event=pool pool=archive-pool size=$(g 3700) alloc=$(g 3239) free=$(g 461) frag=12 cap=87 health=ONLINE avail=$(g 400) usedbyrefreservation=0"
     assert_line --index 1 "event=pool pool=vm-pool size=$(g 1860) alloc=$(g 627) free=$(g 1233) frag=- cap=33 health=ONLINE avail=$(g 400) usedbyrefreservation=$(g 80)"
     assert_line --index 2 "event=dataset_limits dataset=archive-pool/timemachine type=filesystem quota=0 refquota=$(g 2000) reservation=0 refreservation=0 used=$(g 1255) avail=$(g 400)"
@@ -304,12 +315,12 @@ section_of() {
     assert_output --partial "Result: 0 error(s)"
     run grep -c "journal logging skipped: logger or the journal socket is not available" <<<"${output}"
     assert_output 1
-    [ ! -e "${JOURNAL}" ]
+    assert_file_not_exists "${JOURNAL}"
 }
 @test "storage-report: runs only read commands, through sudo when not root" {
     report -g --du "${BATS_TEST_TMPDIR}" -p archive-pool/replication
     assert_success
-    run grep -vE '^(sudo )?(zpool list -Hp |zfs list -Hp |docker system df$|du -x -B1 )' "${MOCK_CALLS}"
+    run grep -vE '^(sudo )?(zpool list -Hp |zfs list -Hp |docker system df$|du -x -H -B1 )' "${MOCK_CALLS}"
     assert_output ""
     run grep -c '^zpool list -Hp -o name,size,alloc,free,frag,cap,health archive-pool$' "${MOCK_CALLS}"
     assert_output 1
@@ -356,7 +367,7 @@ section_of() {
     assert_success
     assert_output --partial "No earlier run for this scope"
     assert_output --partial "Saved this run to ${STATE}"
-    [ -s "${STATE}" ]
+    assert_file_not_empty "${STATE}"
 
     # Move the saved run a day back, then grow archives and its snapshots, add
     # a dataset and drop one.
@@ -366,6 +377,7 @@ section_of() {
         grep -vE "^(archive-pool/archives|vm-pool/ix-apps/docker)${TAB}" "${MOCK_DIR}/datasets.tsv"
         dataset archive-pool/archives filesystem 430 5 0 0 yes /mnt/archive-pool/archives
         dataset archive-pool/new filesystem 2 0 0 0 yes /mnt/archive-pool/new
+        dataset archive-pool/empty filesystem 0 0 0 0 yes /mnt/archive-pool/empty
     } >"${MOCK_DIR}/datasets.new"
     mv "${MOCK_DIR}/datasets.new" "${MOCK_DIR}/datasets.tsv"
     pools 3251 449
@@ -380,8 +392,9 @@ section_of() {
     assert_regex "$(awk '/ OWN +DATA +SNAPS/ { getline; print; exit }' <<<"${growth}")" "-30\.0 GiB +-30\.0 GiB +0  vm-pool/ix-apps/docker \(gone\)"
     assert_regex "${growth}" "\+12\.0 GiB +\+10\.0 GiB +\+2\.0 GiB  archive-pool/archives"
     assert_regex "${growth}" "\+2\.0 GiB +\+2\.0 GiB +0  archive-pool/new \(new\)"
-    [[ "${growth}" != *timemachine* ]]
-    [ "$(cut -f1 "${STATE}" | sort -u | wc -l)" -eq 2 ]
+    assert_regex "${growth}" " 0 +0 +0  archive-pool/empty \(new\)"
+    refute_regex "${growth}" "timemachine"
+    assert_equal "$(cut -f1 "${STATE}" | sort -u | wc -l)" 2
 }
 
 @test "storage-report: --since picks the newest run at least that old and keeps scopes apart" {

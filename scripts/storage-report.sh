@@ -109,7 +109,8 @@ error() {
     printf 'ERROR %s\n' "$*" >&2
 }
 
-is_uint() { [[ "${1:-}" =~ ^[0-9]+$ ]]; }
+# At most nine digits, so later shell arithmetic cannot overflow.
+is_uint() { [[ "${1:-}" =~ ^[0-9]{1,9}$ ]]; }
 
 parse_args() {
     while [ "$#" -gt 0 ]; do
@@ -444,11 +445,15 @@ section_du() {
         error "du not found."
         return
     fi
-    local path="${DU_PATH%/}"
+    # ZFS mountpoints are absolute, so compare them with an absolute path.
+    local path="${DU_PATH}" children
+    [[ "${path}" == /* ]] || path="${PWD%/}/${path}"
+    path="${path%/}"
     [ -n "${path}" ] || path="/"
-    local children
-    children="$(awk -F '\t' -v p="${path}/" '$9 == "yes" && substr($10, 1, length(p)) == p { n++ } END { print n + 0 }' "${WORK}/datasets.tsv")"
-    if ! priv du -x -B1 -d "${DU_DEPTH}" -- "${path}" >"${WORK}/du.tsv" 2>"${WORK}/err"; then
+    children="$(awk -F '\t' -v d="${path}" -v p="${path%/}/" '
+        $9 == "yes" && $10 != d && substr($10, 1, length(p)) == p { n++ } END { print n + 0 }' "${WORK}/datasets.tsv")"
+    # -H follows PATH itself when it is a symlink; links inside stay unfollowed.
+    if ! priv du -x -H -B1 -d "${DU_DEPTH}" -- "${path}" >"${WORK}/du.tsv" 2>"${WORK}/err"; then
         if [ ! -s "${WORK}/du.tsv" ]; then
             error "du failed: $(head -n 1 "${WORK}/err")"
             return
@@ -518,14 +523,13 @@ section_growth() {
                 } else {
                     d_own = own; d_ds = $5; d_snap = $6; st = " (new)"
                 }
-                if (d_own == 0 && d_ds == 0 && d_snap == 0) next
+                if (d_own == 0 && d_ds == 0 && d_snap == 0 && st == "") next
                 printf "%.0f\t%s\t%s\t%s\t%s\n", (d_own < 0 ? -d_own : d_own), signed(d_own), signed(d_ds), signed(d_snap), $4 st > ds_file
             }
             END {
                 for (ds in bds) {
                     if (ds in seen) continue
                     own = bds[ds] + bsnap[ds] + bref[ds]
-                    if (own == 0) continue
                     printf "%.0f\t%s\t%s\t%s\t%s\n", own, signed(-own), signed(-bds[ds]), signed(-bsnap[ds]), ds " (gone)" > ds_file
                 }
             }' "${STATE_FILE}" "${WORK}/current.tsv" >"${WORK}/growth-pools"
