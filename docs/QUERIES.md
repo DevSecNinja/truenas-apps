@@ -274,10 +274,13 @@ Show disks with a SMART problem.
 _time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter passed:=false or test_passed:=false or pending:>0 or offline_unc:>0 or crit_warning:>0
 ```
 
-Show SMART counters that grew this week.
+Show SMART counters that grew this week. It compares the first and the last
+reading of each disk, so a counter that went down (a pending sector that
+cleared) is not reported. `dh:>=0` skips a device name whose power-on hours went
+down, which means a replaced disk.
 
 ```text
-_time:8d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | stats by (dev) min(realloc) r0, max(realloc) r1, min(pending) p0, max(pending) p1, min(crc) c0, max(crc) c1, min(media_err) m0, max(media_err) m1 | math (r1 - r0) as dr, (p1 - p0) as dp, (c1 - c0) as dc, (m1 - m0) as dm | filter dr:>0 or dp:>0 or dc:>0 or dm:>0
+_time:8d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter standby:=false | stats by (dev) row_min(_time, realloc, pending, crc, media_err, poh) as first_row, row_max(_time, realloc, pending, crc, media_err, poh) as last_row | unpack_json from first_row result_prefix "f_" | unpack_json from last_row result_prefix "l_" | math (l_realloc - f_realloc) as dr, (l_pending - f_pending) as dp, (l_crc - f_crc) as dc, (l_media_err - f_media_err) as dm, (l_poh - f_poh) as dh | filter dh:>=0 (dr:>0 or dp:>0 or dc:>0 or dm:>0)
 ```
 
 Show disks whose last self-test is more than 35 days old.
@@ -333,11 +336,11 @@ _time:2d {host="svlnas", job="journal", identifier="truenas-health"} "event=app"
 Show NIC error counters that grew this week.
 
 ```text
-_time:8d {host="svlnas", job="journal", identifier="truenas-health"} "event=nic" | unpack_logfmt | stats by (if) min(rx_errors) e0, max(rx_errors) e1, min(rx_crc_errors) c0, max(rx_crc_errors) c1 | math (e1 - e0) as de, (c1 - c0) as dc | filter de:>0 or dc:>0
+_time:8d {host="svlnas", job="journal", identifier="truenas-health"} "event=nic" | unpack_logfmt | stats by (if) row_min(_time, rx_errors, rx_crc_errors) as first_row, row_max(_time, rx_errors, rx_crc_errors) as last_row | unpack_json from first_row result_prefix "f_" | unpack_json from last_row result_prefix "l_" | math (l_rx_errors - f_rx_errors) as de, (l_rx_crc_errors - f_rx_crc_errors) as dc | filter de:>0 or dc:>0
 ```
 
-The counters reset at reboot, so a reboot during the week hides growth from
-before it.
+It compares the first and the last reading. The counters reset at reboot, so a
+reboot during the week can hide growth, but a reset never shows as growth.
 
 Map drive temperature chips to devices and pools; match the `hctl` field to the
 chip name in [Hardware Temperatures](#hardware-temperatures).

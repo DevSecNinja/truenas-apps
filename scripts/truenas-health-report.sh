@@ -161,8 +161,12 @@ def tests($type; $passed; $age):
         (.ata_smart_self_test_log.standard.table[0]? // null) as $t
         | "realloc=\(attr(5)) pending=\(attr(197)) offline_unc=\(attr(198)) crc=\(attr(199))"
           + " reported_unc=\(attr(187)) cmd_timeout=\(attr(188)) "
+          # The ATA self-test log keeps lifetime hours in 16 bits, so the
+          # difference wraps at 65536 on older drives.
           + tests($t.type.string; $t.status.passed;
-              (if $t == null or $poh == null or $t.lifetime_hours == null then null else $poh - $t.lifetime_hours end))
+              (if $t == null or $poh == null or $t.lifetime_hours == null then null
+               elif $poh >= 65536 then ((($poh - $t.lifetime_hours) % 65536) + 65536) % 65536
+               else $poh - $t.lifetime_hours end))
       elif $p == "NVMe" then
         (.nvme_smart_health_information_log // {}) as $h
         | (.nvme_self_test_log.table[0]? // null) as $t

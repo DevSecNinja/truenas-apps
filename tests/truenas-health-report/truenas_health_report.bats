@@ -237,6 +237,16 @@ smartctl -n standby -j -a /dev/nvme0n1
 smartctl -n standby -j -a /dev/sdc"
 }
 
+@test "truenas-health-report: the ATA self-test age handles the 16-bit lifetime-hours wrap" {
+    jq '.power_on_time.hours = 70000 | .ata_smart_self_test_log.standard.table[0].lifetime_hours = 4463' \
+        "${MOCK_DIR}/smart-sdb.json" >"${MOCK_DIR}/smart-sdb.tmp"
+    mv "${MOCK_DIR}/smart-sdb.tmp" "${MOCK_DIR}/smart-sdb.json"
+    report --no-log
+    assert_success
+    assert_line --partial "event=smart dev=sdb proto=ATA standby=false passed=true poh=70000 "
+    assert_line --partial " test=extended test_passed=false test_age_h=1"
+}
+
 @test "truenas-health-report: task, app, UPS, NIC and summary lines" {
     report --no-log
     assert_success
