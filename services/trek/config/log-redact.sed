@@ -8,14 +8,12 @@
 # A query string, whatever its parameters.
 s/\?[^[:space:]"'<>]+/?[REDACTED]/g
 
-# A path segment of 32 or more token characters (the shortest TREK token), also
-# before an extension such as .ics. TREK logs the raw path, so a percent-encoded
-# octet (%66) counts as one token character. Each pass replaces one segment, so
-# adjacent segments loop. Shorter names, such as stack-frame file names, stay
-# readable.
-:segment
-s#/([A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){32,}([/.?[:space:]"'<>]|$)#/[REDACTED]\2#
-t segment
+# A run of 32 or more token characters (the shortest TREK token) after a `/`,
+# whatever follows it (`.ics`, `;`, `)` or anything else), so a malformed
+# suffix cannot shield a token. TREK logs the raw path, so a percent-encoded
+# octet (%66) counts as one token character. Shorter names, such as
+# stack-frame file names, stay readable.
+s#/([A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){32,}#/[REDACTED]#g
 
 # Bearer credentials and TREK's own token formats, anywhere in a line.
 s/([Bb]earer)[[:space:]]+[^[:space:]"'<>]+/\1 [REDACTED]/g

@@ -59,6 +59,14 @@ write_node_stub() {
 	assert_output 'GET /api/auth/invite/[REDACTED] 404 2ms ip=192.0.2.10'
 	redact 'GET /api/shared/%41%42%43%44%45%46%47%48%49%4A%4B%4C%4D%4E%4F%50%51%52%53%54%55%56%57%58%59%5A%61%62%63%64%65%66 404 2ms ip=x'
 	assert_output 'GET /api/shared/[REDACTED] 404 2ms ip=x'
+
+	# Punctuation after a token must not shield it.
+	redact 'GET /api/auth/invite/0123456789abcdef0123456789abcdef;extra 404 2ms ip=x'
+	assert_output 'GET /api/auth/invite/[REDACTED];extra 404 2ms ip=x'
+	redact 'link (https://trek.example.invalid/api/shared/Ab-Cd_Ef0123456789GhIjKlMnOpQrStUv) failed'
+	assert_output 'link (https://trek.example.invalid/api/shared/[REDACTED]) failed'
+	redact 'GET /api/feed/user/4f6c2a1e-9b8d-4c3a-8f7e-0a1b2c3d4e5f.ics~,x 404 2ms ip=x'
+	assert_output 'GET /api/feed/user/[REDACTED].ics~,x 404 2ms ip=x'
 }
 
 @test "log redaction: query strings, bearer credentials and TREK token formats" {

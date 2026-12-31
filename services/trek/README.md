@@ -237,7 +237,7 @@ node --require tsconfig-paths/register dist/index.js 2>&1 |
 | Match | Output |
 | - | - |
 | A query string: `?` followed by characters other than whitespace, quotes or angle brackets | `?[REDACTED]` |
-| A path segment of 32 or more `[A-Za-z0-9_-]` characters or percent-encoded octets (`%66` counts as one), also before an extension such as `.ics`; adjacent segments loop | `/[REDACTED]` |
+| A run of 32 or more `[A-Za-z0-9_-]` characters or percent-encoded octets (`%66` counts as one) after a `/`, whatever follows it (`.ics`, `;`, `)`); every segment in the line | `/[REDACTED]` |
 | `Bearer <credential>` | `Bearer [REDACTED]` |
 | TREK's `trek_` and `trekoa_` hex token formats, anywhere in a line | `trek_[REDACTED]`, `trekoa_[REDACTED]` |
 
