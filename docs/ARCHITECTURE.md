@@ -584,7 +584,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |
 | frigate | `frigate-init` | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`) |
-| gatus | `gatus-init` | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`) |
+| gatus | `gatus-init` | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`); hands the directory and `gatus-sidecar.yaml` to `3103` for `gatus-sidecar` |
 | home-assistant | `home-assistant-init` | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`) |
 | homepage | _(removed)_ | None — config is git-tracked and read-only; no init needed |
 | immich | `immich-init` | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache` |
