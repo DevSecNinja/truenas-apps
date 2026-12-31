@@ -6,6 +6,7 @@ setup() {
 
   TEST_ROOT="$(mktemp -d "${BATS_TMPDIR}/dccd-test.XXXXXX")"
   BASH_ARGS_FILE="${TEST_ROOT}/bash.args"
+  BASH_ENV_FILE="${TEST_ROOT}/bash.env"
 
   source "${REPO_ROOT}/scripts/aliases.sh"
   APPS_DIR="/test/apps"
@@ -14,6 +15,7 @@ setup() {
 
   bash() {
     printf '%s\n' "$@" >"${BASH_ARGS_FILE}"
+    printf '%s\n' "${DCCD_CHECK_BACKUPS-unset}" >"${BASH_ENV_FILE}"
     return 0
   }
 }
@@ -41,6 +43,9 @@ teardown() {
   run cat "${BASH_ARGS_FILE}"
   assert_success
   assert_output $'/test/apps/scripts/dccd.sh\n-d\n/test/apps\n-k\n/test/apps/age.key\n-x\nshared\n-S\nunit-server\n-f'
+  # dccd.sh checks backups after a full deployment unless this reaches it.
+  run cat "${BASH_ENV_FILE}"
+  assert_output "0"
 }
 
 @test "dccd_all: returns 2 for an invalid DCCD_CHECK_BACKUPS value" {

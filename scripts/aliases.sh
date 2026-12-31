@@ -402,14 +402,17 @@ alias dclean-all='dclean_all'
 ########################################
 
 # Force-deploy all apps, excluding shared, then verify database backups.
-# Set DCCD_CHECK_BACKUPS=0 to skip the backup freshness check.
+# Set DCCD_CHECK_BACKUPS=0 to skip the backup freshness check. The value is
+# passed on because dccd.sh also checks backups after any full deployment.
 dccd_all() {
     local -a backup_check_args=()
+    local check_backups=1
     case "${DCCD_CHECK_BACKUPS:-1}" in
     1 | true | TRUE | yes | YES)
         backup_check_args=(-B)
         ;;
     0 | false | FALSE | no | NO)
+        check_backups=0
         ;;
     *)
         echo "ERROR: DCCD_CHECK_BACKUPS must be 1/0, true/false, or yes/no." >&2
@@ -417,7 +420,7 @@ dccd_all() {
         ;;
     esac
 
-    bash "${APPS_DIR}/scripts/dccd.sh" \
+    DCCD_CHECK_BACKUPS="${check_backups}" bash "${APPS_DIR}/scripts/dccd.sh" \
         -d "${APPS_DIR}" \
         -k "${APPS_DIR}/age.key" \
         -x shared "${DCCD_MODE[@]}" "${backup_check_args[@]}" -f

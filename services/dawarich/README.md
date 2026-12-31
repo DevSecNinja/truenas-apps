@@ -639,10 +639,9 @@ those backends are healthy.
 
 `dawarich-db-backup` is a one-shot job started by each full `dccd.sh`
 deployment. It runs `backup-now` with `MODE=MANUAL` and has no intrinsic
-scheduler, so its cadence follows `dccd`. The documented TrueNAS cron runs every
-15 minutes with `-f`, which means the one-shot backup may run on every forced
-full deployment. It writes ZSTD-compressed PostgreSQL dumps, GPG-encrypts them
-with `DEFAULT_ENCRYPT=TRUE` and
+scheduler, so its cadence follows `dccd`: the nightly forced `dccd.sh -f` run,
+plus hourly runs that deploy new commits. It writes ZSTD-compressed PostgreSQL
+dumps, GPG-encrypts them with `DEFAULT_ENCRYPT=TRUE` and
 `DEFAULT_ENCRYPT_PASSPHRASE=${DB_ENC_PASSPHRASE}`, and writes a SHA1 sidecar.
 `DEFAULT_CLEANUP_TIME=2880` retains backup artifacts for 2880 minutes (48
 hours). The image maps its internal backup account to the Dawarich service

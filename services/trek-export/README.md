@@ -62,9 +62,10 @@ flowchart TD
 ```
 
 DCCD starts the job with the database backup sidecars on every deployment: the
-documented 15-minute `dccd.sh -t -f` cron and `dccd-all`. The container has
-`restart: "no"` and exits after one run, so its cadence follows the DCCD cron,
-like the [database dumps](../BACKUP.md#how-they-run). Compose scheduled jobs
+nightly forced `dccd.sh -f` run, plus hourly runs that deploy new commits, and
+`dccd-all`. The container has `restart: "no"` and exits after one run, so its
+cadence follows the DCCD crons, like the
+[database dumps](../BACKUP.md#how-they-run). Compose scheduled jobs
 (#1227) remain gated. Once they are approved, the backups and this export can
 move to a nightly schedule together.
 
