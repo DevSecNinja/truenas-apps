@@ -135,14 +135,22 @@ it as root. Cleanup ideas appear as `SUGGESTED` commands that the script never
 runs: `zfs destroy -nv` dry runs for snapshots, and the `dclean-*` helpers,
 which ask before removing anything.
 
-By default each run also writes a short key=value summary to the system
-journal with tag `storage-report`, through the same `scripts/lib/log.sh` journal
-path as `dccd` (`logger -t storage-report`). Sizes are in bytes. There is one
-`event=pool` line per pool (`size`, `alloc`, `free`, `frag`, `cap`, `health`),
-one `event=dataset` line per top-N dataset by USED (`used`, `avail`,
-`usedbydataset`, `usedbysnapshots`, `usedbychildren`, `usedbyrefreservation`
-and the `snapshots` count) and one `event=summary` line with the error count.
-The terminal output does not change apart from a closing `Journal:` line.
+By default each run also writes a key=value summary to the system journal with
+tag `storage-report`, through the same `scripts/lib/log.sh` journal path as
+`dccd` (`logger -t storage-report`). Sizes are in bytes and dates in epoch
+seconds. The terminal output does not change apart from a closing `Journal:`
+line.
+
+| Event | Lines | Fields |
+| - | - | - |
+| `pool` | One per pool | `size`, `alloc`, `free`, `frag`, `cap`, `health`, and when the pool's root dataset is in scope its `avail` and the pool's total `usedbyrefreservation` |
+| `zvol` | Every zvol | `used`, `referenced`, `volsize`, `refreservation`, `usedbyrefreservation`, `usedbydataset`, `usedbysnapshots` |
+| `dataset_limits` | Every filesystem with a quota or reservation | `quota`, `refquota`, `reservation`, `refreservation` (0 when unset), `used`, `avail` |
+| `dataset` | Top-N datasets by USED | `used`, `avail`, `usedbydataset`, `usedbysnapshots`, `usedbychildren`, `usedbyrefreservation`, `snapshots` |
+| `snapshots_by_dataset` | Every dataset with snapshot usage | `usedbysnapshots`, `snapshots`, `oldest`, `newest` |
+| `snapshot` | Top-N snapshots by USED | `dataset`, `snapshot`, `used`, `referenced`, `creation` |
+| `summary` | One | `scope`, `pools`, `datasets`, `zvols`, `snapshots`, `usedbysnapshots`, `errors` |
+
 `--no-log` turns the journal lines off. Without `logger` or a journal socket, or
 when `logger` cannot send a line, the script prints one warning on stderr and
 carries on. Errors also go to stderr, so a cron job that hides standard output
@@ -156,6 +164,8 @@ Example queries in the VictoriaLogs UI:
 {host="svlnas", job="journal", identifier="storage-report"}
 {host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=pool | fields _time, pool, alloc, free, cap
 {host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=dataset dataset:="archive-pool/archives" | fields _time, used, usedbysnapshots, snapshots
+{host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=zvol | fields _time, dataset, volsize, refreservation, usedbyrefreservation
+{host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=snapshots_by_dataset | fields _time, dataset, snapshots, usedbysnapshots
 ```
 
 To record the numbers every night, add a cron job under
@@ -180,8 +190,10 @@ nightly history.
 | Section | Shows |
 | - | - |
 | 1. Pools | Size, allocated, free, fragmentation, capacity and health per pool. `zpool` sizes are raw; `zfs` sizes in later sections are usable space |
+| 1b. Reserved but unused | Per pool, `zpool` FREE minus the root dataset's AVAIL, split into unused refreservations and the rest (mostly the slop reserve: 1/32 of the pool, at most 128 GiB on OpenZFS 2.1 and later) |
 | 2. Datasets and zvols | Largest by USED, split into data, snapshots, children, refreservation, available space and mount state. Includes unmounted datasets such as replication targets, and zvols |
 | 2b. Own usage | Datasets by their own usage with children excluded, so nothing is counted twice |
+| 2c. zvols | zvols by unused refreservation, with volsize, refreservation, data, snapshots and referenced size. A replicated zvol keeps its source's refreservation, which blocks pool space nothing writes to |
 | 3. Snapshots | Total, snapshot usage per dataset with count and oldest/newest snapshot, and the largest snapshots. 3c flags datasets whose snapshots hold more than `--snap-pct` (default 25%) of the dataset's own usage and at least 1 GiB |
 | 4. Docker | `docker system df` |
 | 5. Directories | Biggest directories, only with `--du PATH` |

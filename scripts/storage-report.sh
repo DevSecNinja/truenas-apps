@@ -205,8 +205,10 @@ collect() {
         error "zpool list failed: $(head -n 1 "${WORK}/err")"
         : >"${WORK}/pools.tsv"
     fi
+    # Columns 1-10 drive the tables; 11-16 (refer, refreservation, volsize,
+    # quota, refquota, reservation) drive the reservation views and the journal.
     if priv zfs list -Hp -t filesystem,volume \
-        -o name,type,used,avail,usedds,usedsnap,usedchild,usedrefreserv,mounted,mountpoint \
+        -o name,type,used,avail,usedds,usedsnap,usedchild,usedrefreserv,mounted,mountpoint,refer,refreservation,volsize,quota,refquota,reservation \
         "${zfs_root[@]}" >"${WORK}/datasets.tsv" 2>"${WORK}/err"; then
         DATASETS_OK=1
     else
@@ -235,6 +237,31 @@ section_pools() {
             printf "  %-20s %10s %10s %10s %5s %5s  %s\n", $1, human($2), human($3), human($4), frag, $6 "%", $7
         }' "${WORK}/pools.tsv"
     note "zpool sizes are raw (parity included for RAIDZ); zfs USED/AVAIL below are usable space."
+
+    section "1b. Reserved but unused (zpool FREE minus the pool's dataset AVAIL)"
+    awk -F '\t' -v pools="${WORK}/pools.tsv" "${AWK_LIB}"'
+        FILENAME == pools { free[$1] = $4; order[++n] = $1; next }
+        {
+            p = $1
+            i = index(p, "/")
+            if (i) p = substr(p, 1, i - 1)
+            if ($1 == p) avail[p] = $4
+            refsum[p] += $8
+        }
+        END {
+            fmt = "  %-20s %10s %10s %10s %10s %10s\n"
+            printf fmt, "POOL", "ZPOOL FREE", "AVAIL", "GAP", "REFRESV", "OTHER"
+            for (k = 1; k <= n; k++) {
+                p = order[k]
+                if (!(p in avail)) { printf "  %-20s needs the pool root dataset, which this scope leaves out\n", p; continue }
+                gap = free[p] - avail[p]
+                printf fmt, p, human(free[p]), human(avail[p]), human(gap), human(refsum[p]), human(gap - refsum[p])
+            }
+        }' "${WORK}/pools.tsv" "${WORK}/datasets.tsv"
+    note "GAP is free pool space that datasets cannot use. REFRESV is the part held by refreservations"
+    note "that no data uses yet (usedbyrefreservation, mostly zvols; see 2c). OTHER is mostly the pool's"
+    note "slop reserve (1/32 of the pool, at most 128 GiB on OpenZFS 2.1 and later), unused reservation="
+    note "holds and, on RAIDZ, parity."
 }
 
 section_datasets() {
@@ -265,6 +292,25 @@ section_datasets() {
         sort -t "${TAB}" -k1,1nr |
         awk -F '\t' -v n="${TOP_N}" -v fmt="${header}" "${AWK_LIB}"'
             NR <= n { printf fmt, human($1), human($6), human($7), human($9), $2 }'
+
+    section "2c. zvols by unused refreservation (top ${TOP_N})"
+    header='  %10s %10s %10s %10s %10s %10s %s\n'
+    if ! awk -F '\t' '$2 == "volume" { found = 1 } END { exit !found }' "${WORK}/datasets.tsv"; then
+        note "No zvols."
+        return
+    fi
+    # shellcheck disable=SC2059 # header is a fixed format string
+    printf "${header}" VOLSIZE REFRESV UNUSED DATA SNAPS REFER NAME
+    awk -F '\t' '$2 == "volume"' "${WORK}/datasets.tsv" |
+        sort -t "${TAB}" -k8,8nr |
+        awk -F '\t' -v n="${TOP_N}" -v fmt="${header}" "${AWK_LIB}"'
+            NR <= n { printf fmt, human($13), human($12), human($8), human($5), human($6), human($11), $1 }
+            { count++; unused += $8 }
+            END { printf "  %d zvol(s); their refreservations hold %s that no data uses yet.\n", count, human(unused) }'
+    note "UNUSED is usedbyrefreservation: space kept free for the zvol, so the rest of the pool cannot use it."
+    note "On a replication target nothing writes to the zvol, so the reservation only blocks space."
+    note "SUGGESTED (not run; only for a copy nothing writes to, and a replication task that sends"
+    note "properties may set it again): sudo zfs set refreservation=none POOL/PATH/TO/ZVOL"
 }
 
 section_snapshots() {
@@ -561,16 +607,34 @@ write_journal() {
         extra=()
         JOURNAL_SENT=0
         case "${kind}" in
-        P) log_kv event=pool "pool=${name}" "size=${a}" "alloc=${b}" "free=${c}" "frag=${d}" "cap=${e}" "health=${f}" ;;
+        P)
+            [ "${g}" = "-" ] || extra=("avail=${g}" "usedbyrefreservation=${h}")
+            log_kv event=pool "pool=${name}" "size=${a}" "alloc=${b}" "free=${c}" "frag=${d}" "cap=${e}" "health=${f}" "${extra[@]}"
+            ;;
+        Z)
+            log_kv event=zvol "dataset=${name}" "used=${a}" "referenced=${b}" "volsize=${c}" "refreservation=${d}" \
+                "usedbyrefreservation=${e}" "usedbydataset=${f}" "usedbysnapshots=${g}"
+            ;;
+        L)
+            log_kv event=dataset_limits "dataset=${name}" "type=${a}" "quota=${b}" "refquota=${c}" "reservation=${d}" \
+                "refreservation=${e}" "used=${f}" "avail=${g}"
+            ;;
         D)
             [ "${h}" = "-" ] || extra=("snapshots=${h}")
             log_kv event=dataset "dataset=${name}" "type=${a}" "used=${b}" "avail=${c}" "usedbydataset=${d}" \
                 "usedbysnapshots=${e}" "usedbychildren=${f}" "usedbyrefreservation=${g}" "${extra[@]}"
             ;;
+        B)
+            [ "${a}" = "-" ] || extra=("snapshots=${a}" "oldest=${c}" "newest=${d}")
+            log_kv event=snapshots_by_dataset "dataset=${name}" "usedbysnapshots=${b}" "${extra[@]}"
+            ;;
+        N)
+            log_kv event=snapshot "dataset=${name}" "snapshot=${a}" "used=${b}" "referenced=${c}" "creation=${d}"
+            ;;
         S)
-            [ "${c}" = "-" ] || extra=("snapshots=${c}")
-            log_kv event=summary "scope=${name}" "pools=${a}" "datasets=${b}" "${extra[@]}" \
-                "usedbysnapshots=${d}" "errors=${FAILURES}"
+            [ "${d}" = "-" ] || extra=("snapshots=${d}")
+            log_kv event=summary "scope=${name}" "pools=${a}" "datasets=${b}" "zvols=${c}" "${extra[@]}" \
+                "usedbysnapshots=${e}" "errors=${FAILURES}"
             ;;
         *) continue ;;
         esac
@@ -579,25 +643,70 @@ write_journal() {
         else
             failed=$((failed + 1))
         fi
-    done < <(
-        awk -F '\t' -v OFS='\t' '{ print "P", $1, $2, $3, $4, $5, $6, $7 }' "${WORK}/pools.tsv"
-        sort -t "${TAB}" -k3,3nr "${WORK}/datasets.tsv" |
-            awk -F '\t' -v OFS='\t' -v n="${TOP_N}" -v snaps="${WORK}/snapshots.tsv" -v have_snaps="${SNAPS_OK}" '
-                FILENAME == snaps { at = index($1, "@"); if (at) count[substr($1, 1, at - 1)]++; next }
-                ++rows <= n { print "D", $1, $2, $3, $4, $5, $6, $7, $8, (have_snaps == 1 ? count[$1] + 0 : "-") }
-            ' "${WORK}/snapshots.tsv" -
-        awk -F '\t' -v scope="${ROOT:-all}" -v have_snaps="${SNAPS_OK}" \
-            -v pools="${WORK}/pools.tsv" -v snaps="${WORK}/snapshots.tsv" '
-            FILENAME == pools { p++; next }
-            FILENAME == snaps { s++; next }
-            { d++; snapused += $6 }
-            END { printf "S\t%s\t%d\t%d\t%s\t%.0f\n", scope, p, d, (have_snaps == 1 ? s + 0 : "-"), snapused }
-        ' "${WORK}/pools.tsv" "${WORK}/snapshots.tsv" "${WORK}/datasets.tsv"
-    )
+    done < <(journal_rows)
     printf '\nJournal: wrote %d line(s) with tag storage-report.\n' "${lines}"
     if [ "${failed}" -gt 0 ]; then
         echo "WARN  journal logging failed for ${failed} line(s); logger could not send them." >&2
     fi
+}
+
+# Prints one TAB-separated row per journal line, in the order they are logged:
+# P pools, Z every zvol, L datasets with a quota or reservation, D the top-N
+# datasets by USED, B snapshot totals per dataset, N the top-N snapshots and
+# S the summary. Sizes are bytes and dates epoch seconds; "-" means unknown.
+journal_rows() {
+    local datasets="${WORK}/datasets.tsv" snapshots="${WORK}/snapshots.tsv" pools="${WORK}/pools.tsv"
+    awk -F '\t' -v OFS='\t' -v pools="${pools}" '
+        FILENAME == pools { row[++n] = $0; next }
+        {
+            p = $1
+            i = index(p, "/")
+            if (i) p = substr(p, 1, i - 1)
+            if ($1 == p) avail[p] = $4
+            refsum[p] += $8
+        }
+        END {
+            for (k = 1; k <= n; k++) {
+                split(row[k], f, "\t")
+                if (f[1] in avail) a = avail[f[1]]; else a = "-"
+                if (f[1] in avail) r = sprintf("%.0f", refsum[f[1]]); else r = "-"
+                print "P", f[1], f[2], f[3], f[4], f[5], f[6], f[7], a, r
+            }
+        }' "${pools}" "${datasets}"
+    awk -F '\t' -v OFS='\t' '
+        function bytes(v) { return (v == "" || v == "-" || v == "none") ? 0 : v }
+        $2 == "volume" { print "Z", $1, $3, $11, $13, bytes($12), $8, $5, $6; next }
+        bytes($14) + bytes($15) + bytes($16) + bytes($12) > 0 {
+            print "L", $1, $2, bytes($14), bytes($15), bytes($16), bytes($12), $3, $4
+        }' "${datasets}"
+    sort -t "${TAB}" -k3,3nr "${datasets}" |
+        awk -F '\t' -v OFS='\t' -v n="${TOP_N}" -v snaps="${snapshots}" -v have_snaps="${SNAPS_OK}" '
+            FILENAME == snaps { at = index($1, "@"); if (at) count[substr($1, 1, at - 1)]++; next }
+            ++rows <= n { print "D", $1, $2, $3, $4, $5, $6, $7, $8, (have_snaps == 1 ? count[$1] + 0 : "-") }
+        ' "${snapshots}" -
+    awk -F '\t' -v OFS='\t' -v snaps="${snapshots}" -v have_snaps="${SNAPS_OK}" '
+        FILENAME == snaps {
+            at = index($1, "@")
+            if (at == 0) next
+            ds = substr($1, 1, at - 1)
+            count[ds]++
+            if (!(ds in oldest) || $4 + 0 < oldest[ds] + 0) oldest[ds] = $4
+            if (!(ds in newest) || $4 + 0 > newest[ds] + 0) newest[ds] = $4
+            next
+        }
+        $6 + 0 > 0 || ($1 in count) {
+            if (have_snaps == 1) print "B", $1, count[$1] + 0, $6, ($1 in oldest ? oldest[$1] : "-"), ($1 in newest ? newest[$1] : "-")
+            else print "B", $1, "-", $6, "-", "-"
+        }' "${snapshots}" "${datasets}" | sort -t "${TAB}" -k4,4nr
+    sort -t "${TAB}" -k2,2nr "${snapshots}" |
+        awk -F '\t' -v OFS='\t' -v n="${TOP_N}" '
+            ++rows <= n { at = index($1, "@"); print "N", substr($1, 1, at - 1), substr($1, at + 1), $2, $3, $4 }'
+    awk -F '\t' -v scope="${ROOT:-all}" -v have_snaps="${SNAPS_OK}" -v pools="${pools}" -v snaps="${snapshots}" '
+        FILENAME == pools { p++; next }
+        FILENAME == snaps { s++; next }
+        { d++; if ($2 == "volume") z++; snapused += $6 }
+        END { printf "S\t%s\t%d\t%d\t%d\t%s\t%.0f\n", scope, p, d, z, (have_snaps == 1 ? s + 0 : "-"), snapused }
+    ' "${pools}" "${snapshots}" "${datasets}"
 }
 
 journal_send() {

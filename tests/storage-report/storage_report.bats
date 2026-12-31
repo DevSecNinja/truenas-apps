@@ -24,10 +24,11 @@ setup() {
     write_mock zpool 'cat "${MOCK_DIR}/pools.tsv"'
     # shellcheck disable=SC2016 # expanded by the mock
     write_mock zfs '[ -z "${MOCK_ZFS_FAIL:-}" ] || { echo "cannot open pool" >&2; exit 1; }
-case " $* " in
-*" snapshot "*) cat "${MOCK_DIR}/snapshots.tsv" ;;
-*) cat "${MOCK_DIR}/datasets.tsv" ;;
-esac'
+file="${MOCK_DIR}/datasets.tsv"
+case " $* " in *" snapshot "*) file="${MOCK_DIR}/snapshots.tsv" ;; esac
+root=""
+[ "${*: -2:1}" != -r ] || root="${*: -1}"
+awk -F "\t" -v r="${root}" '"'"'r == "" || $1 == r || index($1, r "/") == 1 || index($1, r "@") == 1'"'"' "${file}"'
     write_mock docker 'printf "TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\nImages          40        35        12.5GB    2.1GB (16%%)\n"'
     # shellcheck disable=SC2016 # expanded by the mock
     write_mock du 'cat "${MOCK_DIR}/du.tsv"
@@ -52,12 +53,19 @@ write_mock() {
 g() { echo $(($1 * GIB)); }
 
 # Prints a zfs list row: name type used avail usedds usedsnap usedchild
-# usedrefreserv mounted mountpoint. Sizes are in GiB; USED is their sum.
+# usedrefreserv mounted mountpoint refer refreservation volsize quota refquota
+# reservation. Sizes are in GiB; USED is their sum. A zvol's refreservation
+# equals its unused part and its volsize is data plus refreservation.
+# REFQUOTA (GiB) sets a refquota.
 dataset() {
     local name="$1" type="$2" ds="$3" snap="$4" child="$5" refresv="$6" mounted="$7" mp="$8"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${name}" "${type}" \
+    local volsize=- reservation=0 refquota=0
+    [ "${type}" != volume ] || volsize="$(g $((ds + refresv)))"
+    [ -z "${REFQUOTA:-}" ] || refquota="$(g "${REFQUOTA}")"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${name}" "${type}" \
         "$(g $((ds + snap + child + refresv)))" "$(g 400)" "$(g "${ds}")" "$(g "${snap}")" \
-        "$(g "${child}")" "$(g "${refresv}")" "${mounted}" "${mp}"
+        "$(g "${child}")" "$(g "${refresv}")" "${mounted}" "${mp}" \
+        "$(g "${ds}")" "$(g "${refresv}")" "${volsize}" 0 "${refquota}" "${reservation}"
 }
 
 pools() {
@@ -70,7 +78,7 @@ write_fixtures() {
     pools 3239 461
     {
         dataset archive-pool filesystem 1 0 1979 0 yes /mnt/archive-pool
-        dataset archive-pool/timemachine filesystem 900 355 0 0 yes /mnt/archive-pool/timemachine
+        REFQUOTA=2000 dataset archive-pool/timemachine filesystem 900 355 0 0 yes /mnt/archive-pool/timemachine
         dataset archive-pool/archives filesystem 420 3 0 0 yes /mnt/archive-pool/archives
         dataset archive-pool/replication/apps filesystem 100 200 0 0 no /mnt/archive-pool/replication/apps
         dataset vm-pool filesystem 1 0 135 0 yes /mnt/vm-pool
@@ -240,17 +248,41 @@ section_of() {
 
     report -n 2
     assert_success
-    assert_output --partial "Journal: wrote 5 line(s) with tag storage-report."
+    assert_output --partial "Journal: wrote 13 line(s) with tag storage-report."
     refute_output --partial "event="
-    run cat "${JOURNAL}"
-    assert_line --index 0 "-t storage-report -p user.info -- INFO event=pool pool=archive-pool size=$(g 3700) alloc=$(g 3239) free=$(g 461) frag=12 cap=87 health=ONLINE"
-    assert_line --index 1 "-t storage-report -p user.info -- INFO event=pool pool=vm-pool size=$(g 1860) alloc=$(g 627) free=$(g 1233) frag=- cap=33 health=ONLINE"
-    assert_line --index 2 "-t storage-report -p user.info -- INFO event=dataset dataset=archive-pool type=filesystem used=$(g 1980) avail=$(g 400) usedbydataset=$(g 1) usedbysnapshots=0 usedbychildren=$(g 1979) usedbyrefreservation=0 snapshots=0"
-    assert_line --index 3 "-t storage-report -p user.info -- INFO event=dataset dataset=archive-pool/timemachine type=filesystem used=$(g 1255) avail=$(g 400) usedbydataset=$(g 900) usedbysnapshots=$(g 355) usedbychildren=0 usedbyrefreservation=0 snapshots=1"
-    assert_line --index 4 "-t storage-report -p user.info -- INFO event=summary scope=all pools=2 datasets=9 snapshots=5 usedbysnapshots=$(g 559) errors=0"
-    [ "${#lines[@]}" -eq 5 ]
+    run sed 's/^-t storage-report -p user.info -- INFO //' "${JOURNAL}"
+    [ "${#lines[@]}" -eq 13 ]
+    assert_line --index 0 "event=pool pool=archive-pool size=$(g 3700) alloc=$(g 3239) free=$(g 461) frag=12 cap=87 health=ONLINE avail=$(g 400) usedbyrefreservation=0"
+    assert_line --index 1 "event=pool pool=vm-pool size=$(g 1860) alloc=$(g 627) free=$(g 1233) frag=- cap=33 health=ONLINE avail=$(g 400) usedbyrefreservation=$(g 80)"
+    assert_line --index 2 "event=dataset_limits dataset=archive-pool/timemachine type=filesystem quota=0 refquota=$(g 2000) reservation=0 refreservation=0 used=$(g 1255) avail=$(g 400)"
+    assert_line --index 3 "event=zvol dataset=vm-pool/vms/win used=$(g 100) referenced=$(g 20) volsize=$(g 100) refreservation=$(g 80) usedbyrefreservation=$(g 80) usedbydataset=$(g 20) usedbysnapshots=0"
+    assert_line --index 4 "event=dataset dataset=archive-pool type=filesystem used=$(g 1980) avail=$(g 400) usedbydataset=$(g 1) usedbysnapshots=0 usedbychildren=$(g 1979) usedbyrefreservation=0 snapshots=0"
+    assert_line --index 5 "event=dataset dataset=archive-pool/timemachine type=filesystem used=$(g 1255) avail=$(g 400) usedbydataset=$(g 900) usedbysnapshots=$(g 355) usedbychildren=0 usedbyrefreservation=0 snapshots=1"
+    assert_line --index 6 "event=snapshots_by_dataset dataset=archive-pool/timemachine usedbysnapshots=$(g 355) snapshots=1 oldest=1770000000 newest=1770000000"
+    assert_line --index 7 "event=snapshots_by_dataset dataset=archive-pool/replication/apps usedbysnapshots=$(g 200) snapshots=3 oldest=1767225600 newest=1796083200"
+    assert_line --index 8 "event=snapshots_by_dataset dataset=archive-pool/archives usedbysnapshots=$(g 3) snapshots=0 oldest=- newest=-"
+    assert_line --index 9 "event=snapshots_by_dataset dataset=vm-pool/apps/services/immich usedbysnapshots=$(g 1) snapshots=1 oldest=1790000000 newest=1790000000"
+    assert_line --index 10 "event=snapshot dataset=archive-pool/timemachine snapshot=manual-1 used=$(g 120) referenced=$(g 800) creation=1770000000"
+    assert_line --index 11 "event=snapshot dataset=archive-pool/replication/apps snapshot=auto-2026-01-01 used=$(g 50) referenced=$(g 100) creation=1767225600"
+    assert_line --index 12 "event=summary scope=all pools=2 datasets=9 zvols=1 snapshots=5 usedbysnapshots=$(g 559) errors=0"
+    run grep -c '^-t storage-report -p user.info -- INFO event=' "${JOURNAL}"
+    assert_output 13
 }
 
+@test "storage-report: shows space that reservations hold back per pool and per zvol" {
+    report
+    assert_success
+    assert_output --regexp "archive-pool +461\.0 GiB +400\.0 GiB +61\.0 GiB +0 +61\.0 GiB"
+    assert_output --regexp "vm-pool +1\.20 TiB +400\.0 GiB +833\.0 GiB +80\.0 GiB +753\.0 GiB"
+    assert_output --regexp "100\.0 GiB +80\.0 GiB +80\.0 GiB +20\.0 GiB +0 +20\.0 GiB vm-pool/vms/win"
+    assert_output --partial "1 zvol(s); their refreservations hold 80.0 GiB that no data uses yet."
+    run grep -c 'zfs set' "${MOCK_CALLS}"
+    assert_output 0
+
+    report -p archive-pool/replication
+    assert_output --partial "archive-pool         needs the pool root dataset, which this scope leaves out"
+    assert_output --partial "No zvols."
+}
 @test "storage-report: journal lines report errors and leave out unknown snapshot counts" {
     printf '#!/usr/bin/env bash\ncase " $* " in *" snapshot "*) exit 1 ;; esac\nexec "%s/zfs-real" "$@"\n' "${BIN}" >"${BIN}/zfs-wrap"
     mv "${BIN}/zfs" "${BIN}/zfs-real"
@@ -262,7 +294,7 @@ section_of() {
     run cat "${JOURNAL}"
     assert_line --partial "event=dataset dataset=archive-pool type=filesystem"
     refute_line --regexp " snapshots="
-    assert_line --partial "event=summary scope=archive-pool pools=2 datasets=9 usedbysnapshots=$(g 559) errors=1"
+    assert_line --partial "event=summary scope=archive-pool pools=2 datasets=4 zvols=0 usedbysnapshots=$(g 558) errors=1"
 }
 
 @test "storage-report: without a logger it warns once and the report still succeeds" {
@@ -281,7 +313,7 @@ section_of() {
     assert_output ""
     run grep -c '^zpool list -Hp -o name,size,alloc,free,frag,cap,health archive-pool$' "${MOCK_CALLS}"
     assert_output 1
-    run grep -cxF -e 'zfs list -Hp -t filesystem,volume -o name,type,used,avail,usedds,usedsnap,usedchild,usedrefreserv,mounted,mountpoint -r archive-pool/replication' \
+    run grep -cxF -e 'zfs list -Hp -t filesystem,volume -o name,type,used,avail,usedds,usedsnap,usedchild,usedrefreserv,mounted,mountpoint,refer,refreservation,volsize,quota,refquota,reservation -r archive-pool/replication' \
         -e 'zfs list -Hp -t snapshot -o name,used,refer,creation -r archive-pool/replication' "${MOCK_CALLS}"
     assert_output 2
     if [ "$(id -u)" -ne 0 ]; then
@@ -304,7 +336,7 @@ section_of() {
     report
     assert_success
     assert_output --partial "Journal: wrote 0 line(s) with tag storage-report."
-    run grep -c "WARN  journal logging failed for 12 line(s); logger could not send them." <<<"${output}"
+    run grep -c "WARN  journal logging failed for 23 line(s); logger could not send them." <<<"${output}"
     assert_output 1
 }
 
