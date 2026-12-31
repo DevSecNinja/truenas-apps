@@ -244,6 +244,20 @@
       groupName: null,
     },
     {
+      // DHI rebuilds version tags in place to ship security fixes, which the
+      // shared digest disable would otherwise hold back until the next version
+      // bump (#1304). The ledger (rebuilds=soak) shows a tag's newest digest
+      // only once it is 14 days old, so a digest update can only pin a soaked
+      // rebuild. Matched on the ledger datasource, after the override: an
+      // image that leaves the ledger loses its digest updates instead of
+      // falling back to unsoaked registry digests.
+      description: "Re-enable soaked digest updates for dhi.io images on the first-seen ledger",
+      matchDatasources: ["custom.first-seen"],
+      matchPackageNames: ["dhi.io/**"],
+      matchUpdateTypes: ["digest"],
+      enabled: true,
+    },
+    {
       // The server and machine-learning images must run the same release.
       // Placed after the ledger rule so its groupName wins over groupName null.
       // A group doesn't require equal versions, and ML tags can lag the server

@@ -62,9 +62,42 @@ _check_dhi_ledger() {
     ' "${REPO_ROOT}/renovate.json5" "${REPO_ROOT}/services"
 }
 
+_check_dhi_digest() {
+  # shellcheck disable=SC2016 # The single-quoted argument is JavaScript for node.
+  node -e '
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const config = JSON.parse(JSON.stringify(require("node:vm").runInNewContext(
+            `(${fs.readFileSync(process.argv[1], "utf8")})`, {},
+            { timeout: 1000, contextCodeGeneration: { strings: false, wasm: false } }
+        )));
+        const rules = config.packageRules;
+        const ledger = rules.findIndex(r => r.overrideDatasource === "custom.first-seen");
+        const covers = (r, field, value) => !Object.hasOwn(r, field) || r[field].includes(value);
+        const dhi = r => (r.matchPackageNames ?? []).some(n => n.startsWith("dhi.io"));
+        const enabling = rules.filter(r => r.enabled === true && covers(r, "matchUpdateTypes", "digest") && dhi(r));
+        assert.equal(enabling.length, 1, "expected one rule that enables dhi.io digest updates");
+        const [rule] = enabling;
+        // Only after the override, on the ledger datasource: never registry digests.
+        assert.ok(rules.indexOf(rule) > ledger, "the digest rule must come after the ledger rule");
+        assert.deepEqual(rule.matchDatasources, ["custom.first-seen"]);
+        assert.deepEqual(rule.matchPackageNames, ["dhi.io/**"]);
+        assert.deepEqual(rule.matchUpdateTypes, ["digest"]);
+        // The ledger soak is the gate: nothing else may be loosened here.
+        const allowed = new Set(["description", "enabled", "matchDatasources", "matchPackageNames", "matchUpdateTypes"]);
+        assert.deepEqual(Object.keys(rule).filter(k => !allowed.has(k)), []);
+        console.log("true");
+    ' "${REPO_ROOT}/renovate.json5"
+}
 
 @test "renovate: dhi.io images soak through the first-seen ledger" {
   run _check_dhi_ledger
   assert_success
   [[ "${output}" -ge 2 ]] || fail "expected at least two dhi.io images, got: ${output}"
+}
+
+@test "renovate: dhi.io digest updates come only from the ledger's soaked digests" {
+  run _check_dhi_digest
+  assert_success
+  assert_output true
 }
