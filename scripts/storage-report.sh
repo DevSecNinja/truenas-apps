@@ -73,6 +73,7 @@ FAILURES=0
 POOLS_OK=0
 DATASETS_OK=0
 SNAPS_OK=0
+DOCKER_STATUS="skipped"
 NOW=0
 WORK=""
 JOURNAL_LOGGER=""
@@ -426,14 +427,19 @@ section_docker() {
         return
     fi
     if ! command -v docker >/dev/null 2>&1; then
+        DOCKER_STATUS="missing"
         note "docker not found; skipped."
         return
     fi
     local out
+    # A Docker failure is not a storage error, but it goes to stderr so a cron
+    # job that hides stdout still reports it, and to the journal summary.
     if ! out="$(priv docker system df 2>&1)"; then
-        printf 'WARN  docker system df failed: %s\n' "${out%%$'\n'*}"
+        DOCKER_STATUS="failed"
+        printf 'WARN  docker system df failed: %s\n' "${out%%$'\n'*}" >&2
         return
     fi
+    DOCKER_STATUS="ok"
     printf '%s\n' "${out}" | sed 's/^/  /'
     note "RECLAIMABLE is what unused images, stopped containers, unused volumes and build cache hold."
     note "SUGGESTED (not run; each asks before removing): dclean-images, dclean-volumes, dclean-stopped"
@@ -638,7 +644,7 @@ write_journal() {
         S)
             [ "${d}" = "-" ] || extra=("snapshots=${d}")
             log_kv event=summary "scope=${name}" "pools=${a}" "datasets=${b}" "zvols=${c}" "${extra[@]}" \
-                "usedbysnapshots=${e}" "errors=${FAILURES}"
+                "usedbysnapshots=${e}" "errors=${FAILURES}" "docker=${DOCKER_STATUS}"
             ;;
         *) continue ;;
         esac

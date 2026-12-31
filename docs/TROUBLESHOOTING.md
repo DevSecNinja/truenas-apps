@@ -149,12 +149,13 @@ line.
 | `dataset` | Top-N datasets by USED | `used`, `avail`, `usedbydataset`, `usedbysnapshots`, `usedbychildren`, `usedbyrefreservation`, `snapshots` |
 | `snapshots_by_dataset` | Every dataset with snapshot usage | `usedbysnapshots`, `snapshots`, `oldest`, `newest` |
 | `snapshot` | Top-N snapshots by USED | `dataset`, `snapshot`, `used`, `referenced`, `creation` |
-| `summary` | One | `scope`, `pools`, `datasets`, `zvols`, `snapshots`, `usedbysnapshots`, `errors` |
+| `summary` | One | `scope`, `pools`, `datasets`, `zvols`, `snapshots`, `usedbysnapshots`, `errors`, `docker` (`ok`, `failed`, `missing` or `skipped`) |
 
 `--no-log` turns the journal lines off. Without `logger` or a journal socket, or
 when `logger` cannot send a line, the script prints one warning on stderr and
-carries on. Errors also go to stderr, so a cron job that hides standard output
-still reports them.
+carries on. Errors, and a failed `docker system df`, also go to stderr, so a
+cron job that hides standard output still reports them. A Docker failure is not
+counted as an error.
 
 Vector's `vector-journal` ships every syslog tag, so the lines reach
 VictoriaLogs with `identifier=storage-report` (see [Vector](services/vector.md)).

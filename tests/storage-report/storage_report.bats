@@ -205,6 +205,18 @@ section_of() {
     assert_output --partial "Skipped (--no-docker)."
     run grep -c 'docker' "${MOCK_CALLS}"
     assert_output 0
+    run grep -c ' docker=skipped$' "${JOURNAL}"
+    assert_output 1
+}
+
+@test "storage-report: a failed docker system df warns on stderr and in the journal summary" {
+    write_mock docker 'echo "Cannot connect to the Docker daemon" >&2; exit 1'
+    run --separate-stderr bash "${SCRIPT}" --state "${STATE}"
+    assert_success
+    refute_output --partial "docker system df failed"
+    assert_equal "${stderr}" "WARN  docker system df failed: Cannot connect to the Docker daemon"
+    run grep -c ' errors=0 docker=failed$' "${JOURNAL}"
+    assert_output 1
 }
 
 @test "storage-report: --du lists the biggest directories on one filesystem" {
@@ -275,7 +287,7 @@ section_of() {
     assert_line --index 9 "event=snapshots_by_dataset dataset=vm-pool/apps/services/immich usedbysnapshots=$(g 1) snapshots=1 oldest=1790000000 newest=1790000000"
     assert_line --index 10 "event=snapshot dataset=archive-pool/timemachine snapshot=manual-1 used=$(g 120) referenced=$(g 800) creation=1770000000"
     assert_line --index 11 "event=snapshot dataset=archive-pool/replication/apps snapshot=auto-2026-01-01 used=$(g 50) referenced=$(g 100) creation=1767225600"
-    assert_line --index 12 "event=summary scope=all pools=2 datasets=9 zvols=1 snapshots=5 usedbysnapshots=$(g 559) errors=0"
+    assert_line --index 12 "event=summary scope=all pools=2 datasets=9 zvols=1 snapshots=5 usedbysnapshots=$(g 559) errors=0 docker=ok"
     run grep -c '^-t storage-report -p user.info -- INFO event=' "${JOURNAL}"
     assert_output 13
 }
