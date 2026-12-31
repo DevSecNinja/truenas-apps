@@ -112,6 +112,78 @@ Test DNSSEC chain:
 dig +dnssec internetsociety.org @<router IP>
 ```
 
+## Storage
+
+When a pool keeps filling up, run `storage-report` on svlnas. The alias comes
+from `/mnt/vm-pool/apps/scripts/aliases.sh`; without the aliases, run
+`bash /mnt/vm-pool/apps/scripts/storage-report.sh`. Review the output, then
+paste it into the issue or chat. A shell that loaded the older `aliases.sh`
+lacks the alias until you re-source it, as described in
+[Deploying Multiple Apps](#deploying-multiple-apps).
+
+```sh
+storage-report
+storage-report --growth
+storage-report --since 7
+storage-report -p archive-pool -n 25
+storage-report --du /mnt/vm-pool/apps/services/immich
+```
+
+The report is read-only. It runs only `zpool list`, `zfs list`,
+`docker system df` and, with `--du`, `du`, each through `sudo` unless you run
+it as root. Cleanup ideas appear as `SUGGESTED` commands that the script never
+runs: `zfs destroy -nv` dry runs for snapshots, and the `dclean-*` helpers,
+which ask before removing anything.
+
+| Section | Shows |
+| - | - |
+| 1. Pools | Size, allocated, free, fragmentation, capacity and health per pool. `zpool` sizes are raw; `zfs` sizes in later sections are usable space |
+| 2. Datasets and zvols | Largest by USED, split into data, snapshots, children, refreservation, available space and mount state. Includes unmounted datasets such as replication targets, and zvols |
+| 2b. Own usage | Datasets by their own usage with children excluded, so nothing is counted twice |
+| 3. Snapshots | Total, snapshot usage per dataset with count and oldest/newest snapshot, and the largest snapshots. 3c flags datasets whose snapshots hold more than `--snap-pct` (default 25%) of the dataset's own usage and at least 1 GiB |
+| 4. Docker | `docker system df` |
+| 5. Directories | Biggest directories, only with `--du PATH` |
+| 6. Growth | Changes since an earlier run, only with `--growth` or `--since` |
+
+Growth that does not show up as file data in the node-exporter filesystem
+metrics usually sits in snapshots, replication targets, unmounted datasets or
+zvols. A single snapshot's USED counts only blocks unique to that snapshot, so
+destroying a range can free more than the sum of the listed values; the
+`zfs destroy -nv` dry run shows the real figure. Prefer shortening retention in
+the TrueNAS Periodic Snapshot or Replication task over destroying snapshots by
+hand.
+
+`--du PATH` runs `du -x`, which stays on one filesystem, so child datasets below
+`PATH` are skipped and the report notes how many. Per-app datasets under
+`services` already appear in section 2, so point `--du` at a single dataset's
+mountpoint, such as `/mnt/vm-pool/apps/services/immich`.
+
+`--growth` saves dataset and pool numbers to
+`~/.local/state/truenas-apps/storage-report.tsv`, the only file the script
+keeps; its scratch files go to a temporary directory that is removed on exit.
+A run whose `zpool` or `zfs` dataset read failed is neither compared nor saved.
+The next `--growth` run prints the ALLOC and FREE change per pool and
+the own, data and snapshot change per dataset since the previous run, including
+new and gone datasets. `--since 7` compares with the newest run at least 7 days
+old, which shows what grew since last week. Runs with a different `-p` scope are
+kept apart, and runs older than 400 days are pruned.
+
+| Option | Default | Effect |
+| - | - | - |
+| `-n`, `--top N` | 15 | Rows per table |
+| `-t`, `--snap-pct PCT` | 25 | Snapshot share that flags a dataset in section 3c |
+| `-p`, `--pool ROOT` | all pools | Only report this pool or dataset subtree |
+| `--du PATH` | off | List the biggest directories under `PATH` |
+| `--du-depth N` | 2 | Depth of the `--du` listing; `du` still reads the whole tree below `PATH` |
+| `--no-docker` | off | Skip the Docker section |
+| `-g`, `--growth` | off | Compare with an earlier saved run and save this one |
+| `--since DAYS` | 0 | Compare with the newest run at least `DAYS` old; implies `--growth` |
+| `--state FILE` | `~/.local/state/truenas-apps/storage-report.tsv` | State file for `--growth` |
+| `-h`, `--help` | - | Show the help |
+
+The script exits 0 when every section ran, 1 when a `zpool`, `zfs` or `du` read
+failed, and 2 on a usage error or when `zfs` and `zpool` are missing.
+
 ## Reset a Broken App to a Clean State
 
 Use this when an app (for example `openclaw`) is stuck in a bad state and you
