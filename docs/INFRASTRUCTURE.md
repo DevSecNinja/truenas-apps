@@ -392,7 +392,7 @@ The script needs bash, `midclt`, `jq` and `smartctl` from the TrueNAS base syste
 | Exit code | Meaning |
 | - | - |
 | `0` | Every read worked |
-| `1` | A read failed. It logs `event=error step=<method or smartctl:dev>`, counts in `failed_calls` and prints `ERROR <step> failed.` on stderr. The other sections still run. |
+| `1` | A read failed. It logs `event=error step=<method or smartctl:dev>`, counts in `failed_calls` and prints `ERROR <step> failed.` on stderr. The other sections still run. A SMART read where smartctl reports a failed SMART command (exit status bit 2) still logs its `event=smart` line, because the data may only be incomplete, and also counts as failed. Bits 0 and 1 (outside standby) log no `event=smart` line. |
 | `2` | Usage error, or `midclt` or `jq` is missing |
 
 When it writes to the journal, the script also prints `Journal: wrote N line(s) with tag truenas-health.` on stderr.

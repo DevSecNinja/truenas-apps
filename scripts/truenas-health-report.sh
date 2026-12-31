@@ -136,18 +136,27 @@ F_DISKS='
     + " serial4=\((.serial // "") | tostring | .[-4:] | s)"
 '
 
-# event=smart for one "smartctl -j -a" result. $dev is the disk name.
+# One "smartctl -j -a" result: a status line, then (unless failed) its
+# event=smart line. $dev is the disk name. smartctl's exit status is a bit
+# mask: bit 0 (bad command line) or 1 (device did not open) means nothing
+# usable was read ("failed"); bit 1 with a standby message is a sleeping disk
+# ("ok"); bit 2 means a SMART command failed and the data may be incomplete
+# ("partial"). Bits 3 to 7 describe the disk's health, not the read.
 F_SMART='
 def attr($id): [.ata_smart_attributes.table[]? | select(.id == $id) | .raw.value] | first | n;
 def standby: [.smartctl.messages[]?.string // empty] | any(test("STANDBY|SLEEP"; "i"));
+def bit($x; $n): (($x / $n) | floor) % 2 == 1;
 def tests($type; $passed; $age):
     "test=\(if $type == null then "none" else ($type | tostring | ascii_downcase | split(" ")[0] | s) end)"
     + " test_passed=\($passed | s) test_age_h=\(if $age == null or $age < 0 then "-" else ($age | floor) end)";
-(.device.protocol // null) as $p
+(.smartctl.exit_status // 0) as $x
+| (.device.protocol // null) as $p
 | (.power_on_time.hours // null) as $poh
-| if standby then "event=smart dev=\($dev) standby=true"
+| if standby then "ok", "event=smart dev=\($dev) standby=true"
+  elif bit($x; 1) or bit($x; 2) then "failed"
   else
-    "event=smart dev=\($dev) proto=\($p | s) standby=false passed=\(.smart_status.passed | s) poh=\($poh | n) temp=\(.temperature.current | n) "
+    (if bit($x; 4) then "partial" else "ok" end),
+    ("event=smart dev=\($dev) proto=\($p | s) standby=false passed=\(.smart_status.passed | s) poh=\($poh | n) temp=\(.temperature.current | n) "
     + (if $p == "ATA" then
         (.ata_smart_self_test_log.standard.table[0]? // null) as $t
         | "realloc=\(attr(5)) pending=\(attr(197)) offline_unc=\(attr(198)) crc=\(attr(199))"
@@ -169,7 +178,7 @@ def tests($type; $passed; $age):
           + " uncorrected=\([$e.read.total_uncorrected_errors, $e.write.total_uncorrected_errors, $e.verify.total_uncorrected_errors] | map(select(. != null)) | if length == 0 then null else add end | n) "
           + tests($t.code.string; (if $t == null then null else ($t.result.value == 0) end);
               (if $t == null or $poh == null or $t.power_on_time.hours == null then null else $poh - $t.power_on_time.hours end))
-      else "test=-" end)
+      else "test=-" end))
   end
 '
 
@@ -255,14 +264,17 @@ fail_step() {
     emit "event=error step=${1}"
 }
 
-# query METHOD ARG FILTER [jq options]: runs one allowlisted method (ARG is its
-# single JSON argument, or empty) and pipes the result straight into jq. The
+# query METHOD ARGS FILTER [jq options]: runs one allowlisted method and pipes
+# the result straight into jq. ARGS is a JSON array of the method's arguments
+# (empty for none), for example '[[], {"extra": {"pools": true}}]'. The
 # filtered lines land in QUERY_OUT.
 query() {
-    local method="$1" arg="$2" filter="$3" out
+    local method="$1" args="$2" filter="$3" out
     shift 3
     local -a mw_args=()
-    [ -z "${arg}" ] || mw_args=("${arg}")
+    if [ -n "${args}" ]; then
+        mapfile -t mw_args < <(jq -c '.[]' <<<"${args}")
+    fi
     CALLS=$((CALLS + 1))
     QUERY_OUT=""
     if ! out="$(mw_call "${method}" ${mw_args[@]+"${mw_args[@]}"} | jq -r --argjson now "${NOW}" "$@" "${JQ_LIB}${filter}")"; then
@@ -339,9 +351,10 @@ section_pools() {
 }
 
 section_disks() {
-    local rows dev line out
+    local rows dev line out status
     local -a devs=()
-    query disk.query "" "${F_DISKS}" || return
+    # extra.pools joins the pool name, which disk.query leaves out by default.
+    query disk.query '[[], {"extra": {"pools": true}}]' "${F_DISKS}" || return
     rows="${QUERY_OUT}"
     while IFS="${TAB}" read -r dev line; do
         [ -n "${dev}" ] || continue
@@ -359,14 +372,19 @@ section_disks() {
         else
             for dev in ${devs[@]+"${devs[@]}"}; do
                 # smartctl's exit status is a bit mask that is often non-zero
-                # on healthy disks (and 2 in standby), so only the JSON counts.
-                if out="$({ priv smartctl -n standby -j -a "/dev/${dev}" 2>/dev/null || true; } |
-                    jq -r --argjson now "${NOW}" --arg dev "${dev}" "${JQ_LIB}${F_SMART}")" && [ -n "${out}" ]; then
+                # on healthy disks, so F_SMART reads it from the JSON.
+                out="$({ priv smartctl -n standby -j -a "/dev/${dev}" 2>/dev/null || true; } |
+                    jq -r --argjson now "${NOW}" --arg dev "${dev}" "${JQ_LIB}${F_SMART}")" || out=""
+                status="${out%%$'\n'*}"
+                case "${status}" in
+                ok | partial)
                     SMART_READ=$((SMART_READ + 1))
-                    emit_lines "${out}"
-                else
-                    fail_step "smartctl:${dev}"
-                fi
+                    emit_lines "${out#*$'\n'}"
+                    # A partial read still logs its data, but counts as a failure.
+                    [ "${status}" = ok ] || fail_step "smartctl:${dev}"
+                    ;;
+                *) fail_step "smartctl:${dev}" ;;
+                esac
             done
         fi
     fi
@@ -382,7 +400,7 @@ section_tasks() {
 
 section_apps() {
     query app.query "" "${F_APPS}" && emit_lines "${QUERY_OUT}"
-    query service.query '[["service","=","ups"]]' "${F_UPS}" && emit_lines "${QUERY_OUT}"
+    query service.query '[[["service", "=", "ups"]]]' "${F_UPS}" && emit_lines "${QUERY_OUT}"
 }
 
 # Physical NICs only (they have a device link). node_exporter reads its own

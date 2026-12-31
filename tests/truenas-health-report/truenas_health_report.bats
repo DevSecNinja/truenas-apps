@@ -21,7 +21,12 @@ setup() {
     # shellcheck disable=SC2016 # expanded by the mock
     write_mock midclt '[ "$1" = call ] || exit 64
 [ "${2}" != "${MOCK_FAIL_METHOD:-}" ] || { echo "Traceback: middleware error" >&2; exit 1; }
-cat "${MOCK_DIR}/${2}.json"'
+# Like the middleware, disk.query only joins pool names with extra.pools.
+if [ "${2}" = disk.query ] && [[ "$*" != *"\"pools\":true"* ]]; then
+    jq "map(.pool = null)" "${MOCK_DIR}/${2}.json"
+else
+    cat "${MOCK_DIR}/${2}.json"
+fi'
     # shellcheck disable=SC2016 # expanded by the mock
     write_mock smartctl 'dev="${*: -1}"
 cat "${MOCK_DIR}/smart-${dev##*/}.json" 2>/dev/null
@@ -221,6 +226,8 @@ report() {
     assert_line "event=smart dev=nvme0n1 proto=NVMe standby=false passed=true poh=9876 temp=52 crit_warning=0 pct_used=3 spare=100 spare_thresh=10 media_err=0 err_log=12 unsafe_shutdowns=7 test=none test_passed=- test_age_h=-"
     assert_line "event=smart dev=sdc standby=true"
     assert_line "event=smart_schedule jobs=2 enabled=1 long=1"
+    run grep -cxF 'midclt call disk.query [] {"extra":{"pools":true}}' "${MOCK_CALLS}"
+    assert_output 1
 
     # smartctl only reads: never a test, never without -n standby, and never on
     # a name that is not a plain kernel device name.
@@ -247,6 +254,8 @@ smartctl -n standby -j -a /dev/sdc"
     refute_line --partial "if=br0"
     assert_line --regexp "^event=summary format=1 duration_s=[0-9]+ calls=13 failed_calls=0 disks=4 smart_read=3 lines=[0-9]+$"
     [ "${lines[-1]%% *}" = "event=summary" ]
+    run grep -cxF 'midclt call service.query [["service","=","ups"]]' "${MOCK_CALLS}"
+    assert_output 1
 }
 
 @test "truenas-health-report: no secret or free-text field reaches the output or the journal" {
@@ -281,14 +290,24 @@ smartctl -n standby -j -a /dev/sdc"
 @test "truenas-health-report: a failed read is logged, counted and exits 1 while the rest still runs" {
     export MOCK_FAIL_METHOD=replication.query
     printf 'not json' >"${MOCK_DIR}/smart-nvme0n1.json"
+    # Exit bit 2: a SMART command failed, so the data may be incomplete.
+    jq '.smartctl.exit_status = 4' "${MOCK_DIR}/smart-sdb.json" >"${MOCK_DIR}/smart-sdb.tmp"
+    mv "${MOCK_DIR}/smart-sdb.tmp" "${MOCK_DIR}/smart-sdb.json"
+    # Exit bit 1 without a standby message: the device did not open.
+    printf '%s' '{"smartctl": {"exit_status": 2, "messages": [{"string": "Smartctl open device: /dev/sdc failed: No such device"}]}, "device": {"name": "/dev/sdc"}}' >"${MOCK_DIR}/smart-sdc.json"
     report --no-log
     assert_failure 1
     assert_line "event=error step=replication.query"
     assert_line "event=error step=smartctl:nvme0n1"
+    assert_line "event=error step=smartctl:sdc"
+    refute_line --partial "event=smart dev=sdc"
+    # The partial read keeps its data and is counted as a failure too.
+    assert_line --partial "event=smart dev=sdb proto=ATA standby=false passed=true poh=31234"
+    assert_line "event=error step=smartctl:sdb"
     refute_line --partial "kind=replication"
     assert_line --partial "event=task kind=cloudsync"
     assert_line --partial "event=nic if=enp3s0"
-    assert_line --regexp "^event=summary .* calls=13 failed_calls=2 disks=4 smart_read=2 "
+    assert_line --regexp "^event=summary .* calls=13 failed_calls=4 disks=4 smart_read=1 "
     [[ "${stderr}" == *"ERROR replication.query failed."* ]]
     [[ "${stderr}" != *"Traceback"* ]]
 }
