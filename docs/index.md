@@ -213,6 +213,7 @@ existing ownership and the [reserved accounts/groups](INFRASTRUCTURE.md#retained
 | [Database Upgrades](DATABASE-UPGRADES.md) | PostgreSQL major version upgrade procedures |
 | [Disaster Recovery](DISASTER-RECOVERY.md) | Full rebuild procedures for a fresh TrueNAS |
 | [Home Folders](HOME-FOLDERS.md) | Native private SMB folders and persistent SSH homes |
+| [Storage](STORAGE.md) | Pool space runbook: reservations, snapshot exclusions, Time Machine quota, retiring VMs |
 | [Troubleshooting](TROUBLESHOOTING.md) | Docker, DNS, and permissions diagnostics |
 | [Queries](QUERIES.md) | VictoriaLogs and VictoriaMetrics queries by pipeline |
 | [Retired Services](RETIRED-SERVICES.md) | Log of retired services and last active state |

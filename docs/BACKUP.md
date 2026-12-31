@@ -112,7 +112,7 @@ Create these tasks in TrueNAS → Data Protection → Periodic Snapshot Tasks. U
 
 When multiple tasks fire at the same minute (e.g. daily + weekly both at midnight Sunday), TrueNAS creates one snapshot and assigns it the longest lifetime — no duplicates.
 
-**vm-pool** — 4 tasks, Recursive: Yes, Exclude: _(none)_
+**vm-pool** — 4 tasks, Recursive: Yes, Exclude: `vm-pool/ix-apps/docker` (re-pullable Docker images and layers; see [Snapshot Exclusions for Docker Data](STORAGE.md#snapshot-exclusions-for-docker-data))
 
 | # | Schedule | Lifetime | Effective retention | Expected "Frequency" in TrueNAS UI |
 | - | - | - | - | - |
@@ -416,7 +416,9 @@ Replication copies vm-pool snapshots to the mirrored archive-pool, providing har
     | Allow Compressed WRITE Records | Yes — sends blocks pre-compressed, faster and lower CPU |
     | Source | `vm-pool` |
     | Recursive | Yes |
+    | Exclude Child Datasets | `vm-pool/ix-apps/docker`. It must match the vm-pool snapshot tasks' Exclude, or TrueNAS refuses to save the task |
     | Include Dataset Properties | Yes — replicates compression, atime, etc. |
+    | Properties Exclude | `refreservation`, so replica zvols stay thin instead of reserving their full size on archive-pool; see [Replica zvols Without Reservations](STORAGE.md#replica-zvols-without-reservations) |
     | Full Filesystem Replication | No |
     | Periodic Snapshot Tasks | Select all 4 vm-pool snapshot tasks |
     | Only Replicate Snapshots Matching Schedule | No — replicates all snapshots from all 4 tasks (hourly, daily, weekly, monthly); enabling this would skip all but the 03:00 daily snapshots |

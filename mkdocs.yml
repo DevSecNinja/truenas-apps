@@ -70,6 +70,7 @@ nav:
       - Disaster Recovery: DISASTER-RECOVERY.md
       - Home Folders: HOME-FOLDERS.md
       - Linux VM Deployment: VM-LINUX.md
+      - Storage: STORAGE.md
       - Troubleshooting: TROUBLESHOOTING.md
   - Services:
       - AdGuard Home: services/adguard.md
