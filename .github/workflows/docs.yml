@@ -31,7 +31,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,7 +65,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
 
       - name: Deploy to GitHub Pages
         id: deployment
@@ -84,10 +84,10 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
 
       - name: Notify Grafana IRM
-        uses: DevSecNinja/.github/.github/actions/notify-irm@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+        uses: DevSecNinja/.github/.github/actions/notify-irm@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
         with:
           webhook-url: ${{ secrets.GRAFANA_IRM_WEBHOOK_URL }}
           # `needs.*.result` is system-controlled, safe to interpolate.
