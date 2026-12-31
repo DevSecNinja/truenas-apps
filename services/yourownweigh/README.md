@@ -23,7 +23,7 @@ sends its readings over Wi-Fi to YOW on svlnas instead of to Withings.
 - After flashing, the Withings app no longer receives Body+ data. YOW does not
     forward readings to Withings.
 - History can be imported per person from the Withings **Download my data**
-    ZIP.
+    ZIP, from the first release after 0.6.1.
 
 ## Compose Files
 
@@ -86,6 +86,17 @@ ID OIDC configured in **YOW Admin → OIDC Sign-In**:
 | Redirect URI | `https://yow.${DOMAINNAME}/login/oidc/callback` |
 | Password sign-in | Off for every account except one admin |
 | Fallback | That admin keeps a password, stored in Bitwarden |
+
+<!-- dprint-ignore -->
+!!! warning "Needs a newer release than 0.6.1"
+    Browser accounts with roles and per-account scope
+    ([yourownweigh/YourOwnWeigh#74](https://github.com/yourownweigh/YourOwnWeigh/pull/74))
+    and OIDC sign-in
+    ([yourownweigh/YourOwnWeigh#76](https://github.com/yourownweigh/YourOwnWeigh/pull/76),
+    `a3570fae`, 2026-12-22) are on upstream `main`, not in the pinned 0.6.1.
+    0.6.1 has a single admin password and a shared household Sync API login
+    (`reader`). This access model needs a release that ships both, verified in
+    that image; see [Gate Result](#gate-result).
 
 **Scale (`wbs.${DOMAINNAME}`).** Router `yourownweigh-scale-rtr` sends the scale
 to YOW's scale-only listener on `:8081` (`YOW_SCALE_PORT`, `YOW_SCALE_HOST`,
@@ -322,6 +333,10 @@ The gate clears only when all of these hold:
 
 - An upstream release ships `ws` 8.23.0 or later, passes a fresh scan and
     completes its 14-day soak.
+- That release also ships browser accounts with per-account scope and OIDC
+    sign-in (upstream #74 and #76, on `main` but not in 0.6.1), verified in the
+    released image. The [Access Model](#access-model) and the Home Assistant
+    account depend on them.
 - The owner approves the [npm exception](#proposed-exception-npm-bundled-packages),
     or the new image no longer needs it.
 - The owner approves the [Scale Route Exception](#scale-route-exception) and
@@ -574,10 +589,14 @@ sourced. They follow the
     the token right away. Store the admin password in Bitwarden.
 3. In **YOW Admin → OIDC Sign-In**, configure the Pocket ID client and turn off
     password sign-in for other accounts. See [Access Model](#access-model).
+    This needs the release named in [Gate Result](#gate-result); 0.6.1 has no
+    OIDC sign-in.
 4. Create your YOW user with height, sex and birth date. Body+ assigns readings
     to YOW local users.
 5. Import your history: download the ZIP from Withings **Download my data**
-    and import it for your YOW user.
+    and import it for your YOW user. The ZIP import
+    ([yourownweigh/YourOwnWeigh#75](https://github.com/yourownweigh/YourOwnWeigh/pull/75))
+    is also newer than 0.6.1.
 6. Flash the scale as below.
 
 ### Flash the Scale
