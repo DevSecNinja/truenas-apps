@@ -999,6 +999,29 @@ unchanged. The original 2026-12-22 expiry lapsed before this renewal, so
 backups between those dates ran outside an accepted exception. The renewal
 does not by itself record the `5.3.0` immediate review below.
 
+The renewal ends the legacy-format allowance, so the record now carries the
+[required statement](../ARCHITECTURE.md#exception-risk-statements).
+The ratings are the agent's assessment of the unchanged scope; the owner
+approved the renewal, not new ratings.
+
+```text
+Status:            APPROVED by the owner in chat, 2026-12-31 (D172, quoted above); renewal of the 2026-11-22 acceptance
+Image:             docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412 (linux/amd64 af1a483f04a19427be307c356645adc887352f1e3432bb21bd8b60ccf12c4012)
+Covers:            unsupported 4.9.2 tag and the dated 2026-11-21 Trivy findings below, for trek-db-backup job 01 only
+Does not cover:    the open 5.3.0 immediate review, app or init images, other stacks, other digests or platforms, v5, new relevant findings
+Impact:            high; a compromised job runs as root with DAC_OVERRIDE, can read persisted key files, plaintext scratch and the passphrase, and can tamper with backup output
+Exposure:          isolated; scripts/image-exposure.sh 2026-12-31: network_mode none, no router, no published port, egress none
+Reachability:      musl CVE-2026-107891 regcomp: job scripts use fixed patterns, no database-row regex input found; sudo CVE-2026-96512: no NOTBEFORE/NOTAFTER policy in the inspected sudoers
+Exploitation:      CISA KEV no for both (catalog 2026.12.30); EPSS CVE-2026-107891 0.00549, CVE-2026-96512 0.00321 (2026-12-30)
+Likelihood:        low; isolated run-and-exit job with a read-only source and no reachable path identified
+Risk:              medium; high impact combined with low likelihood
+Compensating:      network_mode none, read-only source, cap_drop ALL plus six named caps, no-new-privileges, wrapper verification, encrypted output
+Expiry:            2027-01-13, no automatic renewal
+Approved by:       DevSecNinja (owner), chat decision "D172 yes"
+Approval date:     2026-12-31
+Review date:       2027-01-13
+```
+
 **Exact artifact:** `docker.io/nfrastack/db-backup:4.9.2`, SHA256 identities:
 
 - Index: `cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412`.
