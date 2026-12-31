@@ -256,6 +256,20 @@
       matchPackageNames: ["dhi.io/**"],
       matchUpdateTypes: ["digest"],
       enabled: true,
+    },    {
+      // Their upgrade notes (services/vector/README.md and
+      // services/vmagent/README.md) require a fresh exact-artifact review of
+      // every new tag or digest, and a govulncheck of the Go binaries for
+      // vmagent and node-exporter, so their soaked updates wait for the owner.
+      // Name only, so it still matches after the ledger rule's override.
+      description: "Require owner review for the Vector, vmagent and node-exporter DHI images",
+      matchPackageNames: [
+        "dhi.io/node-exporter",
+        "dhi.io/vector",
+        "dhi.io/victoriametrics-vmagent",
+      ],
+      automerge: false,
+      addLabels: ["merge: manual"],
     },
     {
       // The server and machine-learning images must run the same release.
