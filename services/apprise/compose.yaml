@@ -1,9 +1,10 @@
 ---
 # Apprise API: one-way alert relay to Slack (https://github.com/caronc/apprise-api).
 #
-# ADOPTION STATUS: blocked candidate. The pinned image has three fixable HIGH
-# findings with PROPOSED exceptions awaiting the owner's decision; see
-# services/apprise/README.md (Adoption Gate). Do not deploy until it clears.
+# ADOPTION STATUS: gate cleared 2026-12-31. Two fixable HIGH findings in the
+# pinned image have owner-approved exceptions (D295) that expire on 2027-03-30
+# or with the next upstream release; see services/apprise/README.md (Adoption
+# Gate) and .trivyignore.yaml.
 #
 # Senders (Gatus first; Alertmanager later) each get one named config key and
 # their own login. The Slack bot token and channel ID live only here, in the

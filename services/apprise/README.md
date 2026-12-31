@@ -6,11 +6,11 @@ endpoint, and Apprise posts them to one `#alerts` channel. The Slack bot token
 lives only in Apprise, behind one named config key per sender.
 
 <!-- dprint-ignore -->
-!!! warning "Adoption status: blocked candidate (2026-12-30)"
-    Do not deploy Apprise until the [Adoption Gate](#adoption-gate) clears.
-    The pinned image has three fixable HIGH findings. Two are covered by
-    [proposed exceptions](#proposed-exceptions) that the owner has not
-    approved, and one is a [false positive](#setuptools-false-positive).
+!!! note "Adoption status: gate cleared (2026-12-31)"
+    The pinned image has three fixable HIGH findings. Two are covered by the
+    [approved exceptions](#approved-exceptions) (owner decision D295,
+    2026-12-31), and one is a [false positive](#setuptools-false-positive).
+    The soak is [waived](#soak-waiver) for this digest.
 
 ## Why
 
@@ -302,9 +302,8 @@ If the token leaks, follow [Backup and Recovery](#backup-and-recovery).
 
 ## Rollout
 
-<!-- dprint-ignore -->
-!!! danger "Gated"
-    Do not execute until the [Adoption Gate](#adoption-gate) clears.
+The [Adoption Gate](#adoption-gate) cleared on 2026-12-31. Enter the Slack
+secrets first (see [Owner Setup](#owner-setup)).
 
 Traefik already joins `apprise-frontend` as an external network, which the
 `apprise` Custom App creates. Follow the order below. On `svlnas`, the aliases
@@ -398,7 +397,7 @@ Reviewed **2026-12-30** under
 
 | Image | Flag | Confidence | Fixable HIGH/CRITICAL | Decision |
 | - | - | - | - | - |
-| `docker.io/caronc/apprise:2.4.0` | partial | medium | 3 HIGH: 2 Debian, 1 false positive | Blocked candidate; [exceptions proposed](#proposed-exceptions) |
+| `docker.io/caronc/apprise:2.4.0` | partial | medium | 3 HIGH: 2 Debian, 1 false positive | Approved 2026-12-31 with [two exceptions](#approved-exceptions) (D295) |
 | `docker.io/ubuntu/squid:7.2-26.04_edge` | n/a | n/a | n/a | Reused shared pin; see [AirTrail](airtrail.md#adoption-status-2026-12-16) |
 | `docker.io/library/busybox:1.38.0` | n/a | n/a | n/a | Reused shared pin; see [AirTrail](airtrail.md#adoption-status-2026-12-16) |
 
@@ -437,8 +436,8 @@ Almost every OS HIGH has no fixed version. The fixable HIGH findings:
 
 | CVE | Packages | Fixed in | Treatment |
 | - | - | - | - |
-| CVE-2026-136270 (glibc) | `libc6`, `libc-bin` 2.41-12+deb13u5 | 2.41-12+deb13u6 | [Proposed exception](#proposed-exceptions) |
-| CVE-2026-150246 (shadow) | `login.defs`, `passwd` 1:4.17.4-2+deb13u1 | 1:4.17.5-0+deb13u1 | [Proposed exception](#proposed-exceptions) |
+| CVE-2026-136270 (glibc) | `libc6`, `libc-bin` 2.41-12+deb13u5 | 2.41-12+deb13u6 | [Approved exception](#approved-exceptions) |
+| CVE-2026-150246 (shadow) | `login.defs`, `passwd` 1:4.17.4-2+deb13u1 | 1:4.17.5-0+deb13u1 | [Approved exception](#approved-exceptions) |
 | CVE-2025-47273 (setuptools) | `setuptools` 70.3.0 | 78.1.1 | [False positive](#setuptools-false-positive) |
 
 The `edge` build
@@ -466,13 +465,16 @@ Not an exception. Trivy reads CVE-2025-47273 from pip's vendored SBOM
 | Published policies | [`SECURITY.md`](https://github.com/caronc/apprise-api/blob/master/SECURITY.md) supports only the latest release and offers private reporting |
 | Gaps | No published EOL policy. The image is rebuilt only on release, so OS fixes wait for the next release (24 days since 2.4.0 at review) |
 
-### Proposed Exceptions
+### Approved Exceptions
 
-Owner decision **D295** is pending. The owner can approve these exceptions,
-or wait for the next upstream release, which should clear both findings.
+The owner approved both exceptions on 2026-12-31 (decision D295): "D295
+apprise image exceptio approved". They cover only the pinned digest and the
+listed package versions, and they end on 2027-03-30 or with the next upstream
+release, whichever comes first. `.trivyignore.yaml` carries the matching
+entries, scoped by purl.
 
 ```text
-Status:            PROPOSED - NOT APPROVED
+Status:            APPROVED BY OWNER 2026-12-31 (decision D295)
 Image:             docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f
                    (linux/amd64 sha256:079d602826b34b5654fa4f386c08f4a9da775618c01d0dde5d69239df442efa5)
 Covers:            CVE-2026-136270 in libc6 and libc-bin 2.41-12+deb13u5
@@ -487,14 +489,14 @@ Exploitation:      Not in CISA KEV; EPSS 0.0025 (2026-12-30)
 Likelihood:        low
 Risk:              low
 Compensating:      non-root, no-new-privileges, cap_drop ALL, read-only root, no shell route in
-Proposed expiry:   2027-03-30 or the next upstream release, whichever comes first
-Approved by:
-Approval date:
-Review date:
+Expiry:            2027-03-30 or the next upstream release, whichever comes first
+Approved by:       owner (chat decision D295, "D295 apprise image exceptio approved", recorded by agent)
+Approval date:     2026-12-31
+Review date:       2027-03-30 or the next upstream release, whichever comes first
 ```
 
 ```text
-Status:            PROPOSED - NOT APPROVED
+Status:            APPROVED BY OWNER 2026-12-31 (decision D295)
 Image:             docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f
                    (linux/amd64 sha256:079d602826b34b5654fa4f386c08f4a9da775618c01d0dde5d69239df442efa5)
 Covers:            CVE-2026-150246 in login.defs and passwd 1:4.17.4-2+deb13u1
@@ -509,19 +511,19 @@ Exploitation:      Not in CISA KEV; EPSS 0.0047 (2026-12-30)
 Likelihood:        low
 Risk:              low
 Compensating:      non-root, no-new-privileges, cap_drop ALL, read-only root, no shell route in
-Proposed expiry:   2027-03-30 or the next upstream release, whichever comes first
-Approved by:
-Approval date:
-Review date:
+Expiry:            2027-03-30 or the next upstream release, whichever comes first
+Approved by:       owner (chat decision D295, "D295 apprise image exceptio approved", recorded by agent)
+Approval date:     2026-12-31
+Review date:       2027-03-30 or the next upstream release, whichever comes first
 ```
 
 ### Adoption Gate
 
-Apprise stays a blocked candidate until both hold:
+The gate cleared on 2026-12-31:
 
-1. **Image.** The owner approves both [proposed exceptions](#proposed-exceptions)
-    (D295), or an upstream release without fixable HIGH/CRITICAL findings
-    replaces the pin after a fresh review.
+1. **Image.** The owner approved both [exceptions](#approved-exceptions)
+    (D295). A later digest needs a fresh review; drop each exception once an
+    upstream release fixes it.
 2. **Soak.** Waived for the pinned digest; see [Soak Waiver](#soak-waiver).
 
 ## Soak Waiver
