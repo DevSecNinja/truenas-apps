@@ -14,7 +14,7 @@ _check_dhi_ledger() {
         const assert = require("node:assert/strict");
         const fs = require("node:fs");
         const path = require("node:path");
-        const [renovatePath, servicesDir] = process.argv.slice(1);
+        const [renovatePath, servicesDir, extraJson] = process.argv.slice(1);
         const config = JSON.parse(JSON.stringify(require("node:vm").runInNewContext(
             `(${fs.readFileSync(renovatePath, "utf8")})`, {},
             { timeout: 1000, contextCodeGeneration: { strings: false, wasm: false } }
@@ -50,16 +50,27 @@ _check_dhi_ledger() {
         // The ledger soak is the only soak for these images: no rule may freeze
         // them again or loosen the release-age check after the override.
         assert.ok(!rules.some(r => r.rebaseWhen === "never"), "a rebaseWhen never rule is back");
+        // A later rule counts as matching dhi.io unless a literal selector
+        // proves otherwise (fails closed on globs, regexes and negations).
+        // After the override the datasource is custom.first-seen, and compose
+        // images come from the docker-compose manager.
+        rules.push(...JSON.parse(extraJson || "[]"));
+        const literal = v => typeof v === "string" && v !== "" && !/[*?{}[\]]/.test(v)
+            && !v.startsWith("!") && !v.startsWith("/");
+        const excludes = (r, key, ok) => Array.isArray(r[key]) && r[key].length > 0
+            && r[key].every(v => literal(v) && !ok(v));
+        const disjoint = r => excludes(r, "matchPackageNames", v => v.startsWith("dhi.io/"))
+            || excludes(r, "matchDatasources", v => v === "custom.first-seen")
+            || excludes(r, "matchManagers", v => v === "docker-compose");
         const relaxing = ["minimumReleaseAge", "minimumReleaseAgeBehaviour", "overrideDatasource", "internalChecksFilter"];
         for (const later of rules.slice(rules.indexOf(rule) + 1)) {
-            const names = later.matchPackageNames ?? [];
-            if (!names.some(n => n.startsWith("dhi.io"))) continue;
+            if (disjoint(later)) continue;
             for (const key of relaxing) {
-                assert.ok(!Object.hasOwn(later, key), `${later.description} sets ${key} for dhi.io`);
+                assert.ok(!Object.hasOwn(later, key), `${later.description ?? "rule"} sets ${key} for dhi.io`);
             }
         }
         console.log(images.size);
-    ' "${REPO_ROOT}/renovate.json5" "${REPO_ROOT}/services"
+    ' "${REPO_ROOT}/renovate.json5" "${REPO_ROOT}/services" "${1:-}"
 }
 
 
@@ -67,4 +78,29 @@ _check_dhi_ledger() {
   run _check_dhi_ledger
   assert_success
   [[ "${output}" -ge 2 ]] || fail "expected at least two dhi.io images, got: ${output}"
+}
+
+@test "renovate: a later rule with a broad matcher may not loosen the dhi.io soak" {
+  local rule
+  for rule in \
+    '{"matchDatasources":["custom.first-seen"],"minimumReleaseAge":"0"}' \
+    '{"matchPackageNames":["**"],"minimumReleaseAge":"0"}' \
+    '{"matchPackageNames":["/^dhi\\\\./"],"internalChecksFilter":"none"}' \
+    '{"matchPackageNames":["!ghcr.io/**"],"overrideDatasource":"docker"}' \
+    '{"minimumReleaseAgeBehaviour":"timestamp-optional"}'; do
+    run _check_dhi_ledger "[${rule}]"
+    assert_failure
+    assert_output --partial "for dhi.io"
+  done
+}
+
+@test "renovate: a later rule that provably excludes dhi.io may set its own release age" {
+  local rule
+  for rule in \
+    '{"matchDatasources":["docker"],"minimumReleaseAge":"0"}' \
+    '{"matchPackageNames":["ghcr.io/example/app"],"minimumReleaseAge":"0"}' \
+    '{"matchManagers":["npm"],"minimumReleaseAge":"0"}'; do
+    run _check_dhi_ledger "[${rule}]"
+    assert_success
+  done
 }
