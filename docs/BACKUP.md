@@ -112,7 +112,7 @@ Create these tasks in TrueNAS → Data Protection → Periodic Snapshot Tasks. U
 
 When multiple tasks fire at the same minute (e.g. daily + weekly both at midnight Sunday), TrueNAS creates one snapshot and assigns it the longest lifetime — no duplicates.
 
-**vm-pool** — 4 tasks, Recursive: Yes, Exclude: _(none)_
+**vm-pool** — 4 tasks, Recursive: Yes, Exclude: `vm-pool/ix-apps/docker` (re-pullable Docker images and layers; see [Snapshot Exclusions for Docker Data](STORAGE.md#snapshot-exclusions-for-docker-data))
 
 | # | Schedule | Lifetime | Effective retention | Expected "Frequency" in TrueNAS UI |
 | - | - | - | - | - |
@@ -416,7 +416,9 @@ Replication copies vm-pool snapshots to the mirrored archive-pool, providing har
     | Allow Compressed WRITE Records | Yes — sends blocks pre-compressed, faster and lower CPU |
     | Source | `vm-pool` |
     | Recursive | Yes |
+    | Exclude Child Datasets | `vm-pool/ix-apps/docker`. It must match the vm-pool snapshot tasks' Exclude, or TrueNAS refuses to save the task |
     | Include Dataset Properties | Yes — replicates compression, atime, etc. |
+    | Properties Exclude | `refreservation`, so replica zvols stay thin instead of reserving their full size on archive-pool; see [Replica zvols Without Reservations](STORAGE.md#replica-zvols-without-reservations) |
     | Full Filesystem Replication | No |
     | Periodic Snapshot Tasks | Select all 4 vm-pool snapshot tasks |
     | Only Replicate Snapshots Matching Schedule | No — replicates all snapshots from all 4 tasks (hourly, daily, weekly, monthly); enabling this would skip all but the 03:00 daily snapshots |
@@ -440,7 +442,8 @@ If vm-pool fails:
 1. Replace the failed SSD and create a new `vm-pool` pool
 2. Create the `vm-pool/apps` dataset (with encryption — see [Disaster Recovery § Step 1](DISASTER-RECOVERY.md#step-1-create-zfs-datasets))
 3. Create a one-time Replication Task in reverse: `archive-pool/replication/vm-pool` → `vm-pool`
-4. Continue with [Disaster Recovery § Step 2](DISASTER-RECOVERY.md#step-2-create-users-and-groups) onward
+4. After the reverse replication finishes, make each restored VM zvol thick again, because the replicas carry no reservation: `sudo zfs set refreservation=auto vm-pool/PATH/TO/ZVOL`. See [Replica zvols Without Reservations](STORAGE.md#replica-zvols-without-reservations).
+5. Continue with [Disaster Recovery § Step 2](DISASTER-RECOVERY.md#step-2-create-users-and-groups) onward
 
 ---
 
