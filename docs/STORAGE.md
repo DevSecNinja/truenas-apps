@@ -149,7 +149,7 @@ limit:
 
 | Setting | Where | Effect |
 | - | - | - |
-| Dataset quota (hard limit) | **Datasets**, select the Time Machine dataset, **Edit**, **Advanced Options** | ZFS refuses writes beyond it. Use **Quota for this dataset** (`refquota`) rather than **Quota for this dataset and all children** (`quota`), so the archive-pool snapshots of the dataset do not count against the limit |
+| Dataset quota (hard limit) | **Datasets**, select the Time Machine dataset, then **Edit** in its **Space Management** card, which opens **Capacity Settings** | ZFS refuses writes beyond it. Use **Quota for this dataset** (`refquota`) rather than **Quota for this dataset and all children** (`quota`), so the archive-pool snapshots of the dataset do not count against the limit |
 | Time Machine Quota | **Shares → Windows (SMB) Shares**, edit the Time Machine share, **Advanced Options → Other Options → Time Machine Quota** (bytes, 0 = none) | Caps the disk size macOS sees for each sparsebundle, so Time Machine thins old backups before it reaches the hard limit |
 
 Set the share's Time Machine Quota a little below the dataset's `refquota`.
