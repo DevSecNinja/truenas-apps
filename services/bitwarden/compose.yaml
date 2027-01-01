@@ -41,10 +41,8 @@ services:
       # Required: get from https://bitwarden.com/host/
       - BW_INSTALLATION_ID=${BW_INSTALLATION_ID}
       - BW_INSTALLATION_KEY=${BW_INSTALLATION_KEY}
-      # TEMPORARY: registration is open so the owner can create the dedicated
-      # 1Password mirror account (https://github.com/DevSecNinja/truenas-apps/issues/1962).
-      # Revert to ${BW_DISABLE_USER_REGISTRATION:-true} right after registration.
-      - globalSettings__disableUserRegistration=false
+      # Lock down the deployment to a single account after first login
+      - globalSettings__disableUserRegistration=${BW_DISABLE_USER_REGISTRATION:-true}
       - adminSettings__admins=${BW_ADMIN_EMAILS}
       # SMTP — required for new-device verification, password resets, etc.
       - globalSettings__mail__replyToEmail=${NOTIFICATIONS_EMAIL_FROM}
