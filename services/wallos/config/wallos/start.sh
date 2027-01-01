@@ -268,13 +268,18 @@ scheduler_pid=$!
             log "startup job ${job} failed" >&2
     done
 ) &
+startup_pid=$!
 
+# Waits only for the processes it signals: a startup or scheduled job still
+# running must not delay a restart. Leftover job processes end with the
+# container when this script, dumb-init's only child, exits. The image's stop
+# signal is SIGQUIT, so QUIT stops cleanly too.
 stop() {
-    kill "${fpm_pid}" "${nginx_pid}" "${scheduler_pid}" 2>/dev/null || true
-    wait 2>/dev/null || true
+    kill "${fpm_pid}" "${nginx_pid}" "${scheduler_pid}" "${startup_pid}" 2>/dev/null || true
+    wait "${fpm_pid}" "${nginx_pid}" "${scheduler_pid}" "${startup_pid}" 2>/dev/null || true
     exit "$1"
 }
-trap 'stop 0' TERM INT
+trap 'stop 0' TERM INT QUIT
 
 while kill -0 "${fpm_pid}" 2>/dev/null &&
     kill -0 "${nginx_pid}" 2>/dev/null &&

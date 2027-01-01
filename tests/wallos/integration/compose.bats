@@ -19,7 +19,7 @@ setup() {
 	COMPOSE="${REPO_ROOT}/services/wallos/compose.yaml"
 	CONFIG="${REPO_ROOT}/services/wallos/config"
 	START_SH="${CONFIG}/wallos/start.sh"
-	CRONTAB="${REPO_ROOT}/tests/wallos/fixtures/cronjobs-v6.2.0"
+	CRONTAB="${REPO_ROOT}/tests/wallos/fixtures/cronjobs-v6.3.1"
 	TEST_ROOT="$(mktemp -d "${BATS_TMPDIR}/wallos-test.XXXXXX")"
 }
 
@@ -165,7 +165,7 @@ run_init() {
 
 @test "nginx and PHP-FPM: upstream deny rules, port 8080, FastCGI on loopback only" {
 	local conf="${CONFIG}/wallos/nginx.conf"
-	run grep -cE '^\s*location (~ \\\.db\$|~\* images/uploads/logos/\.\*\\\.php\$|\^~ /db/|\^~ /\.tmp/|~\* \^/includes/\.\*\\\.php\$) \{' "${conf}"
+	run grep -cE '^\s*location (~\* \\\.\(db\|db-journal\|db-wal\|db-shm\|sqlite\|sqlite3\)\$|~\* images/uploads/logos/\.\*\\\.php\$|\^~ /db/|\^~ /\.tmp/|~\* \^/includes/\.\*\\\.php\$) \{' "${conf}"
 	assert_output 5
 	run grep -E '^\s*(listen|user|access_log|pid)\s' "${conf}"
 	assert_output --regexp $'^\\s*pid\\s+/tmp/nginx.pid;\n\\s*access_log\\s+off;\n\\s*listen\\s+8080;$'
@@ -215,7 +215,7 @@ run_init() {
 	assert_failure 2
 }
 
-@test "start.sh: the Wallos v6.2.0 crontab validates and loses its log redirects" {
+@test "start.sh: the Wallos v6.3.1 crontab validates and loses its log redirects" {
 	start_fn each_job validate_job
 	assert_success
 	assert_line "wallos-start: scheduled '*/2 * * * *' sendverificationemails.php"

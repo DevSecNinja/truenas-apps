@@ -69,7 +69,7 @@ The setup follows
 | [Vector](services/vector.md) | Log collector shipping svlnas Docker container logs to the local VictoriaLogs |
 | [Victoria](services/victoria.md) | Per-host VictoriaMetrics and VictoriaLogs store with read-only UIs |
 | [vmagent](services/vmagent.md) | Metrics collector (vmagent and node_exporter) writing svlnas metrics to the local VictoriaMetrics |
-| [Wallos](services/wallos.md) | Subscription and expense tracker with native Pocket ID OIDC; **candidate, image exceptions pending owner approval** |
+| [Wallos](services/wallos.md) | Subscription and expense tracker with native Pocket ID OIDC; **candidate, db-backup exception pending owner approval** |
 | [Warehouse](services/warehouse.md) | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters) | Wireless M-Bus smart meter reader (water/gas/heat) |
 
