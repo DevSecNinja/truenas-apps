@@ -16,6 +16,18 @@ Auth, with native Pocket ID sign-in inside
     [sidecar exception](#db-backup-sidecar-exception) is proposed and waits
     for the owner's approval. The approval fields stay empty until then.
 
+<!-- dprint-ignore -->
+!!! danger "Blocked: Pocket ID sign-in fails on Wallos 6.2.1 and later"
+    From 6.2.1, `validate_oidc_endpoint_url()` refuses every OIDC token and
+    userinfo URL when an HTTP proxy is configured for its scheme, and
+    `wallos_proxy_for_url()` ignores `no_proxy`. With this stack's
+    `https_proxy`, the callback for `https://id.${DOMAINNAME}` therefore ends
+    in `oidc_invalid_config`, while discovery still succeeds and hides the
+    password form. Reproduced on 2027-01-01: the check returns `false` on
+    6.3.1 with `https_proxy` and `no_proxy` set, and `true` on 6.2.0. Do not
+    roll out 6.3.1 with Pocket ID sign-in until the owner decides how to
+    proceed (see the pull request).
+
 ## Why
 
 - Keep subscription and recurring-cost tracking on TrueNAS instead of a
@@ -104,12 +116,20 @@ All paths live in the `vm-pool/apps/services/wallos` dataset, which
 
 | Host path | Container path | Classification | Protection |
 | - | - | - | - |
-| `./data/db` | `/var/www/html/db` | Database: SQLite `wallos.db` (rollback journal, busy timeout 5 s) and `setup_token.db` | `wallos-db-backup` dump of `wallos.db`, plus the ZFS layers |
+| `./data/db` | `/var/www/html/db` | Database: SQLite `wallos.db` (rollback journal, busy timeout 5 s). Also `setup_token.db`, which despite its name is a plain-text restore token, not a database (see below) | `wallos-db-backup` dump of `wallos.db`, plus the ZFS layers |
 | `./data/logos` | `/var/www/html/images/uploads/logos` | Critical mutable file state: subscription logos, payment icons and avatars | ZFS snapshots and Cloud Sync layers only; not in the dump |
 | `./backups/db-backup` | `/backup` (`wallos-db-backup`) | Encrypted dumps | ZFS layers |
 | `./config/wallos` | `/wallos-config:ro` | Git-tracked `start.sh`, `nginx.conf`, `php-fpm.conf` | Git |
 | `./config/squid/squid.conf` | `/etc/squid/squid.conf:ro` | Git-tracked proxy config | Git |
 | tmpfs | `/tmp`, `/var/www/html/.tmp` | Ephemeral: PHP sessions, uploads, logo caches, nginx temp files and pid; restore staging (`.tmp`, `0700`) | None; a container restart clears them and signs users out |
+
+**`setup_token.db` needs no backup sidecar (reviewed 2027-01-01).**
+`createdatabase.php` writes it as a plain-text file holding one random
+64-hex token, and only when it creates a new, empty `wallos.db`. The token
+unlocks only the database import on the registration page, which is offered
+only while no account exists. A database restore brings its own accounts, and
+a rebuilt instance writes a new token. The ZFS layers are enough; the
+`wallos-db-backup` dump covers the data that matters.
 
 See the [Persistent State Inventory](../BACKUP.md#additional-persistent-paths-in-covered-database-apps)
 and [Identity and Dataset](#identity-and-dataset).
@@ -828,16 +848,21 @@ Run the host steps on svlnas with the aliases from
     (no API key). Rates refresh at 02:00 and at each container start.
 5. For logos, use the catalogue icon search (selfh.st or dashboard-icons) or
     upload a file. Web image search is blocked by design.
-6. Verify:
+6. Run `dccd-all` again, so the backup includes the owner account and
+    settings. The earlier run backed up an empty database.
+7. Verify:
     - The Gatus Wallos endpoint is green and the Homepage tile shows.
-    - The `dccd-all` backup check lists `wallos-db-backup` as successful.
-    - A fresh `.zst.gpg` and its `.sha1` exist:
+    - The second `dccd-all` backup check lists `wallos-db-backup` as
+        successful.
+    - A `.zst.gpg` and its `.sha1` newer than the first-run setup exist:
 
         ```sh
         ls -l /mnt/vm-pool/apps/services/wallos/backups/db-backup
         ```
 
     - Squid's `DENIED` lines in Dozzle show any blocked host.
+8. If you paused the scheduled DCCD job before merging, re-enable it and
+    confirm that its next scheduled run succeeds.
 
 ## Upgrades
 

@@ -14,13 +14,14 @@ setup_file() {
 setup() {
 	load '../../libs/bats-support/load'
 	load '../../libs/bats-assert/load'
+	load '../../libs/bats-file/load'
 
 	REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
 	COMPOSE="${REPO_ROOT}/services/wallos/compose.yaml"
 	CONFIG="${REPO_ROOT}/services/wallos/config"
 	START_SH="${CONFIG}/wallos/start.sh"
 	CRONTAB="${REPO_ROOT}/tests/wallos/fixtures/cronjobs-v6.3.1"
-	TEST_ROOT="$(mktemp -d "${BATS_TMPDIR}/wallos-test.XXXXXX")"
+	TEST_ROOT="$(mktemp -d "${BATS_TMPDIR}/dccd-test.XXXXXX")"
 }
 
 teardown() {
@@ -158,7 +159,7 @@ run_init() {
 			run_init "${name}=${value}"
 			assert_failure 1
 			assert_output "ERROR: Wallos requires a populated ${name}"
-			[ ! -e "${TEST_ROOT}/calls" ] || fail "${name}=${value} reached a filesystem change"
+			assert_not_exists "${TEST_ROOT}/calls"
 		done
 	done
 }
@@ -184,14 +185,13 @@ run_init() {
 		'18 */6 0 23 0' '13 1-20/3 0 59 0' '14 1-20/3 0 59 1' '9 01-09 0 59 0' '8 08 0 59 0' '09 9 0 59 0' '45 30/15 0 59 0'; do
 		read -r value field low high expected <<<"${case}"
 		start_fn field_matches "${value}" "${field}" "${low}" "${high}"
-		[ "${status}" -eq "${expected}" ] ||
-			fail "field_matches ${value} '${field}' ${low} ${high}: status ${status}, expected ${expected}"
+		assert_equal "${value} '${field}' ${low} ${high}: ${status}" "${value} '${field}' ${low} ${high}: ${expected}"
 	done
 	for case in 'mon' '@daily' '1-' '*/0' '60' '5/x' '?' 'L' '0,mon' '1,,2' '0,60'; do
 		start_fn field_matches 0 "${case}" 0 59
-		[ "${status}" -eq 2 ] || fail "'${case}' must be rejected at minute 0, got ${status}"
+		assert_failure 2
 		start_fn field_matches 1 "${case}" 0 59
-		[ "${status}" -eq 2 ] || fail "'${case}' must be rejected, got ${status}"
+		assert_failure 2
 	done
 }
 
