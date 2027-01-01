@@ -56,7 +56,7 @@ services:
   pocket-id:
     # v3 is distroless without a tag suffix. v2 data upgrades one way on first
     # start; take the README pre-upgrade copy before deploying a v2 database.
-    image: ghcr.io/pocket-id/pocket-id:v3.3.0@sha256:61e663242502fd0db1207219b3837ac08e6cfa3b82c5391b22852a5fd758aa75
+    image: ghcr.io/pocket-id/pocket-id:v3.6.0@sha256:ac9641f9d6edf9f98f02aa946706206fea63ffe18e8d7c05fe142c8f03b9de21
     container_name: pocket-id
     depends_on:
       pocket-id-init:

@@ -1123,7 +1123,7 @@ including a new post-enrollment backup and recovery check.
     for the original. Preserve client identities and mappings. A v2 artifact
     (`schema_migrations`) restores only with v2 and its verifier; after that
     restore, v3 upgrades it on first start (see the
-    [v3 upgrade review](services/pocket-id.md#v3-upgrade-review-2026-12-20)).
+    [v3 upgrade review](services/pocket-id.md#v3-upgrade-review-2027-01-01)).
 2. Suspend deployment/backup automation and stop the Pocket ID application
     before replacing SQLite state. Ensure no app, backup process or other
     writer has the database open. Preserve the existing `pocket-id.db`,

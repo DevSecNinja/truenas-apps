@@ -220,7 +220,7 @@ and referrers that can contain recovery tokens, which `LOG_QUERY_ARGS=false`
 and [observability setup](https://github.com/pocket-id/pocket-id/blob/v2.19.3/backend/internal/bootstrap/observability_boostrap.go#L82-L160).
 v3.0.0 and later drop `query` and `referer` from request logs and rewrite
 `/lc/<code>` and `/st/<token>` paths to `:token`
-([`enrichRequestLog`](https://github.com/pocket-id/pocket-id/blob/v3.3.0/backend/internal/bootstrap/router_bootstrap.go)).
+([`enrichRequestLog`](https://github.com/pocket-id/pocket-id/blob/v3.6.0/backend/internal/bootstrap/router_bootstrap.go)).
 This deployment keeps the same controls until that redaction is verified
 against this deployment in a separate follow-up change.
 
@@ -250,12 +250,12 @@ use `network_mode: none` with no host-control socket.
 ### Services
 
 Exact image indexes and reviewed AMD64 identities are recorded once in the
-[adoption review](#image-and-recovery-evidence-2026-11-21); the v3.3.0 app
-is recorded in the [v3 image adoption](#image-adoption-2026-12-20).
+[adoption review](#image-and-recovery-evidence-2026-11-21); the v3.6.0 app
+is recorded in the [v3 image adoption](#image-adoption-2027-01-01).
 
 | Service | Image | Role and identity |
 | - | - | - |
-| `pocket-id` | `ghcr.io/pocket-id/pocket-id:v3.3.0` | Shell-free Debian 13 (13.8) app; explicit nonroot Compose user, read-only root, capabilities dropped, `/tmp` tmpfs |
+| `pocket-id` | `ghcr.io/pocket-id/pocket-id:v3.6.0` | Shell-free Debian 13 (13.8) app; explicit nonroot Compose user, read-only root, capabilities dropped, `/tmp` tmpfs |
 | `pocket-id-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot Online Backup API job; root s6 supervisor creates image-local `pocketbackup` matching the app UID/primary GID |
 | `pocket-id-init` | `docker.io/library/busybox:1.38.0` | Validates inputs, sets only `./data` root to PUID/PGID `3133:3133`, mode `0700`; never `./config` |
 
@@ -329,7 +329,7 @@ tracked in
 [#1570](https://github.com/DevSecNinja/truenas-apps/issues/1570). A synthetic restore from the job `01` artifact
 alone started healthy with the same JWKS and intact identity rows. Admin
 settings reverted to defaults, and sessions and login codes were lost; see
-the [v3 rehearsal](#synthetic-rehearsal-2026-12-20).
+the [v3 rehearsal](#synthetic-rehearsal-2027-01-01).
 
 Keep the healthy writer and readable WAL/SHM available. Missing SHM reproduced
 a conditional read-only open failure; it does not explain every platform
@@ -359,66 +359,51 @@ the gateway's `id.${DOMAINNAME}` DNS record. Keep that record: Traefik Forward
 Auth and LAN clients that resolve through the gateway still need it (see
 [Traefik Forward Auth OIDC Client](#traefik-forward-auth-oidc-client)).
 
-## v3 Upgrade Review 2026-12-20
+## v3 Upgrade Review 2027-01-01
 
-This change moves the app to v3.3.0. Init and backup images are unchanged;
+This change moves the app to v3.6.0. Init and backup images are unchanged;
 their records stay in the
 [2026-11-22 adoption review](#current-adoption-review-2026-11-22).
 
-### Image Adoption 2026-12-20
+**Owner decision D346, 2027-01-01** (verbatim: "D346 sure"): target the
+latest v3 release at or above v3.5.0 instead of v3.3.0, because
+[GHSA-hc9r-cfgp-8fg8](https://github.com/pocket-id/pocket-id/security/advisories/GHSA-hc9r-cfgp-8fg8)
+(medium, double-clickjacking can trick users into approving sign-ins and
+other actions) affects every version below 3.5.0, including the deployed
+v2.19.3, and v2 gets no patch. The digest soak restarts from the v3.6.0
+image, with no waiver.
+
+### Image Adoption 2027-01-01
 
 | Item | Value |
 | - | - |
-| Tag | `v3.3.0`, released 2026-12-20; distroless without a tag suffix |
-| Index digest | `61e663242502fd0db1207219b3837ac08e6cfa3b82c5391b22852a5fd758aa75` |
-| AMD64 manifest | `43bd9539bc3f196841c584b7c8941505fae80fc9f37c455354cb95068b5c1406` |
-| AMD64 config | `de4a3a405597037d21145ac6f1a415d1896b639d816fa056873c847327abc468` |
-| Image created | 2026-12-20T15:47:19Z; revision label `38991ec3ff4b1d13809b09cfa4a5f05f5c52372e` |
-| Base | Debian 13.8, 6 OS packages; 40 npm entries; 193 Go modules |
-| Scanner | Trivy 0.77.0 at 2026-12-20T20:35Z, `--scanners vuln`, linux/amd64 |
-| Findings | 6 HIGH, all fixable, all Go stdlib 1.27.4 in `app/pocket-id`; no CRITICAL |
-| Maintenance | Partial / medium |
-| 14-day soak ends | 2027-01-03 (do not merge before) |
+| Tag | `v3.6.0`, released 2026-12-30; distroless without a tag suffix |
+| Index digest | `ac9641f9d6edf9f98f02aa946706206fea63ffe18e8d7c05fe142c8f03b9de21` |
+| AMD64 manifest | `0ac00ead6b8c3ccd9c9367611ce806aed4114a39ab1d2ee9bae2e372b33efc4c` |
+| AMD64 config | `c1e449d8db61990274019d118e9a62155605303063580bf9fa193d75e4c15884` |
+| Image created | 2026-12-30T22:36:17Z; revision label `aae038b0e39bfe2f3f33d3379e999b20afb64bdd` |
+| Base | Debian 13.8, 6 OS packages; 37 npm entries; 172 Go modules; Go 1.27.5 |
+| Scanner | Trivy 0.77.0 at 2027-01-01T12:25Z, `--scanners vuln`, linux/amd64 |
+| Findings | None (OS, npm and the `app/pocket-id` Go binary) |
+| Maintenance | Well maintained / medium: six v3 releases in 20 days, dependency bot PRs merging, the Go 1.27.5 toolchain fix shipped in v3.5.0 |
+| 14-day soak ends | 2027-01-13T22:36Z (do not merge before 2027-01-14) |
 
-**Findings:** Go stdlib 1.27.4 CVE-2026-97044, CVE-2026-97047,
-CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053, all fixed
-in Go 1.27.5. v3.3.0 already ships `golang.org/x/net` 0.64.0, and its OS and
-npm packages have no findings. The deployed v2.19.3 has the same 6 stdlib
-findings plus 2 in x/net 0.62.0 (Trivy 0.77.0, same day), so the upgrade
-removes known exposure and adds none.
+**Exception withdrawn:** the owner-accepted exception of 2026-12-20 for six
+Go stdlib 1.27.4 findings in v3.3.0 is no longer needed. v3.6.0 is built with
+Go 1.27.5 and `golang.org/x/net` 0.65.0, and its scan has no findings, so the
+`.trivyignore.yaml` entries were removed with the retarget. The deployed
+v2.19.3 still has those findings plus the advisory above.
 
-**Upstream:** active (four v3 releases in 10 days, dependency bot PRs
-merging), but every release so far builds with `golang:1.27.4-alpine`. The Go
-toolchain fix has not reached a released image.
-
-```text
-Status:            ACCEPTED BY OWNER 2026-12-20 (chat instruction: "Pocket ID 3.3.0 is also fine")
-Image:             ghcr.io/pocket-id/pocket-id:v3.3.0@sha256:61e663242502fd0db1207219b3837ac08e6cfa3b82c5391b22852a5fd758aa75
-                   (linux/amd64 sha256:43bd9539bc3f196841c584b7c8941505fae80fc9f37c455354cb95068b5c1406)
-Covers:            6 HIGH Go stdlib 1.27.4 findings in app/pocket-id: CVE-2026-97044, CVE-2026-97047,
-                   CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
-Does not cover:    any other finding, image, path or stdlib version
-Scope:             6 .trivyignore.yaml entries, each pinned to path app/pocket-id and purl
-                   pkg:golang/stdlib@v1.27.4; a rebuild with a newer stdlib no longer matches
-Impact:            CPU or memory denial of service in hostname, header, multipart and JSON parsing:
-                   the container slows or restarts at mem_limit, so sign-in to every client stops
-                   until it is healthy. CVE-2026-97053 would expose outbound request content to an
-                   https proxy.
-Exposure:          private: svlnas only (LAN or WireGuard), pocket-id-rtr on https behind the
-                   loose Traefik rate limit, no published ports
-Reachability:      CVE-2026-97048 and CVE-2026-97050 are reachable without authentication through
-                   form and JSON request bodies; CVE-2026-97044 through admin or client supplied
-                   URLs; CVE-2026-97049 mostly after authentication (uploads); CVE-2026-97047 needs
-                   a malicious HTTP peer; CVE-2026-97053 is not reachable (no proxy configured)
-Exploitation:      not in CISA KEV; EPSS 0.0073 to 0.0125 (2026-12-20)
-Likelihood:        low: private exposure, DoS only, no KEV listing and low EPSS
-Risk:              low: availability impact on a private IdP with the same findings already deployed
-Compensating:      nonroot 3133, read-only root, cap_drop ALL, no-new-privileges, mem_limit 256m,
-                   restart on-failure:3, Gatus alerts on /healthz, Traefik rate limit
-Expiry:            2027-02-03, or earlier once an upstream release built with Go >= 1.27.5 has
-                   passed the 14-day soak and is deployed; then drop the entries
-Approved by:       owner (chat decision 2026-12-20, recorded by agent)
-```
+**v3.3.0 to v3.6.0 changes checked:** no environment variable was removed or
+renamed (`PREVIOUS_APP_URL` and `SQUARE_LOGO_PATH` are new and unused here).
+Five SQLite migrations are added: `not_null_columns` backfills empty values
+before it adds `NOT NULL`, `email_unconfirmed`, `indexes`, `api_client`, and
+`passkey_rp_id`, which adds an empty RP ID to each passkey that Pocket ID
+fills in from `APP_URL` at startup. Request-log redaction, the `kv` signing
+and session key rows, the upgrade tool (v3.12.0) and its `/tmp` then
+`CACHE_PATH` fallback are unchanged. Other changes are security fixes (login
+codes, sign-out, LDAP and SCIM edge cases), per-user limits on sessions and
+custom claims, and token exchange (RFC 8693).
 
 ### One-Way Upgrade Behavior
 
@@ -439,22 +424,22 @@ Approved by:       owner (chat decision 2026-12-20, recorded by agent)
     the same key to different values, apps get all values as a list instead
     of one at random. A user-level claim still overrides groups.
 
-### Synthetic Rehearsal 2026-12-20
+### Synthetic Rehearsal 2027-01-01
 
 Podman 5.8 with the real compose files (prefixed names), synthetic secrets
-and `example.test`. The run was repeated on v3.2.0 and v3.3.0 with the same
-results:
+and `example.test`. The run was repeated on v3.2.0, v3.3.0 and, on 2027-01-01,
+v3.6.0, with the same results:
 
 1. v2.19.3 (main's compose) started healthy and was seeded with a first
     admin, a second user, one OIDC client and one group. Main's backup job
     passed.
 2. The email case-collision check returned 0. The app was stopped and
     `./data` copied with `cp -a`, keeping ownership.
-3. v3.3.0 started `healthy` with a read-only root, the nonroot `user`, the
+3. v3.6.0 started `healthy` with a read-only root, the nonroot `user`, the
     `/tmp` tmpfs and `CACHE_PATH` in `./data`. Logs showed the upgrade tool
     download from `github.com`, "Upgraded to Pocket ID v3" and "The database
     is up to date". JWKS `kid`, users, clients and groups were unchanged; all
-    four goose versions were applied.
+    nine goose migrations of v3.6.0 were applied.
 4. The backup job with the new verifier exited `0` ("Pocket ID backup
     verified").
 5. A restore from the job `01` artifact alone (SHA1, GPG, ZSTD and integrity
@@ -466,8 +451,9 @@ results:
     v2.19.3 started healthy with the same JWKS and counts, and main's backup
     job passed.
 
-**Not proven:** TrueNAS storage and ACL behavior, real passkeys, real OIDC
-clients, `github.com` egress from svlnas for the upgrade tool, and
+**Not proven:** TrueNAS storage and ACL behavior, real passkeys (including
+the v3.6.0 `passkey_rp_id` backfill, since the synthetic data had none), real
+OIDC clients, `github.com` egress from svlnas for the upgrade tool, and
 production data.
 
 ### Upgrade and Rollback
@@ -481,8 +467,8 @@ commands are in the upgrade PR description.
 ## Current Adoption Review 2026-11-22
 
 This is the authoritative adoption record for the deployed artifacts. The
-v3.3.0 app upgrade is recorded in the
-[v3 Upgrade Review 2026-12-20](#v3-upgrade-review-2026-12-20). Dated
+v3.6.0 app upgrade is recorded in the
+[v3 Upgrade Review 2027-01-01](#v3-upgrade-review-2027-01-01). Dated
 evidence below is not a live CI/head assertion.
 Follow the [image-adoption policy](https://homelab.devsecninja.com/ARCHITECTURE/#image-selection-upstream-dependency-maintenance);
 no downstream dependency-lock patch or fork is an approved workaround.
@@ -714,8 +700,8 @@ are not part of this deployment runbook.
 Every Docker image update in `services/pocket-id/compose.yaml` requires manual,
 exact-artifact review: Renovate disables automerge and grouping for this file
 without suppressing update visibility; the nfrastack v4 version constraint
-remains. Only the reviewed v3.3.0 digest is approved (see the
-[v3 Upgrade Review](#v3-upgrade-review-2026-12-20)); no dev, latest or registry
+remains. Only the reviewed v3.6.0 digest is approved (see the
+[v3 Upgrade Review](#v3-upgrade-review-2027-01-01)); no dev, latest or registry
 substitution is approved, and cross-registry equality is unproven.
 
 Preserve a compatible image/schema reference, verified pre-upgrade backup,
@@ -723,4 +709,4 @@ original key and identity mappings. Prove restore/rollback before upgrading;
 do not assume schema downgrades or passkey survival across origin/RP-ID
 changes. Keep the origin stable and test real clients after changes.
 The v2 to v3 upgrade and rollback were rehearsed only on synthetic data; see
-[Synthetic Rehearsal 2026-12-20](#synthetic-rehearsal-2026-12-20).
+[Synthetic Rehearsal 2027-01-01](#synthetic-rehearsal-2027-01-01).
