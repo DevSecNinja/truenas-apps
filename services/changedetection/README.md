@@ -25,6 +25,7 @@ filtering proxy. No browser version exception is active.
 | API access | Behind the same SSO middleware as the entire UI; the monitor router does not reach it |
 | Monitoring | Container health checks and Gatus with email, Home Assistant webhook and Apprise relay alerts; see [Monitoring](#monitoring) |
 | Notifications | Page changes go to Slack `#watch` through the Apprise relay over `api-changedetection`; see [Apprise: Senders](apprise.md#senders) |
+| Private destinations | changedetection refuses private and reserved addresses for watches and notifications. `ALLOW_IANA_PRIVATE_HOSTS=apprise.internal-api` exempts only the relay's gateway hostname, which resolves to Traefik's `172.30.100.230` on `api-changedetection`. The setting is app-wide, so a Basic HTTP watch could also fetch that hostname; only the owner configures watches, and the default browser fetcher goes through its Squid proxy, which denies private addresses |
 
 An application API key does not bypass Traefik SSO. An optional application
 password can be configured under **Settings** as an additional control; this

@@ -258,6 +258,16 @@ on `api-changedetection`. Rendering produced the keys `gatus, changedetection`;
 | changedetection to `/notify/gatus` | `404` from Traefik |
 | Control: the same request with `APPRISE_RECURSION_MAX=0` | `406` from Apprise, `Recursion limit reached (1 > 0)` |
 
+The rows above drove the bundled client directly. A second run, the same day,
+went through the application itself: the running changedetection app, a watch
+created through its API, and a `POST` to `/notification/send-test/<uuid>`,
+the route behind **Send test notification**.
+
+| App setting | Result |
+| - | - |
+| Without `ALLOW_IANA_PRIVATE_HOSTS` | Refused by changedetection: `172.30.100.230 is private`; nothing reached Traefik |
+| `ALLOW_IANA_PRIVATE_HOSTS=apprise.internal-api` (the compose value) | Traefik routed it from `172.30.100.227` through `apprise-api-changedetection` to Apprise, which reached Slack through the proxy; Slack rejected the synthetic token |
+
 No password or token appeared in any log.
 
 The exposure tier is `isolated` by the documented
@@ -363,6 +373,7 @@ through the relay.
 | API version | `version=1` is required. The apprise 2.3.0 client defaults to API v2, which posts to `/notify` with the key in an `X-Apprise-Config-ID` header. The router pins `/notify/changedetection`, so a v2 call gets a `404` from Traefik |
 | Login | URL userinfo, sent as a Basic `Authorization` header. `apprise://` is plain HTTP, like Gatus's webhook, because `internal-api` is an HTTP entrypoint on internal networks |
 | Recursion | The client sends `X-Apprise-Recursion-Count: 1`, which needs `APPRISE_RECURSION_MAX=1`; see [Services](#services) |
+| Private destination | changedetection refuses private and reserved addresses, and `apprise.internal-api` resolves to `172.30.100.230`. Its compose sets `ALLOW_IANA_PRIVATE_HOSTS=apprise.internal-api`, which lets only that hostname through (never to a link-local address); without it every notification is refused |
 | Network | `api-changedetection` from `_bootstrap`: internal, IPv4 only, `172.30.100.224/29`, dynamic `172.30.100.224/30`. Traefik joins at `172.30.100.230` with alias `apprise.internal-api` |
 | Router | `apprise-api-changedetection` on `internal-api`: ``Host(`apprise.internal-api`) && ClientIP(`172.30.100.224/29`) && Method(`POST`) && Path(`/notify/changedetection`)``, access logs and metrics on |
 | Chain | `chain-internal-api-apprise@file`, as for Gatus |

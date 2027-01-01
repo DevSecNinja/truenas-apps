@@ -155,6 +155,11 @@ EOF
     assert_success
     run yq -o=json -I=0 '[.services.changedetection.networks[] | select(test("^api-"))]' "${REPO_ROOT}/services/changedetection/compose.yaml"
     assert_output '["api-changedetection"]'
+    # changedetection refuses private destinations unless listed; only the relay is.
+    run yq -r '.services.changedetection.environment.ALLOW_IANA_PRIVATE_HOSTS' "${REPO_ROOT}/services/changedetection/compose.yaml"
+    assert_output 'apprise.internal-api'
+    run yq -r '.services.changedetection.environment | [.ALLOW_IANA_RESTRICTED_ADDRESSES, .ALLOW_NOTIFICATION_DESTINATION_IANA_PRIVATE] | map(select(. != null)) | length' "${REPO_ROOT}/services/changedetection/compose.yaml"
+    assert_output '0'
     run yq -o=json -I=0 '.services."apprise-config".environment | [.SLACK_WATCH_CHANNEL_ID, .APPRISE_CHANGEDETECTION_PASSWORD]' "${COMPOSE}"
     assert_output '["${SLACK_WATCH_CHANNEL_ID:-}","${APPRISE_CHANGEDETECTION_PASSWORD:-}"]'
 }
