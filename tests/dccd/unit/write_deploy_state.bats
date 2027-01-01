@@ -44,6 +44,8 @@ esac
 exit 0
 MOCK
     chmod +x "${MOCK_BIN}/docker"
+    # common_setup disables errexit; every assertion below must count.
+    set -e
 }
 
 teardown() {
