@@ -244,6 +244,47 @@
       groupName: null,
     },
     {
+      // DHI rebuilds version tags in place to ship security fixes, which the
+      // shared digest disable would otherwise hold back until the next version
+      // bump (#1304). The ledger (rebuilds=soak) shows a tag's newest digest
+      // only once it is 14 days old, so a digest update can only pin a soaked
+      // rebuild. Matched on the ledger datasource, after the override: an
+      // image that leaves the ledger loses its digest updates instead of
+      // falling back to unsoaked registry digests.
+      description: "Re-enable soaked digest updates for dhi.io images on the first-seen ledger",
+      matchDatasources: ["custom.first-seen"],
+      matchPackageNames: ["dhi.io/**"],
+      matchUpdateTypes: ["digest"],
+      enabled: true,
+    },    {
+      // Their upgrade notes (services/vector/README.md and
+      // services/vmagent/README.md) require a fresh exact-artifact review of
+      // every new tag or digest, and a govulncheck of the Go binaries for
+      // vmagent and node-exporter, so their soaked updates wait for the owner.
+      // Name only, so it still matches after the ledger rule's override.
+      description: "Require owner review for the Vector, vmagent and node-exporter DHI images",
+      matchPackageNames: [
+        "dhi.io/node-exporter",
+        "dhi.io/vector",
+        "dhi.io/victoriametrics-vmagent",
+      ],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // The ledger records a rebuild's digest without checking its platforms,
+      // and DHI has republished tags as amd64-only for short windows
+      // (docs/ARCHITECTURE.md). These two also run on the arm64 host svlazext,
+      // so a soaked rebuild waits for the owner to confirm linux/amd64 and
+      // linux/arm64 before it merges. Drop this rule once the ledger exposes
+      // only multi-platform digests.
+      description: "Require owner review for dhi.io rebuilds of images that run on arm64",
+      matchPackageNames: ["dhi.io/redis", "dhi.io/traefik"],
+      matchUpdateTypes: ["digest"],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
       // The server and machine-learning images must run the same release.
       // Placed after the ledger rule so its groupName wins over groupName null.
       // A group doesn't require equal versions, and ML tags can lag the server
