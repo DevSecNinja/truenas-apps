@@ -90,3 +90,9 @@ See [Backup](../BACKUP.md#application-level-database-backups) for restore instru
 - **Database backups**: The `bitwarden-db-backup` sidecar produces encrypted ZSTD-compressed `sqlite3 .dump` snapshots of `vault.db` to `./backups/db-backup/` on every deploy cycle (see [Database Backup](#database-backup) above). For belt-and-braces, also snapshot the `vm-pool/apps/services/bitwarden` dataset on a regular cadence, or export an encrypted backup from the Bitwarden web vault (`Settings → Export vault`).
 - **Schema migrations** run automatically at container start. The entrypoint applies pending migrations against the SQLite file before launching `supervisord`.
 - **Memory tuning**: the default `mem_limit: 1024m` is comfortable. Reduce via `MEM_LIMIT` if needed — Bitwarden Lite requires at least 200 MB.
+
+## 1Password Mirror
+
+This vault also holds a copy of the owner's 1Password account. How to make
+and check that copy, the server's field-length limits and how to diagnose a
+failed import are in [1Password Mirror](../1PASSWORD-MIRROR.md).
