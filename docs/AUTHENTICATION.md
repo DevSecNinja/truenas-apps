@@ -55,9 +55,10 @@ Its native OIDC support is newly introduced; the pinned version still lacks it.
 - **Implemented since the 2026-12-10 check:** Dozzle (the candidate selected on
     2026-12-10) and Dawarich now use native Pocket ID OIDC inside Forward Auth.
     The new AirTrail stack does the same. The new TREK stack uses native Pocket
-    ID OIDC without Forward Auth, a deviation from the confirmed policy that
-    [#1280][pr1280] would remove. jwt-gate validates Pocket ID access tokens for
-    the Victoria MCP routes (machine clients, not browser sign-in).
+    ID OIDC without Forward Auth, an interim deviation from the confirmed policy
+    that the owner accepted on 2027-01-01 until [#1280][pr1280] merges. jwt-gate
+    validates Pocket ID access tokens for the Victoria MCP routes (machine
+    clients, not browser sign-in).
 - **Existing candidates, older support, not configured:** Immich and Outline in
     [PR #1145][pr1145] (draft); Karakeep and Memos; Homepage and Gatus after a
     public/private decision; Frigate only through trusted headers on its
@@ -111,8 +112,10 @@ flowchart LR
     that creates a login/recovery loop. Existing public endpoints require an owner
     decision before adding either layer.
 - TREK is the current exception: native Pocket ID OIDC with no outer gate.
-    [#1280][pr1280] would move it behind Forward Auth and add an exception
-    registry; link that registry here once merged instead of duplicating it.
+    **The owner accepted it as an interim deviation on 2027-01-01** (decision
+    quoted verbatim: "D347 accept interim"); it ends when [#1280][pr1280]
+    merges. #1280 moves TREK behind Forward Auth and adds an exception registry;
+    link that registry here once merged instead of duplicating it.
 - Machine clients (MCP and internal API) do not use Forward Auth. They use a
     route-scoped header secret on `N-mobile`, a Pocket ID access token checked
     by jwt-gate, or the [internal API gateway](ARCHITECTURE.md#internal-api-gateway),
@@ -205,7 +208,7 @@ Exceptions, rather than a repeated monitor entry in every row:
 | [SQLite Web 0.8.2][sqlite-web] | svlnas | `rtr: A` | E+P | Read-only `-r`; optional shared password not explicitly enabled | Keep FA | [Optional password][sqlite-auth] is not OIDC; read-only does not protect confidentiality | - | 2027-01-01 |
 | [Traefik DHI 3.7.21][traefik] | svlnas | `rtr: A`; `svlnas-rtr: middlewares-redirect-to-nas-mgmt` | Dashboard E+P; redirect none | Dashboard has middleware auth, not native accounts | Keep FA for dashboard | [Dashboard security][traefik-auth]; the NAS redirect does not protect the destination TrueNAS UI | [#1348][pr1348], [#1280][pr1280] | 2027-01-01 |
 | [Traefik Forward Auth 4.17.0][tfa] | svlnas | `rtr: N` | Not gated; portal offers E+P | [Entra ID and Pocket ID portal][tfa-config]; allowed domains restricted to the base domain ([#1335][pr1335]) | Retain chooser and independent callback route | [Pocket ID provider][tfa-auth]. [Authorization conditions][tfa-conditions] such as `Group()` could use [Pocket ID group claims][tfa-profile], but none are configured. Never self-wrap. v4.17.1 (dependency updates only) not pinned | - | 2027-01-01 |
-| [TREK 5.3.1][trek] | svlnas | `rtr: N-trek`; `register-deny: trek-deny-all`; `api-trek-export`, `api-openclaw`, `api-dawarich: I-trek` | none | **Native Pocket ID OIDC only** (`OIDC_ONLY=true`, usernames from `preferred_username`); no local password login; internal consumers use a read-only API key or short-lived machine-client tokens | **Policy deviation:** no outer FA until [#1280][pr1280]; claim-based admin mapping (`OIDC_ADMIN_*`) not configured | [OIDC guide][trek-auth]: the first user becomes admin, and SSO auto-provisioning is a separate admin setting. `register-deny` blocks only native registration, as defense in depth after GHSA-g6cr-f6rq-3vcv (fixed in 5.3.0). A Pocket ID outage locks out every user. [Static MCP tokens][trek-mcp] have full access and no expiry | [#1280][pr1280], [#1880][i1880], [#1378][i1378] | 2027-01-01 |
+| [TREK 5.3.1][trek] | svlnas | `rtr: N-trek`; `register-deny: trek-deny-all`; `api-trek-export`, `api-openclaw`, `api-dawarich: I-trek` | none | **Native Pocket ID OIDC only** (`OIDC_ONLY=true`, usernames from `preferred_username`); no local password login; internal consumers use a read-only API key or short-lived machine-client tokens | **Accepted interim deviation** (owner, 2027-01-01): no outer FA until [#1280][pr1280] merges; claim-based admin mapping (`OIDC_ADMIN_*`) not configured | [OIDC guide][trek-auth]: the first user becomes admin, and SSO auto-provisioning is a separate admin setting. `register-deny` blocks only native registration, as defense in depth after GHSA-g6cr-f6rq-3vcv (fixed in 5.3.0). A Pocket ID outage locks out every user. [Static MCP tokens][trek-mcp] have full access and no expiry | [#1280][pr1280], [#1880][i1880], [#1378][i1378] | 2027-01-01 |
 | [TubeSync v0.19.4][tubesync] | svlnas | `rtr: A` | E+P | Optional `HTTP_USER` / `HTTP_PASS` not explicit in Compose | **New candidate, not selected:** FA plus native Pocket ID OIDC after moving the pin to v0.20.2 or later | [Basic auth][tubesync-auth] only at v0.19.4. [v0.20.2][tubesync-release] adds OIDC: full access for every admitted user; the client group and `sub` allowlist gate only OIDC sign-in, and [Basic auth bypasses both][tubesync-middleware]; the monitor probes `/` while `/healthcheck` stays open; FA plus callback untested | - | 2027-01-01 |
 | [UniFi 10.6.106][unifi] | svlnas | `rtr: N`; `users-self-rtr: N,unifi-users-self-path`; `guest-rtr: N` | none | Native admin accounts; `users-self-rtr` rewrites the iOS app's `/api/users/self` check ([#1743][pr1743]); separate guest portal; runtime unverified | Retain native/guest flows; review admin gate separately | [Standalone application artifact][unifi-auth]; identity-provider sign-in is documented for [UniFi OS Server][unifi-os] only (low confidence); do not import Identity Enterprise SAML claims | - | 2027-01-01 |
 | [Victoria: VictoriaMetrics v1.159.0, VictoriaLogs v1.56.0][victoria] | svlnas | `metrics-rtr: A`; `logs-rtr: A`; `metrics-mcp-rtr`, `logs-mcp-rtr`: `N-mobile` plus jwt-gate | UI/query E+P; MCP none | No native login configured; the MCP servers (mcp-victoriametrics v1.23.0, mcp-victorialogs v1.12.0) need a Pocket ID access token with `read:metrics` or `read:logs`, and jwt-gate then supplies the inner `MCP_AUTH_TOKEN` | Keep FA for UI/query; keep jwt-gate for MCP | [Shared-secret flags][victoria-auth] (`-httpAuth.*`, `*AuthKey`) are not OIDC; see also [VictoriaLogs security][victorialogs-auth]. [vmauth][vmauth-auth] documents JWT verification and OIDC browser login but would add a component. The metrics router allowlists VMUI and read-only query paths | - | 2027-01-01 |
@@ -293,7 +296,7 @@ implemented baseline behavior, and merged work is not proof of deployment.
 | [#1191][pr1191] (closes [#1188][i1188]) | OPEN | Immich mobile proxy header; not on baseline |
 | [#1183][pr1183] (closes [#1182][i1182]) | OPEN | OpenClaw mobile proxy header; not on baseline |
 | [#1190][pr1190] (closes [#1189][i1189]) | OPEN | OpenClaw migration documentation, including TFA redeploy |
-| [#1280][pr1280] (closes [#1279][i1279]) | OPEN | Outer gate on every route; moves TREK behind Forward Auth with an exception registry |
+| [#1280][pr1280] (closes [#1279][i1279]) | OPEN | Outer gate on every route; moves TREK behind Forward Auth with an exception registry, ending its accepted interim deviation |
 | [#1348][pr1348] | OPEN | Holds TCP routers to the outer-gate policy |
 | [#1578][pr1578] (closes [#1569][i1569]) | OPEN, draft | Pocket ID v3 upgrade; targets v3.3.0, which GHSA-hc9r-cfgp-8fg8 still affects (patched in v3.5.0) |
 | [#1842][pr1842] (closes [#1841][i1841]) | OPEN | Outline header-gated MCP route |
