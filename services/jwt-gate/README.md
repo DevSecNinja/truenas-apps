@@ -206,7 +206,7 @@ Checks of the pinned digest on 2026-12-22:
 - **Trivy** 0.77.0 (`linux/amd64`): 0 vulnerabilities of any severity in the
     Alpine 3.23 base packages of the Docker Hardened static image and in the
     `jwt-gate` Go binary.
-- **Ledger:** DevSecNinja/image-release-ledger tracks
+- **Ledger:** DevSecNinja/release-ledger tracks
     `ghcr.io/devsecninja/jwt-gate` with the semver tag pattern
     `^\d{1,3}\.\d+\.\d+$`, so later releases soak from their first-seen time.
 

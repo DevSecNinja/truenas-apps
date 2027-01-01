@@ -26,11 +26,11 @@
   // branchConcurrentLimit inherits this cap; the hourly limit is unchanged.
   prConcurrentLimit: 20,
   // First-seen release dates for registries without them, from
-  // DevSecNinja/image-release-ledger (data branch), in the custom datasource's
+  // DevSecNinja/release-ledger (data branch), in the custom datasource's
   // own format: {"releases": [{"version", "releaseTimestamp", "digest"}]}.
   customDatasources: {
     "first-seen": {
-      defaultRegistryUrlTemplate: "https://raw.githubusercontent.com/DevSecNinja/image-release-ledger/data/images/{{packageName}}.json",
+      defaultRegistryUrlTemplate: "https://raw.githubusercontent.com/DevSecNinja/release-ledger/data/images/{{packageName}}.json",
     },
   },
   customManagers: [
