@@ -1,8 +1,11 @@
 #!/usr/bin/env bats
 # Offline checks for the Apprise alert relay: the render script refuses bad
-# secrets before it touches /config, and the stack keeps its narrow surface.
+# secrets before it touches /config, the stack keeps its narrow surface, and
+# Gatus sends every alert to the relay through its own gateway pair.
 # No daemon, network or real secrets are used.
 # shellcheck disable=SC2016
+
+bats_require_minimum_version 1.5.0
 
 setup() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
@@ -80,12 +83,42 @@ render() {
     assert_output 'acl apprise_sites dstdomain -n slack.com'
 }
 
-@test "apprise_compose: the only Traefik router is the monitoring health check" {
+@test "apprise_compose: the routers are the monitoring health check and one POST-only pair per sender" {
     command -v yq >/dev/null || skip "yq is not installed"
 
     run yq -r '.services.apprise.labels[] | select(test("^traefik\\.http\\.routers\\.[^.]+\\.entrypoints="))' "${COMPOSE}"
     assert_success
-    assert_output 'traefik.http.routers.apprise-monitor.entrypoints=monitoring'
+    assert_output - <<'EOF'
+traefik.http.routers.apprise-monitor.entrypoints=monitoring
+traefik.http.routers.apprise-api-gatus.entrypoints=internal-api
+EOF
     run yq -r '.services.apprise.labels[] | select(test("^traefik\\.http\\.routers\\.apprise-monitor\\.rule="))' "${COMPOSE}"
     assert_output 'traefik.http.routers.apprise-monitor.rule=Host(`apprise.${DOMAINNAME}`) && Path(`/status`) && Method(`GET`)'
+    run yq -r '.services.apprise.labels[] | select(test("^traefik\\.http\\.routers\\.apprise-api-gatus\\.(rule|middlewares)="))' "${COMPOSE}"
+    assert_output - <<'EOF'
+traefik.http.routers.apprise-api-gatus.rule=Host(`apprise.internal-api`) && ClientIP(`172.30.100.184/29`) && Method(`POST`) && Path(`/notify/gatus`)
+traefik.http.routers.apprise-api-gatus.middlewares=chain-internal-api-apprise@file
+EOF
+}
+
+@test "apprise_gatus: Gatus reaches Apprise only through api-gatus with its own login" {
+    command -v yq >/dev/null || skip "yq is not installed"
+    local bootstrap="${REPO_ROOT}/services/_bootstrap/compose.yaml"
+    local gatus_config="${REPO_ROOT}/services/gatus/config/config.yaml"
+
+    run yq -o=json -I=0 '.networks."api-gatus" | {"internal": .internal, "ipv6": .enable_ipv6, "ipam": .ipam.config}' "${bootstrap}"
+    assert_output '{"internal":true,"ipv6":false,"ipam":[{"subnet":"172.30.100.184/29","ip_range":"172.30.100.184/30"}]}'
+    run yq -o=json -I=0 '.services.traefik.networks."api-gatus"' "${REPO_ROOT}/services/traefik/compose.yaml"
+    assert_output '{"ipv4_address":"172.30.100.190","aliases":["apprise.internal-api"]}'
+    run grep -F '"172.30.100.184/29" # api-gatus' "${REPO_ROOT}/services/traefik/config/rules/middlewares.yml"
+    assert_success
+
+    run yq -r '.alerting.n8n."webhook-url"' "${gatus_config}"
+    assert_output 'http://gatus:${APPRISE_GATUS_PASSWORD}@apprise.internal-api:8446/notify/gatus?tag=alerts&:message=body'
+    # Every alert list that notifies by email also goes to the relay.
+    # The merge-anchor deprecation warning goes to stderr.
+    run --separate-stderr yq -r '[.. | select(tag == "!!map" and has("alerts")) | .alerts | select(map(.type) | contains(["email"])) | select(map(.type) | contains(["n8n"]) | not)] | length' "${gatus_config}"
+    assert_output '0'
+    run bash -c "grep -h 'gatus.alerts=' '${REPO_ROOT}'/services/*/compose*.yaml | grep email | grep -vc n8n"
+    assert_output '0'
 }

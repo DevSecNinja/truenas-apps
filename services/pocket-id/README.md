@@ -31,7 +31,7 @@ GitHub README and its MkDocs copy; updates become available after publication.
 | Origin | `https://id.${DOMAINNAME}`; DNS maps `id.${DOMAINNAME}` to `${IP_SVLNAS}` |
 | Authentication | Native Pocket ID passkeys behind HTTPS Traefik, `chain-no-auth-pocket-id@file`: no Forward Auth, [loose rate limit](#traefik-rate-limit) |
 | Network | Dedicated `pocket-id-frontend` bridge; no host-published ports or shared backend |
-| Monitoring | Gatus through the `/healthz`-only `pocket-id-monitor` router with email and custom alerts; see [Monitoring](#monitoring) |
+| Monitoring | Gatus through the `/healthz`-only `pocket-id-monitor` router with email, Home Assistant webhook and Apprise relay alerts; see [Monitoring](#monitoring) |
 | Host identity | Registry account `svc-app-pocket-id`, UID/primary GID `3133:3133`, no shared memberships or administrator group access; provision using the first-run helper below |
 
 Do not put Pocket ID behind Entra `chain-auth@file` or a Pocket ID-backed
@@ -331,7 +331,7 @@ OIDC and recovery paths are never routed on that entrypoint.
 | - | - |
 | Gatus URL | `http://172.30.100.6:8444/healthz` with `Host: id.${DOMAINNAME}` |
 | Conditions | `[STATUS] == 204` (`/healthz` returns `204 No Content`), `[RESPONSE_TIME] < 1000` |
-| Alerts | Email and custom; see [Gatus alerting](gatus.md#alerting) |
+| Alerts | Email, the Home Assistant webhook (`custom`) and the Apprise relay (`n8n`); see [Gatus alerting](gatus.md#alerting) |
 | Access logs | Disabled, like `pocket-id-rtr` |
 | Middleware | `chain-no-auth@file`; `pocket-id-rtr` uses `chain-no-auth-pocket-id@file` for its looser rate limit |
 

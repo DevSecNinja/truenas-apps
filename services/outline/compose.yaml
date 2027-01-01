@@ -133,7 +133,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/_health"
       - "gatus.headers.Host=docs.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
-      - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
+      - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}, {\"type\": \"n8n\"}]"
 
   # pgautoupgrade starts as root to perform data-directory upgrade operations
   # before handing off to Postgres. cap_drop: ALL would break that process.

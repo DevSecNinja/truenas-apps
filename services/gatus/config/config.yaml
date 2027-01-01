@@ -38,6 +38,19 @@ alerting:
       send-on-resolved: true
       failure-threshold: 5
       success-threshold: 5
+  # The Apprise alert relay (services/apprise). Gatus allows one custom
+  # provider, which is the Home Assistant webhook, so Apprise uses the n8n
+  # provider: a plain JSON webhook POST. The login travels as URL userinfo,
+  # which Go sends as Basic auth, never in the request line. Apprise maps the
+  # n8n "message" field to its body and needs the "alerts" tag. Traefik admits
+  # only POST /notify/gatus from api-gatus (router apprise-api-gatus).
+  n8n:
+    webhook-url: "http://gatus:${APPRISE_GATUS_PASSWORD}@apprise.internal-api:8446/notify/gatus?tag=alerts&:message=body"
+    title: "Home Lab: Gatus"
+    default-alert:
+      send-on-resolved: true
+      failure-threshold: 5
+      success-threshold: 5
 
 endpoint-defaults: &defaults
   group: Internal
@@ -51,6 +64,9 @@ endpoint-defaults: &defaults
       description: "Health check failed"
       send-on-resolved: true
     - type: custom
+      description: "Health check failed"
+      send-on-resolved: true
+    - type: n8n
       description: "Health check failed"
       send-on-resolved: true
 
@@ -67,6 +83,9 @@ tcp-udp-defaults: &tcp-udp-defaults
       description: "Health check failed"
       send-on-resolved: true
     - type: custom
+      description: "Health check failed"
+      send-on-resolved: true
+    - type: n8n
       description: "Health check failed"
       send-on-resolved: true
 
@@ -88,6 +107,10 @@ external-endpoints:
     # count before a single failed run or missed heartbeat can alert.
     alerts:
       - type: email
+        description: "CD pipeline reported a failure or has not reported in 25 hours"
+        send-on-resolved: true
+        failure-threshold: 1
+      - type: n8n
         description: "CD pipeline reported a failure or has not reported in 25 hours"
         send-on-resolved: true
         failure-threshold: 1
@@ -227,6 +250,10 @@ endpoints:
         send-on-resolved: true
         failure-threshold: 1
       - type: custom
+        description: "svlnas logged uncorrectable ECC errors, or the EDAC counter is missing"
+        send-on-resolved: true
+        failure-threshold: 1
+      - type: n8n
         description: "svlnas logged uncorrectable ECC errors, or the EDAC counter is missing"
         send-on-resolved: true
         failure-threshold: 1

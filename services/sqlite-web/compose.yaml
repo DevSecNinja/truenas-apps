@@ -75,7 +75,7 @@ services:
       - "gatus.headers.Host=sqlite-web.${DOMAINNAME}"
       - 'gatus.client={"ignore-redirect": true}'
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
 networks:
   sqlite-web-frontend:

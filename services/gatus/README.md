@@ -4,7 +4,7 @@ Gatus is an automated uptime monitoring tool with alerting and a public-facing s
 
 ## Why
 
-You need to know when services go down — ideally before users notice. Gatus monitors every service in this stack via HTTP health checks through Traefik's internal monitoring entrypoint, sends email alerts on failure, and serves a clean status page. Unlike SaaS monitoring tools, it runs entirely within your network and can check internal services that aren't exposed to the internet.
+You need to know when services go down — ideally before users notice. Gatus monitors every service in this stack via HTTP health checks through Traefik's internal monitoring entrypoint, sends alerts by email, the Home Assistant webhook and the Apprise relay on failure, and serves a clean status page. Unlike SaaS monitoring tools, it runs entirely within your network and can check internal services that aren't exposed to the internet.
 
 ## Compose File
 
@@ -20,7 +20,7 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 - **Images**: [twinproduction/gatus](https://github.com/TwiN/gatus), [postgres](https://hub.docker.com/_/postgres), [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade), [tiredofit/db-backup](https://github.com/tiredofit/docker-db-backup), [gatus-sidecar](https://github.com/DevSecNinja/gatus-sidecar) (first-party, built from source, see [Sidecar Build](#sidecar-build)), [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy)
 - **User/Group**: `3103:3103` (`svc-app-gatus`)
-- **Networks**: `gatus-frontend` (Traefik-facing, fixed IPAM subnet `172.30.100.0/29`), `gatus-backend` (internal — Postgres, Redis, socket proxy, sidecar), `gatus-metrics` (internal; [vmagent](vmagent.md)'s scrape path to `/metrics` on `:8080`, stored in VictoriaMetrics as job `gatus`; only Gatus and vmagent join it)
+- **Networks**: `gatus-frontend` (Traefik-facing, fixed IPAM subnet `172.30.100.0/29`), `gatus-backend` (internal — Postgres, Redis, socket proxy, sidecar), `gatus-metrics` (internal; [vmagent](vmagent.md)'s scrape path to `/metrics` on `:8080`, stored in VictoriaMetrics as job `gatus`; only Gatus and vmagent join it), `api-gatus` (internal, `172.30.100.184/29`, created by `_bootstrap`; the [Internal API gateway](../ARCHITECTURE.md#internal-api-gateway) path for alerts to the [Apprise](apprise.md) relay; Gatus and Traefik are its only long-running members)
 - **Reverse proxy**: Traefik with `chain-no-auth@file` middleware — the status page is intentionally public
 
 ### How Monitoring Works
@@ -31,7 +31,23 @@ The `gatus-sidecar` reads Docker labels (`gatus.*`) from running containers via 
 
 ### Alerting
 
-`config/config.yaml` defines two alert providers: `email` (SMTP, `NOTIFICATIONS_EMAIL_*`) and `custom` (a Home Assistant webhook). Both share the same `default-alert` behaviour:
+`config/config.yaml` defines three alert providers:
+
+| Provider | Destination |
+| - | - |
+| `email` | SMTP (`NOTIFICATIONS_EMAIL_*`) |
+| `custom` | Home Assistant webhook |
+| `n8n` | The [Apprise](apprise.md) relay, which posts to Slack |
+
+Gatus allows only one `custom` provider, and the Home Assistant webhook uses it. The Apprise relay therefore uses the `n8n` provider, which sends a plain JSON webhook `POST` that Apprise accepts. Its `webhook-url` is `http://gatus:${APPRISE_GATUS_PASSWORD}@apprise.internal-api:8446/notify/gatus?tag=alerts&:message=body`:
+
+- The `gatus` login is URL userinfo. Go's HTTP client sends it as a Basic `Authorization` header, never in the request line, and Traefik's access log drops both the query string and the `Authorization` header.
+- `tag=alerts` is the tag Apprise requires, and `:message=body` maps the n8n `message` field to the Apprise body. The title is `Home Lab: Gatus`.
+- The call reaches Apprise only through the `api-gatus` network and the `apprise-api-gatus` router; see [Apprise: Senders](apprise.md#senders).
+
+Email and the Home Assistant webhook don't depend on Apprise, so a broken relay never silences alerts. When Apprise itself is down, its own Gatus alert reaches only email and Home Assistant.
+
+All three providers share the same `default-alert` behaviour:
 
 | Setting | Value | Effect |
 | - | - | - |
@@ -44,11 +60,13 @@ At the 1-minute interval used by the static endpoints, an outage must last about
 
 | Endpoint source | Alerts |
 | - | - |
-| `config.yaml` endpoints that merge `endpoint-defaults` or `tcp-udp-defaults` | Email and custom |
+| `config.yaml` endpoints that merge `endpoint-defaults` or `tcp-udp-defaults` | Email, the Home Assistant webhook and the Apprise relay |
 | `config.yaml` endpoints without either anchor (the DNS and ICMP checks) | None |
-| `docker-compose-cd` external endpoint | Email only |
-| `svlnas ECC - uncorrectable errors` | Email and custom, at the first failed check |
-| Sidecar-discovered containers | Only with a `gatus.alerts` label, for example `gatus.alerts=[{"type": "email"}, {"type": "custom"}]` |
+| `docker-compose-cd` external endpoint | Email and the Apprise relay, at the first failure (the Home Assistant webhook stays commented out) |
+| `svlnas ECC - uncorrectable errors` | Email, the Home Assistant webhook and the Apprise relay, at the first failed check |
+| Sidecar-discovered containers | Only with a `gatus.alerts` label: `gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]` |
+
+New apps use the three-type label. `tests/apprise/compose.bats` fails when an alert list in `config.yaml` or a `gatus.alerts` label includes `email` but not `n8n`.
 
 `svlnas ECC - uncorrectable errors` runs every 5 minutes and queries
 `sum(increase(node_edac_uncorrectable_errors_total[15m]))` in VictoriaMetrics
@@ -89,6 +107,22 @@ Vector ships these logs to the local VictoriaLogs. In the VictoriaLogs UI, run t
 ```
 
 At `GATUS_LOG_LEVEL=WARN` (see [Logging](#logging)) the log still shows each "Sending initial/reminder ... alert ... has been TRIGGERED" attempt and every send failure, but not resolved notifications. With `INFO` set, no alert lines during an outage usually means the endpoint never reached 5 consecutive failures, or it has no alerts configured.
+
+#### Checking Apprise Relay Delivery
+
+Relay send attempts show as `n8n` lines, and the filter below also keeps every "Failed to send an alert" line. On the NAS:
+
+```sh
+sudo docker logs --since 72h gatus 2>&1 | grep -iE 'n8n|failed to send' | sed -E 's#/api/webhook/[^" ]+#/api/webhook/REDACTED#g'
+```
+
+| Status in a Gatus send error | Meaning |
+| - | - |
+| `401` | Apprise rejected the login, usually because `APPRISE_GATUS_PASSWORD` differs between the Gatus and Apprise secret files |
+| `404` | Traefik matched no router: wrong method or path, or the call did not come from `api-gatus` |
+| `424` | Apprise accepted the call but Slack refused it or was unreachable |
+
+For a `424`, check Apprise's side with `sudo docker logs apprise`, which names the key (`using KEY: gatus`) but never the Slack bot token, and run the [Apprise egress verification](apprise.md#egress-verification). Traefik's access log also records failed calls; see [Internal API observability](../ARCHITECTURE.md#internal-api-observability).
 
 ### Logging
 
@@ -138,6 +172,7 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 - `GATUS_DB_PASSWORD` — PostgreSQL password
 - `DB_ENC_PASSPHRASE` — encryption passphrase for database backups
 - `NOTIFICATIONS_EMAIL_*` — SMTP settings for alert emails
+- `APPRISE_GATUS_PASSWORD`: login for the Apprise key `gatus`, 32 to 128 letters and digits. It must equal the value in `services/apprise/secret.sops.env`; the owner adds it to both files (see [Apprise: Owner Setup](apprise.md#owner-setup))
 
 ## First-Run Setup
 

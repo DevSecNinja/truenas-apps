@@ -138,7 +138,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/healthz"
       - "gatus.headers.Host=id.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 204", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
   # Pocket ID backup-only risk exception expires 2026-12-21; see README.
   # TODO: [pocket-id] @DevSecNinja review the exact backup exception before 2026-12-21; replace or explicitly re-review it without silently renewing or stopping backups.

@@ -78,7 +78,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/readyz"
       - "gatus.headers.Host=jwt-gate.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
       # Config hash: recreates the container when ./config changes.
       - "config.sha256=${CONFIG_HASH:-}"
 

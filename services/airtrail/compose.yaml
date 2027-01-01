@@ -198,7 +198,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444/api/ping"
       - "gatus.headers.Host=airtrail.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[BODY] == pong", "[RESPONSE_TIME] < 1000"]'
-      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}, {"type": "n8n"}]'
 
   # Public-only allowlist proxy for AirTrail's server-side downloads. Stateless.
   airtrail-egress-proxy:

@@ -20,6 +20,8 @@
 #     Traefik's internal-api entrypoint (Internal API gateway consumer network)
 #   - api-dawarich: internal network shared only by Dawarich (web and Sidekiq)
 #     and Traefik's internal-api entrypoint (Internal API gateway consumer network)
+#   - api-gatus: internal network shared only by Gatus and Traefik's
+#     internal-api entrypoint (Internal API gateway consumer network)
 #   - warehouse-backend: internal network shared by the warehouse stack and vmagent
 #   - arr-egress-init: validates egress IP differs from home IP before arr apps start
 #
@@ -138,6 +140,7 @@ services:
       # containers take both of its usable addresses (.58 and .59).
       api-dawarich:
         ipv4_address: 172.30.100.61
+      api-gatus:
       warehouse-backend:
     mem_limit: 64m
     pids_limit: 10
@@ -236,6 +239,20 @@ networks:
       config:
         - subnet: 172.30.100.56/29
           ip_range: 172.30.100.56/30
+  # Internal API gateway consumer network for Gatus: its alerts reach the
+  # Apprise relay only through Traefik's internal-api entrypoint (router
+  # apprise-api-gatus). The 172.30.100.32/27 consumer block is full, so this
+  # /29 comes from 172.30.100.160/27. Traefik takes 172.30.100.190, outside
+  # the dynamic range.
+  api-gatus:
+    name: api-gatus
+    driver: bridge
+    internal: true
+    enable_ipv6: false # ClientIP routers match the IPv4 subnet only
+    ipam:
+      config:
+        - subnet: 172.30.100.184/29
+          ip_range: 172.30.100.184/30
   warehouse-backend:
     name: warehouse-backend
     enable_ipv6: false
