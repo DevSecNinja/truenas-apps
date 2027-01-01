@@ -19,7 +19,7 @@ version floor and no active version exception.
 
 | Access path | Traefik authentication | Karakeep authentication |
 | - | - | - |
-| Web UI and all unspecified APIs | `chain-auth@file` | Local user session |
+| Web UI and all unspecified APIs | `chain-auth@file` | [Pocket ID OIDC](#pocket-id-sign-in) or local password |
 | Allowlisted official mobile APIs | Proxy token header, then `chain-no-auth@file` after matching | Public discovery/exchange or API key/session for data |
 
 The standard `karakeep-rtr` router remains behind `chain-auth@file`. The
@@ -141,6 +141,187 @@ These links are pinned to upstream commit
 - [API-key exchange and validation](https://github.com/karakeep-app/karakeep/blob/a1a887d5a0c311aacfbe13fcc080b1ddef5b8175/packages/trpc/routers/apiKeys.ts#L132-L214)
 - [Native sign-in flow](https://github.com/karakeep-app/karakeep/blob/a1a887d5a0c311aacfbe13fcc080b1ddef5b8175/apps/mobile/app/signin.tsx#L67-L147)
 - [Browser signup behavior](https://github.com/karakeep-app/karakeep/blob/a1a887d5a0c311aacfbe13fcc080b1ddef5b8175/apps/mobile/app/signin.tsx#L255-L279)
+
+## Pocket ID Sign-In
+
+Karakeep 0.36.0 signs users in with native Pocket ID OIDC. These settings apply
+to the `karakeep` web service only; the workers do not handle sign-in.
+
+| Setting | Value |
+| - | - |
+| Discovery URL | `https://id.${DOMAINNAME}/.well-known/openid-configuration` (`OAUTH_WELLKNOWN_URL`) |
+| Callback URL | `https://karakeep.${DOMAINNAME}/api/auth/callback/custom` (built from `NEXTAUTH_URL` and the provider ID `custom`) |
+| Launch URL | `https://karakeep.${DOMAINNAME}` |
+| Client credentials | `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`, from `KARAKEEP_OAUTH_CLIENT_ID` and `KARAKEEP_OAUTH_CLIENT_SECRET` |
+| Provider name | `Pocket ID` (`OAUTH_PROVIDER_NAME`, the sign-in button label) |
+| PKCE | Always on (S256); Karakeep has no setting for it |
+| Scopes | `openid email profile` (upstream default) |
+| Token endpoint authentication | `client_secret_basic` |
+| Email account linking | On for a one-time link window (`OAUTH_ALLOW_DANGEROUS_EMAIL_ACCOUNT_LINKING=true`) |
+| Password login | On as break-glass and for the mobile app (`DISABLE_PASSWORD_AUTH=false`) |
+| Signups | Open behind Forward Auth (`DISABLE_SIGNUPS` unset, unchanged) |
+
+### Authentication Tiers
+
+1. Traefik Forward Auth (`chain-auth@file` on `karakeep-rtr`) gates every
+    browser route, including the Pocket ID callback.
+2. Karakeep then signs the user in with Pocket ID OIDC or the local password.
+
+The mobile router `karakeep-mobile-rtr` is unchanged; see
+[Access and Authentication](#access-and-authentication).
+
+The browser returns from Pocket ID in the same session and already holds the
+Forward Auth session for `karakeep.${DOMAINNAME}`. If that session expired
+during the flow, reload Karakeep and start again.
+
+Karakeep fetches the discovery document at sign-in, not at boot. If Pocket ID
+is unreachable, Karakeep still starts, logs "Discovery fetch failed", and skips
+the provider. The `karakeep` container reaches `https://id.${DOMAINNAME}` over
+the `karakeep-frontend` bridge, in the same way Dawarich reaches Pocket ID.
+
+Signing out of Karakeep ends only the Karakeep session. Karakeep has no
+RP-initiated logout, and Pocket ID and Forward Auth stay signed in.
+
+### Account Linking
+
+Karakeep 0.36.0 resolves a Pocket ID sign-in in this order:
+
+1. An existing link for the Pocket ID identity (provider and subject) signs the
+    user in.
+2. Otherwise, with email account linking on, the Karakeep account with the same
+    email is linked on first sign-in. Karakeep does not check the
+    `email_verified` claim.
+3. Otherwise, if no Karakeep account has that email, Karakeep creates a new
+    account unless `DISABLE_SIGNUPS=true`. The first account on an empty
+    instance becomes an administrator; later accounts get the `user` role.
+
+With `OAUTH_ALLOW_DANGEROUS_EMAIL_ACCOUNT_LINKING=false`, implicit linking is
+off and Karakeep 0.36.0 blocks better-auth's explicit link endpoints. An
+existing password account can then never be joined to Pocket ID. The compose
+file therefore opens a one-time link window with `true`.
+
+<!-- dprint-ignore -->
+!!! warning "Link window risk"
+    While linking is on, any Pocket ID user allowed on the Karakeep client
+    whose Pocket ID email equals another Karakeep user's email gets that
+    account on first sign-in. The mitigations are the Pocket ID client
+    restricted to the owner's group, Forward Auth as the outer gate, verified
+    Pocket ID emails, and closing the window in a follow-up.
+
+After each existing user has linked, a follow-up sets
+`OAUTH_ALLOW_DANGEROUS_EMAIL_ACCOUNT_LINKING` to `false`. Linked users keep
+signing in, because Karakeep looks up the account by provider and subject.
+
+### Mobile App Impact
+
+The official mobile app (1.11.1) has no SSO. It signs in with email and
+password (tRPC `apiKeys.exchange`) or with an API key.
+
+- Password sign-in from the app keeps working while
+    `DISABLE_PASSWORD_AUTH=false`.
+- A user who signs in only through Pocket ID creates an API key in the web UI
+    (**Settings → API Keys**) and enters it in the app.
+- With `DISABLE_PASSWORD_AUTH=true`, `apiKeys.exchange` fails with "Password
+    authentication is currently disabled". Every mobile client must switch to
+    an API key before password login is turned off.
+
+### Owner Setup
+
+1. In Pocket ID (`https://id.${DOMAINNAME}`), open **Administration → OIDC
+    Clients → Add client** and set:
+
+    - Name: `Karakeep`
+    - **Callback URLs**:
+        `https://karakeep.${DOMAINNAME}/api/auth/callback/custom`
+    - **PKCE**: on
+    - **Public Client**: off
+    - **Logout Callback URLs**: leave empty. Karakeep has no RP-initiated
+        logout.
+    - **Logo**, **Light** slot (shown on the light theme): paste
+        `https://cdn.jsdelivr.net/gh/selfhst/icons/svg/karakeep.svg` (black
+        glyph) into **Search icons or paste an image URL** and choose **Use as
+        light logo**.
+    - **Logo**, **Dark** slot (shown on the dark theme): paste
+        `https://cdn.jsdelivr.net/gh/selfhst/icons/svg/karakeep-light.svg`
+        (white glyph) and choose **Use as dark logo**.
+
+    If a URL is rejected, use the PNG versions instead:
+    `https://cdn.jsdelivr.net/gh/selfhst/icons/png/karakeep.png` and
+    `https://cdn.jsdelivr.net/gh/selfhst/icons/png/karakeep-light.png`.
+
+    Create the client and copy the Client ID and Client secret. Pocket ID shows
+    the secret only once. Set **Client Launch URL** to
+    `https://karakeep.${DOMAINNAME}` and save. On the **Access** tab, under
+    **Allowed User Groups**, tick only the owner's group (not **All users**) and
+    save.
+2. For every Pocket ID user who will sign in to Karakeep, before their first
+    sign-in:
+
+    - Open **Administration → Users**, select the user, click **Mark as
+        verified** (or tick **Email address is verified**), and click
+        **Save**. Karakeep links regardless of `email_verified`, so this
+        Pocket ID check is the only confirmation that the address belongs to
+        the user.
+    - Confirm that the Pocket ID email exactly matches the user's Karakeep
+        account email. Linking is by email.
+
+    Do not turn on Pocket ID's **Emails verified by default**. It would mark
+    unchecked addresses as verified for every Pocket ID client.
+3. Before merging, store both values from the workstation. Replace
+    `<worktree>` with the path of the repository checkout:
+
+    ```powershell
+    Set-Location <worktree>
+    mise install sops
+    Invoke-SopsOp -File services/karakeep/secret.sops.env -Variable KARAKEEP_OAUTH_CLIENT_ID,KARAKEEP_OAUTH_CLIENT_SECRET
+    ```
+
+    The command prompts for each value and writes it SOPS-encrypted to
+    `secret.sops.env`. Commit the re-encrypted file to the PR branch.
+    `karakeep-init` fails closed while either value is empty, `CHANGE_ME`, or
+    `GENERATE`, which keeps Karakeep from starting.
+4. After merging, deploy on svlnas:
+
+    ```sh
+    dccd-app karakeep
+    ```
+
+5. Open `https://karakeep.${DOMAINNAME}`, pass Forward Auth, and click **Sign
+    in with Pocket ID**. Confirm that you land in the existing account with the
+    existing bookmarks.
+
+### Close the Link Window
+
+Once every existing user has signed in with Pocket ID and landed in their own
+account, set `OAUTH_ALLOW_DANGEROUS_EMAIL_ACCOUNT_LINKING` to `false` in
+`compose.yaml` through a PR (tracked in a follow-up issue) and deploy it.
+
+Turning off password login (`DISABLE_PASSWORD_AUTH=true`) is optional. Do it
+only after every mobile client uses an API key and the Pocket ID path is
+proven, because administrators then have no password break-glass.
+
+### Sign-In Evidence
+
+A runtime test with Podman used the pinned image digest, UID `3130`, a
+read-only root, and `cap_drop: ALL`:
+
+- The sign-in page showed the **Pocket ID** button.
+- Against a stub issuer, `POST /api/auth/sign-in/social` with
+    `{"provider":"custom"}` returned `200` with an authorize URL carrying
+    `client_id`, scope `openid email profile`, redirect URI
+    `.../api/auth/callback/custom`, and `code_challenge_method=S256`.
+
+A real Pocket ID round trip was not verified. `tests/karakeep/oidc.bats`
+(CI-only) checks the settings, the `karakeep-init` credential check, and that
+both credentials are SOPS-encrypted.
+
+### Sign-In Errors
+
+| Symptom | Cause | Fix |
+| - | - | - |
+| "Provider not found"; the log shows "Discovery fetch failed" | Karakeep could not fetch the discovery document | Check that Pocket ID is up and the `karakeep` container reaches `https://id.${DOMAINNAME}` |
+| "account not linked" | Linking is off, or the Pocket ID email differs from the Karakeep account email | Make the emails match exactly. After the link window closed, linking needs `OAUTH_ALLOW_DANGEROUS_EMAIL_ACCOUNT_LINKING=true` again |
+| Pocket ID reports a redirect URI mismatch | The client callback URL differs from Karakeep's | Set the callback to exactly `https://karakeep.${DOMAINNAME}/api/auth/callback/custom` |
 
 ## Architecture
 
@@ -369,12 +550,16 @@ and decrypted to `.env` during deployment. Do not commit plaintext values.
 | `KARAKEEP_NEXTAUTH_SECRET` | Required secret | Random secret used to protect Karakeep authentication sessions |
 | `KARAKEEP_MEILI_MASTER_KEY` | Required secret | Random Meilisearch master key |
 | `KARAKEEP_MOBILE_PROXY_TOKEN` | Required secret | Authenticates the official mobile client's Traefik bypass |
+| `KARAKEEP_OAUTH_CLIENT_ID` | Required secret | Pocket ID OIDC client ID ([Owner Setup](#owner-setup)) |
+| `KARAKEEP_OAUTH_CLIENT_SECRET` | Required secret | Pocket ID OIDC client secret ([Owner Setup](#owner-setup)) |
 | `KARAKEEP_OPENAI_API_KEY` | Optional secret | User-supplied OpenAI API key for automatic AI tagging |
 
 Before rollout, ensure every required variable above exists in the
 SOPS-encrypted service file. Add or rotate `KARAKEEP_MOBILE_PROXY_TOKEN` only
 through the approved
 [SOPS editing workflow](../CONTRIBUTING.md#generating-random-sops-secrets).
+Store `KARAKEEP_OAUTH_CLIENT_ID` and `KARAKEEP_OAUTH_CLIENT_SECRET` from the
+Pocket ID client as described in [Owner Setup](#owner-setup).
 Do not regenerate or replace the other values during rollout. Preserve
 `DB_ENC_PASSPHRASE` with the SOPS-encrypted service secrets because backups
 cannot be decrypted without it.
@@ -497,7 +682,8 @@ provisioning the mobile proxy token.
 5. Complete the application setup and validation:
 
     - Open `https://karakeep.${DOMAINNAME}` through Forward Auth and create the
-        first local Karakeep account.
+        first Karakeep account, either with Pocket ID or a local password. The
+        first account becomes the administrator.
     - Configure the registration and access policy.
     - Save a public JavaScript-rendered page and verify its rendered content
         and browser screenshot. Do not use a private/internal URL as a crawler test.

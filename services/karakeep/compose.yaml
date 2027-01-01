@@ -49,6 +49,8 @@ services:
           "$${KARAKEEP_NEXTAUTH_SECRET:-}" \
           "$${KARAKEEP_MEILI_MASTER_KEY:-}" \
           "$${KARAKEEP_MOBILE_PROXY_TOKEN:-}" \
+          "$${KARAKEEP_OAUTH_CLIENT_ID:-}" \
+          "$${KARAKEEP_OAUTH_CLIENT_SECRET:-}" \
           "$${DB_ENC_PASSPHRASE:-}"; do
           if [ -z "$${value}" ] ||
             [ "$${value}" = "CHANGE_ME" ] ||
@@ -90,6 +92,18 @@ services:
       - path: ../shared/env/tz.env
     environment:
       <<: *karakeep-environment
+      # Pocket ID sign-in behind Forward Auth (README "Pocket ID Sign-In").
+      # Karakeep always sends PKCE (S256). Callback:
+      # https://karakeep.${DOMAINNAME}/api/auth/callback/custom
+      OAUTH_WELLKNOWN_URL: https://id.${DOMAINNAME}/.well-known/openid-configuration
+      OAUTH_CLIENT_ID: ${KARAKEEP_OAUTH_CLIENT_ID:-}
+      OAUTH_CLIENT_SECRET: ${KARAKEEP_OAUTH_CLIENT_SECRET:-}
+      OAUTH_PROVIDER_NAME: Pocket ID
+      # One-time link window: the first Pocket ID sign-in joins the Karakeep
+      # account with the same email. Set to false once existing users linked.
+      OAUTH_ALLOW_DANGEROUS_EMAIL_ACCOUNT_LINKING: "true"
+      # Break-glass and the mobile app's email/password sign-in.
+      DISABLE_PASSWORD_AUTH: "false"
     user: "3130:3130" # svc-app-karakeep
     deploy:
       update_config:
