@@ -4,14 +4,17 @@
 #
 # Only for findings that have no fix we can pull: a vendor image bundles an
 # old helper binary, and the CVE can't be reached through how that binary is
-# used. Scope every entry to the exact in-image path. Give it a statement and
-# an expired_at about 90 days out. When an entry expires, Trivy reports the
+# used. Scope every entry to the exact in-image path, or for an OS package to
+# the exact scan target (below). Give it a statement and an expired_at about
+# 90 days out. When an entry expires, Trivy reports the
 # finding again: re-check it, then renew the entry or drop it.
 #
 # Trivy matches paths against the package path and the result target. An OS
-# package's target is "<image ref> (<distro>)", so a paths entry with that
-# target pins an OS-package exception to one image digest; without it, the
-# purls match every image with the same package versions. Language packages
+# package's target is "<image ref> (<distro>)". Copy that exact target, with
+# its @sha256 digest, from the digest-pinned scan into paths alongside the
+# purls: it pins the exception to the approved build. Without it, or with a
+# tag-only target, the purls also match any other image or rebuild with the
+# same package versions. Language packages
 # share a target such as "Node.js" (a Go binary's target is its own path), so
 # their entries match every image with the same in-image path and version.
 #

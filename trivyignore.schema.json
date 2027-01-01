@@ -32,7 +32,7 @@
         "properties": {
           "id": { "type": "string", "pattern": "^(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})$" },
           "paths": {
-            "description": "Exact in-image paths, or an OS result target (\"<image ref> (<distro>)\") that pins an OS-package entry to one image.",
+            "description": "Exact in-image paths, or for an OS-package entry the exact scan target copied from the digest-pinned scan (\"<image>@sha256:<digest> (<distro>)\"), which pins it to the approved build; a tag-only target also matches rebuilds.",
             "type": "array",
             "minItems": 1,
             "items": { "type": "string", "minLength": 1 }
