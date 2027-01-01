@@ -1095,7 +1095,7 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
 | Not joined | `iot-backend`. Sharing it would expose Mosquitto, ESPHome, Frigate, and wmbusmeters to OpenClaw |
 | Production HA | The compose files add no macvlan, host routes, `extra_hosts` or DNS entries for the production Home Assistant on VLAN50. A verified firewall block is required |
 | Traefik | Not used. The Home Assistant router is `chain-no-auth-home-assistant`, and a hostname path would add a DNS and TLS hop and widen the exposure |
-| Trusted proxies | The existing `trusted_proxies` range in Home Assistant's `configuration.yaml` template already covers the Docker bridge, so no configuration change is needed |
+| Trusted proxies | None needed: OpenClaw connects directly and sends no `X-Forwarded-For`. Home Assistant trusts only Traefik's static address on `home-assistant-frontend` (see [Home Assistant: Reverse Proxy Trust](services/home-assistant.md#reverse-proxy-trust)) |
 
 <!-- dprint-ignore -->
 !!! warning "Router firewall block is a prerequisite"

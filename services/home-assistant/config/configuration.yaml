@@ -16,11 +16,15 @@ script: !include scripts.yaml
 scene: !include scenes.yaml
 
 # NOTE: Deprecated since 2026.8. Keeping this for reference.
+# Since 2026.8 the trusted proxies live in the UI: Settings > System >
+# Network > HTTP server. Set exactly one trusted proxy there, Traefik's static
+# 172.30.100.238 on home-assistant-frontend (pinned 172.30.100.232/29), and keep
+# "Use X-Forwarded-For" on. Do not trust 172.16.0.0/12: that covers every
+# Docker bridge, so any container could spoof the client IP that HA uses for
+# login attempts, IP bans and trusted networks. See README "Reverse Proxy Trust".
 # http:
-#   # Trust X-Forwarded-For headers from Traefik.
+#   # Trust X-Forwarded-For headers from Traefik only.
 #   # Without this HA logs "not set-up for reverse proxies" and rejects the headers.
-#   # 172.16.0.0/12 covers the full Docker bridge range (172.16.x.x – 172.31.x.x).
 #   use_x_forwarded_for: true
 #   trusted_proxies:
-#     - 127.0.0.1
-#     - 172.16.0.0/12
+#     - 172.30.100.238

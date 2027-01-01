@@ -30,9 +30,22 @@ The `openclaw-home-assistant` network is `internal: true`, owned by `_bootstrap`
 - **Dedicated user**: OpenClaw must use a non-admin Home Assistant user (`openclaw`, created by `scripts/openclaw-ha-token.sh`) with its own long-lived access token. The token carries that user's permissions, and Home Assistant has no per-entity read-only role.
 - **Entity allowlist**: only entities exposed to Assist (Settings > Voice assistants > Expose) are visible to the MCP server. Keep the list small.
 - **Production guard**: the production Home Assistant on VLAN50 must stay unreachable from OpenClaw. OpenClaw keeps routed egress through its non-internal `openclaw-frontend` bridge, so the internal network does not block VLAN50 by itself. A verified router or UniFi firewall block is a prerequisite, which this repository cannot enforce.
-- **No configuration change**: the `trusted_proxies` range in `configuration.yaml` already covers the Docker bridge.
+- **No trusted-proxy entry for OpenClaw**: OpenClaw calls Home Assistant directly and sends no `X-Forwarded-For`, so it is not a proxy and must not be listed as one (see [Reverse Proxy Trust](#reverse-proxy-trust)).
 
 See [OpenClaw: Home Assistant Access](openclaw.md#home-assistant-access-read-only) for the MCP server settings, agent configuration, and setup steps.
+
+### Reverse Proxy Trust
+
+Home Assistant uses the client IP for failed-login tracking, IP bans and trusted networks, so it must trust `X-Forwarded-For` only from Traefik. `home-assistant-frontend` is pinned to `172.30.100.232/29` (dynamic range `172.30.100.232/30`), and Traefik has the static `172.30.100.238` on it.
+
+Since Home Assistant 2026.8 the setting lives in the UI, not in `configuration.yaml` (the YAML `http:` block is deprecated and stops working in 2027.2). The template keeps the old block commented out for reference, and this repository does not write Home Assistant's UI settings. After deploying the pinned network, the owner sets it once:
+
+1. In Home Assistant, open **Settings > System > Network > HTTP server**.
+2. Keep **Use X-Forwarded-For** on and set the trusted proxies to exactly `172.30.100.238`. Remove any `172.16.0.0/12` entry, which trusts every Docker bridge.
+3. Confirm the change within the five-minute window, or Home Assistant rolls it back: reload `https://home-assistant.${DOMAINNAME}` and confirm it still loads. Then make one failed login from a private browser window. The "Login attempt failed" notification must name your real client IP, not `172.30.100.238`.
+4. Check that OpenClaw's MCP calls still work (see [OpenClaw: Home Assistant Access](openclaw.md#home-assistant-access-read-only)).
+
+Keep the subnet, Traefik's `ipv4_address` and the UI value in step.
 
 ### s6-overlay Exceptions
 

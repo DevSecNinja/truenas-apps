@@ -126,7 +126,9 @@ services:
       drawio-frontend:
       esphome-frontend:
       frigate-frontend:
+      # Home Assistant trusts X-Forwarded-For only from this static address.
       home-assistant-frontend:
+        ipv4_address: 172.30.100.238
       outline-frontend:
       openclaw-frontend:
         ipv4_address: 172.30.100.30
