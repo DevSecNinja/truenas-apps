@@ -1,0 +1,4 @@
+oidc.bats checks Karakeep's Pocket ID settings and that the owner-created
+OAuth client credentials are SOPS-encrypted. It has no pre-commit hook: only
+CI runs it, so the settings can be committed before the owner stores the
+credentials, and CI blocks the merge until they exist.

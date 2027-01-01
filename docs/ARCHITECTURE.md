@@ -631,9 +631,10 @@ a placeholder database password from initializing PostGIS; the application and
 worker start only after their backends are healthy.
 
 `karakeep-init` uses `docker.io/library/busybox:1.38.0` to validate the required
-domain, NextAuth secret, Meilisearch master key, mobile proxy token, and backup
-passphrase before assigning `./data/karakeep`, `./data/meilisearch`, and the
-newly created `./backups/db-backup` child to `3130:3130`. It mounts
+domain, NextAuth secret, Meilisearch master key, mobile proxy token, Pocket ID
+OAuth client ID and secret, and backup passphrase before assigning
+`./data/karakeep`, `./data/meilisearch`, and the newly created
+`./backups/db-backup` child to `3130:3130`. It mounts
 `./backups` at `/backups` so it can prepare the child without changing the
 parent mount root. It never changes ownership under `./config`.
 
@@ -1739,8 +1740,9 @@ proved `DAC_OVERRIDE` necessary for s6 to create root-owned runtime paths
 before dropping privileges. The remaining capabilities are the documented s6
 path-preparation and privilege-drop set.
 
-The standard `karakeep-rtr` web router applies `chain-auth@file`, and Karakeep
-retains its own local user authentication behind that middleware. All
+The standard `karakeep-rtr` web router applies `chain-auth@file`. Behind that
+middleware, Karakeep signs users in with native Pocket ID OIDC or its local
+password (see [Pocket ID Sign-In](services/karakeep.md#pocket-id-sign-in)). All
 unspecified web and API requests use this router.
 
 The higher-priority `karakeep-mobile-rtr` permits the official mobile app to
