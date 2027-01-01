@@ -210,6 +210,7 @@ existing ownership and the [reserved accounts/groups](INFRASTRUCTURE.md#retained
 | [Architecture](ARCHITECTURE.md) | Compose patterns, container security, networking |
 | [Infrastructure](INFRASTRUCTURE.md) | UID/GID allocation, storage, multi-server deployment |
 | [Contributing](CONTRIBUTING.md) | Renovate, commit conventions, release process |
+| [1Password Mirror](1PASSWORD-MIRROR.md) | Copying 1Password into Bitwarden Lite over CXP, with field limits and troubleshooting |
 | [Database Upgrades](DATABASE-UPGRADES.md) | PostgreSQL major version upgrade procedures |
 | [Disaster Recovery](DISASTER-RECOVERY.md) | Full rebuild procedures for a fresh TrueNAS |
 | [Home Folders](HOME-FOLDERS.md) | Native private SMB folders and persistent SSH homes |
