@@ -265,9 +265,9 @@ Validated on 2026-12-22:
 The archive-pool HDDs (`sdb` and `sdc`) run with TrueNAS HDD Standby
 **Always On** and Advanced Power Management **Level 128**, so they do not
 spin down. The spike in
-[#1928](https://github.com/DevSecNinja/truenas-apps/issues/1928) found that
-they never slept at a 60-minute standby either: the vm-pool to archive-pool
-replication runs every hour and resets the standby timer. See
+[#1928](https://github.com/DevSecNinja/truenas-apps/issues/1928) found no
+sign that they slept at a 60-minute standby either: the vm-pool to
+archive-pool replication runs every hour and resets the standby timer. See
 [Layer 2 in the backup docs](../BACKUP.md#layer-2-local-cross-pool-replication)
 for the settings and the decision. Tracked in
 [#1918](https://github.com/DevSecNinja/truenas-apps/issues/1918), part of
@@ -294,10 +294,13 @@ time() - max by (device) (tlast_change_over_time({__name__=~"node_disk_(reads|wr
 
 Longest idle gap per HDD in the last 24 hours, in seconds. A disk can only
 sleep if this exceeds the HDD Standby timeout; with hourly replication it
-stays just under 3600:
+stays just under 3600. The one-day lookback finds gaps of up to a day. The
+value is sampled once a minute and I/O shows up at the next scrape, so the
+real gap can be up to about a minute longer; only the power state (for
+example `standby=` in the TrueNAS health report) proves a disk slept:
 
 ```text
-max_over_time((time() - max by (device) (tlast_change_over_time({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[2h])))[1d:1m])
+max_over_time((time() - max by (device) (tlast_change_over_time({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[1d])))[1d:1m])
 ```
 
 Idle hours per day, counted in minutes without a completed read or write:
@@ -373,8 +376,10 @@ The daily values are the ten 24-hour windows ending at midnight UTC from
 2026-12-23 to 2027-01-01. `sdb` and `sdc` form a mirror and show identical
 counts. `nvme0n1` has I/O almost every minute, as expected for the apps pool.
 The longest idle gap on both HDDs in the 24 hours to 2026-12-31 00:00 UTC was
-3555 seconds, just under the 60-minute standby, so the disks never actually
-slept. The spike in #1928 attributes 73% of the wake-ups after 20 or more idle
+3555 seconds, just under the 60-minute standby. Within that one-minute
+resolution the disks most likely never slept, and every health report in that
+period logged `standby=false`; the report's `start_stop` counter will confirm
+it from now on. The spike in #1928 attributes 73% of the wake-ups after 20 or more idle
 minutes to the hourly replication; the rest come from the nightly snapshot and
 Cloud Sync jobs and from Immich.
 
