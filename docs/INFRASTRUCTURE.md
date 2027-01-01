@@ -347,6 +347,7 @@ Sources (checked 2026-12-18):
 | SMART health, counters and last self-test | `smartctl -n standby -j -a` | `event=smart` |
 | SMART test cron jobs | `cronjob.query` | `event=smart_schedule` |
 | Periodic snapshot, replication, Cloud Sync and TrueCloud Backup tasks | `pool.snapshottask.query`, `replication.query`, `cloudsync.query`, `cloud_backup.query` | `event=task` |
+| Error detail of failed, enabled tasks | The task's `job` object, `/var/log/jobs/<job id>.log` | `event=task_error` |
 | App state | `app.query` | `event=app`, `event=apps` |
 | UPS service state | `service.query` | `event=ups` |
 | Host NIC error counters | `/sys/class/net` | `event=nic` |
@@ -374,14 +375,23 @@ Temperatures, ECC errors and the pool online state are node_exporter metrics, so
 - Middleware calls go through `mw_call`, which refuses any method outside `MW_ALLOWED`. Every allowed method is a `.query`, `.list`, `.info` or `.get_state` call.
 - Every API result is piped straight into a jq filter that keeps named, non-secret fields. Raw output is never stored, printed or logged. `replication.query` returns `encryption_key` and SSH credentials in plain text, and Cloud Sync and TrueCloud Backup tasks embed credentials.
 - `ups.config` returns the monitor password in plain text and is never called.
-- Free-text fields (alert text, job errors, logs) are never logged. Every value is reduced to `[A-Za-z0-9._:/@+-]`.
+- Alert text and other free-text fields are never logged, and every value is reduced to `[A-Za-z0-9._:/@+-]`. The one exception is `event=task_error`, which carries a failed task's error text and up to five distinct error lines after this redaction (best effort, pattern-based):
+    - URL user info becomes `scheme://REDACTED@`, and URL query strings and fragments become `?REDACTED`.
+    - `Bearer` and `Basic` credentials are redacted.
+    - `key=value` and `key: value` pairs are redacted when the key ends in `token`, `secret`, `password` or `passwd`, `passphrase`, `api_key`, `access_key`, `private_key` (joined by `_`, `-` or nothing), `credential(s)`, `signature`, `authorization`, `auth`, `sig` or `key`.
+    - A run of 32 or more letters and digits (with `+`, `_` and `-`) that mixes letters and digits is redacted.
+    - Paths with three or more segments shrink to their first and last segment (`Study/.../report.zip`), which keeps personal folder names out.
+    - Whitespace and other characters outside `[A-Za-z0-9._:/@+-]` become `_`, runs of `_` are squeezed and trimmed at both ends, and each value is capped at 200 characters.
+- Job logs are only read as `tail -c 1048576 -- /var/log/jobs/<job id>.log` (the last 1 MiB). `read_job_log` builds the path from the numeric job id and refuses anything else. The job id, error and `logs_excerpt` come from the `job` object that the task queries already return, so they need no extra middleware method.
 - smartctl only runs as `smartctl -n standby -j -a`. It starts no test and does not wake a sleeping disk.
 - No secret goes on argv or into the environment, so [sudo audit logging](#sudo-audit-logging-and-secret-hygiene) records nothing sensitive.
-- `tests/truenas-health-report/truenas_health_report.bats` enforces the allowlist, checks that no fixture secret reaches the output or the journal, and checks that Vector's `journal_filter` keeps every line shape.
+- `tests/truenas-health-report/truenas_health_report.bats` enforces the allowlist, checks that no fixture secret reaches the output or the journal, checks the `event=task_error` redaction, the excerpt fallback and the numeric-id guard, and checks that Vector's `journal_filter` keeps every line shape.
 
 ### Dependencies and Runtime
 
-The script needs bash, `midclt`, `jq` and `smartctl` from the TrueNAS base system, plus sysfs. There is nothing to install, and the jq filters work with jq 1.6. `midclt` and `smartctl` run through sudo unless the script runs as root. A run makes about 13 middleware calls plus one smartctl call per disk, takes roughly 10 to 25 s and writes 30 to 50 lines. It changes nothing on the host.
+The script needs bash, `midclt`, `jq`, `smartctl` and `tail` from the TrueNAS base system, plus sysfs. There is nothing to install, and the jq filters work with jq 1.6. `midclt`, `smartctl` and the job log read run through sudo unless the script runs as root. The cron job runs as root, and `/var/log/jobs` is mode 0700 and owned by root. A run makes about 13 middleware calls plus one smartctl call per disk and one job log read per failed task, takes roughly 10 to 25 s and writes 30 to 50 lines. Parsing a 1 MiB job log takes about a second with jq 1.6. It changes nothing on the host.
+
+TrueNAS clears `/var/log/jobs` when the middleware restarts or the host boots. A missing job log is not a failed read and does not count in `failed_calls`; `event=task_error` falls back to the job's `logs_excerpt`.
 
 | Option | Effect |
 | - | - |
@@ -411,6 +421,7 @@ When it writes to the journal, the script also prints `Journal: wrote N line(s) 
 | `smart` | `dev proto standby passed poh temp`, the protocol fields below, then `test test_passed test_age_h` | `test` is the latest self-test type (`extended`, `short`) or `none`. `test_age_h` is power-on hours since it ran. A disk in standby logs only `dev` and `standby=true`. |
 | `smart_schedule` | `jobs enabled long` | Counts of SMART test cron jobs |
 | `task` | `kind id name enabled state last age_h` | `kind` is `snapshot`, `replication`, `cloudsync` or `cloud_backup`. Snapshot and replication states: `FINISHED`, `RUNNING`, `ERROR`, `PENDING`. Cloud states: `SUCCESS`, `FAILED`, `ABORTED`, `RUNNING`. |
+| `task_error` | `kind id job state error source err_lines log1 ... log5` | One per enabled task whose latest state failed: snapshot `ERROR`, replication `ERROR` or `FAILED`, cloud `FAILED` or `ERROR`. `job` is the middleware job id, `-` for snapshot tasks. `error` is the task state's or job's error text. `source` is `log` (the job log), `excerpt` (log missing or unreadable; lines come from the job's `logs_excerpt`, its first and last 10 lines) or `none`. `err_lines` counts distinct lines that match error, fatal, failed or failure as a word (case-insensitive, leading timestamp stripped). `log1` to `log5` are the last five of them, oldest first. |
 | `app` | `name state` | One per app not `RUNNING` (`CRASHED`, `DEPLOYING`, `STOPPED`, `STOPPING`) |
 | `apps` | `total running not_running image_updates upgrades` | App counts |
 | `ups` | `enabled state` | UPS service state |
@@ -428,6 +439,12 @@ An ATA line from the test fixtures:
 
 ```text
 event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- test=extended test_passed=false test_age_h=170
+```
+
+A Cloud Sync `task_error` line from the test fixtures:
+
+```text
+event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=EFAULT_Failed_to_sync:_Get_https://REDACTED@api.example.invalid/b2_REDACTED_401 source=log err_lines=6 log1=ERROR:_refresh_failed:_token_REDACTED_password_REDACTED_Authorization_REDACTED_REDACTED log2=ERROR:_key_REDACTED_rejected log3=ERROR:_Persoonlijke_kluis:_error_reading_source_directory:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid log4=ERROR:_Study/Year_2/.../report.zip.a1bce14f.partial:_corrupted_on_transfer:_sizes_differ_src_OneDrive_root_104180_vs_dst_Local_file_system_at_/mnt/.../onedrive_65 log5=NOTICE:_Failed_to_copy_with_3_errors:_last_error_was:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid
 ```
 
 ### Run It by Hand
