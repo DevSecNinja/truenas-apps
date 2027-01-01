@@ -309,8 +309,21 @@ smartctl -n standby -j -a /dev/sdc"
 
     # Job logs are only read with tail, from the jobs directory, by numeric id.
     run grep '^tail ' "${MOCK_CALLS}"
-    assert_output "tail -c 1048576 -- ${TRUENAS_HEALTH_JOBS_DIR}/40080.log
-tail -c 1048576 -- ${TRUENAS_HEALTH_JOBS_DIR}/40075.log"
+    assert_output "tail -c 1048577 -- ${TRUENAS_HEALTH_JOBS_DIR}/40080.log
+tail -c 1048577 -- ${TRUENAS_HEALTH_JOBS_DIR}/40075.log"
+}
+
+@test "truenas-health-report: a job log over 1 MiB drops the line its read starts in" {
+    # 1 MiB from the end starts right after 'password="', so a read of the
+    # last MiB alone would leave 'error horse battery staple"' unredacted.
+    {
+        printf 'ERROR : login password="error horse battery staple"\n'
+        yes 'INFO : ok' 2>/dev/null | head -c "$((1048576 - 29))"
+    } >"${TRUENAS_HEALTH_JOBS_DIR}/40075.log"
+    report --no-log
+    assert_success
+    assert_line --regexp "^event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=[^ ]+ source=log err_lines=0$"
+    [[ "${output}" != *horse* ]] || fail "output contains part of the password"
 }
 
 @test "truenas-health-report: task_error falls back to the job's logs_excerpt when the log is gone" {
@@ -341,6 +354,7 @@ tail -c 1048576 -- ${TRUENAS_HEALTH_JOBS_DIR}/40075.log"
  "password=\"correct horse battery staple\" and x",
  "{\"passphrase\": \"a \\\"b\\\" c\", \"secret\": 'two words'}",
  "pg_dump.sql psql docker podman_x",
+ "password='it\\'s two words' end",
  null,
  "   ",
  "x=1 \"quoted\" back\\slash tab\there"]
@@ -356,6 +370,7 @@ Study/.../report.zip:_failed
 password_REDACTED_and_x
 passphrase_REDACTED_secret_REDACTED
 pg_dump_.sql_psql_docker_podman_x
+password_REDACTED_end
 -
 -
 x_1_quoted_back_slash_tab_here"
@@ -378,6 +393,7 @@ x_1_quoted_back_slash_tab_here"
     done <<'EOF'
 20|password="correct horse battery staple"|_password_REDACTED
 32|password="correct horse battery\staple"|_password_REDACTED
+32|password='correct horse battery\'staple'|_password_REDACTED
 22|https://alice:pwSample@host.example.invalid/x|
 EOF
 }

@@ -27,7 +27,7 @@
 #     five distinct error lines from its job log, after redacting URL
 #     credentials and query strings, key=value secrets and long tokens,
 #     shortening paths to their first and last part and capping each value;
-#   - job logs are only read as "tail -c 1048576 -- <jobs dir>/<id>.log",
+#   - job logs are only read as "tail -c 1048577 -- <jobs dir>/<id>.log",
 #     with a path built from the numeric job id;
 #   - smartctl only runs as "smartctl -n standby -j -a", which reads the
 #     SMART data without starting a test or waking a sleeping disk.
@@ -118,7 +118,7 @@ def redact:
     gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://)[^/\\s@]+@"; "\(.a)REDACTED@")
     | gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://[^\\s?#]+)[?#][^\\s]+"; "\(.a)?REDACTED")
     | gsub("(?i)(?<a>bearer|basic)\\s+[A-Za-z0-9._~+/=-]+"; "\(.a) REDACTED")
-    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"\u0027]?\\s*[:=]\\s*(\"(?:[^\"\\\\]|\\\\.)*(?:\"|\\\\?\\z)|\u0027[^\u0027]*(?:\u0027|\\z)|[^\\s,;&]+)"; "\(.a)=REDACTED")
+    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"\u0027]?\\s*[:=]\\s*(\"(?:[^\"\\\\]|\\\\.)*(?:\"|\\\\?\\z)|\u0027(?:[^\u0027\\\\]|\\\\.)*(?:\u0027|\\\\?\\z)|[^\\s,;&]+)"; "\(.a)=REDACTED")
     | gsub("(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[A-Za-z])[A-Za-z0-9+_-]{32,}=*"; "REDACTED");
 # Middle segments may hold spaces (not at either end) but no colon, so
 # "a/My Folder/b.txt: x" still shortens to "a/.../b.txt:".
@@ -471,10 +471,13 @@ emit_task_rows() {
 # The only place that reads a job log: the last MiB of <jobs dir>/<id>.log,
 # where id must be numeric. Prints the err_lines and logN fields. Fails when
 # the log is missing or unreadable; TrueNAS clears /var/log/jobs on boot.
+# tail reads one byte more than a MiB. When it gets them all, the log is
+# longer and the first line may start mid-line (inside a secret, say), so it
+# is dropped.
 read_job_log() {
     [[ "$1" =~ ^[0-9]{1,12}$ ]] || return 1
-    priv tail -c 1048576 -- "${JOBS_DIR}/$1.log" 2>/dev/null |
-        jq -R -s -r --argjson now "${NOW}" "${JQ_LIB}errlines(5)"
+    priv tail -c 1048577 -- "${JOBS_DIR}/$1.log" 2>/dev/null |
+        jq -R -s -r --argjson now "${NOW}" "${JQ_LIB}(if utf8bytelength > 1048576 then sub(\"^[^\\n]*\\n?\"; \"\") else . end) | errlines(5)"
 }
 
 section_apps() {
