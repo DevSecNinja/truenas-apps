@@ -38,12 +38,16 @@ Its native OIDC support is newly introduced; the pinned version still lacks it.
     [README][tubesync-oidc] names Pocket ID. The upstream
     [OIDC guide][tubesync-oidc-guide] (wiki, not versioned) describes a
     confidential client with PKCE and the callback `/oidc/callback`. Everyone who
-    can sign in gets full access, so the Pocket ID client group is the only
-    authorization boundary. v0.20.2 offers a `sub` allowlist
-    (`TUBESYNC_OIDC_ALLOWED_SUBJECTS`, [settings][tubesync-settings]) and keeps
-    Django admin accounts separate; the admin-subject option in the wiki is on
-    upstream `main`, not in a release. Optional `HTTP_USER`/`HTTP_PASS` keep
-    working alongside OIDC: scripts can use the password, and browsers fall back
+    signs in through OIDC gets full access (there is no role mapping).
+    The Pocket ID client group and v0.20.2's `sub` allowlist
+    (`TUBESYNC_OIDC_ALLOWED_SUBJECTS`, [settings][tubesync-settings]) control
+    only OIDC sign-in. Django admin accounts stay separate; the
+    admin-subject option in the wiki is on upstream `main`, not in a release.
+    Optional `HTTP_USER`/`HTTP_PASS` is a separate shared credential that
+    bypasses both controls ([middleware][tubesync-middleware]): a request
+    with an `Authorization` header goes to Basic auth, so removing
+    someone from the client group does not revoke the password.
+    Scripts can use that password, and browsers fall back
     to it while the provider is unreachable. Sign-out is local only. OIDC always
     allows `/healthcheck`, while the current monitor probes `/`. Forward Auth
     plus the OIDC callback is untested here. Not selected: it needs an owner
@@ -148,8 +152,9 @@ and has `monitoring-ipallowlist@file`, scoped to the Gatus frontend network
 ([entrypoint][traefik-config], [middleware][middlewares]). Each monitor router
 matches only the service host, the exact Gatus path and `GET` ([#1364][pr1364];
 see [Router scope](ARCHITECTURE.md#gatus-internal-monitoring-entrypoint)). These
-are internal monitoring routes, **not public auth bypasses**; they still reach
-native app auth.
+internal monitoring routes skip Forward Auth but are **not public auth
+bypasses**: the entrypoint stays network-restricted, and native app
+authentication applies only where the app requires it on the probed path.
 
 Exceptions, rather than a repeated monitor entry in every row:
 
@@ -201,7 +206,7 @@ Exceptions, rather than a repeated monitor entry in every row:
 | [Traefik DHI 3.7.21][traefik] | svlnas | `rtr: A`; `svlnas-rtr: middlewares-redirect-to-nas-mgmt` | Dashboard E+P; redirect none | Dashboard has middleware auth, not native accounts | Keep FA for dashboard | [Dashboard security][traefik-auth]; the NAS redirect does not protect the destination TrueNAS UI | [#1348][pr1348], [#1280][pr1280] | 2027-01-01 |
 | [Traefik Forward Auth 4.17.0][tfa] | svlnas | `rtr: N` | Not gated; portal offers E+P | [Entra ID and Pocket ID portal][tfa-config]; allowed domains restricted to the base domain ([#1335][pr1335]) | Retain chooser and independent callback route | [Pocket ID provider][tfa-auth]. [Authorization conditions][tfa-conditions] such as `Group()` could use [Pocket ID group claims][tfa-profile], but none are configured. Never self-wrap. v4.17.1 (dependency updates only) not pinned | - | 2027-01-01 |
 | [TREK 5.3.1][trek] | svlnas | `rtr: N-trek`; `register-deny: trek-deny-all`; `api-trek-export`, `api-openclaw`, `api-dawarich: I-trek` | none | **Native Pocket ID OIDC only** (`OIDC_ONLY=true`, usernames from `preferred_username`); no local password login; internal consumers use a read-only API key or short-lived machine-client tokens | **Policy deviation:** no outer FA until [#1280][pr1280]; claim-based admin mapping (`OIDC_ADMIN_*`) not configured | [OIDC guide][trek-auth]: the first user becomes admin, and SSO auto-provisioning is a separate admin setting. `register-deny` blocks only native registration, as defense in depth after GHSA-g6cr-f6rq-3vcv (fixed in 5.3.0). A Pocket ID outage locks out every user. [Static MCP tokens][trek-mcp] have full access and no expiry | [#1280][pr1280], [#1880][i1880], [#1378][i1378] | 2027-01-01 |
-| [TubeSync v0.19.4][tubesync] | svlnas | `rtr: A` | E+P | Optional `HTTP_USER` / `HTTP_PASS` not explicit in Compose | **New candidate, not selected:** FA plus native Pocket ID OIDC after moving the pin to v0.20.2 or later | [Basic auth][tubesync-auth] only at v0.19.4. [v0.20.2][tubesync-release] adds OIDC: full access for every admitted user, `sub` allowlist only; Basic auth keeps working alongside it; the monitor probes `/` while `/healthcheck` stays open; FA plus callback untested | - | 2027-01-01 |
+| [TubeSync v0.19.4][tubesync] | svlnas | `rtr: A` | E+P | Optional `HTTP_USER` / `HTTP_PASS` not explicit in Compose | **New candidate, not selected:** FA plus native Pocket ID OIDC after moving the pin to v0.20.2 or later | [Basic auth][tubesync-auth] only at v0.19.4. [v0.20.2][tubesync-release] adds OIDC: full access for every admitted user; the client group and `sub` allowlist gate only OIDC sign-in, and [Basic auth bypasses both][tubesync-middleware]; the monitor probes `/` while `/healthcheck` stays open; FA plus callback untested | - | 2027-01-01 |
 | [UniFi 10.6.106][unifi] | svlnas | `rtr: N`; `users-self-rtr: N,unifi-users-self-path`; `guest-rtr: N` | none | Native admin accounts; `users-self-rtr` rewrites the iOS app's `/api/users/self` check ([#1743][pr1743]); separate guest portal; runtime unverified | Retain native/guest flows; review admin gate separately | [Standalone application artifact][unifi-auth]; identity-provider sign-in is documented for [UniFi OS Server][unifi-os] only (low confidence); do not import Identity Enterprise SAML claims | - | 2027-01-01 |
 | [Victoria: VictoriaMetrics v1.159.0, VictoriaLogs v1.56.0][victoria] | svlnas | `metrics-rtr: A`; `logs-rtr: A`; `metrics-mcp-rtr`, `logs-mcp-rtr`: `N-mobile` plus jwt-gate | UI/query E+P; MCP none | No native login configured; the MCP servers (mcp-victoriametrics v1.23.0, mcp-victorialogs v1.12.0) need a Pocket ID access token with `read:metrics` or `read:logs`, and jwt-gate then supplies the inner `MCP_AUTH_TOKEN` | Keep FA for UI/query; keep jwt-gate for MCP | [Shared-secret flags][victoria-auth] (`-httpAuth.*`, `*AuthKey`) are not OIDC; see also [VictoriaLogs security][victorialogs-auth]. [vmauth][vmauth-auth] documents JWT verification and OIDC browser login but would add a component. The metrics router allowlists VMUI and read-only query paths | - | 2027-01-01 |
 
@@ -405,6 +410,7 @@ claim a repository workflow performs the review.
 [tubesync-oidc]: https://github.com/meeb/tubesync/blob/v0.20.2/README.md?plain=1#L184-L191
 [tubesync-oidc-guide]: https://github.com/meeb/tubesync/wiki/OpenID-Connect
 [tubesync-settings]: https://github.com/meeb/tubesync/blob/v0.20.2/tubesync/tubesync/local_settings.py.container#L189-L198
+[tubesync-middleware]: https://github.com/meeb/tubesync/blob/v0.20.2/tubesync/common/middleware.py#L23-L36
 [tubesync-auth]: https://github.com/meeb/tubesync/wiki/Environment-Variables#authentication
 [adguard-auth]: https://adguard-dns.io/kb/adguard-home/configuration/#users
 [adguard-code]: https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.2/internal/home/authhttp.go#L462-L471
