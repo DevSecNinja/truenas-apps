@@ -12,9 +12,10 @@
 # Trivy matches paths against the package path and the result target. An OS
 # package's target is "<image ref> (<distro>)". Copy that exact target, with
 # its @sha256 digest, from the digest-pinned scan into paths alongside the
-# purls: it pins the exception to the approved build. Without it, or with a
-# tag-only target, the purls also match any other image or rebuild with the
-# same package versions. Language packages
+# purls: it pins the exception to the approved build. Without paths, the
+# purls match the same package versions in every other image. A tag-only
+# target does not match our digest-pinned scans, so it suppresses nothing;
+# in a scan by tag it would also match any rebuild published under that tag. Language packages
 # share a target such as "Node.js" (a Go binary's target is its own path), so
 # their entries match every image with the same in-image path and version.
 #

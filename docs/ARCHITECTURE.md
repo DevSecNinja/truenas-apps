@@ -376,8 +376,10 @@ Checks that enforce the statements:
     result target. An OS package's target is `<image ref> (<distro>)`. An
     OS-package entry copies that exact target, including its `@sha256` digest,
     from the digest-pinned scan into `paths` alongside its `purls`, so it
-    covers only the approved build. Without it, or with a tag-only target, its
-    purls also match any other image or rebuild with the same package versions.
+    covers only the approved build. Without `paths`, its purls match the same
+    package versions in every other image. A tag-only target does not match the
+    digest-pinned scans, so it suppresses nothing; in a scan by tag it would
+    also match any rebuild published under that tag.
     Language packages share a target such as `Node.js`, so their entries match
     every image with the same in-image path and version. Entries recorded
     before these fields, such as the owner-approved AirTrail entries, state
