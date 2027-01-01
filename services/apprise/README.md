@@ -421,8 +421,8 @@ integration (D308).
     `APPRISE_CHANGEDETECTION_PASSWORD=`, then save and close the tab. The
     agent commits the re-encrypted file.
 9. After the [changedetection sender rollout](#changedetection-sender-rollout),
-    enter the notification URL in changedetection's UI and send a test
-    notification; see
+    enter the notification URL in changedetection's UI, send a test
+    notification and then click **Save** (the test doesn't save the form); see
     [changedetection.io: First-Run Setup](changedetection.md#first-run-setup).
 
 If the token leaks, follow [Backup and Recovery](#backup-and-recovery).

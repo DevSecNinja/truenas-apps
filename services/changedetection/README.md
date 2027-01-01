@@ -349,7 +349,9 @@ source /mnt/vm-pool/apps/scripts/aliases.sh
         ```
 
         Click **Send test notification** and confirm it arrives in `#watch`.
-        See [Apprise: Senders](apprise.md#senders).
+        The test doesn't submit the form, so click **Save** afterwards, or
+        the new URL and the removed email URL are lost. See
+        [Apprise: Senders](apprise.md#senders).
     - Optionally set an application password under **Settings**; do not look
         for a new-user account flow.
 6. Verify init completed, proxy/Chrome/app health checks pass, and
