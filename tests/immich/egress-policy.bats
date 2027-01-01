@@ -43,6 +43,19 @@ setup() {
   [ "${output}" = "false" ]
 }
 
+@test "immich-server trusts X-Forwarded-For only from Traefik's static ingress address" {
+  local ip subnet ip_range
+  ip="$(yq -r '.services.traefik.networks["immich-ingress"].ipv4_address' "${TRAEFIK_COMPOSE}")"
+  subnet="$(yq -r '.networks["immich-ingress"].ipam.config[0].subnet' "${IMMICH_COMPOSE}")"
+  ip_range="$(yq -r '.networks["immich-ingress"].ipam.config[0].ip_range' "${IMMICH_COMPOSE}")"
+  run yq -r '.services["immich-server"].environment[] | select(test("^IMMICH_TRUSTED_PROXIES="))' "${IMMICH_COMPOSE}"
+  [ "${output}" = "IMMICH_TRUSTED_PROXIES=${ip}" ]
+  # Inside the pinned subnet, outside Docker's dynamic range.
+  python3 -c 'import ipaddress, sys
+ip, net, dyn = ipaddress.ip_address(sys.argv[1]), ipaddress.ip_network(sys.argv[2]), ipaddress.ip_network(sys.argv[3])
+sys.exit(0 if ip in net and ip not in dyn and ip != net.broadcast_address and dyn.subnet_of(net) else 1)' "${ip}" "${subnet}" "${ip_range}"
+}
+
 @test "each egress proxy bridges exactly one internal and one egress network" {
   local proxy client_net egress_net
   for proxy in immich-server-proxy immich-ml-proxy; do
