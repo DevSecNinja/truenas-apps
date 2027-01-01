@@ -378,10 +378,11 @@ Temperatures, ECC errors and the pool online state are node_exporter metrics, so
 - Alert text and other free-text fields are never logged, and every value is reduced to `[A-Za-z0-9._:/@+-]`. The one exception is `event=task_error`, which carries a failed task's error text and up to five distinct error lines after this redaction (best effort, pattern-based):
     - URL user info becomes `scheme://REDACTED@`, and URL query strings and fragments become `?REDACTED`.
     - `Bearer` and `Basic` credentials are redacted.
-    - `key=value` and `key: value` pairs are redacted when the key ends in `token`, `secret`, `password` or `passwd`, `passphrase`, `api_key`, `access_key`, `private_key` (joined by `_`, `-` or nothing), `credential(s)`, `signature`, `authorization`, `auth`, `sig` or `key`.
+    - `key=value` and `key: value` pairs are redacted when the key ends in `token`, `secret`, `password` or `passwd`, `passphrase`, `api_key`, `access_key`, `private_key` (joined by `_`, `-` or nothing), `credential(s)`, `signature`, `authorization`, `auth`, `sig` or `key`. A quoted value is redacted whole, spaces and escaped quotes included.
     - A run of 32 or more letters and digits (with `+`, `_` and `-`) that mixes letters and digits is redacted.
-    - Paths with three or more segments shrink to their first and last segment (`Study/.../report.zip`), which keeps personal folder names out.
-    - Whitespace and other characters outside `[A-Za-z0-9._:/@+-]` become `_`, runs of `_` are squeezed and trimmed at both ends, and each value is capped at 200 characters.
+    - Paths with three or more segments shrink to their first and last segment (`Study/.../report.zip`), which keeps personal folder names out. A middle folder name may contain spaces, but not at either end and not a colon.
+    - Whitespace and other characters outside `[A-Za-z0-9._:/@+-]` become `_`, runs of `_` are squeezed and trimmed at both ends, and each value is capped at about 200 characters.
+    - `psql`, `pg_dump`, `pg_dumpall`, `pg_restore`, `docker` and `podman` get a trailing `_` (`pg_dump_.sql`). Vector's `journal_filter` drops any line where one of these words ends at a word boundary, and without the `_` a file or command name in an error would drop the whole `event=task_error` line.
 - Job logs are only read as `tail -c 1048576 -- /var/log/jobs/<job id>.log` (the last 1 MiB). `read_job_log` builds the path from the numeric job id and refuses anything else. The job id, error and `logs_excerpt` come from the `job` object that the task queries already return, so they need no extra middleware method.
 - smartctl only runs as `smartctl -n standby -j -a`. It starts no test and does not wake a sleeping disk.
 - No secret goes on argv or into the environment, so [sudo audit logging](#sudo-audit-logging-and-secret-hygiene) records nothing sensitive.
@@ -444,7 +445,7 @@ event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 reallo
 A Cloud Sync `task_error` line from the test fixtures:
 
 ```text
-event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=EFAULT_Failed_to_sync:_Get_https://REDACTED@api.example.invalid/b2_REDACTED_401 source=log err_lines=6 log1=ERROR:_refresh_failed:_token_REDACTED_password_REDACTED_Authorization_REDACTED_REDACTED log2=ERROR:_key_REDACTED_rejected log3=ERROR:_Persoonlijke_kluis:_error_reading_source_directory:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid log4=ERROR:_Study/Year_2/.../report.zip.a1bce14f.partial:_corrupted_on_transfer:_sizes_differ_src_OneDrive_root_104180_vs_dst_Local_file_system_at_/mnt/.../onedrive_65 log5=NOTICE:_Failed_to_copy_with_3_errors:_last_error_was:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid
+event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=EFAULT_Failed_to_sync:_Get_https://REDACTED@api.example.invalid/b2_REDACTED_401 source=log err_lines=6 log1=ERROR:_refresh_failed:_token_REDACTED_password_REDACTED_Authorization_REDACTED_REDACTED log2=ERROR:_key_REDACTED_rejected log3=ERROR:_Persoonlijke_kluis:_error_reading_source_directory:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid log4=ERROR:_Study/.../report.zip.a1bce14f.partial:_corrupted_on_transfer:_sizes_differ_src_OneDrive_root_104180_vs_dst_Local_file_system_at_/mnt/.../onedrive_65 log5=NOTICE:_Failed_to_copy_with_3_errors:_last_error_was:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid
 ```
 
 ### Run It by Hand

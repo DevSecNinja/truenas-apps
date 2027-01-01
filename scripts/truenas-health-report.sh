@@ -114,11 +114,17 @@ def redact:
     gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://)[^/\\s@]+@"; "\(.a)REDACTED@")
     | gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://[^\\s?#]+)[?#][^\\s]+"; "\(.a)?REDACTED")
     | gsub("(?i)(?<a>bearer|basic)\\s+[A-Za-z0-9._~+/=-]+"; "\(.a) REDACTED")
-    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"]?\\s*[:=]\\s*[^\\s,;&]+"; "\(.a)=REDACTED")
+    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"\u0027]?\\s*[:=]\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|\u0027[^\u0027]*\u0027|[^\\s,;&]+)"; "\(.a)=REDACTED")
     | gsub("(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[A-Za-z])[A-Za-z0-9+_-]{32,}=*"; "REDACTED");
-def shortpaths: gsub("(?<a>[^\\s/]+)/(?:[^\\s/]+/)+(?<b>[^\\s/]+)"; "\(.a)/.../\(.b)");
+# Middle segments may hold spaces (not at either end) but no colon, so
+# "a/My Folder/b.txt: x" still shortens to "a/.../b.txt:".
+def shortpaths: gsub("(?<a>[^\\s/]+)/(?:[^/:\\s](?:[^/:\\n]{0,98}[^/:\\s])?/)+(?<b>[^\\s/]+)"; "\(.a)/.../\(.b)");
+# Vector drops any journal line matching (psql|pg_dump|...)\b or
+# (docker|podman)\b.*(exec|run)\b, so a trailing "_" keeps a file or command
+# name in a task_error value from dropping the whole line.
 def msg: if . == null then "-" else tostring | .[0:1000] | redact | shortpaths
-    | gsub("\\s+"; "_") | gsub("[^A-Za-z0-9._:/@+-]"; "_") | gsub("__+"; "_") | sub("^_"; "") | .[0:200] | sub("_$"; "")
+    | gsub("\\s+"; "_") | gsub("[^A-Za-z0-9._:/@+-]"; "_") | gsub("__+"; "_") | sub("^_"; "") | .[0:199] | sub("_$"; "")
+    | gsub("(?i)(?<w>psql|pg_dump|pg_dumpall|pg_restore|docker|podman)(?![A-Za-z0-9_])"; "\(.w)_")
     | if . == "" then "-" else . end end;
 def errlines($n):
     [split("\n")[] | select(test("(?i)(^|[^a-z])(error|fatal|failed|failure)([^a-z]|$)")) | .[0:1000]

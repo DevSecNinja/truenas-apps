@@ -146,7 +146,7 @@ EOF
  {"id": 8, "name": "vms offsite", "enabled": true, "encryption_key": "REPL-KEY2-SECRET",
   "state": {"state": "ERROR", "datetime": $(ago 3), "error": "ssh: connect to host backup.example.invalid port 22: Connection refused"},
   "job": {"id": 40080, "state": "FAILED", "error": "replication failed", "logs_path": "/var/log/jobs/40080.log",
-          "logs_excerpt": "[2027/01/01 01:00:00] INFO [replication_task__task_8] start private_key=SSH-KEY-SECRET\n[2027/01/01 01:00:01] ERROR [replication_task__task_8] For task 'task_8' non-recoverable replication error ConnectionRefusedError(111)\n"}}]
+          "logs_excerpt": "[2027/01/01 01:00:00] INFO [replication_task__task_8] start private_key=SSH-KEY-SECRET\n[2027/01/01 01:00:01] ERROR [replication_task__task_8] For task 'task_8' non-recoverable replication error ConnectionRefusedError(111)\n[2027/01/01 01:00:02] ERROR [replication_task__task_8] cannot read vm-pool/db/Medical Records/pg_dump.sql for docker run\n"}}]
 EOF
     fixture cloudsync.query <<EOF
 [{"id": 3, "description": "offsite B2", "enabled": true, "encryption_password": "CLOUD-PASS-SECRET",
@@ -298,9 +298,9 @@ smartctl -n standby -j -a /dev/sdc"
     assert_success
     # Cloud Sync: the job error and the last 5 of 6 distinct error lines of
     # /var/log/jobs/40075.log, oldest first, redacted and with shortened paths.
-    assert_line "event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=EFAULT_Failed_to_sync:_Get_https://REDACTED@api.example.invalid/b2_REDACTED_401 source=log err_lines=6 log1=ERROR:_refresh_failed:_token_REDACTED_password_REDACTED_Authorization_REDACTED_REDACTED log2=ERROR:_key_REDACTED_rejected log3=ERROR:_Persoonlijke_kluis:_error_reading_source_directory:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid log4=ERROR:_Study/Year_2/.../report.zip.a1bce14f.partial:_corrupted_on_transfer:_sizes_differ_src_OneDrive_root_104180_vs_dst_Local_file_system_at_/mnt/.../onedrive_65 log5=NOTICE:_Failed_to_copy_with_3_errors:_last_error_was:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid"
+    assert_line "event=task_error kind=cloudsync id=3 job=40075 state=FAILED error=EFAULT_Failed_to_sync:_Get_https://REDACTED@api.example.invalid/b2_REDACTED_401 source=log err_lines=6 log1=ERROR:_refresh_failed:_token_REDACTED_password_REDACTED_Authorization_REDACTED_REDACTED log2=ERROR:_key_REDACTED_rejected log3=ERROR:_Persoonlijke_kluis:_error_reading_source_directory:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid log4=ERROR:_Study/.../report.zip.a1bce14f.partial:_corrupted_on_transfer:_sizes_differ_src_OneDrive_root_104180_vs_dst_Local_file_system_at_/mnt/.../onedrive_65 log5=NOTICE:_Failed_to_copy_with_3_errors:_last_error_was:_couldn_t_list_files:_invalidRequest:_invalidResourceId:_ObjectHandle_is_Invalid"
     # Replication: no log file, so the error lines come from logs_excerpt.
-    assert_line "event=task_error kind=replication id=8 job=40080 state=ERROR error=ssh:_connect_to_host_backup.example.invalid_port_22:_Connection_refused source=excerpt err_lines=1 log1=ERROR_replication_task_task_8_For_task_task_8_non-recoverable_replication_error_ConnectionRefusedError_111"
+    assert_line "event=task_error kind=replication id=8 job=40080 state=ERROR error=ssh:_connect_to_host_backup.example.invalid_port_22:_Connection_refused source=excerpt err_lines=2 log1=ERROR_replication_task_task_8_For_task_task_8_non-recoverable_replication_error_ConnectionRefusedError_111 log2=ERROR_replication_task_task_8_cannot_read_vm-pool/.../pg_dump_.sql_for_docker_run"
     # Periodic snapshot tasks have no job, only the state error.
     assert_line "event=task_error kind=snapshot id=2 job=- state=ERROR error=cannot_create_snapshot_archive-pool/archives@auto-1_:_dataset_is_busy source=none err_lines=0"
     # Only failed, enabled tasks: not the disabled TrueCloud Backup task.
@@ -337,6 +337,10 @@ tail -c 1048576 -- ${TRUENAS_HEALTH_JOBS_DIR}/40075.log"
  "Authorization: Basic dXNlcjpTRUNSRVQ= and Bearer BEARER-SECRET",
  "token 0123456789abcdef0123456789ABCDEF0123 and run_0123456789abcdefABCDEF0123456789abcd",
  "a/b/c/d/e.txt and /mnt/pool/x/y",
+ "Study/Medical Records/report.zip: failed",
+ "password=\"correct horse battery staple\" and x",
+ "{\"passphrase\": \"a \\\"b\\\" c\", \"secret\": 'two words'}",
+ "pg_dump.sql psql docker podman_x",
  null,
  "   ",
  "x=1 \"quoted\" back\\slash tab\there"]
@@ -348,6 +352,10 @@ client_secret_REDACTED_api-key_REDACTED_Passphrase_REDACTED
 Authorization_REDACTED_REDACTED_and_Bearer_REDACTED
 token_REDACTED_and_REDACTED
 a/.../e.txt_and_/mnt/.../y
+Study/.../report.zip:_failed
+password_REDACTED_and_x
+passphrase_REDACTED_secret_REDACTED
+pg_dump_.sql_psql_docker_podman_x
 -
 -
 x_1_quoted_back_slash_tab_here"
