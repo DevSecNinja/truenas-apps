@@ -75,8 +75,12 @@ routers() {
     # Traefik reads the secret only from the interpolated router label.
     [ "$(yq -r '.services.dozzle.env_file[].path' "${COMPOSE}")" = "../shared/env/tz.env" ]
     [ "$(yq -r '.services."dozzle-init".env_file' "${COMPOSE}")" = "null" ]
-    ! env_of dozzle | grep -q 'DOZZLE_MCP_PROXY_TOKEN'
-    ! env_of dozzle-init | grep -q 'DOZZLE_MCP_PROXY_TOKEN'
+    local service
+    for service in dozzle dozzle-init; do
+        run env_of "${service}"
+        [ "${status}" -eq 0 ]
+        [[ "${output}" != *DOZZLE_MCP_PROXY_TOKEN* ]]
+    done
 }
 
 @test "shell and actions stay disabled" {
