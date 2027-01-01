@@ -168,9 +168,10 @@ secret from leaving TubeSync open.
     `secret.sops.env`. To allow more than one user, enter their IDs
     comma-separated. Commit the re-encrypted file to the PR branch.
     `tests/tubesync/oidc.bats` fails until all three values are stored.
-4. After the digest soak ends, the owner has decided on the findings in
-    [Upstream Dependency Maintenance](#upstream-dependency-maintenance), and
-    the PR merges, deploy on svlnas:
+4. After the owner has decided on the findings in
+    [Upstream Dependency Maintenance](#upstream-dependency-maintenance) and
+    the PR merges, deploy on svlnas. The digest soak is waived for this
+    digest; see [Soak Waiver](#soak-waiver).
 
     ```sh
     dccd-app tubesync
@@ -328,6 +329,24 @@ dated 2027-01-01.
 - **Flag:** **partial**, confidence **medium**: delivery is frequent and
     dependencies are refreshed at each build, but no bot tracks them and a
     release's Debian packages are not refreshed between releases.
-- **Decision:** **pending**. Rollout waits for the 14-day digest soak (about
-    2027-01-11) and the owner's decision on the `libmariadb3` findings. A
-    later release with the fixed library would clear them.
+- **Decision:** **pending**. The digest soak is waived for this digest (see
+    [Soak Waiver](#soak-waiver)). Rollout waits for the owner's decision on
+    the `libmariadb3` findings. A later release with the fixed library would
+    clear them.
+
+### Soak Waiver
+
+v0.20.2 was built on 2026-12-28, so the normal 14-day soak would end on
+2027-01-11. v0.20.2 is the first release with OIDC sign-in, so no soaked
+digest offers it.
+
+The owner granted a one-time waiver on **2027-01-01 at 14:44**: "Tubesync and
+outline, fine to proceed without soak as a nexception for now." For TubeSync
+it covers exactly this digest:
+
+```text
+ghcr.io/meeb/tubesync:v0.20.2@sha256:e6073aeab387f12a972279b2cb43940dabb97240b48cd61e6189a66a127b8f77
+```
+
+The waiver does not relax the vulnerability gate and does not apply to later
+digests. Later Renovate updates soak for the normal 14 days.
