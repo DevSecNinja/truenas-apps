@@ -133,6 +133,24 @@
       groupName: null,
     },
     {
+      // A PostgreSQL major can't read the previous major's data directory, so
+      // each app needs a one-way migration, and the v4 db-backup sidecars'
+      // pg_dump 18 refuses a 19 server. PostgreSQL 19 is postponed to about
+      // January 2028 (#1955). Majors wait on the Dependency Dashboard instead
+      // of opening a PR; minor, patch and digest updates are unchanged.
+      // pgautoupgrade is held too: on its own, a newer major would upgrade the
+      // data directory past what the postgres image can start. Matches every
+      // compose file and the annotated backup-test scripts.
+      description: "Hold PostgreSQL and pgautoupgrade major updates for Dependency Dashboard approval (#1955)",
+      matchDatasources: ["docker"],
+      matchPackageNames: [
+        "docker.io/library/postgres",
+        "docker.io/pgautoupgrade/pgautoupgrade",
+      ],
+      matchUpdateTypes: ["major"],
+      dependencyDashboardApproval: true,
+    },
+    {
       // The shared config disables digest-only updates to reduce PR noise and
       // avoid auto-merging potentially hijacked tags. For images pinned to a
       // mutable channel tag like ":latest" or ":beta" the digest is the ONLY
