@@ -2,8 +2,8 @@
 # Wallos: self-hosted subscription and expense tracker
 # (https://github.com/ellite/Wallos).
 #
-# ADOPTION STATUS: candidate until the owner approves the proposed db-backup
-# sidecar exception in services/wallos/README.md (Adoption Status).
+# ADOPTION STATUS: image gates cleared by owner-approved exceptions
+# (services/wallos/README.md, Adoption Status); first deployment pending.
 #
 # Persistent state:
 #   ./data/db            SQLite database wallos.db (database; wallos-db-backup)
@@ -56,9 +56,10 @@ services:
       - ./data:/data
 
   wallos:
-    # Adopted under the owner's one-time soak waiver for this exact digest;
-    # see README.md (Soak Waiver).
-    image: docker.io/bellamy/wallos:6.3.1@sha256:87a09564d08c26c344d89eaa5601d84bf62da90f540d5d168029db76ca2f5ade
+    # 6.2.0, not 6.2.1 or later: those ignore no_proxy for OIDC endpoints, so
+    # Pocket ID sign-in fails behind the egress proxy. Its HIGH findings are
+    # owner-approved in .trivyignore.yaml (README.md, Adoption Status).
+    image: docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842
     container_name: wallos
     depends_on:
       wallos-init:

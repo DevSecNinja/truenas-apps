@@ -8,25 +8,12 @@ Auth, with native Pocket ID sign-in inside
 ([#1553](https://github.com/DevSecNinja/truenas-apps/issues/1553)).
 
 <!-- dprint-ignore -->
-!!! danger "Candidate: db-backup exception proposed, not approved"
-    Both image gates must clear before merge or rollout. The Wallos `6.3.1`
-    gate is clear: its scan found nothing (Trivy, 2027-01-01) and the owner
-    waived the soak for this digest (see [Adoption Status](#adoption-status-2027-01-01)).
-    The `wallos-db-backup` gate is not: its
-    [sidecar exception](#db-backup-sidecar-exception) is proposed and waits
-    for the owner's approval. The approval fields stay empty until then.
-
-<!-- dprint-ignore -->
-!!! danger "Blocked: Pocket ID sign-in fails on Wallos 6.2.1 and later"
-    From 6.2.1, `validate_oidc_endpoint_url()` refuses every OIDC token and
-    userinfo URL when an HTTP proxy is configured for its scheme, and
-    `wallos_proxy_for_url()` ignores `no_proxy`. With this stack's
-    `https_proxy`, the callback for `https://id.${DOMAINNAME}` therefore ends
-    in `oidc_invalid_config`, while discovery still succeeds and hides the
-    password form. Reproduced on 2027-01-01: the check returns `false` on
-    6.3.1 with `https_proxy` and `no_proxy` set, and `true` on 6.2.0. Do not
-    roll out 6.3.1 with Pocket ID sign-in until the owner decides how to
-    proceed (see the pull request).
+!!! note "Approved, first deployment pending"
+    Both image gates are cleared by owner-approved exceptions (2027-01-01):
+    the [Wallos 6.2.0 image exception](#image-exception) and the
+    [db-backup sidecar exception](#db-backup-sidecar-exception). Wallos stays
+    on 6.2.0 because 6.2.1 and later break Pocket ID sign-in behind the egress
+    proxy; see [Adoption Status](#adoption-status-2027-01-01).
 
 ## Why
 
@@ -58,8 +45,8 @@ Auth, with native Pocket ID sign-in inside
     `account_id` 3145, `admin_group_member: false`).
 - `renovate.json5`: Wallos Compose updates need manual review (automerge off).
 - `tests/wallos/integration/compose.bats` and
-    `tests/wallos/fixtures/cronjobs-v6.3.1`: static Compose checks and the
-    6.3.1 crontab used by the scheduler tests.
+    `tests/wallos/fixtures/cronjobs-v6.2.0`: static Compose checks and the
+    6.2.0 crontab used by the scheduler tests.
 
 ## Architecture
 
@@ -80,7 +67,7 @@ All images are digest-pinned in Compose. Every container sets
 | Container | Image | Identity and isolation |
 | - | - | - |
 | `wallos-init` | `docker.io/library/busybox:1.38.0` | Root one-shot, `network_mode: none`, read-only root; only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Refuses empty, `CHANGE_ME` or `GENERATE` values of `DOMAINNAME`, `WALLOS_OIDC_CLIENT_ID`, `WALLOS_OIDC_CLIENT_SECRET` and `DB_ENC_PASSPHRASE`, then creates and chowns only `./data/db` and `./data/logos` to `3145:3145`, mode `u=rwX,g=rwX,o=`. Never touches `./config` |
-| `wallos` | `docker.io/bellamy/wallos:6.3.1` | `user: 3145:3145`, runs `start.sh` from `./config/wallos` (read-only). Read-only root, `cap_drop: ALL`, tmpfs `/tmp` and `/var/www/html/.tmp`, `HOME=/tmp`, memory `512m`, PIDs `100`, restart `on-failure:3` |
+| `wallos` | `docker.io/bellamy/wallos:6.2.0` | `user: 3145:3145`, runs `start.sh` from `./config/wallos` (read-only). Read-only root, `cap_drop: ALL`, tmpfs `/tmp` and `/var/www/html/.tmp`, `HOME=/tmp`, memory `512m`, PIDs `100`, restart `on-failure:3` |
 | `wallos-egress-proxy` | `docker.io/ubuntu/squid:7.2` | `65534:65534`, read-only root, `cap_drop: ALL`, memory `256m`; mounts `./config/squid/squid.conf:ro`. Stateless: tmpfs `/tmp` and `/var/spool/squid` (netdb state, `65534:65534`). Same pinned digest as AirTrail, Karakeep, Immich and changedetection.io |
 | `wallos-db-backup` | `docker.io/nfrastack/db-backup:4.9.2` | One-shot after `wallos` is healthy, `network_mode: none`. s6 starts as root with a writable root and only `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID`, `SETGID`, `KILL`; the backup runs as image-local `wallosbackup` (`3145:3145`). See [Database Backup](#database-backup) |
 
@@ -218,7 +205,7 @@ chain with the loose limit, as for AirTrail, Immich and Dawarich.
 
 ### Pocket ID Sign-In
 
-Wallos 6.3.1 reads its OIDC settings from the environment and locks the
+Wallos 6.2.0 reads its OIDC settings from the environment and locks the
 matching fields on the admin page.
 
 | Setting | Value |
@@ -342,7 +329,7 @@ mounts three tracked files from `./config/wallos`:
 | File | Why it exists |
 | - | - |
 | `start.sh` | Keeps upstream's order as UID 3145: `createdatabase.php`, `migrate.php`, creates `logos/avatars`, then starts PHP-FPM, nginx, the [scheduler](#scheduler), and the startup jobs `updatenextpayment.php` and `updateexchange.php`. If PHP-FPM, nginx or the scheduler exits, the container exits non-zero (`on-failure:3`) |
-| `nginx.conf` | Location rules copied verbatim from the image's `/etc/nginx/nginx.conf` (6.3.1), including the deny rules for everything under `/db/`, database file names (`.db`, `.db-journal`, `.db-wal`, `.db-shm`, `.sqlite`, `.sqlite3`), PHP under `images/uploads/logos/`, `/.tmp/` and `/includes/*.php`. Differences: no `user`, pid and temp paths on `/tmp`, errors to stderr, access log off, IPv4 port `8080`, absolute includes, `server_tokens off`, no `conf.d` include, and a 48 MiB request body limit instead of 256 MiB so a restore upload fits the 128 MiB `/tmp` and `.tmp` tmpfs mounts |
+| `nginx.conf` | Location rules copied verbatim from the image's `/etc/nginx/nginx.conf` (6.2.0), including the deny rules for `/.tmp/`, PHP under `images/uploads/logos/` and `/includes/*.php`. Differences: the deny rules for everything under `/db/` and for database file names (`.db`, `.db-journal`, `.db-wal`, `.db-shm`, `.sqlite`, `.sqlite3`) come from 6.3.1 (GHSA-xm63-h555-wm8r; 6.2.0 denies only `*.db`, which leaves `wallos.db-journal` servable); no `user`, pid and temp paths on `/tmp`, errors to stderr, access log off, IPv4 port `8080`, absolute includes, `server_tokens off`, no `conf.d` include, and a 48 MiB request body limit instead of 256 MiB so a restore upload fits the 128 MiB `/tmp` and `.tmp` tmpfs mounts |
 | `php-fpm.conf` | Loads the image's pool files, then binds FastCGI to `127.0.0.1:9000`. The image's `docker.conf` sets `listen = 9000` on all interfaces, which would let any container on a shared network talk FastCGI to PHP. FPM access log is off |
 
 `createdatabase.php` prints a "Setup token for database restore" line;
@@ -365,7 +352,7 @@ The container stops on an unsupported schedule, or on a command other than
 It skips `checkforupdates.php`: it asks `api.github.com`, which Squid
 refuses, so the job can only fail.
 
-Jobs in 6.3.1 (the same since 5.13.1); times follow `TZ` from `services/shared/env/tz.env`:
+Jobs in 6.2.0 (the same since 5.13.1); times follow `TZ` from `services/shared/env/tz.env`:
 
 | Job | Schedule |
 | - | - |
@@ -397,71 +384,63 @@ started at 12:28:00, an even minute.
 
 ## Adoption Status (2027-01-01)
 
+**Status: image gates cleared by owner-approved exceptions (2027-01-01); first
+deployment pending.**
+
 ### Image and Soak
 
 | Item | Value |
 | - | - |
-| Image | `docker.io/bellamy/wallos:6.3.1@sha256:87a09564d08c26c344d89eaa5601d84bf62da90f540d5d168029db76ca2f5ade` (multi-arch index) |
-| linux/amd64 | `sha256:10159d7c6942cff65040ef4780b94145a62bba920369f81e4b5a84f8b49af97b` |
-| Base | `php:8.3-fpm-alpine`: Alpine 3.25.1, PHP 8.3.38, nginx 1.30.9 |
-| Built | 2027-01-01T13:26Z from commit `8ad3902a273dbed16810fc68ab1d806d9ce25b9d`; pushed to Docker Hub 2027-01-01T13:41Z |
-| Soak | Waived by the owner for this digest only; see [Soak Waiver](#soak-waiver) |
+| Image | `docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842` (multi-arch index) |
+| linux/amd64 | `sha256:4932a01d9ddcdfd1008304d497abfeabdd3379eb6a4f43da82e39c90adcd5201` |
+| Base | `php:8.3-fpm-alpine`: Alpine 3.25.0, PHP 8.3.37, nginx 1.30.8 |
+| Soak | Pushed to Docker Hub 2026-12-16T00:48Z; 16 days old on 2027-01-01, past the 14-day digest soak |
 | Registry | `docker.io`, per the [registry preference](../ARCHITECTURE.md#image-selection-registry-preference); upstream also publishes `ghcr.io/ellite/wallos` |
-| Replaces | The earlier candidates `5.13.1` (11 HIGH CVEs and 5 Wallos advisories) and `6.2.0` (5 HIGH CVEs and 4 medium advisories), both scanned on 2027-01-01 |
+| Replaces | The earlier candidate `5.13.1`, which has 11 HIGH CVEs (Trivy, 2027-01-01) against 5 for `6.2.0` |
 
-**Why 6.3.1.** It is the newest release, it fixes every published Wallos
-advisory, and its scan is clean. The older, soaked releases all have fixable
-HIGH findings or open advisories, so the owner waived the soak for this digest
-rather than accepting exceptions.
+**Why 6.2.0 and not 6.2.1 or later.** From 6.2.1, `validate_oidc_endpoint_url()`
+refuses every OIDC token and userinfo URL when an HTTP proxy is configured for
+its scheme, and `wallos_proxy_for_url()` ignores `no_proxy`. With this stack's
+`https_proxy`, the Pocket ID callback would end in `oidc_invalid_config`,
+while discovery still succeeds and hides the password form. Reproduced on
+2027-01-01: the check returns `false` on 6.3.1 with `https_proxy` and
+`no_proxy` set, and `true` on 6.2.0. Version 6.3.1 scanned clean and was
+briefly pinned under a soak waiver, but it breaks sign-in; the owner chose
+6.2.0 with exceptions instead ("D353 A", 2027-01-01). Move to the first
+release that honours `no_proxy` for OIDC; see [Upgrades](#upgrades).
 
-**DHI.** No Docker Hardened Image exists for Wallos. DHI has `php` and `nginx`
-images, but using them would mean building a derived Wallos image, which this
-repository does not do. There is no DHI Squid either; the proxy reuses the
-repository's approved `docker.io/ubuntu/squid:7.2-26.04_edge` pin.
+**Soak waiver (unused).** On 2027-01-01 the owner waived the soak for the
+newest Wallos digest ("Tubesync and outline, fine to proceed without soak as a
+nexception for now." and "Thats fine for both."), which was
+`docker.io/bellamy/wallos:6.3.1@sha256:87a09564d08c26c344d89eaa5601d84bf62da90f540d5d168029db76ca2f5ade`.
+That digest is no longer pinned, and the waiver covers no other digest.
 
-### Soak Waiver
+**Upgrade check (5.13.1 to 6.2.0).** Diffed in the pulled images on
+2027-01-01:
 
-The owner granted a one-time soak waiver on **2027-01-01**, relayed by the
-coordinator. At 14:44: "Tubesync and outline, fine to proceed without soak as a
-nexception for now." At 14:46, confirming that "outline" meant Wallos: "Thats
-fine for both." It covers exactly this digest:
-
-```text
-docker.io/bellamy/wallos:6.3.1@sha256:87a09564d08c26c344d89eaa5601d84bf62da90f540d5d168029db76ca2f5ade
-```
-
-The waiver does not relax the vulnerability gate and does not apply to later
-digests. Later Renovate updates soak for the normal 14 days.
-
-### Upgrade Check (5.13.1 to 6.3.1)
-
-Diffed in the pulled images on 2027-01-01:
-
-- `/var/www/html/startup.sh`: one change since 5.13.1, `crontab
-    /etc/wallos/cronjobs` instead of `/etc/cron.d/cronjobs` (6.0.1).
-    `start.sh` already looks in `/etc/wallos/cronjobs` first. The order of
-    steps is unchanged.
-- `/etc/nginx/nginx.conf`: 6.3.1 replaces the `\.db$` deny with a deny for
-    everything under `/db/` and for names ending in `.db`, `.db-journal`,
-    `.db-wal`, `.db-shm`, `.sqlite` or `.sqlite3` (GHSA-xm63-h555-wm8r). The
-    tracked `nginx.conf` already denied `/db/`; it now carries upstream's rules
-    as they are.
-- The crontab, the PHP-FPM pool files and the PHP `conf.d` files are
-    unchanged, so the [Scheduler](#scheduler) jobs and `php-fpm.conf` still
-    hold. The test fixture is now `tests/wallos/fixtures/cronjobs-v6.3.1`.
+- `/var/www/html/startup.sh`: one change, `crontab /etc/wallos/cronjobs`
+    instead of `/etc/cron.d/cronjobs` (6.0.1). `start.sh` already looks in
+    `/etc/wallos/cronjobs` first. The order of steps is unchanged.
+- `/etc/nginx/nginx.conf`, the PHP-FPM pool files, the PHP `conf.d` files and
+    the crontab are unchanged, so the [Scheduler](#scheduler) jobs and
+    `php-fpm.conf` still hold. The tracked `nginx.conf` carries Wallos 6.3.1's
+    database deny rules (see [Application Advisories](#application-advisories)).
+    The test fixture is `tests/wallos/fixtures/cronjobs-v6.2.0`.
 - The OIDC and proxy environment variables are unchanged. `checkforupdates.php`
     now fetches through the proxy-aware HTTP client, but `api.github.com` is not
     allowlisted, so `start.sh` still skips it.
 - Breaking change in 6.0.0: importing data on the profile page replaces the
     account's data after a warning. Nothing in this deployment imports data.
-- 6.2.1 requires the current password for sensitive account actions (such as
-    an email change) and expires stay-logged-in tokens; 6.3.1 stores those
-    tokens as digests. Keep the owner's local password in 1Password.
-- 6.0.0 to 6.3.1 add API endpoints (profile, users, a browser sign-in for the
+- 6.0.0 to 6.2.0 add API endpoints (profile, users, a browser sign-in for the
     mobile app, `api/users/register.php`). They sit behind Forward Auth like the
     web UI. The registration API refuses when password login is disabled, and
     both it and the registration page allow only the first account while
     registrations are closed.
+
+**DHI.** No Docker Hardened Image exists for Wallos. DHI has `php` and `nginx`
+images, but using them would mean building a derived Wallos image, which this
+repository does not do. There is no DHI Squid either; the proxy reuses the
+repository's approved `docker.io/ubuntu/squid:7.2-26.04_edge` pin.
 
 ### Upstream Maintenance (2027-01-01)
 
@@ -470,10 +449,10 @@ Diffed in the pulled images on 2027-01-01:
 | Area | Evidence (checked 2027-01-01) |
 | - | - |
 | Releases | 19 releases between 2026-10-23 and 2027-01-01, cut with release-please ([releases](https://github.com/ellite/Wallos/releases)) |
-| Image builds | [`build-release.yaml`](https://github.com/ellite/Wallos/blob/main/.github/workflows/build-release.yaml) is the only workflow. It builds every release with `pull: true` (a fresh `php:8.3-fpm-alpine`), and the Dockerfile runs `apk upgrade`; 6.3.0 stopped reusing a cached package layer. There is no scheduled rebuild, so base OS fixes reach the image only when a release is cut |
+| Image builds | [`build-release.yaml`](https://github.com/ellite/Wallos/blob/main/.github/workflows/build-release.yaml) is the only workflow. It builds every release with `pull: true` (a fresh `php:8.3-fpm-alpine`), and the Dockerfile runs `apk upgrade`. There is no scheduled rebuild, so base OS fixes reach the image only when a release is cut |
 | Dependency automation | No Renovate or Dependabot. PHP libraries are vendored under `libs/` and updated by hand. Trivy cannot see vendored PHP code without composer metadata |
 | Security reporting | [`SECURITY.md`](https://github.com/ellite/Wallos/blob/main/SECURITY.md) supports `latest`/`main` only, with email disclosure. It says the image is scanned with Trivy periodically; no workflow does this |
-| Advisories | 53 published ([advisories](https://github.com/ellite/Wallos/security/advisories)). Every affected range ends before 6.3.1, except two older SSRF records without a patched version (GHSA-c75x-9vj6-57qj, per-user SMTP host; GHSA-6hfw-3m9g-m85q, notification endpoints). Both need a standard user or a route to internal hosts, which this deployment does not have. The latest, GHSA-xm63-h555-wm8r (high, database directory and journal served), was published and fixed in 6.3.1 on 2027-01-01. Four medium advisories from 2026-12-25 (SMTP and webhook SSRF for standard users, an email change without the password) are fixed in 6.2.1 |
+| Advisories | 53 published ([advisories](https://github.com/ellite/Wallos/security/advisories)). Five affect 6.2.0; see [Application Advisories](#application-advisories). Every other affected range ends before 6.2.0, except two older SSRF records without a patched version (GHSA-c75x-9vj6-57qj, per-user SMTP host; GHSA-6hfw-3m9g-m85q, notification endpoints), which need a standard user or a route to internal hosts that this deployment does not have |
 
 Security fixes are responsive and every release gets a fresh base. There is no
 dependency bot, PHP libraries are vendored, and there are no scheduled
@@ -482,17 +461,74 @@ rebuilds.
 ### Image Scan
 
 Trivy `0.77.0` (DB 2026-12-31) scanned the `linux/amd64` digest on
-2027-01-01: **no findings of any severity**. The image gate is clear and needs
-no exception. For comparison, the same scan found 11 HIGH CVEs in 5.13.1 and
-5 in 6.2.0, all in Alpine packages fixed in 6.3.x.
+2027-01-01, HIGH and CRITICAL: **0 CRITICAL, 5 HIGH CVEs** on 13 package
+entries, all in Alpine packages with a fixed version. None is in CISA KEV
+(catalog 2026.12.31); EPSS on 2026-12-31 ranges from 0.0036 to 0.0158.
+Reachability was checked in the image: nothing uses `wget` or `httpd`, Wallos
+creates no FTS5 tables and runs no `MATCH`, the app does not run the `sqlite3`
+CLI, and `usermod` never runs because the container starts as `3145` without
+the image's `startup.sh`. With the approved `.trivyignore.yaml` entries, a scan
+of the Compose reference reports nothing.
+
+| CVE | Packages (version) | Impact | Likelihood here | Risk |
+| - | - | - | - | - |
+| CVE-2026-124747 | `busybox`, `busybox-binsh`, `ssl_client` 1.38.0-r9 | BusyBox `wget` heap overflow when resuming an FTP download | Low. Nothing runs `wget`; FTP cannot pass the Squid allowlist | Low |
+| CVE-2026-150246 | `shadow` 4.20.4-r1 | `usermod`/`useradd` `--prefix` argument confusion: local privilege escalation through a privileged caller | Low. `start.sh` never runs the account tools; the container has no root process, no `setuid` path (`no-new-privileges`) and no AccountsService | Low |
+| CVE-2026-119586 | `sqlite`, `sqlite-dev`, `sqlite-libs` 3.54.1-r0 | `sqlite3` CLI `.recover` output can carry dot-commands that run when piped | Low. The app never runs the CLI; the [restore procedure](#restore-procedure) does not use `.recover` | Low |
+| CVE-2026-154739 | `sqlite`, `sqlite-dev`, `sqlite-libs` 3.54.1-r0 | FTS5 `NEAR` query heap overflow with `pgsz=65536`: code execution in the process running the SQL | Low. Wallos creates no FTS5 tables and its SQL has no `MATCH` or `NEAR`; only the owner can reach the app | Low |
+| CVE-2026-154740 | `sqlite`, `sqlite-dev`, `sqlite-libs` 3.54.1-r0 | FTS5 prefix `MATCH` heap overflow on a crafted index: code execution | Low. No FTS5 tables and no `MATCH`; a crafted database could arrive only through the admin restore page, behind Forward Auth and Pocket ID | Low |
+
+### Image Exception
+
+```text
+Status:            APPROVED BY OWNER 2027-01-01 (chat decision "D353 A": Wallos 6.2.0 with these exceptions)
+Image:             docker.io/bellamy/wallos:6.2.0@sha256:2bafb54e0068af7a7841a4d88769c485ae6d155c4b7fcfcf3f1086dfb6621842 (linux/amd64 sha256:4932a01d9ddcdfd1008304d497abfeabdd3379eb6a4f43da82e39c90adcd5201)
+Covers:            5 HIGH Alpine 3.25.0 findings as 5 .trivyignore.yaml entries scoped to this image's Trivy target and the exact purls: busybox 1.38.0-r9 (CVE-2026-124747), shadow 4.20.4-r1 (CVE-2026-150246), SQLite 3.54.1-r0 (CVE-2026-119586, CVE-2026-154739, CVE-2026-154740)
+Does not cover:    any other finding, package version or digest; the db-backup sidecar (separate exception below)
+Impact:            heap overflows in busybox wget and SQLite FTS5 (crash, possibly code execution in the affected process), command execution through sqlite3 .recover output piped back into the CLI, local privilege escalation through usermod --prefix confusion
+Exposure:          private: svlnas only (LAN or WireGuard); web UI behind Forward Auth and Pocket ID; no published ports; internal networks with egress only through the Squid allowlist
+Reachability:      not reached: no wget use, no account tools run (no startup.sh, no root), no FTS5 tables or MATCH queries in Wallos SQL, the sqlite3 CLI is not run by the app
+Exploitation:      Not in CISA KEV (catalog 2026.12.31); EPSS 0.0036 to 0.0158 (2026-12-31)
+Likelihood:        low: private exposure, vulnerable code paths not reached, no known exploitation
+Risk:              low: impact up to code execution in one process, combined with low likelihood
+Compensating:      non-root 3145, read-only root, cap_drop ALL, no-new-privileges; FastCGI on loopback only; no direct internet; Forward Auth outside, Pocket ID OIDC inside
+Expiry:            the first adopted Wallos release that honours no_proxy for OIDC, or 2027-03-31, whichever is first
+Approved by:       DevSecNinja (owner, chat decision relayed by the coordinator, recorded by agent)
+Approval date:     2027-01-01
+Review date:       2027-03-31
+```
+
+### Application Advisories
+
+Five Wallos advisories affect 6.2.0. None has a CVE, so image scanners do not
+report them.
+
+The owner accepted the four medium advisories fixed in 6.2.1 on 2027-01-01
+("D353 A"), with these mitigations: a single user (the owner), no SMTP route,
+and Squid refusing private addresses and hosts that are not allowlisted.
+
+| Advisory | Impact | Likelihood here |
+| - | - | - |
+| [GHSA-8c82-96r6-c3p4](https://github.com/ellite/Wallos/security/advisories/GHSA-8c82-96r6-c3p4) | A stolen session can change the account email without the password, then take the account over through a password reset | Low. The session must first pass Forward Auth and Pocket ID; reset emails cannot be sent (no SMTP route), and password login is off while Pocket ID is reachable |
+| [GHSA-j4h9-wmcx-cgvw](https://github.com/ellite/Wallos/security/advisories/GHSA-j4h9-wmcx-cgvw) | A standard user can send a Discord webhook POST to an internal address (percent-encoded host) | Low. The owner is the only user, and webhook requests leave through Squid, which refuses private addresses and non-allowlisted hosts |
+| [GHSA-459p-95jv-f76c](https://github.com/ellite/Wallos/security/advisories/GHSA-459p-95jv-f76c) | A standard user can open SMTP connections to allowlisted internal hosts | Low. No second user, and SMTP has no route: the internal networks reach only Traefik and Squid |
+| [GHSA-mffh-2jmj-m32h](https://github.com/ellite/Wallos/security/advisories/GHSA-mffh-2jmj-m32h) | SMTP host checks skip AAAA records and do not pin the checked address (DNS rebinding) | Low. Same as above; external DNS does not resolve on the internal networks |
+
+The fifth, GHSA-xm63-h555-wm8r (high, fixed in 6.3.1), is mitigated by
+configuration rather than accepted: upstream's nginx served
+`wallos.db-journal` and other files under `db/`. The tracked `nginx.conf`
+carries 6.3.1's deny rules for everything under `/db/` and for database file
+names; the 2027-01-01 runtime test got `403` for `/db/wallos.db`,
+`/db/wallos.db-journal` and `/db/setup_token.db`. Version 6.3.1 also stores
+stay-logged-in tokens as digests; in 6.2.0 a copy of `wallos.db` holds them in
+clear. The dumps are GPG-encrypted and `./data/db` is never served.
 
 ### db-backup Sidecar Exception
 
 `wallos-db-backup` uses the same
 `docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412`
 digest as AirTrail, Dawarich, Pocket ID, TREK and Warehouse, with the same v4
-compatibility exception. Those approvals do not cover other stacks, so it is
-proposed here for Wallos. It adds no `.trivyignore.yaml` entries: an entry for
+compatibility exception. It adds no `.trivyignore.yaml` entries: an entry for
 this digest would also hide the findings of the other stacks. For the
 path-by-path findings of this digest, see the
 [AirTrail record](airtrail.md#db-backup-findings-path-by-path).
@@ -505,7 +541,7 @@ notifications and the version check, both disabled, and the container has no
 network.
 
 ```text
-Status:            PROPOSED - NOT APPROVED
+Status:            APPROVED BY OWNER 2027-01-01 (chat decision "D354 yes")
 Image:             docker.io/nfrastack/db-backup:4.9.2@sha256:cc95be0b5f551f432a218fc2811d63a2946233c8260598d5eda0ff624bb47412 (linux/amd64), as wallos-db-backup only
 Covers:            all 323 HIGH/CRITICAL findings (9 CRITICAL), Trivy 0.77.0, 2027-01-01, per path in the AirTrail record
 Scope:             manual one-shot job 01 (backup-now, MODE=MANUAL, MANUAL_RUN_FOREVER=FALSE): SQLite backup of /wallos-data/wallos.db from a read-only mount of ./data/db; GPG, ZSTD, SHA1, 2880-minute retention; output only to ./backups/db-backup
@@ -517,10 +553,10 @@ Likelihood:        low: isolated container, run-and-exit lifecycle, the KEV find
 Risk:              low: high impact inside the container, combined with low likelihood
 Compensating:      only CHOWN, FOWNER, DAC_OVERRIDE, SETUID, SETGID and KILL kept; no-new-privileges; backup runs as image-local wallosbackup (3145:3145); encrypted output; restore into a scratch check first
 Remediation:       the db-backup v5 migration; see the v4 compatibility constraint in docs/BACKUP.md
-Proposed expiry:   2027-03-20, or when the v5 migration lands, whichever is first
-Approved by:
-Approval date:
-Review date:
+Expiry:            2027-03-20, or when the v5 migration lands, whichever is first
+Approved by:       DevSecNinja (owner, chat decision relayed by the coordinator, recorded by agent)
+Approval date:     2027-01-01
+Review date:       2027-03-20
 ```
 
 ## Database Backup
@@ -544,7 +580,7 @@ writing. The nfrastack image ignores `USER_DBBACKUP`/`GROUP_DBBACKUP`
 named identity is used instead. The dump does not include `./data/logos` or
 `setup_token.db`; those rely on the ZFS layers.
 
-**Synthetic backup and restore (2027-01-01, Wallos 6.3.1)**, rootless Podman
+**Synthetic backup and restore (2027-01-01, Wallos 6.2.0)**, rootless Podman
 on a workstation with synthetic secrets only. Podman rejects the `uid`/`gid`
 options of the `.tmp` and Squid `/var/spool/squid` tmpfs mounts, so the test
 copy used `mode=1777` there; Docker on svlnas accepts them.
@@ -573,8 +609,8 @@ copy used `mode=1777` there; Docker on svlnas accepts them.
     read-only, `cap_drop: ALL`, no network) started on the restored file and
     `/health.php` returned `OK`.
 
-Earlier runs with Wallos 5.13.1 (2026-12-20) and 6.2.0 (2027-01-01) gave the same results. No
-backup or restore has run on svlnas yet.
+Earlier runs with Wallos 5.13.1 (2026-12-20) and 6.3.1 (2027-01-01) gave the
+same results. No backup or restore has run on svlnas yet.
 
 ### Restore Procedure
 
@@ -709,15 +745,13 @@ arguments or history.
 ## Deployment
 
 <!-- dprint-ignore -->
-!!! warning "Owner approval first"
-    Merge and roll out only when both image gates are clear: the Wallos app
-    image (clear for the pinned `6.3.1` digest, see
-    [Image Scan](#image-scan)) and the `wallos-db-backup` sidecar, which
-    needs the owner's approval of the
-    [db-backup sidecar exception](#db-backup-sidecar-exception). Rejecting
-    that exception does not clear the gate: the sidecar then needs a reviewed
-    replacement image before merge. A new Wallos digest needs its own gate
-    scan.
+!!! warning "Both image gates must stay clear"
+    Merge and roll out only while both image gates are clear. Today both are,
+    through the owner-approved [image exception](#image-exception) for the
+    pinned `6.2.0` digest and the
+    [db-backup sidecar exception](#db-backup-sidecar-exception). A new Wallos
+    digest needs its own gate scan, and an expired exception needs renewal or
+    a reviewed replacement image before the next rollout.
 
 ### Owner Setup Before Merge
 
@@ -866,6 +900,17 @@ Run the host steps on svlnas with the aliases from
 
 ## Upgrades
 
+- Stay on 6.2.0 until a Wallos release honours `no_proxy` for OIDC endpoints
+    (see [Adoption Status](#adoption-status-2027-01-01)). Check a candidate
+    with its tag in `NEW`; it must print `bool(true)`:
+
+    ```sh
+    docker run --rm --network none -e https_proxy=http://wallos-egress-proxy:3128 \
+        -e no_proxy=localhost,127.0.0.1,1.1.1.1 --entrypoint php "docker.io/bellamy/wallos:${NEW}" \
+        -r 'require "/var/www/html/includes/ssrf_helper.php"; var_dump(validate_oidc_endpoint_url("https://1.1.1.1/api/oidc/token", null) !== false);'
+    ```
+
+    Adopting that release ends the [image exception](#image-exception).
 - The `renovate.json5` rule for `services/wallos/compose.yaml` turns automerge
     off, so every Wallos update is merged by hand after review.
 - Every new digest needs a fresh image-gate scan and the 14-day soak. The
@@ -882,7 +927,7 @@ Run the host steps on svlnas with the aliases from
     NEW=6.3.2
     docker run --rm --entrypoint cat "docker.io/bellamy/wallos:${NEW}" /etc/nginx/nginx.conf | diff - services/wallos/config/wallos/nginx.conf
     docker run --rm --entrypoint cat "docker.io/bellamy/wallos:${NEW}" /var/www/html/startup.sh
-    docker run --rm --entrypoint cat "docker.io/bellamy/wallos:${NEW}" /etc/wallos/cronjobs | diff - tests/wallos/fixtures/cronjobs-v6.3.1
+    docker run --rm --entrypoint cat "docker.io/bellamy/wallos:${NEW}" /etc/wallos/cronjobs | diff - tests/wallos/fixtures/cronjobs-v6.2.0
     ```
 
     Before 6.0.1 the crontab is at `/etc/cron.d/cronjobs`. A crontab line the
