@@ -70,11 +70,81 @@ teardown() {
   assert_equal "$(mutating_calls)" 0
 }
 
-@test "refuses when the app directory is not its own dataset" {
+@test "without a dedicated dataset a wipe never touches the shared parent" {
   touch "${MOCK_STATE}/no-dataset"
-  ANSWERS=$'openclaw\ny\ny\ny' run_destroy openclaw
-  assert_failure 1
-  assert_output --partial "No dedicated ZFS dataset"
+  ANSWERS=$'openclaw\ny' run_destroy openclaw
+  assert_success
+  assert_output --partial "No dedicated ZFS dataset is mounted at ${APP_PATH}"
+  assert_output --partial "snapshot: skipped (no dedicated dataset"
+  assert_output --partial "data: skipped (no dedicated dataset"
+  run grep -cE '^(zfs (snapshot|destroy)|git )' "${MOCK_LOG}/all.calls"
+  assert_output 0
+  run grep -c '^dccd-remove' "${MOCK_LOG}/all.calls"
+  assert_output 1
+  assert_file_exist "${APP_PATH}/data/file1"
+}
+
+@test "without a dedicated dataset a purge still plans the Custom App and account steps" {
+  touch "${MOCK_STATE}/no-dataset"
+  run_destroy --dry-run --purge openclaw
+  assert_success
+  assert_output --partial "dataset: skipped (no dedicated dataset at ${APP_PATH}; the shared parent is never touched)"
+  assert_output --partial "containers: Stop and remove project ix-openclaw"
+  assert_output --partial "custom_app: Delete TrueNAS Custom App openclaw"
+  assert_output --partial "account: Delete user svc-app-openclaw"
+  assert_output --partial "group: Delete group svc-app-openclaw"
+  refute_output --partial "Destroy dataset"
+  assert_output --partial "Dry run complete"
+  run grep -cE '^zfs list -H -o (used|name -r)' "${MOCK_LOG}/all.calls"
+  assert_output 0
+  assert_equal "$(mutating_calls)" 0
+}
+
+@test "without a dedicated dataset a purge removes a leftover account without --accept-data-loss" {
+  touch "${MOCK_STATE}/no-dataset"
+  rm -f "${MOCK_STATE}/containers.exist" "${MOCK_STATE}/custom-app.exist"
+  ANSWERS=$'openclaw\nsvc-app-openclaw\ny' run_destroy --purge openclaw
+  assert_success
+  assert_output --partial "dataset              skipped (no dedicated dataset)"
+  assert_output --partial "account              done"
+  assert_output --partial "group                done"
+  [ "$(call_line '^midclt call user.delete 55')" -lt "$(call_line '^midclt call group.delete 41')" ]
+  run grep -cE '^(zfs (snapshot|destroy)|git |dccd-remove)' "${MOCK_LOG}/all.calls"
+  assert_output 0
+}
+
+@test "without a dedicated dataset the account waits for the Custom App deletion" {
+  touch "${MOCK_STATE}/no-dataset"
+  ANSWERS=$'openclaw\ny\nn' run_destroy --purge openclaw
+  assert_failure 2
+  assert_output --partial "custom_app           declined"
+  assert_output --partial "account              skipped (custom_app not done)"
+  assert_output --partial "group                skipped (custom_app not done)"
+  run grep -cE '^midclt call (user|group)\.delete' "${MOCK_LOG}/all.calls"
+  assert_output 0
+}
+
+@test "without a dedicated dataset or any other resource there is nothing to remove" {
+  touch "${MOCK_STATE}/no-dataset"
+  rm -f "${MOCK_STATE}/containers.exist" "${MOCK_STATE}/custom-app.exist" \
+    "${MOCK_STATE}/user.exist" "${MOCK_STATE}/group.exist"
+  run_destroy --dry-run --purge openclaw
+  assert_success
+  assert_output --partial "Nothing to remove for openclaw"
+  unset ANSWERS
+  run_destroy --purge openclaw
+  assert_success
+  assert_output --partial "Nothing to remove for openclaw"
+  refute_output --partial "Type the app name"
+  assert_equal "$(mutating_calls)" 0
+}
+
+@test "a dataset mounted below the app directory without its own dataset is reported, not touched" {
+  touch "${MOCK_STATE}/no-dataset" "${MOCK_STATE}/foreign-mount"
+  run_destroy --dry-run --purge openclaw
+  assert_success
+  assert_output --partial "Dataset tank/other is mounted at ${APP_PATH}/data"
+  refute_output --partial "Destroy dataset"
   assert_equal "$(mutating_calls)" 0
 }
 

@@ -155,7 +155,7 @@ production key.
 
 ### Destroy-app tests (`tests/truenas-destroy-app/`)
 
-The `scripts/truenas-destroy-app.sh` suite contains 49 mock-based integration tests. It needs no
+The `scripts/truenas-destroy-app.sh` suite contains 54 mock-based integration tests. It needs no
 TrueNAS host, ZFS, or Docker: `docker`, `zfs`, `midclt`, `sudo`, and the related commands are
 replaced by PATH mocks. Run it with:
 
@@ -174,6 +174,9 @@ mise exec -- bats tests/truenas-destroy-app/integration
   fail-closed, `--include-backups`, `--remove-images`.
 - **Purge:** item order, dataset-name prompt, `--recursive`, failed dataset destroy, group
   deletion prerequisites, admin membership update, missing Custom App.
+- **Missing dataset:** skipped dataset steps in wipe and purge, leftover Custom App and account
+  removal without `--accept-data-loss`, account waiting for the Custom App, nothing to remove
+  (exit 0), nested dataset reported only.
 
 The mocks validate the command sequence only. The `midclt` `app.delete`, `user.delete`, and
 `group.delete` payloads have not been confirmed on a real TrueNAS host, so use `--dry-run` first on

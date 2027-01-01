@@ -34,10 +34,12 @@ REMOVE_IMAGES=0
 ALLOW_PROTECTED=0
 ACCEPT_DATA_LOSS=0
 SKIP_BACKUP_CHECK=0
+ACCEPT_REQUIRED=0
 APP=""
 
 PLAN_KEYS=()
-declare -A ITEM_LABEL=() ITEM_DETAIL=() ITEM_CMD=() ITEM_REQUIRES=() ITEM_TYPED=() ITEM_STATUS=()
+SKIPPED_KEYS=()
+declare -A ITEM_LABEL=() ITEM_DETAIL=() ITEM_CMD=() ITEM_REQUIRES=() ITEM_TYPED=() ITEM_STATUS=() SKIPPED_REASON=()
 
 usage() {
     cat <<EOF
@@ -50,10 +52,15 @@ and a TTY is required, except for --dry-run.
 Default (wipe): stop and remove the app's containers and networks, snapshot its
 dataset, then wipe ./data. The dataset, Custom App and service account stay.
 
+Without a dedicated dataset at services/<app>, the dataset, snapshot and wipe
+steps are skipped (the shared parent is never touched) and every other
+resource is still found and offered for removal.
+
 Options:
   --dry-run            List every item and command; change nothing
   --purge              Also delete the Custom App, dataset and svc-app user/group
-                       (requires --accept-data-loss; no snapshot can survive)
+                       (destroying a dataset requires --accept-data-loss; no
+                       snapshot can survive)
   --accept-data-loss   Acknowledge that --purge permanently destroys the dataset
   --recursive          With --purge, also destroy child datasets and snapshots
   --include-backups    With the default wipe, also wipe ./backups
@@ -107,10 +114,18 @@ parse_args() {
         fail "Missing app name"
     }
     if [ "${PURGE}" -eq 1 ] && [ "${ACCEPT_DATA_LOSS}" -ne 1 ] && [ "${DRY_RUN}" -ne 1 ]; then
-        fail "--purge permanently destroys the dataset; add --accept-data-loss to proceed"
+        ACCEPT_REQUIRED=1
     fi
     if [ "${RECURSIVE}" -eq 1 ] && [ "${PURGE}" -ne 1 ]; then
         fail "--recursive only applies to --purge"
+    fi
+}
+
+# Only a dataset destroy is irreversible, so the acknowledgement is required
+# once inspection has found one.
+check_accept_data_loss() {
+    if [ "${ACCEPT_REQUIRED}" -eq 1 ] && [ -n "${DATASET}" ]; then
+        fail "--purge permanently destroys the dataset; add --accept-data-loss to proceed"
     fi
 }
 
@@ -218,14 +233,26 @@ inspect_dataset() {
     datasets="$(host_query zfs list -H -o name,mountpoint,mounted)" ||
         fail "Unable to list ZFS datasets"
     DATASET=""
+    DATASET_USED=""
+    CHILDREN=""
+    SNAPSHOTS=""
     while IFS=$'\t' read -r name mountpoint mounted; do
         if [ "${mountpoint}" = "${APP_DIR}" ] && [ "${mounted}" = yes ]; then
             [ -z "${DATASET}" ] || fail "Multiple datasets report ${APP_DIR} as their mountpoint"
             DATASET="${name}"
         fi
     done <<<"${datasets}"
-    [ -n "${DATASET}" ] ||
-        fail "No dedicated ZFS dataset is mounted at ${APP_DIR}; refusing to touch a shared parent"
+    if [ -z "${DATASET}" ]; then
+        # Never fall back to the shared parent: skip every dataset-bound step
+        # and keep looking for the app's other resources.
+        log_warn "No dedicated ZFS dataset is mounted at ${APP_DIR}; skipping the dataset steps and never touching the shared parent"
+        while IFS=$'\t' read -r name mountpoint mounted; do
+            if [ "${mounted}" = yes ] && [[ "${mountpoint}" == "${APP_DIR}/"* ]]; then
+                log_warn "Dataset ${name} is mounted at ${mountpoint} below ${APP_DIR}; it is left untouched, review it manually"
+            fi
+        done <<<"${datasets}"
+        return 0
+    fi
 
     # A foreign dataset mounted below the app (for example at ./data) would be
     # wiped without being covered by this app's snapshot.
@@ -269,6 +296,10 @@ check_state_directory() {
 inspect_state() {
     DATA_DIR="${APP_DIR}/data"
     BACKUPS_DIR="${APP_DIR}/backups"
+    DATA_COUNT=0
+    BACKUPS_COUNT=0
+    # Without a dedicated dataset nothing below the app directory is wiped.
+    [ -n "${DATASET}" ] || return 0
     if [ "${MODE}" = wipe ]; then
         check_state_directory "${DATA_DIR}"
         if [ "${INCLUDE_BACKUPS}" -eq 1 ]; then
@@ -365,6 +396,7 @@ check_backup_freshness() {
 }
 
 enforce_guardrails() {
+    [ -n "${DATASET}" ] || return 0
     if [ "${MODE}" = purge ]; then
         if [ -n "${CHILDREN}" ] || [ -n "${SNAPSHOTS}" ]; then
             if [ "${RECURSIVE}" -ne 1 ]; then
@@ -391,6 +423,11 @@ add_item() {
     ITEM_TYPED["${key}"]="${6:-}"
 }
 
+add_skipped() {
+    SKIPPED_KEYS+=("$1")
+    SKIPPED_REASON["$1"]="$2"
+}
+
 join_lines() {
     local joined
     joined="$(printf '%s' "$1" | tr '\n' ' ')"
@@ -399,8 +436,12 @@ join_lines() {
 }
 
 build_plan() {
-    local recursive_flag="" detail
-    SNAPSHOT="${DATASET}@pre-destroy-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    local recursive_flag="" detail no_dataset
+    no_dataset="no dedicated dataset at ${APP_DIR}; the shared parent is never touched"
+    SNAPSHOT=""
+    if [ -n "${DATASET}" ]; then
+        SNAPSHOT="${DATASET}@pre-destroy-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    fi
 
     if [ -n "${CONTAINERS}" ] || [ -n "${NETWORKS}" ]; then
         add_item containers "Stop and remove project ${PROJECT}" \
@@ -409,15 +450,22 @@ build_plan() {
     fi
 
     if [ "${MODE}" = wipe ]; then
-        add_item snapshot "Create safety snapshot (kept; not removed)" \
-            "${SNAPSHOT}" \
-            "zfs snapshot -o org.truenas-apps:destroy-app=${APP} ${SNAPSHOT}" "containers"
+        if [ -z "${DATASET}" ]; then
+            add_skipped snapshot "${no_dataset}"
+            add_skipped data "${no_dataset}"
+        else
+            add_item snapshot "Create safety snapshot (kept; not removed)" \
+                "${SNAPSHOT}" \
+                "zfs snapshot -o org.truenas-apps:destroy-app=${APP} ${SNAPSHOT}" "containers"
+        fi
         if [ "${DATA_COUNT}" -gt 0 ]; then
             add_item data "Wipe ${DATA_DIR} contents" \
                 "${DATA_COUNT} entries; the directory, ./config and the dataset are kept" \
                 "find ${DATA_DIR} -mindepth 1 -xdev -delete" "containers snapshot"
         fi
-        if [ "${INCLUDE_BACKUPS}" -eq 1 ] && [ "${BACKUPS_COUNT}" -gt 0 ]; then
+        if [ "${INCLUDE_BACKUPS}" -eq 1 ] && [ -z "${DATASET}" ]; then
+            add_skipped backups "${no_dataset}"
+        elif [ "${INCLUDE_BACKUPS}" -eq 1 ] && [ "${BACKUPS_COUNT}" -gt 0 ]; then
             add_item backups "Wipe ${BACKUPS_DIR} contents" \
                 "${BACKUPS_COUNT} entries, including local db-backup dumps" \
                 "find ${BACKUPS_DIR} -mindepth 1 -xdev -delete" "containers snapshot"
@@ -431,27 +479,33 @@ build_plan() {
                 "registration only; images and volumes are not selected" \
                 "midclt call --job app.delete ${APP} {remove_images:false,remove_ix_volumes:false}" "containers"
         fi
-        detail="${DATASET} (${DATASET_USED} used, includes ./data, ./backups and the tracked service files)"
-        if [ -n "${CHILDREN}${SNAPSHOTS}" ]; then
-            detail="${detail}; also destroys children: $(join_lines "${CHILDREN}") snapshots: $(join_lines "${SNAPSHOTS}")"
+        if [ -z "${DATASET}" ]; then
+            add_skipped dataset "${no_dataset}"
+        else
+            detail="${DATASET} (${DATASET_USED} used, includes ./data, ./backups and the tracked service files)"
+            if [ -n "${CHILDREN}${SNAPSHOTS}" ]; then
+                detail="${detail}; also destroys children: $(join_lines "${CHILDREN}") snapshots: $(join_lines "${SNAPSHOTS}")"
+            fi
+            if [ -n "${ADMIN_API_ID}${USER_API_ID}${GROUP_API_ID}" ]; then
+                detail="${detail}. If a later account step is declined or fails, rerun this helper while ${APP} is in truenas-apps.json (it then skips the missing dataset) or remove the remaining admin membership, user and group manually"
+            fi
+            add_item dataset "Destroy dataset ${DATASET}" "${detail}" \
+                "zfs destroy ${recursive_flag}${DATASET}; then git checkout -- services/${APP}" \
+                "containers custom_app" "${DATASET}"
         fi
-        if [ -n "${ADMIN_API_ID}${USER_API_ID}${GROUP_API_ID}" ]; then
-            detail="${detail}. Afterwards this helper cannot be rerun for ${APP}; if a later account step is declined or fails, remove the remaining admin membership, user and group manually"
-        fi
-        add_item dataset "Destroy dataset ${DATASET}" "${detail}" \
-            "zfs destroy ${recursive_flag}${DATASET}; then git checkout -- services/${APP}" \
-            "containers custom_app" "${DATASET}"
+        # The account steps also wait for the Custom App, which runs as this
+        # account, when there is no dataset step to order them.
         if [ -n "${ADMIN_API_ID}" ]; then
             add_item admin_membership "Remove ${ADMIN_USER} from group ${ACCOUNT_NAME}" \
-                "auxiliary group membership" "midclt call user.update ${ADMIN_API_ID} {groups:...}" "dataset"
+                "auxiliary group membership" "midclt call user.update ${ADMIN_API_ID} {groups:...}" "custom_app dataset"
         fi
         if [ -n "${USER_API_ID}" ]; then
             add_item account "Delete user ${ACCOUNT_NAME}" "UID ${ACCOUNT_ID}; record it in the retained reservations (docs/INFRASTRUCTURE.md) and never reuse it" \
-                "midclt call user.delete ${USER_API_ID} {delete_group:false}" "dataset admin_membership" "${ACCOUNT_NAME}"
+                "midclt call user.delete ${USER_API_ID} {delete_group:false}" "custom_app dataset admin_membership" "${ACCOUNT_NAME}"
         fi
         if [ -n "${GROUP_API_ID}" ]; then
             add_item group "Delete group ${ACCOUNT_NAME}" "GID ${ACCOUNT_ID}; record it in the retained reservations (docs/INFRASTRUCTURE.md) and never reuse it" \
-                "midclt call group.delete ${GROUP_API_ID} {delete_users:false}" "dataset admin_membership account"
+                "midclt call group.delete ${GROUP_API_ID} {delete_users:false}" "custom_app dataset admin_membership account"
         fi
     fi
 
@@ -468,8 +522,11 @@ print_plan() {
         heading="DRY RUN plan"
     fi
     printf '\n%s for %s (%s)\n' "${heading}" "${APP}" "${MODE}"
+    for key in "${SKIPPED_KEYS[@]}"; do
+        printf '\n  [-] %s: skipped (%s)\n' "${key}" "${SKIPPED_REASON[${key}]}"
+    done
     if [ "${#PLAN_KEYS[@]}" -eq 0 ]; then
-        printf '  Nothing to do.\n'
+        printf '\n  Nothing to remove.\n\n'
         return
     fi
     for key in "${PLAN_KEYS[@]}"; do
@@ -675,6 +732,9 @@ run_plan() {
 print_summary() {
     local key partial=0
     printf '\nSummary for %s (%s):\n' "${APP}" "${MODE}"
+    for key in "${SKIPPED_KEYS[@]}"; do
+        printf '  %-20s %s\n' "${key}" "skipped (no dedicated dataset)"
+    done
     for key in "${PLAN_KEYS[@]}"; do
         printf '  %-20s %s\n' "${key}" "${ITEM_STATUS[${key}]:-not run}"
         [ "${ITEM_STATUS[${key}]:-}" = "done" ] || partial=1
@@ -710,21 +770,23 @@ main() {
     log_banner "Destroy ${APP} (${MODE})"
     inspect_containers
     inspect_dataset
+    check_accept_data_loss
     inspect_state
     inspect_accounts
     enforce_guardrails
     build_plan
     print_plan
 
+    if [ "${#PLAN_KEYS[@]}" -eq 0 ]; then
+        log_result "Nothing to remove for ${APP}; nothing was changed"
+        print_followups
+        return 0
+    fi
     if [ "${DRY_RUN}" -eq 1 ]; then
         log_result "Dry run complete; nothing was changed"
         print_followups
         return 0
     fi
-    [ "${#PLAN_KEYS[@]}" -gt 0 ] || {
-        log_result "Nothing to destroy for ${APP}"
-        return 0
-    }
 
     confirm_app_name
     run_plan
