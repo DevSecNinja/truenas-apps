@@ -7,13 +7,19 @@ running in production on svlnas at `https://id.${DOMAINNAME}`. Introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), tracked in
 [issue #941](https://github.com/DevSecNinja/truenas-apps/issues/941).
 
-Its OIDC clients are [Traefik Forward Auth](#traefik-forward-auth-oidc-client),
-which offers Pocket ID next to Entra ID on svlnas, and the native sign-in of
-[Dozzle](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization), AirTrail, Dawarich,
-TREK and [Immich](https://github.com/DevSecNinja/truenas-apps/blob/main/services/immich/README.md#pocket-id-sign-in). Entra remains active; no credentials, authorization or
-sessions were migrated from it. Immich, which supports one OAuth provider,
-moved from Entra to Pocket ID: each user relinks their own signed-in account,
-and Entra stays its rollback path. App/init adoption is cleared within the
+Its OIDC clients:
+
+| Client | Use |
+| - | - |
+| [Traefik Forward Auth](#traefik-forward-auth-oidc-client) | Offers Pocket ID next to Entra ID on svlnas |
+| [Dozzle](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization) | Native sign-in |
+| [AirTrail](https://github.com/DevSecNinja/truenas-apps/blob/main/services/airtrail/README.md) | Native sign-in |
+| [Dawarich](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dawarich/README.md) | Native sign-in |
+| [TREK](https://github.com/DevSecNinja/truenas-apps/blob/main/services/trek/README.md) | Native sign-in |
+| [Immich](https://github.com/DevSecNinja/truenas-apps/blob/main/services/immich/README.md#pocket-id-sign-in) | Only sign-in provider, replacing Entra ID; each user relinks their own signed-in account, and Entra ID stays the rollback path |
+
+Entra remains active; no credentials, authorization or sessions were migrated
+from it. App/init adoption is cleared within the
 [adoption review](#current-adoption-review-2026-11-22); the backup has a
 separate, temporary exception.
 

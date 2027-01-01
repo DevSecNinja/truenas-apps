@@ -422,14 +422,16 @@ and stays.
 
 - **`OAuth authentication failed` after the switch:** the account still holds
     its Entra ID link and its owner has no session to relink from. This is the
-    one owner-checked email link: compare the Pocket ID and Immich emails, take
-    a fresh backup, confirm the table and column, clear the link for that one
-    account, and log in with Pocket ID, which links the account by email:
+    one owner-checked email link: compare the Pocket ID and Immich emails,
+    confirm the table and column, take a fresh backup, and clear the link for
+    that one account only if the backup succeeded. `docker start -a` waits for
+    the backup and returns its exit code, so a failed backup stops the update.
+    Then log in with Pocket ID, which links the account by email:
 
     ```sh
-    sudo docker start immich-db-backup
     sudo docker exec immich-db psql -U immich -d immich -c '\d "user"'
-    sudo docker exec immich-db psql -U immich -d immich -c "UPDATE \"user\" SET \"oauthId\" = NULL WHERE lower(email) = lower('you@example.com');"
+    sudo docker start -a immich-db-backup &&
+        sudo docker exec immich-db psql -U immich -d immich -c "UPDATE \"user\" SET \"oauthId\" = NULL WHERE lower(email) = lower('you@example.com');"
     ```
 
 - **Pocket ID down with no valid session:** set `passwordLogin.enabled` to
