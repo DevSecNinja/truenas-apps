@@ -128,6 +128,7 @@ See the [network and access model](../ARCHITECTURE.md#changedetectionio-network-
 | - | - |
 | `DEFAULT_FETCH_BACKEND` | `html_webdriver`; browser fetching by default |
 | `PLAYWRIGHT_DRIVER_URL` | `http://172.30.100.22:9222`; HTTP CDP discovery |
+| `USE_X_SETTINGS_TRUSTED_PROXIES` | `172.30.100.14`, Traefik's static address on `changedetection-frontend`; with `USE_X_SETTINGS=1`, only Traefik may set `X-Forwarded-*`. Keep it in step with the network's IPAM and Traefik's `ipv4_address` |
 | `FETCH_WORKERS` | `${FETCH_WORKERS:-2}`; adjustable concurrency |
 | `MEM_LIMIT` | `${MEM_LIMIT:-1024m}`; application memory bound |
 | `CHROME_MEM_LIMIT` | `${CHROME_MEM_LIMIT:-2048m}`; browser memory bound |

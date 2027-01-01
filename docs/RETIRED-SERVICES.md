@@ -48,7 +48,7 @@ and rules were not exported.
 | svlazext Alloy containers | Not removed by DCCD: its orphan cleanup runs only for the pull that deletes `services/alloy/`, and is skipped when that pull also updates `dccd.sh`. When the VM returns, run `docker compose -p alloy down` there before anything else, and revoke the Grafana Cloud access token so a restarted container cannot ship data |
 | GitHub repository statistics exporter | Dropped, no replacement |
 | UID/GID 3125 (`svc-app-alloy`) | Retained; never reuse it (see [account reservation](INFRASTRUCTURE.md#retained-alloy-account-reservation)) |
-| `alloy-frontend` subnet `172.30.100.8/29` | Free; `metrics-ipallowlist` admits only `vmagent-frontend` |
+| `alloy-frontend` subnet `172.30.100.8/29` | Reused by `changedetection-frontend`; `metrics-ipallowlist` admits only `vmagent-frontend` |
 | `alloy.logs=false` label | Kept under its historical name; Vector drops these containers and `tests/vector/config.bats` enforces the label |
 
 To inspect the old configuration, open `services/alloy/` at the last active

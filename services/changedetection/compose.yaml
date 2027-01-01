@@ -59,6 +59,10 @@ services:
     environment:
       BASE_URL: https://changedetection.${DOMAINNAME}
       USE_X_SETTINGS: "1"
+      # ProxyFix otherwise accepts X-Forwarded-* from any peer. Only Traefik's
+      # static address on changedetection-frontend may set them; keep it in
+      # step with the network's IPAM and Traefik's ipv4_address.
+      USE_X_SETTINGS_TRUSTED_PROXIES: 172.30.100.14
       DEFAULT_FETCH_BACKEND: html_webdriver
       FETCH_WORKERS: ${FETCH_WORKERS:-2}
       PLAYWRIGHT_DRIVER_URL: http://172.30.100.22:9222
@@ -262,6 +266,13 @@ networks:
     name: changedetection-frontend
     enable_ipv6: false
     driver: bridge
+    ipam:
+      # Fixed subnet so Traefik's static address (.14) can be the only entry in
+      # USE_X_SETTINGS_TRUSTED_PROXIES. ip_range keeps dynamic allocation to
+      # .10-.11, so the static address cannot go to another container.
+      config:
+        - subnet: 172.30.100.8/29
+          ip_range: 172.30.100.8/30
   changedetection-browser:
     name: changedetection-browser
     driver: bridge
