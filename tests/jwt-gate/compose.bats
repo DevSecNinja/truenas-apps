@@ -183,6 +183,10 @@ YAML
         path="${host#*/}"
         host="${host%%/*}"
         [ "$(label "traefik.http.middlewares.jwt-gate-${route}.forwardauth.address")" = "http://jwt-gate:8080/verify/${route}" ]
+        # Unset, Traefik warns on every reload and passes X-Forwarded-Prefix
+        # from the client while dropping the other X-Forwarded headers.
+        [ "$(label "traefik.http.middlewares.jwt-gate-${route}.forwardauth.trustForwardHeader")" = "false" ]
+        [[ "$(label "traefik.http.middlewares.jwt-gate-${route}.forwardauth.maxResponseBodySize")" =~ ^[1-9][0-9]*$ ]]
         token="$(cfg ".routes.\"${route}\".upstream_token_env")"
         if [ "${token}" != "null" ]; then
             [ "$(label "traefik.http.middlewares.jwt-gate-${route}.forwardauth.authResponseHeaders")" = "Authorization" ]

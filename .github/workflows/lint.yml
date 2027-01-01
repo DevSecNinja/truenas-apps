@@ -24,13 +24,13 @@ permissions:
 jobs:
   # --- Centralized reusable lint workflow from DevSecNinja/.github ---
   lint:
-    uses: DevSecNinja/.github/.github/workflows/lint.yml@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+    uses: DevSecNinja/.github/.github/workflows/lint.yml@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
     permissions:
       contents: read
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.12.10"
+      mise-version: "2026.12.12"
       # A failing linter fails the run, not only gitleaks.
       lint-fail-on-error: true
       # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
@@ -69,11 +69,11 @@ jobs:
 
   docker-compose-config:
     name: docker compose config
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,11 +85,11 @@ jobs:
 
   dotenv-linter:
     name: dotenv-linter
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,7 +101,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.10
+          version: 2026.12.12
 
       - name: Run dotenv-linter
         run: bash scripts/gha-dotenv-lint.sh
@@ -109,11 +109,11 @@ jobs:
   validate-manifests:
     # Keep this context stable: the main branch ruleset requires it by name.
     name: validate servers.yaml
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,7 +125,7 @@ jobs:
         with:
           install: true
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.10
+          version: 2026.12.12
 
       - name: Validate servers.yaml schema
         run: mise exec -- check-jsonschema --schemafile servers.schema.json servers.yaml
@@ -150,11 +150,11 @@ jobs:
 
   sops-encryption-structure:
     name: SOPS encryption structure
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@46408b74c0c0d9927c42ae8b69d690d5548f2dba # v6.3.0
+        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

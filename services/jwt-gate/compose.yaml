@@ -49,10 +49,18 @@ services:
       ## ForwardAuth middlewares, one per route in config/jwt-gate.json. The
       ## gate returns the upstream token in Authorization, which replaces the
       ## client's JWT before the request reaches the service.
+      ## trustForwardHeader=false drops every client X-Forwarded-* header;
+      ## Traefik then sets exactly one X-Forwarded-Host and -Proto, which the
+      ## gate requires. The gate's bodies are short status texts, so 64 KiB
+      ## caps the response Traefik buffers. Both silence Traefik's warnings.
       - "traefik.http.middlewares.jwt-gate-victoria-metrics.forwardauth.address=http://jwt-gate:8080/verify/victoria-metrics"
       - "traefik.http.middlewares.jwt-gate-victoria-metrics.forwardauth.authResponseHeaders=Authorization"
+      - "traefik.http.middlewares.jwt-gate-victoria-metrics.forwardauth.trustForwardHeader=false"
+      - "traefik.http.middlewares.jwt-gate-victoria-metrics.forwardauth.maxResponseBodySize=65536"
       - "traefik.http.middlewares.jwt-gate-victoria-logs.forwardauth.address=http://jwt-gate:8080/verify/victoria-logs"
       - "traefik.http.middlewares.jwt-gate-victoria-logs.forwardauth.authResponseHeaders=Authorization"
+      - "traefik.http.middlewares.jwt-gate-victoria-logs.forwardauth.trustForwardHeader=false"
+      - "traefik.http.middlewares.jwt-gate-victoria-logs.forwardauth.maxResponseBodySize=65536"
       ## RFC 9728 metadata for each protected resource. Clients read it before
       ## they have a token, so it has no JWT gate: LAN/VPN only, exact path,
       ## GET only, public metadata (README "Metadata Routes").

@@ -112,6 +112,135 @@ Test DNSSEC chain:
 dig +dnssec internetsociety.org @<router IP>
 ```
 
+## Storage
+
+When a pool keeps filling up, run `storage-report` on svlnas. The alias comes
+from `/mnt/vm-pool/apps/scripts/aliases.sh`; without the aliases, run
+`bash /mnt/vm-pool/apps/scripts/storage-report.sh`. Review the output, then
+paste it into the issue or chat. A shell that loaded the older `aliases.sh`
+lacks the alias until you re-source it, as described in
+[Deploying Multiple Apps](#deploying-multiple-apps).
+
+```sh
+storage-report
+storage-report --growth
+storage-report --since 7
+storage-report -p archive-pool -n 25
+storage-report --du /mnt/vm-pool/apps/services/immich
+```
+
+The report is read-only. It runs only `zpool list`, `zfs list`,
+`docker system df` and, with `--du`, `du`, each through `sudo` unless you run
+it as root. Cleanup ideas appear as `SUGGESTED` commands that the script never
+runs: `zfs destroy -nv` dry runs for snapshots, and the `dclean-*` helpers,
+which ask before removing anything.
+
+By default each run also writes a key=value summary to the system journal with
+tag `storage-report`, through the same `scripts/lib/log.sh` journal path as
+`dccd` (`logger -t storage-report`). Sizes are in bytes and dates in epoch
+seconds. The terminal output does not change apart from a closing `Journal:`
+line.
+
+| Event | Lines | Fields |
+| - | - | - |
+| `pool` | One per pool | `size`, `alloc`, `free`, `frag`, `cap`, `health`, and when the pool's root dataset is in scope its `avail` and the pool's total `usedbyrefreservation` |
+| `zvol` | Every zvol | `used`, `referenced`, `volsize`, `refreservation`, `usedbyrefreservation`, `usedbydataset`, `usedbysnapshots` |
+| `dataset_limits` | Every filesystem with a quota or reservation | `quota`, `refquota`, `reservation`, `refreservation` (0 when unset), `used`, `avail` |
+| `dataset` | Top-N datasets by USED | `used`, `avail`, `usedbydataset`, `usedbysnapshots`, `usedbychildren`, `usedbyrefreservation`, `snapshots` |
+| `snapshots_by_dataset` | Every dataset with snapshot usage | `usedbysnapshots`, `snapshots`, `oldest`, `newest` |
+| `snapshot` | Top-N snapshots by USED | `dataset`, `snapshot`, `used`, `referenced`, `creation` |
+| `summary` | One | `scope`, `pools`, `datasets`, `zvols`, `snapshots`, `usedbysnapshots`, `errors`, `docker` (`ok`, `failed`, `missing` or `skipped`) |
+
+`--no-log` turns the journal lines off. Without `logger` or a journal socket, or
+when `logger` cannot send a line, the script prints one warning on stderr and
+carries on. Errors, and a failed `docker system df`, also go to stderr, so a
+cron job that hides standard output still reports them. A Docker failure is not
+counted as an error.
+
+Vector's `vector-journal` ships every syslog tag, so the lines reach
+VictoriaLogs with `identifier=storage-report` (see [Vector](services/vector.md)).
+Example queries in the VictoriaLogs UI:
+
+```text
+{host="svlnas", job="journal", identifier="storage-report"}
+{host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=pool | fields _time, pool, alloc, free, cap
+{host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=dataset dataset:="archive-pool/archives" | fields _time, used, usedbysnapshots, snapshots
+{host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=zvol | fields _time, dataset, volsize, refreservation, usedbyrefreservation
+{host="svlnas", job="journal", identifier="storage-report"} | unpack_logfmt | filter event:=snapshots_by_dataset | fields _time, dataset, snapshots, usedbysnapshots
+```
+
+To record the numbers every night, add a cron job under
+**System → Advanced Settings → Cron Jobs**:
+
+- **Command:**
+    ```sh
+    bash /mnt/vm-pool/apps/scripts/storage-report.sh --growth
+    ```
+- **Run As User:** `root`, like the `dccd.sh` job. As `truenas_admin` the
+    script's `sudo zpool`, `zfs` and `docker` calls need passwordless sudo,
+    because cron cannot answer a password prompt.
+- **Schedule:** Daily
+- Keep **Hide Standard Output** selected and unselect **Hide Standard Error**,
+    so only warnings and errors are mailed.
+
+As root, the cron job keeps its growth state in
+`/root/.local/state/truenas-apps/storage-report.tsv`, separate from the state of
+interactive runs as `truenas_admin`; the journal lines in VictoriaLogs hold the
+nightly history.
+
+| Section | Shows |
+| - | - |
+| 1. Pools | Size, allocated, free, fragmentation, capacity and health per pool. `zpool` sizes are raw; `zfs` sizes in later sections are usable space |
+| 1b. Reserved but unused | Per pool, `zpool` FREE minus the root dataset's AVAIL, split into unused refreservations and the rest (mostly the slop reserve: 1/32 of the pool, at most 128 GiB on OpenZFS 2.1 and later) |
+| 2. Datasets and zvols | Largest by USED, split into data, snapshots, children, refreservation, available space and mount state. Includes unmounted datasets such as replication targets, and zvols |
+| 2b. Own usage | Datasets by their own usage with children excluded, so nothing is counted twice |
+| 2c. zvols | zvols by unused refreservation, with volsize, refreservation, data, snapshots and referenced size. A replicated zvol keeps its source's refreservation, which blocks pool space nothing writes to |
+| 3. Snapshots | Total, snapshot usage per dataset with count and oldest/newest snapshot, and the largest snapshots. 3c flags datasets whose snapshots hold more than `--snap-pct` (default 25%) of the dataset's own usage and at least 1 GiB |
+| 4. Docker | `docker system df` |
+| 5. Directories | Biggest directories, only with `--du PATH` |
+| 6. Growth | Changes since an earlier run, only with `--growth` or `--since` |
+
+Growth that does not show up as file data in the node-exporter filesystem
+metrics usually sits in snapshots, replication targets, unmounted datasets or
+zvols. A single snapshot's USED counts only blocks unique to that snapshot, so
+destroying a range can free more than the sum of the listed values; the
+`zfs destroy -nv` dry run shows the real figure. Prefer shortening retention in
+the TrueNAS Periodic Snapshot or Replication task over destroying snapshots by
+hand.
+
+`--du PATH` runs `du -x`, which stays on one filesystem, so child datasets below
+`PATH` are skipped and the report notes how many. Per-app datasets under
+`services` already appear in section 2, so point `--du` at a single dataset's
+mountpoint, such as `/mnt/vm-pool/apps/services/immich`.
+
+`--growth` saves dataset and pool numbers to
+`~/.local/state/truenas-apps/storage-report.tsv`, the only file the script
+keeps; its scratch files go to a temporary directory that is removed on exit.
+A run whose `zpool` or `zfs` dataset read failed is neither compared nor saved.
+The next `--growth` run prints the ALLOC and FREE change per pool and
+the own, data and snapshot change per dataset since the previous run, including
+new and gone datasets. `--since 7` compares with the newest run at least 7 days
+old, which shows what grew since last week. Runs with a different `-p` scope are
+kept apart, and runs older than 400 days are pruned.
+
+| Option | Default | Effect |
+| - | - | - |
+| `-n`, `--top N` | 15 | Rows per table |
+| `-t`, `--snap-pct PCT` | 25 | Snapshot share that flags a dataset in section 3c |
+| `-p`, `--pool ROOT` | all pools | Only report this pool or dataset subtree |
+| `--du PATH` | off | List the biggest directories under `PATH` |
+| `--du-depth N` | 2 | Depth of the `--du` listing; `du` still reads the whole tree below `PATH` |
+| `--no-docker` | off | Skip the Docker section |
+| `-g`, `--growth` | off | Compare with an earlier saved run and save this one |
+| `--since DAYS` | 0 | Compare with the newest run at least `DAYS` old; implies `--growth` |
+| `--state FILE` | `~/.local/state/truenas-apps/storage-report.tsv` | State file for `--growth` |
+| `--no-log` | off | Skip the key=value summary in the system journal |
+| `-h`, `--help` | - | Show the help |
+
+The script exits 0 when every section ran, 1 when a `zpool`, `zfs` or `du` read
+failed, and 2 on a usage error or when `zfs` and `zpool` are missing. A skipped
+journal write is only a warning.
+
 ## Reset a Broken App to a Clean State
 
 Use this when an app (for example `openclaw`) is stuck in a bad state and you

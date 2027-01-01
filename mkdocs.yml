@@ -64,12 +64,14 @@ nav:
       - Performance: PERFORMANCE.md
       - Queries: QUERIES.md
   - Guides:
+      - Authentication: AUTHENTICATION.md
       - Backup Strategy: BACKUP.md
       - Contributing: CONTRIBUTING.md
       - Database Upgrades: DATABASE-UPGRADES.md
       - Disaster Recovery: DISASTER-RECOVERY.md
       - Home Folders: HOME-FOLDERS.md
       - Linux VM Deployment: VM-LINUX.md
+      - Storage: STORAGE.md
       - Troubleshooting: TROUBLESHOOTING.md
   - Services:
       - AdGuard Home: services/adguard.md

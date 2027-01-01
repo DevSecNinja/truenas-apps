@@ -206,8 +206,9 @@ running gateway, `config` commands write `openclaw.json` directly.
 Run on `svlnas` after `dccd-app openclaw` has decrypted `.env`. Substitute
 `<DOMAINNAME>` with the real base domain, `<EMAIL>` with your email exactly as
 the identity provider returns it (the same value for Entra ID and Pocket ID)
-and `<email-lowercase>` with its lowercase form (`allowUsers` is an exact,
-case-sensitive match, so both spellings are listed):
+and `<email-lowercase>` with its lowercase form (since v2026.12.8 `allowUsers`
+matches email-shaped identities case-insensitively, so the second spelling is
+redundant but harmless):
 
 ```sh
 cd /mnt/vm-pool/apps/services/openclaw

@@ -210,7 +210,7 @@ Immich v3.0.0 added library integrity checks (see [System Integrity](https://doc
 - **`untrackedFiles`**: files on disk that Immich does not track
 - **`checksumFiles`**: originals whose checksum no longer matches the one stored in the database. Each run stops after one hour (`timeLimit: 3600000`) and the next night continues, so the whole library (`percentageLimit: 1`) is covered over successive nights
 
-All three are enabled and run at `0 04 * * *` with `job.integrityCheck.concurrency: 1`. The schedule moves Immich's 03:00 default to 04:00 so the archive-pool reads start after the 03:00 daily ZFS replication.
+All three are enabled and run at `0 04 * * *` with `job.integrityCheck.concurrency: 1`. The schedule moves Immich's 03:00 default to 04:00. The vm-pool to archive-pool replication runs hourly and its incrementals take seconds, so the checks don't need to avoid it.
 
 Results appear in the integrity report under **Administration → Maintenance**. Immich does not send alerts for them, so review the report:
 

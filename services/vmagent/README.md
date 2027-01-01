@@ -260,6 +260,136 @@ Validated on 2026-12-22:
 | Added: node_exporter's own process metrics | `go_*`, `process_*`, `promhttp_*` |
 | Only in Alloy's older embedded library | `node_memory_Balloon`, `node_memory_FileHugePages`, `node_memory_FilePmdMapped`, `node_memory_Hugetlb`, `node_memory_KReclaimable`, `node_memory_SecPageTables`, `node_memory_Unaccepted` (see [Known Limitations](#known-limitations)) |
 
+## Disk Sleep
+
+The archive-pool HDDs (`sdb` and `sdc`) run with TrueNAS HDD Standby
+**Always On** and Advanced Power Management **Level 128**, so they do not
+spin down. The spike in
+[#1928](https://github.com/DevSecNinja/truenas-apps/issues/1928) found no
+sign that they slept at a 60-minute standby either: the vm-pool to
+archive-pool replication runs every hour and resets the standby timer. See
+[Layer 2 in the backup docs](../BACKUP.md#layer-2-local-cross-pool-replication)
+for the settings and the decision. Tracked in
+[#1918](https://github.com/DevSecNinja/truenas-apps/issues/1918), part of
+[#158](https://github.com/DevSecNinja/truenas-apps/issues/158).
+
+node_exporter does not read a disk's power state. These queries use the
+`diskstats` counters that are already collected to show **what wakes the
+disks** and how long they stay idle. Use them to find a new wake source, or
+to check the numbers again if sleep is ever reconsidered. `sda` (boot SSD) and
+`nvme0n1` never spin down; they are useful only for comparison.
+
+### Queries
+
+Run them in the VictoriaMetrics UI
+(`https://victoria-metrics.${DOMAINNAME}/vmui/`) as instant queries. The
+daily values cover the 24 hours before the query time.
+
+Seconds since each disk's last completed I/O. A disk with no I/O for a whole
+day returns no value:
+
+```text
+time() - max by (device) (tlast_change_over_time({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[1d]))
+```
+
+Longest idle gap per HDD in the last 24 hours, in seconds. A disk can only
+sleep if this exceeds the HDD Standby timeout; with hourly replication it
+stays just under 3600. The one-day lookback finds gaps of up to a day. The
+value is sampled once a minute and I/O shows up at the next scrape, so the
+real gap can be up to about a minute longer; only the power state (for
+example `standby=` in the TrueNAS health report) proves a disk slept:
+
+```text
+max_over_time((time() - max by (device) (tlast_change_over_time({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[1d])))[1d:1m])
+```
+
+Idle hours per day, counted in minutes without a completed read or write:
+
+```text
+sum_over_time((sum by (device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[1m])) == bool 0)[1d:1m]) / 60
+```
+
+Wake-ups per day: minutes with I/O after at least 30 minutes without any.
+Compare their times with job logs to find the wake source; with a 30-minute
+standby, each would be a spin-up:
+
+```text
+sum_over_time((
+    (sum by (device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[1m])) > bool 0)
+  * (sum by (device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[30m] offset 1m)) == bool 0)
+)[1d:1m])
+```
+
+Hours per day that a 30-minute standby would have slept: minutes in which the
+previous 30 minutes had no I/O. The first 30 minutes of each idle stretch are
+the timeout itself and are not counted:
+
+```text
+sum_over_time((sum by (device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[30m])) == bool 0)[1d:1m]) / 60
+```
+
+For another timeout, change `[30m]` (and `[30m] offset 1m`) in the last two
+queries.
+
+### No Alert Rules
+
+An earlier draft of this section proposed two vmalert rules,
+`DiskSpinUpsHigh` (more than 12 inferred spin-ups a day) and `DiskKeptAwake`
+(no 30 idle minutes in 6 hours under a trickle of I/O). They are **not
+loaded**: both infer sleep from idle time, and with the disks Always On that
+sleep never happens. `DiskSpinUpsHigh` would have fired every day on wake-ups
+that were not spin-ups.
+
+Wear is watched with real counters instead. The TrueNAS health report logs
+`start_stop`, `load_cycle` and `power_cycle` (SMART attributes 4, 193 and 12)
+on each ATA `event=smart` line
+([#1966](https://github.com/DevSecNinja/truenas-apps/pull/1966)). With Always
+On, `start_stop` should barely grow; `load_cycle` shows heads parking in the
+drive's own idle states, which APM 128 does not necessarily stop. An alert on
+`load_cycle` growth can follow once there is a baseline.
+
+### Limits
+
+- **Idle is not standby.** The queries see completed reads and writes, not
+    the power state. With standby Always On, an idle disk keeps spinning.
+    SMART or `hdparm` commands can also wake a sleeping disk without a
+    completed read or write, so `diskstats` does not show them.
+- **One-minute resolution.** vmagent scrapes every 60 seconds, so idle times
+    are whole minutes and shorter gaps between I/O are not visible.
+- **Device names can move.** Without udev (see
+    [Known Limitations](#known-limitations)), `node_disk_info` has no model or
+    serial, only `rotational`. `sdb` and `sdc` can change after a reboot or a
+    disk replacement, so check the names before trusting a per-disk result.
+
+### Validation
+
+Live on svlnas, 2027-01-01, with data since 2026-12-21 (before the disks were
+set to Always On; standby was 60 minutes):
+
+| Disk | Idle h/day | 30-min standby h/day | Wake-ups/day after 30 idle min |
+| - | - | - | - |
+| `sdb` | 20.9 to 22.6 | 6.8 to 9.3 | 20 to 23 |
+| `sdc` | 20.9 to 22.6 | 6.8 to 9.3 | 20 to 23 |
+| `nvme0n1` | 0 | 0 | 0 |
+
+The daily values are the ten 24-hour windows ending at midnight UTC from
+2026-12-23 to 2027-01-01. `sdb` and `sdc` form a mirror and show identical
+counts. `nvme0n1` has I/O almost every minute, as expected for the apps pool.
+The longest idle gap on both HDDs in the 24 hours to 2026-12-31 00:00 UTC was
+3555 seconds, just under the 60-minute standby. Within that one-minute
+resolution the disks most likely never slept, and every health report in that
+period logged `standby=false`; the report's `start_stop` counter will confirm
+it from now on. The spike in #1928 attributes 73% of the wake-ups after 20 or more idle
+minutes to the hourly replication; the rest come from the nightly snapshot and
+Cloud Sync jobs and from Immich.
+
+Synthetic, 2027-01-01: 26 hours of per-minute counters for four disks (one
+burst per hour, a burst every 10 minutes, constant I/O and random blocks)
+were imported into a local VictoriaMetrics v1.159.0, and the idle, standby
+and wake-up queries above returned exactly the values of a brute-force
+reference calculation. A local node_exporter 1.13.1 confirmed the metric names
+and that `node_disk_info` keeps `rotational` without udev.
+
 ## Known Limitations
 
 - **Network interfaces show the container, not the host.** node_exporter runs

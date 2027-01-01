@@ -372,12 +372,21 @@ Checks that enforce the statements:
     `risk`. `exposure` must be a tier, `rating` and `risk` must be `low`,
     `medium` or `high`, and `exploitation` must mention KEV and EPSS with a
     `(YYYY-MM-DD)` date. Every entry is scoped by `paths`, `purls` or both
-    (Trivy ANDs them). Entries recorded before these fields, such as the
-    owner-approved AirTrail entries, state Impact and Likelihood in their
-    `statement` text instead; the schema accepts that form, without any of the
-    structured fields, until the entry is renewed. Lefthook
-    (`validate-trivyignore-schema`) and the lint workflow job "validate
-    servers.yaml" run the check.
+    (Trivy ANDs them). Trivy matches `paths` against the package path and the
+    result target. An OS package's target is `<image ref> (<distro>)`. An
+    OS-package entry copies that exact target, including its `@sha256` digest,
+    from the digest-pinned scan into `paths` alongside its `purls`, so it
+    covers only the approved build. Without `paths`, its purls match the same
+    package versions in every other image. A tag-only target does not match the
+    digest-pinned scans, so it suppresses nothing; in a scan by tag it would
+    also match any rebuild published under that tag.
+    Language packages share a target such as `Node.js`, so their entries match
+    every image with the same in-image path and version. Entries recorded
+    before these fields, such as the owner-approved AirTrail entries, state
+    Impact and Likelihood in their `statement` text instead; the schema
+    accepts that form, without any of the structured fields, until the entry
+    is renewed. Lefthook (`validate-trivyignore-schema`) and the lint workflow
+    job "validate servers.yaml" run the check.
 - **Service READMEs.** `scripts/check-exception-statements.sh` checks every
     `text` block in `services/*/README.md` with a `Status:` and an `Image:` line
     whose status starts with `PROPOSED`, and every approved block that uses any
@@ -584,7 +593,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | dawarich | `dawarich-init` | Validates required decrypted values; chowns `./data/public`, `./data/storage`, `./data/watched`, `./data/app-tmp`, `./data/sidekiq-tmp` → `3128:3128`; `./data/redis` → `999:999` |
 | dozzle | `dozzle-init` | With `DOZZLE_AUTH_PROVIDER=oidc`, validates the OIDC and MCP secrets; chowns `./data` |
 | frigate | `frigate-init` | Seeds `./config/config.yml` → `./data/config/` on first deploy (`cp -n`) |
-| gatus | `gatus-init` | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`) |
+| gatus | `gatus-init` | Copies `./config/config.yaml` → `./data/sidecar-config/` (config mounted `:ro`); hands the directory and `gatus-sidecar.yaml` to `3103` for `gatus-sidecar` |
 | home-assistant | `home-assistant-init` | Seeds `./config/configuration.yaml` → `./data/config/` on first deploy (`cp -n`) |
 | homepage | _(removed)_ | None — config is git-tracked and read-only; no init needed |
 | immich | `immich-init` | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache` |
@@ -1105,6 +1114,49 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
     enforce the router or UniFi firewall. Verify there that the `svlnas` host
     and its containers cannot reach VLAN50 before setting
     `HOME_ASSISTANT_TOKEN`.
+
+### Trusted Proxies and Static Addresses
+
+Behind Traefik, an app sees Traefik as the TCP peer and the real client only in
+`X-Forwarded-For`. An app that trusts that header from any peer lets every
+other container on the network claim any client IP. Pin Traefik's address
+**only** for apps that use the client IP for a security decision: login rate
+limits or lockouts, IP bans, trusted networks, or audit logs. For those apps:
+
+1. Pin the app's Traefik-facing network to a free `/29` from `172.30.100.0/24`
+    (see [Fixed Subnets](#fixed-subnets); check open pull requests too), with
+    `ip_range` set to the lower `/30`. Base + 1 is the bridge gateway, so
+    Docker's dynamic container addresses stay at base + 2 and + 3.
+2. Give Traefik a static `ipv4_address` of base + 6 on that network, outside the
+    dynamic range.
+3. Trust exactly that address in the app. Do not use `true`, a hop count,
+    `172.16.0.0/12` or the whole subnet: each also trusts other peers.
+4. Add a test that checks the app setting, Traefik's `ipv4_address` and the
+    IPAM together, and fails if they drift apart.
+5. On an existing network this is an IPAM change: the pull request states that
+    scheduled DCCD is paused before merge (see
+    [Recreating Networks After a Configuration Change](#recreating-networks-after-a-configuration-change)).
+
+Leave every other app on Docker's dynamic subnet and its default proxy
+settings. A pin costs a `/29` and a network recreation, and it adds nothing when
+the app ignores the client IP. The same static-address pattern also serves the
+`ClientIP` matchers of the [Internal API gateway](#internal-api-gateway)
+consumer networks below.
+
+| App | Network | Subnet | Traefik | Trusted by |
+| - | - | - | - | - |
+| jwt-gate | `jwt-gate-frontend` | `172.30.100.152/29` | `172.30.100.158` | `trusted_proxies` in `services/jwt-gate/config/jwt-gate.json` |
+| OpenClaw | `openclaw-frontend` | `172.30.100.24/29` | `172.30.100.30` | `gateway.trustedProxies` |
+| changedetection.io | `changedetection-frontend` | `172.30.100.8/29` | `172.30.100.14` | `USE_X_SETTINGS_TRUSTED_PROXIES` ([#1924](https://github.com/DevSecNinja/truenas-apps/pull/1924)) |
+| Pocket ID | `pocket-id-frontend` | `172.30.100.248/29` | `172.30.100.254` | `TRUST_PROXY` ([#1933](https://github.com/DevSecNinja/truenas-apps/pull/1933)) |
+| Immich | `immich-ingress` | `172.30.100.240/29` | `172.30.100.246` | `IMMICH_TRUSTED_PROXIES` ([#1934](https://github.com/DevSecNinja/truenas-apps/pull/1934)) |
+| Home Assistant | `home-assistant-frontend` | `172.30.100.232/29` | `172.30.100.238` | Trusted proxies in the UI (Settings > System > Network) ([#1935](https://github.com/DevSecNinja/truenas-apps/pull/1935)) |
+
+The changedetection.io, Pocket ID and Immich rows take effect when their pull
+requests merge and deploy. Home Assistant does not: its pull request leaves the
+YAML block commented out, and the owner must set exactly `172.30.100.238` as the
+trusted proxy in the UI after deployment. Until then, merging and deploying
+alone does not enforce its proxy trust boundary.
 
 ### Internal API gateway
 
@@ -1741,7 +1793,8 @@ path-preparation and privilege-drop set.
 
 The standard `karakeep-rtr` web router applies `chain-auth@file`, and Karakeep
 retains its own local user authentication behind that middleware. All
-unspecified web and API requests use this router.
+unspecified web and API requests use this router. Native SSO candidates and
+dated integration blockers are maintained in the [Authentication Register](AUTHENTICATION.md).
 
 The higher-priority `karakeep-mobile-rtr` permits the official mobile app to
 bypass interactive Forward Auth only when the request supplies
@@ -1963,7 +2016,10 @@ exception and dated evidence limits.
 offers Pocket ID as a second login provider on svlnas (see
 [Forward Auth login flow](#forward-auth-login-providers)), and Dozzle,
 AirTrail, Dawarich and TREK sign in with it natively. Entra ID remains a
-provider.
+provider. The
+[Authentication Register](AUTHENTICATION.md#confirmed-target-policy)
+records the confirmed target policy separately from per-app rollout
+authorization.
 
 ### Warehouse Network and Access Model
 
@@ -2138,8 +2194,14 @@ reaches `vmagent-monitor` (``Host(`vmagent.${DOMAINNAME}`) && Path(`/health`) &&
 
 Traefik Forward Auth's `main` portal lists Entra ID and Pocket ID on svlnas. A
 portal with more than one provider shows a provider chooser before login, so
-every app on `chain-auth@file` or a `chain-auth-*` variant offers both. svlazext
-keeps a single provider (Entra ID) and shows no chooser.
+every app on `chain-auth@file` or a `chain-auth-*` variant offers both at the
+outer gate. App-specific role gates and native authentication still apply.
+svlazext keeps a single provider (Entra ID) and shows no chooser.
+
+The [Authentication Register](AUTHENTICATION.md) is the single maintained source
+for per-service/host layers, pinned versions, native Pocket ID candidates,
+combination blockers, in-flight work, and review dates. Its scope is tracked
+configuration, not observed production login or device behavior.
 
 ```mermaid
 flowchart LR
@@ -2161,14 +2223,17 @@ flowchart LR
 
 ### Trusted-Proxy Identity (OpenClaw)
 
-OpenClaw runs `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). The trust boundary has four parts:
+The documented OpenClaw setup uses `gateway.auth.mode = "trusted-proxy"` and takes the user from `X-Forwarded-User`, which the `main` portal fills from the `email` claim (identical for Entra ID and Pocket ID). Runtime configuration was not inspected for the [Authentication Register](AUTHENTICATION.md#split-router-review-notes). The trust boundary has four parts:
 
 - **Source IP:** `openclaw-frontend` has the fixed subnet `172.30.100.24/29` (dynamic range `.24/30`). Traefik's static address on it is `172.30.100.30`, the only entry in `gateway.trustedProxies`. Keep the subnet, the Traefik `ipv4_address` and the OpenClaw setting in step.
 - **Header origin:** every shared chain runs `middlewares-strip-identity-headers@file` before `middlewares-forward-auth`, so client-supplied identity headers are deleted on both Forward Auth routes (`openclaw-rtr` on `chain-auth-openclaw`) and routes that skip it (`openclaw-mobile-rtr`, `openclaw-monitor`). Forward Auth then sets `X-Forwarded-User` from its response (`authResponseHeaders`). Stripping after Forward Auth would delete that value. `tests/traefik/config.bats` enforces the order, the strip list and that every Docker-label router to a backend starts with a `chain-*@file`. Traefik deletes request headers with aliasing names on every entry point (`global.aliasHeadersStrategy: delete` in `services/traefik/config/traefik.yml`), so a normalizing backend cannot read a client-supplied alias of an identity header.
-- **Authorisation:** `allowUsers` in OpenClaw (exact, case-sensitive). The Pocket ID client group and the Entra enterprise-app assignment gate sign-in. No `?if=` condition is used because Entra ID has no group claim here.
+- **Authorisation:** `allowUsers` in OpenClaw (email-shaped identities match case-insensitively since v2026.12.8; other identities match exactly). The Pocket ID client group and the Entra enterprise-app assignment gate sign-in. No `?if=` condition is used because Entra ID has no group claim here.
 - **Shared token:** removed. OpenClaw refuses to start in this mode while a token is set. Recovery is a switch back to `token` mode (see the [service README](https://github.com/DevSecNinja/truenas-apps/blob/main/services/openclaw/README.md#trusted-proxy-authentication)).
 
 ### Dawarich Split Authentication Routers
+
+The [Authentication Register](AUTHENTICATION.md#split-router-review-notes) tracks
+these layers alongside native SSO candidates and dated upstream checks.
 
 Dawarich's main HTTPS router uses `chain-auth-dawarich@file` as defense in depth
 for the web UI, including protection against exposure of the upstream seeded
@@ -2884,12 +2949,26 @@ entrypoints serve tiny requests. svlazext uses the same `traefik.yml`.
 
 Services never mount `/var/run/docker.sock` directly. Instead, each gets its own [LinuxServer socket-proxy](https://github.com/linuxserver/docker-socket-proxy) instance with minimal permissions:
 
-- `CONTAINERS=1` — read container metadata only
-- `POST=0` — read-only, no mutations (Homepage)
+- `CONTAINERS=1`: allows every `GET` under `/containers`, including inspect (`GET /containers/{id}/json`), which returns each container's `Config.Env` and with it every env-delivered secret on the host.
+- `POST=0` (set explicitly or left at the image default): read-only, no mutations, on every proxy.
 - `ALLOW_LOGS=1`: required since socket-proxy 3.4.3 to read `/containers/{id}/logs`, even with `CONTAINERS=1`. Granted only to proxies whose consumer reads logs (Dozzle, Vector).
 - The other `ALLOW_*` subpath options (`ALLOW_ARCHIVE`, `ALLOW_CHANGES`, `ALLOW_EXPORT`, `ALLOW_TOP`) stay unset (default `0`) on every proxy.
 - Separate proxy per service to prevent lateral movement
 - Logging: the proxies log every request at the image default `info`, so Dozzle and `docker logs` keep the full stream. Vector drops only successful request lines (2xx, normal termination) before VictoriaLogs, so denials and errors stay searchable there; see [Vector § Pipeline and Filters](services/vector.md#pipeline-and-filters).
+
+| Proxy | Consumer | Enabled beyond image defaults (`PING`, `VERSION`, `EVENTS`) | Inspect | Why |
+| - | - | - | - | - |
+| `dozzle-docker-proxy` | Dozzle | `CONTAINERS`, `INFO`, `NETWORKS`, `SYSTEM`, `ALLOW_LOGS` | Yes | Logs, container details, network panel, disk usage; see [Dozzle § Docker Socket Proxy](services/dozzle.md#docker-socket-proxy) |
+| `gatus-docker-proxy` | Gatus sidecar | `CONTAINERS`, `EVENTS` | Yes | Label discovery; `EVENTS` is set explicitly for the `/events` stream |
+| `homepage-docker-proxy` | Homepage | `CONTAINERS` behind a path allow-list; `EVENTS=0`, `VERSION=0` | No | Container list and stats only |
+| `traefik-docker-proxy` | Traefik | `CONTAINERS` | Yes | Docker provider |
+| `vector-docker-proxy` | Vector | `CONTAINERS`, `INFO`, `ALLOW_LOGS`; `TIMEOUT_CLIENT` and `TIMEOUT_SERVER` set to `1440` | Yes | `docker_logs` source; long timeouts stop quiet containers being re-read every 10 minutes |
+
+**Homepage path allow-list.** The image has no flag that allows the container list without inspect, and the Homepage dashboard has no Forward Auth. The `homepage-docker-proxy` entrypoint override inserts one HAProxy rule ahead of the image's own rules that denies every path except `/_ping`, `/containers/json` and `/containers/{id}/stats` (optionally with an API version prefix such as `/v1.51`), then runs the image's `/docker-entrypoint.sh` on the edited template. It fails closed: if an image update changes the template's `bind @@BIND_PROTO@@` line or the entrypoint's template path, the proxy exits, its healthcheck fails and the deploy's `--wait` fails.
+
+**Residual risk.** Every consumer marked Inspect above can read the environment of every container on the host; live proxy logs confirm each calls `GET /containers/{id}/json`. A proxy rule cannot remove `Config.Env` from inspect responses, so the remaining mitigation is keeping secrets out of container env (file-mounted secrets). The Gatus sidecar is being replaced in #1625, so its proxy is unchanged for now.
+
+**Testing and denials.** `tests/socket-proxy/e2e` (CI E2E job; locally `SOCKET_PROXY_E2E=1` with Docker or Podman) starts each proxy from its own Compose definition against a real Docker socket. It checks that each consumer's endpoints are allowed, that other endpoints get 403, and that the Homepage wrapper refuses to start when the template changes shape. A 403 in a proxy log, which the `SocketProxyDenied` alert proposed in #1783 reports, means a consumer asked for an endpoint it is not granted. Grant it only after checking that the consumer needs it, then update the table above and the E2E test.
 
 **Why one proxy per service instead of sharing?**
 
