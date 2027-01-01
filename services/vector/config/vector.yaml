@@ -58,7 +58,7 @@ transforms:
 
   # Drops, in this order:
   # - containers labelled alloy.logs=false (they log with Docker's driver
-  #   `none`; tests/alloy/logging.bats requires the label);
+  #   `none`; tests/vector/config.bats requires the label);
   # - the personal data warehouse Compose project: PostgreSQL can quote row
   #   values, and agents read VictoriaLogs (owner decision 2026-12-21);
   # - lines more than 15 minutes old: docker_logs reads only from Vector's
@@ -89,7 +89,6 @@ transforms:
   # the normal "----" termination state is dropped. Denials (403), other
   # non-2xx answers, 2xx answers that ended abnormally (sD, CD: cut log and
   # event streams) and any line this pattern does not match are kept.
-  # alloy-docker-proxy is out of scope while Alloy is being retired.
   docker_proxy_access:
     type: filter
     inputs:

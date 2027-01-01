@@ -385,6 +385,18 @@ may start every one-shot database backup job. Backup cadence therefore follows
 this 15-minute dccd schedule; each job's 48-hour retention bounds its stored
 backup count.
 
+Add a second cron job for the nightly
+[TrueNAS health report](INFRASTRUCTURE.md#truenas-health-report):
+
+- **Description:** `TrueNAS health report`
+- **Command:**
+    ```sh
+    bash /mnt/vm-pool/apps/scripts/truenas-health-report.sh
+    ```
+- **Run As User:** `root`
+- **Schedule:** Custom `15 6 * * *` (daily at 06:15)
+- Select **Hide Standard Output** and unselect **Hide Standard Error**
+
 ---
 
 ## Recovery Checklist
@@ -413,3 +425,4 @@ Use this as a quick reference:
 - [ ] Run the CD script to validate
 - [ ] Verify all containers are healthy
 - [ ] Re-enable the cron job for continuous deployment
+- [ ] Re-create the TrueNAS health report cron job

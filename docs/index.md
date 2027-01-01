@@ -35,7 +35,6 @@ The setup follows
 | - | - |
 | [AdGuard Home](https://adguard.com/en/adguard-home/overview.html) | DNS filtering and ad blocking with Unbound resolver |
 | [AirTrail](services/airtrail.md) | Self-hosted flight log with a read-only TREK integration; **image gate cleared by an owner-accepted exception** |
-| [Alloy](https://grafana.com/oss/alloy/) | Telemetry collector on svlazext only: host and Traefik metrics, container logs and the host journal to Grafana Cloud |
 | [Bitwarden Lite](https://bitwarden.com/help/install-and-deploy-lite/) | Self-hosted password manager (SQLite-backed, single container) |
 | [changedetection.io](https://changedetection.io/) | Website change monitoring with browser fetching and notifications |
 | [Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) | Cloudflare Tunnel agent for exposing services via edge network |
@@ -56,7 +55,6 @@ The setup follows
 | [Memos](https://usememos.com/) | Private note-taking and knowledge service |
 | [MeTube](https://github.com/alexta69/metube) | YouTube downloader via yt-dlp with a web UI |
 | [Mosquitto](https://mosquitto.org/) | MQTT broker for IoT device communication |
-| [Open Archiver](https://hub.docker.com/r/logiclabshq/open-archiver) | Encrypted email archive with search/OCR — **blocked candidate; adoption approval and reviewed activation required** |
 | [OpenClaw](https://github.com/openclaw/openclaw) | Self-hosted personal AI assistant and gateway |
 | [Outline](https://www.getoutline.com/) | Knowledge base and wiki with Azure AD authentication |
 | [Plex](https://www.plex.tv/) | Media server with hardware transcoding |
@@ -74,24 +72,9 @@ The setup follows
 | [Warehouse](services/warehouse.md) | Personal data warehouse on PostgreSQL 18; **TripIt, Untappd and certifications loaders; first deployment is pending** |
 | [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters) | Wireless M-Bus smart meter reader (water/gas/heat) |
 
-Open Archiver is listed as a candidate, not a running service. Do not provision
-its listed dataset or create its Custom App until the
-[activation prerequisites](services/open-archiver.md#first-run-setup)
-are complete, including image/runtime clearance, the approved image pin,
-and the administrator-only Entra app-role assignment. Follow the existing
-app-first sequence: `dccd-app open-archiver`, preparation, then Custom App
-creation. Let the Custom App create its network before applying the reviewed,
-tracked Traefik network entries and running the final `dccd-all`. Coordinate
-scheduled redeploys to prevent Traefik from referencing a missing network.
-
 AirTrail runs on svlnas. Its image gate is cleared by owner-approved
 exceptions; see its
 [adoption status](services/airtrail.md#adoption-status-2026-12-16).
-
-The enrollment guard applies only to TrueNAS-mode dccd. Raw Compose and
-generic/unscoped deployment outside TrueNAS mode can start this stack before
-its Custom App exists; do not use those paths before the activation
-prerequisites are complete.
 
 [Pocket ID](services/pocket-id.md), introduced by
 [PR #949](https://github.com/DevSecNinja/truenas-apps/pull/949), is the
@@ -180,7 +163,6 @@ vm-pool/apps/services/matter-server
 vm-pool/apps/services/memos
 vm-pool/apps/services/metube
 vm-pool/apps/services/mosquitto
-vm-pool/apps/services/open-archiver
 vm-pool/apps/services/openclaw
 vm-pool/apps/services/outline
 vm-pool/apps/services/plex
@@ -231,6 +213,7 @@ existing ownership and the [reserved accounts/groups](INFRASTRUCTURE.md#retained
 | [Database Upgrades](DATABASE-UPGRADES.md) | PostgreSQL major version upgrade procedures |
 | [Disaster Recovery](DISASTER-RECOVERY.md) | Full rebuild procedures for a fresh TrueNAS |
 | [Home Folders](HOME-FOLDERS.md) | Native private SMB folders and persistent SSH homes |
+| [Storage](STORAGE.md) | Pool space runbook: reservations, snapshot exclusions, Time Machine quota, retiring VMs |
 | [Troubleshooting](TROUBLESHOOTING.md) | Docker, DNS, and permissions diagnostics |
 | [Queries](QUERIES.md) | VictoriaLogs and VictoriaMetrics queries by pipeline |
 | [Retired Services](RETIRED-SERVICES.md) | Log of retired services and last active state |

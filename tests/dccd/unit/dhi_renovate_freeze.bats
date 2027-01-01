@@ -28,8 +28,9 @@ _check_dhi_freeze() {
                 }
             }
         }
-        // The candidates that kept restarting their soak (#1030, #1035).
-        for (const pkg of ["dhi.io/alloy", "dhi.io/playwright"]) {
+        // A candidate that kept restarting its soak (#1035). The other one,
+        // dhi.io/alloy (#1030), left with the Alloy app.
+        for (const pkg of ["dhi.io/playwright"]) {
             assert.ok(images.has(pkg), `${pkg} not in any compose file`);
         }
 

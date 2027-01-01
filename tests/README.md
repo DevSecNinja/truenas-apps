@@ -29,6 +29,8 @@ tests/
 ├── image-security/            # Exposure derivation, risk report and exception-statement checks
 │   └── fixtures/              # Fixture repository, Trivy JSON and KEV/EPSS feed responses
 ├── repo/                      # Offline Git index guards for symlinks, paths and stage_fixed hooks
+├── socket-proxy/
+│   └── e2e/                   # Each Docker socket proxy's allowed and denied endpoints, real socket (6 tests)
 ├── sops-secrets/
 │   ├── helpers/               # Shared fixtures and command mocks
 │   ├── unit/                  # Mocked secret-generation tests (21 tests)
@@ -418,8 +420,7 @@ shared scripts and unknown paths select the full unit suite. A change to any fil
 `services/<name>/` also runs every unit directory whose tests or helpers mention `services/<name>`.
 For example, the Immich, Pocket ID and AirTrail tests read Traefik's Compose file, and
 `tests/traefik/config.bats` reads the Traefik Forward Auth config. The shared DNS records
-(`services/adguard/config/unbound/`) and the collector configs (`services/alloy/config/*.alloy`,
-`services/vmagent/config/`)
+(`services/adguard/config/unbound/`) and the collector config (`services/vmagent/config/`)
 run only the tests that read them, such as the Pocket ID and AirTrail tests. Every Compose
 change also runs the tests that check every Compose file. Today these are
 `tests/dccd/unit/compose_image_discovery.bats`, the Traefik `config.bats`, `egress_proxy.bats` and
@@ -428,7 +429,7 @@ their `services/*/compose*.yaml` or `*compose*.yaml` glob and by a `grep --inclu
 scan, which means a new one is picked up automatically. Server overrides
 (`services/<name>/compose.<server>.yaml`) also run `tests/dccd/unit`. The mapper's hang guard is
 900 seconds by default and can be changed with `LEFTHOOK_BATS_TIMEOUT`. The other bats hooks
-(`tests/workflows`, `tests/alloy`, `tests/homepage`, `tests/trek-export`,
+(`tests/workflows`, `tests/homepage`, `tests/trek-export`,
 `tests/truenas-prep-app/integration`) run their own directories under a 300-second `timeout`.
 Every bats hook has a `glob`.
 

@@ -202,6 +202,35 @@ endpoints:
       - "[STATUS] == 200"
       - "[BODY].data.result[0].value[1] > 0"
 
+  # Fails when svlnas logged uncorrectable ECC errors in the last 15 minutes,
+  # or when the EDAC counter is missing (issue #1679). An increase, not the
+  # absolute count: the counter resets at boot, and the ie31200_edac driver on
+  # this C246 board can log spurious bursts after a cold boot (issue #1643).
+  # The query is sum(increase(node_edac_uncorrectable_errors_total[15m])),
+  # URL-encoded, through the victoria-metrics-query-monitor router.
+  - name: svlnas ECC - uncorrectable errors
+    <<: *defaults
+    interval: 5m
+    url: "http://172.30.100.6:8444/api/v1/query?query=sum%28increase%28node_edac_uncorrectable_errors_total%5B15m%5D%29%29"
+    headers:
+      Host: "victoria-metrics.${DOMAINNAME}"
+    client:
+      ignore-redirect: true
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].data.result[0].value[1] == 0"
+    # One alert per burst: the 15-minute window keeps a single error visible
+    # for three checks, so the default threshold of 5 would never fire.
+    alerts:
+      - type: email
+        description: "svlnas logged uncorrectable ECC errors, or the EDAC counter is missing"
+        send-on-resolved: true
+        failure-threshold: 1
+      - type: custom
+        description: "svlnas logged uncorrectable ECC errors, or the EDAC counter is missing"
+        send-on-resolved: true
+        failure-threshold: 1
+
   - name: UniFi - Inform (TCP)
     <<: *tcp-udp-defaults
     url: "tcp://${IP_SVLNAS}:8080"

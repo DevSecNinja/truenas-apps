@@ -11,7 +11,7 @@ setup() {
     diagnostics_setup
     NO_SELECTION_APP="${BASE_DIR}/services/optional-app"
     mkdir -p "${NO_SELECTION_APP}/config"
-    # Model profile-gated apps (e.g. Frigate), not the unprofiled Open Archiver stack.
+    # Model profile-gated apps (e.g. Frigate), not an unprofiled stack.
     # Compose selection is mocked here.
     # This .env is an empty disposable fixture, never the worktree service .env.
     touch "${NO_SELECTION_APP}/compose.yaml" "${NO_SELECTION_APP}/.env" \

@@ -129,7 +129,7 @@ test("karakeep_meilisearch: migration retains identity, hardening, limits and re
     assert.equal(entry(entry(webDependencies, "karakeep-meilisearch").body, "condition").value, "service_healthy");
 });
 
-for (const app of ["dawarich", "open-archiver"]) {
+for (const app of ["dawarich"]) {
     test(`backup_compatibility: ${app} uses a digest-pinned v4 compatibility image`, () => {
         assert.match(
             entry(service(app, `${app}-db-backup`), "image").value,
@@ -156,15 +156,7 @@ for (const app of ["dawarich", "open-archiver"]) {
         })) assert.equal(env[key], value, `${app}: ${key}`);
         assert.equal(entry(backup, "restart").value, "no");
         assert.deepEqual(items(entry(backup, "volumes").body).map(scalar), ["./backups/db-backup:/backup"]);
-        if (app === "dawarich") {
-            assert.deepEqual(items(entry(backup, "command").body).map(scalar), ["backup-now"]);
-        } else {
-            assert.equal(env.DB02_TYPE, "redis");
-            assert.equal(env.DB02_HOST, "open-archiver-valkey");
-            // backup.test.mjs executes the real two-job wrapper with success,
-            // failure and missing-helper mocks; do not replace that with grep.
-            assert.deepEqual(items(entry(backup, "labels").body).map(scalar), ["dccd.backup-jobs=01,02"]);
-        }
+        assert.deepEqual(items(entry(backup, "command").body).map(scalar), ["backup-now"]);
     });
 }
 
@@ -179,7 +171,7 @@ test("renovate_compatibility: actual allowedVersions accepts v4 and rejects v5 a
         matchPackageNames: [packageName],
         allowedVersions: rule.allowedVersions,
     });
-    for (const app of ["open-archiver", "pocket-id"]) {
+    for (const app of ["pocket-id", "trek"]) {
         assert.deepEqual(controlRule(packageName, "allowedVersions", `services/${app}/compose.yaml`), rule);
     }
     assert.equal(typeof rule.allowedVersions, "string");
@@ -193,9 +185,9 @@ test("renovate_compatibility: actual allowedVersions accepts v4 and rejects v5 a
     }
 });
 
-test("renovate_compatibility: Meilisearch major, minor and patch updates explicitly disable automerge", () => {
+test("renovate_compatibility: Meilisearch major, minor and patch updates are ungrouped and explicitly disable automerge", () => {
     const packageName = "docker.io/getmeili/meilisearch";
-    for (const app of ["karakeep", "open-archiver"]) {
+    for (const app of ["karakeep"]) {
         const fileName = `services/${app}/compose.yaml`;
         assert.equal(
             entry(service(app, `${app}-meilisearch`), "image").value.split("@")[0].replace(/:[^/]+$/, ""),
@@ -203,12 +195,16 @@ test("renovate_compatibility: Meilisearch major, minor and patch updates explici
             `${fileName}: expected Meilisearch image`,
         );
         const rule = controlRule(packageName, "automerge", fileName);
+        // In the weekly group, automerge false would turn automerge off for
+        // the whole group (DevSecNinja/.github#809).
+        assert.strictEqual(controlRule(packageName, "groupName", fileName), rule);
         assert.deepEqual(rule, {
             description: rule.description,
             matchDatasources: ["docker"],
             matchPackageNames: [packageName],
             matchUpdateTypes: ["major", "minor", "patch"],
             automerge: false,
+            groupName: null,
         });
     }
 });
@@ -237,7 +233,7 @@ test("renovate_compatibility: the same Pocket packages in another file do not in
         for (const field of ["automerge", "groupName"]) {
             // Evaluate the same identity in another real Compose file. This
             // asserts local rule scope, not remote presets or app deployment.
-            assert.deepEqual(controlRules(packageName, field, "services/open-archiver/compose.yaml"), []);
+            assert.deepEqual(controlRules(packageName, field, "services/dawarich/compose.yaml"), []);
         }
     }
 });
@@ -293,7 +289,7 @@ test("renovate_compatibility: only provably unrelated literal files bypass fail-
     const fileRule = { matchFileNames: [fileName], automerge: false };
     assert.strictEqual(controlRule(packageName, "automerge", fileName, [
         {
-            matchFileNames: ["services/open-archiver/compose.yaml"],
+            matchFileNames: ["services/dawarich/compose.yaml"],
             matchPackageNames: ["*"],
             automerge: true,
         },
@@ -322,7 +318,7 @@ test("renovate_compatibility: only provably unrelated literal files bypass fail-
         ["services/pocket-?d/compose.yaml"], ["services/{pocket-id,other}/compose.yaml"],
         ["services/[ab]/compose.yaml"], [`!${fileName}`], [`/${fileName}/`],
         [`./${fileName}`], ["services/../pocket-id/compose.yaml"],
-        ["services/open-archiver/compose.yaml", `!${fileName}`],
+        ["services/dawarich/compose.yaml", `!${fileName}`],
     ]) {
         assert.throws(
             () => controlRules(packageName, "automerge", fileName, [{ ...fileRule, matchFileNames }]),

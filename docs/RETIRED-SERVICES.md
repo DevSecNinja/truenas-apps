@@ -20,9 +20,11 @@ roll back the whole repository.
 
 | Service | Retired Date | Reason | Last Active Commit | Issue/PR |
 | - | - | - | - | - |
+| alloy | 2026-12-28 | Grafana Cloud retired by owner decision; svlnas telemetry moved to Vector, vmagent and the local Victoria stack; svlazext offline. See [Grafana Alloy](#grafana-alloy) | [`bb46b4d`](https://github.com/DevSecNinja/truenas-apps/commit/bb46b4d776abc2ea311ceffde6ac4e9019e719ae) | [#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765) |
 | bazarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
 | hadiscover | 2026-05-17 | Upstream hadiscover app no longer requires a backend API | [`6efe7d3`](https://github.com/DevSecNinja/truenas-apps/commit/6efe7d3) | — |
 | lidarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+| open-archiver | 2026-12-29 | Owner decision: upstream does not keep its dependencies current (fixable CRITICALs and a CISA KEV vite finding pinned by the upstream lockfile); blocked candidate, never deployed. UID/GID 3132 retained | [`96a53a8`](https://github.com/DevSecNinja/truenas-apps/commit/96a53a892344bd196bcf0eb0371b7dfe478ec500) | [#789](https://github.com/DevSecNinja/truenas-apps/issues/789) |
 | openspeedtest | 2026-04-11 | Upstream unmaintained; image >365 days stale | [`d9e67be`](https://github.com/DevSecNinja/truenas-apps/commit/d9e67be) | [#149](https://github.com/DevSecNinja/truenas-apps/issues/149) |
 | prowlarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
 | qbittorrent | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
@@ -30,6 +32,46 @@ roll back the whole repository.
 | sabnzbd | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
 | sonarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
 | spottarr | 2026-10-25 | Unused; datasets and identities retained | [`f73f9a4`](https://github.com/DevSecNinja/truenas-apps/commit/f73f9a451a9efb9f501f1019fc22c8e088302cb5) | — |
+
+## Grafana Alloy
+
+Grafana Alloy shipped host metrics, Traefik metrics, container logs and the
+host journal to Grafana Cloud. The owner retired Grafana Cloud; its dashboards
+and rules were not exported.
+
+| Item | State |
+| - | - |
+| svlnas logs | Moved to [Vector](services/vector.md) and the local VictoriaLogs ([#1606](https://github.com/DevSecNinja/truenas-apps/issues/1606), [#1610](https://github.com/DevSecNinja/truenas-apps/issues/1610)) |
+| svlnas metrics | Moved to [vmagent](services/vmagent.md) and node_exporter with the local VictoriaMetrics ([#1622](https://github.com/DevSecNinja/truenas-apps/issues/1622)) |
+| svlnas Alloy app | Removal documented in [#1766](https://github.com/DevSecNinja/truenas-apps/issues/1766) (`destroy-app --purge --allow-protected alloy`). The helper no longer knows `alloy` after this retirement, so any leftover cleanup is manual |
+| svlazext telemetry | None while the VM is offline; [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768) tracks its own Victoria stack with Vector and vmagent |
+| svlazext Alloy containers | Not removed by DCCD: its orphan cleanup runs only for the pull that deletes `services/alloy/`, and is skipped when that pull also updates `dccd.sh`. When the VM returns, run `docker compose -p alloy down` there before anything else, and revoke the Grafana Cloud access token so a restarted container cannot ship data |
+| GitHub repository statistics exporter | Dropped, no replacement |
+| UID/GID 3125 (`svc-app-alloy`) | Retained; never reuse it (see [account reservation](INFRASTRUCTURE.md#retained-alloy-account-reservation)) |
+| `alloy-frontend` subnet `172.30.100.8/29` | Free; `metrics-ipallowlist` admits only `vmagent-frontend` |
+| `alloy.logs=false` label | Kept under its historical name; Vector drops these containers and `tests/vector/config.bats` enforces the label |
+
+To inspect the old configuration, open `services/alloy/` at the last active
+commit on a new branch from current main. Do not roll back the repository.
+
+## Open Archiver
+
+Open Archiver was a blocked candidate: no containers ran on svlnas and no
+TrueNAS rollout occurred. The owner retired it on 2026-12-29: "Lets get rid of
+open-archiver. I don't trust the project if they don't keep their deps
+up-to-date."
+
+| Item | State |
+| - | - |
+| Stack (`services/open-archiver/`) | Removed, including its README and MkDocs page |
+| Derivative image build | `.github/workflows/open-archiver-image.yml` removed |
+| Runtime check | `scripts/gha-open-archiver-runtime-check.sh` removed |
+| Tests | `tests/open-archiver/` removed; the shared compatibility test moved to `tests/compatibility/compatibility.test.mjs` |
+| Host cleanup | Needed only if `truenas-prep-app.sh open-archiver` was ever run, which the docs never recorded. In that case remove the `vm-pool/apps/services/open-archiver` dataset and the `svc-app-open-archiver` user and group by hand |
+| UID/GID 3132 (`svc-app-open-archiver`) | Retained; never reuse it (see [account reservation](INFRASTRUCTURE.md#retained-open-archiver-account-reservation)) |
+
+To inspect the old configuration, open `services/open-archiver/` at the last
+active commit on a new branch from current main.
 
 ## Arr Stack Retirement
 

@@ -29,15 +29,14 @@ setup() {
     assert_output 'metrics PathPrefix(`/metrics`) prometheus@internal'
 }
 
-@test "the metrics entrypoint admits only the collectors' pinned subnets" {
+@test "the metrics entrypoint admits only the collector's pinned subnet" {
     run yq -r '.entryPoints.metrics.http.middlewares | join(",")' "${TRAEFIK_YML}"
     assert_output "metrics-ipallowlist@file"
-    local alloy vmagent
-    alloy="$(yq -r '.networks."alloy-frontend".ipam.config[0].subnet' "${REPO_ROOT}/services/alloy/compose.yaml")"
+    local vmagent
     vmagent="$(yq -r '.networks."vmagent-frontend".ipam.config[0].subnet' "${REPO_ROOT}/services/vmagent/compose.yaml")"
     run yq -r '.http.middlewares["metrics-ipallowlist"].ipAllowList.sourceRange | join(",")' "${RULES}/middlewares.yml"
-    assert_output "${alloy},${vmagent}"
-    assert_output "172.30.100.8/29,172.30.100.144/29"
+    assert_output "${vmagent}"
+    assert_output "172.30.100.144/29"
     run yq -r '.services.traefik.ports | join(",")' "${REPO_ROOT}/services/traefik/compose.yaml"
     refute_output --partial "8082"
 }
@@ -48,6 +47,20 @@ setup() {
     # non-zero value would reintroduce the cut-off.
     run yq -r '.entryPoints.https.transport.respondingTimeouts | [.readTimeout, .writeTimeout, .idleTimeout] | join(",")' "${TRAEFIK_YML}"
     assert_output "600s,0s,180s"
+}
+
+@test "every TLS option offers a post-quantum hybrid key exchange" {
+    # An explicit curvePreferences replaces Go's default list, which includes
+    # the ML-KEM hybrids. Traefik 3.7 warns about options without one. Pure
+    # MLKEM1024 silences that warning but is not a hybrid, so it does not count.
+    run yq -r '.tls.options | to_entries[] | select(.value.curvePreferences) | .key + " " + (.value.curvePreferences | join(","))' "${RULES}/tls-options.yml"
+    assert_success
+    assert_line "default X25519MLKEM768,SecP384r1MLKEM1024,CurveP521,CurveP384"
+    local name curves
+    while read -r name curves; do
+        [[ ",${curves}," =~ ,(X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024), ]] ||
+            fail "TLS option ${name} has no post-quantum hybrid key exchange: ${curves}"
+    done <<<"${output}"
 }
 
 @test "https and http reject encoded NUL and backslash for every router" {

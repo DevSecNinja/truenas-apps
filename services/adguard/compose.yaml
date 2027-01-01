@@ -1,7 +1,9 @@
 ---
 services:
   # Runs once at startup to substitute ${VAR} placeholders in unbound config
-  # templates with actual values from secret.sops.env, then exits.
+  # templates with actual values from secret.sops.env, then exits. set -e fails
+  # the deploy when rendering fails. envsubst.sh recreates the four rendered
+  # files as root on every run, so find reports and fixes those four each time.
   adguard-unbound-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: adguard-unbound-init
@@ -25,8 +27,10 @@ services:
       - "sh"
       - "-c"
       - |
+        set -eo pipefail
         /templates/envsubst.sh
-        chown -Rv 3101:3101 /output
+        mismatched=$$(find /output \( ! -user 3101 -o ! -group 3101 \) -exec chown -h 3101:3101 {} + -print | wc -l)
+        echo "adguard-unbound-init: $$mismatched paths under /output had another owner"
     volumes:
       - ./config/unbound:/templates:ro
       - ./data/unbound:/output
@@ -245,6 +249,7 @@ services:
   # non-root adguard container can write to them. Always overwrites
   # AdGuardHome.yaml from the repo config — the repo is the source of truth.
   # The UI is treated as read-only; any UI changes will be lost on next deploy.
+  # find chowns only paths with another owner and prints one count line.
   adguard-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: adguard-init
@@ -267,16 +272,18 @@ services:
       - "sh"
       - "-c"
       - |
+        set -eo pipefail
         cp /seed/AdGuardHome.yaml /opt/adguardhome/conf/AdGuardHome.yaml
         echo 'Applied AdGuardHome.yaml from repo config'
-        chown -Rv 3101:3101 /opt/adguardhome/work /opt/adguardhome/conf
+        mismatched=$$(find /opt/adguardhome/work /opt/adguardhome/conf \( ! -user 3101 -o ! -group 3101 \) -exec chown -h 3101:3101 {} + -print | wc -l)
+        echo "adguard-init: $$mismatched paths under work and conf had another owner"
     volumes:
       - ./data/work:/opt/adguardhome/work
       - ./data/conf:/opt/adguardhome/conf
       - ./config/conf/AdGuardHome.yaml:/seed/AdGuardHome.yaml:ro
 
   adguard:
-    image: docker.io/adguard/adguardhome:v0.107.80@sha256:e2e1b48c832f7705be915873f95de0d5114de573736441d7f2923a8a6293027c
+    image: docker.io/adguard/adguardhome:v1.0.2@sha256:bf07bd1fcdc47c4b5878897442d77ff8ed103de9cbe65c6b1d868829bf86d152
     container_name: adguard
     depends_on:
       adguard-init:

@@ -84,11 +84,6 @@ glob = ["scripts/dccd.sh", "scripts/generate-sops-secrets.sh", "scripts/validate
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/workflows"
 glob = [".github/workflows/*.yml", ".github/workflows/*.yaml", "zizmor.yml", "zizmor.yaml", ".github/zizmor.yml", ".github/zizmor.yaml", "tests/workflows/**", "scripts/lefthook-bats.sh", ".lefthook.toml", "tests/**/*.bats", "tests/*/helpers/**", "tests/setup_libs.sh"]
 
-[pre-commit.commands.alloy-logging-tests]
-# Fast offline guard: services with logging.driver none carry alloy.logs=false so Alloy skips their tail.
-run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/alloy"
-glob = ["services/*/compose*.yaml", "services/alloy/config/*.alloy", "tests/alloy/**", "tests/setup_libs.sh"]
-
 [pre-commit.commands.homepage-icon-tests]
 # Fast offline guard: generic mdi-/si- Homepage icons need a generic-icon reason.
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/homepage"
@@ -113,7 +108,7 @@ glob = ["services/**/compose*.yaml", "services/**/compose*.yml", "services/**/do
 [pre-commit.commands.warehouse-tests]
 # Fast offline guard: warehouse hardening, role bootstrap and backup invariants.
 run = "TERM=${TERM:-dumb} mise exec -- bats tests/warehouse"
-glob = ["services/warehouse/**", "services/alloy/**", "services/vmagent/**", "services/_bootstrap/compose.yaml", "truenas-apps.json", "tests/warehouse/**"]
+glob = ["services/warehouse/**", "services/vmagent/**", "services/_bootstrap/compose.yaml", "truenas-apps.json", "tests/warehouse/**"]
 
 [pre-commit.commands.jwt-gate-tests]
 # Fast offline guard: jwt-gate hardening, network and per-route wiring.
@@ -126,18 +121,24 @@ run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/vi
 glob = ["services/victoria/**", "services/traefik/compose.yaml", "services/adguard/config/unbound/conf.d/a-records.conf", "truenas-apps.json", "tests/victoria/**", "tests/repo/helpers/compose_networks.bash", "tests/setup_libs.sh"]
 
 [pre-commit.commands.vector-tests]
-# Fast offline guard: Vector hardening, the read-only Docker proxy and its log filters.
+# Fast offline guard: Vector hardening, the read-only Docker proxy and its log filters, and the
+# alloy.logs=false opt-out on every service that logs with Docker's driver none.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/vector"
-glob = ["services/vector/**", "services/victoria/compose.yaml", "services/traefik/compose.yaml", "truenas-apps.json", "tests/vector/**", "tests/setup_libs.sh"]
+glob = ["services/vector/**", "services/*/compose*.yaml", "services/victoria/compose.yaml", "services/traefik/compose.yaml", "truenas-apps.json", "tests/vector/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.vmagent-tests]
-# Fast offline guard: vmagent hardening, networks and scrape parity with metrics.alloy.
+# Fast offline guard: vmagent hardening, networks, the node_exporter collectors and the scrape jobs.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} mise exec -- bats tests/vmagent"
-glob = ["services/vmagent/**", "services/alloy/config/metrics.alloy", "services/victoria/compose.yaml", "services/traefik/compose*.yaml", "services/traefik/config/rules/middlewares.yml", "services/*/compose.yaml", "truenas-apps.json", "tests/vmagent/**", "tests/setup_libs.sh"]
+glob = ["services/vmagent/**", "services/victoria/compose.yaml", "services/traefik/compose*.yaml", "services/traefik/config/rules/middlewares.yml", "services/*/compose.yaml", "truenas-apps.json", "tests/vmagent/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.truenas-prep-app-tests]
 run = "TERM=${TERM:-dumb} timeout 300 mise exec -- bats \"$PWD/tests/truenas-prep-app/integration\""
 glob = ["scripts/truenas-prep-app.sh", "truenas-apps.json", "truenas-apps.schema.json", "tests/truenas-prep-app/**", "tests/setup_libs.sh"]
+
+[pre-commit.commands.truenas-health-report-tests]
+# Stubbed midclt, smartctl and sysfs checks for the read-only scripts/truenas-health-report.sh.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/truenas-health-report"
+glob = ["scripts/truenas-health-report.sh", "scripts/lib/log.sh", "services/vector/config/journal.yaml", "tests/truenas-health-report/**", "tests/setup_libs.sh"]
 
 [pre-commit.commands.host-init-tests]
 # Mocked Avahi block and re-apply watcher in scripts/host-init.sh.
@@ -148,6 +149,11 @@ glob = ["scripts/host-init.sh", "scripts/lib/log.sh", "tests/host-init/**", "tes
 # Mocked docker checks for scripts/dns-diagnostics.sh against the tracked AdGuard config.
 run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/dns-diagnostics"
 glob = ["scripts/dns-diagnostics.sh", "services/adguard/compose.yaml", "services/adguard/config/unbound/**", "tests/dns-diagnostics/**", "tests/setup_libs.sh"]
+
+[pre-commit.commands.storage-report-tests]
+# Stubbed zpool, zfs, docker and du checks for the read-only scripts/storage-report.sh.
+run = "bash tests/setup_libs.sh && TERM=${TERM:-dumb} timeout 300 mise exec -- bats tests/storage-report"
+glob = ["scripts/storage-report.sh", "tests/storage-report/**", "tests/setup_libs.sh"]
 
 # Keep the vendored scripts/lib/** out of the shared shellcheck and shfmt hooks.
 [pre-commit.commands.shellcheck]

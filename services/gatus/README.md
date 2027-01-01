@@ -47,7 +47,19 @@ At the 1-minute interval used by the static endpoints, an outage must last about
 | `config.yaml` endpoints that merge `endpoint-defaults` or `tcp-udp-defaults` | Email and custom |
 | `config.yaml` endpoints without either anchor (the DNS and ICMP checks) | None |
 | `docker-compose-cd` external endpoint | Email only |
+| `svlnas ECC - uncorrectable errors` | Email and custom, at the first failed check |
 | Sidecar-discovered containers | Only with a `gatus.alerts` label, for example `gatus.alerts=[{"type": "email"}, {"type": "custom"}]` |
+
+`svlnas ECC - uncorrectable errors` runs every 5 minutes and queries
+`sum(increase(node_edac_uncorrectable_errors_total[15m]))` in VictoriaMetrics
+through the `victoria-metrics-query-monitor` router (see
+[Victoria](victoria.md#monitoring-query-router)). It fails on any increase
+and when the counter is missing. It alerts on an increase, not the absolute
+count, because the counter resets at boot and the `ie31200_edac` driver on
+the svlnas board can log spurious bursts after a cold boot
+([#1643](https://github.com/DevSecNinja/truenas-apps/issues/1643)). A single
+error stays in the 15-minute window for three checks, so this endpoint
+alerts at the first failed check instead of the default five.
 
 A sidecar endpoint without `gatus.alerts` still appears on the status page but never notifies anyone. For routed services, the coverage check in `tests/monitoring/routers.bats` fails CI when the label is missing; see [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint) for the exact rule and the allowlist.
 
@@ -102,12 +114,12 @@ Keep the Renovate comment directly above `build:` when editing the compose file,
 
 | Container | Role |
 | - | - |
-| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
+| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) and hands the directory and `gatus-sidecar.yaml` to `3103` |
 | `gatus` | Uptime monitor and status page |
 | `gatus-db-upgrade` | One-shot: pgautoupgrade for automatic Postgres major version upgrades |
 | `gatus-db` | PostgreSQL database for historical uptime data |
 | `gatus-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`) |
-| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy |
+| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy (runs as `3103:3103`, after `gatus-init`) |
 | `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access |
 
 ### Config Management

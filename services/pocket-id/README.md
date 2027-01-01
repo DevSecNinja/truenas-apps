@@ -222,7 +222,7 @@ and [observability setup](https://github.com/pocket-id/pocket-id/blob/v2.19.3/ba
 
 | Boundary | Required configured control |
 | - | - |
-| App console | Docker `logging.driver: none`: no local stdout/stderr retention or Alloy Docker-source export. The service also carries `alloy.logs=false`, so Alloy does not retry a tail it cannot read |
+| App console | Docker `logging.driver: none`: no local stdout/stderr retention and no Vector export. Vector ships container logs unredacted to the local VictoriaLogs, which agents can read through the Victoria MCP servers. The service also carries `alloy.logs=false` (historical name), so Vector skips the container instead of retrying a tail it cannot read; `tests/vector/config.bats` requires the label (see [Vector § Pipeline and Filters](vector.md#pipeline-and-filters)) |
 | App telemetry | `OTEL_LOGS_EXPORTER=none`, `OTEL_TRACES_EXPORTER=none` |
 | Pocket ID routers | `traefik.http.routers.pocket-id-rtr.observability.accesslogs=false`, including pre-backend `429` rejections; `pocket-id-monitor` sets the same |
 

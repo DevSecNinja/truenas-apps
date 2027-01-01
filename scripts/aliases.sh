@@ -513,6 +513,18 @@ dns_diag() {
 alias dns-diag='dns_diag'
 
 ########################################
+# Storage
+########################################
+
+# Read-only report of where ZFS pool space goes: pools, datasets, snapshots,
+# Docker and optionally du. Paste the output when a pool keeps filling up.
+# Examples: storage-report   storage-report --growth   storage-report --du /mnt/vm-pool/apps/services/immich
+storage_report() {
+    bash "${APPS_DIR}/scripts/storage-report.sh" "$@"
+}
+alias storage-report='storage_report'
+
+########################################
 # SOPS
 ########################################
 
@@ -566,6 +578,9 @@ Destroy (TrueNAS, per-item confirmation):
 
 DNS:
   dns-diag [names]  Read-only AdGuard/Unbound/Redis diagnostics (paste the output)
+
+Storage:
+  storage-report [opts]  Read-only pool/dataset/snapshot/Docker usage; --growth, --du PATH, -h
 
 SOPS:
   sops-rekey [dir]  Regenerate .sops.yaml and re-encrypt all secrets

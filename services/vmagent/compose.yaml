@@ -1,7 +1,7 @@
 ---
 # vmagent: scrapes this host's metrics and writes them to the local
-# VictoriaMetrics (issue #1523). Replaces Alloy's prometheus.* pipeline on
-# svlnas; svlazext keeps Alloy (metrics.alloy) for now.
+# VictoriaMetrics (issue #1523). Replaced Alloy's prometheus.* pipeline on
+# svlnas.
 
 services:
   # Validates the deploy-time secret, then prepares vmagent's queue directory
@@ -80,7 +80,7 @@ services:
       # Scrape Gatus's /metrics. Only Gatus and vmagent join this network.
       gatus-metrics:
       # postgres_exporter sidecars sit on their app's backend network, next
-      # to the database; Alloy joined the same five networks.
+      # to the database.
       airtrail-backend:
       dawarich-backend:
       immich-backend:
@@ -119,7 +119,7 @@ services:
       # Config hash — triggers container recreation when ./config changes
       - "config.sha256=${CONFIG_HASH:-}"
 
-  # Host metrics. Same library and collectors as Alloy's
+  # Host metrics. Same library and collectors as the retired Alloy's
   # prometheus.exporter.unix, reading the host's /proc, /sys and root
   # filesystem through read-only bind mounts.
   node-exporter:

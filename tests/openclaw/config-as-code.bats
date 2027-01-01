@@ -90,7 +90,7 @@ TREK | Read-only trips and flights'
 
 @test "each avatar is the tracked logo file as a data URI" {
   local agent file mime
-  for agent in karakeep trek; do
+  for agent in home-assistant karakeep trek; do
     file="$(find "${CONFIG_DIR}/avatars" -name "${agent}.*")"
     case "${file}" in
     *.png) mime=image/png ;;
@@ -102,11 +102,25 @@ TREK | Read-only trips and flights'
   done
 }
 
-@test "the all-rights-reserved Home Assistant logo is not bundled; its avatar is a workspace file" {
-  run bash -c "$(declare -f json5); json5 '${CONFIG_DIR}/agents/home-assistant.json5' | jq -r '.identity.avatar'"
-  assert_output 'avatars/home-assistant.png'
-  run find "${CONFIG_DIR}" -iname '*home-assistant*' -a \( -iname '*.png' -o -iname '*.svg' \)
-  assert_output ''
+@test "the Karakeep avatar is the colour-scheme aware glyph, white in dark mode" {
+  run grep -c 'prefers-color-scheme: dark' "${CONFIG_DIR}/avatars/karakeep.svg"
+  assert_output "1"
+  run grep -A2 'prefers-color-scheme: dark' "${CONFIG_DIR}/avatars/karakeep.svg"
+  assert_output --partial 'fill: #ffffff'
+}
+
+@test "every bundled logo ships with its upstream licence text" {
+  run grep -c 'Apache License' "${CONFIG_DIR}/avatars/LICENSE.home-assistant-frontend.txt"
+  [ "${output}" -ge 1 ] || fail "Apache-2.0 text missing for home-assistant.png"
+  local agent
+  for agent in karakeep trek; do
+    run grep -c 'GNU AFFERO GENERAL PUBLIC LICENSE' "${CONFIG_DIR}/avatars/LICENSE.${agent}.txt"
+    [ "${output}" -ge 1 ] || fail "AGPL-3.0 text missing for ${agent}"
+  done
+  run bash -c "find '${CONFIG_DIR}/avatars' -type f ! -name 'LICENSE.*' -printf '%f\n' | sort"
+  assert_output 'home-assistant.png
+karakeep.svg
+trek.svg'
 }
 
 @test "main denies every integration's tools and the tools that could read its environment" {

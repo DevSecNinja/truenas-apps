@@ -155,13 +155,13 @@ Remediation stays upstream, per the
 
 `airtrail-db-backup` uses the same
 `docker.io/nfrastack/db-backup:4.9.2` digest that already runs for Dawarich,
-Open Archiver, Pocket ID and TREK on `main`. Adding it to a new stack still
+Pocket ID and TREK on `main`. Adding it to a new stack still
 needs its own owner decision, which follows the
 [warehouse proposal](https://github.com/DevSecNinja/truenas-apps/pull/1342).
 
 This exception is recorded here only. It adds no `.trivyignore.yaml`
 entries: Trivy cannot scope an ignore to one stack, so a path or purl entry
-for this digest would also hide the findings for the four existing stacks,
+for this digest would also hide the findings for the three existing stacks,
 and main's weekly Image Security scan keeps reporting them.
 
 ```text

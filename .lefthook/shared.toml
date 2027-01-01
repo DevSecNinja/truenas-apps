@@ -16,8 +16,11 @@
 # without YAML or shell scripts never needs yamlfmt or shfmt. A repo that has
 # them pins the tool in .mise.toml.
 
+# actionlint 1.7.12 doesn't know the GA ubuntu-26.04 runner labels yet
+# (rhysd/actionlint#682). Ignore only that error, like lint.yml does; drop it
+# once actionlint knows them.
 [pre-commit.commands.actionlint]
-run = "mise exec -- actionlint {staged_files}"
+run = "mise exec -- actionlint -ignore 'label \"ubuntu-26\\.04(-arm)?\" is unknown' {staged_files}"
 glob = [".github/workflows/*.yml", ".github/workflows/*.yaml"]
 
 # Formatters with stage_fixed run through scripts/lefthook-stage-fixed.sh, which
@@ -61,9 +64,10 @@ stage_fixed = true
 
 # lefthook pastes {1} into the command without quoting, and it strips quotes
 # written around it, so a Git directory path with spaces can't be passed
-# intact; DevSecNinja/.github#790 has the probes.
+# intact; DevSecNinja/.github#790 has the probes. `--` keeps a message that
+# starts with a dash (`--help`) from being read as an option.
 [commit-msg.commands.cocogitto]
-run = "mise exec -- cog verify \"$(cat {1})\""
+run = "mise exec -- cog verify -- \"$(cat {1})\""
 
 # Blocks a push whose branch conflicts with its PR's base, before CI runs.
 # config-sync ships the script; `bash` runs it whatever its file mode.

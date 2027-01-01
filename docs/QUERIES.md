@@ -233,6 +233,122 @@ Show the apps that failed to deploy.
 {host="svlnas", job="journal", identifier="dccd"} "FAILED:"
 ```
 
+## TrueNAS Health Report
+
+See [Infrastructure § TrueNAS Health Report](INFRASTRUCTURE.md#truenas-health-report).
+The report runs once a night, so most queries look back one day.
+
+Show all lines of the last run.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"}
+```
+
+Check that the report ran; expect `1`.
+
+```text
+_time:26h {host="svlnas", job="journal", identifier="truenas-health"} "event=summary" | count()
+```
+
+Show runs where a read failed.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=summary" | unpack_logfmt | filter failed_calls:>0
+```
+
+Count serious TrueNAS alerts per class and level.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=alert" | unpack_logfmt | filter level:in(CRITICAL, ALERT, EMERGENCY, ERROR) | stats by (klass, level) count()
+```
+
+Count warnings per class, without update notices.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=alert" | unpack_logfmt | filter level:=WARNING -klass:in(HasUpdate, AppUpdate) | stats by (klass) count()
+```
+
+Show disks with a SMART problem.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter passed:=false or test_passed:=false or pending:>0 or offline_unc:>0 or crit_warning:>0
+```
+
+Show SMART counters that grew this week. It compares the first and the last
+reading of each disk, so a counter that went down (a pending sector that
+cleared) is not reported. `dh:>=0` skips a device name whose power-on hours went
+down, which means a replaced disk.
+
+```text
+_time:8d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter standby:=false | stats by (dev) row_min(_time, realloc, pending, crc, media_err, poh) as first_row, row_max(_time, realloc, pending, crc, media_err, poh) as last_row | unpack_json from first_row result_prefix "f_" | unpack_json from last_row result_prefix "l_" | math (l_realloc - f_realloc) as dr, (l_pending - f_pending) as dp, (l_crc - f_crc) as dc, (l_media_err - f_media_err) as dm, (l_poh - f_poh) as dh | filter dh:>=0 (dr:>0 or dp:>0 or dc:>0 or dm:>0)
+```
+
+Show disks whose last self-test is more than 35 days old.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter test_age_h:>840
+```
+
+Check for an enabled SMART test cron job; a row means there is none.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart_schedule" | unpack_logfmt | filter enabled:=0
+```
+
+Show NVMe drives at 80% wear or more.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter pct_used:>=80
+```
+
+Show failed tasks.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=task" | unpack_logfmt | filter enabled:=true state:in(ERROR, FAILED, ABORTED)
+```
+
+Show tasks that have not run for 26 hours.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=task" | unpack_logfmt | filter enabled:=true age_h:>26
+```
+
+26 hours suits daily tasks. Raise it for weekly Cloud Sync tasks.
+
+Show pools whose last scrub is more than 35 days old.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=pool_health" | unpack_logfmt | filter scrub_age_d:>35
+```
+
+Show pools with errors.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=pool_health" | unpack_logfmt | filter healthy:=false or scan_errors:>0 or read_err:>0 or write_err:>0 or cksum_err:>0
+```
+
+Show apps that were not running two nights in a row.
+
+```text
+_time:2d {host="svlnas", job="journal", identifier="truenas-health"} "event=app" | unpack_logfmt | stats by (name) count() runs | filter runs:>=2
+```
+
+Show NIC error counters that grew this week.
+
+```text
+_time:8d {host="svlnas", job="journal", identifier="truenas-health"} "event=nic" | unpack_logfmt | stats by (if) row_min(_time, rx_errors, rx_crc_errors) as first_row, row_max(_time, rx_errors, rx_crc_errors) as last_row | unpack_json from first_row result_prefix "f_" | unpack_json from last_row result_prefix "l_" | math (l_rx_errors - f_rx_errors) as de, (l_rx_crc_errors - f_rx_crc_errors) as dc | filter de:>0 or dc:>0
+```
+
+It compares the first and the last reading. The counters reset at reboot, so a
+reboot during the week can hide growth, but a reset never shows as growth.
+
+Map drive temperature chips to devices and pools; match the `hctl` field to the
+chip name in [Hardware Temperatures](#hardware-temperatures).
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=disk"
+```
+
 ## Docker Logs
 
 See [Vector § Pipeline and Filters](services/vector.md#pipeline-and-filters).
@@ -372,6 +488,12 @@ Show free space per filesystem.
 node_filesystem_avail_bytes{host="svlnas", job="integrations/node_exporter"}
 ```
 
+Show pools that left the online state this week.
+
+```text
+max_over_time(node_zfs_zpool_state{host="svlnas", state!="online"}[7d]) > 0
+```
+
 ## EDAC Memory Errors
 
 node_exporter runs the `edac` collector; see
@@ -387,6 +509,49 @@ Check that the `edac` collector ran without error; expect `1`.
 
 ```text
 node_scrape_collector_success{host="svlnas", collector="edac"}
+```
+
+## Hardware Temperatures
+
+See [Infrastructure § TrueNAS Health Report](INFRASTRUCTURE.md#truenas-health-report).
+node_exporter's `hwmon` collector exports these temperatures. Drive chips have
+no sensor label, so do not join them with `node_hwmon_sensor_label`; filter on
+`chip=~"target.*"` instead.
+
+List the drive temperature chips.
+
+```text
+node_hwmon_chip_names{host="svlnas", chip_name="drivetemp"}
+```
+
+Show drives above 45 °C over the last day.
+
+```text
+max_over_time(node_hwmon_temp_celsius{host="svlnas", chip=~"target.*"}[1d]) > 45
+```
+
+Show any sensor within 10 °C of its own critical value.
+
+```text
+max_over_time(node_hwmon_temp_celsius{host="svlnas"}[1d]) > (node_hwmon_temp_crit_celsius{host="svlnas"} > 0) - 10
+```
+
+Show drive sensors stuck at 0 °C. This returns `target3` today.
+
+```text
+max_over_time(node_hwmon_temp_celsius{host="svlnas", chip=~"target.*"}[1d]) == 0
+```
+
+Show NVMe drives whose composite temperature went above 70 °C.
+
+```text
+max_over_time(node_hwmon_temp_celsius{host="svlnas", chip=~"nvme.*", sensor="temp1"}[1d]) > 70
+```
+
+Show CPU temperatures above 85 °C.
+
+```text
+max_over_time(node_hwmon_temp_celsius{host="svlnas", chip="platform_coretemp_0"}[1d]) > 85
 ```
 
 ## PostgreSQL Exporters

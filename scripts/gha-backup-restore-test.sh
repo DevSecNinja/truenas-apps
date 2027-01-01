@@ -36,7 +36,7 @@
 # the test exercises the exact same backup toolchain used in production.
 #
 # Required host tools: docker, gpg, zstd, sqlite3, openssl, sha1sum, stat
-# (openssl, sha1sum, and stat/coreutils ship by default on the ubuntu-24.04
+# (openssl, sha1sum, and stat/coreutils ship by default on the Ubuntu
 # GitHub Actions runner used by .github/workflows/backup-restore-test.yml)
 #
 # Exit codes:
@@ -47,7 +47,7 @@ set -euo pipefail
 
 # --- Image references (kept in sync with services/*/compose.yaml) ----------------
 # renovate: datasource=docker depName=docker.io/library/postgres
-POSTGRES_IMAGE="docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b"
+POSTGRES_IMAGE="docker.io/library/postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
 # UniFi Network supports MongoDB from 3.6 up to, but not including, 8.1 (see
 # services/unifi/README.md), and renovate.json5 caps this image below 8.1.
 # Deliberately not in sync with services/unifi/compose.yaml: production stays

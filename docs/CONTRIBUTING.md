@@ -193,6 +193,8 @@ The existing Docker mutable-channel and rolling-tag digest rules set `minimumRel
 
 Auto-merged PRs require CI to pass and carry the `[automerge]` commit-message suffix. Most rules use `automergeType: "pr"` with `platformAutomerge: true`, so GitHub merges the PR itself once every required check is green, regardless of the creation window; Renovate's `automergeSchedule` is not enforced with platform automerge. The 3-day `actions/*` exception uses `automergeType: "branch"` (direct push, no PR). **Major** updates always require a manual merge, regardless of datasource.
 
+PostgreSQL and pgautoupgrade majors also need approval before Renovate opens a PR. The `renovate.json5` rule **Hold PostgreSQL and pgautoupgrade major updates for Dependency Dashboard approval (#1955)** sets `dependencyDashboardApproval: true`, so these majors wait in the Dependency Dashboard ([#115](https://github.com/DevSecNinja/truenas-apps/issues/115)) until the owner ticks their approval checkbox. A PostgreSQL major is a one-way migration of each app's data directory, and the v4 db-backup sidecars ship `pg_dump` 18, which refuses a 19 server. PostgreSQL 19 is postponed to about January 2028 ([#1955](https://github.com/DevSecNinja/truenas-apps/issues/1955)); PostgreSQL 18 is supported until November 2030. pgautoupgrade is held too, because a newer pgautoupgrade major on its own would upgrade the data directory past what the postgres image can start. Minor, patch and digest updates are unchanged. `tests/dccd/unit/postgres_major_renovate_hold.bats` checks the rule. The upgrade itself is described in [Database Upgrades](DATABASE-UPGRADES.md).
+
 Digest-only updates are **disabled by the shared preset** to reduce PR noise and to avoid auto-merging a hijacked mutable tag. This repository re-enables them in `renovate.json5` for mutable Docker channels (`:latest` / `:beta`), explicitly matched rolling Docker version tags, and GitHub Actions / reusable-workflow refs pinned to `main` (#636).
 
 ### Grouping exceptions
@@ -227,7 +229,7 @@ Two consequences worth knowing:
 
 Background: ADR 0005 in `DevSecNinja/.github` (`docs/design-decisions/0005-pr-age-cooldown-for-untrusted-timestamps.md`), which classifies `pr-cooldown` as a load-bearing control. For why `docker.io` is preferred when the same image is available on several registries, see [Architecture § Image Selection: Registry Preference](ARCHITECTURE.md#image-selection-registry-preference).
 
-**First-seen release ledger.** Images listed in the `renovate.json5` rule **Release dates for non-Docker-Hub images from the first-seen ledger** skip the gate above. They take their release dates from [DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger), which records when each tag was first seen, so the shared 14-day `minimumReleaseAge` applies natively and Renovate proposes the newest version that is at least 14 days old. Each image must also be listed in the ledger's `images.txt`, or it gets no updates at all (fails closed). Our own Excalidraw build (`ghcr.io/devsecninja/excalidraw`) uses this route: its builder does not soak, and it publishes a `YYYY.MM.DD` release tag per build that the ledger dates.
+**First-seen release ledger.** Images listed in the `renovate.json5` rule **Release dates for non-Docker-Hub images from the first-seen ledger** skip the gate above. They take their release dates from [DevSecNinja/release-ledger](https://github.com/DevSecNinja/release-ledger), which records when each tag was first seen, so the shared 14-day `minimumReleaseAge` applies natively and Renovate proposes the newest version that is at least 14 days old. Each image must also be listed in the ledger's `images.txt`, or it gets no updates at all (fails closed). Our own Excalidraw build (`ghcr.io/devsecninja/excalidraw`) uses this route: its builder does not soak, and it publishes a `YYYY.MM.DD` release tag per build that the ledger dates.
 
 #### Frozen-candidate cohort
 
@@ -280,7 +282,7 @@ network must start its description with this owner step:
 > [Recreating Networks After a Configuration Change](ARCHITECTURE.md#recreating-networks-after-a-configuration-change).
 
 Merging it while DCCD is scheduled lets the next run stop apps whose network
-is still attached to Traefik or Alloy and leave them down, as on 2026-12-17.
+is still attached to Traefik or vmagent and leave them down, as on 2026-12-17.
 Adding a new network needs no owner step. Neither does changing only which
 networks a service joins.
 
