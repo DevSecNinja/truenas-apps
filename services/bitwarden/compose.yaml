@@ -27,7 +27,10 @@ services:
     command:
       - "sh"
       - "-c"
-      - chown -R 3126:3126 /data
+      - |-
+        set -eo pipefail
+        mismatched=$$(find /data \( ! -user 3126 -o ! -group 3126 \) -exec chown -h 3126:3126 {} + -print | wc -l)
+        echo "bitwarden-init: $$mismatched paths under /data had another owner"
     volumes:
       - ./data:/data
 
