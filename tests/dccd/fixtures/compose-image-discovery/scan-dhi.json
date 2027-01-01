@@ -1,0 +1,25 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": "dhi.io/redis:8-debian13",
+  "Results": [
+    {
+      "Target": "dhi.io/redis:8-debian13 (debian 13.4)",
+      "Class": "os-pkgs",
+      "Type": "debian",
+      "ExperimentalModifiedFindings": [
+        {
+          "Type": "vulnerability",
+          "Status": "not_affected",
+          "Statement": "vulnerable_code_not_present",
+          "Source": "VEX Repository: dhi (https://github.com/docker-hardened-images/advisories)",
+          "Finding": {
+            "VulnerabilityID": "CVE-0000-0001",
+            "PkgName": "fixture-pkg",
+            "InstalledVersion": "1.0.0+dhi1",
+            "Severity": "CRITICAL"
+          }
+        }
+      ]
+    }
+  ]
+}

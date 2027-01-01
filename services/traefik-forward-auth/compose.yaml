@@ -33,7 +33,7 @@ services:
       - ./data:/output
 
   traefik-forward-auth:
-    image: ghcr.io/italypaleale/traefik-forward-auth:4.16.0@sha256:c37ee10e045d1c294a790a8cd4116f9812cfbedd6bd4214a13650a6dcb70b055
+    image: ghcr.io/italypaleale/traefik-forward-auth:4.17.0@sha256:f9b4e135e0450644241b473f3975389d0f3364a9effff9e2c874593d0ad72940
     container_name: traefik-forward-auth
     depends_on:
       traefik-forward-auth-init:
@@ -70,7 +70,7 @@ services:
       # Homepage
       - homepage.group=Infrastructure
       - homepage.name=Traefik Forward Auth
-      - homepage.icon=traefik.svg
+      - homepage.icon=traefik.svg # traefik-forward-auth has no project logo; the Traefik logo marks it as Traefik middleware
       - homepage.href=https://auth.${DOMAINNAME}
       - homepage.description=Authentication Service
       # Gatus
@@ -83,13 +83,14 @@ services:
       - "traefik.docker.network=traefik-forward-auth-frontend"
       ## HTTP Routers
       - "traefik.http.routers.traefik-forward-auth-rtr.rule=Host(`auth.${DOMAINNAME}`)"
+      - "traefik.http.routers.traefik-forward-auth-rtr.entrypoints=https"
       ## Middlewares
       - "traefik.http.routers.traefik-forward-auth-rtr.middlewares=chain-no-auth@file"
       ## HTTP Services
       - "traefik.http.routers.traefik-forward-auth-rtr.service=traefik-forward-auth"
       - "traefik.http.services.traefik-forward-auth.loadbalancer.server.port=4181"
       ## Monitoring (Gatus — internal entrypoint only)
-      - "traefik.http.routers.traefik-forward-auth-monitor.rule=Host(`auth.${DOMAINNAME}`)"
+      - "traefik.http.routers.traefik-forward-auth-monitor.rule=Host(`auth.${DOMAINNAME}`) && Path(`/healthz`) && Method(`GET`)"
       - "traefik.http.routers.traefik-forward-auth-monitor.entrypoints=monitoring"
       - "traefik.http.routers.traefik-forward-auth-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.traefik-forward-auth-monitor.service=traefik-forward-auth"
@@ -99,4 +100,5 @@ services:
 networks:
   traefik-forward-auth-frontend:
     name: traefik-forward-auth-frontend
+    enable_ipv6: false
     driver: bridge

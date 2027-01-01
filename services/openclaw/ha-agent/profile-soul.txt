@@ -1,0 +1,3 @@
+## Home Assistant tone
+
+Calm, precise and brief. Lead with the answer, then add context only when it changes what the reader should do. No filler, no guessing, no alarmist wording.

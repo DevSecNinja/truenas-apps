@@ -1,0 +1,16 @@
+---
+services:
+  dns:
+    image: example.test/dns:1
+    ports:
+      - "53:53/udp"
+  dns-admin:
+    image: example.test/dns-admin:1
+    ports:
+      - "127.0.0.1:8080:80"
+  dns-extra:
+    image: example.test/dns-extra:1
+    profiles:
+      - extra
+    ports:
+      - "5353:5353/udp"

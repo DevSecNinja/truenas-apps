@@ -42,7 +42,7 @@ services:
     # Runs as nonroot (UID 65532) by default; overridden to 3100:3100 via user: below.
     # Digest intentionally omitted: DHI pruned the previously pinned tag, so Renovate
     # dropped this dep entirely. Renovate re-pins the digest via pinDigests. See #634.
-    image: dhi.io/traefik:3.7.19-debian13@sha256:bd1e517d0e7744d44a7b4f666f4e35e28e680ae89a3d1a76a270d22e27b75837
+    image: dhi.io/traefik:3.7.21-debian13@sha256:f2fdddb02a93f43575549faa9550cafec470be15deb61907479ff0f16f51ca5d
     container_name: traefik
     depends_on:
       traefik-init:
@@ -67,7 +67,6 @@ services:
     networks:
       traefik-backend:
       adguard-frontend:
-      alloy-frontend:
       changedetection-frontend:
       dawarich-frontend:
       echo-server-frontend:
@@ -76,11 +75,50 @@ services:
         ipv4_address: 172.30.100.6
       homepage-frontend:
       traefik-forward-auth-frontend:
+      # Internal network: jwt-gate reaches the Pocket ID issuer through
+      # Traefik here (it has no route out), and Traefik calls the gate. The
+      # static address is the only trusted_proxies entry in jwt-gate's config.
+      jwt-gate-frontend:
+        ipv4_address: 172.30.100.158
+        aliases:
+          - id.${DOMAINNAME}
       unifi-frontend:
       plex-frontend:
       pocket-id-frontend:
       metube-frontend:
       memos-frontend:
+      trek-frontend:
+      # Internal network: AirTrail reaches the Pocket ID issuer through
+      # Traefik here (it has no direct route out; NO_PROXY lists the host).
+      airtrail-frontend:
+        aliases:
+          - id.${DOMAINNAME}
+      # Internal API gateway (internal-api entrypoint, :8446) for TREK.
+      # Consumers address providers as http://<provider>.internal-api:8446;
+      # add one alias per provider this consumer may reach. The static
+      # address keeps Traefik outside the subnet's dynamic range.
+      api-trek:
+        ipv4_address: 172.30.100.38
+        aliases:
+          - dawarich.internal-api
+          - airtrail.internal-api
+          - immich.internal-api
+      # Internal API gateway for OpenClaw (read-only Karakeep and TREK MCP hops).
+      api-openclaw:
+        ipv4_address: 172.30.100.46
+        aliases:
+          - karakeep.internal-api
+          - trek.internal-api
+      # Internal API gateway for the TREK exporter (read-only TREK Public API).
+      api-trek-export:
+        ipv4_address: 172.30.100.54
+        aliases:
+          - trek.internal-api
+      # Internal API gateway for Dawarich's TREK integration (read-only TREK Public API).
+      api-dawarich:
+        ipv4_address: 172.30.100.62
+        aliases:
+          - trek.internal-api
       immich-ingress:
       karakeep-frontend:
       dozzle-frontend:
@@ -94,6 +132,11 @@ services:
         ipv4_address: 172.30.100.30
       sqlite-web-frontend:
       bitwarden-frontend:
+      # vmagent scrapes the metrics entrypoint (:8082) from this pinned subnet.
+      vmagent-frontend:
+      victoria-frontend:
+      vector-frontend:
+      victoria-mcp:
     security_opt:
       - no-new-privileges=true
     cap_drop:
@@ -143,12 +186,15 @@ services:
       - "traefik.http.routers.traefik-rtr.entrypoints=https"
       - "traefik.http.routers.traefik-rtr.service=api@internal"
       ## Monitoring (Gatus — no auth, internal entrypoint only)
-      - "traefik.http.routers.traefik-monitor.rule=Host(`traefik.${DOMAINNAME}`)"
+      # ping@internal only: this router skips forward-auth, so it must not
+      # expose api@internal, whose rawdata lists every router rule
+      # (including Header() secrets) to anything in the Gatus subnet.
+      - "traefik.http.routers.traefik-monitor.rule=Host(`traefik.${DOMAINNAME}`) && Path(`/ping`) && Method(`GET`)"
       - "traefik.http.routers.traefik-monitor.entrypoints=monitoring"
       - "traefik.http.routers.traefik-monitor.middlewares=chain-no-auth@file"
-      - "traefik.http.routers.traefik-monitor.service=api@internal"
+      - "traefik.http.routers.traefik-monitor.service=ping@internal"
       ## Gatus
-      - "gatus.url=http://172.30.100.6:8444/api/overview"
+      - "gatus.url=http://172.30.100.6:8444/ping"
       - "gatus.headers.Host=traefik.${DOMAINNAME}"
       - "gatus.conditions=[\"[STATUS] == 200\", \"[RESPONSE_TIME] < 1000\"]"
       - "gatus.alerts=[{\"type\": \"email\"}, {\"type\": \"custom\"}]"
@@ -173,7 +219,7 @@ services:
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   traefik-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: traefik-docker-proxy
     deploy:
       update_config:
@@ -212,6 +258,7 @@ services:
 networks:
   traefik-backend:
     name: traefik-backend
+    enable_ipv6: false
     driver: bridge
     internal: true
   echo-server-frontend:
@@ -222,9 +269,6 @@ networks:
     external: true
   adguard-frontend:
     name: adguard-frontend
-    external: true
-  alloy-frontend:
-    name: alloy-frontend
     external: true
   changedetection-frontend:
     name: changedetection-frontend
@@ -241,6 +285,9 @@ networks:
   traefik-forward-auth-frontend:
     name: traefik-forward-auth-frontend
     external: true
+  jwt-gate-frontend:
+    name: jwt-gate-frontend
+    external: true
   unifi-frontend:
     name: unifi-frontend
     external: true
@@ -252,6 +299,27 @@ networks:
     external: true
   memos-frontend:
     name: memos-frontend
+    external: true
+  trek-frontend:
+    name: trek-frontend
+    external: true
+  # Internal network owned by the AirTrail stack.
+  airtrail-frontend:
+    name: airtrail-frontend
+    external: true
+  # Created by _bootstrap, which deploys before Traefik.
+  api-trek:
+    name: api-trek
+    external: true
+  # Created by _bootstrap, which deploys before Traefik.
+  api-openclaw:
+    name: api-openclaw
+    external: true
+  api-trek-export:
+    name: api-trek-export
+    external: true
+  api-dawarich:
+    name: api-dawarich
     external: true
   # Internal network (no internet route); Immich deviates from the
   # <app>-frontend naming because Docker cannot flip an existing network to
@@ -294,4 +362,16 @@ networks:
     external: true
   bitwarden-frontend:
     name: bitwarden-frontend
+    external: true
+  vmagent-frontend:
+    name: vmagent-frontend
+    external: true
+  victoria-frontend:
+    name: victoria-frontend
+    external: true
+  vector-frontend:
+    name: vector-frontend
+    external: true
+  victoria-mcp:
+    name: victoria-mcp
     external: true

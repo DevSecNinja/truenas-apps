@@ -5,7 +5,7 @@ services:
   # files, which are world-readable from the git checkout (644).
 
   homepage:
-    image: ghcr.io/gethomepage/homepage:v2.8.0@sha256:019d8f063a7299e7c1c51ee4a70b692291809af3244894fbec2c2ac7d1f71b18
+    image: ghcr.io/gethomepage/homepage:v2.10.0@sha256:4bc3722255a9265326a963ec0897fd4281a3431f7506e0b4f72dd51187f2242f
     container_name: homepage
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -61,18 +61,19 @@ services:
       - "traefik.docker.network=homepage-frontend"
       ## HTTP Routers
       - "traefik.http.routers.homepage-rtr.rule=Host(`apps.${DOMAINNAME}`)"
+      - "traefik.http.routers.homepage-rtr.entrypoints=https"
       ## Middlewares
       - "traefik.http.routers.homepage-rtr.middlewares=chain-no-auth@file"
       ## HTTP Services
       - "traefik.http.routers.homepage-rtr.service=homepage"
       - "traefik.http.services.homepage.loadbalancer.server.port=3000"
       ## Monitoring (Gatus — internal entrypoint only)
-      - "traefik.http.routers.homepage-monitor.rule=Host(`apps.${DOMAINNAME}`)"
+      - "traefik.http.routers.homepage-monitor.rule=Host(`apps.${DOMAINNAME}`) && Path(`/api/healthcheck`) && Method(`GET`)"
       - "traefik.http.routers.homepage-monitor.entrypoints=monitoring"
       - "traefik.http.routers.homepage-monitor.middlewares=chain-no-auth@file"
       - "traefik.http.routers.homepage-monitor.service=homepage"
       ## Gatus
-      - "gatus.url=http://172.30.100.6:8444"
+      - "gatus.url=http://172.30.100.6:8444/api/healthcheck"
       - "gatus.headers.Host=apps.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
@@ -86,13 +87,37 @@ services:
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.
   homepage-docker-proxy:
-    image: docker.io/linuxserver/socket-proxy:version-3.4.6-r0@sha256:8c059dcb7f496212967dcf1d4136f727f2a23eea4da881945c12b1414aafdf4c
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     container_name: homepage-docker-proxy
     env_file:
       - path: ../shared/env/tz.env
     environment:
       - CONTAINERS=1 # Allow access to viewing containers
+      - EVENTS=0 # Image default is 1; Homepage never reads /events
+      - VERSION=0 # Image default is 1; Homepage never reads /version
       - POST=0 # Disallow any POST operations (effectively read-only)
+    # CONTAINERS=1 allows every GET under /containers, including inspect
+    # (/containers/{id}/json), which returns each container's environment and
+    # so every env-delivered secret on the host. Homepage v2.10.0 only lists
+    # containers (service discovery and status, src/utils/docker/status.js)
+    # and reads /containers/{id}/stats when a card's stats are expanded
+    # (src/utils/docker/stats.js). socket-proxy has no flag for that subset,
+    # so this inserts an allow-list as the first HAProxy rule and then runs
+    # the image's own entrypoint on the edited template. It fails closed: if
+    # the template or entrypoint changes shape, the proxy does not start.
+    # tests/socket-proxy/e2e checks the result against a real Docker socket.
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        mkdir -p /run/haproxy
+        awk 'BEGIN { rule = "    http-request deny unless { path,url_dec -m reg -i ^(/v[0-9.]+)?/(_ping|containers/json|containers/[a-zA-Z0-9_.-]+/stats)$$ }" }
+          { print }
+          $$0 == "    bind @@BIND_PROTO@@" { print rule; n++ }
+          END { exit n != 1 }' /templates/haproxy.cfg >/run/haproxy/template.cfg
+        sed 's#/templates/haproxy.cfg#/run/haproxy/template.cfg#' /docker-entrypoint.sh >/run/haproxy/entrypoint.sh
+        grep -q '/run/haproxy/template.cfg' /run/haproxy/entrypoint.sh
+        exec /bin/sh /run/haproxy/entrypoint.sh
     deploy:
       update_config:
         order: start-first
@@ -126,8 +151,10 @@ services:
 networks:
   homepage-frontend:
     name: homepage-frontend
+    enable_ipv6: false
     driver: bridge
   homepage-backend:
     name: homepage-backend
+    enable_ipv6: false
     driver: bridge
     internal: true

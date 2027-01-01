@@ -1,0 +1,5 @@
+[
+  {"app": "edge", "host": "edge", "service": "proxy", "image": "example.test/proxy:1", "tier": "public-open"},
+  {"app": "web", "host": "home", "service": "web-db", "image": "example.test/db:1", "tier": "isolated"},
+  {"app": "web", "host": "home", "service": "web-db-copy", "image": "example.test/db:1", "tier": "private"}
+]

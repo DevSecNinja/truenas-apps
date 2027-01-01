@@ -1,6 +1,5 @@
+# Keep gitleaks' built-in rules: a config without [extend] useDefault = true
+# replaces them (#499). Suppress a reviewed false positive with its fingerprint
+# in the repository's .gitleaksignore, not with a global allowlist here.
 [extend]
 useDefault = true
-
-[allowlist]
-description = "Global gitleaks allowlist"
-regexes = ["\\d+/api/verify"]

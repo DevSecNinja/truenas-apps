@@ -1,0 +1,35 @@
+---
+services:
+  portal:
+    image: example.test/portal:1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal-rtr.rule=Host(`portal.example.test`)"
+      - "traefik.http.routers.portal-rtr.middlewares=chain-no-auth@file"
+  portal-mtls:
+    image: example.test/portal:1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal-mtls-rtr.rule=Host(`mtls.example.test`)"
+      - "traefik.http.routers.portal-mtls-rtr.tls.options=client-cert@file"
+  portal-header:
+    image: example.test/portal-header:1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal-header-rtr.rule=Host(`h.example.test`) && Header(`X-Key`, `v`)"
+  portal-optional:
+    image: example.test/portal-optional:1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal-optional-rtr.rule=Host(`o.example.test`) || Header(`X-Key`, `v`)"
+  portal-literal:
+    image: example.test/portal-literal:1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal-literal-rtr.rule=Host(`l.example.test`) && Path(`/Header(foo`)"
+  portal-admin:
+    image: example.test/portal-admin:1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal-admin-rtr.rule=Host(`a.example.test`)"
+      - "traefik.http.routers.portal-admin-rtr.entrypoints=admin"

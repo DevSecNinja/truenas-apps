@@ -61,51 +61,51 @@ This dataset holds the Debian base image and cloud-init seed files. It is kept s
 
 In the TrueNAS UI, go to **Datasets** and click **Add Dataset** on your pool:
 
-| Setting        | Value                | Why                                                   |
-| -------------- | -------------------- | ----------------------------------------------------- |
-| Name           | `iso`                | Shared location for all VM base images and seed files |
-| Path           | `vm-pool/iso`        |                                                       |
-| Dataset Preset | Generic              |                                                       |
-| Sync           | Standard             |                                                       |
-| Compression    | lz4                  |                                                       |
-| Enable Atime   | Off                  |                                                       |
-| Encryption     | Inherit (or enabled) |                                                       |
+| Setting | Value | Why |
+| - | - | - |
+| Name | `iso` | Shared location for all VM base images and seed files |
+| Path | `vm-pool/iso` | |
+| Dataset Preset | Generic | |
+| Sync | Standard | |
+| Compression | lz4 | |
+| Enable Atime | Off | |
+| Encryption | Inherit (or enabled) | |
 
 After creating it, set Unix permissions via **Datasets → vm-pool/iso → Edit Permissions**:
 
-| Setting | Value           | Why                                                                                                                            |
-| ------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| User    | `truenas_admin` | Allows `truenas_admin` to upload images via SCP                                                                                |
-| Group   | `truenas_admin` |                                                                                                                                |
-| Mode    | `rwxr-xr-x`     | `libvirt-qemu` (the VM runtime user) is not in the `truenas_admin` group and needs `r-x` on this directory to read seed images |
+| Setting | Value | Why |
+| - | - | - |
+| User | `truenas_admin` | Allows `truenas_admin` to upload images via SCP |
+| Group | `truenas_admin` | |
+| Mode | `rwxr-xr-x` | `libvirt-qemu` (the VM runtime user) is not in the `truenas_admin` group and needs `r-x` on this directory to read seed images |
 
 ### 1b. VM dataset
 
 In the TrueNAS UI, go to **Datasets** and click **Add Dataset** on your pool:
 
-| Setting        | Value                | Why                                                                     |
-| -------------- | -------------------- | ----------------------------------------------------------------------- |
-| Name           | `vms`                | Groups all VM zvols under one parent for easier administration          |
-| Path           | `vm-pool/vms`        |                                                                         |
-| Dataset Preset | Generic              | No special preset needed — zvols are children; this is just a container |
-| Sync           | Standard             | Balances write durability and performance for general workloads         |
-| Compression    | lz4                  | Fast, low-overhead compression; reclaims space on sparse VM images      |
-| Enable Atime   | Off                  | Eliminates unnecessary write I/O caused by access-time tracking         |
-| Encryption     | Inherit (or enabled) | Inherit pool-level encryption, or enable explicitly if standalone       |
+| Setting | Value | Why |
+| - | - | - |
+| Name | `vms` | Groups all VM zvols under one parent for easier administration |
+| Path | `vm-pool/vms` | |
+| Dataset Preset | Generic | No special preset needed — zvols are children; this is just a container |
+| Sync | Standard | Balances write durability and performance for general workloads |
+| Compression | lz4 | Fast, low-overhead compression; reclaims space on sparse VM images |
+| Enable Atime | Off | Eliminates unnecessary write I/O caused by access-time tracking |
+| Encryption | Inherit (or enabled) | Inherit pool-level encryption, or enable explicitly if standalone |
 
 ### 1c. VM root disk (zvol)
 
 Still in **Datasets**, click **Add Zvol** under `vm-pool/vms`:
 
-| Setting       | Value                              | Why                                                                                                                                                       |
-| ------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Zvol Name     | `svldev`                           | One zvol per VM for independent snapshots, rollbacks, and identification                                                                                  |
-| Path          | `vm-pool/vms/svldev`               |                                                                                                                                                           |
-| Size          | `50 GiB` (adjust to your workload) | Enough headroom for the OS, Docker images, and container volumes                                                                                          |
-| Sync          | Standard                           | Matches the parent dataset; appropriate for a VM disk                                                                                                     |
-| Compression   | lz4                                | VM filesystems compress well, especially blocks filled with zeros                                                                                         |
-| Sparse        | ✓ (checked)                        | Only allocates space as it is written; the cloud image starts at ~2 GiB                                                                                   |
-| Deduplication | Off                                | Do **not** enable dedup on VM zvols — it requires ~1 GB RAM per 1 TB of data, adds significant I/O overhead, and rarely yields savings for VM disk images |
+| Setting | Value | Why |
+| - | - | - |
+| Zvol Name | `svldev` | One zvol per VM for independent snapshots, rollbacks, and identification |
+| Path | `vm-pool/vms/svldev` | |
+| Size | `50 GiB` (adjust to your workload) | Enough headroom for the OS, Docker images, and container volumes |
+| Sync | Standard | Matches the parent dataset; appropriate for a VM disk |
+| Compression | lz4 | VM filesystems compress well, especially blocks filled with zeros |
+| Sparse | ✓ (checked) | Only allocates space as it is written; the cloud image starts at ~2 GiB |
+| Deduplication | Off | Do **not** enable dedup on VM zvols — it requires ~1 GB RAM per 1 TB of data, adds significant I/O overhead, and rarely yields savings for VM disk images |
 
 ---
 
@@ -123,20 +123,20 @@ mkdir -p /tmp/cloud-init && cd /tmp/cloud-init
 
 Set these once — all subsequent commands use them:
 
-| Variable       | Example value                   | What to set                                                                |
-| -------------- | ------------------------------- | -------------------------------------------------------------------------- |
-| `VM_NAME`      | `svldev`                        | VM hostname — used for zvol, cloud-init, and DNS record                    |
-| `VM_IP`        | `192.168.1.50`                  | Free static IP on your LAN                                                 |
-| `VM_GW`        | `192.168.1.1`                   | Your router / gateway IP                                                   |
-| `VM_MAC`       | `52:54:00:a1:b2:c3`             | QEMU/KVM OUI (`52:54:00`) + 3 unique octets of your choice                 |
-| `VM_USER`      | `your-user`                     | Non-root account cloud-init will create                                    |
-| `VM_DOMAIN`    | `yourdomain.com`                | Internal domain resolved by AdGuard/Unbound — used for FQDN and DNS record |
-| `VM_TZ`        | `Europe/Amsterdam`              | Timezone for the VM — should match your TrueNAS timezone                   |
-| `SSH_KEY`      | `ssh-ed25519 AAAA...`           | Full contents of `~/.ssh/id_ed25519.pub`                                   |
-| `TRUENAS`      | `truenas_admin@truenas.local`   | SSH target for your TrueNAS host                                           |
-| `IMAGE_PATH`   | `/mnt/vm-pool/iso`              | Path on TrueNAS where images are stored (the `iso` dataset from step 1a)   |
-| `DEBIAN_IMAGE` | `debian-13-generic-amd64.qcow2` | Cloud image filename — set below based on your target Debian version       |
-| `DEBIAN_URL`   | _(set by the tab below)_        | Full download URL for the image                                            |
+| Variable | Example value | What to set |
+| - | - | - |
+| `VM_NAME` | `svldev` | VM hostname — used for zvol, cloud-init, and DNS record |
+| `VM_IP` | `192.168.1.50` | Free static IP on your LAN |
+| `VM_GW` | `192.168.1.1` | Your router / gateway IP |
+| `VM_MAC` | `52:54:00:a1:b2:c3` | QEMU/KVM OUI (`52:54:00`) + 3 unique octets of your choice |
+| `VM_USER` | `your-user` | Non-root account cloud-init will create |
+| `VM_DOMAIN` | `yourdomain.com` | Internal domain resolved by AdGuard/Unbound — used for FQDN and DNS record |
+| `VM_TZ` | `Europe/Amsterdam` | Timezone for the VM — should match your TrueNAS timezone |
+| `SSH_KEY` | `ssh-ed25519 AAAA...` | Full contents of `~/.ssh/id_ed25519.pub` |
+| `TRUENAS` | `truenas_admin@truenas.local` | SSH target for your TrueNAS host |
+| `IMAGE_PATH` | `/mnt/vm-pool/iso` | Path on TrueNAS where images are stored (the `iso` dataset from step 1a) |
+| `DEBIAN_IMAGE` | `debian-13-generic-amd64.qcow2` | Cloud image filename — set below based on your target Debian version |
+| `DEBIAN_URL` | _(set by the tab below)_ | Full download URL for the image |
 
 ```sh
 VM_NAME=svldev

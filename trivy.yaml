@@ -4,3 +4,6 @@ scan:
   # It is gitignored and intentionally never committed.
   skip-files:
     - age.key
+    # Do not read SOPS files when scanning this checkout from its root.
+    - "*.sops.*"
+    - "**/*.sops.*"

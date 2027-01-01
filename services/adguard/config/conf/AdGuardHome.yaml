@@ -91,7 +91,8 @@ tls:
   private_key: ""
   certificate_path: ""
   private_key_path: ""
-  strict_sni_check: false
+  # strict_sni_check is deprecated since v0.107.79 with no replacement; omitted
+  # (defaults to false) and only relevant once tls.enabled is true.
 querylog:
   dir_path: ""
   ignored: []
@@ -298,7 +299,7 @@ filtering:
   safesearch_cache_size: 1048576
   parental_cache_size: 1048576
   cache_time: 30
-  filters_update_interval: 24
+  filters_update_interval: 12
   blocked_response_ttl: 10
   filtering_enabled: true
   rewrites_enabled: true

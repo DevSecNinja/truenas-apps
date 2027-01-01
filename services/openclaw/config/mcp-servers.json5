@@ -1,0 +1,51 @@
+// OpenClaw MCP servers, included read-only as mcp.servers from ./data/openclaw.json
+// (README "Agent and MCP Configuration as Code"). OpenClaw resolves the ${VAR}
+// references at load; a missing or empty variable stops the config check.
+{
+  // Home Assistant MCP Server integration, read-only option on (README "Home Assistant Access").
+  homeassistant: {
+    url: "http://home-assistant:8123/api/mcp",
+    transport: "streamable-http",
+    headers: { Authorization: "Bearer ${HOME_ASSISTANT_TOKEN}" },
+    toolFilter: { include: ["homeassistant__GetLiveContext", "llm__GetDateTime"] },
+  },
+  // Locked @karakeep/mcp over stdio with a bookmarks:read key (README "Karakeep Access").
+  karakeep: {
+    command: "node",
+    args: ["/opt/openclaw-mcp/karakeep/node_modules/@karakeep/mcp/dist/index.js"],
+    env: {
+      KARAKEEP_API_ADDR: "http://karakeep.internal-api:8446",
+      KARAKEEP_API_KEY: "${KARAKEEP_API_KEY}",
+    },
+    toolFilter: { include: ["search-bookmarks", "get-bookmark"] },
+  },
+  // Locked mcp-remote bridge with a read-scoped TREK machine client (README "TREK Access").
+  trek: {
+    command: "node",
+    args: [
+      "/opt/openclaw-mcp/trek/node_modules/mcp-remote/dist/proxy.js",
+      "http://trek.internal-api:8446/mcp",
+      "--transport",
+      "http-only",
+      "--allow-http",
+      "--no-oauth",
+      "--header-command",
+      "node /opt/openclaw-mcp/trek/trek-token.mjs",
+    ],
+    env: {
+      TREK_CLIENT_ID: "${TREK_CLIENT_ID}",
+      TREK_CLIENT_SECRET: "${TREK_CLIENT_SECRET}",
+    },
+    toolFilter: {
+      include: [
+        "list_trips",
+        "get_trip_summary",
+        "list_reservations",
+        "list_upcoming_reservations",
+        "get_trip_flight_status",
+        "get_airport",
+        "search_airports",
+      ],
+    },
+  },
+}

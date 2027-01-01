@@ -1,9 +1,17 @@
 ---
 http:
   middlewares:
+    # Every chain starts with an encoded-characters middleware so a rejected
+    # path gets 400 before rate limiting, headers or forward-auth run. Chains
+    # use the strict middlewares-encoded-characters unless a service has a
+    # documented need (middlewares.yml). Every chain also strips client-supplied
+    # identity headers before forward-auth runs (fail closed: a backend only
+    # sees identity headers set by the forward-auth response).
     chain-no-auth:
       chain:
         middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
     # For mobile app endpoints that skip forward-auth. Allowed source ranges
@@ -11,6 +19,7 @@ http:
     chain-no-auth-mobile:
       chain:
         middlewares:
+          - "middlewares-encoded-characters"
           - "mobile-ipallowlist"
           - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
@@ -18,44 +27,203 @@ http:
     chain-no-auth-plex:
       chain:
         middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-plex-secure-headers"
     chain-no-auth-immich:
       chain:
         middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-immich-secure-headers"
     chain-no-auth-home-assistant:
       chain:
         middlewares:
+          - "middlewares-encoded-characters-home-assistant"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
+          - "middlewares-home-assistant-secure-headers"
+    # chain-no-auth with the loose rate limit, like Immich, Dawarich and
+    # AirTrail. Pocket ID v2.19.3's SvelteKit login page preloads 62 chunks in
+    # parallel, then fetches /api/application-configuration. A 429 on that
+    # call shows "A critical error occurred". No Forward Auth: OIDC and
+    # passkey recovery must not depend on another identity provider. Pocket ID
+    # rate-limits its login and recovery endpoints itself, per client IP.
+    chain-no-auth-pocket-id:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-secure-headers"
     chain-auth-immich:
       chain:
         middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit-loose"
           - "middlewares-immich-secure-headers"
           - "middlewares-forward-auth"
     chain-no-auth-bitwarden:
       chain:
         middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-bitwarden-secure-headers"
+    # TREK authenticates natively with Pocket ID and keeps its own CSP.
+    chain-no-auth-trek:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters-trek"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-trek-secure-headers"
     chain-auth-bitwarden:
       chain:
         middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-bitwarden-secure-headers"
           - "middlewares-forward-auth"
+    # Dawarich 1.24 loads many JS chunks per page, which tripped the default
+    # rate limit with 429s. It uses the loose limit, like Immich.
     chain-auth-dawarich:
       chain:
         middlewares:
-          - "middlewares-rate-limit"
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
           - "middlewares-dawarich-secure-headers"
           - "middlewares-forward-auth"
+    # chain-auth with AirTrail's headers: its CSP lets the MapLibre globe load
+    # OpenFreeMap, satellite and radar tiles. A cold SvelteKit load fires more
+    # than 50 parallel /_app/immutable requests, which tripped the default
+    # burst with 429s, so it uses the loose limit, like Immich and Dawarich.
+    chain-auth-airtrail:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
+          - "middlewares-airtrail-secure-headers"
+          - "middlewares-forward-auth"
+    # chain-auth with MeTube's encoded-characters exemption.
+    chain-auth-metube:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters-metube"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-secure-headers"
+          - "middlewares-forward-auth"
+    # chain-auth with OpenClaw's encoded-characters exemption and its camera
+    # and microphone grant.
+    chain-auth-openclaw:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters-openclaw"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-openclaw-secure-headers"
+          - "middlewares-forward-auth"
+    # chain-auth with a Permissions-Policy grant for one app's feature
+    # (middlewares.yml documents the evidence).
+    chain-auth-frigate:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-frigate-secure-headers"
+          - "middlewares-forward-auth"
+    chain-auth-esphome:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-esphome-secure-headers"
+          - "middlewares-forward-auth"
+    chain-auth-memos:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-memos-secure-headers"
+          - "middlewares-forward-auth"
+    # Internal API gateway chain for Dawarich as a provider (internal-api
+    # entrypoint only; one chain-internal-api-<provider> per provider).
+    # Identity headers are stripped like in every shared chain. Dawarich
+    # authenticates every request with the user's API key; the
+    # Dawarich headers middleware supplies X-Forwarded-Proto: https so Rails'
+    # force_ssl does not redirect. Each router adds the provider's Host
+    # rewrite (<provider>-internal-api-host).
+    chain-internal-api-dawarich:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-dawarich-secure-headers"
+    # Internal API gateway chain for AirTrail as a provider (internal-api
+    # entrypoint only). AirTrail authenticates every request with the
+    # user's scoped API key and ignores Host for API calls, so no Host
+    # rewrite is needed.
+    chain-internal-api-airtrail:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+    # Internal API gateway chain for Karakeep as a provider. Karakeep
+    # authenticates every request with the caller's API key and needs no Host
+    # rewrite, so there is no karakeep-internal-api-host middleware. Fixed API
+    # paths take the strict encoded-characters default, and identity headers
+    # are stripped like in every shared chain.
+    chain-internal-api-karakeep:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-secure-headers"
+    # Internal API gateway chain for TREK as a provider. TREK authenticates
+    # every /api/v1 request with the user's read-only API key. With
+    # FORCE_HTTPS=true it answers plain HTTP with a 301 unless
+    # X-Forwarded-Proto is https, which the TREK headers middleware supplies.
+    # TREK does not check Host, so no Host rewrite is needed. Fixed API
+    # paths take the strict encoded-characters default, and identity headers
+    # are stripped like in every shared chain.
+    chain-internal-api-trek:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit"
+          - "middlewares-trek-secure-headers"
+    # Internal API gateway chain for Immich as a provider. Immich
+    # authenticates every request with the user's API key and does not check
+    # Host, so no Host rewrite is needed. TREK proxies every thumbnail of a
+    # gallery from one address, so the loose rate limit applies, as on
+    # Immich's other chains. Identity headers are stripped like in every
+    # shared chain.
+    chain-internal-api-immich:
+      chain:
+        middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
+          - "middlewares-rate-limit-loose"
+          - "middlewares-immich-secure-headers"
     chain-auth:
       chain:
         middlewares:
+          - "middlewares-encoded-characters"
+          - "middlewares-strip-identity-headers"
           - "middlewares-rate-limit"
           - "middlewares-secure-headers"
           - "middlewares-forward-auth"
