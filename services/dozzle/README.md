@@ -80,7 +80,7 @@ Dozzle signs users in with its native OIDC provider against Pocket ID. Traefik F
 | Logout callback URL | `https://logs.${DOMAINNAME}/login` |
 | Scopes | `openid profile email` (always requested by Dozzle) |
 | Session TTL | `8h` (`DOZZLE_AUTH_TTL`) |
-| Credentials | `DOZZLE_AUTH_OIDC_CLIENT_ID` and `DOZZLE_AUTH_OIDC_CLIENT_SECRET` from `.env` |
+| Credentials | `DOZZLE_AUTH_OIDC_CLIENT_ID` and `DOZZLE_AUTH_OIDC_CLIENT_SECRET`, interpolated from `.env` (see [Container Environment](#container-environment)) |
 
 ### Layers
 
@@ -304,15 +304,15 @@ The ``HeaderRegexp(`X-Dozzle-Mcp-Token`, `^[0-9a-f]{128}$`)`` matcher requires a
 
 The log tools read `/containers/{id}/logs` through `dozzle-docker-proxy`, so they rely on its `ALLOW_LOGS=1` setting (see [Docker Socket Proxy](#docker-socket-proxy)). Without it, `get_container_logs`, `search_container_logs` and the UI log view fail, while `list_containers` and stats still work.
 
-### Startup Warning
+### Container Environment
 
-Dozzle logs this warning at startup:
+The `dozzle` container does not load `.env`. Its `environment` passes only the secrets Dozzle reads, `DOZZLE_AUTH_OIDC_CLIENT_ID`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET` and `DOZZLE_MCP_TOKEN`, by Compose interpolation from `.env`. `DOZZLE_MCP_PROXY_TOKEN` is used only in the `dozzle-mcp-rtr` label, so Traefik is the only component that sees it. Dozzle logs this warning for any `DOZZLE_*` variable it does not know, which it did while the whole `.env` was loaded:
 
 ```text
 "env":"DOZZLE_MCP_PROXY_TOKEN" ... "Unexpected environment variable"
 ```
 
-The `.env` file is loaded into the container, and the variable name has the `DOZZLE_` prefix. The warning is harmless and expected. The `DOZZLE_AUTH_OIDC_*` variables and `DOZZLE_MCP_TOKEN` are real Dozzle settings and do not cause this warning.
+`tests/dozzle/mcp.bats` keeps the header secret out of the container. `dozzle-init` still loads `.env` to validate the secrets.
 
 ### Owner Setup
 
@@ -376,7 +376,7 @@ unset proxy_token
 The result must be 401 from Dozzle, which proves the inner gate. Then check:
 
 1. In the Copilot app, an agent can call `list_containers` and `get_container_logs`.
-2. `sudo docker logs dozzle` shows no errors beyond the [startup warning](#startup-warning).
+2. `sudo docker logs dozzle` shows no errors and no `Unexpected environment variable` warning (see [Container Environment](#container-environment)).
 
 The full check list after the Pocket ID switch is step 5 of [Switchover Order](#switchover-order).
 
