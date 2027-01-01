@@ -168,10 +168,9 @@ secret from leaving TubeSync open.
     `secret.sops.env`. To allow more than one user, enter their IDs
     comma-separated. Commit the re-encrypted file to the PR branch.
     `tests/tubesync/oidc.bats` fails until all three values are stored.
-4. After the owner has decided on the findings in
-    [Upstream Dependency Maintenance](#upstream-dependency-maintenance) and
-    the PR merges, deploy on svlnas. The digest soak is waived for this
-    digest; see [Soak Waiver](#soak-waiver).
+4. After the PR merges, deploy on svlnas. The digest soak is waived and the
+    MariaDB client findings are accepted for this digest; see
+    [Upstream Dependency Maintenance](#upstream-dependency-maintenance).
 
     ```sh
     dccd-app tubesync
@@ -308,31 +307,49 @@ dated 2027-01-01.
 - **Published policies:** no security policy, supported-version statement or
     end-of-life policy found in the repository. Recorded as a gap.
 - **Trivy:** Trivy 0.77.0 on 2027-01-01, `linux/amd64`, HIGH and CRITICAL:
-    132 raw entries in 50 CVEs, no CRITICAL. 6 entries in 3 CVEs are fixable,
-    all in `libmariadb3` `1:11.8.9+ds-0+deb13u1` (fixed in
-    `1:11.8.10+ds-0+deb13u1`): CVE-2026-101679, CVE-2026-101775 and
-    CVE-2026-101796. The current pin v0.19.4 has the same three plus five more
-    fixable CVEs (8 in total), so the update removes findings and adds none.
-- **The three `libmariadb3` findings:** Oracle MySQL advisories for the server,
-    replication and client programs, shipped through the MariaDB client
-    library. The library is mapped into the Python processes, because the
-    image includes the `mysqlclient` driver, but this deployment uses SQLite
-    (`DATABASE_CONNECTION` is unset) and never opens a MySQL connection.
-    Impact: at most denial of service or data changes in a MySQL session that
-    TubeSync does not open. Likelihood: exposure tier `private`
-    (`scripts/image-exposure.sh`, Forward Auth on the only router), no
-    MySQL connection to exploit, not in the CISA KEV catalog (2026-12-31),
-    EPSS 0.0048, 0.0034 and 0.0031 (FIRST, 2026-12-31). Risk: low. These
-    findings need the owner's decision (non-applicable, or a narrow exception)
-    before rollout.
+    132 raw entries in 50 CVEs, no CRITICAL. 6 entries in 3 CVEs are fixable:
+    CVE-2026-101679, CVE-2026-101775 and CVE-2026-101796, each reported on
+    `libmariadb3` and `mariadb-common` `1:11.8.9+ds-0+deb13u1` (fixed in
+    `1:11.8.10+ds-0+deb13u1`). The previous pin v0.19.4 has the same three
+    plus five more fixable CVEs (8 in total), so the update removes findings
+    and adds none. With the [accepted exception](#accepted-exception), Trivy
+    reports 0 fixable HIGH/CRITICAL for this digest.
 - **Gaps:** `linux/arm64` was not scanned; svlnas is amd64.
 - **Flag:** **partial**, confidence **medium**: delivery is frequent and
     dependencies are refreshed at each build, but no bot tracks them and a
     release's Debian packages are not refreshed between releases.
-- **Decision:** **pending**. The digest soak is waived for this digest (see
-    [Soak Waiver](#soak-waiver)). Rollout waits for the owner's decision on
-    the `libmariadb3` findings. A later release with the fixed library would
-    clear them.
+- **Decision:** **approved** for this exact digest under the owner's
+    [soak waiver](#soak-waiver) and the [accepted exception](#accepted-exception).
+
+### Accepted Exception
+
+The owner approved option A of D352 in chat on 2027-01-01 at 14:46, verbatim:
+
+> "Thats fine for both. D352 A"
+
+Option A was a narrow `.trivyignore.yaml` exception for the three fixable HIGH
+MariaDB client findings in this digest, expiring at the next TubeSync release
+or on 2027-03-31, whichever comes first. The entries are pinned to this
+image's Trivy result target and the exact package versions, so the next
+release's digest, a rebuild or a new finding is reported again.
+
+```text
+Status:            APPROVED
+Image:             ghcr.io/meeb/tubesync:v0.20.2@sha256:e6073aeab387f12a972279b2cb43940dabb97240b48cd61e6189a66a127b8f77 (linux/amd64 sha256:13d79b457a4f4e5c4d96ef216b4637c89678fc4b52d374816110aed43cd52c3d)
+Covers:            CVE-2026-101679, CVE-2026-101775, CVE-2026-101796 in the Debian packages libmariadb3 and mariadb-common 1:11.8.9+ds-0+deb13u1
+Does not cover:    any other finding, package version or image digest
+Impact:            Oracle MySQL client and replication advisories: at most denial of service, changed data or takeover of a MySQL process over a MySQL connection
+Exposure:          private; the only router (tubesync-rtr) is behind Forward Auth and Pocket ID, svlnas only, no published ports
+Reachability:      Not reachable: the Python processes load libmariadb3 because the image imports the mysqlclient driver, but TubeSync uses SQLite (DATABASE_CONNECTION unset) and never opens a MySQL connection or runs replication
+Exploitation:      Not in CISA KEV; EPSS 0.0048, 0.0034 and 0.0031 (2026-12-31)
+Likelihood:        low
+Risk:              low
+Compensating:      Forward Auth and Pocket ID on the only route, cap_drop ALL with the documented init capabilities, no-new-privileges
+Expiry:            the next TubeSync release or 2027-03-31, whichever comes first
+Approved by:       DevSecNinja (D352)
+Approval date:     2027-01-01
+Review date:       2027-03-31
+```
 
 ### Soak Waiver
 
