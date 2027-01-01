@@ -358,7 +358,7 @@ This gives the following properties:
 - Only members of `immich-admins` can ever receive admin
 - Moving someone from `immich-admins` to `immich-users` demotes them at their next login
 - Someone in neither group cannot sign in
-- Someone accidentally in both groups gets both values as a list; how Immich handles a list is unverified, but nobody outside `immich-admins` can receive `admin`
+- Someone accidentally in both groups gets both values as a list, which includes `admin`, so Immich makes them an admin (see [Role Sync](#role-sync)). Keep each person in exactly one group; nobody outside `immich-admins` can receive `admin`
 - A manual admin toggle in the Immich UI is overwritten at the next login for anyone whose token carries the claim
 
 ### Cutover Steps
