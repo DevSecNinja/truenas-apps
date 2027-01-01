@@ -10,11 +10,6 @@
       "account_id": 3140,
       "admin_group_member": false
     },
-    "alloy": {
-      "account_name": "svc-app-alloy",
-      "account_id": 3125,
-      "admin_group_member": false
-    },
     "bitwarden": {
       "account_name": "svc-app-bitwarden",
       "account_id": 3126,
@@ -63,11 +58,6 @@
     "mosquitto": {
       "account_name": "svc-app-mosquitto",
       "account_id": 3122,
-      "admin_group_member": false
-    },
-    "open-archiver": {
-      "account_name": "svc-app-open-archiver",
-      "account_id": 3132,
       "admin_group_member": false
     },
     "openclaw": {

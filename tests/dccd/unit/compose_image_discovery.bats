@@ -28,36 +28,6 @@ teardown() {
   discovery_teardown
 }
 
-@test "compose_image_discovery: actual app and migration resolve to the same complete shared pin" {
-  run yq --yaml-fix-merge-anchor-to-spec=true -o=json 'explode(.)' \
-    "${REPO_ROOT}/services/open-archiver/compose.yaml"
-  assert_success
-  local document="${output}"
-  run jq -e --arg image "${DISCOVERY_IMAGE}" '
-        (.["x-app"] | keys) == ["image"] and
-        (.services["open-archiver"].image == $image) and
-        (.services["open-archiver-migrate"].image == $image) and
-        ($image | test("^ghcr.io/devsecninja/truenas-apps/open-archiver:[0-9a-f]{40}@sha256:[0-9a-f]{64}$"))
-    ' <<<"${document}"
-  assert_success
-  assert_output true
-}
-
-@test "compose_image_discovery: actual shared pin occurs once as an unquoted standalone image line" {
-  local compose="${REPO_ROOT}/services/open-archiver/compose.yaml"
-  run grep -F "${DISCOVERY_IMAGE}" "${compose}"
-  assert_success
-  assert_output "  image: ${DISCOVERY_IMAGE}"
-  run grep -A 1 -x 'x-app: &app-image' "${compose}"
-  assert_success
-  assert_output "x-app: &app-image"$'\n'"  image: ${DISCOVERY_IMAGE}"
-  run grep -x '    <<: \*app-image' "${compose}"
-  assert_success
-  assert_output $'    <<: *app-image\n    <<: *app-image'
-  run grep -E '^[[:space:]]*image:[[:space:]]*[&*]' "${compose}"
-  assert_failure 1
-}
-
 @test "compose_image_discovery: every tracked Compose scanner input equals its YAML-resolved image set" {
   local relative discovered resolved count=0
   [[ -n "${DISCOVERY_COMPOSE_FILES}" ]] || fail "No tracked Compose files found"

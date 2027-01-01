@@ -65,6 +65,10 @@ services:
       PLAYWRIGHT_BROWSER_TYPE: chromium
       FAST_PUPPETEER_CHROME_FETCHER: "false"
       DISABLE_VERSION_CHECK: "true"
+      # The app defaults to DEBUG: browser-choice lines on every page load
+      # (health checks included) and each fetch step. INFO keeps INFO,
+      # WARNING and ERROR lines.
+      LOGGER_LEVEL: INFO
       PYTHONDONTWRITEBYTECODE: "1"
       HOME: /tmp
       XDG_CACHE_HOME: /tmp/.cache

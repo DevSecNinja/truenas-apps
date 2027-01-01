@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# vmagent stack (issue #1612): hardening, networks, Traefik access and scrape
-# parity with the Alloy pipeline it replaces on svlnas. Offline: reads tracked
+# vmagent stack (issue #1612): hardening, networks, Traefik access and the
+# scrape jobs that replaced Alloy's pipeline on svlnas. Offline: reads tracked
 # files only.
 
 setup_file() {
@@ -17,7 +17,6 @@ setup() {
     REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
     COMPOSE="${REPO_ROOT}/services/vmagent/compose.yaml"
     SCRAPE="${REPO_ROOT}/services/vmagent/config/scrape.yml"
-    ALLOY_METRICS="${REPO_ROOT}/services/alloy/config/metrics.alloy"
 }
 
 q() { yq -r "$1" "${COMPOSE}"; }
@@ -76,20 +75,20 @@ s() { yq -r "$1" "${SCRAPE}"; }
     [ "$(q '.networks."vmagent-backend".internal')" = "true" ]
 }
 
-@test "node_exporter enables exactly Alloy's collectors and filters" {
-    local alloy_collectors ours
-    alloy_collectors="$(awk '/set_collectors = \[/ { on = 1; next } on && /\]/ { exit } on { gsub(/[",\t ]/, ""); print }' "${ALLOY_METRICS}" | sort)"
+@test "node_exporter enables exactly the reviewed collectors and filters" {
+    # The 23 collectors Alloy's prometheus.exporter.unix ran before vmagent
+    # replaced it; the expensive ones (hugetlb, processes, perf, scheduler,
+    # cpufreq) stay off.
+    local expected ours
+    expected="$(printf '%s\n' conntrack cpu diskstats edac filefd filesystem hwmon loadavg meminfo netdev netstat \
+        nvme os pressure sockstat softnet stat thermal_zone time timex uname vmstat zfs)"
     ours="$(q '.services."node-exporter".command[]' | sed -n 's/^--collector\.\([a-z_]*\)$/\1/p' | sort)"
-    [ -n "${alloy_collectors}" ]
-    [ "${ours}" = "${alloy_collectors}" ] || fail "collectors differ: ours=[${ours//$'\n'/ }] alloy=[${alloy_collectors//$'\n'/ }]"
+    [ "${ours}" = "${expected}" ] || fail "collectors differ: ours=[${ours//$'\n'/ }] expected=[${expected//$'\n'/ }]"
     run q '.services."node-exporter".command[]'
     assert_line -- '--collector.disable-defaults'
-    local pair alloy_value
-    for pair in fs_types_exclude:filesystem.fs-types-exclude mount_points_exclude:filesystem.mount-points-exclude device_exclude:netdev.device-exclude; do
-        alloy_value="$(sed -n "s/^[[:space:]]*${pair%%:*}[[:space:]]*= \"\(.*\)\"$/\1/p" "${ALLOY_METRICS}")"
-        [ -n "${alloy_value}" ] || fail "no ${pair%%:*} in metrics.alloy"
-        assert_line -- "--collector.${pair#*:}=${alloy_value}"
-    done
+    assert_line -- '--collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$'
+    assert_line -- '--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|run/.+|host/(proc|sys))($|/)'
+    assert_line -- '--collector.netdev.device-exclude=^(veth.*|docker.*|br-.*|lo)$'
 }
 
 @test "vmagent writes to the local VictoriaMetrics over the internal victoria-backend" {
@@ -121,11 +120,11 @@ s() { yq -r "$1" "${SCRAPE}"; }
     assert_output 'traefik:8082'
 }
 
-@test "the scrape jobs and labels match Alloy's svlnas series" {
+@test "the scrape jobs and labels keep the series names Alloy used on svlnas" {
     run s '.scrape_configs[].job_name'
-    assert_output "$(printf '%s\n' integrations/node_exporter traefik \
-        postgres_airtrail postgres_dawarich postgres_immich postgres_outline postgres_warehouse \
-        victoria-logs vector-syslog vmagent)"
+    assert_output "$(printf '%s\n' integrations/node_exporter traefik gatus \
+        postgres_airtrail postgres_dawarich postgres_immich postgres_outline \
+        victoria-logs vector-syslog vector vector-journal vmagent)"
     [ "$(s '.global.external_labels.host')" = "svlnas" ]
     [ "$(s '.global.scrape_interval')" = "60s" ]
     local job
@@ -142,7 +141,7 @@ s() { yq -r "$1" "${SCRAPE}"; }
 
 @test "each Postgres job scrapes its app's exporter over a network both containers join" {
     local app services_dir="${REPO_ROOT}/services"
-    for app in airtrail dawarich immich outline warehouse; do
+    for app in airtrail dawarich immich outline; do
         [ "$(s ".scrape_configs[] | select(.job_name == \"postgres_${app}\") | .static_configs[0].targets | join(\",\")")" = "${app}-db-exporter:9187" ] ||
             fail "postgres_${app}: target"
         [ "$(s ".scrape_configs[] | select(.job_name == \"postgres_${app}\") | .static_configs[0].labels.instance")" = "${app}-db" ] ||
@@ -152,6 +151,25 @@ s() { yq -r "$1" "${SCRAPE}"; }
         yq -r ".services.\"${app}-db-exporter\".networks[]" "${services_dir}/${app}/compose.yaml" | grep -qx "${app}-backend" ||
             fail "${app}-db-exporter is not on ${app}-backend"
     done
+}
+
+@test "Gatus is scraped over an internal network that only Gatus and vmagent join" {
+    local gatus="${REPO_ROOT}/services/gatus"
+    [ "$(yq -r '.metrics' "${gatus}/config/config.yaml")" = "true" ]
+    run s '.scrape_configs[] | select(.job_name == "gatus") | [.static_configs[0].targets[0], .static_configs[0].labels.instance] | join(" ")'
+    assert_output 'gatus:8080 gatus'
+    run q '.services.vmagent.networks | keys | .[]'
+    assert_line 'gatus-metrics'
+    [ "$(q '.networks."gatus-metrics".external')" = "true" ]
+    # Owned by the Gatus stack: internal and IPv4-only.
+    run yq -r '.networks."gatus-metrics" | [.name, .internal, .enable_ipv6] | join(" ")' "${gatus}/compose.yaml"
+    assert_output 'gatus-metrics true false'
+    # Gatus is the only member there; vmagent does not join gatus-backend,
+    # where the database and the Docker socket proxy sit.
+    run yq -r '.services | to_entries[] | select((.value.networks // []) | map(. == "gatus-metrics") | any) | .key' "${gatus}/compose.yaml"
+    assert_output 'gatus'
+    run q '.services.vmagent.networks | keys | .[]'
+    refute_line 'gatus-backend'
 }
 
 @test "vmagent listens only on loopback and its reserved frontend address" {

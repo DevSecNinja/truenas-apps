@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   cooldown:
-    uses: DevSecNinja/.github/.github/workflows/renovate-pr-cooldown.yml@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+    uses: DevSecNinja/.github/.github/workflows/renovate-pr-cooldown.yml@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
     permissions:
       contents: read
       pull-requests: read

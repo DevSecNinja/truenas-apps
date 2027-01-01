@@ -20,7 +20,6 @@ teardown() {
   local -a cases=(
     "adguard|3101|false"
     "airtrail|3140|false"
-    "alloy|3125|false"
     "bitwarden|3126|false"
     "changedetection|3131|false"
     "dawarich|3128|true"
@@ -31,7 +30,6 @@ teardown() {
     "karakeep|3130|false"
     "memos|3129|false"
     "mosquitto|3122|false"
-    "open-archiver|3132|false"
     "openclaw|3127|false"
     "outline|3120|false"
     "pocket-id|3133|false"

@@ -161,7 +161,7 @@ render_trek_compose() {
 	done
 }
 
-@test "compose: app container logs are discarded so path tokens never reach Alloy" {
+@test "compose: app container logs are discarded so path tokens never reach Vector" {
 	assert_compose_value '.services.trek.logging.driver' none
 }
 
@@ -339,7 +339,7 @@ render_trek_compose() {
 }
 
 @test "compose_renovate: every Trek image update including digests requires ungrouped manual review" {
-	# Reuse the built-in Node VM precedent in open-archiver/compatibility.test.mjs.
+	# Reuse the built-in Node VM precedent in compatibility/compatibility.test.mjs.
 	# Local JSON5 policy only, not remote preset resolution or schema validation.
 	run node -e '
 		const assert = require("node:assert/strict");

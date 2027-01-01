@@ -70,11 +70,11 @@ nav:
       - Disaster Recovery: DISASTER-RECOVERY.md
       - Home Folders: HOME-FOLDERS.md
       - Linux VM Deployment: VM-LINUX.md
+      - Storage: STORAGE.md
       - Troubleshooting: TROUBLESHOOTING.md
   - Services:
       - AdGuard Home: services/adguard.md
       - AirTrail: services/airtrail.md
-      - Alloy: services/alloy.md
       - Bitwarden Lite: services/bitwarden.md
       - changedetection.io: services/changedetection.md
       - Cloudflared: services/cloudflared.md
@@ -95,7 +95,6 @@ nav:
       - Memos: services/memos.md
       - MeTube: services/metube.md
       - Mosquitto: services/mosquitto.md
-      - Open Archiver: services/open-archiver.md
       - OpenClaw: services/openclaw.md
       - Outline: services/outline.md
       - Plex: services/plex.md

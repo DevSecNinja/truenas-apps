@@ -106,6 +106,19 @@ q() { yq -r "$1" "${COMPOSE}"; }
     [ "$(yq -r '.sinks.victorialogs.acknowledgements.enabled' "${REPO_ROOT}/services/vector/config/journal.yaml")" = "true" ]
 }
 
+@test "journal_filter drops only exact kernel veth churn and keeps its security drops" {
+    run yq -r '.transforms.journal_filter.condition' "${REPO_ROOT}/services/vector/config/journal.yaml"
+    assert_line --partial 'ident != "sudo" &&'
+    assert_line --partial '"(?:runenv|submitenv)"\s*:\s*[^"\s]'
+    assert_line --partial '(PASSWORD|PASSPHRASE|SECRET|TOKEN|API_KEY)'
+    assert_line --partial '(psql|pg_dump|pg_dumpall|pg_restore)'
+    assert_line --partial '(docker|podman)'
+    # Kernel lines only, and whole-message matches: other kernel lines stay.
+    local kernel
+    kernel="$(grep -F '!(ident == "kernel" && match(msg, ' <<<"${output}")"
+    [[ "${kernel}" == *"r'^(?:"* && "${kernel}" == *")\$')) &&" ]] || fail "the kernel drop must be anchored: ${kernel}"
+}
+
 @test "vector-syslog sees only its config and buffer, and keeps only TrueNAS's own programs" {
     local id syslog
     id="$(yq -r '.apps.vector.account_id' "${REPO_ROOT}/truenas-apps.json")"
@@ -154,6 +167,26 @@ q() { yq -r "$1" "${COMPOSE}"; }
     assert_line 'victoria-backend'
 }
 
+@test "vector and vector-journal serve their own pipeline metrics, unpublished, to vmagent" {
+    local pair service config scrape="${REPO_ROOT}/services/vmagent/config/scrape.yml"
+    for pair in vector:vector.yaml vector-journal:journal.yaml; do
+        service="${pair%%:*}"
+        config="${REPO_ROOT}/services/vector/config/${pair#*:}"
+        run yq -r '.sources.self_metrics | [.type, .tags.host_key] | join(",")' "${config}"
+        assert_output 'internal_metrics,'
+        run yq -r '.sinks.self_metrics_exporter | [.type, .address, (.inputs | join(","))] | join(" ")' "${config}"
+        assert_output 'prometheus_exporter 0.0.0.0:9598 self_metrics'
+        # Only the logs pipeline feeds the VictoriaLogs sink.
+        run yq -r '.sinks.victorialogs.inputs[]' "${config}"
+        refute_line 'self_metrics'
+        [ "$(q ".services.\"${service}\".ports")" = "null" ] || fail "${service}: published ports"
+        run q ".services.\"${service}\".networks[]"
+        assert_line 'victoria-backend'
+        run yq -r ".scrape_configs[] | select(.job_name == \"${service}\") | [.static_configs[0].targets[0], .static_configs[0].labels.instance] | join(\" \")" "${scrape}"
+        assert_output "${service}:9598 ${service}"
+    done
+}
+
 @test "vector-syslog stores audit records as allowlisted fields only, and counts rejects" {
     local syslog="${REPO_ROOT}/services/vector/config/syslog.yaml"
     run yq -r '.transforms.truenas_shape.source' "${syslog}"
@@ -192,8 +225,8 @@ q() { yq -r "$1" "${COMPOSE}"; }
 }
 
 @test "replays after a stream error are deduplicated before the sink" {
-    run yq -r '[.transforms.docker_dedupe.inputs[0], .transforms.docker_out.inputs[0], .sinks.victorialogs.inputs[0]] | join(",")' "${CONFIG}"
-    assert_output 'docker_filter,docker_dedupe,docker_out'
+    run yq -r '[.transforms.docker_proxy_access.inputs[0], .transforms.docker_dedupe.inputs[0], .transforms.docker_out.inputs[0], .sinks.victorialogs.inputs[0]] | join(",")' "${CONFIG}"
+    assert_output 'docker_filter,docker_proxy_access,docker_dedupe,docker_out'
     [ "$(yq -r '.transforms.docker_dedupe.fields.match | join(",")' "${CONFIG}")" = "dedupe_key" ]
     # The key must outlive the 900-second age window plus the retry wait.
     (($(yq -r '.transforms.docker_dedupe.time_settings.max_age_ms' "${CONFIG}") > (900 + $(yq -r '.sources.docker.retry_backoff_secs' "${CONFIG}")) * 1000))
@@ -223,4 +256,26 @@ q() { yq -r "$1" "${COMPOSE}"; }
         assert_line --partial 'gatus.alerts='
         refute_line --regexp 'entrypoints=https'
     done
+}
+
+@test "every logging-disabled service opts out of Vector's Docker log tail" {
+    # Docker's none driver has no log reader, so a tail fails with HTTP 501
+    # and Vector retries it. docker_logs cannot see the driver; docker_filter
+    # drops on the alloy.logs=false label, named after the collector that
+    # introduced it.
+    run yq -r '.transforms.docker_shape.source' "${CONFIG}"
+    assert_output --partial '.opt_out = .label."alloy.logs"'
+    run yq -r '.transforms.docker_filter.condition' "${CONFIG}"
+    assert_output --partial '(string(.opt_out) ?? "") != "false"'
+    local file service count found=0 missing=()
+    local query='.services // {} | to_entries[] | select(.value.logging.driver == "none") | .key + " " + (((.value.labels // []) | map(select(. == "alloy.logs=false")) | length) | tostring)'
+    for file in "${REPO_ROOT}"/services/*/compose*.yaml; do
+        while read -r service count; do
+            [[ -n "${service}" ]] || continue
+            found=$((found + 1))
+            [[ "${count}" -gt 0 ]] || missing+=("${file#"${REPO_ROOT}"/}:${service}")
+        done < <(yq -r "${query}" "${file}")
+    done
+    [[ "${found}" -gt 0 ]] || fail "no logging.driver: none service found; the guard would be vacuous"
+    [[ ${#missing[@]} -eq 0 ]] || fail "missing alloy.logs=false: ${missing[*]}"
 }

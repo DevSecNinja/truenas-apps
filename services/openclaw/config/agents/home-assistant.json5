@@ -1,9 +1,9 @@
 // agents.entries.home-assistant: the whole read-only Home Assistant agent
 // (README "Home Assistant Access"). The tool policy is the nested include of
-// home-assistant-tools.json5. The Home Assistant logo is all rights reserved,
-// so it is not in this repository: the avatar is a file the owner places in
-// the agent workspace (README "Agent profiles"). Until it exists, OpenClaw
-// shows the emoji.
+// home-assistant-tools.json5. The avatar is config/avatars/home-assistant.png,
+// the official logo from home-assistant/frontend (Apache-2.0; the logo is an Open
+// Home Foundation trademark, used here for personal, non-commercial use), as a
+// data URI; tests/openclaw/config-as-code.bats keeps the two identical.
 {
   workspace: "~/.openclaw/workspace-ha",
   agentDir: "~/.openclaw/agents/home-assistant/agent",
@@ -12,7 +12,7 @@
     theme: "calm, precise, read-only",
     // House emoji, the fallback when the avatar cannot be shown.
     emoji: "\uD83C\uDFE0",
-    avatar: "avatars/home-assistant.png",
+    avatar: "data:image/png;base64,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",
   },
   description: "Read-only home insights",
   recommendedPrompts: [

@@ -26,11 +26,11 @@
   // branchConcurrentLimit inherits this cap; the hourly limit is unchanged.
   prConcurrentLimit: 20,
   // First-seen release dates for registries without them, from
-  // DevSecNinja/image-release-ledger (data branch), in the custom datasource's
+  // DevSecNinja/release-ledger (data branch), in the custom datasource's
   // own format: {"releases": [{"version", "releaseTimestamp", "digest"}]}.
   customDatasources: {
     "first-seen": {
-      defaultRegistryUrlTemplate: "https://raw.githubusercontent.com/DevSecNinja/image-release-ledger/data/images/{{packageName}}.json",
+      defaultRegistryUrlTemplate: "https://raw.githubusercontent.com/DevSecNinja/release-ledger/data/images/{{packageName}}.json",
     },
   },
   customManagers: [
@@ -123,11 +123,14 @@
     {
       // Startup upgrades are non-atomic. Review release compatibility and
       // take a snapshot before merging a database-format-changing update.
+      // Its own PR: inside the weekly group, automerge false would switch
+      // automerge off for the whole group (DevSecNinja/.github#809).
       description: "Require operator review for Meilisearch version upgrades",
       matchDatasources: ["docker"],
       matchPackageNames: ["docker.io/getmeili/meilisearch"],
       matchUpdateTypes: ["major", "minor", "patch"],
       automerge: false,
+      groupName: null,
     },
     {
       // The shared config disables digest-only updates to reduce PR noise and

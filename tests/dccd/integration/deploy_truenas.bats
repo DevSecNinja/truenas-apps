@@ -50,15 +50,17 @@ teardown() {
     assert_output --partial "function"
 }
 
-@test "redeploy_truenas_apps: unenrolled Open Archiver skips Docker and preserves runtime paths and deployment state" {
-    local candidate_dir="${BASE_DIR}/services/open-archiver"
+@test "redeploy_truenas_apps: an unenrolled app skips Docker and preserves runtime paths and deployment state" {
+    local candidate_dir="${BASE_DIR}/services/unenrolled-candidate"
+    local expected="${BASE_DIR}/unenrolled-candidate.compose.yaml"
     TRUENAS_APPS_BASE="${BASE_DIR}/truenas-config"
     mkdir -p "${candidate_dir}" "${TRUENAS_APPS_BASE}"
-    # Copy only the tracked Compose file, never env files or runtime content.
-    # Without Custom App enrollment, even this unprofiled stack must not be parsed.
-    cp "${REPO_ROOT}/services/open-archiver/compose.yaml" "${candidate_dir}/compose.yaml"
+    # Only a Compose file, never env files or runtime content. Without Custom
+    # App enrollment, even an unprofiled stack must not be parsed.
+    printf -- '---\nservices:\n  app:\n    image: ghcr.io/example/candidate:fixture\n  app-migrate:\n    image: ghcr.io/example/candidate:fixture\n' >"${expected}"
+    cp "${expected}" "${candidate_dir}/compose.yaml"
     assert_file_exists "${candidate_dir}/compose.yaml"
-    assert_dir_not_exists "${TRUENAS_APPS_BASE}/open-archiver/versions"
+    assert_dir_not_exists "${TRUENAS_APPS_BASE}/unenrolled-candidate/versions"
     unset COMPOSE_PROFILES
     COMPOSE_PROFILE_ARGS=()
     NO_PULL=0
@@ -85,13 +87,13 @@ teardown() {
     assert_mock_not_called yq
     assert_mock_not_called sops
     assert_mock_not_called git
-    assert_dir_not_exists "${TRUENAS_APPS_BASE}/open-archiver"
+    assert_dir_not_exists "${TRUENAS_APPS_BASE}/unenrolled-candidate"
     assert_dir_not_exists "${candidate_dir}/config"
     assert_dir_not_exists "${candidate_dir}/data"
     assert_dir_not_exists "${candidate_dir}/backups"
     assert_file_not_exists "${candidate_dir}/.env"
     assert_file_not_exists "${candidate_dir}/.config-hash.env"
-    assert_files_equal "${REPO_ROOT}/services/open-archiver/compose.yaml" "${candidate_dir}/compose.yaml"
+    assert_files_equal "${expected}" "${candidate_dir}/compose.yaml"
 }
 
 prepare_failed_truenas_deploy() {

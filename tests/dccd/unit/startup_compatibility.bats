@@ -15,14 +15,12 @@ setup() {
   # Loading common.bash sets REPO_ROOT relative to that helper's BASH_SOURCE;
   # common_setup is unnecessary and would add mocks/source production dccd.
   load '../helpers/common'
-  assert_file_exists "${REPO_ROOT}/tests/open-archiver/compatibility.test.mjs" || return
-  assert_file_exists "${REPO_ROOT}/tests/open-archiver/backup.test.mjs"
+  assert_file_exists "${REPO_ROOT}/tests/compatibility/compatibility.test.mjs"
 }
 
 @test "startup_compatibility: Meilisearch migration and backup v4 source-policy regressions" {
   run node --test --test-reporter=tap \
-    "${REPO_ROOT}/tests/open-archiver/compatibility.test.mjs" \
-    "${REPO_ROOT}/tests/open-archiver/backup.test.mjs"
+    "${REPO_ROOT}/tests/compatibility/compatibility.test.mjs"
 
   assert_success
   assert_output --partial "# fail 0"

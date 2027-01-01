@@ -96,10 +96,9 @@ entryPoints:
         allowEncodedQuestionMark: false
         allowEncodedHash: false
   # Internal-only entrypoint for Prometheus metrics scraping by the host's
-  # collector: vmagent on svlnas, Alloy on svlazext. Not published to the
-  # host; only reachable via the vmagent-frontend and alloy-frontend Docker
-  # networks. An entrypoint-level ipAllowList restricts access to those
-  # subnets (172.30.100.144/29, 172.30.100.8/29) so that no other container on
+  # collector, vmagent. Not published to the host; only reachable via the
+  # vmagent-frontend Docker network. An entrypoint-level ipAllowList restricts
+  # access to that subnet (172.30.100.144/29) so that no other container on
   # a frontend network Traefik joins can scrape /metrics (which exposes router,
   # service, and entrypoint topology). The collectors only request /metrics,
   # so every encoded character is rejected.

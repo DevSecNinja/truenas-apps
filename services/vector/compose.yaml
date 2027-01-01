@@ -3,7 +3,7 @@
 # to the local VictoriaLogs (victoria stack) over the internal victoria-backend
 # network. Docker is reached only through the read-only vector-docker-proxy.
 # vector-journal ships the host's systemd journal the same way. Replaces
-# Alloy's Docker log and journal pipelines on svlnas; svlazext keeps Alloy.
+# Alloy's Docker log and journal pipelines on svlnas.
 # vector-syslog receives TrueNAS's remote syslog on loopback for the
 # middleware and audit logs that bypass the journal.
 
@@ -250,7 +250,7 @@ services:
       - "config.sha256=${CONFIG_HASH:-}"
 
   # Read-only Docker API for Vector's docker_logs source. Same flags as
-  # alloy-docker-proxy, minus NETWORKS (Vector does not query networks).
+  # the retired alloy-docker-proxy, minus NETWORKS (Vector does not query networks).
   # LinuxServer socket-proxy runs as root by design (requires Docker socket access).
   # See: https://github.com/linuxserver/docker-socket-proxy
   # cap_drop: ALL is therefore omitted.

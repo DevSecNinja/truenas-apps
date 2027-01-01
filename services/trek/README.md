@@ -134,24 +134,28 @@ the Dawarich add-on has a dedicated [integration path](#dawarich-integration).
     to `172.30.100.0/29`; port `8444` remains unpublished.
 - Public `trek-rtr` sets `observability.accesslogs=false`. Shared Traefik logs
     `400-599` responses and drops their query strings, but a rejected invitation
-    keeps its `token` in the path (`/api/auth/invite/:token`), and the access
-    log is shipped off the host without redaction. App-level redaction cannot
-    protect proxy logs.
+    keeps its `token` in the path (`/api/auth/invite/:token`), and Vector ships
+    the access log to VictoriaLogs without redaction, where agents can read it
+    (see [Victoria § Data Exposure](victoria.md#data-exposure)). App-level
+    redaction cannot protect proxy logs.
 - Only TREK's public router loses those proxy access diagnostics; other routers
     and shared logging are unchanged. The monitoring entrypoint already disables
     access logs.
 - The `trek` container uses `logging: driver: none`, like Pocket ID. The
     November 22 review of `5.1.4` found that at `LOG_LEVEL=info` TREK logs a
     rate-limited request's full path, including a still-valid
-    `/api/auth/invite/:token`, and Alloy exports container logs without
-    redaction. The `5.2` and `5.3` release notes mention no fix, and the
+    `/api/auth/invite/:token`. Vector ships container logs to the local
+    VictoriaLogs without redaction, where agents can read them through the
+    Victoria MCP servers. The `5.2` and `5.3` release notes mention no fix, and the
     behaviour was not re-reviewed on `5.3.0`. Disabling Traefik access logs
     cannot prevent that application leak.
-    The cost is no `docker logs` output or Grafana Cloud application logs for TREK;
+    The cost is no `docker logs` output or VictoriaLogs application logs for TREK;
     diagnose with the health check, Gatus, and records TREK keeps under `./data/app`,
     which stay local. Re-enable only after upstream path-token redaction is verified.
-    The service also carries `alloy.logs=false`, so Alloy does not retry a tail
-    it cannot read (see [Alloy](alloy.md#alloylogsfalse-opt-out-label)).
+    The service also carries `alloy.logs=false`, a label that keeps its
+    historical name: Vector skips the container instead of retrying a tail it
+    cannot read, and `tests/vector/config.bats` requires the label (see
+    [Vector § Pipeline and Filters](vector.md#pipeline-and-filters)).
 
 Native TREK OIDC sign-in was not live-tested before merge (user decision
 2026-12-12); the logging change is not a claim of blanket log privacy.
@@ -603,7 +607,7 @@ that is expected.
 
 The `dawarich-api-trek` router logs denied or failed calls (for example `401`
 for a wrong API key) in Traefik's logs, and counts successful calls in
-Traefik's Prometheus metrics in Grafana Cloud. TREK sends the API key as an
+Traefik's Prometheus metrics in VictoriaMetrics. TREK sends the API key as an
 `Authorization: Bearer` header, which is never logged. See
 [Internal API observability](../ARCHITECTURE.md#internal-api-observability).
 

@@ -51,7 +51,7 @@ services:
       - ./data:/data
 
   dozzle:
-    image: docker.io/amir20/dozzle:v11.6.2@sha256:eb26b30adc2284e7b1a0ba2aeda78b1665c5271942c4b00c9d68e5a313ea4ac9
+    image: docker.io/amir20/dozzle:v11.6.3@sha256:c72706ef053551396484a067536a9784a1815e80f061c7e57aecdb366932a712
     container_name: dozzle
     # Dozzle is a scratch-based Go binary — no shell or wget inside the image.
     # The binary ships a built-in "healthcheck" subcommand that calls /healthcheck
@@ -196,6 +196,11 @@ services:
       # Without it the proxy answers 403 when the panel opens. POST=0 below
       # still blocks every network change.
       - NETWORKS=1
+      # Read-only GET /system/df: Dozzle 11.6 reads volume sizes and
+      # reclaimable image space (DiskUsage in internal/container/docker/
+      # client.go). Without it the proxy answers 403, which trips the
+      # SocketProxyDenied alert. POST=0 below still blocks every prune.
+      - SYSTEM=1
       # Required: Dozzle streams /containers/{id}/logs. socket-proxy 3.4.3+
       # denies log reads unless ALLOW_LOGS=1, even with CONTAINERS=1.
       - ALLOW_LOGS=1

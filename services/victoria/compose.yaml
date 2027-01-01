@@ -249,6 +249,11 @@ services:
       MCP_AUTH_TOKEN: ${VICTORIA_METRICS_MCP_TOKEN:-}
       # Debug logs MCP request and result payloads.
       MCP_LOG_LEVEL: info
+      # Accept requests without Mcp-Session-Id. The Copilot app sends
+      # some requests without a 2026-07-28 protocol header or _meta, and in
+      # stateful mode mcp-go answers them with 400 Missing session ID
+      # (#1761). jwt-gate and the bearer still authenticate every request.
+      MCP_STATELESS: "true"
       VM_INSTANCE_ENTRYPOINT: http://victoria-metrics:8428
       VM_INSTANCE_TYPE: single
       # Upstream's default list, set explicitly because an empty value would
@@ -345,6 +350,11 @@ services:
       MCP_AUTH_TOKEN: ${VICTORIA_LOGS_MCP_TOKEN:-}
       # Debug logs MCP request and result payloads.
       MCP_LOG_LEVEL: info
+      # Accept requests without Mcp-Session-Id. The Copilot app sends
+      # some requests without a 2026-07-28 protocol header or _meta, and in
+      # stateful mode mcp-go answers them with 400 Missing session ID
+      # (#1761). jwt-gate and the bearer still authenticate every request.
+      MCP_STATELESS: "true"
       VL_INSTANCE_ENTRYPOINT: http://victoria-logs:9428
       # Upstream disables nothing by default; flags shows the server's
       # command-line configuration.

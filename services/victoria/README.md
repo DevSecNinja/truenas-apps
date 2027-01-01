@@ -22,9 +22,12 @@ first change of a series; see [Roadmap](#roadmap).
 - **Agent access.** The owner's desktop Copilot app reads both stores through
     two read-only MCP servers; see [MCP Servers](#mcp-servers). They are a
     blocked candidate until the [Adoption Gate](#adoption-gate) clears.
-- **Metrics and logs are local on svlnas.** Since the cut-overs, svlnas sends
-    no metrics or logs to Grafana Cloud. svlazext keeps Grafana Cloud until it
-    has its own stack.
+- **Metrics and logs are local on svlnas.** svlnas sends no metrics or logs
+    off-site. Grafana Cloud is retired
+    ([#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765)).
+    svlazext has no telemetry while the VM is offline;
+    [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768) tracks
+    its own stack for when it returns.
 
 [vmagent](vmagent.md) writes svlnas metrics to `victoria-metrics` over the
 internal `victoria-backend` network and scrapes `victoria-logs`' `/metrics`
@@ -98,10 +101,11 @@ against fixtures of allowed and denied paths.
 
 #### Monitoring Query Router
 
-`victoria-metrics-query-monitor` serves the Gatus check
+`victoria-metrics-query-monitor` serves the Gatus checks
 `TrueNAS syslog - freshness` (see
-[Vector](vector.md#truenas-syslog-pipeline)) on the `monitoring` entrypoint
-with `chain-no-auth@file`. Its rule is
+[Vector](vector.md#truenas-syslog-pipeline)) and
+`svlnas ECC - uncorrectable errors` (see [Gatus](gatus.md#alerting)) on the
+`monitoring` entrypoint with `chain-no-auth@file`. Its rule is
 ``Host(`victoria-metrics.${DOMAINNAME}`) && Path(`/api/v1/query`) && Method(`GET`)``:
 GET on the exact instant-query path only. `/api/v1/query_range`,
 `/api/v1/export`, the series paths and the admin paths are not routed on
@@ -315,6 +319,14 @@ Facts below were checked against each repository's README and
 - The documentation tool uses an embedded index; there is no runtime docs
     fetch. No telemetry was found in the application source.
 - `MCP_LOG_LEVEL=info`: `debug` would log MCP request and result payloads.
+- `MCP_STATELESS=true`: the servers accept requests without
+    `Mcp-Session-Id`. Requests on the 2026-07-28 protocol carry no session
+    anyway, but the Copilot app also sends requests without the protocol
+    header or `_meta`. In the default stateful mode, mcp-go rejected these
+    with `400 Missing session ID` and the app kept loading (#1761). jwt-gate
+    and the bearer token still authenticate every request, and every tool is
+    a stateless read. `MCP_DISABLE_LOCALHOST_PROTECTION` stays unset, because
+    Traefik connects over `victoria-mcp`, not loopback.
 
 ### How the Gate Works
 
@@ -445,8 +457,7 @@ the Grafana Cloud plan:
     [Sudo Audit Logging and Secret Hygiene](../INFRASTRUCTURE.md#sudo-audit-logging-and-secret-hygiene)).
 - **Journal lines that can quote warehouse rows** are dropped: SQL client
     invocations and every `docker`/`podman` `exec` or `run`, with the same
-    regexes as Alloy's former Grafana Cloud
-    [off-site filter](alloy.md#off-site-filter-for-warehouse-data).
+    regexes as the retired Alloy off-site filter used.
 - **`dccd` lines with a secret-looking assignment** are dropped.
 
 These streams still need care before the MCP servers roll out:
@@ -664,7 +675,7 @@ is also recorded in the
 | Aspect | Decision |
 | - | - |
 | Scope | `./data/metrics` and `./data/logs` |
-| Data value | Telemetry history only. Since the metrics cut-over this is the only copy of svlnas metrics; logs still reach Grafana Cloud. Loss is acceptable but not ideal |
+| Data value | Telemetry history only. Grafana Cloud is retired, so this is the only copy of svlnas metrics and the only shipped copy of svlnas logs. Loss is acceptable but not ideal |
 | Consistency | Both engines are crash-safe, so an atomic ZFS snapshot is a usable recovery point |
 | Coverage | Dataset `vm-pool/apps/services/victoria` in the normal vm-pool layers: periodic ZFS snapshots, cross-pool replication and client-side encrypted Azure Cloud Sync (Task A) |
 | Off-site | **Accepted gap** (owner, 2026-12-20). Task A copies live files without a snapshot, so the Azure copy may be torn and is not a consistent recovery point. It may be unusable after losing both local pools |
@@ -916,13 +927,13 @@ fresh review.
 
 1. **Soak: waived.** Both images are on ghcr.io, so later tags soak through
     the first-seen ledger
-    ([DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger),
+    ([DevSecNinja/release-ledger](https://github.com/DevSecNinja/release-ledger),
     seeded from GitHub release dates; see
     [Contributing](../CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp)).
     The owner waived the soak once for the pinned digests on 2026-12-21 (see
     [Soak Waiver](#soak-waiver)). `renovate.json5` routes both images to
     `custom.first-seen`; the ledger also needs them in its `images.txt`
-    ([DevSecNinja/image-release-ledger#50](https://github.com/DevSecNinja/image-release-ledger/pull/50),
+    ([DevSecNinja/release-ledger#50](https://github.com/DevSecNinja/release-ledger/pull/50),
     pending).
 2. **Exceptions: approved.** The owner approved the jwt-gate metadata routes
     on 2026-12-21 and accepted
@@ -1018,20 +1029,24 @@ On `svlnas`, with the aliases sourced:
 ## Roadmap
 
 <!-- dprint-ignore -->
-!!! note "Not yet implemented"
-    The items below are planned follow-up changes. None of them is part of
-    this stack yet.
+!!! note "Partly implemented"
+    Items 1 and 5 are done. Items 2 and 3 are deferred until the svlazext VM
+    returns. Items 4 and 6 are open.
 
 1. **Done: metrics cut-over on svlnas.** svlnas metrics are written only
     here, over the internal `victoria-backend` network: by Alloy at first, by
     [vmagent](vmagent.md) since #1612.
-2. **PR 3, svlazext stack:** a small stack of its own on svlazext.
-3. **PR 4, svlazext dual-write:** Alloy on svlazext writes to that stack.
+2. **Deferred: svlazext stack.** A small stack of its own on svlazext, when
+    the VM returns. Tracked in [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768).
+3. **Deferred: svlazext collectors.** Vector and vmagent on svlazext write to
+    that stack. Tracked in [#1768](https://github.com/DevSecNinja/truenas-apps/issues/1768).
 4. **In review, blocked candidate: read-only MCP servers (PR 5).** Two MCP
     servers for the owner's desktop agent, behind jwt-gate and Pocket ID
     access tokens; see [MCP Servers](#mcp-servers).
     They cover svlnas only for now, because svlazext has no stack yet.
-5. **PR 6, cutover:** move off Grafana Cloud after the 7-day parity check.
+5. **Done: Grafana Cloud retired
+    ([#1765](https://github.com/DevSecNinja/truenas-apps/issues/1765)).** No
+    parity check, because svlazext is offline.
 6. **Later:** a svlazext heartbeat and `vmalert`.
 
 ## Upgrade Notes

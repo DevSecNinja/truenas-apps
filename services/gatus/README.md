@@ -20,7 +20,7 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 - **Images**: [twinproduction/gatus](https://github.com/TwiN/gatus), [postgres](https://hub.docker.com/_/postgres), [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade), [tiredofit/db-backup](https://github.com/tiredofit/docker-db-backup), [gatus-sidecar](https://github.com/DevSecNinja/gatus-sidecar) (first-party, built from source, see [Sidecar Build](#sidecar-build)), [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy)
 - **User/Group**: `3103:3103` (`svc-app-gatus`)
-- **Networks**: `gatus-frontend` (Traefik-facing, fixed IPAM subnet `172.30.100.0/29`), `gatus-backend` (internal — Postgres, Redis, socket proxy, sidecar)
+- **Networks**: `gatus-frontend` (Traefik-facing, fixed IPAM subnet `172.30.100.0/29`), `gatus-backend` (internal — Postgres, Redis, socket proxy, sidecar), `gatus-metrics` (internal; [vmagent](vmagent.md)'s scrape path to `/metrics` on `:8080`, stored in VictoriaMetrics as job `gatus`; only Gatus and vmagent join it)
 - **Reverse proxy**: Traefik with `chain-no-auth@file` middleware — the status page is intentionally public
 
 ### How Monitoring Works
@@ -47,7 +47,19 @@ At the 1-minute interval used by the static endpoints, an outage must last about
 | `config.yaml` endpoints that merge `endpoint-defaults` or `tcp-udp-defaults` | Email and custom |
 | `config.yaml` endpoints without either anchor (the DNS and ICMP checks) | None |
 | `docker-compose-cd` external endpoint | Email only |
+| `svlnas ECC - uncorrectable errors` | Email and custom, at the first failed check |
 | Sidecar-discovered containers | Only with a `gatus.alerts` label, for example `gatus.alerts=[{"type": "email"}, {"type": "custom"}]` |
+
+`svlnas ECC - uncorrectable errors` runs every 5 minutes and queries
+`sum(increase(node_edac_uncorrectable_errors_total[15m]))` in VictoriaMetrics
+through the `victoria-metrics-query-monitor` router (see
+[Victoria](victoria.md#monitoring-query-router)). It fails on any increase
+and when the counter is missing. It alerts on an increase, not the absolute
+count, because the counter resets at boot and the `ie31200_edac` driver on
+the svlnas board can log spurious bursts after a cold boot
+([#1643](https://github.com/DevSecNinja/truenas-apps/issues/1643)). A single
+error stays in the 15-minute window for three checks, so this endpoint
+alerts at the first failed check instead of the default five.
 
 A sidecar endpoint without `gatus.alerts` still appears on the status page but never notifies anyone. For routed services, the coverage check in `tests/monitoring/routers.bats` fails CI when the label is missing; see [Architecture](../ARCHITECTURE.md#gatus-internal-monitoring-entrypoint) for the exact rule and the allowlist.
 
@@ -76,7 +88,16 @@ Vector ships these logs to the local VictoriaLogs. In the VictoriaLogs UI, run t
 {host="svlnas", container="gatus"} ~"(?i)alert|email|smtp"
 ```
 
-No alert lines during an outage usually means the endpoint never reached 5 consecutive failures, or it has no alerts configured.
+At `GATUS_LOG_LEVEL=WARN` (see [Logging](#logging)) the log still shows each "Sending initial/reminder ... alert ... has been TRIGGERED" attempt and every send failure, but not resolved notifications. With `INFO` set, no alert lines during an outage usually means the endpoint never reached 5 consecutive failures, or it has no alerts configured.
+
+### Logging
+
+The `gatus` service sets `GATUS_LOG_LEVEL=WARN`. Upstream accepts `DEBUG`, `INFO`, `WARN`, `ERROR` and `FATAL`, with `INFO` as the default. At `INFO` Gatus writes one `[watchdog.executeEndpoint] Monitored ... success=...` line per check run, about 76k lines a day.
+
+- **Dropped**: Gatus's leveled `INFO` output. That covers the per-check lines, including failed checks (`success=false`, about 1,040 in 7 days), the leveled "Sending ... alert because alert for endpoint with key=... has been TRIGGERED" line and the "... has been RESOLVED" line.
+- **Kept**: `WARN` and `ERROR` lines, such as "Canceling current execution" on config reloads, "Not sending alert ... because the provider wasn't configured properly", "Failed to send an alert" and storage errors. Also kept is the "Sending initial/reminder ... alert because alert for endpoint=... has been TRIGGERED" line: v5.38.0 writes it with the standard library `log.Printf`, which `GATUS_LOG_LEVEL` does not filter.
+
+Check results remain in the Gatus UI, the PostgreSQL storage and the `/metrics` endpoint (`metrics: true` in `config/config.yaml`), and alerts are still delivered. A vmagent scrape job for `/metrics` is planned separately. To debug, set `GATUS_LOG_LEVEL=INFO` or `DEBUG` temporarily and redeploy.
 
 ### Sidecar Build
 
@@ -93,12 +114,12 @@ Keep the Renovate comment directly above `build:` when editing the compose file,
 
 | Container | Role |
 | - | - |
-| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) |
+| `gatus-init` | One-shot init: copies `config/config.yaml` → `data/sidecar-config/` (config mounted `:ro`) and hands the directory and `gatus-sidecar.yaml` to `3103` |
 | `gatus` | Uptime monitor and status page |
 | `gatus-db-upgrade` | One-shot: pgautoupgrade for automatic Postgres major version upgrades |
 | `gatus-db` | PostgreSQL database for historical uptime data |
 | `gatus-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`) |
-| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy |
+| `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy (runs as `3103:3103`, after `gatus-init`) |
 | `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access |
 
 ### Config Management

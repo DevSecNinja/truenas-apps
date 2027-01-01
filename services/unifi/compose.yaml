@@ -12,7 +12,7 @@ services:
   # MongoDB starts as root and uses gosu to switch to the mongodb user during
   # startup. cap_drop: ALL would break that privilege transition.
   unifi-db:
-    image: docker.io/library/mongo:8.3.17@sha256:a387ca714af4a646dc05ae2006998315875726f93be45fe83be5f7076b636afa
+    image: docker.io/library/mongo:8.3.18@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236
     container_name: unifi-db
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -43,6 +43,15 @@ services:
     volumes:
       - ./data/db:/data/db
       - ./config/init-mongo.sh:/docker-entrypoint-initdb.d/init-mongo.sh:ro
+    # --quiet drops the connection accepted, ended and client metadata lines.
+    # mongod always enables WiredTiger checkpoint_progress, which logs several
+    # lines per 60 s checkpoint at Info, so logComponentVerbosity cannot hide
+    # them. This verbose list keeps recovery and compaction progress and omits
+    # checkpoint progress. Warnings and errors are unaffected.
+    command:
+      - "mongod"
+      - "--quiet"
+      - "--wiredTigerEngineConfigString=verbose=[recovery_progress:1,compact_progress:1]"
     healthcheck:
       test:
         - "CMD"
