@@ -328,7 +328,11 @@ They are not loaded anywhere yet.
     last 6 hours, while more than half of those minutes had no I/O at all.
     That pattern is a trickle of small accesses that keeps the disk from
     sleeping. A scrub, backup or other real workload has I/O in most minutes
-    and does not fire it.
+    and does not fire it. It also needs at least 380 of the 390 one-minute
+    scrapes in the last 6.5 hours (the 6-hour window plus its 30-minute
+    lookback). A disk with less than about 6 hours 20 minutes of data, for
+    example after a replacement, cannot fire it on partial history, and a
+    longer scrape gap suppresses it instead of firing.
 
 ```yaml
 ---
@@ -356,6 +360,8 @@ groups:
           sum_over_time((sum by (host, device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[30m])) == bool 0)[6h:1m]) == 0
           and
           avg_over_time((sum by (host, device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[1m])) == bool 0)[6h:1m]) > 0.5
+          and on (host, device)
+          count_over_time(node_disk_reads_completed_total{host="svlnas", device=~"sd[bc]"}[6h30m]) >= 380
         labels:
           severity: warning
         annotations:
@@ -380,15 +386,38 @@ groups:
 
 ### Validation
 
+Live on svlnas, 2027-01-01, with data since 2026-12-21:
+
+| Disk | Idle h/day | Standby h/day (inferred) | Spin-ups/day (inferred) | `DiskKeptAwake` |
+| - | - | - | - | - |
+| `sdb` | 20.9 to 22.6 | 6.8 to 9.3 | 20 to 23 | Never |
+| `sdc` | 20.9 to 22.6 | 6.8 to 9.3 | 20 to 23 | Never |
+| `nvme0n1` | 0 | 0 | 0 | Not selected |
+
+The daily values are the ten 24-hour windows ending at midnight UTC from
+2026-12-23 to 2027-01-01. `sdb` and `sdc` form a mirror and show identical
+counts. `nvme0n1` has I/O almost every minute, as expected for the apps
+pool. With the default threshold of 12, `DiskSpinUpsHigh` would have fired
+on every one of those days. Decide the HDD Standby timeout and the
+threshold before the rule is loaded. `DiskKeptAwake`, evaluated every
+30 minutes from 2026-12-22 to 2027-01-01, never fired. In the last 9 days,
+four evaluations had 6 hours
+without standby, but at most 13.6% of their minutes were idle: real work,
+not a trickle. The scrape-coverage guard never dropped below 389 of 390
+samples in those 9 days, so it only suppresses the rule on missing data.
+
 Synthetic, 2027-01-01: 26 hours of per-minute counters for four disks (one
 burst per hour, a burst every 10 minutes, constant I/O and random blocks)
 were imported into a local VictoriaMetrics v1.159.0, and every query above
 returned exactly the values of a brute-force reference calculation. A
 `vmalert-tool` v1.159.0 unit test of the rule file above fired
 `DiskSpinUpsHigh` for 24 wake-ups a day and `DiskKeptAwake` for a burst every
-10 minutes, and neither for 8 wake-ups a day or constant I/O. A local
-node_exporter 1.13.1 confirmed the metric names and that `node_disk_info`
-keeps `rotational` without udev. Live validation on svlnas is pending.
+10 minutes. Neither fired for 8 wake-ups a day, constant I/O, a burst every
+10 minutes with only 6 hours of data, or a 40-minute scrape gap while the
+disk was idle. Without the coverage guard, `DiskKeptAwake` did fire on the
+6-hour case. A local node_exporter 1.13.1
+confirmed the metric names and that `node_disk_info` keeps `rotational`
+without udev.
 
 ## Known Limitations
 
