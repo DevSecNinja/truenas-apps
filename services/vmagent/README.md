@@ -260,6 +260,136 @@ Validated on 2026-12-22:
 | Added: node_exporter's own process metrics | `go_*`, `process_*`, `promhttp_*` |
 | Only in Alloy's older embedded library | `node_memory_Balloon`, `node_memory_FileHugePages`, `node_memory_FilePmdMapped`, `node_memory_Hugetlb`, `node_memory_KReclaimable`, `node_memory_SecPageTables`, `node_memory_Unaccepted` (see [Known Limitations](#known-limitations)) |
 
+## Disk Sleep
+
+The archive-pool HDDs (`sdb` and `sdc`) can spin down through TrueNAS's
+HDD Standby setting. node_exporter does not read a disk's power state, so
+these queries infer it from the `diskstats` counters that are already
+collected: a disk that completes no reads or writes for the standby timeout
+is counted as asleep, and its next completed I/O as a spin-up. `sda` (boot
+SSD) and `nvme0n1` never spin down; they are useful only for comparison.
+Tracked in [#1918](https://github.com/DevSecNinja/truenas-apps/issues/1918),
+part of [#158](https://github.com/DevSecNinja/truenas-apps/issues/158).
+
+**Defaults, pending the owner.** Which disks should sleep and the HDD
+Standby timeout are still open. The queries and rules assume a 30-minute
+timeout (the `[30m]` windows) and the rules select `sdb` and `sdc`. Change
+both once that is decided.
+
+### Queries
+
+Run them in the VictoriaMetrics UI
+(`https://victoria-metrics.${DOMAINNAME}/vmui/`) as instant queries. The
+daily values cover the 24 hours before the query time.
+
+Seconds since each disk's last completed I/O. A disk with no I/O for a whole
+day returns no value:
+
+```text
+time() - max by (device) (tlast_change_over_time({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[1d]))
+```
+
+Idle hours per day, counted in minutes without a completed read or write:
+
+```text
+sum_over_time((sum by (device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[1m])) == bool 0)[1d:1m]) / 60
+```
+
+Estimated standby hours per day: minutes in which the previous 30 minutes
+had no I/O. The first 30 minutes of each idle stretch are the timeout itself
+and are not counted:
+
+```text
+sum_over_time((sum by (device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[30m])) == bool 0)[1d:1m]) / 60
+```
+
+Spin-ups per day: minutes with I/O after at least 30 minutes without any:
+
+```text
+sum_over_time((
+    (sum by (device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[1m])) > bool 0)
+  * (sum by (device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas"}[30m] offset 1m)) == bool 0)
+)[1d:1m])
+```
+
+### Draft Alert Rules
+
+These two rules are ready to add as
+`services/alerting/config/rules/metrics/disk-sleep.yml` once the Alerting
+stack ([#1660](https://github.com/DevSecNinja/truenas-apps/pull/1660),
+[#1661](https://github.com/DevSecNinja/truenas-apps/pull/1661)) has merged.
+They are not loaded anywhere yet.
+
+- `DiskSpinUpsHigh` fires when an HDD spun up more than 12 times in the last
+    24 hours. Each spin-up wears the motor and heads, so frequent short naps
+    can cost more than staying awake. Compare the count with the disk's rated
+    start-stop cycles before changing the threshold.
+- `DiskKeptAwake` fires when an HDD never had 30 minutes without I/O in the
+    last 6 hours, while more than half of those minutes had no I/O at all.
+    That pattern is a trickle of small accesses that keeps the disk from
+    sleeping. A scrub, backup or other real workload has I/O in most minutes
+    and does not fire it.
+
+```yaml
+---
+# Disk sleep on svlnas, inferred from node_exporter diskstats (issue #1918).
+# A disk counts as asleep after 30 minutes without a completed read or
+# write. The 30-minute timeout, the disks and the thresholds are defaults
+# until the owner picks the HDD Standby timeout and the disks that sleep.
+groups:
+  - name: disk-sleep
+    interval: 5m
+    rules:
+      - alert: DiskSpinUpsHigh
+        expr: |
+          sum_over_time((
+              (sum by (host, device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[1m])) > bool 0)
+            * (sum by (host, device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[30m] offset 1m)) == bool 0)
+          )[1d:1m]) > 12
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.device }} spun up {{ $value }} times in 24 hours"
+          description: "Something wakes the disk after each standby; see Disk Sleep in the vmagent README."
+      - alert: DiskKeptAwake
+        expr: |
+          sum_over_time((sum by (host, device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[30m])) == bool 0)[6h:1m]) == 0
+          and
+          avg_over_time((sum by (host, device) (increase({__name__=~"node_disk_(reads|writes)_completed_total", host="svlnas", device=~"sd[bc]"}[1m])) == bool 0)[6h:1m]) > 0.5
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.device }} has not reached standby in 6 hours"
+          description: "Small, scattered I/O keeps the disk awake; see Disk Sleep in the vmagent README."
+```
+
+### Limits
+
+- **Inferred, not measured.** The queries assume standby works. A disk
+    with standby off stays awake however long it is idle, and SMART or
+    `hdparm` commands can wake a disk without a completed read or write, so
+    `diskstats` does not show them. Step 2, only if needed, reads the real
+    state with `smartctl -n standby`.
+- **One-minute resolution.** vmagent scrapes every 60 seconds, so idle and
+    standby times are whole minutes and shorter gaps between I/O are not
+    visible.
+- **Device names can move.** Without udev (see
+    [Known Limitations](#known-limitations)), `node_disk_info` has no model or
+    serial, only `rotational`. `sdb` and `sdc` can change after a reboot or a
+    disk replacement, so check the names before trusting a per-disk result.
+
+### Validation
+
+Synthetic, 2027-01-01: 26 hours of per-minute counters for four disks (one
+burst per hour, a burst every 10 minutes, constant I/O and random blocks)
+were imported into a local VictoriaMetrics v1.159.0, and every query above
+returned exactly the values of a brute-force reference calculation. A
+`vmalert-tool` v1.159.0 unit test of the rule file above fired
+`DiskSpinUpsHigh` for 24 wake-ups a day and `DiskKeptAwake` for a burst every
+10 minutes, and neither for 8 wake-ups a day or constant I/O. A local
+node_exporter 1.13.1 confirmed the metric names and that `node_disk_info`
+keeps `rotational` without udev. Live validation on svlnas is pending.
+
 ## Known Limitations
 
 - **Network interfaces show the container, not the host.** node_exporter runs
