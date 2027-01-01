@@ -877,8 +877,13 @@ vulnerabilities:
   # HIGH CVEs and no CRITICAL; the third fixable HIGH (setuptools) is a false
   # positive from pip's vendored SBOM. The glibc purls match the vector-journal
   # entry above; this entry carries Apprise's own reasoning and expiry.
+  # `paths` pins both entries to the OS result of this exact digest (Trivy
+  # matches it against the scan target), so they never widen another image's
+  # suppression and a new digest is reported again.
   # Approval record in services/apprise/README.md.
   - id: CVE-2026-136270
+    paths:
+      - "docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f (debian 13.8)"
     purls:
       - "pkg:deb/debian/libc-bin@2.41-12%2Bdeb13u5?arch=amd64&distro=debian-13.8"
       - "pkg:deb/debian/libc6@2.41-12%2Bdeb13u5?arch=amd64&distro=debian-13.8"
@@ -902,6 +907,8 @@ vulnerabilities:
     risk: low
     expired_at: 2027-03-30
   - id: CVE-2026-150246
+    paths:
+      - "docker.io/caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f (debian 13.8)"
     purls:
       - "pkg:deb/debian/login.defs@4.17.4-2%2Bdeb13u1?arch=all&distro=debian-13.8&epoch=1"
       - "pkg:deb/debian/passwd@4.17.4-2%2Bdeb13u1?arch=amd64&distro=debian-13.8&epoch=1"

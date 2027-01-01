@@ -77,7 +77,7 @@ render() {
     assert_output '[true,true,null]'
 
     run grep -E '^acl apprise_sites ' "${REPO_ROOT}/services/apprise/config/squid/squid.conf"
-    assert_output 'acl apprise_sites dstdomain slack.com'
+    assert_output 'acl apprise_sites dstdomain -n slack.com'
 }
 
 @test "apprise_compose: the only Traefik router is the monitoring health check" {

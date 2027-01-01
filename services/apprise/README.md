@@ -214,7 +214,9 @@ run locally.
 ## Egress
 
 `apprise-egress-proxy` allows only `CONNECT` to `slack.com:443` at a public
-address. It logs only refused requests, with method, domain and port, never a
+address. The domain ACL uses `dstdomain -n`, so Squid matches only the
+requested hostname and never a reverse-DNS name: an IP-literal `CONNECT` whose
+PTR record claims `slack.com` is refused. It logs only refused requests, with method, domain and port, never a
 path. Apprise posts to `https://slack.com/api/chat.postMessage` with the token
 in an `Authorization: Bearer` header inside the TLS tunnel, so the proxy never
 sees the token.
@@ -471,7 +473,8 @@ The owner approved both exceptions on 2026-12-31 (decision D295): "D295
 apprise image exceptio approved". They cover only the pinned digest and the
 listed package versions, and they end on 2027-03-30 or with the next upstream
 release, whichever comes first. `.trivyignore.yaml` carries the matching
-entries, scoped by purl.
+entries, scoped by purl and by `paths` to this digest's OS scan target, so they
+never cover another image.
 
 ```text
 Status:            APPROVED BY OWNER 2026-12-31 (decision D295)
