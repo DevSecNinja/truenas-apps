@@ -1106,6 +1106,45 @@ OpenClaw and Home Assistant share the external `openclaw-home-assistant` interna
     and its containers cannot reach VLAN50 before setting
     `HOME_ASSISTANT_TOKEN`.
 
+### Trusted Proxies and Static Addresses
+
+Behind Traefik, an app sees Traefik as the TCP peer and the real client only in
+`X-Forwarded-For`. An app that trusts that header from any peer lets every
+other container on the network claim any client IP. Pin Traefik's address
+**only** for apps that use the client IP for a security decision: login rate
+limits or lockouts, IP bans, trusted networks, or audit logs. For those apps:
+
+1. Pin the app's Traefik-facing network to a free `/29` from `172.30.100.0/24`
+    (see [Fixed Subnets](#fixed-subnets); check open pull requests too), with
+    `ip_range` set to the lower `/30`, so Docker's dynamic addresses stay at
+    base + 1 to + 3.
+2. Give Traefik a static `ipv4_address` of base + 6 on that network, outside the
+    dynamic range.
+3. Trust exactly that address in the app. Do not use `true`, a hop count,
+    `172.16.0.0/12` or the whole subnet: each also trusts other peers.
+4. Add a test that checks the app setting, Traefik's `ipv4_address` and the
+    IPAM together, and fails if they drift apart.
+5. On an existing network this is an IPAM change: the pull request states that
+    scheduled DCCD is paused before merge (see
+    [Recreating Networks After a Configuration Change](#recreating-networks-after-a-configuration-change)).
+
+Leave every other app on Docker's dynamic subnet and its default proxy
+settings. A pin costs a `/29` and a network recreation, and it adds nothing when
+the app ignores the client IP. The same static-address pattern also serves the
+`ClientIP` matchers of the [Internal API gateway](#internal-api-gateway)
+consumer networks below.
+
+| App | Network | Subnet | Traefik | Trusted by |
+| - | - | - | - | - |
+| jwt-gate | `jwt-gate-frontend` | `172.30.100.152/29` | `172.30.100.158` | `trusted_proxies` in `services/jwt-gate/config/jwt-gate.json` |
+| OpenClaw | `openclaw-frontend` | `172.30.100.24/29` | `172.30.100.30` | `gateway.trustedProxies` |
+| changedetection.io | `changedetection-frontend` | `172.30.100.8/29` | `172.30.100.14` | `USE_X_SETTINGS_TRUSTED_PROXIES` ([#1924](https://github.com/DevSecNinja/truenas-apps/pull/1924)) |
+| Pocket ID | `pocket-id-frontend` | `172.30.100.248/29` | `172.30.100.254` | `TRUST_PROXY` ([#1933](https://github.com/DevSecNinja/truenas-apps/pull/1933)) |
+| Immich | `immich-ingress` | `172.30.100.240/29` | `172.30.100.246` | `IMMICH_TRUSTED_PROXIES` ([#1934](https://github.com/DevSecNinja/truenas-apps/pull/1934)) |
+| Home Assistant | `home-assistant-frontend` | `172.30.100.232/29` | `172.30.100.238` | Trusted proxies in the UI (Settings > System > Network) ([#1935](https://github.com/DevSecNinja/truenas-apps/pull/1935)) |
+
+The last four rows take effect when their pull requests merge.
+
 ### Internal API gateway
 
 The Internal API gateway lets internal services call allowlisted provider API
