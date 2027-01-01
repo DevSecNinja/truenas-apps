@@ -927,13 +927,13 @@ fresh review.
 
 1. **Soak: waived.** Both images are on ghcr.io, so later tags soak through
     the first-seen ledger
-    ([DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger),
+    ([DevSecNinja/release-ledger](https://github.com/DevSecNinja/release-ledger),
     seeded from GitHub release dates; see
     [Contributing](../CONTRIBUTING.md#enforcing-the-soak-without-a-trusted-timestamp)).
     The owner waived the soak once for the pinned digests on 2026-12-21 (see
     [Soak Waiver](#soak-waiver)). `renovate.json5` routes both images to
     `custom.first-seen`; the ledger also needs them in its `images.txt`
-    ([DevSecNinja/image-release-ledger#50](https://github.com/DevSecNinja/image-release-ledger/pull/50),
+    ([DevSecNinja/release-ledger#50](https://github.com/DevSecNinja/release-ledger/pull/50),
     pending).
 2. **Exceptions: approved.** The owner approved the jwt-gate metadata routes
     on 2026-12-21 and accepted
