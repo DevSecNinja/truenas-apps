@@ -48,15 +48,10 @@ set -euo pipefail
 # renovate: datasource=docker depName=docker.io/library/postgres
 POSTGRES_IMAGE="docker.io/library/postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
 # renovate: datasource=docker depName=docker.io/nfrastack/db-backup
-DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.2.0@sha256:947ca860df6379ea85863985c0e3c10b66ac37fb08d81b37cd47244f782c8c54"
-# 5.2.0 opens an execution journal in its state directory: the config value,
-# then DBBACKUP_HOME, then /var/lib/dbb if writable, else $HOME/.local/state/dbb.
-# DBBACKUP_USER keeps HOME=/root, so a non-root run fails with "mkdir
-# /root/.local: permission denied", and journal.enabled: false panics instead
-# (nfrastack/db-backup#616, #617). Point the state directory at a path every
-# backup identity can write.
-# https://github.com/nfrastack/db-backup/blob/5.2.0/src/internal/config/config.go
-DBBACKUP_HOME_DIR="/tmp/dbb"
+DB_BACKUP_V5_IMAGE="docker.io/nfrastack/db-backup:5.2.2@sha256:fe54b1c114a108b792f4f63c15e4b2c986d73800c06e7cc2b072ebf41b994ec6"
+# Since 5.2.1 the entrypoint keeps the execution journal in STATE_PATH
+# (default /backup/.dbb) and exports it as DBBACKUP_HOME, so non-root runs no
+# longer need a DBBACKUP_HOME override (nfrastack/db-backup#616, #617).
 
 # Used only when age is not on PATH (the TrueNAS host). Renovate bumps the
 # version; update AGE_SHA256 from the release's linux-amd64 asset digest.
@@ -222,7 +217,7 @@ run_backup() {
     shift 4
     BACKUP_RC=0
     docker run --rm --name "${PREFIX}-${name}" "${LABELS[@]}" \
-        -e MODE=MANUAL -e MANUAL_RUN_FOREVER=FALSE -e SETUP_TYPE=MANUAL -e DBBACKUP_HOME="${DBBACKUP_HOME_DIR}" \
+        -e MODE=MANUAL -e MANUAL_RUN_FOREVER=FALSE -e SETUP_TYPE=MANUAL \
         -e DB_BACKUP_AGE_RECIPIENT="${AGE_RECIPIENT}" -e DB_PASS="${pass}" \
         -v "${config}:/config/db-backup.yml:ro" -v "${backup_dir}:/backup" \
         "$@" "${DB_BACKUP_V5_IMAGE}" >"${LOG_DIR}/${name}.log" 2>&1 || BACKUP_RC=$?
@@ -238,7 +233,7 @@ expect_one_successful_run() {
     started="$(grep -c 'job=db01 type=backup status=started' "${log}" || true)"
     completed="$(grep -c 'job=db01 type=backup status=complete ' "${log}" || true)"
     failed="$(grep -c -e 'status=fail' -e '\[ERROR\] session=' "${log}" || true)"
-    # Logged when the journal can't open (non-root without DBBACKUP_HOME) or is disabled.
+    # Logged when the execution journal can't open or is disabled (#616, #617).
     journal="$(grep -c 'execution journal' "${log}" || true)"
     if [ "${started}" != 1 ] || [ "${completed}" != 1 ] || [ "${failed}" != 0 ] || [ "${journal}" != 0 ]; then
         cat "${log}" >&2

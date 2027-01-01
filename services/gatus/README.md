@@ -18,7 +18,7 @@ You need to know when services go down — ideally before users notice. Gatus mo
 
 ## Architecture
 
-- **Images**: [twinproduction/gatus](https://github.com/TwiN/gatus), [postgres](https://hub.docker.com/_/postgres), [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade), [tiredofit/db-backup](https://github.com/tiredofit/docker-db-backup), [gatus-sidecar](https://github.com/DevSecNinja/gatus-sidecar) (first-party, built from source, see [Sidecar Build](#sidecar-build)), [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy)
+- **Images**: [twinproduction/gatus](https://github.com/TwiN/gatus), [postgres](https://hub.docker.com/_/postgres), [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade), [nfrastack/db-backup](https://github.com/nfrastack/db-backup), [gatus-sidecar](https://github.com/DevSecNinja/gatus-sidecar) (first-party, built from source, see [Sidecar Build](#sidecar-build)), [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy)
 - **User/Group**: `3103:3103` (`svc-app-gatus`)
 - **Networks**: `gatus-frontend` (Traefik-facing, fixed IPAM subnet `172.30.100.0/29`), `gatus-backend` (internal — Postgres, Redis, socket proxy, sidecar), `gatus-metrics` (internal; [vmagent](vmagent.md)'s scrape path to `/metrics` on `:8080`, stored in VictoriaMetrics as job `gatus`; only Gatus and vmagent join it)
 - **Reverse proxy**: Traefik with `chain-no-auth@file` middleware — the status page is intentionally public
@@ -118,7 +118,7 @@ Keep the Renovate comment directly above `build:` when editing the compose file,
 | `gatus` | Uptime monitor and status page |
 | `gatus-db-upgrade` | One-shot: pgautoupgrade for automatic Postgres major version upgrades |
 | `gatus-db` | PostgreSQL database for historical uptime data |
-| `gatus-db-backup` | One-shot nightly backup sidecar (restarted by `dccd.sh`) |
+| `gatus-db-backup` | One-shot nfrastack/db-backup v5 sidecar (pilot), started by each full `dccd.sh` deployment; see [Database Backup](#database-backup) |
 | `gatus-sidecar` | Auto-generates monitoring config from Docker labels via socket proxy (runs as `3103:3103`, after `gatus-init`) |
 | `gatus-docker-proxy` | LinuxServer socket-proxy — read-only Docker API access |
 
@@ -128,7 +128,74 @@ The main `config/config.yaml` is git-tracked and copied into `data/sidecar-confi
 
 ### Database Backup
 
-`gatus-db-backup` uses `tiredofit/db-backup` in `MODE=MANUAL` with `MANUAL_RUN_FOREVER=FALSE` — it runs one backup and exits. Backups are ZSTD-compressed, SHA1-checksummed, AES-encrypted with `DB_ENC_PASSPHRASE`, and retained for 48 hours.
+`gatus-db-backup` is the nfrastack/db-backup v5 pilot for [#80](https://github.com/DevSecNinja/truenas-apps/issues/80). It runs in `MODE=MANUAL` with `MANUAL_RUN_FOREVER=FALSE`: each full `dccd.sh` deployment starts one backup run and the container exits. It has no `backup-now` command, because that would start a second run. Backup cadence follows the dccd cron; see [How They Run](../BACKUP.md#how-they-run).
+
+**Status:** configured. Evidence is synthetic only; host verification is pending (see [Host Verification](#host-verification)).
+
+| Setting | Value |
+| - | - |
+| Image | `docker.io/nfrastack/db-backup:5.2.2`, digest-pinned |
+| Config | `config/db-backup.yml`, mounted read-only (`SETUP_TYPE=MANUAL`, `LOG_TYPE=console`) |
+| Job | `db01`: one PostgreSQL connection to `gatus-db`, database `gatus`, dumped in a single snapshot transaction; the `dccd.backup-jobs=01` label matches it |
+| Compression | zstd |
+| Encryption | AGE to `DB_BACKUP_AGE_RECIPIENT`, the shared post-quantum public recipient in `services/shared/env/db-backup.env` |
+| Checksum | SHA1, recorded in a `.json` sidecar with `compressed_sha1`, `uncompressed_sha1`, `status` and `encryption.recipients` |
+| Retention | 2880 minutes (48 hours) |
+| Output | `backups/db-backup/postgres-gatus-gatus_db-full-YYYYMMDD-HHMMSS.sql.zst.age` plus its `.json` sidecar |
+| State | `backups/db-backup/.dbb/` (mode `700`): the execution journal `dbb.db` and `stats.json` |
+| Identity | `gatusbackup` (`3103:3103`), created by `CONTAINER_INIT_PRE_COMMAND` |
+| Network | `gatus-backend` only (internal, no egress) |
+| Version check | Disabled (`check_new_version.enabled: false`) |
+| Hardening | `cap_drop: ALL` plus `CHOWN`, `FOWNER`, `DAC_OVERRIDE`, `SETUID` and `SETGID`; `no-new-privileges`; the root filesystem stays writable because the init step writes `/etc` |
+| Health check | `/app/dbb version` with `start_period: 60s` and `start_interval: 1s` ([#1513](https://github.com/DevSecNinja/truenas-apps/issues/1513)) |
+
+- **No email notifications.** The sidecar joins only the internal `gatus-backend` network, so the SMTP settings of the old v4 sidecar could never reach a mail server. A failed run surfaces through `dccd.sh -B`, which fails the deployment and reports it to the Gatus `docker-compose-cd` endpoint.
+- **Key custody.** The matching private identity (`AGE-SECRET-KEY-PQ-1...`) is held in 1Password only, and there is no break-glass key. Losing that entry makes every v5 artifact unrecoverable. The owner accepted this risk on 2027-01-01. Never copy the identity to svlnas.
+- **Historical v4 artifacts.** Dumps written before the pilot are tiredofit v4 `.sql.zst.gpg` files encrypted with `DB_ENC_PASSPHRASE`. Keep the passphrase until they age out: 48 hours locally, longer in snapshots, replication and off-site copies. Decrypt them with the GPG steps in [Restore a Database Dump](../BACKUP.md#restore-a-database-dump).
+- **Rollback.** Revert the pilot's `gatus-db-backup` change to the v4 service definition (`tiredofit/db-backup:4.1.100` with `DB_ENC_PASSPHRASE`).
+- **Updates.** Renovate offers this sidecar v5 updates only, grouped as `db-backup v5` with the `merge: manual` label.
+- **Image review.** Upstream maintenance is **Partial (medium confidence)**, reviewed 2027-01-01. See [db-backup v5 Image Review](../BACKUP.md#db-backup-v5-image-review) for the scan, the digest soak and the decision.
+
+#### Synthetic Evidence
+
+Recorded 2027-01-01 with local rootless Podman 5.8.6 on Windows, Docker Compose v5.4.0 and a throwaway post-quantum key. This is not host evidence.
+
+- The actual compose file (`gatus-db-upgrade`, `gatus-db`, `gatus-db-backup`) and `config/db-backup.yml`: `up -d --wait` returned `0`. The sidecar became healthy and exited `0`, with one `status=started` and one `status=complete` for `job=db01`, no error or execution-journal lines, and the version check logged as disabled.
+- Permissions: the artifact was `600 3103:3103`; the backup directory and `.dbb` were `700 3103:3103`. No plaintext file was written.
+- The `dccd.sh` `verify_v5_artifacts` helper, run verbatim in the sidecar's image with `--volumes-from ...:ro --network none`, returned OK. The 1959-character recipient matched the env file.
+- age 1.4.0 decrypted the artifact with the throwaway identity and both SHA1s matched. The dump restored into a fresh PostgreSQL 18.7 with its sentinel row, bigint extremes, 5000 rows and foreign key intact.
+- A second run against the existing output directory succeeded and left two artifacts. A wrong database password exited `1` with `status=failed`.
+- Capabilities, each dropped in turn: without `CHOWN`, `DAC_OVERRIDE`, `SETUID` or `SETGID` the run fails; without `FOWNER` it succeeds but leaves `.dbb` at `755` instead of `700`.
+- Caveat: Podman probes health immediately, while Docker waits for the first probe, which is why `start_interval: 1s` is set. This is not yet verified on the TrueNAS host's Docker and Compose.
+
+#### Host Verification
+
+Host evidence: none. Nothing has run on svlnas. The owner completes these steps after merge:
+
+1. After the next `dccd-all`, which runs `dccd.sh -B` by default: one fresh `.sql.zst.age` artifact in `services/gatus/backups/db-backup/` whose JSON sidecar lists exactly the recipient in `services/shared/env/db-backup.env`, and a green `dccd.sh -B` backup check.
+2. A restore test with the owner's 1Password identity, following [Restore](#restore).
+
+#### Restore
+
+Decrypt only on a trusted machine, never on the host, and never copy the identity to svlnas. For the generic steps, see [Restore a Database Dump](../BACKUP.md#restore-a-database-dump).
+
+1. Copy the artifact and its `.json` sidecar from `services/gatus/backups/db-backup/` to the trusted machine.
+2. Save the identity from 1Password to a temporary file and decrypt with age 1.3 or later:
+
+    ```sh
+    mise exec age@1.4.0 -- age -d -i <identity file> -o gatus.sql.zst <artifact>.sql.zst.age
+    ```
+
+3. Verify the checksums from the `.json` sidecar and decompress:
+
+    ```sh
+    sha1sum gatus.sql.zst   # must match checksums.compressed_sha1
+    zstd -d gatus.sql.zst
+    sha1sum gatus.sql       # must match checksums.uncompressed_sha1
+    ```
+
+4. Load `gatus.sql` with `psql` into a scratch PostgreSQL 18 instance, never the live `gatus-db`, and check the row counts.
+5. Delete `gatus.sql.zst`, `gatus.sql` and the identity file.
 
 ## Secrets
 
@@ -136,8 +203,10 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 - `DOMAINNAME` — base domain for Traefik routing
 - `GATUS_DB_PASSWORD` — PostgreSQL password
-- `DB_ENC_PASSPHRASE` — encryption passphrase for database backups
+- `DB_ENC_PASSPHRASE` — decrypts only the pre-pilot tiredofit v4 `.sql.zst.gpg` backups; keep it until they age out (see [Database Backup](#database-backup))
 - `NOTIFICATIONS_EMAIL_*` — SMTP settings for alert emails
+
+The backup's public AGE recipient, `DB_BACKUP_AGE_RECIPIENT`, lives in `services/shared/env/db-backup.env`. It can only encrypt, so it is not a secret: the file is plain text and not in SOPS.
 
 ## First-Run Setup
 

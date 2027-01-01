@@ -89,6 +89,23 @@
       allowedVersions: "/^4\\./",
     },
     {
+      // The Gatus pilot (#80) runs v5 with the config the v5 CI restore test
+      // exercises. One PR bumps both, so CI tests the image Gatus will run,
+      // and the owner reviews it: v5 still changes logs and journal behavior
+      // between releases.
+      description: "Update the Gatus db-backup v5 pilot and the v5 restore test together, with manual review",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/nfrastack/db-backup"],
+      matchFileNames: [
+        "services/gatus/compose.yaml",
+        "scripts/gha-backup-restore-test-v5.sh",
+      ],
+      allowedVersions: "/^5\\./",
+      groupName: "db-backup v5",
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
       // Upstream moved to docker.io/nfrastack/db-backup and removed every
       // versioned tag from this name (only `latest` is left), so Renovate
       // can't resolve a digest and the dashboard reports a lookup failure,

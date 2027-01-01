@@ -185,6 +185,27 @@ test("renovate_compatibility: actual allowedVersions accepts v4 and rejects v5 a
     }
 });
 
+test("renovate_compatibility: the Gatus v5 pilot and v5 restore test update together within v5 without automerge", () => {
+    const packageName = "docker.io/nfrastack/db-backup";
+    assert.match(
+        entry(service("gatus", "gatus-db-backup"), "image").value,
+        /^docker\.io\/nfrastack\/db-backup:5\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)@sha256:[0-9a-f]{64}$/,
+    );
+    const files = ["services/gatus/compose.yaml", "scripts/gha-backup-restore-test-v5.sh"];
+    for (const fileName of files) {
+        // Renovate applies matching rules in order, so the last one wins.
+        const rule = controlRules(packageName, "allowedVersions", fileName).at(-1);
+        assert.deepEqual(rule.matchFileNames, files, `${fileName}: expected the v5 pilot rule`);
+        assert.equal(rule.groupName, "db-backup v5");
+        assert.equal(rule.automerge, false);
+        const allowed = new RegExp(rule.allowedVersions.slice(1, -1));
+        for (const version of ["5.2.2", "5.10.0"]) assert.ok(allowed.test(version), `${version} must remain eligible`);
+        for (const version of ["4.9.2", "6.0.0", "15.0.0", "latest"]) {
+            assert.ok(!allowed.test(version), `${version} must be rejected`);
+        }
+    }
+});
+
 test("renovate_compatibility: Meilisearch major, minor and patch updates are ungrouped and explicitly disable automerge", () => {
     const packageName = "docker.io/getmeili/meilisearch";
     for (const app of ["karakeep"]) {
