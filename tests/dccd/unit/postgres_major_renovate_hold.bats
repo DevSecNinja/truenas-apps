@@ -34,7 +34,7 @@ _check_postgres_major_hold() {
                 .map(f => path.join(root, "scripts", f)),
         ];
         const names = sources.flatMap(f => [...fs.readFileSync(f, "utf8")
-            .matchAll(/(?:image:\s*|IMAGE=")([^\s":@]+):/g)].map(m => m[1]))
+            .matchAll(/(?:image:\s*|IMAGE=)["\x27]?([^\s"\x27:@]+):/g)].map(m => m[1]))
             .filter(n => /^(docker\.io\/)?((library|pgautoupgrade)\/)?(postgres|pgautoupgrade)$/.test(n));
         for (const pkg of pkgs) assert.ok(names.includes(pkg), `expected ${pkg} image references`);
         for (const name of names) assert.ok(pkgs.includes(name), `use the full Docker Hub name: ${name}`);
