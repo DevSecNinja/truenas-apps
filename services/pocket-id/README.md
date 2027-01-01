@@ -9,9 +9,11 @@ running in production on svlnas at `https://id.${DOMAINNAME}`. Introduced by
 
 Its OIDC clients are [Traefik Forward Auth](#traefik-forward-auth-oidc-client),
 which offers Pocket ID next to Entra ID on svlnas, and the native sign-in of
-[Dozzle](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization), AirTrail, Dawarich and
-TREK. Entra remains active; no accounts, credentials, authorization or
-sessions were migrated from it. App/init adoption is cleared within the
+[Dozzle](https://github.com/DevSecNinja/truenas-apps/blob/main/services/dozzle/README.md#authentication-and-authorization), AirTrail, Dawarich,
+TREK and [Immich](https://github.com/DevSecNinja/truenas-apps/blob/main/services/immich/README.md#pocket-id-sign-in). Entra remains active; no credentials, authorization or
+sessions were migrated from it. Immich, which supports one OAuth provider,
+moved from Entra to Pocket ID: each user relinks their own signed-in account,
+and Entra stays its rollback path. App/init adoption is cleared within the
 [adoption review](#current-adoption-review-2026-11-22); the backup has a
 separate, temporary exception.
 

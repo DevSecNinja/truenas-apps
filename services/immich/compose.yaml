@@ -77,12 +77,19 @@ services:
       # sets a CSP, so this one reaches the browser.
       - IMMICH_HELMET_FILE=true
       # No direct internet route: outbound HTTP(S) goes through the allowlisted
-      # immich-server-proxy (OAuth provider only). Node only honors the proxy
+      # immich-server-proxy (Entra ID rollback only). Node only honors the proxy
       # variables for fetch/http when NODE_USE_ENV_PROXY is set.
       - NODE_USE_ENV_PROXY=1
       - HTTP_PROXY=http://immich-server-proxy:3128
       - HTTPS_PROXY=http://immich-server-proxy:3128
-      - NO_PROXY=localhost,127.0.0.1,immich-machine-learning
+      # Pocket ID is reached directly through Traefik on immich-ingress (see
+      # extra_hosts); the proxy denies private destinations.
+      - NO_PROXY=localhost,127.0.0.1,immich-machine-learning,id.${DOMAINNAME}
+    # The OAuth issuer resolves to Traefik's static immich-ingress address, so
+    # discovery, token and userinfo calls stay on the internal network. Keep it
+    # in step with Traefik's ipv4_address.
+    extra_hosts:
+      - "id.${DOMAINNAME}:172.30.100.246"
     user: "3106:3202" # svc-app-immich:private-photos
     deploy:
       update_config:

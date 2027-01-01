@@ -56,6 +56,15 @@ ip, net, dyn = ipaddress.ip_address(sys.argv[1]), ipaddress.ip_network(sys.argv[
 sys.exit(0 if ip in net and ip not in dyn and ip != net.broadcast_address and dyn.subnet_of(net) else 1)' "${ip}" "${subnet}" "${ip_range}"
 }
 
+@test "immich-server reaches the Pocket ID issuer through Traefik's static ingress address" {
+  local ip
+  ip="$(yq -r '.services.traefik.networks["immich-ingress"].ipv4_address' "${TRAEFIK_COMPOSE}")"
+  run yq -r '.oauth.issuerUrl' "${REPO_ROOT}/services/immich/config/immich.yaml"
+  [ "${output}" = 'https://id.${DOMAINNAME}' ]
+  run yq -r '.services["immich-server"].extra_hosts[]' "${IMMICH_COMPOSE}"
+  [ "${output}" = "id.\${DOMAINNAME}:${ip}" ]
+}
+
 @test "each egress proxy bridges exactly one internal and one egress network" {
   local proxy client_net egress_net
   for proxy in immich-server-proxy immich-ml-proxy; do
@@ -74,7 +83,7 @@ sys.exit(0 if ip in net and ip not in dyn and ip != net.broadcast_address and dy
   run yq -r '.services["immich-server"].environment[]' "${IMMICH_COMPOSE}"
   [[ "${output}" == *"NODE_USE_ENV_PROXY=1"* ]]
   [[ "${output}" == *"HTTPS_PROXY=http://immich-server-proxy:3128"* ]]
-  [[ "${output}" == *"NO_PROXY=localhost,127.0.0.1,immich-machine-learning"* ]]
+  [[ "${output}" == *"NO_PROXY=localhost,127.0.0.1,immich-machine-learning,id.\${DOMAINNAME}"* ]]
   run yq -r '.services["immich-machine-learning"].environment[]' "${IMMICH_COMPOSE}"
   [[ "${output}" == *"HTTPS_PROXY=http://immich-ml-proxy:3128"* ]]
   [[ "${output}" == *"NO_PROXY=localhost,127.0.0.1"* ]]
