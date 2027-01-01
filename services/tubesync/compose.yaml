@@ -7,7 +7,7 @@ services:
   # user: is omitted (init requires root to chown/chmod /config to PUID:PGID).
   # cap_drop: ALL still applied; CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID/SETPCAP re-added for init.
   tubesync:
-    image: ghcr.io/meeb/tubesync:v0.19.4@sha256:11db8901d84752994bf1850afb7124b66f624826de2ec4e5cbb2e4b355c37729
+    image: ghcr.io/meeb/tubesync:v0.20.2@sha256:e6073aeab387f12a972279b2cb43940dabb97240b48cd61e6189a66a127b8f77
     container_name: tubesync
     env_file:
       - path: .env # Decrypted from secret.sops.env
@@ -17,6 +17,12 @@ services:
       - PUID=3118 # svc-app-tubesync
       - PGID=3200 # media group — shared with Plex, MeTube, and other media apps
       - UMASK=002 # group-writable files (664/775) for media group consumers
+      # Pocket ID sign-in behind Forward Auth (README "Pocket ID Sign-In"). The
+      # client ID, secret and allowed subjects come from .env. TubeSync refuses
+      # to start when the issuer is set without the ID and secret. HTTP_USER and
+      # HTTP_PASS stay unset: that password would bypass OIDC.
+      - TUBESYNC_OIDC_ISSUER=https://id.${DOMAINNAME}
+      - TUBESYNC_OIDC_PUBLIC_URL=https://tubesync.${DOMAINNAME}
     deploy:
       restart_policy:
         condition: on-failure
@@ -52,7 +58,7 @@ services:
         - "CMD"
         - "curl"
         - "-f"
-        - "http://127.0.0.1:4848"
+        - "http://127.0.0.1:4848/healthcheck" # exempt from OIDC; checks the database
       interval: 15s
       timeout: 5s
       retries: 3
@@ -75,7 +81,8 @@ services:
       ## HTTP Services
       - "traefik.http.routers.tubesync-rtr.service=tubesync"
       - "traefik.http.services.tubesync.loadbalancer.server.port=4848"
-      ## Monitoring (Gatus — no auth, internal entrypoint only)
+      ## Monitoring (Gatus — no auth, internal entrypoint only). /healthcheck only
+      ## answers 127.0.0.1, so Gatus expects / to redirect to the OIDC login.
       - "traefik.http.routers.tubesync-monitor.rule=Host(`tubesync.${DOMAINNAME}`) && Path(`/`) && Method(`GET`)"
       - "traefik.http.routers.tubesync-monitor.entrypoints=monitoring"
       - "traefik.http.routers.tubesync-monitor.middlewares=chain-no-auth@file"
@@ -84,7 +91,7 @@ services:
       - "gatus.url=http://172.30.100.6:8444"
       - "gatus.headers.Host=tubesync.${DOMAINNAME}"
       - 'gatus.client={"ignore-redirect": true}'
-      - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
+      - 'gatus.conditions=["[STATUS] == 302", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
 
 networks:

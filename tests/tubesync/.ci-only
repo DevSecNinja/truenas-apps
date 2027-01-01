@@ -1,0 +1,5 @@
+oidc.bats checks TubeSync's Pocket ID settings, that no basic-auth password
+can bypass them, and that the owner-created client credentials and allowed
+subjects are SOPS-encrypted. It has no pre-commit hook: only CI runs it, so
+the settings can be committed before the owner stores the credentials, and
+CI blocks the merge until they exist.

@@ -2468,7 +2468,7 @@ Host(`<host>`) && Path(`<exact Gatus path>`) && Method(`GET`)
 | `traefik-forward-auth-monitor` | `/healthz` | |
 | `traefik-monitor` | `/ping` | Serves `ping@internal`, never `api@internal` (see below) |
 | `trek-monitor` | `/api/health/ready` | |
-| `tubesync-monitor` | `/` | `/healthcheck` returns 403 to non-localhost clients |
+| `tubesync-monitor` | `/` | `/healthcheck` refuses non-localhost clients; Gatus expects the 302 to `/oidc/login` |
 | `unifi-guest-monitor` | `/guest/s/default/` | Static endpoint in `services/gatus/config/config.yaml` |
 | `unifi-monitor` | `/status` | Gatus URL changed from `/`, which redirected to `/manage` |
 | `vector-journal-monitor` | `/health` | `vector-journal`'s Vector API on `:8686`; no UI router and no DNS record |
