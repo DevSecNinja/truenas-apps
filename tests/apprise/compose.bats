@@ -119,6 +119,9 @@ EOF
     # The merge-anchor deprecation warning goes to stderr.
     run --separate-stderr yq -r '[.. | select(tag == "!!map" and has("alerts")) | .alerts | select(map(.type) | contains(["email"])) | select(map(.type) | contains(["n8n"]) | not)] | length' "${gatus_config}"
     assert_output '0'
-    run bash -c "grep -h 'gatus.alerts=' '${REPO_ROOT}'/services/*/compose*.yaml | grep email | grep -vc n8n"
-    assert_output '0'
+    # Exact JSON objects, in both quoting styles the compose files use.
+    local missing
+    missing="$(grep -h 'gatus.alerts=' "${REPO_ROOT}"/services/*/compose*.yaml | grep email |
+        grep -vcF -e '{"type": "n8n"}' -e '{\"type\": \"n8n\"}' || true)"
+    assert_equal "${missing}" "0"
 }
