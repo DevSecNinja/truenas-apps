@@ -272,6 +272,19 @@
       addLabels: ["merge: manual"],
     },
     {
+      // The ledger records a rebuild's digest without checking its platforms,
+      // and DHI has republished tags as amd64-only for short windows
+      // (docs/ARCHITECTURE.md). These two also run on the arm64 host svlazext,
+      // so a soaked rebuild waits for the owner to confirm linux/amd64 and
+      // linux/arm64 before it merges. Drop this rule once the ledger exposes
+      // only multi-platform digests.
+      description: "Require owner review for dhi.io rebuilds of images that run on arm64",
+      matchPackageNames: ["dhi.io/redis", "dhi.io/traefik"],
+      matchUpdateTypes: ["digest"],
+      automerge: false,
+      addLabels: ["merge: manual"],
+    },
+    {
       // The server and machine-learning images must run the same release.
       // Placed after the ledger rule so its groupName wins over groupName null.
       // A group doesn't require equal versions, and ML tags can lag the server
