@@ -46,10 +46,19 @@ _check_postgres_major_hold() {
         assert.deepEqual(rule.matchUpdateTypes, ["major"], "only majors wait for approval");
         assert.deepEqual(rule.matchDatasources, ["docker"]);
 
-        // No later rule may switch the approval off again.
+        // No later rule that can match a held major may switch the approval
+        // off again. Fails closed: a missing selector, a pattern or a negation
+        // counts as a possible match; other selectors only narrow the match.
+        const literal = v => typeof v === "string" && v !== "" && !/[*?{}[\]]/.test(v)
+            && !v.startsWith("!") && !v.startsWith("/");
+        const mayMatch = (rule, key, wanted) => !Object.hasOwn(rule, key)
+            || [rule[key]].flat().some(v => !literal(v) || wanted.includes(v));
         for (const later of rules.slice(index + 1)) {
-            assert.ok(later.dependencyDashboardApproval !== false,
-                `later rule drops the approval: ${later.description}`);
+            if (later.dependencyDashboardApproval !== false) continue;
+            const overrides = mayMatch(later, "matchPackageNames", pkgs)
+                && mayMatch(later, "matchUpdateTypes", ["major"])
+                && mayMatch(later, "matchDatasources", ["docker"]);
+            assert.ok(!overrides, `later rule drops the approval: ${later.description}`);
         }
         console.log("true");
     ' "${REPO_ROOT}" "${1:-}"
@@ -65,4 +74,16 @@ _check_postgres_major_hold() {
     run _check_postgres_major_hold '[{"description": "drop", "matchPackageNames": ["docker.io/pgautoupgrade/pgautoupgrade"], "dependencyDashboardApproval": false}]'
     assert_failure
     assert_output --partial "later rule drops the approval: drop"
+}
+
+@test "renovate: later approval opt-outs for other images or non-major updates keep the hold" {
+    run _check_postgres_major_hold '[{"description": "other image", "matchPackageNames": ["docker.io/library/redis"], "dependencyDashboardApproval": false}, {"description": "patch only", "matchPackageNames": ["docker.io/library/postgres"], "matchUpdateTypes": ["patch"], "dependencyDashboardApproval": false}]'
+    assert_success
+    assert_output true
+}
+
+@test "renovate: a later approval opt-out without a package selector fails the policy" {
+    run _check_postgres_major_hold '[{"description": "all majors", "matchUpdateTypes": ["major"], "dependencyDashboardApproval": false}]'
+    assert_failure
+    assert_output --partial "later rule drops the approval: all majors"
 }
