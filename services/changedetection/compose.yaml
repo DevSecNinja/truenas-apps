@@ -85,6 +85,8 @@ services:
     networks:
       - changedetection-frontend
       - changedetection-browser
+      # Internal; page-change notifications via http://apprise.internal-api:8446.
+      - api-changedetection
     mem_limit: ${MEM_LIMIT:-1024m}
     pids_limit: 100
     security_opt:
@@ -275,3 +277,9 @@ networks:
     name: changedetection-browser-egress
     enable_ipv6: false
     driver: bridge
+  # Created by _bootstrap (internal, fixed subnet for Traefik's allowlist):
+  # notifications reach the Apprise relay only through the internal-api
+  # entrypoint.
+  api-changedetection:
+    name: api-changedetection
+    external: true

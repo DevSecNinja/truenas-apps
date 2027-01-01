@@ -1,9 +1,10 @@
 # Apprise
 
 [Apprise API](https://github.com/caronc/apprise-api) is the self-hosted,
-one-way alert relay to Slack. Gatus and Alertmanager send their alerts to one
-endpoint, and Apprise posts them to one `#alerts` channel. The Slack bot token
-lives only in Apprise, behind one named config key per sender.
+one-way alert relay to Slack. Senders post to one endpoint. Apprise posts
+actionable alerts to `#alerts` and changedetection's page changes to `#watch`.
+The Slack bot token lives only in Apprise, behind one named config key per
+sender.
 
 <!-- dprint-ignore -->
 !!! note "Adoption status: gate cleared (2026-12-31)"
@@ -25,7 +26,7 @@ Owner decisions of 2026-12-30:
     `services/apprise/slack-app-manifest.json`. Every one-way sender posts to
     one `#alerts` channel, and the message title names the sender, for example
     `Home Lab: Gatus`. One channel means less to maintain (coordinator
-    decision under D300).
+    decision under D300). D340 below adds `#watch` for page changes.
 - **Own app.** Apprise is its own TrueNAS app (`services/apprise`), not part
     of another stack (owner override).
 - **Email stays.** Alertmanager keeps email as its direct backup receiver, so
@@ -34,6 +35,11 @@ Owner decisions of 2026-12-30:
     per bot, never the Apprise app. Apprise carries one-way alerts only.
 - **D308.** "D308 yes." Home Assistant posts to Slack through its native Slack
     integration, with its own Slack app, so it is not an Apprise sender.
+- **D340 (2027-01-01).** App alerts move off email to Slack through this
+    relay. changedetection is the second sender. Its page changes are
+    information and go to a separate `#watch` channel; `#alerts` stays for
+    actionable alerts. Email stays only for account mails and as the critical
+    fallback.
 
 ## Compose Files
 
@@ -46,9 +52,13 @@ Owner decisions of 2026-12-30:
     see [Slack App](#slack-app).
 - `services/apprise/secret.sops.env`: encrypted secrets; see [Secrets](#secrets).
 - `services/traefik/compose.yaml`: Traefik joins the external
-    `apprise-frontend` and `api-gatus` networks.
-- `services/_bootstrap/compose.yaml`: creates `api-gatus`.
+    `apprise-frontend`, `api-gatus` and `api-changedetection` networks.
+- `services/_bootstrap/compose.yaml`: creates `api-gatus` and
+    `api-changedetection`.
 - `services/gatus/config/config.yaml`: Gatus's `n8n` alert provider; see
+    [Senders](#senders).
+- `services/changedetection/compose.yaml`: changedetection joins
+    `api-changedetection`. Its notification URL lives in its datastore; see
     [Senders](#senders).
 - `truenas-apps.json`: registry key `apprise` (account `svc-app-apprise`,
     `admin_group_member: false`).
@@ -66,7 +76,7 @@ senders reach Apprise, each through its own
 | - | - |
 | Web UI | None |
 | Ports | None published |
-| Senders | One `apprise-api-<consumer>` router per sender on the `internal-api` entrypoint; `apprise-api-gatus` is live. See [Access Model](#access-model) and [Senders](#senders) |
+| Senders | One `apprise-api-<consumer>` router per sender on the `internal-api` entrypoint; `apprise-api-gatus` and `apprise-api-changedetection` are live. See [Access Model](#access-model) and [Senders](#senders) |
 | Gatus | Router `apprise-monitor` on the internal `monitoring` entrypoint; see [Health and Monitoring](#health-and-monitoring) |
 | Homepage | `Apprise` tile (`sh-apprise-light`) in the Infrastructure group, description "Alert relay to Slack" |
 
@@ -103,7 +113,7 @@ The `apprise` environment locks the API down:
 | `APPRISE_AUTH_REQUIRED=yes`, no administrator password | Every request needs a sender login, and a login opens only its own key |
 | `APPRISE_STORAGE_MODE=memory`, `APPRISE_ATTACH_SIZE=0` | No persistent storage, no attachments |
 | `APPRISE_REMINDER_ENABLED=no`, `APPRISE_PRUNE_ENABLED=no` | No background jobs |
-| `APPRISE_HTTP_REDIRECTS=no`, `APPRISE_RECURSION_MAX=0` | No redirects, no recursive Apprise calls |
+| `APPRISE_HTTP_REDIRECTS=no`, `APPRISE_RECURSION_MAX=1` | No redirects. One recursion hop, because changedetection's bundled Apprise client sends `X-Apprise-Recursion-Count: 1`, which `0` refuses with `406`. Apprise delivers only to Slack, so no request can loop back into an Apprise server |
 | `APPRISE_WORKER_COUNT=1`, `STRICT_MODE=yes`, `IPV4_ONLY=yes` | One worker, strict parsing, IPv4 only |
 | `HTTPS_PROXY`, `HTTP_PROXY` | `http://apprise-egress-proxy:3128`, the only route out |
 
@@ -118,6 +128,10 @@ deployment, without printing any value, when:
 - `SLACK_CHANNEL_ID` is not a channel ID: `C` (public) or `G` (private),
     then 8 to 12 capital letters and digits. A channel name such as `#alerts`
     is rejected, because channels can be renamed.
+- `SLACK_WATCH_CHANNEL_ID` is not a channel ID while
+    `APPRISE_CHANGEDETECTION_PASSWORD` is set. A sender's own channel ID is
+    checked only when its password is set, and the error names both
+    variables.
 - A sender password is set but is not 32 to 128 letters and digits, or two
     senders share a password.
 
@@ -129,13 +143,13 @@ key (`.<sender>.lock`, `<sender>.cfg`) on that deployment.
 
 | File | Content |
 | - | - |
-| `/config/<sender>.cfg` | `alerts=slack://<bot token>/+<channel id>`; `+` marks a channel ID in Apprise's Slack plugin |
+| `/config/<sender>.cfg` | `alerts=slack://<bot token>/+<channel id>`, with the sender's own channel: `SLACK_CHANNEL_ID` (`#alerts`), or `SLACK_WATCH_CHANNEL_ID` (`#watch`) for `changedetection`. `+` marks a channel ID in Apprise's Slack plugin |
 | `/config/.<sender>.lock` | Access `locked`, username `<sender>`, Django PBKDF2 hash of `<username>:<password>` |
 
 An empty password disables that sender. With no password set, it prints
 `no sender password is set` and Apprise starts without keys. With a sender
 set, it prints only key names, for example
-`apprise-config: rendered keys gatus (one Slack channel, tag alerts)`.
+`apprise-config: rendered keys gatus, changedetection (tag alerts)`.
 
 ### Networks
 
@@ -149,8 +163,9 @@ All networks set `enable_ipv6: false` and have no fixed subnet.
 | None | `network_mode: none` | `apprise-init`, `apprise-config` |
 
 Traefik reaches `apprise` over `apprise-frontend` for every router. Senders
-never join `apprise-frontend`: Gatus reaches Traefik over its own `api-gatus`
-network, which `_bootstrap` creates, and Traefik forwards the call to Apprise.
+never join `apprise-frontend`: each sender reaches Traefik over its own
+`api-<consumer>` network, which `_bootstrap` creates, and Traefik forwards the
+call to Apprise. See [Senders](#senders).
 
 ### Volumes
 
@@ -184,7 +199,7 @@ flowchart LR
 | Method and path | `POST` on the exact path `/notify/<sender>` |
 | Inner gate | Apprise's per-sender login (HTTP Basic) on a `locked` key |
 | Tag | The request must carry the tag `alerts` |
-| Destinations | Only the channel in `SLACK_CHANNEL_ID`; stateless URLs are disabled |
+| Destinations | Only the key's own channel: `#alerts` (`SLACK_CHANNEL_ID`), or `#watch` (`SLACK_WATCH_CHANNEL_ID`) for `changedetection`; stateless URLs are disabled |
 | Bot scope | `chat:write` only: the token can post to channels the bot was invited to and can't read anything |
 
 The only other router is `apprise-monitor` on the `monitoring` entrypoint,
@@ -226,6 +241,25 @@ secrets.
 
 `APPRISE_GATUS_PASSWORD` never appeared in any log.
 
+The changedetection path was verified end to end on 2027-01-01 in a third
+disposable Podman test: Traefik v3.7.21 with both router rules copied verbatim
+from the labels, the Apprise stack with synthetic secrets, and the pinned
+changedetection 0.71.4 image running its own apprise 2.3.0 client as `3131`
+on `api-changedetection`. Rendering produced the keys `gatus, changedetection`;
+`changedetection.cfg` targeted the `#watch` channel ID and `gatus.cfg` the
+`#alerts` one.
+
+| Request | Result |
+| - | - |
+| changedetection test notification, `apprise://` URL with `version=1` | Traefik routed it from `172.30.100.226` through `apprise-api-changedetection` to Apprise, which reached Slack through the proxy. Slack rejected the synthetic token, and the client saw the `424` |
+| Default API v2 form (`/notify`, key in a header) | `404` from Traefik |
+| A caller on `api-gatus` to `/notify/changedetection` | `404` from Traefik (`ClientIP` pin) |
+| The `gatus` login on the `changedetection` key | `401` from Apprise |
+| changedetection to `/notify/gatus` | `404` from Traefik |
+| Control: the same request with `APPRISE_RECURSION_MAX=0` | `406` from Apprise, `Recursion limit reached (1 > 0)` |
+
+No password or token appeared in any log.
+
 The exposure tier is `isolated` by the documented
 [derivation rules](../ARCHITECTURE.md#exposure-tiers-and-likelihood): there is
 no router on a client entrypoint and no published port, and `monitoring` and
@@ -258,7 +292,7 @@ used by Apprise only.
 
 | Setting | Value |
 | - | - |
-| Bot scopes | `chat:write` only. No read scopes and no `chat:write.public`: the bot is invited to `#alerts` instead |
+| Bot scopes | `chat:write` only. No read scopes and no `chat:write.public`: the bot is invited to `#alerts` and `#watch` instead |
 | Socket mode, events, interactivity | None |
 | Org deploy, token rotation | Off |
 | Token | Bot User OAuth Token (`xoxb-...`); it can post and can't read anything |
@@ -274,21 +308,26 @@ user-supplied. Passwords use letters and digits only.
 | - | - | - |
 | `DOMAINNAME` | Shared value | `Host` of the monitor router and the Gatus `Host` header |
 | `SLACK_BOT_TOKEN` | Slack app, **Install App** page | Bot User OAuth Token (`xoxb-...`); only Apprise holds it. The renderer rejects any other token type |
-| `SLACK_CHANNEL_ID` | Slack channel details | ID of `#alerts` (`C...`, or `G...` for a private channel), not its name. The only destination |
+| `SLACK_CHANNEL_ID` | Slack channel details | ID of `#alerts` (`C...`, or `G...` for a private channel), not its name. Destination of the actionable alert keys; always required |
+| `SLACK_WATCH_CHANNEL_ID` | Slack channel details | ID of `#watch`, not its name. Destination of the `changedetection` key; required while `APPRISE_CHANGEDETECTION_PASSWORD` is set |
 | `APPRISE_GATUS_PASSWORD` | Owner-generated | Login for key `gatus`; 32 to 128 letters and digits; the same value must be in `services/gatus/secret.sops.env` |
 | `APPRISE_ALERTMANAGER_PASSWORD` | Added by the Alertmanager sender PR | Login for key `alertmanager`; same rules |
+| `APPRISE_CHANGEDETECTION_PASSWORD` | Owner-generated | Login for key `changedetection`; same rules as the other sender passwords: 32 to 128 letters and digits, distinct from every other sender's. The owner also enters it in changedetection's UI, so it lives in changedetection's datastore too, not in changedetection's own secret file; see [Senders](#senders) |
 
 The Gatus sender uses `APPRISE_GATUS_PASSWORD`. The owner adds it to both
 secret files; see [Owner Setup](#owner-setup). Until then, Apprise renders no
 `gatus` key and Gatus's `n8n` alerts fail, while its email and Home Assistant
 alerts are unaffected. Each later sender's PR adds its password to both secret
-files the same way.
+files the same way. changedetection is the exception: it can't read its
+password from the environment, so the owner enters it once in the
+changedetection UI instead of a second secret file.
 
 ## Senders
 
 | Sender | Key | Path | Status |
 | - | - | - | - |
 | Gatus | `gatus` | `/notify/gatus` | Live: Gatus's `n8n` alert provider posts to Slack through Apprise, in addition to its email and Home Assistant alerts |
+| changedetection | `changedetection` | `/notify/changedetection` | Live: page-change notifications post to `#watch` instead of email (D340) |
 | Alertmanager | `alertmanager` | `/notify/alertmanager` | Later, with the alerting stack (#1660 to #1665, #1783). Email stays its direct backup receiver |
 
 **Gatus.** Gatus allows only one `custom` alert provider, which the Home
@@ -306,6 +345,28 @@ thresholds are in [Gatus: Alerting](gatus.md#alerting).
 | Router | `apprise-api-gatus` on `internal-api`: ``Host(`apprise.internal-api`) && ClientIP(`172.30.100.184/29`) && Method(`POST`) && Path(`/notify/gatus`)``, access logs and metrics on |
 | Chain | `chain-internal-api-apprise@file`: strict encoded characters, identity headers stripped, rate limit. No Host rewrite, because Apprise ignores `Host` |
 | Apprise | Still requires the `gatus` login on its locked key and the `alerts` tag |
+
+**changedetection.** changedetection.io 0.71.4 bundles the apprise 2.3.0
+client library and sends with the `apprise://` scheme. It stores notification
+URLs in its datastore through the UI (**Settings > Notifications**,
+**Notification URL List**) and can't read an environment variable in a URL.
+The login for the `changedetection` key therefore lives in changedetection's
+`./data` as well as in `secret.sops.env`. `./data` is covered by
+changedetection's existing snapshots and backups; see
+[changedetection.io: Persistent State and Backup](changedetection.md#persistent-state-and-backup).
+The password only lets a caller on `api-changedetection` post to `#watch`
+through the relay.
+
+| Part | Value |
+| - | - |
+| Notification URL | `apprise://changedetection:<password>@apprise.internal-api:8446/changedetection?tags=alerts&version=1`, with `APPRISE_CHANGEDETECTION_PASSWORD` as `<password>` |
+| API version | `version=1` is required. The apprise 2.3.0 client defaults to API v2, which posts to `/notify` with the key in an `X-Apprise-Config-ID` header. The router pins `/notify/changedetection`, so a v2 call gets a `404` from Traefik |
+| Login | URL userinfo, sent as a Basic `Authorization` header. `apprise://` is plain HTTP, like Gatus's webhook, because `internal-api` is an HTTP entrypoint on internal networks |
+| Recursion | The client sends `X-Apprise-Recursion-Count: 1`, which needs `APPRISE_RECURSION_MAX=1`; see [Services](#services) |
+| Network | `api-changedetection` from `_bootstrap`: internal, IPv4 only, `172.30.100.224/29`, dynamic `172.30.100.224/30`. Traefik joins at `172.30.100.230` with alias `apprise.internal-api` |
+| Router | `apprise-api-changedetection` on `internal-api`: ``Host(`apprise.internal-api`) && ClientIP(`172.30.100.224/29`) && Method(`POST`) && Path(`/notify/changedetection`)``, access logs and metrics on |
+| Chain | `chain-internal-api-apprise@file`, as for Gatus |
+| Apprise | Still requires the `changedetection` login on its locked key and the `alerts` tag. The key posts only to `#watch` |
 
 Home Assistant is not a sender: it posts to Slack through its own native
 integration (D308).
@@ -345,6 +406,24 @@ integration (D308).
 
     Fill in `APPRISE_GATUS_PASSWORD=` in each, then save and close the tab.
     The agent commits both re-encrypted files.
+7. For the changedetection sender, create the `#watch` channel in Slack and
+    invite the bot in that channel: `/invite @Home Lab alerts`. Copy its
+    **Channel ID** from the channel details as in step 4.
+8. Generate another random password of 32 to 128 letters and digits, distinct
+    from every other sender's. Add it and the `#watch` channel ID to the
+    Apprise secret file only:
+
+    ```powershell
+    Invoke-SopsOp -File services/apprise/secret.sops.env -Variable SLACK_WATCH_CHANNEL_ID,APPRISE_CHANGEDETECTION_PASSWORD
+    ```
+
+    Fill in `SLACK_WATCH_CHANNEL_ID=` and
+    `APPRISE_CHANGEDETECTION_PASSWORD=`, then save and close the tab. The
+    agent commits the re-encrypted file.
+9. After the [changedetection sender rollout](#changedetection-sender-rollout),
+    enter the notification URL in changedetection's UI and send a test
+    notification; see
+    [changedetection.io: First-Run Setup](changedetection.md#first-run-setup).
 
 If the token leaks, follow [Backup and Recovery](#backup-and-recovery).
 
@@ -422,11 +501,39 @@ yet. If the app rollout above has not run yet, run step 1 here before its
     The changed `gatus.alerts` labels recreate the affected containers on
     this run.
 3. Checks:
-    - `docker logs apprise-config` prints
-        `apprise-config: rendered keys gatus (one Slack channel, tag alerts)`.
+    - `docker logs apprise-config` lists `gatus` in its
+        `apprise-config: rendered keys` line.
     - `docker network inspect api-gatus` lists `gatus` and `traefik`.
     - On the next alert, the message reaches `#alerts`. If it doesn't, follow
         [Gatus: Checking Apprise Relay Delivery](gatus.md#checking-apprise-relay-delivery).
+
+### changedetection Sender Rollout
+
+The changedetection sender needs `SLACK_WATCH_CHANNEL_ID` and
+`APPRISE_CHANGEDETECTION_PASSWORD` in `secret.sops.env` (see
+[Owner Setup](#owner-setup)) and the `api-changedetection` network before
+Traefik and changedetection redeploy. Traefik fails to start if an external
+network does not exist yet.
+
+1. Create `api-changedetection`:
+
+    ```sh
+    dccd-app _bootstrap
+    ```
+
+2. Deploy everything else:
+
+    ```sh
+    dccd-all
+    ```
+
+3. Enter the notification URL in changedetection (Owner Setup step 9).
+4. Checks:
+    - `docker logs apprise-config` prints
+        `apprise-config: rendered keys gatus, changedetection (tag alerts)`.
+    - `docker network inspect api-changedetection` lists `changedetection`
+        and `traefik`.
+    - A test notification from changedetection arrives in `#watch`.
 
 ## Health and Monitoring
 
@@ -453,7 +560,7 @@ There is no database and nothing to back up.
 | Item | Where the truth lives |
 | - | - |
 | `./data/config` | Regeneratable: `apprise-config` rewrites it from SOPS on every deployment |
-| Bot token, channel ID, sender passwords | `secret.sops.env` in Git |
+| Bot token, channel IDs, sender passwords | `secret.sops.env` in Git; the `changedetection` login also in changedetection's datastore |
 | The Slack app | Its manifest, `slack-app-manifest.json`, in Git; the installed app in the owner's Slack workspace |
 
 `./data/config` holds the bot token in plain text (mode `700`, owner `3152`).
@@ -464,7 +571,7 @@ The vm-pool storage layers copy the dataset like any other; see the
 | - | - |
 | Lost or corrupt `./data/config` | Redeploy |
 | Bot token leaked | Rotate it on the app's **OAuth & Permissions** page (reinstall, or revoke and reinstall), update `SLACK_BOT_TOKEN` with `Invoke-SopsOp` (see [Owner Setup](#owner-setup)) and redeploy |
-| Sender password leaked | Change it in both secret files and redeploy |
+| Sender password leaked | Change it in both secret files and redeploy. For `changedetection`, update `secret.sops.env`, redeploy, then update the URL in changedetection's UI |
 | Rebuild from scratch | Follow the [Rollout](#rollout); see also [Disaster Recovery](../DISASTER-RECOVERY.md) |
 
 ## Image Review and Adoption Gate

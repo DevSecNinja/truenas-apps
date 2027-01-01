@@ -7,9 +7,11 @@ it writes, through Apprise API's own storage class:
   /config/<sender>.cfg         alerts=slack://<bot token>/+<channel id>
   /config/.<sender>.lock       locked access, username <sender>, Django hash
 
-Every sender posts to the one Slack channel set here, the only destination:
-stateless notifications are disabled and only the slack service is allowed,
-so a sender can't add a target. Files are replaced atomically, so the running
+Each sender posts to the one Slack channel set for it here, its only
+destination: actionable alerts go to SLACK_CHANNEL_ID (#alerts) and
+changedetection's page changes to SLACK_WATCH_CHANNEL_ID (#watch). Stateless
+notifications are disabled and only the slack service is allowed, so a sender
+can't add a target. Files are replaced atomically, so the running
 apprise keeps serving during a redeploy, and a sender whose password is
 removed loses its key on the next deployment.
 """
@@ -18,9 +20,11 @@ import os
 import re
 import sys
 
+# Sender key: (password variable, channel variable).
 SENDERS = {
-    "gatus": "APPRISE_GATUS_PASSWORD",
-    "alertmanager": "APPRISE_ALERTMANAGER_PASSWORD",
+    "gatus": ("APPRISE_GATUS_PASSWORD", "SLACK_CHANNEL_ID"),
+    "alertmanager": ("APPRISE_ALERTMANAGER_PASSWORD", "SLACK_CHANNEL_ID"),
+    "changedetection": ("APPRISE_CHANGEDETECTION_PASSWORD", "SLACK_WATCH_CHANNEL_ID"),
 }
 TAG = "alerts"
 # A bot token (xoxb), never a user token, so the app's scopes bound it.
@@ -46,13 +50,18 @@ def main():
         fail("SLACK_CHANNEL_ID must be a Slack channel ID such as C0123456789")
 
     logins = {}
-    for sender in SENDERS:
-        value = os.environ.get(SENDERS[sender], "")
+    channels = {}
+    for sender, (password_var, channel_var) in SENDERS.items():
+        value = os.environ.get(password_var, "")
         if value == "":
             continue
         if value in PLACEHOLDERS or not PASSWORD_RE.fullmatch(value):
-            fail(f"{SENDERS[sender]} must be empty or 32 to 128 letters and digits")
+            fail(f"{password_var} must be empty or 32 to 128 letters and digits")
+        sender_channel = os.environ.get(channel_var, "")
+        if not CHANNEL_ID_RE.fullmatch(sender_channel):
+            fail(f"{channel_var} must be a Slack channel ID such as C0123456789 while {password_var} is set")
         logins[sender] = value
+        channels[sender] = sender_channel
 
     if len(set(logins.values())) != len(logins):
         fail("every sender needs its own password")
@@ -75,8 +84,8 @@ def main():
     # place, so a running apprise always reads a complete key and login while
     # this re-renders them on a redeploy.
     # "+" marks a channel ID for Apprise's Slack plugin.
-    url = "{}=slack://{}/+{}".format(TAG, token, channel)
     for sender in enabled:
+        url = "{}=slack://{}/+{}".format(TAG, token, channels[sender])
         if not ConfigCache.put(sender, url + "\n", "text"):
             fail(f"could not write the {sender} configuration")
         if not ConfigCache.set_auth(sender, sender, logins[sender], access=Authentication.ACCESS_LOCK):
@@ -93,7 +102,7 @@ def main():
 
     # Report only names from the constants above, never a secret.
     if enabled:
-        print(f"apprise-config: rendered keys {', '.join(enabled)} (one Slack channel, tag {TAG})")
+        print(f"apprise-config: rendered keys {', '.join(enabled)} (tag {TAG})")
     else:
         print("apprise-config: no sender password is set; Apprise starts without keys")
 

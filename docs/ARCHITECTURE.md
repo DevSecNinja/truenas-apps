@@ -1143,9 +1143,11 @@ allows `POST` on `/oauth/token` and `POST` and `DELETE` on `/mcp`, because
 TREK scopes every MCP call by the machine client's read-only token. See
 [OpenClaw: TREK Access (Read-Only)](services/openclaw.md#trek-access-read-only).
 
-Apprise is a provider for Gatus: router `apprise-api-gatus` and chain
-`chain-internal-api-apprise`, `POST` only on `/notify/gatus`, for Gatus's
-alerts through the Apprise relay. Apprise ignores `Host`, so no Host rewrite is needed. See
+Apprise is a provider for Gatus and changedetection: routers
+`apprise-api-gatus` and `apprise-api-changedetection` on chain
+`chain-internal-api-apprise`, each `POST` only on its own `/notify/<sender>`
+path, for Gatus's alerts and changedetection's page-change notifications
+through the Apprise relay. Apprise ignores `Host`, so no Host rewrite is needed. See
 [Apprise: Senders](services/apprise.md#senders).
 
 ```mermaid
@@ -1164,6 +1166,9 @@ flowchart LR
     GT["gatus"] -->|"api-gatus"| EP
     EP --> RTR5["apprise-api-gatus: ClientIP, POST, one path"]
     RTR5 -->|"apprise-frontend"| AP["apprise: sender login"]
+    CD["changedetection"] -->|"api-changedetection"| EP
+    EP --> RTR6["apprise-api-changedetection: ClientIP, POST, one path"]
+    RTR6 -->|"apprise-frontend"| AP
 ```
 
 #### Internal API layered controls
@@ -1196,9 +1201,17 @@ flowchart LR
 Consumer networks use `/29` blocks. The first reserved block,
 `172.30.100.32/27`, is full, so new blocks come from `172.30.100.160/27`.
 There, open pull requests claim `172.30.100.160/29`
-([#1712](https://github.com/DevSecNinja/truenas-apps/pull/1712)) and
+([#1712](https://github.com/DevSecNinja/truenas-apps/pull/1712)),
 `172.30.100.168/29` and `172.30.100.176/29`
-([#1811](https://github.com/DevSecNinja/truenas-apps/pull/1811)).
+([#1811](https://github.com/DevSecNinja/truenas-apps/pull/1811)), and
+`172.30.100.192/29`
+([#1865](https://github.com/DevSecNinja/truenas-apps/pull/1865)).
+`172.30.100.200` to `172.30.100.223` stays reserved for Signal
+([#1526](https://github.com/DevSecNinja/truenas-apps/pull/1526)), so
+`api-changedetection` takes `172.30.100.224/29`. With the open pull requests
+for `172.30.100.232/29` and up, the `172.30.100.0/24` pin pool has no free
+`/29` left; a second pool is tracked in
+[#1948](https://github.com/DevSecNinja/truenas-apps/issues/1948).
 In each block the dynamic `ip_range` is the first `/30`, and Traefik takes the
 static block base + 6 address, outside the dynamic range.
 
@@ -1217,6 +1230,7 @@ Node client happened to use IPv4.
 | `172.30.100.48/29` | `172.30.100.48/30` | `172.30.100.54` | `api-trek-export` | Allocated |
 | `172.30.100.56/29` | `172.30.100.56/30` | `172.30.100.62` | `api-dawarich` | Allocated |
 | `172.30.100.184/29` | `172.30.100.184/30` | `172.30.100.190` | `api-gatus` | Allocated |
+| `172.30.100.224/29` | `172.30.100.224/30` | `172.30.100.230` | `api-changedetection` | Allocated |
 
 #### Internal API observability
 
@@ -1292,6 +1306,7 @@ in CI once the outer-gate check from pull request #1280
 
 | Consumer | Provider | Router | Allowed | Consumer URL | Purpose |
 | - | - | - | - | - | - |
+| changedetection | Apprise | `apprise-api-changedetection` | `POST` on `/notify/changedetection` ([Apprise: Senders](services/apprise.md#senders)) | `http://apprise.internal-api:8446` | changedetection page-change notifications to `#watch` through the Apprise relay (sender login, API v1 path form) |
 | Dawarich | TREK | `trek-api-dawarich` | `GET` on two Public API v1 paths ([Dawarich: TREK integration (internal API consumer)](services/dawarich.md#trek-integration-internal-api-consumer)) | `http://trek.internal-api:8446` | Read-only trip import |
 | Gatus | Apprise | `apprise-api-gatus` | `POST` on `/notify/gatus` ([Apprise: Senders](services/apprise.md#senders)) | `http://apprise.internal-api:8446` | Gatus alerts through the Apprise relay (n8n alert provider, sender login) |
 | OpenClaw | Karakeep | `karakeep-api-openclaw` | `GET` on two paths, search and single bookmark ([OpenClaw: Karakeep Access](services/openclaw.md#karakeep-access-read-only)) | `http://karakeep.internal-api:8446` | Read-only bookmark search (stdio MCP server inside OpenClaw) |
@@ -1563,6 +1578,7 @@ Compose; no profile activation is required.
 
 | Network | Members and access |
 | - | - |
+| `api-changedetection` | App and Traefik; internal, IPv4-only [Internal API gateway](#internal-api-gateway) path for notifications to the Apprise relay |
 | `changedetection-browser` | App, dedicated Chrome, and browser proxy; internal, IPv4-only CDP and HTTP proxy traffic |
 | `changedetection-browser-egress` | Browser proxy only; outbound connections to permitted public websites |
 | `changedetection-frontend` | App and Traefik; HTTPS UI/API routing and app outbound traffic |
@@ -2637,6 +2653,9 @@ svlazext ships no journal while the VM is offline. Alloy shipped it to Grafana C
 | `services/_bootstrap/compose.yaml` | `api-gatus` network `ipam.config[0].subnet` and `ip_range` |
 | `services/traefik/compose.yaml` | Traefik `api-gatus` `ipv4_address` (`172.30.100.190`) |
 | `services/apprise/compose.yaml` | `apprise-api-gatus` router `ClientIP` matcher |
+| `services/_bootstrap/compose.yaml` | `api-changedetection` network `ipam.config[0].subnet` and `ip_range` |
+| `services/traefik/compose.yaml` | Traefik `api-changedetection` `ipv4_address` (`172.30.100.230`) |
+| `services/apprise/compose.yaml` | `apprise-api-changedetection` router `ClientIP` matcher |
 
 ### Permissions-Policy
 
