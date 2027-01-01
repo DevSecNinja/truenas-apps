@@ -52,7 +52,10 @@ The server rejects the whole import if one field is too long (see
 [Field Limits](#field-limits)). Run this read-only scan first. It prints titles
 and byte sizes only, never values, writes no file, and includes archived items.
 Each title, field value, field label and URL is checked against its own limit
-from the table below. Password history isn't checked. The scan needs the
+from the table below. On card, identity and similar items every field gets the
+650-byte limit, because the CLI output doesn't separate their built-in fields
+from custom ones; a custom field there may be flagged although it would fit.
+Password history isn't checked. The scan needs the
 1Password CLI signed in, takes a few minutes for about 2,000 items, and stops
 with an error if any item couldn't be read.
 
@@ -63,6 +66,7 @@ with an error if any item couldn't be read.
     if ($LASTEXITCODE -ne 0 -or -not $list) { throw "op item list failed (approve the 1Password prompt, or run 'op signin' first)" }
     $items = @($list | ConvertFrom-Json)
     $utf8 = [Text.Encoding]::UTF8
+    $smallFieldCategories = 'CREDIT_CARD', 'IDENTITY', 'BANK_ACCOUNT', 'DRIVER_LICENSE', 'PASSPORT', 'MEMBERSHIP', 'OUTDOOR_LICENSE', 'REWARD_PROGRAM', 'SOCIAL_SECURITY_NUMBER'
     $failed = [Collections.Generic.List[string]]::new()
     $n = 0
     $rows = foreach ($it in $items) {
@@ -73,7 +77,7 @@ with an error if any item couldn't be read.
         $checks = [Collections.Generic.List[object]]::new()
         $checks.Add([pscustomobject]@{ Part = 'title'; Bytes = $utf8.GetByteCount("$($i.title)"); Limit = 650 })
         foreach ($f in $i.fields) {
-            $limit = if ($f.purpose -eq 'NOTES') { 7000 } elseif ($f.purpose -eq 'USERNAME' -or $f.type -eq 'OTP') { 650 } else { 3500 }
+            $limit = if ($f.purpose -eq 'NOTES') { 7000 } elseif ($f.purpose -eq 'USERNAME' -or $f.type -eq 'OTP' -or $i.category -in $smallFieldCategories) { 650 } else { 3500 }
             $checks.Add([pscustomobject]@{ Part = "value of '$($f.label)'"; Bytes = $utf8.GetByteCount("$($f.value)"); Limit = $limit })
             $checks.Add([pscustomobject]@{ Part = "label '$($f.label)'"; Bytes = $utf8.GetByteCount("$($f.label)"); Limit = 650 })
         }
@@ -163,6 +167,7 @@ request models of server v2026.11.3:
 | Notes, each URI | 10,000 | about 7,400 bytes | 7,000 bytes |
 | Password, custom field value, SSH key, password history entry | 5,000 | about 3,700 bytes | 3,500 bytes |
 | Name, username, TOTP seed, custom field name | 1,000 | about 680 bytes | 650 bytes |
+| Every field of a card, identity, bank account, passport or driver's license | 1,000 | about 680 bytes | 650 bytes |
 
 Base64 blobs, such as a PFX certificate pasted into a custom field, belong in
 an attachment instead.
