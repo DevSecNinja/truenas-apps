@@ -151,7 +151,7 @@ The main `config/config.yaml` is git-tracked and copied into `data/sidecar-confi
 
 - **No email notifications.** The sidecar joins only the internal `gatus-backend` network, so the SMTP settings of the old v4 sidecar could never reach a mail server. A failed run surfaces through `dccd.sh -B`, which fails the deployment and reports it to the Gatus `docker-compose-cd` endpoint.
 - **Key custody.** The matching private identity (`AGE-SECRET-KEY-PQ-1...`) is held in 1Password only, and there is no break-glass key. Losing that entry makes every v5 artifact unrecoverable. The owner accepted this risk on 2027-01-01. Never copy the identity to svlnas.
-- **Historical v4 artifacts.** Dumps written before the pilot are tiredofit v4 `.sql.zst.gpg` files encrypted with `DB_ENC_PASSPHRASE`. Keep the passphrase until they age out: 48 hours locally, longer in snapshots, replication and off-site copies. Decrypt them with the GPG steps in [Restore a Database Dump](../BACKUP.md#restore-a-database-dump).
+- **Historical v4 artifacts.** Dumps written before the pilot are tiredofit v4 `pgsql_gatus_*.sql.zst.gpg` files (with `.sha1` files) encrypted with `DB_ENC_PASSPHRASE`. v5 retention never removes them: its [filename parser](https://github.com/nfrastack/db-backup/blob/5.2.2/src/internal/database/common/filename.go#L28-L32) only matches names with a `full`, `incr` or `diff` strategy, so it skips the v4 names. After the host verification passes, list them with `sudo find services/gatus/backups/db-backup -maxdepth 1 -type f -name 'pgsql_gatus_*'` and delete them explicitly. Keep `DB_ENC_PASSPHRASE` until those files and every retained copy in snapshots, replication and off-site storage are gone. Decrypt them with the GPG steps in [Restore a Database Dump](../BACKUP.md#restore-a-database-dump).
 - **Rollback.** Revert the pilot's `gatus-db-backup` change to the v4 service definition (`tiredofit/db-backup:4.1.100` with `DB_ENC_PASSPHRASE`).
 - **Updates.** Renovate offers this sidecar v5 updates only, grouped as `db-backup v5` with the `merge: manual` label.
 - **Image review.** Upstream maintenance is **Partial (medium confidence)**, reviewed 2027-01-01. See [db-backup v5 Image Review](../BACKUP.md#db-backup-v5-image-review) for the scan, the digest soak and the decision.
@@ -203,7 +203,7 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 
 - `DOMAINNAME` — base domain for Traefik routing
 - `GATUS_DB_PASSWORD` — PostgreSQL password
-- `DB_ENC_PASSPHRASE` — decrypts only the pre-pilot tiredofit v4 `.sql.zst.gpg` backups; keep it until they age out (see [Database Backup](#database-backup))
+- `DB_ENC_PASSPHRASE` — decrypts only the pre-pilot tiredofit v4 `.sql.zst.gpg` backups; keep it until those files and their retained copies are deleted (see [Database Backup](#database-backup))
 - `NOTIFICATIONS_EMAIL_*` — SMTP settings for alert emails
 
 The backup's public AGE recipient, `DB_BACKUP_AGE_RECIPIENT`, lives in `services/shared/env/db-backup.env`. It can only encrypt, so it is not a secret: the file is plain text and not in SOPS.
