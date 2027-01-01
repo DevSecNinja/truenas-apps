@@ -47,12 +47,13 @@ _check_postgres_major_hold() {
         assert.deepEqual(rule.matchDatasources, ["docker"]);
 
         // No later rule that can match a held major may switch the approval
-        // off again. Fails closed: a missing selector, a pattern or a negation
-        // counts as a possible match; other selectors only narrow the match.
-        const literal = v => typeof v === "string" && v !== "" && !/[*?{}[\]]/.test(v)
-            && !v.startsWith("!") && !v.startsWith("/");
+        // off again. Fails closed: a missing selector, a glob, extglob, regex or
+        // negation counts as a possible match; other selectors only narrow the
+        // match. Renovate compares names case-insensitively.
+        const literal = v => typeof v === "string" && v !== "" && !/[*?{}[\]()!+@|]/.test(v)
+            && !v.startsWith("/");
         const mayMatch = (rule, key, wanted) => !Object.hasOwn(rule, key)
-            || [rule[key]].flat().some(v => !literal(v) || wanted.includes(v));
+            || [rule[key]].flat().some(v => !literal(v) || wanted.includes(v.toLowerCase()));
         for (const later of rules.slice(index + 1)) {
             if (later.dependencyDashboardApproval !== false) continue;
             const overrides = mayMatch(later, "matchPackageNames", pkgs)
@@ -86,4 +87,13 @@ _check_postgres_major_hold() {
     run _check_postgres_major_hold '[{"description": "all majors", "matchUpdateTypes": ["major"], "dependencyDashboardApproval": false}]'
     assert_failure
     assert_output --partial "later rule drops the approval: all majors"
+}
+
+@test "renovate: later approval opt-outs with differently cased or extglob package names fail the policy" {
+    local name
+    for name in "Docker.io/Library/Postgres" "@(docker.io/library/postgres)"; do
+        run _check_postgres_major_hold "[{\"description\": \"${name}\", \"matchPackageNames\": [\"${name}\"], \"dependencyDashboardApproval\": false}]"
+        assert_failure
+        assert_output --partial "later rule drops the approval: ${name}"
+    done
 }
