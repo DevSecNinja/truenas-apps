@@ -73,7 +73,10 @@ service's router adds the middleware.
     grant it to the consuming app's client (see [Pocket ID](#pocket-id)).
 2. Add the route to `config/jwt-gate.json`.
 3. Add the `jwt-gate-<route>` ForwardAuth middleware and the
-    `jwt-gate-<route>-metadata` router to `compose.yaml`.
+    `jwt-gate-<route>-metadata` router to `compose.yaml`. Copy the existing
+    middleware labels, including `trustForwardHeader=false` and
+    `maxResponseBodySize`: without them Traefik logs a warning on every
+    reload, and `tests/jwt-gate/compose.bats` fails.
 4. Add the service's static token to `secret.sops.env` with a `GENERATE`
     sentinel and name it in `upstream_token_env`. Every route needs one.
 5. On the service's router, use `jwt-gate-<route>@docker` together with
