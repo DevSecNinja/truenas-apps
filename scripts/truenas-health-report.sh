@@ -21,14 +21,20 @@
 #     named, non-secret fields. Raw API output is never stored, printed or
 #     logged; replication.query, for example, returns encryption keys and SSH
 #     credentials in plain text;
-#   - free-text API fields (alert text, job errors and logs) are never
-#     logged, and every value is reduced to [A-Za-z0-9._:/@+-];
+#   - free-text API fields (alert text, job logs) are never logged, and every
+#     value is reduced to [A-Za-z0-9._:/@+-]. The one exception is
+#     event=task_error for a failed, enabled task: its error text and up to
+#     five distinct error lines from its job log, after redacting URL
+#     credentials and query strings, key=value secrets and long tokens,
+#     shortening paths to their first and last part and capping each value;
+#   - job logs are only read as "tail -c 1048577 -- <jobs dir>/<id>.log",
+#     with a path built from the numeric job id;
 #   - smartctl only runs as "smartctl -n standby -j -a", which reads the
 #     SMART data without starting a test or waking a sleeping disk.
 #
-# midclt and smartctl run through sudo unless the script runs as root.
-# Dependencies on the TrueNAS host: bash 4.2+, midclt, jq and smartctl (all
-# part of TrueNAS), and sysfs.
+# midclt, smartctl and the job log read run through sudo unless the script
+# runs as root. Dependencies on the TrueNAS host: bash 4.2+, midclt, jq,
+# smartctl and tail (all part of TrueNAS), and sysfs.
 
 set -uo pipefail
 
@@ -37,7 +43,8 @@ usage() {
 Usage: truenas-health-report.sh [--no-smart] [--no-log]
 
 Read-only health snapshot of a TrueNAS host as logfmt lines: alerts, pools and
-scrubs, disks and SMART, snapshot/replication/cloud tasks, apps, UPS and NICs.
+scrubs, disks and SMART, snapshot/replication/cloud tasks (with redacted error
+lines from the job log of a failed task), apps, UPS and NICs.
 Exits 0 when every read worked, 1 when a read failed and 2 on usage errors or
 when midclt or jq is missing.
 
@@ -70,6 +77,7 @@ MW_ALLOWED=(
 )
 
 SYSFS="${TRUENAS_HEALTH_SYSFS:-/sys}"
+JOBS_DIR="${TRUENAS_HEALTH_JOBS_DIR:-/var/log/jobs}"
 TAB=$'\t'
 SMART=1
 LOG_ON=1
@@ -88,7 +96,10 @@ JOURNAL_FAILED=0
 
 # Shared jq helpers. s turns any value into one safe logfmt token ("-" for
 # null). ts reads the middleware's {"$date": ms} datetimes (and plain epoch or
-# ISO values) as epoch seconds. $now is passed in by query.
+# ISO values) as epoch seconds. $now is passed in by query. msg turns free
+# text into one redacted, capped token; errlines picks the last $n distinct
+# error lines of a job log; task_error prints the row that emit_task_rows
+# turns into an event=task_error line.
 JQ_LIB='
 def s: if . == null then "-" else tostring | gsub("[^A-Za-z0-9._:/@+-]"; "_") | .[0:80] | if . == "" then "-" else . end end;
 def n: if . == null then "-" elif type == "number" then (. | floor) elif type == "string" then ((tonumber? | floor) // "-") else "-" end;
@@ -99,6 +110,36 @@ def ts: if type == "object" and has("$date") then (.["$date"] / 1000 | floor)
 def age_h: if . == null then "-" else (($now - .) / 3600 | floor) end;
 def age_d: if . == null then "-" else (($now - .) / 86400 | floor) end;
 def errsum($k): [.topology // {} | .[]? | .[]? | recurse(.children[]?) | (.stats // {})[$k] // 0] | add // 0;
+# cut keeps the first 1000 characters of overlong text and drops the token
+# the cut split, such as half a URL authority. A quoted value that has lost
+# its closing quote in the cut is redacted to the end of the text.
+def cut: if length > 1000 then .[0:1000] | sub("\\S*\\z"; "") else . end;
+def redact:
+    gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://)[^/\\s@]+@"; "\(.a)REDACTED@")
+    | gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://[^\\s?#]+)[?#][^\\s]+"; "\(.a)?REDACTED")
+    | gsub("(?i)(?<a>bearer|basic)\\s+[A-Za-z0-9._~+/=-]+"; "\(.a) REDACTED")
+    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"\u0027]?\\s*[:=]\\s*(\"(?:[^\"\\\\]|\\\\.)*(?:\"|\\\\?\\z)|\u0027(?:[^\u0027\\\\]|\\\\.)*(?:\u0027|\\\\?\\z)|[^\\s,;&]+)"; "\(.a)=REDACTED")
+    | gsub("(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[A-Za-z])[A-Za-z0-9+_-]{32,}=*"; "REDACTED");
+# Middle segments may hold spaces (not at either end) but no colon, so
+# "a/My Folder/b.txt: x" still shortens to "a/.../b.txt:".
+def shortpaths: gsub("(?<a>[^\\s/]+)/(?:[^/:\\s](?:[^/:\\n]{0,98}[^/:\\s])?/)+(?<b>[^\\s/]+)"; "\(.a)/.../\(.b)");
+# Vector drops any journal line matching (psql|pg_dump|...)\b or
+# (docker|podman)\b.*(exec|run)\b, so a trailing "_" keeps a file or command
+# name in a task_error value from dropping the whole line.
+def msg: if . == null then "-" else tostring | cut | redact | shortpaths
+    | gsub("\\s+"; "_") | gsub("[^A-Za-z0-9._:/@+-]"; "_") | gsub("__+"; "_") | sub("^_"; "") | .[0:199] | sub("_$"; "")
+    | gsub("(?i)(?<w>psql|pg_dump|pg_dumpall|pg_restore|docker|podman)(?![A-Za-z0-9_])"; "\(.w)_")
+    | if . == "" then "-" else . end end;
+def errlines($n):
+    [split("\n")[] | select(test("(?i)(^|[^a-z])(error|fatal|failed|failure)([^a-z]|$)")) | cut
+        | sub("^\\s*\\[?[0-9]{4}[/-][0-9]{2}[/-][0-9]{2}[ T][0-9:.,]+\\]?\\s*"; "")
+        | sub("^(?<l>[A-Z]+)\\s*:\\s*"; "\(.l): ")] as $all
+    | reduce ($all | reverse | .[]) as $l ([]; if length >= $n or any(.[]; . == $l) then . else . + [$l] end)
+    | reverse | map(msg) | to_entries
+    | "err_lines=\($all | unique | length)" + (map(" log\(.key + 1)=\(.value)") | join(""));
+def task_error($kind; $state; $error; $job):
+    "task_error\t\($job.id | n)\tkind=\($kind) id=\(.id | n) job=\($job.id | n) state=\($state | s) error=\($error | msg)"
+    + "\t\(if $job.logs_excerpt == null then "none" else "excerpt" end)\t\($job.logs_excerpt // "" | tostring | errlines(5))";
 '
 
 # event=pool_health for one pool.query or boot.get_state entry. $sc maps pool
@@ -197,18 +238,23 @@ F_SMART_SCHEDULE='
 
 F_SNAPSHOT_TASKS='
 .[] | (.state.datetime | ts) as $last
-| "event=task kind=snapshot id=\(.id | n) name=\(.dataset | s) enabled=\(.enabled | s) state=\(.state.state | s) last=\($last | s) age_h=\($last | age_h)"
+| "event=task kind=snapshot id=\(.id | n) name=\(.dataset | s) enabled=\(.enabled | s) state=\(.state.state | s) last=\($last | s) age_h=\($last | age_h)",
+  (select(.enabled == true and .state.state == "ERROR") | task_error("snapshot"; .state.state; .state.error; null))
 '
 
 F_REPLICATION_TASKS='
-.[] | (.state.datetime | ts) as $last
-| "event=task kind=replication id=\(.id | n) name=\(.name | s) enabled=\(.enabled | s) state=\((.state.state // .job.state) | s) last=\($last | s) age_h=\($last | age_h)"
+.[] | (.state.datetime | ts) as $last | (.state.state // .job.state) as $state
+| "event=task kind=replication id=\(.id | n) name=\(.name | s) enabled=\(.enabled | s) state=\($state | s) last=\($last | s) age_h=\($last | age_h)",
+  (select(.enabled == true and ($state == "ERROR" or $state == "FAILED"))
+    | task_error("replication"; $state; (.state.error // .job.error); .job))
 '
 
 # Cloud Sync and TrueCloud Backup tasks share the job shape. $kind names them.
 F_CLOUD_TASKS='
 .[] | ((.job.time_finished // .job.time_started) | ts) as $last
-| "event=task kind=\($kind) id=\(.id | n) name=\(.description | s) enabled=\(.enabled | s) state=\(.job.state | s) last=\($last | s) age_h=\($last | age_h)"
+| "event=task kind=\($kind) id=\(.id | n) name=\(.description | s) enabled=\(.enabled | s) state=\(.job.state | s) last=\($last | s) age_h=\($last | age_h)",
+  (select(.enabled == true and (.job.state == "FAILED" or .job.state == "ERROR"))
+    | task_error($kind; .job.state; .job.error; .job))
 '
 
 F_APPS='
@@ -396,10 +442,42 @@ section_disks() {
 }
 
 section_tasks() {
-    query pool.snapshottask.query "" "${F_SNAPSHOT_TASKS}" && emit_lines "${QUERY_OUT}"
-    query replication.query "" "${F_REPLICATION_TASKS}" && emit_lines "${QUERY_OUT}"
-    query cloudsync.query "" "${F_CLOUD_TASKS}" --arg kind cloudsync && emit_lines "${QUERY_OUT}"
-    query cloud_backup.query "" "${F_CLOUD_TASKS}" --arg kind cloud_backup && emit_lines "${QUERY_OUT}"
+    query pool.snapshottask.query "" "${F_SNAPSHOT_TASKS}" && emit_task_rows "${QUERY_OUT}"
+    query replication.query "" "${F_REPLICATION_TASKS}" && emit_task_rows "${QUERY_OUT}"
+    query cloudsync.query "" "${F_CLOUD_TASKS}" --arg kind cloudsync && emit_task_rows "${QUERY_OUT}"
+    query cloud_backup.query "" "${F_CLOUD_TASKS}" --arg kind cloud_backup && emit_task_rows "${QUERY_OUT}"
+}
+
+# Emits the event=task lines and turns each task_error row (TAB-separated: job
+# id, fields, excerpt source, excerpt error lines) into an event=task_error
+# line. The error lines come from the job's log when it can be read, else from
+# the job's logs_excerpt (its first and last 10 lines).
+emit_task_rows() {
+    local row job fields source lines from_log
+    while IFS= read -r row; do
+        case "${row}" in
+        "task_error${TAB}"*)
+            IFS="${TAB}" read -r job fields source lines <<<"${row#task_error"${TAB}"}"
+            if from_log="$(read_job_log "${job}" </dev/null)"; then
+                source=log lines="${from_log}"
+            fi
+            emit "event=task_error ${fields} source=${source} ${lines}"
+            ;;
+        *) [ -z "${row}" ] || emit "${row}" ;;
+        esac
+    done <<<"$1"
+}
+
+# The only place that reads a job log: the last MiB of <jobs dir>/<id>.log,
+# where id must be numeric. Prints the err_lines and logN fields. Fails when
+# the log is missing or unreadable; TrueNAS clears /var/log/jobs on boot.
+# tail reads one byte more than a MiB. When it gets them all, the log is
+# longer and the first line may start mid-line (inside a secret, say), so it
+# is dropped.
+read_job_log() {
+    [[ "$1" =~ ^[0-9]{1,12}$ ]] || return 1
+    priv tail -c 1048577 -- "${JOBS_DIR}/$1.log" 2>/dev/null |
+        jq -R -s -r --argjson now "${NOW}" "${JQ_LIB}(if utf8bytelength > 1048576 then sub(\"^[^\\n]*\\n?\"; \"\") else . end) | errlines(5)"
 }
 
 section_apps() {

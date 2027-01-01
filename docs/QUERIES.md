@@ -307,6 +307,12 @@ Show failed tasks.
 _time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=task" | unpack_logfmt | filter enabled:=true state:in(ERROR, FAILED, ABORTED)
 ```
 
+Show why tasks failed.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=task_error" | unpack_logfmt | fields _time, kind, id, job, state, error, source, err_lines, log1, log2, log3, log4, log5
+```
+
 Show tasks that have not run for 26 hours.
 
 ```text
