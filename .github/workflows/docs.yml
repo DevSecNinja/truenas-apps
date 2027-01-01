@@ -31,7 +31,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,7 +65,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@87ee55c5036f03c337dfd7dcfef4088739be81b9 # v6.4.0
+        uses: DevSecNinja/.github/actions/harden-runner@cd97e1aebd6a6a9853f133762c5a5dec04cf162a # v6.5.0
 
       - name: Deploy to GitHub Pages
         id: deployment
