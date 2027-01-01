@@ -40,3 +40,49 @@
   color: "ee0701"
 - name: stale-dependency
   color: "e4e669"
+# Renovate agent (docs/CONTRIBUTING.md "Renovate agent configuration")
+- name: renovate-agent
+  color: "5319e7"
+  description: Filed or managed by the Renovate agent workflows
+- name: deploy-verification
+  color: "5319e7"
+  description: Post-merge deploy verification failed, is missing or went silent
+- name: renovate-health
+  color: "5319e7"
+  description: Renovate Dependency Dashboard problem tracked by the Renovate agent
+- name: renovate-health:needs-log
+  color: "c5def5"
+  description: Dashboard warning names no dependency; the Renovate run log is needed
+- name: renovate-health:config-fix
+  color: "c5def5"
+  description: Fixable with a change to renovate.json5
+- name: renovate-health:preset-change
+  color: "c5def5"
+  description: Fixable in the shared DevSecNinja/.github presets
+- name: renovate-health:ledger-entry
+  color: "c5def5"
+  description: Image missing from the image-release-ledger images.txt
+- name: renovate-health:blocked-upstream
+  color: "c5def5"
+  description: Update blocked by an upstream constraint
+- name: renovate-health:needs-owner-exception
+  color: "c5def5"
+  description: Security update cannot land without an owner-approved exception
+- name: renovate-health:renovate-capacity
+  color: "c5def5"
+  description: Rate limits or concurrency caps hold updates back
+- name: renovate-health:renovate-outage
+  color: "c5def5"
+  description: Renovate stopped updating the dashboard or reports a config error
+- name: severity/critical
+  color: "b60205"
+  description: Needs the owner now; no automatic recovery
+- name: severity/high
+  color: "d93f0b"
+  description: Needs the owner soon
+- name: severity/medium
+  color: "fbca04"
+  description: Owner follow-up
+- name: severity/low
+  color: "0e8a16"
+  description: Listed in the weekly report
