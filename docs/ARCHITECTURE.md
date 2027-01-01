@@ -372,12 +372,21 @@ Checks that enforce the statements:
     `risk`. `exposure` must be a tier, `rating` and `risk` must be `low`,
     `medium` or `high`, and `exploitation` must mention KEV and EPSS with a
     `(YYYY-MM-DD)` date. Every entry is scoped by `paths`, `purls` or both
-    (Trivy ANDs them). Entries recorded before these fields, such as the
-    owner-approved AirTrail entries, state Impact and Likelihood in their
-    `statement` text instead; the schema accepts that form, without any of the
-    structured fields, until the entry is renewed. Lefthook
-    (`validate-trivyignore-schema`) and the lint workflow job "validate
-    servers.yaml" run the check.
+    (Trivy ANDs them). Trivy matches `paths` against the package path and the
+    result target. An OS package's target is `<image ref> (<distro>)`. An
+    OS-package entry copies that exact target, including its `@sha256` digest,
+    from the digest-pinned scan into `paths` alongside its `purls`, so it
+    covers only the approved build. Without `paths`, its purls match the same
+    package versions in every other image. A tag-only target does not match the
+    digest-pinned scans, so it suppresses nothing; in a scan by tag it would
+    also match any rebuild published under that tag.
+    Language packages share a target such as `Node.js`, so their entries match
+    every image with the same in-image path and version. Entries recorded
+    before these fields, such as the owner-approved AirTrail entries, state
+    Impact and Likelihood in their `statement` text instead; the schema
+    accepts that form, without any of the structured fields, until the entry
+    is renewed. Lefthook (`validate-trivyignore-schema`) and the lint workflow
+    job "validate servers.yaml" run the check.
 - **Service READMEs.** `scripts/check-exception-statements.sh` checks every
     `text` block in `services/*/README.md` with a `Status:` and an `Image:` line
     whose status starts with `PROPOSED`, and every approved block that uses any

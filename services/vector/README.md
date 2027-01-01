@@ -840,8 +840,9 @@ Image:             docker.io/timberio/vector:0.64.0-debian@sha256:7082f74b3b4030
 Covers:            all 5 fixable HIGH findings in 3 CVEs (no CRITICAL), Trivy 2026-12-21, linux/amd64,
                    as 3 entries in .trivyignore.yaml: glibc CVE-2026-136270 (libc6, libc-bin),
                    zstd CVE-2026-124851 (libzstd1), shadow CVE-2026-150246 (login.defs, passwd)
-Scope:             each entry pinned through purls to the exact Debian 13.8 package versions, so a
-                   rebuilt image or a new finding is reported again
+Scope:             each entry pinned to this image's Trivy result target through paths and to the
+                   exact Debian 13.8 package versions through purls (narrowed 2026-12-29, #1819), so
+                   other Debian 13.8 images, a rebuilt image or a new finding are reported again
 Compensating:      svlnas only, no published port; UID 3146, read-only root, cap_drop ALL,
                    no-new-privileges, 256m memory, 100 PIDs; journal and machine-id mounted read-only;
                    output only to the local VictoriaLogs over the internal victoria-backend network
@@ -1165,8 +1166,9 @@ port, account, secret or DNS record, so no DCCD pause is needed.
     [soak waiver](#soak-waiver) covers only the two current digests.
 - **Journal image:** keep `vector-journal` on the same Vector release as
     `vector`. Its `.trivyignore.yaml` entries are pinned to the current
-    Debian 13.8 package versions; drop them once a new digest ships the fixed
-    packages. Do not add `--since` to the journal source's `extra_args` (see
+    digest's result target and Debian 13.8 package versions; drop them once
+    a new digest ships the fixed packages. Do not add `--since` to the
+    journal source's `extra_args` (see
     [Journal Pipeline](#journal-pipeline)).
 - **Syslog image:** keep `vector-syslog` on the same digest as `vector`;
     `config.bats` checks it.
