@@ -78,7 +78,16 @@ Set both. The group limit can widen by accident, for example when someone joins
 the owner's group or the client is switched to **All users**. The allowlist
 still limits TubeSync to the listed accounts. Because the check runs on every
 request, removing a subject and redeploying also ends that user's current
-session.
+session, as long as at least one subject remains.
+
+<!-- dprint-ignore -->
+!!! warning "An empty allowlist allows everyone"
+    TubeSync v0.20.2 treats an empty `TUBESYNC_OIDC_ALLOWED_SUBJECTS` as no
+    limit. Removing the last subject therefore revokes nothing: every Pocket ID
+    user the client allows can sign in, and existing sessions stay valid. To
+    lock out the only listed user, replace the value with a placeholder that
+    is no Pocket ID user ID, such as `revoked`, and redeploy. Every session
+    then fails the check on its next request.
 
 The Django admin (`/admin`) keeps its own separate accounts. v0.20.2 does not
 map OIDC users to admin accounts.
@@ -159,7 +168,9 @@ secret from leaving TubeSync open.
     `secret.sops.env`. To allow more than one user, enter their IDs
     comma-separated. Commit the re-encrypted file to the PR branch.
     `tests/tubesync/oidc.bats` fails until all three values are stored.
-4. After the digest soak ends and the PR merges, deploy on svlnas:
+4. After the digest soak ends, the owner has decided on the findings in
+    [Upstream Dependency Maintenance](#upstream-dependency-maintenance), and
+    the PR merges, deploy on svlnas:
 
     ```sh
     dccd-app tubesync
@@ -266,3 +277,57 @@ Image updates are managed by Renovate. Releases since v0.19.4:
 | v0.20.0 | Released 2026-12-21. Bulma theme with dark mode, Python 3.15, Django 6.0.11. HTTP basic auth now also covers the web-logs location (no effect here, basic auth stays unset) |
 | v0.20.1 | Bug fixes |
 | v0.20.2 | Released 2026-12-28. OIDC sign-in ([meeb/tubesync#1699](https://github.com/meeb/tubesync/pull/1699)) and fixes |
+
+## Upstream Dependency Maintenance
+
+Review of the v0.20.2 update per
+[Upstream Dependency Maintenance](../ARCHITECTURE.md#image-selection-upstream-dependency-maintenance),
+dated 2027-01-01.
+
+- **Artifact:**
+    `ghcr.io/meeb/tubesync:v0.20.2@sha256:e6073aeab387f12a972279b2cb43940dabb97240b48cd61e6189a66a127b8f77`,
+    a multi-arch index built 2026-12-28. The `linux/amd64` manifest is
+    `sha256:13d79b457a4f4e5c4d96ef216b4637c89678fc4b52d374816110aed43cd52c3d`.
+    Debian 13 (`debian:13-slim`) base, Python packages resolved at build time.
+- **Source:** the project's own image, built by its
+    [CI workflow](https://github.com/meeb/tubesync/blob/v0.20.2/.github/workflows/ci.yaml).
+- **Dependency tracking:** no Renovate or Dependabot configuration upstream.
+    Dependencies are kept current by a manual process instead: the image build
+    upgrades Debian packages
+    ([#1682](https://github.com/meeb/tubesync/pull/1682), 2026-12-13) and runs
+    `npm audit fix` ([#1688](https://github.com/meeb/tubesync/pull/1688),
+    2026-12-20), the Python packages are unpinned and resolved at build time
+    (each release lists the installed versions, for example Django 6.0.11 in
+    [v0.20.0](https://github.com/meeb/tubesync/releases/tag/v0.20.0)), and a
+    weekly scheduled CI run rebuilds the image.
+- **Effective delivery:** three releases in eight days (v0.20.0 on
+    2026-12-21, v0.20.1 on 2026-12-24, v0.20.2 on 2026-12-28), with maintainer
+    fixes merged up to 2026-12-31. A release tag is a point-in-time build;
+    Debian fixes published after 2026-12-28 reach it only in a later release.
+- **Published policies:** no security policy, supported-version statement or
+    end-of-life policy found in the repository. Recorded as a gap.
+- **Trivy:** Trivy 0.77.0 on 2027-01-01, `linux/amd64`, HIGH and CRITICAL:
+    132 raw entries in 50 CVEs, no CRITICAL. 6 entries in 3 CVEs are fixable,
+    all in `libmariadb3` `1:11.8.9+ds-0+deb13u1` (fixed in
+    `1:11.8.10+ds-0+deb13u1`): CVE-2026-101679, CVE-2026-101775 and
+    CVE-2026-101796. The current pin v0.19.4 has the same three plus five more
+    fixable CVEs (8 in total), so the update removes findings and adds none.
+- **The three `libmariadb3` findings:** Oracle MySQL advisories for the server,
+    replication and client programs, shipped through the MariaDB client
+    library. The library is mapped into the Python processes, because the
+    image includes the `mysqlclient` driver, but this deployment uses SQLite
+    (`DATABASE_CONNECTION` is unset) and never opens a MySQL connection.
+    Impact: at most denial of service or data changes in a MySQL session that
+    TubeSync does not open. Likelihood: exposure tier `private`
+    (`scripts/image-exposure.sh`, Forward Auth on the only router), no
+    MySQL connection to exploit, not in the CISA KEV catalog (2026-12-31),
+    EPSS 0.0048, 0.0034 and 0.0031 (FIRST, 2026-12-31). Risk: low. These
+    findings need the owner's decision (non-applicable, or a narrow exception)
+    before rollout.
+- **Gaps:** `linux/arm64` was not scanned; svlnas is amd64.
+- **Flag:** **partial**, confidence **medium**: delivery is frequent and
+    dependencies are refreshed at each build, but no bot tracks them and a
+    release's Debian packages are not refreshed between releases.
+- **Decision:** **pending**. Rollout waits for the 14-day digest soak (about
+    2027-01-11) and the owner's decision on the `libmariadb3` findings. A
+    later release with the fixed library would clear them.
