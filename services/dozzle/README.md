@@ -306,13 +306,13 @@ The log tools read `/containers/{id}/logs` through `dozzle-docker-proxy`, so the
 
 ### Container Environment
 
-The `dozzle` container does not load `.env`. Its `environment` passes only the secrets Dozzle reads, `DOZZLE_AUTH_OIDC_CLIENT_ID`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET` and `DOZZLE_MCP_TOKEN`, by Compose interpolation from `.env`. `DOZZLE_MCP_PROXY_TOKEN` is used only in the `dozzle-mcp-rtr` label, so Traefik is the only component that sees it. Dozzle logs this warning for any `DOZZLE_*` variable it does not know, which it did while the whole `.env` was loaded:
+Neither `dozzle` nor `dozzle-init` loads `.env`. Each `environment` passes only the values that container uses, by Compose interpolation from `.env`: Dozzle gets `DOZZLE_AUTH_OIDC_CLIENT_ID`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET` and `DOZZLE_MCP_TOKEN`, and `dozzle-init` gets those plus `DOMAINNAME` to validate them. This keeps `DOZZLE_MCP_PROXY_TOKEN` out of every container's environment. Dozzle logs this warning for any `DOZZLE_*` variable it does not know, which it did while the whole `.env` was loaded:
 
 ```text
 "env":"DOZZLE_MCP_PROXY_TOKEN" ... "Unexpected environment variable"
 ```
 
-`tests/dozzle/mcp.bats` keeps the header secret out of the container. `dozzle-init` still loads `.env` to validate the secrets.
+The header secret still reaches Docker, because Compose interpolates it into the `dozzle-mcp-rtr` router label on the `dozzle` container. Anyone who can read container labels can read it, including agents through `list_containers` with `include_labels` (see [Data Exposure](#data-exposure)). `tests/dozzle/mcp.bats` keeps the secret out of both environments.
 
 ### Owner Setup
 
