@@ -363,18 +363,23 @@ x_1_quoted_back_slash_tab_here"
     assert_equal "${out}" 199
 }
 
-@test "truenas-health-report: a quoted secret cut at the 1000-character limit is still redacted" {
-    local pad line out
-    printf -v pad '%980s' ''
-    # The cut falls inside the quoted value, so its closing quote is gone.
-    line="${pad}password=\"correct horse battery staple\""
-    out="$(printf '%s\n' "${line}" | bash -c 'source "$1"; jq -R -r --argjson now 0 "${JQ_LIB}msg"' _ "${SCRIPT}")"
-    assert_equal "${out}" "password_REDACTED"
-
-    printf -v pad '%966s' ''
-    line="ERROR : failed${pad}password=\"correct horse battery staple\""
-    out="$(printf '%s\n' "${line}" | bash -c 'source "$1"; jq -R -s -r --argjson now 0 "${JQ_LIB}errlines(5)"' _ "${SCRIPT}")"
-    assert_equal "${out}" "err_lines=1 log1=ERROR:_failed_password_REDACTED"
+@test "truenas-health-report: free text cut at the 1000-character limit leaks no secret" {
+    local pad out keep text expected
+    # Each case: how many characters of the text fit before the
+    # 1000-character cut, the text, and the expected msg result.
+    while IFS='|' read -r keep text expected; do
+        printf -v pad '%*s' "$((1000 - 5 - keep))" ''
+        # msg, as for a job error.
+        out="$(printf '%s\n' "ERROR${pad}${text}" | bash -c 'source "$1"; jq -R -r --argjson now 0 "${JQ_LIB}msg"' _ "${SCRIPT}")"
+        assert_equal "${out}" "ERROR${expected}"
+        # errlines, as for a job log line.
+        out="$(printf '%s\n' "ERROR${pad}${text}" | bash -c 'source "$1"; jq -R -s -r --argjson now 0 "${JQ_LIB}errlines(5)"' _ "${SCRIPT}")"
+        assert_equal "${out}" "err_lines=1 log1=ERROR${expected}"
+    done <<'EOF'
+20|password="correct horse battery staple"|_password_REDACTED
+32|password="correct horse battery\staple"|_password_REDACTED
+22|https://alice:pwSample@host.example.invalid/x|
+EOF
 }
 
 @test "truenas-health-report: no secret or unredacted free text reaches the output or the journal" {

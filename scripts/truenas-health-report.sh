@@ -110,13 +110,15 @@ def ts: if type == "object" and has("$date") then (.["$date"] / 1000 | floor)
 def age_h: if . == null then "-" else (($now - .) / 3600 | floor) end;
 def age_d: if . == null then "-" else (($now - .) / 86400 | floor) end;
 def errsum($k): [.topology // {} | .[]? | .[]? | recurse(.children[]?) | (.stats // {})[$k] // 0] | add // 0;
-# A quoted value that has lost its closing quote (the 1000-character cut)
-# is redacted to the end of the text.
+# cut keeps the first 1000 characters of overlong text and drops the token
+# the cut split, such as half a URL authority. A quoted value that has lost
+# its closing quote in the cut is redacted to the end of the text.
+def cut: if length > 1000 then .[0:1000] | sub("\\S*\\z"; "") else . end;
 def redact:
     gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://)[^/\\s@]+@"; "\(.a)REDACTED@")
     | gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://[^\\s?#]+)[?#][^\\s]+"; "\(.a)?REDACTED")
     | gsub("(?i)(?<a>bearer|basic)\\s+[A-Za-z0-9._~+/=-]+"; "\(.a) REDACTED")
-    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"\u0027]?\\s*[:=]\\s*(\"(?:[^\"\\\\]|\\\\.)*(?:\"|\\z)|\u0027[^\u0027]*(?:\u0027|\\z)|[^\\s,;&]+)"; "\(.a)=REDACTED")
+    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"\u0027]?\\s*[:=]\\s*(\"(?:[^\"\\\\]|\\\\.)*(?:\"|\\\\?\\z)|\u0027[^\u0027]*(?:\u0027|\\z)|[^\\s,;&]+)"; "\(.a)=REDACTED")
     | gsub("(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[A-Za-z])[A-Za-z0-9+_-]{32,}=*"; "REDACTED");
 # Middle segments may hold spaces (not at either end) but no colon, so
 # "a/My Folder/b.txt: x" still shortens to "a/.../b.txt:".
@@ -124,12 +126,12 @@ def shortpaths: gsub("(?<a>[^\\s/]+)/(?:[^/:\\s](?:[^/:\\n]{0,98}[^/:\\s])?/)+(?
 # Vector drops any journal line matching (psql|pg_dump|...)\b or
 # (docker|podman)\b.*(exec|run)\b, so a trailing "_" keeps a file or command
 # name in a task_error value from dropping the whole line.
-def msg: if . == null then "-" else tostring | .[0:1000] | redact | shortpaths
+def msg: if . == null then "-" else tostring | cut | redact | shortpaths
     | gsub("\\s+"; "_") | gsub("[^A-Za-z0-9._:/@+-]"; "_") | gsub("__+"; "_") | sub("^_"; "") | .[0:199] | sub("_$"; "")
     | gsub("(?i)(?<w>psql|pg_dump|pg_dumpall|pg_restore|docker|podman)(?![A-Za-z0-9_])"; "\(.w)_")
     | if . == "" then "-" else . end end;
 def errlines($n):
-    [split("\n")[] | select(test("(?i)(^|[^a-z])(error|fatal|failed|failure)([^a-z]|$)")) | .[0:1000]
+    [split("\n")[] | select(test("(?i)(^|[^a-z])(error|fatal|failed|failure)([^a-z]|$)")) | cut
         | sub("^\\s*\\[?[0-9]{4}[/-][0-9]{2}[/-][0-9]{2}[ T][0-9:.,]+\\]?\\s*"; "")
         | sub("^(?<l>[A-Z]+)\\s*:\\s*"; "\(.l): ")] as $all
     | reduce ($all | reverse | .[]) as $l ([]; if length >= $n or any(.[]; . == $l) then . else . + [$l] end)
