@@ -1116,8 +1116,8 @@ limits or lockouts, IP bans, trusted networks, or audit logs. For those apps:
 
 1. Pin the app's Traefik-facing network to a free `/29` from `172.30.100.0/24`
     (see [Fixed Subnets](#fixed-subnets); check open pull requests too), with
-    `ip_range` set to the lower `/30`, so Docker's dynamic addresses stay at
-    base + 1 to + 3.
+    `ip_range` set to the lower `/30`. Base + 1 is the bridge gateway, so
+    Docker's dynamic container addresses stay at base + 2 and + 3.
 2. Give Traefik a static `ipv4_address` of base + 6 on that network, outside the
     dynamic range.
 3. Trust exactly that address in the app. Do not use `true`, a hop count,
@@ -1143,7 +1143,11 @@ consumer networks below.
 | Immich | `immich-ingress` | `172.30.100.240/29` | `172.30.100.246` | `IMMICH_TRUSTED_PROXIES` ([#1934](https://github.com/DevSecNinja/truenas-apps/pull/1934)) |
 | Home Assistant | `home-assistant-frontend` | `172.30.100.232/29` | `172.30.100.238` | Trusted proxies in the UI (Settings > System > Network) ([#1935](https://github.com/DevSecNinja/truenas-apps/pull/1935)) |
 
-The last four rows take effect when their pull requests merge.
+The changedetection.io, Pocket ID and Immich rows take effect when their pull
+requests merge and deploy. Home Assistant does not: its pull request leaves the
+YAML block commented out, and the owner must set exactly `172.30.100.238` as the
+trusted proxy in the UI after deployment. Until then, merging and deploying
+alone does not enforce its proxy trust boundary.
 
 ### Internal API gateway
 
