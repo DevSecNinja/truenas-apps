@@ -363,6 +363,20 @@ x_1_quoted_back_slash_tab_here"
     assert_equal "${out}" 199
 }
 
+@test "truenas-health-report: a quoted secret cut at the 1000-character limit is still redacted" {
+    local pad line out
+    printf -v pad '%980s' ''
+    # The cut falls inside the quoted value, so its closing quote is gone.
+    line="${pad}password=\"correct horse battery staple\""
+    out="$(printf '%s\n' "${line}" | bash -c 'source "$1"; jq -R -r --argjson now 0 "${JQ_LIB}msg"' _ "${SCRIPT}")"
+    assert_equal "${out}" "password_REDACTED"
+
+    printf -v pad '%966s' ''
+    line="ERROR : failed${pad}password=\"correct horse battery staple\""
+    out="$(printf '%s\n' "${line}" | bash -c 'source "$1"; jq -R -s -r --argjson now 0 "${JQ_LIB}errlines(5)"' _ "${SCRIPT}")"
+    assert_equal "${out}" "err_lines=1 log1=ERROR:_failed_password_REDACTED"
+}
+
 @test "truenas-health-report: no secret or unredacted free text reaches the output or the journal" {
     report
     assert_success

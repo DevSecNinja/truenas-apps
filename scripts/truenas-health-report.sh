@@ -110,11 +110,13 @@ def ts: if type == "object" and has("$date") then (.["$date"] / 1000 | floor)
 def age_h: if . == null then "-" else (($now - .) / 3600 | floor) end;
 def age_d: if . == null then "-" else (($now - .) / 86400 | floor) end;
 def errsum($k): [.topology // {} | .[]? | .[]? | recurse(.children[]?) | (.stats // {})[$k] // 0] | add // 0;
+# A quoted value that has lost its closing quote (the 1000-character cut)
+# is redacted to the end of the text.
 def redact:
     gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://)[^/\\s@]+@"; "\(.a)REDACTED@")
     | gsub("(?<a>[A-Za-z][A-Za-z0-9+.-]*://[^\\s?#]+)[?#][^\\s]+"; "\(.a)?REDACTED")
     | gsub("(?i)(?<a>bearer|basic)\\s+[A-Za-z0-9._~+/=-]+"; "\(.a) REDACTED")
-    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"\u0027]?\\s*[:=]\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|\u0027[^\u0027]*\u0027|[^\\s,;&]+)"; "\(.a)=REDACTED")
+    | gsub("(?i)(?<a>[a-z0-9_-]*(token|secret|passw(or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|signature|authorization|auth|sig|key))[\"\u0027]?\\s*[:=]\\s*(\"(?:[^\"\\\\]|\\\\.)*(?:\"|\\z)|\u0027[^\u0027]*(?:\u0027|\\z)|[^\\s,;&]+)"; "\(.a)=REDACTED")
     | gsub("(?=[A-Za-z0-9+_-]*[0-9])(?=[A-Za-z0-9+_-]*[A-Za-z])[A-Za-z0-9+_-]{32,}=*"; "REDACTED");
 # Middle segments may hold spaces (not at either end) but no colon, so
 # "a/My Folder/b.txt: x" still shortens to "a/.../b.txt:".
