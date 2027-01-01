@@ -1,0 +1,24 @@
+{
+  "identityProviders": [
+    {
+      "name": "identity-providers/pocket-id",
+      "type": "OAUTH2",
+      "title": "Pocket ID",
+      "config": {
+        "oauth2Config": {
+          "clientId": "${env:MEMOS_OIDC_CLIENT_ID}",
+          "clientSecret": "${env:MEMOS_OIDC_CLIENT_SECRET}",
+          "authUrl": "${env:MEMOS_OIDC_AUTH_URL}",
+          "tokenUrl": "${env:MEMOS_OIDC_TOKEN_URL}",
+          "userInfoUrl": "${env:MEMOS_OIDC_USERINFO_URL}",
+          "scopes": ["openid", "profile", "email"],
+          "fieldMapping": {
+            "identifier": "sub",
+            "displayName": "name",
+            "email": "email"
+          }
+        }
+      }
+    }
+  ]
+}

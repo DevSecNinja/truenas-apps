@@ -10,31 +10,248 @@ Memos provides a lightweight place to capture and organize notes while keeping t
 
 - [compose.yaml](https://github.com/DevSecNinja/truenas-apps/blob/main/services/memos/compose.yaml)
 - [secret.sops.env](https://github.com/DevSecNinja/truenas-apps/blob/main/services/memos/secret.sops.env)
+- [config/pocket-id.json](https://github.com/DevSecNinja/truenas-apps/blob/main/services/memos/config/pocket-id.json)
 
 ## Access
 
 | URL | Auth | Description |
 | - | - | - |
-| `https://memos.${DOMAINNAME}` | Traefik Forward Auth + Memos account | Web UI |
+| `https://memos.${DOMAINNAME}` | Traefik Forward Auth + Memos account (Pocket ID or password) | Web UI; see [Pocket ID Sign-In](#pocket-id-sign-in) |
 | `POST`/`GET` `https://memos.${DOMAINNAME}/mcp` | Header secret and `chain-no-auth-mobile@file` (LAN/VPN), then Memos access token | Built-in MCP server for the owner's desktop Copilot app; see [MCP Server](#mcp-server) |
 
 Traefik applies `chain-auth-memos@file` before requests reach Memos, which then uses its own account authentication.
 The MCP route is the one exception on the `https` entrypoint; see [MCP Server](#mcp-server).
 
+## Pocket ID Sign-In
+
+Memos 26.11.3 signs users in with Pocket ID. The identity provider is declared
+in [`config/pocket-id.json`](https://github.com/DevSecNinja/truenas-apps/blob/main/services/memos/config/pocket-id.json)
+through Memos' declarative configuration, added in Memos 26.10.0 (upstream
+[design document](https://github.com/usememos/memos/blob/26.11.3/docs/design/declarative-configuration.md)),
+and not in the Memos UI.
+
+| Setting | Value |
+| - | - |
+| Provider | `identity-providers/pocket-id`, type `OAUTH2`, title `Pocket ID` (button **Sign in with Pocket ID**) |
+| Configuration | `./config` mounted read-only at `/etc/memos/config` (`MEMOS_CONFIG_DIR`) |
+| Authorization URL | `https://id.${DOMAINNAME}/authorize` (`MEMOS_OIDC_AUTH_URL`) |
+| Token URL | `https://id.${DOMAINNAME}/api/oidc/token` (`MEMOS_OIDC_TOKEN_URL`) |
+| Userinfo URL | `https://id.${DOMAINNAME}/api/oidc/userinfo` (`MEMOS_OIDC_USERINFO_URL`) |
+| Client credentials | `MEMOS_OIDC_CLIENT_ID` and `MEMOS_OIDC_CLIENT_SECRET` from `secret.sops.env` (confidential client) |
+| Scopes | `openid`, `profile`, `email` |
+| Field mapping | Identifier `sub`, display name `name`, email `email` |
+| Callback URL | `https://memos.${DOMAINNAME}/auth/callback` |
+| Launch URL | `https://memos.${DOMAINNAME}` |
+| PKCE | S256, sent by the browser |
+| Logout | No RP-initiated logout |
+
+Every URL and credential in the JSON file is a whole-string `${env:NAME}`
+reference, and the file holds no secret and no domain. The three endpoint URLs
+are set in `compose.yaml` and were checked against Pocket ID v2.19.3
+(`well_known_controller.go`).
+
+Memos accepts only the callback URL above as redirect URI, because
+`MEMOS_INSTANCE_URL` is set. The `memos` container makes the token and
+userinfo calls server-side to `https://id.${DOMAINNAME}` over
+`memos-frontend`, in the same way Dawarich reaches Pocket ID. Signing out ends
+only the Memos session; Pocket ID and Forward Auth stay signed in.
+
+### Authentication Tiers
+
+1. Traefik Forward Auth (`chain-auth-memos@file` on `memos-rtr`) gates every
+    browser route, including the callback `/auth/callback` and the admin
+    sign-in page `/auth/admin`.
+2. Memos then signs the user in with Pocket ID, or with a password while
+    password sign-in stays on.
+
+The sign-in works through Forward Auth because the browser returns from Pocket
+ID in the same session and already holds the Forward Auth session cookie for
+`memos.${DOMAINNAME}`. If that session expired during the flow, reload Memos
+and start again. The MCP route has its own gates; see
+[MCP Server](#mcp-server).
+
+### Declarative Configuration
+
+`MEMOS_CONFIG_APPLY` defaults to `startup`: at every start Memos migrates the
+database, applies `/etc/memos/config`, and only then serves. The first start
+with the new provider logs:
+
+```text
+applied configuration dir=/etc/memos/config serial=N digest=... changes="[create identity-providers/pocket-id]"
+```
+
+A start with nothing to change writes nothing.
+
+Only the identity provider is declared. Instance settings, including the two
+in [Password and Registration](#password-and-registration), stay managed in
+the UI on purpose. Declaring a setting group manages the whole group and would
+reset its other fields to their defaults.
+
+The provider is **Managed by configuration**. **Settings → SSO** shows it
+read-only: **Edit** is disabled and **Delete** is hidden.
+
+| Task | How |
+| - | - |
+| Change the provider | Edit `config/pocket-id.json` and deploy. The `config.sha256=${CONFIG_HASH:-}` label makes dccd recreate Memos when `./config` changes, because Memos reads the directory only at startup. |
+| Rotate the client secret | Create a new client secret in Pocket ID, store it with `Invoke-SopsOp` as in [Pocket ID Client Setup](#pocket-id-client-setup) and deploy. Memos applies the new value at the next start. |
+| Remove the provider | Add a `removed` entry for `identity-providers/pocket-id` as the design document describes ("Removal is explicit"). Deleting the block alone is a plan error that stops startup, on purpose. `memos-init` also keeps requiring both credentials until its check is removed from `compose.yaml`. |
+
+Both checks fail closed and stop the deployment instead of starting Memos
+without the provider:
+
+- `memos-init` exits before the `chown` when `MEMOS_OIDC_CLIENT_ID` or
+    `MEMOS_OIDC_CLIENT_SECRET` is empty or `CHANGE_ME`, with
+    `ERROR: Memos Pocket ID client credentials are empty or CHANGE_ME`. Memos
+    does not start.
+- Memos stops when planning or applying the configuration fails. An unset
+    variable gives:
+
+    ```text
+    failed to apply the declarative configuration: invalid configuration: pocket-id.json: identityProviders[0].config.oauth2Config.clientId: environment variable MEMOS_OIDC_CLIENT_ID is not set
+    ```
+
+    The message names the reference, never its value.
+
+### Account Linking
+
+Memos resolves a Pocket ID sign-in only by provider and `sub`, through its
+`user_identity` table. It never matches by email or username. The Pocket ID
+`sub` is the Pocket ID user ID.
+
+A first sign-in with a `sub` that no account has linked creates a **new**
+Memos account. Its username is the `sub` when that is a valid username, and a
+random UUID otherwise. The email is dropped if another account already holds
+it. With **Disallow user registration** on, Memos refuses that sign-in
+instead.
+
+Link the existing account before the first Pocket ID sign-in:
+
+1. Sign in to Memos with the account's password.
+2. Open **Settings → My Account → SSO Accounts** and click **Link** next to
+    **Pocket ID**.
+3. Complete the Pocket ID sign-in.
+
+The row then shows **Linked** with the external UID, which is the Pocket ID
+user ID. From then on, **Sign in with Pocket ID** opens the existing account.
+
+### Password and Registration
+
+Both settings are instance settings under **Settings → System** and are not
+declared in `./config`.
+
+| Setting | Recommendation |
+| - | - |
+| **Disallow password auth** | Turn on only after the Pocket ID sign-in and the link work. It blocks password sign-in for role **User** only. Admins keep password sign-in at `https://memos.${DOMAINNAME}/auth/admin`, which is the break-glass. |
+| **Disallow user registration** | Decide explicitly. On: Memos also refuses Pocket ID sign-ins without a link, instead of creating an account. Off: every Pocket ID user allowed on the client gets a new account at the first sign-in. Pocket ID's **Allowed User Groups** limit who can reach the client at all. |
+
+### Pocket ID Client Setup
+
+1. In Pocket ID (`https://id.${DOMAINNAME}`, v2.19.3), open **Administration →
+    OIDC Clients → Add client** and set:
+
+    - **Name**: `Memos`
+    - **Callback URLs**: `https://memos.${DOMAINNAME}/auth/callback`
+    - **PKCE**: on
+    - **Public Client**: off. Memos is a confidential client and requires the
+        secret.
+    - **Logout Callback URLs**: leave empty. Memos 26.11.3 has no RP-initiated
+        logout.
+    - **Logo**, **Light** and **Dark** slots: paste
+        `https://cdn.jsdelivr.net/gh/selfhst/icons/png/memos.png` into
+        **Search icons or paste an image URL** and choose **Use as light
+        logo**, then paste it again and choose **Use as dark logo**. This
+        colour PNG (a white cockatiel on a dark circle) is the only official
+        Memos logo on selfh.st and reads on both themes. selfh.st has no Memos
+        SVG and no `-light` or `-dark` variant (checked on 2027-01-01).
+
+    Create the client and copy the Client ID and Client secret. Pocket ID shows
+    the secret only once. Set **Client Launch URL** to
+    `https://memos.${DOMAINNAME}` and save. On the **Access** tab, under
+    **Allowed User Groups**, tick only the owner's group (not **All users**)
+    and save.
+
+    For consistency with the other clients, mark the email address of each
+    user who will sign in as verified: open **Administration → Users**, select
+    the user, click **Mark as verified** and **Save**. Memos itself does not
+    use `email` or `email_verified` for linking.
+2. Before merging, on the pull request branch, store both values from the
+    repository root on a workstation with the SOPS age key. `Invoke-SopsOp`
+    comes from the dotfiles `DotfilesHelpers` module:
+
+    ```powershell
+    mise install sops
+    Invoke-SopsOp -File services/memos/secret.sops.env -Variable MEMOS_OIDC_CLIENT_ID,MEMOS_OIDC_CLIENT_SECRET
+    ```
+
+    The command prompts for each value and writes it SOPS-encrypted to
+    `secret.sops.env`. Commit the re-encrypted file to the PR branch.
+3. After merging, deploy on svlnas:
+
+    ```sh
+    dccd-app memos
+    ```
+
+4. Link the owner's account as in [Account Linking](#account-linking).
+5. In a private browser window, open `https://memos.${DOMAINNAME}`, pass
+    Forward Auth, click **Sign in with Pocket ID**, and confirm that you land
+    in the existing account.
+6. Optionally turn on **Disallow password auth**; see
+    [Password and Registration](#password-and-registration).
+
+### Sign-In Verification
+
+On svlnas, after the deployment:
+
+```sh
+sudo docker logs memos 2>&1 | grep 'applied configuration'
+```
+
+The first start with the provider shows
+`changes="[create identity-providers/pocket-id]"`. Then check that
+**Settings → SSO** lists **Pocket ID** as managed by configuration, and
+complete steps 4 and 5 of [Pocket ID Client Setup](#pocket-id-client-setup).
+
+Static checks in `tests/memos/sso.bats` run in CI only (`tests/memos/.ci-only`):
+
+- The provider name, type and `${env:...}` references in
+    `config/pocket-id.json`, and the three endpoint URLs in `compose.yaml`.
+- The `sub` identifier mapping.
+- `MEMOS_CONFIG_DIR` and the read-only `./config` mount.
+- The `memos-init` credential check, for empty and `CHANGE_ME` values.
+- `MEMOS_OIDC_CLIENT_ID` and `MEMOS_OIDC_CLIENT_SECRET` are SOPS-encrypted.
+
+Runtime evidence with Podman, the pinned `memos:26.11.3` digest, a read-only
+root filesystem and this JSON file mounted `:ro`: Memos created the provider at
+startup, and a missing `MEMOS_OIDC_CLIENT_ID` stopped startup with the error
+above. Not verified: a real Pocket ID round trip and the link flow.
+
+### Sign-In Troubleshooting
+
+| Symptom | Cause | Fix |
+| - | - | - |
+| `memos-init` exits with `ERROR: Memos Pocket ID client credentials are empty or CHANGE_ME` | A client credential is missing from `secret.sops.env` | Store both values with step 2 of [Pocket ID Client Setup](#pocket-id-client-setup) and deploy |
+| Memos stops with `failed to apply the declarative configuration` | The message names the file, field and cause, such as an unset variable or a provider removed without a `removed` entry | Fix the named variable or entry and deploy |
+| Pocket ID rejects the redirect URI | The client's callback URL differs | Set it to exactly `https://memos.${DOMAINNAME}/auth/callback` |
+| Pocket ID denies access to the client | The user is not in an allowed group | Add the user to a group under **Allowed User Groups**, or leave access denied on purpose |
+| Pocket ID sign-in opens a new, empty account | The `sub` was not linked to the existing account | In the new account, click **Unlink** under **Settings → My Account → SSO Accounts**. Then link the existing account as in [Account Linking](#account-linking), and delete the empty account as an admin under **Settings → Member** |
+| Memos refuses a Pocket ID sign-in | **Disallow user registration** is on and the `sub` is not linked | Link the account first |
+| **Edit** is disabled for Pocket ID under **Settings → SSO** | Expected: the provider is managed by configuration | Edit `config/pocket-id.json` and deploy |
+| Forward Auth sign-in appears again or the callback fails | The Forward Auth session expired during the flow | Reload Memos and start again |
+
 ## Architecture
 
-- **Image**: `docker.io/neosmemo/memos:0.30.0`
+- **Image**: `docker.io/neosmemo/memos:26.11.3`
 - **User/Group**: `3129:3129` (`svc-app-memos`)
 - **Network**: `memos-frontend` (Traefik-facing)
 - **Reverse proxy**: Traefik with `chain-auth-memos@file` middleware (`chain-auth` with `middlewares-memos-secure-headers`, whose Permissions-Policy allows `microphone=(self)` for audio memos and `geolocation=(self)` for inserting the current location, see [Permissions-Policy](../ARCHITECTURE.md#permissions-policy))
-- **Storage**: `./data` is mounted at `/var/opt/memos`
+- **Storage**: `./data` is mounted at `/var/opt/memos`; the tracked `./config` is mounted read-only at `/etc/memos/config`
 - **Init image**: `docker.io/library/busybox:1.38.0`
 
 ### Services
 
 | Container | Role |
 | - | - |
-| `memos-init` | One-shot init: chowns `./data` to `3129:3129` |
+| `memos-init` | One-shot init: rejects empty or `CHANGE_ME` Pocket ID client credentials, then chowns `./data` to `3129:3129` |
 | `memos` | Non-root Memos application using SQLite |
 | `memos-db-backup` | One-shot `tiredofit/db-backup` sidecar — see [Database Backup](#database-backup) |
 
@@ -43,6 +260,7 @@ The MCP route is the one exception on the `https` entrypoint; see [MCP Server](#
 | Host path | Container path | Purpose |
 | - | - | - |
 | `./data` | `/var/opt/memos` | SQLite database and locally uploaded assets |
+| `./config` (`:ro`) | `/etc/memos/config` | Declarative configuration (`MEMOS_CONFIG_DIR`); see [Pocket ID Sign-In](#pocket-id-sign-in) |
 | `./data` (`:ro`) | `/memos-data` | Read-only source for `memos-db-backup` |
 | `./backups/db-backup` | `/backup` | Encrypted, compressed database backup output |
 
@@ -164,8 +382,8 @@ Header(`X-Memos-Mcp-Token`, ``)
 
 The ``HeaderRegexp(`X-Memos-Mcp-Token`, `^[0-9a-f]{128}$`)`` matcher requires
 a 128-character value at the same time, which makes the router unmatchable.
-Every request then goes to Forward Auth. `memos-init` only chowns `./data` and
-never checks secrets, so a missing value only closes the MCP route and does
+Every request then goes to Forward Auth. `memos-init` does not check
+`MEMOS_MCP_PROXY_TOKEN`, so a missing value only closes the MCP route and does
 not stop Memos.
 
 ### Copilot MCP Token
@@ -342,12 +560,16 @@ Managed via `secret.sops.env` (SOPS-encrypted, decrypted to `.env` at deploy tim
 | `DOMAINNAME` | Existing user-supplied deployment domain used for Traefik routing |
 | `DB_ENC_PASSPHRASE` | Encrypts the `memos-db-backup` SQLite backup (GPG, via `tiredofit/db-backup`) |
 | `MEMOS_MCP_PROXY_TOKEN` | Header secret for the MCP router (64 random bytes as 128 lowercase hex characters), generated by the owner with `Invoke-SopsOp` before merge; see [Owner Setup](#owner-setup) |
+| `MEMOS_OIDC_CLIENT_ID` | Pocket ID client ID, read through `${env:MEMOS_OIDC_CLIENT_ID}` in `config/pocket-id.json`; entered by the owner with `Invoke-SopsOp` before merge, see [Pocket ID Client Setup](#pocket-id-client-setup) |
+| `MEMOS_OIDC_CLIENT_SECRET` | Pocket ID client secret, read through `${env:MEMOS_OIDC_CLIENT_SECRET}` in `config/pocket-id.json`; entered by the owner with `Invoke-SopsOp` before merge, see [Pocket ID Client Setup](#pocket-id-client-setup) |
 
 The Memos application itself does not require any application-generated random
 secrets. `DB_ENC_PASSPHRASE` is generated once for the backup sidecar following
 the repository's `sops-secrets` SOPS secrets skill, and `MEMOS_MCP_PROXY_TOKEN`
-is generated once for the Traefik MCP router. `memos-init` only chowns
-`./data` and never checks secrets, so a missing `MEMOS_MCP_PROXY_TOKEN` only
+is generated once for the Traefik MCP router. The Pocket ID client credentials
+are issued by Pocket ID. `memos-init` rejects an empty or `CHANGE_ME`
+`MEMOS_OIDC_CLIENT_ID` or `MEMOS_OIDC_CLIENT_SECRET`, which stops the
+deployment. It does not check `MEMOS_MCP_PROXY_TOKEN`, so a missing value only
 closes the MCP route through the [fail-closed guard](#fail-closed-guard) and
 does not stop Memos.
 
@@ -436,9 +658,12 @@ The aliases must already be sourced from
     This deploys Memos and applies its dependent AdGuard and Traefik changes
     through the normal TrueNAS ordering, decrypts secrets, and runs the default
     backup freshness check. Confirm that `memos-init` completes and Memos is
-    healthy.
+    healthy. `memos-init` fails until both Pocket ID client credentials are
+    stored; see [Pocket ID Client Setup](#pocket-id-client-setup).
 5. Open `https://memos.${DOMAINNAME}`, create the first Memos account, configure
     the registration and access policy in the admin settings, and verify access.
+    Then link the account to Pocket ID as in
+    [Account Linking](#account-linking).
 
 ## Upgrade Notes
 

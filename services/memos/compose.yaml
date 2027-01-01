@@ -1,7 +1,8 @@
 ---
 services:
-  # Sets ownership on the ./data bind-mount so Memos can persist its SQLite
-  # database and uploaded assets as the non-root svc-app-memos user.
+  # Rejects missing Pocket ID client credentials, then sets ownership on the
+  # ./data bind-mount so Memos can persist its SQLite database and uploaded
+  # assets as the non-root svc-app-memos user.
   memos-init:
     image: docker.io/library/busybox:1.38.0@sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d
     container_name: memos-init
@@ -21,8 +22,15 @@ services:
     read_only: true
     command:
       - "sh"
-      - "-c"
-      - chown -Rv 3129:3129 /data
+      - "-ec"
+      - |-
+        for value in "$${MEMOS_OIDC_CLIENT_ID:-}" "$${MEMOS_OIDC_CLIENT_SECRET:-}"; do
+          if [ -z "$${value}" ] || [ "$${value}" = "CHANGE_ME" ]; then
+            echo "ERROR: Memos Pocket ID client credentials are empty or CHANGE_ME" >&2
+            exit 1
+          fi
+        done
+        chown -Rv 3129:3129 /data
     volumes:
       - ./data:/data
 
@@ -43,6 +51,12 @@ services:
       - MEMOS_DRIVER=sqlite
       - MEMOS_PORT=5230
       - MEMOS_INSTANCE_URL=https://memos.${DOMAINNAME}
+      # Pocket ID SSO is declared in ./config (README "Pocket ID Sign-In") and
+      # applied at every start. Its client ID and secret come from .env.
+      - MEMOS_CONFIG_DIR=/etc/memos/config
+      - MEMOS_OIDC_AUTH_URL=https://id.${DOMAINNAME}/authorize
+      - MEMOS_OIDC_TOKEN_URL=https://id.${DOMAINNAME}/api/oidc/token
+      - MEMOS_OIDC_USERINFO_URL=https://id.${DOMAINNAME}/api/oidc/userinfo
     deploy:
       restart_policy:
         condition: on-failure
@@ -61,6 +75,7 @@ services:
       - /tmp
     volumes:
       - ./data:/var/opt/memos
+      - ./config:/etc/memos/config:ro
     healthcheck:
       test:
         - "CMD"
@@ -120,6 +135,8 @@ services:
       - "gatus.headers.Host=memos.${DOMAINNAME}"
       - 'gatus.conditions=["[STATUS] == 200", "[RESPONSE_TIME] < 1000"]'
       - 'gatus.alerts=[{"type": "email"}, {"type": "custom"}]'
+      # Recreate on ./config changes: Memos applies it only at startup.
+      - "config.sha256=${CONFIG_HASH:-}"
 
   # tiredofit/db-backup uses s6-overlay which must start as root.
   # It handles user switching internally via USER_DBBACKUP/GROUP_DBBACKUP.
