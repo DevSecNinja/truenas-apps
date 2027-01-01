@@ -1505,7 +1505,8 @@ container publishes a host port.
 
 **Egress.** AirTrail fetches reference data and lookups on the server side.
 `NODE_USE_ENV_PROXY=1` makes Node's `fetch` honour `HTTP_PROXY`/`HTTPS_PROXY`,
-so those requests leave only through Squid. Its `dstdomain` allowlist is
+so those requests leave only through Squid. Its `dstdomain -n` allowlist
+(requested hostname only, never a reverse-DNS name) is
 `davidmegginson.github.io`, `raw.githubusercontent.com`, `api.github.com`,
 `codeload.github.com`, `api.adsbdb.com` and `aviationweather.gov`; it also
 denies private and special-use addresses and ports other than 80 and 443. The
@@ -1604,7 +1605,9 @@ Operational setup and file-state backup limitations are documented in the
 As defense in depth, `immich-server` and `immich-machine-learning` join only
 internal networks. Each reaches the internet solely through its own Squid
 sidecar, which permits HTTPS `CONNECT` on port 443 to an explicit host
-allowlist and denies private and special-use destinations. The proxies are
+allowlist and denies private and special-use destinations. The allowlist uses
+`dstdomain -n`, so Squid matches only the requested hostname: an IP-literal
+request whose reverse-DNS (PTR) name claims an allowed host is refused. The proxies are
 per-service and deliberately not shared, so each allowlist stays minimal.
 The database, Redis, exporter, backup, and schema check containers remain on
 `immich-backend` only. Traefik also routes TREK's

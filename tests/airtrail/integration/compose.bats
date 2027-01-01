@@ -284,7 +284,8 @@ teardown() {
 	assert_success
 	run env LC_ALL=C sort -u <<<"${output}"
 	assert_output 'airtrail_sites dstdomain'
-	run awk '$1 == "acl" && $2 == "airtrail_sites" { for (i = 4; i <= NF; i++) print $i }' "${AIRTRAIL_SQUID_CONF}"
+	# Hosts follow the -n flag (hostname match only, no reverse DNS).
+	run awk '$1 == "acl" && $2 == "airtrail_sites" { if ($4 != "-n") print "missing -n"; for (i = 5; i <= NF; i++) print $i }' "${AIRTRAIL_SQUID_CONF}"
 	assert_success
 	run env LC_ALL=C sort <<<"${output}"
 	assert_output 'api.adsbdb.com

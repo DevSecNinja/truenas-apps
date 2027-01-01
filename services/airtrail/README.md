@@ -278,7 +278,8 @@ flowchart LR
 AirTrail downloads reference data and lookups on the server side. With
 `NODE_USE_ENV_PROXY=1` (Node 22.24.0 in the image), `fetch` honours
 `HTTP_PROXY`/`HTTPS_PROXY`, so these requests can leave only through Squid.
-Squid allows these `dstdomain` entries:
+Squid allows these `dstdomain -n` entries, matched by the requested hostname
+only, never by a reverse-DNS (PTR) name of an IP-literal request:
 
 | Host | Used for |
 | - | - |

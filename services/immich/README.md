@@ -156,7 +156,7 @@ The proxies are deliberately per-service and not shared, so each allowlist stays
 
 #### Adding an Allowed Host
 
-1. Add the host to the `allowed_domains` ACL in `config/squid/server.conf` or `config/squid/ml.conf`
+1. Add the host to the `allowed_domains` ACL in `config/squid/server.conf` or `config/squid/ml.conf`, after the `-n` flag. `-n` makes Squid match only the requested hostname, so an IP-literal request can't pass through a reverse-DNS (PTR) name that claims an allowed host; `tests/repo/squid.bats` fails without it
 2. Update the expected `allowed_domains` line in `tests/immich/egress-policy.bats`
 3. Run the static checks with `task test:file -- tests/immich/egress-policy.bats`
 4. Deploy Immich; the config hash change recreates the affected proxy
