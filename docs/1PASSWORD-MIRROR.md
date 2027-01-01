@@ -51,37 +51,47 @@ an empty mirror (step 2).
 The server rejects the whole import if one field is too long (see
 [Field Limits](#field-limits)). Run this read-only scan first. It prints titles
 and byte sizes only, never values, writes no file, and includes archived items.
-It needs the 1Password CLI signed in and takes a few minutes for about 2,000
-items.
+Each title, field value, field label and URL is checked against its own limit
+from the table below. Password history isn't checked. The scan needs the
+1Password CLI signed in, takes a few minutes for about 2,000 items, and stops
+with an error if any item couldn't be read.
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
     $list = op item list --include-archive --format json
     if ($LASTEXITCODE -ne 0 -or -not $list) { throw "op item list failed (approve the 1Password prompt, or run 'op signin' first)" }
-    $items = $list | ConvertFrom-Json
+    $items = @($list | ConvertFrom-Json)
     $utf8 = [Text.Encoding]::UTF8
+    $failed = [Collections.Generic.List[string]]::new()
     $n = 0
     $rows = foreach ($it in $items) {
         $n++; Write-Progress -Activity 'Scanning 1Password (incl. archive)' -Status $it.title -PercentComplete (100 * $n / $items.Count)
         $json = op item get $it.id --include-archive --format json
-        if ($LASTEXITCODE -ne 0 -or -not $json) { Write-Warning "Skipped '$($it.title)': op item get failed"; continue }
+        if ($LASTEXITCODE -ne 0 -or -not $json) { $failed.Add($it.title); continue }
         $i = $json | ConvertFrom-Json
-        $notes = "$(($i.fields | Where-Object purpose -eq 'NOTES').value)"
-        $maxField = ($i.fields | Where-Object purpose -ne 'NOTES' | ForEach-Object { $utf8.GetByteCount("$($_.value)") } | Measure-Object -Maximum).Maximum
-        [pscustomobject]@{ Title = $i.title; Vault = $i.vault.name; State = $i.state; TitleBytes = $utf8.GetByteCount("$($i.title)"); NotesBytes = $utf8.GetByteCount($notes); LargestFieldBytes = [int]$maxField }
+        $checks = [Collections.Generic.List[object]]::new()
+        $checks.Add([pscustomobject]@{ Part = 'title'; Bytes = $utf8.GetByteCount("$($i.title)"); Limit = 650 })
+        foreach ($f in $i.fields) {
+            $limit = if ($f.purpose -eq 'NOTES') { 7000 } elseif ($f.purpose -eq 'USERNAME' -or $f.type -eq 'OTP') { 650 } else { 3500 }
+            $checks.Add([pscustomobject]@{ Part = "value of '$($f.label)'"; Bytes = $utf8.GetByteCount("$($f.value)"); Limit = $limit })
+            $checks.Add([pscustomobject]@{ Part = "label '$($f.label)'"; Bytes = $utf8.GetByteCount("$($f.label)"); Limit = 650 })
+        }
+        foreach ($u in $i.urls) { $checks.Add([pscustomobject]@{ Part = 'URL'; Bytes = $utf8.GetByteCount("$($u.href)"); Limit = 7000 }) }
+        foreach ($c in $checks) { [pscustomobject]@{ Title = $i.title; Vault = $i.vault.name; State = $i.state; Part = $c.Part; Bytes = $c.Bytes; Limit = $c.Limit } }
     }
     Write-Progress -Activity 'Scanning 1Password (incl. archive)' -Completed
-    'Largest notes:'
-    $rows | Sort-Object NotesBytes -Descending | Select-Object -First 10 | Format-Table -AutoSize
+    'Largest values:'
+    $rows | Sort-Object Bytes -Descending | Select-Object -First 10 | Format-Table -AutoSize
     'Over the safe limits (fix these before importing):'
-    $rows | Where-Object { $_.NotesBytes -gt 7000 -or $_.LargestFieldBytes -gt 3500 -or $_.TitleBytes -gt 650 } | Format-Table -AutoSize
+    $rows | Where-Object { $_.Bytes -gt $_.Limit } | Format-Table -AutoSize
+    if ($failed.Count -gt 0) { throw "Scan incomplete: $($failed.Count) item(s) could not be read: $($failed -join ', '). Do not purge the mirror until a full scan passes." }
 }
 ```
 
-For each item in the second table, shorten the note or field, split it over
-two items, or move the text into an attached file (attachments never transfer,
-see above). Archiving an item does not keep it out of the export. The
+For each row in the second table, shorten the value, split it over two items,
+or move the text into an attached file (attachments never transfer, see
+above). Archiving an item does not keep it out of the export. The
 `Test-PasswordMigration` function in dotfiles
 ([DevSecNinja/dotfiles#1294](https://github.com/DevSecNinja/dotfiles/pull/1294),
 draft) will replace this scan.
@@ -99,26 +109,36 @@ zone → Purge vault**. Skip this on the first import.
     Android the target app starts the transfer.
 
 On failure the app shows only "Import failed. There was an issue importing all
-of your passwords. No data was deleted." Nothing is written, so fix the cause
-and retry; see [Troubleshooting a Failed Import](#troubleshooting-a-failed-import).
+of your passwords. No data was deleted." Check Traefik's access log first
+([Troubleshooting a Failed Import](#troubleshooting-a-failed-import)):
+
+- **400 on `/api/ciphers/import`:** the server rejected the whole batch and
+    wrote nothing. Fix the cause and retry.
+- **No 400:** the same message also appears when a later step fails, such as
+    the sync the app runs after a successful import. Items may already be in
+    the mirror, so check the web vault and purge it before you retry, or the
+    retry creates duplicates.
 
 ### 4. Check the Result
 
-The app reports how many items it imported. If the count is lower than in
-1Password, an item was skipped on the phone without a reason. To find it,
-compare the counts per type. Several 1Password categories map to one Bitwarden
-type (Password, Server and Database become Login, for example), so compare the
-sums. Both commands print counts only.
+The app reports how many items it imported. Document items don't transfer, so
+subtract the `DOCUMENT` count from the 1Password total first. If the import
+count is still lower, an item was skipped on the phone without a reason. To
+find it, compare the counts per type. Several 1Password categories map to one
+Bitwarden type (Password, Server and Database become Login, for example), so
+compare the sums. Both commands print counts only.
 
 ```powershell
 op item list --include-archive --format json | ConvertFrom-Json | Group-Object category | Sort-Object Name | Format-Table Count, Name -AutoSize
 ```
 
-With the Bitwarden CLI signed in to the mirror and unlocked (`BW_SESSION` set);
-types are 1 Login, 2 Secure note, 3 Card, 4 Identity, 5 SSH key:
+With the Bitwarden CLI signed in to the mirror and unlocked (`BW_SESSION` set).
+`bw list` reads the CLI's local cache, so sync first. Types are 1 Login,
+2 Secure note, 3 Card, 4 Identity, 5 SSH key:
 
 ```powershell
-bw list items | ConvertFrom-Json | Group-Object type | Sort-Object Name | Format-Table Count, Name -AutoSize
+bw sync
+if ($LASTEXITCODE -eq 0) { bw list items | ConvertFrom-Json | Group-Object type | Sort-Object Name | Format-Table Count, Name -AutoSize } else { Write-Error 'bw sync failed; the counts would be stale' }
 ```
 
 A planned script will compare titles in memory and name the missing item.
