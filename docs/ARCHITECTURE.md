@@ -590,7 +590,7 @@ For services that only chown runtime-only paths (named Docker volumes, `./data/`
 | immich | `immich-init` | `/mnt/archive-pool/private/photos/immich` (+ `DAC_OVERRIDE`), `./data/model-cache` |
 | karakeep | `karakeep-init` | `docker.io/library/busybox:1.38.0`; creates and chowns `./backups/db-backup`, then chowns `./data/karakeep` and `./data/meilisearch` → `3130:3130` |
 | matter-server | `matter-server-init` | `./data` |
-| memos | `memos-init` | `./data` → PUID/PGID `3129:3129` |
+| memos | `memos-init` | `docker.io/library/busybox:1.38.0`; rejects an empty or `CHANGE_ME` `MEMOS_OIDC_CLIENT_ID` or `MEMOS_OIDC_CLIENT_SECRET`, then chowns only `./data` → PUID/PGID `3129:3129`; never `./config` |
 | metube | `metube-init` | `./data/state` |
 | mosquitto | `mosquitto-init` | `docker.io/library/busybox:1.38.0`; rejects empty, `GENERATE`, `CHANGE_ME` or non-alphanumeric MQTT passwords; copies `mosquitto.conf`, `acl.conf` and writes plaintext `passwd` (mode `0600`) to `./data/config`; chowns `./data` → `3122:3122`; never `./config` |
 | openclaw | `openclaw-init` | `./data` (chown to `3127:3127`, + `DAC_OVERRIDE` because OpenClaw creates it mode 0700); top-level `./mcp` directory only (non-recursive chown to `3127:3127`) for `openclaw-mcp-install` |
