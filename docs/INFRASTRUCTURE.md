@@ -436,7 +436,7 @@ When it writes to the journal, the script also prints `Journal: wrote N line(s) 
 | NVMe | `crit_warning pct_used spare spare_thresh media_err err_log unsafe_shutdowns` |
 | SCSI | `grown_defects uncorrected` |
 
-`start_stop` (spin-ups), `load_cycle` (head parks) and `power_cycle` are lifetime counters. Their daily growth shows the wear from spin-downs and head parking, which the archive-pool HDD Standby and APM settings in [Layer 2](BACKUP.md#layer-2-local-cross-pool-replication) keep low.
+`start_stop` (spin-ups), `load_cycle` (head parks) and `power_cycle` are lifetime counters. Their daily growth shows the wear from spin-downs and head parking. The archive-pool HDD Standby (Always On) and APM 128 settings in [Layer 2](BACKUP.md#layer-2-local-cross-pool-replication) avoid spin-downs, but head parking may still occur, so watch `load_cycle` growth.
 
 An ATA line from the test fixtures:
 
