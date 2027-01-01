@@ -201,7 +201,8 @@ def tests($type; $passed; $age):
     + (if $p == "ATA" then
         (.ata_smart_self_test_log.standard.table[0]? // null) as $t
         | "realloc=\(attr(5)) pending=\(attr(197)) offline_unc=\(attr(198)) crc=\(attr(199))"
-          + " reported_unc=\(attr(187)) cmd_timeout=\(attr(188)) "
+          + " reported_unc=\(attr(187)) cmd_timeout=\(attr(188))"
+          + " start_stop=\(attr(4)) load_cycle=\(attr(193)) power_cycle=\(attr(12)) "
           # The ATA self-test log keeps lifetime hours in 16 bits, so the
           # difference wraps at 65536 on older drives.
           + tests($t.type.string; $t.status.passed;

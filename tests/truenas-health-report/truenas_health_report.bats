@@ -111,7 +111,10 @@ EOF
  "smart_status": {"passed": true}, "power_on_time": {"hours": 31234}, "temperature": {"current": 34},
  "ata_smart_attributes": {"table": [
    {"id": 5, "name": "Reallocated_Sector_Ct", "raw": {"value": 8}},
+   {"id": 4, "name": "Start_Stop_Count", "raw": {"value": 1016}},
+   {"id": 12, "name": "Power_Cycle_Count", "raw": {"value": 34}},
    {"id": 187, "name": "Reported_Uncorrect", "raw": {"value": 0}},
+   {"id": 193, "name": "Load_Cycle_Count", "raw": {"value": 32184}},
    {"id": 197, "name": "Current_Pending_Sector", "raw": {"value": 2}},
    {"id": 198, "name": "Offline_Uncorrectable", "raw": {"value": 0}},
    {"id": 199, "name": "UDMA_CRC_Error_Count", "raw": {"value": 1}}]},
@@ -246,7 +249,7 @@ report() {
     assert_line "event=disk dev=sdb type=HDD pool=archive-pool bus=ATA model=WDC_WD40EFRX-68N32N0 serial4=ABCD hctl=4:0:0:0"
     assert_line "event=disk dev=nvme0n1 type=SSD pool=vm-pool bus=NVME model=Samsung_SSD_980_PRO_2TB serial4=3456 hctl=nvme0"
     assert_line "event=disk dev=sdc type=HDD pool=archive-pool bus=ATA model=WDC_WD40EFRX serial4=EFGH hctl=-"
-    assert_line "event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- test=extended test_passed=false test_age_h=170"
+    assert_line "event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- start_stop=1016 load_cycle=32184 power_cycle=34 test=extended test_passed=false test_age_h=170"
     assert_line "event=smart dev=nvme0n1 proto=NVMe standby=false passed=true poh=9876 temp=52 crit_warning=0 pct_used=3 spare=100 spare_thresh=10 media_err=0 err_log=12 unsafe_shutdowns=7 test=none test_passed=- test_age_h=-"
     assert_line "event=smart dev=sdc standby=true"
     assert_line "event=smart_schedule jobs=2 enabled=1 long=1"
@@ -269,6 +272,15 @@ smartctl -n standby -j -a /dev/sdc"
     assert_success
     assert_line --partial "event=smart dev=sdb proto=ATA standby=false passed=true poh=70000 "
     assert_line --partial " test=extended test_passed=false test_age_h=1"
+}
+
+@test "truenas-health-report: an ATA disk without the spin-up and load-cycle attributes logs them as -" {
+    jq '.ata_smart_attributes.table |= map(select(.id != 4 and .id != 12 and .id != 193))' \
+        "${MOCK_DIR}/smart-sdb.json" >"${MOCK_DIR}/smart-sdb.tmp"
+    mv "${MOCK_DIR}/smart-sdb.tmp" "${MOCK_DIR}/smart-sdb.json"
+    report --no-log
+    assert_success
+    assert_line --partial " cmd_timeout=- start_stop=- load_cycle=- power_cycle=- test=extended "
 }
 
 @test "truenas-health-report: task, app, UPS, NIC and summary lines" {

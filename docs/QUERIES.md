@@ -283,6 +283,15 @@ down, which means a replaced disk.
 _time:8d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter standby:=false | stats by (dev) row_min(_time, realloc, pending, crc, media_err, poh) as first_row, row_max(_time, realloc, pending, crc, media_err, poh) as last_row | unpack_json from first_row result_prefix "f_" | unpack_json from last_row result_prefix "l_" | math (l_realloc - f_realloc) as dr, (l_pending - f_pending) as dp, (l_crc - f_crc) as dc, (l_media_err - f_media_err) as dm, (l_poh - f_poh) as dh | filter dh:>=0 (dr:>0 or dp:>0 or dc:>0 or dm:>0)
 ```
 
+Show spin-ups, head parks and power cycles per ATA disk in the last day, from
+the first and last readings. With the archive-pool HDDs set to Always On,
+`spin_ups` should stay near 0; a fast-growing `head_parks` means the drive
+parks its heads in its own idle states.
+
+```text
+_time:1d {host="svlnas", job="journal", identifier="truenas-health"} "event=smart" | unpack_logfmt | filter proto:=ATA standby:=false | stats by (dev) row_min(_time, start_stop, load_cycle, power_cycle, poh) as first_row, row_max(_time, start_stop, load_cycle, power_cycle, poh) as last_row | unpack_json from first_row result_prefix "f_" | unpack_json from last_row result_prefix "l_" | math (l_start_stop - f_start_stop) as spin_ups, (l_load_cycle - f_load_cycle) as head_parks, (l_power_cycle - f_power_cycle) as power_cycles, (l_poh - f_poh) as dh | filter dh:>=0 | fields dev, spin_ups, head_parks, power_cycles, dh
+```
+
 Show disks whose last self-test is more than 35 days old.
 
 ```text

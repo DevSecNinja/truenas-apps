@@ -432,14 +432,16 @@ When it writes to the journal, the script also prints `Journal: wrote N line(s) 
 
 | SMART protocol | Fields |
 | - | - |
-| ATA | `realloc pending offline_unc crc reported_unc cmd_timeout` (raw values of attributes 5, 197, 198, 199, 187 and 188) |
+| ATA | `realloc pending offline_unc crc reported_unc cmd_timeout start_stop load_cycle power_cycle` (raw values of attributes 5, 197, 198, 199, 187, 188, 4, 193 and 12) |
 | NVMe | `crit_warning pct_used spare spare_thresh media_err err_log unsafe_shutdowns` |
 | SCSI | `grown_defects uncorrected` |
+
+`start_stop` (spin-ups), `load_cycle` (head parks) and `power_cycle` are lifetime counters. Their daily growth shows the wear from spin-downs and head parking, which the archive-pool HDD Standby and APM settings in [Layer 2](BACKUP.md#layer-2-local-cross-pool-replication) keep low.
 
 An ATA line from the test fixtures:
 
 ```text
-event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- test=extended test_passed=false test_age_h=170
+event=smart dev=sdb proto=ATA standby=false passed=true poh=31234 temp=34 realloc=8 pending=2 offline_unc=0 crc=1 reported_unc=0 cmd_timeout=- start_stop=1016 load_cycle=32184 power_cycle=34 test=extended test_passed=false test_age_h=170
 ```
 
 A Cloud Sync `task_error` line from the test fixtures:
